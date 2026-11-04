@@ -83,3 +83,4 @@ $$;
 1. **Days 1–14 (Ingest & Quarantine Clearance):** Real-time CDC connector replicates ElektraWeb, Netsis, and Riser transactions into `etl_staging.*`; data stewards clear all `MIG-01`..`MIG-15` quarantine queues.
 2. **Days 15–30 (Zero-Variance Shadow Parity Lock):** Panoptes runs Night Audit in parallel every night at `03:00 AM`; cutover is authorized only after **7 consecutive nights** where `Guest Ledger`, `City Ledger`, `Deposit Ledger`, `Tapu Fractions`, `KMK Aidat`, and `32 Nightly Invariants (INV-01..32)` report **`0.00 TRY` / `0` variance**.
 3. **Tuesday `02:45 AM – 03:00 AM` (15-Minute Cutover Window):** Final delta sync completes, VLAN/DNS switchover points all POS, KDS, turnstiles, and locks to the local 3-node Panoptes Edge Cluster, and legacy systems lock into **10-Year Read-Only VUK Archival Mode**.
+
