@@ -141,3 +141,4 @@ CREATE TABLE ts_offplan_construction_guarantees (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+

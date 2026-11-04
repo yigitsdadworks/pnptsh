@@ -151,3 +151,4 @@ CREATE TABLE it_iptv_room_terminals (
     online_status VARCHAR(16) NOT NULL DEFAULT 'ONLINE'
 );
 ```
+
