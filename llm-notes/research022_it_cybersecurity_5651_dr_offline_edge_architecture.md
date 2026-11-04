@@ -152,3 +152,46 @@ CREATE TABLE it_iptv_room_terminals (
 );
 ```
 
+
+
+---
+
+## 6. Law No. 5651 Wi-Fi Logging, Hospitality IPTV Privacy & Offline Edge Cluster Competitor Matrix
+
+| Capability / Feature | Generic 5651 Appliance (LogSign / Berqnet) | Hospitality IPTV (Samsung LYNK / LG Pro:Centric) | Cloud-Only PMS (Mews / Cloudbeds) | ElektraWeb Local Backup | Panoptes Cyber, 5651 & Edge Mesh Engine |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **1. Automatic Check-In/Out <-> `5651` Captive Portal & Per-Room `PPSK` Sync** | Via RADIUS Plugin | No | No | Basic | **Native (`Zero Re-Login + Instant Room-Move CoA P3-25`)** |
+| **2. TÜBİTAK `RFC 3161` Time-Stamp Authority (`Zaman Damgası`) WORM Vault** | Yes | No | No | External | **Native (`it_5651_tubitak_daily_archives` 2-Year Lock)** |
+| **3. Per-Apartment `mDNS / AirPlay / Chromecast` Isolation (`Zero Cross-Room`)**| No | Partial | No | No | **Native (`Dynamic Per-Stay PPSK VLAN Micro-Segment`)** |
+| **4. Checkout Automatic Smart-TV (`Netflix / YouTube`) Credential Wipe Gate** | No | Yes | No | No | **Native (`it_iptv_room_terminals` Verified on Checkout)** |
+| **5. 48-Hour Full Campus Survival During Bolu Blizzard Fiber Cut (`T-40`)** | Internet Only | TV Only | Cloud Fails! | Read-Only CSV | **Native (`3-Node Local Patroni PG17 + NATS + MinIO`)** |
+| **6. Sub-50ms Local LAN Multicast Wristband Freeze (`Lost Band / Checkout`)** | No | No | Cloud Latency | No | **Native (`Zero-Trust Local Reader Blacklist Push`)** |
+
+---
+
+## 7. Textual UI Wireframe: `OPS-11` IT, Law No. 5651 WORM Logger, IPTV Privacy & Edge HA Cluster Console
+
+```
++----------------------------------------------------------------------------------------------------------------------+
+| PANOPTES OPS-11 : CAMPUS IT, LAW NO. 5651 TÜBİTAK WORM LOGGER, IPTV PRIVACY & EDGE HA CLUSTER COMMAND                |
+| Edge Cluster: 3/3 Nodes ONLINE (Sync Replication 0.2ms) | WAN Trunk1 (TürkTelekom): UP | Trunk2 (Superonline): UP    |
++----------------------------------------------------------------------------------------------------------------------+
+| [A] LAW NO. 5651 WI-FI SESSIONS & TÜBİTAK RFC 3161 DAILY TIME-STAMP ARCHIVE                                          |
+|  * Active Wi-Fi Devices: 3,418 Clients across 620 APs (In-House Guests: 2,890 | MICE Vouchers: 140 | Staff 802.1X:388)|
+|  * Last Night's 5651 Log Archive (2026-11-03): SHA-512 Verified | TÜBİTAK TSA Serial: #TSA-99481204 [LOCKED UNTIL 28]|
+|  * Dynamic Room-Move CoA Events Today: 14 Seamless Session Re-Binds (0 Guest Re-Logins Required - P3-25)             |
++----------------------------------------------------------------------------------------------------------------------+
+| [B] IN-ROOM SMART TV (IPTV) PRIVACY CREDENTIAL WIPE & PER-APARTMENT CASTING ISOLATION                                |
+|  * Total Smart TVs: 1,210 (Samsung LYNK / LG Pro:Centric) | Online: 1,208 | Offline (Maintenance): 2 (B2-104, V-19)  |
+|  * Today's Checkouts: 184 Apartments -> 184 / 184 Smart TV App Caches & Netflix/YouTube Tokens Wiped (100.0% Verified)|
++----------------------------------------------------------------------------------------------------------------------+
+| [C] 3-NODE ON-PREMISE EDGE CLUSTER (PATRONI PG17 + NATS JETSTREAM + REDIS SENTINEL) & 12-VLAN FIREWALL               |
+|  Node Name          | Role            | CPU / RAM     | NVMe WORM Raid | Replication Lag | Last Chaos Failover Drill |
+|  -------------------+-----------------+---------------+----------------+-----------------+---------------------------|
+|  nrv-edge-db-01     | PATRONI_LEADER  | 24% / 38.2 GB | 1.4 TB Free    | 0.00 ms (Leader)| Passed (2.1s Switchover)  |
+|  nrv-edge-db-02     | SYNC_STANDBY    | 18% / 36.0 GB | 1.4 TB Free    | 0.18 ms (Sync)  | Passed                    |
+|  nrv-edge-db-03     | ASYNC_STANDBY   | 15% / 34.8 GB | 1.4 TB Free    | 0.45 ms         | Passed                    |
++----------------------------------------------------------------------------------------------------------------------+
+| [Verify TÜBİTAK 5651 Token]  [Force Room IPTV Wipe]  [Simulate WAN Fiber Cut (Island Mode)]  [Inspect 12-VLAN Matrix]|
++----------------------------------------------------------------------------------------------------------------------+
+```

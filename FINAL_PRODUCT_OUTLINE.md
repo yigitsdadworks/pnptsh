@@ -1751,3 +1751,129 @@ All parameters below live in `gov_constant_panel_parameters` (`EXEC-02`), requir
   * **Main Gate ANPR Barrier Interlock (`chk_uetds_gate_release`):** The Main Gate exit barrier **refuses to open** for an excursion/transfer bus until `uetds_sefer_referans_no IS NOT NULL` is received and the QR road manifest prints at the gatehouse—eliminating roadside Jandarma/Ministry traffic fines.
 * **Coinless RFID Arcade Redemption `e-Ticket` Pooling & Prize Shop WMS Depletion:**
   * Skill-game tickets won on arcade machines accumulate digitally on the child's MIFARE DESFire EV3 wristband (`wristband_eticket_balance`), allow sibling ticket pooling at the Prize Counter, and atomically deplete barcoded plush/gift SKUs from the Game Center Retail Sub-Depot (`WMS-04`).
+
+
+---
+
+## 44. Nightly 32-Invariant Verification Engine (`INV-01`..`INV-32`), 18-Protocol `HIL` Virtual Campus Emulator & 30-Day Shadow Cutover
+*Detailed in [`research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md)*
+
+### 44.1 The 32 Nightly Mathematical & Statutory Invariants (`gov_nightly_invariant_audit_runs`)
+Every Night Audit run (`03:00 AM`) executes `fn_run_nightly_32_invariants()` across the entire database and seals the result with a SHA-256 Merkle Root (`chk_zero_invariant_failures`):
+* **Financial & Tax Integrity (`INV-01`..`INV-08`):**
+  * `INV-01`: 3-Ledger Trial Balance (`Guest + City + Deposit == GL Control 108.01 + 120.01 - 380.01`, variance $\equiv 0.00\text{ TRY}$).
+  * `INV-02`: Double-Entry Journal Symmetry ($\sum \text{Debit} \equiv \sum \text{Credit}$ per voucher).
+  * `INV-03`: USALI 12th Ed. Departmental P&L $\equiv$ Turkish `THP Class 6/7` Statutory Income Statement (`0.00 TRY` variance).
+  * `INV-04`: `10% KDV` (`Room/F&B`) + `2% Konaklama Vergisi` (`GL 360.04`) computed on independent net bases (never taxed-on-tax).
+  * `INV-05`: `KDV 13/l` (`0% VAT Code 351`) clinical FTR lines strictly require Foreign Passport + Ministry Certificate + `ICD-10` plan (`P3-02`).
+  * `INV-06`: *TİTCK* Pharma Congress `Window 1` UBL-TR XML contains `0` companion PII strings (`P3-03`).
+  * `INV-07`: Wristband ledger balance $\equiv$ Opening + Top-Ups $-$ Captures $-$ Refunds (`0` negative balances).
+  * `INV-08`: *Kapalı Sokaklar* `Model A` third-party shop charges never exceed verified pre-auth or escrow balance (`P3-01`).
+* **PMS, Lock-Off & Statutory Identity (`INV-09`..`INV-13`):**
+  * `INV-09`: Zero overlapping `CHECKED_IN` stays on the same physical unit (`EXCLUDE USING gist`).
+  * `INV-10`: Mutual exclusion between Lock-Off Parent (`3+1`) and Child (`2+1` + `1+0`) inventory.
+  * `INV-11`: `100%` of in-house companions (`including infants`) have `kbs_status = 'TRANSMITTED'` within 60s of check-in (`Law 1774`).
+  * `INV-12`: All child pricing & PEGI ratings evaluated via `fn_age_completed_months(birth_date, check_in_date)`.
+  * `INV-13`: Women-only thermal zones & female *Lojman* blocks have `0` unescorted male staff entries during active hours (`P3-26`).
+* **Timeshare, KMK HOA & Legal Lifecycle (`INV-14`..`INV-18`):**
+  * `INV-14`: Sum of active + reserved *Tapu* fractions per unit $\le 1.000000$ (`26/26` or `50/50`).
+  * `INV-15`: `100%` of post-*Cayma* proceeds (`Day 0–14`) remain locked in `GL 380.09 Escrow` (`TKHK Art. 50`).
+  * `INV-16`: KMK *Aidat* late-fee accrual strictly follows Simple Monthly `5%` Interest on unpaid principal (`KMK Art. 20`, `0` compound interest).
+  * `INV-17`: Deceased owner deeds (`TMK Art. 640`) have `0` unilateral transfers without `100%` heir unanimity (`P3-29`).
+  * `INV-18`: Lock-Off shared utility meter billing never exceeds `KMK_Daily_Climate_Ceiling × Stayed_Days` (`P3-09`).
+* **Medical Spa, Geothermal SCADA, WMS, Ski Room & HR/CAPEX (`INV-19`..`INV-32`):**
+  * `INV-19`..`INV-22`: Ashvin 4D Spa zero resource overlap + `15m` sanitization; *Aile Banyosu* `NFC_SANITIZE_TAP` between drain & fill; Geothermal `Wellhead >= 3.0 bar` & `Reinjection >= 99.5%`; Pool turnstile locked whenever `Free_Cl` or `pH` out of band.
+  * `INV-23`..`INV-25`: Kitchen `Cook-Chill` ZPL print blocked unless `+65°C -> <=+10°C` in `<=120m`; Butchery sub-cut cost sum $\equiv$ carcass invoice (`0.00 TRY` loss); Bar full-for-empty bottle QR match.
+  * `INV-26`..`INV-32`: Minor waiver parental tap (`<216m`, `P3-05`); Ski Room checkout hold on unreturned gear; Payroll `İİK Art. 83` waterfall (`P3-53`); Subcontractor *Hakediş* SGK clearance (`Law 5510`); Sequential Stamp Tax register (`P3-06`); *MoTAT* waste oil `>=65%` mass-balance & medical waste `<=48h`; Bolu winter tire mandate (`Nov 15 – Apr 15`, `T-39`).
+
+### 44.2 18-Protocol Hardware-in-the-Loop (`HIL-01`..`HIL-18`) Virtual Campus Emulator & 30-Day Shadow Cutover
+* **18 Emulated Hardware & Statutory Buses (`sim_campus_hil_cluster`):** Deterministically emulates Mifare DESFire EV3 turnstiles/SALTO locks (`HIL-01`), Beko 300 TR GMP3 ØKC POS (`HIL-02`), KNX thermostats (`HIL-03`), M-Bus heat/water meters (`HIL-04`), Geothermal Wellhead SCADA (`HIL-05`), Pool ORP/Cl/pH analyzers (`HIL-06`), 46 *Aile Banyosu* PLC valves (`HIL-07`), Bolu ANPR cameras & weighbridge (`HIL-08`), Wintersteiger `ISO 11088` binding testers (`HIL-09`), BLE/RS-232 scales (`HIL-10`), Zebra ZPL printers (`HIL-11`), Jandarma `KBS` (`HIL-12`), GİB `UBL-TR` (`HIL-13`), SGK `MEDULA V3` (`HIL-14`), Ministry of Transport `U-ETDS` (`HIL-15`), `İYS` / WhatsApp BSP (`HIL-16`), TCMB / 6-Bank Host-to-Host (`HIL-17`), and Toxiproxy 48-hour fiber-cut fault injection (`HIL-18`).
+
+---
+
+## 45. 7-Authority Turkish Government Inspection Readiness Simulator (`65 Statutory Audit Assertions`) & *KVK 32/A Tevsi Yatırım* Tax Engine
+*Detailed in [`research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md)*
+
+* **65 Automated Daily Statutory Assertions Across 7 Inspecting Ministries (`EXEC-06`):**
+  1. **Ministry of Culture & Tourism (`INSP-TUR-01..09`):** *2634 Sayılı Kanun*, GSTC Stage-3 Carbon/Water KPIs, price-tariff board parity, and fire-door integrity.
+  2. **Ministry of Health & Provincial Health Directorate (`INSP-HLT-01..11`):** *Kaplıcalar Yönetmeliği* wellhead/pool chemistry, *Legionella* quarterly cultures, `SKAT` green-flag ambulances, and Ashvin FTR physician licenses.
+  3. **Ministry of Agriculture & Forestry (`INSP-AGR-01..10`):** *5996 Sayılı Kanun* `72-hour` witness sample (*Şahit Numune*) QR retention, cold-room continuous probes, and *Cook-Chill* logs.
+  4. **Ministry of Labor & SGK (`INSP-LAB-01..10`):** *4857 & 6331 Sayılı Kanun* `11h` rest / `7.5h` night cap, `İSG-KATİP` high-hazard construction/boiler certificates, and subcontractor *Borcu Yoktur* letters.
+  5. **Jandarma, Police (`KBS`) & BTK (`5651`) (`INSP-JAN-01..07`):** `100%` in-house guest + staff *Lojman* `KBS` match and RFC 3161 signed `5651` Wi-Fi DHCP logs.
+  6. **Ministry of Trade (`INSP-TRD-01..09`):** *6502 TKHK Art. 50* 14-day *Cayma Hakkı* escrow lock (`100%`), 16-pt bold handwritten date/signature OCR check, and *Bina Tamamlama Sigortası* match.
+  7. **Ministry of Treasury & Finance — *GİB / VDK* (`INSP-FIN-01..09`):** *VUK / KDV / KVK* `e-Fatura/e-Arşiv` sequence continuity, `2% Konaklama Vergisi`, `9/10` VAT withholding, and *E-TUYS* 5-year asset disposal lock.
+* **1-Click `120-Second` Gatehouse Digital Inspection Binder (`fn_generate_inspector_gate_binder`):** When ministry inspectors present credentials at the Main Gate, the GM/Compliance Officer selects the authority in `EXEC-06` and generates a cryptographically signed ZIP/PDF binder in `< 120 seconds`.
+
+---
+
+## 46. Construction Subcontractor Progress Billing (*Taşeron Hakediş*) THP Journal Engine & 120-Point Unit Commissioning (*Geçici Kabul*)
+*Detailed in [`research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md)*
+
+* **Automated Monthly *Taşeron Hakediş* Waterfall (`FIN-06`):**
+  * Computes laser-verified BoQ *Yeşil Defter / Metraj* gross progress + TÜİK escalation $-$ `15%` Advance Amortization (`GL 179`) $-$ `10%` Cash Performance Retention (`GL 326`) $-$ Owner-Supplied *E-TUYS* Rebar/Concrete Over-Wastage Penalty $-$ Subcontractor Worker Cafeteria Turnstile Meals (`P3-16`) & Site Sub-Meter Electricity $-$ Multi-Year Construction `5% GVK Art. 42 Stopaj` (`GL 360.01`) $-$ `4/10 KDV Tevkifatı (KDV2 Code 601)` (`GL 360.02`) $-$ `9.48‰` Stamp Tax (`P3-06`), with hard EFT release block until SGK *Borcu Yoktur* + Minimum Labor Ratio (`6.75% Asgari İşçilik`) are verified.
+* **120-Point New Apartment/Villa Commissioning Checklist (*Geçici Kabul*) & Automatic Capitalization (`fn_commission_and_capitalize_unit`):**
+  * Enforces 120 granular checks across **MEP (001–030)**, **Smart Building KNX/M-Bus/Wi-Fi 6/5651 (031–060)**, **Acoustic/Thermal Envelope (061–090)**, and **Housekeeping Deep-Clean + 68-Piece *Daire Demirbaş* (091–120)** before flipping the unit to `RENTABLE_IN_PMS` and transferring costs from `GL 258 Yapılmakta Olan Yatırımlar` to `GL 252 Binalar / 253 Tesis, Makine ve Cihazlar / 255 Demirbaşlar`.
+
+---
+
+## 47. Master Retrospective Index of All 52 Specification Documents (`llm-notes/`) & Architectural Reasoning Trail
+
+All deep-dive competitor teardowns, mathematical proofs, statutory analyses, ASCII wireframes, and PostgreSQL 17.11 / ClickHouse schemas are version-controlled in `/Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/`:
+
+| File Name in `llm-notes/` | Domain & Retrospective Architectural Purpose |
+| :--- | :--- |
+| [`handoff.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/handoff.md) | Master architectural handoff, guardrails, and retrospective evolution log. |
+| [`elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/elektra_guests.md) | Legacy ElektraWeb guest schema sample & messy phone/TCKN baseline. |
+| [`research001.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research001.md) | Phase-1 Core PMS, Ledger & Narven Campus Baseline Architecture. |
+| [`research002_guests_folios_pos_fnb.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research002_guests_folios_pos_fnb.md) | Guest Identity Graph, Multi-Window Folios & F&B POS Foundations. |
+| [`research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research003_god_view_collaboration_bi.md) | Executive God-View, Constant Panel, Task Collaboration & BI Foundations. |
+| [`research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research004_proposals_upsell_warehouse.md) | Proposals, Dynamic Upsell Engine & Multi-Depot Warehouse Foundations. |
+| [`research005_spa_activities_iot_channels.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research005_spa_activities_iot_channels.md) | Medical Spa, Activities, Smart Campus IoT & Channel Manager Foundations. |
+| [`research006_ai_copilot_analytics_fiscal_nightaudit.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research006_ai_copilot_analytics_fiscal_nightaudit.md) | Zero-PII AI Copilot, Analytics, Turkish Fiscal E-Docs & Online Night Audit. |
+| [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research007_workforce_crm_legal_lifecycle.md) | Workforce Management, Omnichannel CRM & Legal Contract Lifecycle. |
+| [`research008_opus_redteam_phase2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research008_opus_redteam_phase2.md) | Phase-2 Adversarial Red-Team Report (98 Findings Closed + PG 17.11 Verified). |
+| [`research009_competitor_matrix_turkish_global_pms.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research009_competitor_matrix_turkish_global_pms.md) | Exhaustive PMS Competitor Teardown (ElektraWeb, Opera, Sedna, Modhotel) & 125 PMS Reports. |
+| [`research010_competitor_timeshare_hoa_resale_club.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research010_competitor_timeshare_hoa_resale_club.md) | Deeded Timeshare (*Devremülk*), ClubPoints, RCI/II, KMK HOA, Sub-Meters & ROFR Resale. |
+| [`research011_mice_banquet_groups_b2b_tour_operators.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research011_mice_banquet_groups_b2b_tour_operators.md) | MICE, Banquet BEOs, Group Rooming Lists & B2B Tour Operator Contracts. |
+| [`research012_procurement_costcontrol_fnb_kitchen_ops.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research012_procurement_costcontrol_fnb_kitchen_ops.md) | Procurement, Cost Control, Butchery Yield & Central Kitchen Operations. |
+| [`research013_guest_experience_crm_iot_bms_concierge.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research013_guest_experience_crm_iot_bms_concierge.md) | Guest Experience, Omnichannel Concierge, Smart Room IoT & BMS. |
+| [`research014_rms_yield_fixed_assets_quality_reputation.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research014_rms_yield_fixed_assets_quality_reputation.md) | AI Total-RMS, Yield Optimization, Fixed Assets, Quality (DÖF) & Reputation. |
+| [`research015_pbx_callcenter_omnibooking_kiosk_digitalkey.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research015_pbx_callcenter_omnibooking_kiosk_digitalkey.md) | SIP PBX (`800` Ext.), Call Center, Booking Engine, Lobby Kiosk & BLE/NFC Key. |
+| [`research016_competitor_spa_wellness_balneotherapy_clinic.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research016_competitor_spa_wellness_balneotherapy_clinic.md) | Ashvin Health & Thermal SPA, FTR Clinic, *Aile Banyoları* & Pool SCADA. |
+| [`research017_accounting_finops_treasury_budget_usali.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research017_accounting_finops_treasury_budget_usali.md) | Turkish THP Accounting, USALI 12th Ed., Treasury & Rolling Budgets. |
+| [`research018_security_guard_patrol_fleet_sustainability_esg.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research018_security_guard_patrol_fleet_sustainability_esg.md) | Campus ANPR Gate, Guard Patrol, Wooden-Villa Hot-Work Permits & ESG. |
+| [`research019_ui_screen_catalog_shortcuts_role_views.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research019_ui_screen_catalog_shortcuts_role_views.md) | 115-Screen UI Architecture, Keyboard Shortcuts & 20-Role RBAC/Maker-Checker Matrix. |
+| [`research020_fnb_pos_kds_banquet_table_service_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research020_fnb_pos_kds_banquet_table_service_deep_dive.md) | Multi-Concept F&B POS, KDS, *Kasaba Market*, BLE Liquor & Buffet Waste AI. |
+| [`research021_housekeeping_engineering_hr_payroll_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research021_housekeeping_engineering_hr_payroll_deep_dive.md) | Housekeeping 68-Item Checklists, UHF Laundry, CMMS & Turkish Payroll/PUANTAJ. |
+| [`research022_it_cybersecurity_5651_dr_offline_edge_architecture.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research022_it_cybersecurity_5651_dr_offline_edge_architecture.md) | Law No. 5651 Logger, Zero-Trust VLANs & 48-Hour Offline Edge DR Architecture. |
+| [`research023_animation_arcade_excursions_seismic_mustering_preconstruction.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research023_animation_arcade_excursions_seismic_mustering_preconstruction.md) | Coinless Arcade `e-Ticket`, Excursions (`U-ETDS`), AFAD Seismic Mustering & Off-Plan Escrow. |
+| [`research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md) | Native 2-Way Channel Manager, GDS, Metasearch Bidding & VCC Auto-Charge. |
+| [`research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md) | Zero-PII AI Copilot (`T01`–`T45`), 20 Frontier AI Models (`M01`–`M20`) & God-View BI. |
+| [`research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md) | Guest & Deeded Owner Super-App (`APP-01`–`APP-07`), Kiosk (`KSK-01`) & IPTV (`TV-01`). |
+| [`research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md) | Multi-Property Holding Consolidation, Inter-Company Clearing & 65 Webhooks (`WH-01`–`WH-65`). |
+| [`research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md) | Pharma Congress (*TİTCK*), Weddings, Sports Camps & European/CIS Tour Operator Contracts. |
+| [`research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md) | International Health Tourism (`KDV 13/l`), SGK `MEDULA V3` FTR (`A/B/C`) & Geriatric Rehab. |
+| [`research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md) | Forest Villas, Firewood Packages, Adventure Park, Equestrian FEI, *e-Müstahsil* & Pet Hotel. |
+| [`research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md) | State Grants (*DYS / E-TUYS / KVK 32/A / İŞKUR*) & 7-Authority 65-Point Inspection Simulator. |
+| [`research032_procurement_wms_costcontrol_butchery_central_kitchen_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research032_procurement_wms_costcontrol_butchery_central_kitchen_deep_dive.md) | 68-Depot WMS, Weighbridge, Butchery Carcass Yield, *Cook-Chill* HACCP & Menu Engineering. |
+| [`research033_accounting_finops_usali_thp_e_transformation_treasury_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research033_accounting_finops_usali_thp_e_transformation_treasury_deep_dive.md) | Turkish THP <-> USALI Dual-Mapping, GİB E-Transformation, *Tevkifat* & *TMS 29* Inflation. |
+| [`research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md) | Staff *Lojman* Matrix, Bolu Commuter *Servis* Optimizer, UHF Uniforms & 6-Point *İlişik Kesme*. |
+| [`research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md) | *Kapalı Sokaklar* Commercial Leasing, *Ciro Kirası* (`MAG vs. %`), Wristband Split & Consignment. |
+| [`research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md) | Winter Ski Room (`ISO 11088 DIN`), Heated Boot Lockers & Kartalkaya Shuttle Anti-Stranding. |
+| [`research037_callcenter_cro_telemarketing_whatsapp_iys_paybylink_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research037_callcenter_cro_telemarketing_whatsapp_iys_paybylink_deep_dive.md) | 40-Seat Hospitality `CRO`, *Devremülk* Telemarketing, `İYS` Gate & WhatsApp 3DS `Pay-by-Link`. |
+| [`research038_iot_bms_smart_campus_5651_cybersecurity_offline_mesh_dr_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research038_iot_bms_smart_campus_5651_cybersecurity_offline_mesh_dr_deep_dive.md) | Smart Campus KNX/BACnet (`-18°C` Frost Guard), M-Bus Leak Cut, 12-VLAN & Patroni Edge DR. |
+| [`research039_halal_family_tourism_ramadan_bayram_smiic_privacy_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research039_halal_family_tourism_ramadan_bayram_smiic_privacy_deep_dive.md) | Conservative Family & Halal Tourism (`OIC/SMIIC 9`), Female-Wing Interlocks & Ramadan *İftar/Sahur*. |
+| [`research040_opus_redteam_phase3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research040_opus_redteam_phase3.md) | Phase-3 Cross-Domain Adversarial Red-Team Audit (`P3-01`..`P3-60` Closed + Chaos `T-16`..`T-40`). |
+| [`research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md) | CAPEX Construction *Taşeron Hakediş*, `GL 258` Capitalization & 120-Point *Geçici Kabul* Engine. |
+| [`research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md) | Reputation (*Şikayetvar* `15m` SLA), In-Stay Recovery, LQA 850-Point Audits & State Protocol VIPs. |
+| [`research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md) | AI Total-RMS (`TRevPAR`/`GOPPAR`), `FPLOS` Matrix, Thermal Mid-Week Solver & Dynamic Comp-Set. |
+| [`research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md) | Wastewater (`AAT`) SCADA, *MoTAT* Medical/Hazardous Waste & 45-Vehicle Fleet (`UTTS`/Snowplow). |
+| [`research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md) | 4-Tier Kids Club (*Smiling Babies / Mamahane*, Dual-RFID Custody, Kiln Tracker & `PEGI` E-Sports). |
+| [`research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md) | 365-Day Synthetic Campus Simulator, 18-Protocol `HIL` Emulator, 32 Invariants & 30-Day Shadow Run. |
+| [`research047_complete_255_report_columns_formulas_filter_encyclopedia.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research047_complete_255_report_columns_formulas_filter_encyclopedia.md) | Complete Column-Level & Formula Encyclopedia for All 255 Reports (`RPT-001`–`RPT-255`). |
+| [`research048_complete_150_table_erd_foreign_key_index_dictionary.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research048_complete_150_table_erd_foreign_key_index_dictionary.md) | Master Data Dictionary, Mermaid ERDs, Foreign Keys & Index Catalog Across 150+ Tables. |
+| [`research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md) | Complete 115-Screen UI Wireframe, Button-Action, Keyboard Shortcut & API Binding Encyclopedia. |
+| [`research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md) | Legacy Migration (`ElektraWeb + Netsis + Riser`), 15-Anomaly Cleansing & Shadow Cutover Playbook. |
+| [`research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_erp_fiscal.md) | Turkish Statutory Tax, GİB UBL-TR, e-Ledger (`e-Defter`), *Konaklama Vergisi* & ERP Baseline. |
+| [`research_timeshare.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_timeshare.md) | Turkish *Devremülk* (`KMK Art. 57–65` & `TKHK Art. 50`) Legal & Operational Baseline. |
+| [`research_redteam_critique.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_redteam_critique.md) | Phase-1 Initial Red-Team Structural Critique & Remediation Notes. |
