@@ -1526,3 +1526,92 @@ All parameters below live in `gov_constant_panel_parameters` (`EXEC-02`), requir
 * **Timeshare (*Devremülk*), HOA & Legal (`WH-33..42`):** `timeshare.tour_checked_in`, `timeshare.contract_signed_cayma_locked`, `timeshare.cayma_14d_unlocked`, `timeshare.contract_rescinded`, `timeshare.senet_paid`, `timeshare.senet_protesto_due`, `timeshare.owner_election_submitted`, `timeshare.rental_pool_settled`, `timeshare.aidat_delinquent_locked`, `timeshare.rofr_listing_created`.
 * **Ashvin Spa, FTR, POS & WMS (`WH-43..54`):** `spa.appointment_booked`, `spa.contraindication_hold_set`, `spa.aile_banyosu_state_changed`, `med.uss_enabiz_transmitted`, `pos.check_opened`, `pos.allergen_conflict_blocked`, `pos.kds_ticket_sla_breached`, `pos.check_closed_fiscal`, `wms.blind_grn_completed`, `wms.haccp_delivery_rejected`, `wms.blast_chill_curve_verified`, `wms.fefo_lot_expiring_soon`.
 * **Housekeeping, SCADA, GRMS, Security & Safety (`WH-55..65`):** `hk.unit_status_changed`, `hk.dnd_48h_welfare_triggered`, `hk.pest_hold_activated`, `scada.geothermal_phe_fouling_alert`, `scada.pool_chemistry_interlock_tripped`, `grms.unit_occupancy_state_changed`, `grms.flood_leak_valve_shutoff`, `security.guard_mandown_alarm`, `security.emergency_mustering_activated`, `ski.missing_skier_mountain_alert`, `dof.capa_escalated`.
+
+
+---
+
+## 35. Domain 24: Multi-Phase Construction CAPEX, Subcontractor *Hakediş*, GVK Art. 42 & `4/10` VAT Tevkifat, SGK *Asgari İşçilik* Gate & 120-Point Unit Commissioning
+*Detailed in [`research041`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md)*
+
+* **Subcontractor Progress Billing (*Taşeron Hakediş & Yeşil Defter*) Engine:**
+  * Computes cumulative verified BoQ quantities (`Metraj Cetveli`), automatically deducting advance amortization (*Avans Kesintisi*), `5%–10%` performance cash retention (*Nakit Teminat*), owner-supplied *E-TUYS* material over-usage (*İhzarat Kesintisi*), site cafeteria/utility deductions, **GVK Art. 42 `5%` Multi-Year Construction Withholding (*Yıllara Sari İnşaat Stopajı*)**, and **GİB `4/10` VAT Reverse-Charge Withholding (*KDV2 Tevkifatı — Code 601*)**.
+* **Mandatory SGK *Borcu Yoktur* & Minimum Labor Ratio (*Asgari İşçilik*) Gate:**
+  * Protects Narven from joint liability under Law No. 5510 Art. 12 by **hard-blocking** monthly *Hakediş* EFT release without a current-month SGK *Borcu Yoktur* certificate (`chk_hakedis_sgk_gate`), and **hard-blocking** final retention release (*Kesin Kabul*) until the official **SGK *İlişiksizlik Belgesi*** is uploaded.
+* **120-Point Digital Apartment Snagging (*Geçici Kabul Punch List*) & Automatic Fixed-Asset Capitalization (`GL 258 -> 252 / 253 / 255`):**
+  * Pin-on-floorplan defect tracking across Engineering, Housekeeping, and Timeshare Quality; upon sign-off, transfers accumulated construction costs from `258 Yapılmakta Olan Yatırımlar` to `252 Binalar`, `253 Tesis/Makine`, and `255 Demirbaşlar` with serialized QR tags and **24-Month Vendor Warranty Guards (`flagging UNDER_VENDOR_WARRANTY on CMMS tickets`)**.
+
+---
+
+## 36. Domain 25: Omnichannel Reputation (`Şikayetvar.com`), Deterministic Root-Cause Attribution, LQA Stealth Mystery Shopper & Ankara–Istanbul State Protocol (`INCOGNITO_ALIAS`)
+*Detailed in [`research042`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md)*
+
+* **Native *Şikayetvar.com* Corporate API & 120-Minute Response SLA Engine:**
+  * Matches incoming *Şikayetvar*, Google, TripAdvisor, Booking.com, and ETS/Jolly reviews to `iam_master_identities`, assembling the guest/owner's complete stay, folio, POS, spa, or *Devremülk* *Senet* dossier and tracking resolution to maximize the resort's **Şikayetvar A+ Brand Score**.
+* **Deterministic Multi-Module Root-Cause Attribution Graph:**
+  * Joins review sentiment directly to the exact `physical_unit_id`, plumbing/HVAC riser (`auto-spawning a CMMS Odor/Noise ticket if >=2 guests in the same riser complain within 14 days`), Room Attendant/Inspector, POS Check, KDS Station/Line Cook, Spa Therapist, or Timeshare Sales Closer.
+* **LQA 800-Point Luxury Audit & Stealth Mystery Shopper (*Gizli Müşteri*) Mode:**
+  * `is_lqa_mystery_shopper = TRUE` is visible strictly to L4 Board (`invisible to GM and staff during the stay`), followed by automated cross-verification comparing the auditor's observed wait times against SIP PBX ring logs, KDS-to-door RFID timestamps, and check-in durations.
+* **Ankara–Istanbul Corridor State Protocol (*Devlet Protokolü*) & Celebrity `INCOGNITO_ALIAS` Mode:**
+  * Replaces a Minister's, Ambassador's, or Celebrity's real name with a system-generated pseudonym across all staff screens (`FO`, `HK`, `POS`, `KDS`) while still transmitting the true encrypted TCKN/Passport strictly to Jandarma KBS via an L3/Security Chief isolated channel; manages close-protection (*Koruma Ekibi*) adjacent unit pairing, duty weapon-safe custody, and official banquet protocol seating precedence.
+
+---
+
+## 37. Domain 26: AI Total-RMS (`GOPPAR` Bid-Price `FPLOS` Hurdles, Midweek Thermal Cure Orphan-Night Solver & Group *BlockBuster* Displacement)
+*Detailed in [`research014`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research014_rms_yield_fixed_assets_quality_reputation.md) & [`research043`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md)*
+
+* **Unconstrained Demand Reconstruction (`EM + Regrets`) & Stochastic Bid-Price `FPLOS` String Generator:**
+  * Logs web booking-engine regrets, unbooked CRO `cro_quote_cards`, and waitlist denials to compute the marginal shadow value $\pi_{c, t}$ per unit category/night and output 14-bit **Full-Pattern Length-of-Stay (`FPLOS`)** binary accept/reject strings (`01111111111111`) optimizing **Total Net Contribution Margin (`GOPPAR` = Net Room + Expected F&B/Spa/Market Margin - Variable Turnover Cost)**.
+* **Midweek Orphan-Night & Thermal Cure Yield Solver (`Mon–Thu Trough Filler`):**
+  * Automatically pairs Monday–Thursday orphan nights (created when Timeshare Owners split their weeks and use Friday–Sunday) into dynamically priced **4-Night Midweek Thermal & FTR Cure Packages**, **Retiree Hydrotherapy Escapes**, and **Forest Workation Bundles** without discounting peak weekend BAR.
+* **MICE, Congress & Sports Camp *BlockBuster* Total-GOP Displacement Analyzer:**
+  * Computes exact displaced transient room + thermal ancillary + F&B margin vs proposed group room + DDP banquet + AV contribution margin to output the **Minimum Break-Even Group Rate**.
+
+
+---
+
+## 38. Phase-3 Cross-Domain Red-Team S0/S1 Verification Matrix (`P3-01` to `P3-20`)
+*Detailed in [`research040_opus_redteam_phase3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research040_opus_redteam_phase3.md)*
+
+| Finding ID | Severity | Cross-Domain Vulnerability / Statutory Trap | Architectural Fix Enforced in Panoptes |
+| :--- | :---: | :--- | :--- |
+| **`P3-01`** | **S0** | *Kapalı Sokaklar* `Model A` Pass-Through (`GL 329.90`) unbacked credit & chargeback exposure | Requires `available_preauth_or_deposit >= purchase_try`, blocks `Window 1` routing, and retains a rolling 60-day `5%` chargeback reserve on tenant payouts. |
+| **`P3-02`** | **S0** | Bundling room/meals inside `0% KDV` (`KDV 13/l`) Health Tourism cure packages | `trg_unbundle_health_tourism_package` splits `0% KDV` FTR procedures (`Window 3`) from `10% KDV + 2% Konaklama Vergisi` room/board (`Window 1/2`). |
+| **`P3-03`** | **S0** | Splitting `DBL` rate 50/50 or leaking spouse name on *TİTCK* Pharma Sponsor e-Fatura | Bills exact contracted `SGL` rate to Pharma Sponsor (`Window 1`), bills `DBL - SGL` (`Refakatçi Farkı`) to Doctor (`Window 2`), and strips non-HCP names from UBL-TR XML. |
+| **`P3-04`** | **S0** | Tour Operator EUR advance amortization (`GL 340`) without *Kur Farkı* FX adjustment | Tracks dual-currency tranches (`original_fx_rate` vs `invoice_fx_rate`) and posts statutory *Avans Kur Farkı* lines under KDV Art. 24/c. |
+| **`P3-05`** | **S0** | Minors (`< 18y / < 216 mos`) signing Zipline, Ski Room, or Equestrian waivers (`TMK Art. 16`) | `fn_enforce_minor_guardian_waiver()` hard-blocks tablet signature pad for `<216 mos` unless co-signed via Parent Wristband NFC tap or Super-App biometric OTP. |
+| **`P3-06`** | **S0** | Missing Stamp Tax (*488 Sayılı Damga Vergisi — 9.48‰ / 1.89‰*) on B2B, Lease & *Taşeron* contracts | Added sequential `fin_stamp_tax_register` (*Elektronik Damga Vergisi Defteri*) computing base + surety (*Kefalet*) rates up to statutory per-paper ceilings. |
+| **`P3-07`** | **S0** | Timeshare Rental Pool (*Kiralama Havuzu*) *GMSİ 20% Stopaj* vs *Aracılık Komisyonu* mismatch | Supports both `MODE_1_AGENCY_COMMISSION` (`20% KDV` commission invoice) and `MODE_2_SUBLEASE_GIDER_PUSULASI` (`20% GVK 94/5 Stopaj`) via Constant Panel. |
+| **`P3-08`** | **S0** | Offline DESFire EV3 wristband purse spend during lost-band freeze window | Broadcasts `<50ms` LAN UDP/MQTT multicast blacklists + monotonic AES-128 CMAC `Application Transaction Counter (ATC)` verification. |
+| **`P3-09`** | **S1** | Lock-Off shared utility meter (`2+1 Owner` + `1+0 Transient Hotel Guest`) | Applies heated floor-area (`m²`) $\times$ occupied-hour pro-rata split capped at KMK daily utility ceiling when child units share a riser meter. |
+| **`P3-10`** | **S1** | Women's Thermal Wing maintenance vs unbadged guest resting in Hammam/Steam Room | Requires Female Supervisor to tap **3 sequential wall NFC terminals (`SWEEP-1..3`)** from innermost cabin to door within 4m before unlocking for escorted technician. |
+| **`P3-11`** | **S1** | Pro Sports Camp laundry washing player vests with Lithium-Ion GPS pods inside | Blocks washer start until all **Catapult/STATSports GPS pods** are scanned into the **Team Charging Dock Matrix (`sports_gps_pod_dock`)**. |
+| **`P3-12`** | **S1** | Smart-Room `TEMPORARY_AWAY` HVAC setback while grandparent/infant remains in room | Triggers `-1.5°C` setback only when `checked_in_companions == active_external_zone_wristbands` **AND** room mmWave/PIR sensor is clear for `>15m`. |
+| **`P3-13`** | **S1** | Check-out Smart TV credential wipe failure if TV was unplugged by guest | Places mandatory `TV_FACTORY_RESET_VERIFY` step on Room Attendant turnover checklist (`OPS-02`) if `ACK_WIPED` is not received within 60s. |
+| **`P3-14`** | **S1** | Ramadan *Sahur* `03:15 AM` delivery ringing apartment doorbell & waking children | Forces `SILENT_THERMAL_BOX_DROP + APP_PUSH_ONLY` and hardware-inhibits KNX doorbell chimes between `01:00–06:00 AM`. |
+| **`P3-15`** | **S1** | Guest checking out early with unreturned `45,000 TRY` rental skis in car trunk | Hard-blocks `FO-06` and `IPTV-05` check-out (`ERR_UNRETURNED_SKI_EQUIPMENT_HOLD`), holds deposit, and alerts Main Gate ANPR barrier. |
+| **`P3-16`** | **S1** | Construction subcontractor workers eating at staff cafeteria without billing | Contractor cafeteria taps (`OPS-13`) auto-accumulate into `capex_subcontractor_hakedis.material_and_utility_deduction_try`. |
+| **`P3-17`** | **S1** | Scrapping or selling an *E-TUYS* `0% VAT` (`KDV 13/d`) asset within 5 years | `disposal_lock_until` hard-blocks asset write-off, sale, or transfer for 5 years from acquisition date. |
+| **`P3-18`** | **S1** | Purchasing wild foraged mushrooms (*Kanlıca*) via *e-Müstahsil* without inspection | Hard-blocks `FOREST_FORAGED` dock acceptance without certified food engineer / mycologist species sign-off + photo (`ISO 22000`). |
+| **`P3-19`** | **S1** | State Protocol `INCOGNITO_ALIAS` guest calling `112/999` or entering *Revir* | `Ring 0` Life-Safety Override immediately reveals true medical profile, blood type, and allergies to authorized clinical/emergency responders. |
+| **`P3-20`** | **S1** | Secondary resale closing date falling mid-stay while seller is checked in | Blocks `devir_tarihi` during an active/checked-in stay, scheduling atomic deed cutover for `checkout_date + 1`. |
+
+---
+
+## 39. Complete Supplement of Deep-Dive Specification Files (`research028` to `research043`)
+
+31. [`llm-notes/research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md) — TİTCK Pharma Congress Firewall, PCO Sub-Blocks, Turkish Weddings (*Takı Kasası* & Weather Backup Hold) & Tour Operator EB Advance Amortization
+32. [`llm-notes/research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md) — International Health Tourism (`KDV 13/l` 0% VAT & `KVK 10/1-ğ`), MoH *USS / E-Nabız*, SGK *Medula*, Geriatric Fall-Risk Rehab & Pro Sports High-Altitude Camps
+33. [`llm-notes/research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md) — VIP Forest Villas (30-Burn Chimney Lock & Butler Pods), Equestrian Welfare Gate, *GİB e-Müstahsil* Villager Sourcing & Pet Hotel (*Pati Kasabası*)
+34. [`llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md) — Ministry of Trade *DYS / Karar 5448* Grants, *E-TUYS Yatırım Teşvik* (`KDV 13/d` & `KVK 32/A`) & 7-Authority Ministry Inspection Readiness Simulator
+35. [`llm-notes/research032_procurement_wms_costcontrol_butchery_central_kitchen_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research032_procurement_wms_costcontrol_butchery_central_kitchen_deep_dive.md) — Central Commissary Kitchen, ISO 22000 `Cook-Chill` Printer Lock, Butchery/Fishery Yield Math, 3s BLE Bar Bottle Weighing & Stewarding CGS Breakage
+36. [`llm-notes/research033_accounting_finops_usali_thp_e_transformation_treasury_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research033_accounting_finops_usali_thp_e_transformation_treasury_deep_dive.md) — USALI 12th Ed. (`Schedules 1–14`) <-> Turkish THP (`100–799`), `741/761/771` Reflections, *e-Gider Pusulası*, *e-Defter Berat* & *VUK 298-Ç / TMS 29* Inflation Accounting
+37. [`llm-notes/research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md) — Employee Dormitories (*Lojman* Anti-Sleep-Clash), Shift-Synced Commuter Shuttles (*Personel Servisi*), UHF-RFID Uniforms & 6-Point *Zimmet* Clearance Gate
+38. [`llm-notes/research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md) — *Kapalı Sokaklar* Commercial Town Leasing, VUK Double-VAT Firewall (`Model A Pass-Through` vs `Model B Hakediş`) & 5th-of-Month *Ciro Kirası* Netting
+39. [`llm-notes/research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md) — Winter Ski Room, Deterministic ISO 11088 DIN Binding Torque Calculator, Kartalkaya Mountain Bus Roll-Call & GPS *Après-Ski* Thermal Sync
+40. [`llm-notes/research037_callcenter_cro_telemarketing_whatsapp_iys_paybylink_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research037_callcenter_cro_telemarketing_whatsapp_iys_paybylink_deep_dive.md) — `444/0850` CRO Call Center, `<200ms` 5-Cohort CTI Screen-Pop, 3-Tier WhatsApp Quote Cards, Zero-Voice-PAN 3DS/DTMF & Turkish *İYS* Pre-Dial Firewall
+41. [`llm-notes/research038_iot_bms_smart_campus_5651_cybersecurity_offline_mesh_dr_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research038_iot_bms_smart_campus_5651_cybersecurity_offline_mesh_dr_deep_dive.md) — 8-State Smart Apartment GRMS (`KNX/M-Bus`), 7-VLAN Segmentation, Per-Room `PPSK` Casting Isolation, IPTV Wipe, 5651 TÜBİTAK WORM & Blizzard Edge DR
+42. [`llm-notes/research039_halal_family_tourism_ramadan_bayram_smiic_privacy_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research039_halal_family_tourism_ramadan_bayram_smiic_privacy_deep_dive.md) — *TS OIC/SMIIC 9* Family Privacy, Double-Door Sightline Airlocks, Women's Wing Escort Protocol, Ramadan 1,800-Cover *İftar* Wave Solver & *Sahur* Logistics
+43. [`llm-notes/research040_opus_redteam_phase3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research040_opus_redteam_phase3.md) — Phase-3 Cross-Domain Adversarial Red-Team Audit (`P3-01` to `P3-20` Findings, Statutory Citations & Production SQL Guardrails)
+44. [`llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md) — Multi-Phase Construction CAPEX, Subcontractor *Hakediş*, `4/10` VAT Tevkifat, GVK Art. 42 `5%` Stopaj, SGK *Asgari İşçilik* Gate & Unit Commissioning (`258 -> 252/255`)
+45. [`llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md) — *Şikayetvar.com* 120m SLA Engine, Multi-Module Root-Cause Attribution, LQA Stealth Mystery Shopper & Ankara–Istanbul State Protocol (`INCOGNITO_ALIAS`)
+46. [`llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md) — AI Total-RMS, EM Unconstrained Demand, Bid-Price `FPLOS` 14-Bit Hurdles, Midweek Thermal Cure Orphan-Night Solver & *BlockBuster* GOP Displacement
