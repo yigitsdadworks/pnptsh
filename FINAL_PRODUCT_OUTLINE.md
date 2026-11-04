@@ -143,6 +143,20 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-211`..`RPT-235` (Executive Flash, Board Pack, USALI GOPPAR Waterfall, AI Anomaly Digest, ISO DÖF Aging, 7-Ministry Readiness Audit, Holding Elimination Trial Balance).
 * **Owned Tables:** `gov_parameter_snapshots`, `gov_ast_pricing_rules`, `gov_maker_checker_proposals`, `gov_soft_delete_tx_log`, `gov_qms_dof_actions`, `gov_license_certificate_vault`, `gov_nightly_invariant_audit_runs`, `holding_intercompany_clearings`, `pii_vault.pii_subject_keys`, and ClickHouse `ch.fact_godview_state_1m`.
 
+### 2.7 Executive & Governance Feature Elimination Checklist (`EXEC-F01` to `EXEC-F10`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`EXEC-F01`** | **L4 Constant Panel & Sandboxed AST Engine** | Stores 80+ statutory tax/operational constants & JSON pricing formulas with zero code deploys. | **CORE** |
+| **`EXEC-F02`** | **Maker-Checker Dual Control (`Draft -> Approve`)** | Requires higher-tier 2FA approval (`EXEC-03`) for rebates `>5,000 TRY`, rate overrides, and *Aidat* runs. | **CORE** |
+| **`EXEC-F03`** | **Universal Soft-Delete & `tx_id` Group Restore** | Blocks physical `DELETE` on config tables; allows 1-click L4 rollback of accidental batch deletes. | **CORE** |
+| **`EXEC-F04`** | **KVKK Per-Subject Crypto-Shredding Vault** | Encrypts PII in `pii_vault.*` with per-subject keys (`pii_subject_keys`) destroyed upon retention expiry. | **CORE** |
+| **`EXEC-F05`** | **Omniscient "God View" 3D Campus & Flight Recorder** | 18-widget live canvas + 24-hour 1-minute time-machine slider (`ch.fact_godview_state_1m`). | **PHASE-2** |
+| **`EXEC-F06`** | **Zero-PII AI Copilot (`45 Tools T01–T45`)** | Natural-language BI & anomaly assistant querying strictly `ai_ro_*` read-only tokenized views. | **PHASE-2** |
+| **`EXEC-F07`** | **20 Frontier ML Forecasting Models (`M01–M20`)** | Demand, cancellation, buffet cover, PHE fouling $R_f$, and churn sentiment predictors. | **PHASE-2** |
+| **`EXEC-F08`** | **7-Ministry 120-Second Inspection Gate Binder** | 65 daily statutory SQL assertions + 1-click signed PDF/ZIP dossier for arriving ministry inspectors. | **CORE** |
+| **`EXEC-F09`** | **ISO 9001/22000/14001/27001 `DÖF` & License Vault** | Corrective action (`DÖF`) tracker + 90/60/30-day renewal radar for operating/ministry licenses. | **CORE** |
+| **`EXEC-F10`** | **Multi-Property Holding Consolidation & Blueprints** | Inter-company ClubPoints/voucher clearing (`GL 136/336`) and 4 turnkey onboarding blueprints. | **OPTIONAL** |
+
 ---
 
 # PART II: COMMERCIAL, REVENUE, DISTRIBUTION & GUEST ACQUISITION DEPARTMENTS
@@ -184,6 +198,17 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-076`..`RPT-090` (365-Day Pickup & Pace Matrix, Unconstrained Regret/Denial Log, `TRevPAR` vs. `GOPPAR` Segment Yield, Group Displacement Audit, Comp-Set Rate Parity Matrix).
 * **Owned Tables:** `rms_demand_forecasts`, `rms_fplos_hurdle_matrix`, `rms_compset_rate_shopper`, `rms_group_displacement_evals`.
 
+### 3.7 Revenue Management Feature Elimination Checklist (`RMS-F01` to `RMS-F07`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`RMS-F01`** | **Completed-Month Child-Age AST Pricing** | Computes exact integer months (`fn_age_completed_months`) for `Infant / Child 1 / Child 2 / Adult` rates. | **CORE** |
+| **`RMS-F02`** | **Sub-Floor Cost Hurdle Quarantine** | Blocks pushing or accepting any rate below the L4 Minimum Cost Floor (`crs_channel_rate_hurdle_guard`). | **CORE** |
+| **`RMS-F03`** | **AI Total-RMS (`TRevPAR / GOPPAR`) Bid-Price Solver** | Optimizes room hurdles by factoring in ancillary Spa/F&B margin and variable HK/utility cost. | **PHASE-2** |
+| **`RMS-F04`** | **14-Bit `FPLOS` Stay-Pattern Hurdle Matrix** | Automatically closes unprofitable 1-night Saturday stays while keeping 3–7 night stays open. | **CORE** |
+| **`RMS-F05`** | **Thermal Mid-Week Orphan-Night Cure Bundler** | Auto-packages idle Mon–Thu apartments with Ashvin balneotherapy cures (`Sun–Thu` / `Mon–Fri`). | **CORE** |
+| **`RMS-F06`** | **MICE & Sports Group Displacement (*BlockBuster*)** | Calculates exact transient GOP displaced by a proposed group block to set the walk-away floor rate. | **PHASE-2** |
+| **`RMS-F07`** | **Dynamic Thermal & Ski Comp-Set Rate Shopper** | Benchmarks rates against Bolu/Sapanca/Afyon thermal resorts (`May–Oct`) and Kartalkaya ski (`Dec–Mar`). | **OPTIONAL** |
+
 ---
 
 ## Chapter 4: Central Reservations (`CRS`), 2-Way OTA Channel Manager, Direct Web Booking Engine (`IBE`) & 40-Seat Call Center (`CRO`) Department
@@ -221,6 +246,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 4.6 Department Reports & Owned Database Tables
 * **Reports:** `RPT-061`..`RPT-075` (Channel Mix & Net ADR after OTA Commission, VCC Uncharged Aging, CRO Agent Conversion & Talk-Time Leaderboard, Abandoned Cart Recovery, `İYS` Consent Audit).
 * **Owned Tables:** `crs_channel_mappings`, `crs_ari_push_log`, `crs_ota_vcc_cards`, `cro_call_sessions`, `cro_whatsapp_quotes`, `cro_commission_ledger`, `crm_communication_consents`.
+
+### 4.7 CRS, Channel Manager & Call Center (`CRO`) Feature Elimination Checklist (`CRS-F01` to `CRS-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`CRS-F01`** | **Native 2-Way OTA & Turkish Operator Channel Mgr** | Sub-5s ARI sync with Booking, Expedia, ETS, Jolly, Tatilbudur, Setur, HalalBooking, Paximum. | **CORE** |
+| **`CRS-F02`** | **OTA Virtual Credit Card (`VCC`) Window-1 Isolation** | Locks OTA VCC strictly to `Window 1` (`Room+Tax`), routing extensions/minibar to `Window 2` (`P3-16`). | **CORE** |
+| **`CRS-F03`** | **Direct Web Booking Engine (`IBE`) & Cure Builder** | Commission-free direct booking with child-age month calculator, Lock-Off picker, and cure bundles. | **CORE** |
+| **`CRS-F04`** | **`<200ms` SIP CTI Screen-Pop (`40-Seat CRO`)** | Pops Golden Profile, stay history, *Devremülk* deeds, and `İYS` consent badge on inbound ring. | **CORE** |
+| **`CRS-F05`** | **WhatsApp 3-Tier Interactive Carousel & 3DS Link** | Sends Good/Better/Best quote cards with `3/6/9 Taksit` tables and live 3D Secure payment tracking. | **CORE** |
+| **`CRS-F06`** | **`İYS` Pre-Dial & Mid-Batch Opt-Out Firewall** | Blocks outbound telemarketing calls/messages if `iys.org.tr` consent is absent or revoked (`T-15`). | **CORE** |
+| **`CRS-F07`** | **Multi-Touch CRO Commission Split (`50/20/30%`)** | Splits agent commission across Quote Originator (`50%`), Talk-Time Assist (`20%`), and Closer (`30%`). | **PHASE-2** |
+| **`CRS-F08`** | **Google Hotel Ads / Meta Commission-Per-Stay Bidding** | Automated metasearch bidding weighted by net post-cancellation stay margin. | **OPTIONAL** |
 
 ---
 
@@ -266,6 +303,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 5.6 Department Reports & Owned Database Tables
 * **Reports:** `RPT-091`..`RPT-105` (MICE Function Space Utilization, BEO Kitchen/Beverage Profit Margin, Tour Operator Allotment Pickup & EB Advance Burn-Down, *TİTCK* Congress Compliance Audit, Sports Camp Pitch & Recovery Log).
 * **Owned Tables:** `mice_function_space_dag`, `mice_events_beo_versions`, `mice_group_subblocks`, `mice_wedding_safe_custody_logs`, `b2b_tour_operator_contracts`, `b2b_eb_advance_amortizations`, `sports_camp_pitch_telemetry`.
+
+### 5.7 B2B, MICE, Congress, Wedding & Sports Camp Feature Elimination Checklist (`MICE-F01` to `MICE-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`MICE-F01`** | **Tour Operator `EB1..EB3` Advance Burn-Down** | Tracks pre-season agency cash advances (`GL 380.02`) and deducts agreed % per stay invoice. | **CORE** |
+| **`MICE-F02`** | **Early-Booking (`EB`) Anti-Name-Swap Repricer** | Blocks agency guest name-swaps after `EB` cutoff unless repriced to current BAR (`T-17`). | **CORE** |
+| **`MICE-F03`** | **Combinable Hall DAG & Redline BEO Publisher** | Prevents booking `Hall A` while `Grand Ballroom (A+B+C)` is held; pushes live BEO diffs to KDS. | **CORE** |
+| **`MICE-F04`** | ***TİTCK* Pharma Congress `DBL-SGL` & XML Sanitizer** | Splits `DBL-SGL` companion diff to `Window 2` and strips companion PII from Sponsor UBL XML (`P3-03`). | **CORE** |
+| **`MICE-F05`** | **PCO Multi-Sponsor Sub-Block Inventory Manager** | Lets Professional Congress Organizers manage sub-allocations per pharma sponsor (`Bayer, Pfizer`). | **PHASE-2** |
+| **`MICE-F06`** | **Wedding *Takı Kasası* Dual-RFID Safe & CCTV Lock** | Requires simultaneous Family + Duty Manager NFC tap (`<=5s`) + automatic RTSP video bookmark. | **CORE** |
+| **`MICE-F07`** | **Pro Football Camp Pitch (`STIMP`) & Kit-Bag Tracker** | Logs grass pitch telemetry, cryotherapy blocks, and `1/N` player-number laundry mesh bags. | **OPTIONAL** |
+| **`MICE-F08`** | **B2B Agency Extranet & Pre-Checkout Voucher Diff** | Self-service portal for agencies to upload rooming lists and reconcile voucher rate discrepancies. | **PHASE-2** |
 
 ---
 
@@ -322,6 +371,22 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-001`..`RPT-060` (In-House Guest Ledger, `KBS` Police Discrepancy Matrix, Arrivals/Departures Wave, Lock-Off Yield Comparison, Cashier Shift Z-Report, Foreign Currency Exchange Log, Rebate/Allowance Maker-Checker Log, VIP Protocol Roster, *Şikayetvar* SLA & Root-Cause Attribution).
 * **Owned Tables:** `inv_physical_nodes`, `inv_lockoff_edges`, `inv_category_day_ledger`, `pms_reservations`, `pms_reservation_companions`, `pms_wristband_credentials`, `pms_folios`, `pms_folio_windows`, `pms_folio_postings`, `kbs_transmission_log`, `gx_concierge_threads`, `gx_reputation_sikayetvar_tickets`, `gx_lqa_audit_runs`.
 
+### 6.7 Front Office & Guest Relations Feature Elimination Checklist (`FO-F01` to `FO-F12`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`FO-F01`** | **Recursive Lock-Off Villa/Apartment DAG (`coexist_key`)** | Atomically locks Parent (`3+1`) when Child (`2+1` or `1+0`) is booked, and vice versa (`INV-10`). | **CORE** |
+| **`FO-F02`** | **Optical MRZ + ICAO 9303 NFC Scan & `<60s` `KBS` Gate** | Validates `fn_tckn_is_valid` and transmits all occupants (including infants) to Jandarma `KBS`. | **CORE** |
+| **`FO-F03`** | **MIFARE DESFire EV3 Single-Wristband Provisioning** | Encodes AES-128 room key, turnstile pass, age/gender bits, and POS wallet (`<50ms` LAN freeze). | **CORE** |
+| **`FO-F04`** | **4-Window Tax-Isolated Split Folio Engine** | Routes Room/VCC (`W1`), Extras (`W2`), `0% VAT KDV 13/l` (`W3`), and Sponsor/HOA (`W4`). | **CORE** |
+| **`FO-F05`** | **Beko 300 TR / Ingenico GMP3 ØKC Hardware Lock** | Blocks manual credit-card settlement without an encrypted hardware RRN/Approval packet. | **CORE** |
+| **`FO-F06`** | **450-Unit Friday/Sunday Mass Turnover Wave Controller** | Pre-assigns units, pre-encodes wristband packets, and staggers SMS room-ready wave releases. | **CORE** |
+| **`FO-F07`** | **Zero-Downtime Online Night Audit (`Pinned Snapshot`)** | Runs 20-step rollover + 32 invariants at `03:00 AM` without freezing POS or reception terminals. | **CORE** |
+| **`FO-F08`** | **Household Graph & Shared-Phone Disambiguator** | Prevents merging father/adult-son profiles sharing one mobile number during ElektraWeb import. | **CORE** |
+| **`FO-F09`** | **In-Stay 30m Sentiment Pulse & *Şikayetvar* `15m` Bridge**| Intercepts $\le 3$-star in-stay pulses before public posting; syncs *Şikayetvar* with stay logs. | **PHASE-2** |
+| **`FO-F10`** | **LQA 850-Point Mystery Shopper Self-Audit App** | Tablet checklist for GR to run unannounced luxury quality audits attributed to specific shifts. | **OPTIONAL** |
+| **`FO-F11`** | **State Protocol `Ring-0 INCOGNITO_ALIAS_MODE`** | Masks Cabinet Minister/Judge names on staff screens (`Guest #P-904`) while preserving `KBS`/`Revir`. | **OPTIONAL** |
+| **`FO-F12`** | **FIAS SIP PBX 3-Strike Wake-Up Welfare Escalation** | Dispatches Bellboy welfare check if a guest's scheduled wake-up call goes unanswered 3 times. | **PHASE-2** |
+
 ---
 
 ## Chapter 7: Housekeeping (`HK`), 68-Item *Daire Demirbaş* Audits & Industrial UHF-RFID Laundry Department
@@ -360,6 +425,17 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-166`..`RPT-180` (Mass Turnover Completion Velocity, Maid Productivity & Inspection Failure Rate, *Daire Demirbaş* Breakage/Missing Recovery, 48h DND Welfare Audit, UHF Linen Wash-Cycle & Shrinkage Matrix).
 * **Owned Tables:** `ops_hk_turnover_waves`, `ops_hk_room_tasks`, `ops_hk_demirbas_checklists`, `ops_hk_lost_and_found`, `ops_laundry_uhf_items`, `ops_laundry_portal_scans`.
 
+### 7.7 Housekeeping & Laundry Feature Elimination Checklist (`HK-F01` to `HK-F07`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`HK-F01`** | **450-Unit Mass Turnover Effort-Credit Balancer** | Dynamically assigns apartments (`1.0–4.0 cr`) to maids prioritized by live ANPR guest arrivals. | **CORE** |
+| **`HK-F02`** | **68-Item *Daire Demirbaş* Tablet Audit & Photo Dispute** | Verifies kitchen/appliance inventory at checkout and pushes damage photos to Cashier (`PMS-06`). | **CORE** |
+| **`HK-F03`** | **48-Hour Continuous DND Two-Person Welfare Check** | Triggers mandatory `HK Supervisor + Security` welfare check after 48h uninterrupted DND. | **CORE** |
+| **`HK-F04`** | **Hypoallergenic HEPA / Synthetic Pillow QR Purge Gate** | Blocks `VACANT_INSPECTED` for allergy bookings until supervisor scans HEPA/pillow kit QR. | **PHASE-2** |
+| **`HK-F05`** | **UHF-RFID Bulk Laundry Portal (`200 Items / 2s`)** | Tracks exact wash cycles per sheet/towel, par shortages, and auto-retires at 120 washes. | **PHASE-2** |
+| **`HK-F06`** | **Sports Camp Laundry Lithium-Ion GPS Pod Gate** | Blocks washing team kit bags until all athlete Li-Ion GPS pods are scanned out (`T-27`). | **OPTIONAL** |
+| **`HK-F07`** | **AI Photo Recognition Lost-and-Found Matcher** | Matches guest lost-item descriptions against maid-uploaded found-item photos and shipping flow. | **OPTIONAL** |
+
 ---
 
 ## Chapter 8: Digital Guest & Owner Experience (Super-App PWA, Self-Service Kiosks & In-Room Smart TV `IPTV`) Department
@@ -390,6 +466,17 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 8.4 Department Reports & Owned Database Tables
 * **Reports:** `RPT-236`..`RPT-242` (Kiosk Check-In Adoption & Hopper Stock, Digital Key Usage, Super-App Ancillary Conversion, Smart TV Credential Wipe Compliance Audit).
 * **Owned Tables:** `kiosk_wristband_dispensers`, `it_iptv_room_terminals`, `gx_app_push_notifications`, `pbx_wakeup_calls`.
+
+### 8.5 Digital Guest Experience Feature Elimination Checklist (`DIG-F01` to `DIG-F07`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`DIG-F01`** | **Pre-Arrival Mobile Check-In, MRZ & ANPR Plate Entry** | Lets families scan IDs and enter license plates 24h before arrival (`APP-02`) for express gate entry. | **CORE** |
+| **`DIG-F02`** | **Family Wristband Spend & Gaming Screen-Time Sliders** | Parents adjust each child's daily TRY spend cap and E-Sports minutes in real time (`APP-03`). | **CORE** |
+| **`DIG-F03`** | **Deeded Owner Self-Service Portal (`APP-04`)** | Owners elect stay/Split-Week/ClubPoints, view live M-Bus sub-meters, pay *Aidat*, and track Rental Pool. | **CORE** |
+| **`DIG-F04`** | **In-Apartment *Kasaba Market* & Firewood Delivery** | Grocery and fireplace wood ordering (`APP-06`) with `+15%` variable-weight pre-auth buffer (`T-28`). | **CORE** |
+| **`DIG-F05`** | **Dual-Hopper Wristband Dispenser Lobby Kiosk (`KSK-01`)**| Self-service MRZ/NFC scan + `KBS` + Adult/Child wristband dispensing in `<45 seconds`. | **PHASE-2** |
+| **`DIG-F06`** | **Apple Wallet & Google Wallet NFC Express Room Key** | Provisions smartphone/watch NFC room & turnstile passes alongside physical wristbands. | **OPTIONAL** |
+| **`DIG-F07`** | **Smart TV (`IPTV`) Folio Checkout & Auto Privacy Wipe** | Living-room TV folio settlement + mandatory `<3s` checkout wipe of Netflix/YouTube tokens. | **CORE** |
 
 
 ---
@@ -437,6 +524,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 9.6 Department Reports & Owned Database Tables
 * **Reports:** `RPT-106`..`RPT-120` (*Tapu* Fraction Utilization & Unsold Matrix, Sales Tour `VPG` [Volume Per Guest] & Rep/T.O. Conversion, 14-Day *Cayma* Escrow Aging, *Senet* Maturity & Bank Collection Portfolio, Secondary Resale & Upgrade Equity Roll-Forward).
 * **Owned Tables:** `ts_deeded_fractions`, `ts_sales_tours`, `ts_contracts`, `ts_cayma_escrow_ledger`, `ts_promissory_notes`, `ts_rofr_resale_listings`.
+
+### 9.7 Timeshare (*Devremülk*) Sales & Contract Feature Elimination Checklist (`TSS-F01` to `TSS-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`TSS-F01`** | **30,000-Fraction *Tapu* Unity Matrix ($\le 1.000000$)** | Manages `1/26` and `1/52` deeded shares per apartment/week with hard over-sale trigger block. | **CORE** |
+| **`TSS-F02`** | **Sales Tour Reception, Fair *Çark* & `T.O.` Tracker** | Assigns reps by fair rotation, tracks 90m tour timers, Take-Over closers, and gift vouchers. | **CORE** |
+| **`TSS-F03`** | ***6502 TKHK* 16-pt Handwritten Date/Signature OCR Gate** | Verifies buyer's handwritten date and *"Elden teslim aldım"* clause before activating contract. | **CORE** |
+| **`TSS-F04`** | **Mandatory 14-Day *Cayma Hakkı* `100%` Escrow Lock** | Freezes all funds/notes collected during the 14-day cooling-off window in `GL 380.09 Escrow`. | **CORE** |
+| **`TSS-F05`** | **Off-Plan 36-Month *Bina Tamamlama Sigortası* Gate** | Blocks off-plan contract creation without an active Building Completion Insurance policy. | **CORE** |
+| **`TSS-F06`** | **Physical *Senet* Barcode Safe & Bank Protest Recall** | Tracks physical note safe slots and fires automatic `TTK Art. 714` bank protest recall on direct wires (`P3-31`). | **CORE** |
+| **`TSS-F07`** | **Secondary Resale Desk & Corporate `ROFR` (*Önalım*)** | Evaluates 30-day corporate buyback floor and processes `1+1 -> 3+1` equity trade-in upgrades. | **PHASE-2** |
+| **`TSS-F08`** | **Installment-Linked Commission Vesting & Clawback** | Vests sales commissions post-*Cayma* and prorates by collected down-payment/installments. | **CORE** |
 
 ---
 
@@ -489,6 +588,19 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 10.6 Department Reports & Owned Database Tables
 * **Reports:** `RPT-121`..`RPT-135` (KMK *Aidat* Collection & Simple `5%` Penalty Aging `MV-03`, ClubPoints IFRS 15 Liability Roll-Forward `MV-05`, RCI Exchange Bank Balance, Apartment M-Bus Sub-Meter Recovery, Rental Pool Owner Settlement & `GVK 70 Stopaj` Worksheet `MV-12`, Legal *İcra* Docket Aging).
 * **Owned Tables:** `ts_owner_elections`, `ts_clubpoints_ledger`, `ts_rci_exchange_deposits`, `ts_kmk_aidat_ledgers`, `ts_rental_pool_consignments`, `ts_legal_icra_dockets`, `ts_deceased_estate_heirs`, `iot_mbus_meter_readings`.
+
+### 10.7 Member Services, Vacation Club & KMK HOA Feature Elimination Checklist (`HOA-F01` to `HOA-F09`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`HOA-F01`** | **Annual Owner Election & Split-Week (`3+4`) Engine** | Lets owners occupy 7N, split into `3N Weekend + 4N Midweek`, convert to Points, or consign. | **CORE** |
+| **`HOA-F02`** | **KMK Annual *Aidat* Billing & Simple `5%/Mo` Penalty** | Enforces *KMK Art. 20* simple monthly `5%` penalty capped at `100%` principal (`zero compound`). | **CORE** |
+| **`HOA-F03`** | **Overdue *Aidat* Check-In & Exchange Arrears Gate** | Blocks check-in, RCI banking, and Rental Pool consignment until overdue *Aidat* is cleared. | **CORE** |
+| **`HOA-F04`** | **Checkout M-Bus Utility Sub-Meter Billing** | Reads apartment ultrasonic heat (`kWh`) & hot/cold water (`m³`) at check-in/out (`P3-09` cap). | **CORE** |
+| **`HOA-F05`** | **Owner Rental Pool & `20% GVK Art. 70` Stopaj Engine** | Computes `Gross - OTA - HK - 25% Fee - 20% Stopaj` waterfall and exports `MUHSGK 041` XML. | **CORE** |
+| **`HOA-F06`** | ***TMK Art. 640* Deceased-Owner Multi-Heir Unanimity** | Freezes unilateral transfer/election on deceased owner deeds until all heirs co-approve via OTP. | **CORE** |
+| **`HOA-F07`** | **ClubPoints Dynamic Chart & IFRS 15 Liability Engine** | Converts weeks to points with FIFO bucket expiration and deferred revenue (`GL 380.05`) tracking. | **PHASE-2** |
+| **`HOA-F08`** | **RCI / Interval International 2-Way Deposit Bridge** | Validates ownership & *Aidat* clearance before confirming external exchange deposits. | **PHASE-2** |
+| **`HOA-F09`** | **Event-Driven *İhtarname / İcra* & `5%` Proxy Cap** | Tracks *Tebliğ*-driven legal recovery and caps General Assembly proxies at `5%` (*KMK Art. 31*). | **CORE** |
 
 ---
 
@@ -545,6 +657,19 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-136`..`RPT-150` (4D Cabin/Therapist Utilization, FTR Clinical Cure Outcomes, SGK `MEDULA` Claim Aging `MV-06`, `KDV 13/l` Zero-VAT Audit Dossier, *Aile Banyoları* Turnaround & Sanitization Log, Therapist Commission Run, *Revir* Incident & Cold-Chain Log).
 * **Owned Tables:** `spa_4d_appointments`, `spa_ftr_treatment_plans`, `spa_clinical_vital_holds`, `spa_medula_sudge_claims`, `spa_aile_banyosu_cycles`, `spa_peloid_mud_batches`, `gx_revir_clinical_encounters`.
 
+### 11.7 Ashvin Medical SPA, FTR Clinic & *Aile Banyoları* Feature Elimination Checklist (`SPA-F01` to `SPA-F09`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`SPA-F01`** | **4D Spa & FTR Constraint Solver (`GiST` Non-Overlap)** | Schedules `Therapist × Cabin × Equipment × 15m Clean` with zero double-booking (`INV-19`). | **CORE** |
+| **`SPA-F02`** | **FTR Physician EMR & Vital-Sign Turnstile Lock** | Blocks `40°C+` thermal turnstiles if intake vitals show `BP >= 180/110` or fever (`SPA-02`). | **CORE** |
+| **`SPA-F03`** | **46 *Aile Banyoları* Valve SCADA & Maid NFC Sanitize** | Enforces `6m Drain -> Maid NFC Scrub Tap -> 12m Fill` + pull-cord deadbolt rescue (`INV-20`). | **CORE** |
+| **`SPA-F04`** | **Gender-Segregated Turnstiles & Child Age-Month Gate** | Enforces boy/girl age-in-months cutoffs and 3-point escort for male technicians (`P3-26`). | **CORE** |
+| **`SPA-F05`** | **International Health Tourism `KDV 13/l` (`0% VAT`) Gate**| Unbundles clinical FTR procedures (`Window 3 Code 351`) from `10% KDV` room/board (`P3-02`). | **PHASE-2** |
+| **`SPA-F06`** | **Domestic *SGK MEDULA V3* & `SÜDGE` Biometric Bridge** | Submits `FTR Grup A/B/C` claims with `1/day` session cap and palm/finger-vein token (`MV-06`). | **OPTIONAL** |
+| **`SPA-F07`** | **Single-Patient Peloid Mud & Autoclave Batch Tracker** | Prevents unsterilized peloid mud reuse and tracks `EWC 18 01 03*` medical waste. | **CORE** |
+| **`SPA-F08`** | **Geriatric Morse Fall-Risk & Hydrotherapy Hoist Sync** | Flags high-fall-risk seniors and reserves ceiling hoist + 2-person transfer assistance. | **PHASE-2** |
+| **`SPA-F09`** | **24/7 Campus Infirmary (*Revir*) & `112` Intercept** | Logs emergency encounters, cold-chain fridge probes, and room-phone `112` dial location alerts. | **CORE** |
+
 ---
 
 ## Chapter 12: 4-Tier Kids Club (*Smiling Babies / Mamahane / Teen E-Sports*), Adventure Park, Winter Ski Room (`ISO 11088`), Forest Villas & Excursions (`U-ETDS`) Department
@@ -586,6 +711,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-243`..`RPT-250` (Mini Club Custody & Educator Ratio Audit, *Mamahane* Allergen Log, Adventure Park & Ski Room `ISO 11088 DIN` Waiver/Calibration Log, `U-ETDS` Highway Manifest Archive, Arcade `e-Ticket` Prize WMS Depletion, Forest Villa Chimney Sweep Status).
 * **Owned Tables:** `gx_miniclub_custody_sessions`, `gx_mamahane_puree_orders`, `gx_ceramic_kiln_items`, `gx_esports_gaming_sessions`, `gx_activity_waivers`, `gx_ski_equipment_rentals`, `gx_ski_shuttle_rollcalls`, `gx_uetds_highway_manifests`, `gx_villa_chimney_burn_logs`, `gx_equestrian_horse_logs`, `gx_pet_hotel_stays`.
 
+### 12.5 Kids Club, Recreation, Ski Room & Specialty Stays Feature Elimination Checklist (`REC-F01` to `REC-F09`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`REC-F01`** | **Dual-RFID Child Custody Turnstile & Ratio Gate** | Requires simultaneous Child + Authorized Guardian tap + enforces `1:3 / 1:8 / 1:12` educator ratios. | **CORE** |
+| **`REC-F02`** | ***Smiling Babies (`0–35m`)* Kit & 24/7 *Mamahane* KDS** | Auto-stages cribs/sterilizers for HK and runs custom salt/sugar-free baby puree orders. | **PHASE-2** |
+| **`REC-F03`** | **`PEGI` Age-Gated Teen E-Sports & Kiln Craft Tracker** | Enforces `PEGI 3..18` game launch limits by age-in-months and tracks ceramic kiln crafts to checkout. | **PHASE-2** |
+| **`REC-F04`** | ***TMK Art. 16* Minor Parental Waiver Gate (`<216m`)** | Blocks under-18s from Zipline/ATV/Equestrian/Ski without parent wristband/biometric co-sign (`P3-05`). | **CORE** |
+| **`REC-F05`** | **Coinless RFID Arcade `e-Ticket` & Prize Shop WMS** | Accumulates won tickets on DESFire EV3 bands, allows sibling pooling, and depletes prize SKUs. | **PHASE-2** |
+| **`REC-F06`** | **Winter Ski Room (`ISO 11088 DIN`) & Shuttle Roll-Call** | RS-232 binding torque tester gate, checkout gear hold (`T-32`), and `17:00` bus roll-call (`T-31`). | **OPTIONAL** |
+| **`REC-F07`** | **Ministry of Transport `U-ETDS` & TÜRSAB Gate** | Transmits highway passenger manifests to `servis.turkiye.gov.tr` before opening Main Gate barrier. | **CORE** |
+| **`REC-F08`** | **Forest Villa `30-Burn` Fireplace Chimney Sweep Lock** | Blocks firewood dispatch after 30 burns until Engineering logs a chimney sweep (`P3-27`). | **CORE** |
+| **`REC-F09`** | **Equestrian Workload Cap & Pet Hotel (*Pati Kasabası*)** | Enforces horse daily ride caps/FEI passports and Pet Hotel rabies vaccine/kennel IP cameras. | **OPTIONAL** |
 
 ---
 
@@ -642,6 +779,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-151`..`RPT-165` (Outlet Covers & Average Check by Meal Period, Waiter Upsell Leaderboard, BLE Bar Pour Variance, POS Void/Discount CCTV Audit, *Kasaba Market* Shrinkage, *Kapalı Sokaklar* Tenant *Ciro Kirası* Settlement `MV-07`).
 * **Owned Tables:** `fnb_outlets`, `fnb_pos_checks`, `fnb_pos_check_items`, `fnb_kds_station_tickets`, `fnb_bar_serialized_bottles`, `fnb_bar_ble_scale_audits`, `retail_kapali_sokak_leases`, `retail_tenant_settlements`.
 
+### 13.7 Front-of-House F&B, Market & Retail Leasing Feature Elimination Checklist (`FNB-F01` to `FNB-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`FNB-F01`** | **Touch Table POS, Modifier BOMs & `1/N` Split** | Handles board entitlements, modifier recipe swaps, seat/course fire, and `1/N` check splits. | **CORE** |
+| **`FNB-F02`** | **Backward-Scheduled Multi-Station KDS & Allergen Gate** | Synchronizes grill/fish prep times to hit the pass together; blocks anaphylactic allergen orders. | **CORE** |
+| **`FNB-F03`** | ***Kasaba Market* Variable-Weight Barcode & `+15%` Buffer** | Integrates Digi/Bizerba `EAN-13 (27/29)` scale labels and `+15%` app order pre-auth (`T-28`). | **CORE** |
+| **`FNB-F04`** | ***Kapalı Sokaklar* `Model A/B/C` Tenant Clearinghouse** | Separates third-party VKN pass-through (`GL 336.01`, `P3-01` pre-auth gate) from consignment. | **CORE** |
+| **`FNB-F05`** | **3-Second BLE Bar Liquor Scale & Crush-Bin QR Gate** | Audits open bottle weight vs. POS pours and enforces empty-bottle QR scan before new issue. | **PHASE-2** |
+| **`FNB-F06`** | **Ramadan 1,800-Cover *İftar* Wave & Silent *Sahur* Mode** | Synchronizes 6 kitchen oven waves to Bolu *Maghrib* and delivers `03:15 AM` *Sahur* boxes silently. | **PHASE-2** |
+| **`FNB-F07`** | **Poolside Sun-Lounger & Cabana QR Ordering** | Guests scan umbrella QR to order drinks/snacks settled via wristband tap on runner arrival. | **OPTIONAL** |
+| **`FNB-F08`** | **GİB *e-Adisyon* & GMP3 ØKC Live Fiscal Bridge** | Automatically opens GİB *e-Adisyon* on table fire and binds final GMP3/e-Fatura receipt. | **CORE** |
+
 ---
 
 ## Chapter 14: Central Commissary Kitchen (`Cook-Chill` HACCP), Butchery (*Kasaphane*), Cost Control & 68-Depot Warehouse (`WMS`) Department
@@ -690,6 +839,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-181`..`RPT-195` (F&B Actual vs. Theoretical `AvT` Cost Variance `MV-04`, Butchery Carcass Yield & Breed-Band Audit, Supplier Price Index & NPV Savings, Cold-Chain Rejection Log, FEFO Expiring Lot (`SKT`) Radar, Buffet Waste per Pax, `72h` *Şahit Numune* Compliance Log).
 * **Owned Tables:** `wms_depots`, `wms_sku_catalog`, `wms_fefo_inventory_lots`, `wms_purchase_orders`, `wms_blind_receivings`, `wms_emustahsil_vouchers`, `wms_recipe_boms`, `wms_butchery_yield_tests`, `wms_cook_chill_batches`, `wms_witness_samples_72h`.
 
+### 14.6 Central Kitchen, Butchery & 68-Depot WMS Feature Elimination Checklist (`WMS-F01` to `WMS-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`WMS-F01`** | **3-Quote `TLREF` NPV Procurement & 3-Way Match** | Discounts supplier payment terms to true NPV and matches PO $\leftrightarrow$ Blind Scale $\leftrightarrow$ e-Fatura. | **CORE** |
+| **`WMS-F02`** | **Blind Receiving (`Zero PO Qty Shown`) & Cold-Chain Gate**| Forces dock clerks to weigh/count blind and rejects deliveries failing Bluetooth probe temps. | **CORE** |
+| **`WMS-F03`** | **68-Depot FEFO Stock & Expiring Lot (`SKT`) Engine** | Tracks lot-level expiration dates (`SKT`) and depletes oldest lots first (`FEFO`) across 68 depots. | **CORE** |
+| **`WMS-F04`** | ***Kasaphane* Carcass Yield & `0.00 TRY` Cost Allocator** | Allocates carcass cost across sub-cuts by market value (`INV-24`) and checks breed yield bands (`P3-50`). | **CORE** |
+| **`WMS-F05`** | **Central Kitchen *Cook-Chill* (`120m`) ZPL Printer Lock** | Physically locks shelf-life label printing unless Blast Chiller cooled `+65°C -> +10°C` in `<=120m`. | **CORE** |
+| **`WMS-F06`** | **Mandatory `72-Hour` *Şahit Numune* QR Vault** | Prints and tracks `72h` witness food samples required for Ministry of Agriculture inspections. | **CORE** |
+| **`WMS-F07`** | **Villager *GİB e-Müstahsil* & Wild Mushroom Gate** | Issues `e-Müstahsil` (`2% Stopaj`) at dock and quarantines wild mushrooms for Mycologist sign-off. | **PHASE-2** |
+| **`WMS-F08`** | **AI Vision Buffet Pan Monitor & Waste Scale** | Overhead camera + scale measuring buffet pan depletion and post-meal plate waste (`g/pax`). | **OPTIONAL** |
+
 ---
 
 # PART VII: HUMAN RESOURCES, WORKFORCE LIFE-SUPPORT, FINANCE & ACCOUNTING
@@ -734,6 +895,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-196`..`RPT-210` (Monthly *Puantaj* & *Bordro* Register, `SGK MUHSGK` & Incentive Savings, `İİK Art. 83` *İcra* Queue Ledger, *4857* Overtime & Rest-Rule Audit, *Lojman* Occupancy & Sub-Meter Proration, Shuttle Route Utilization & Contractor *Hakediş* SLA Penalty, USALI Schedule 15 FTE Productivity).
 * **Owned Tables:** `hr_employees`, `hr_shift_rosters`, `hr_pdks_attendance_logs`, `hr_payroll_runs`, `hr_icra_garnishment_files`, `hr_lojman_beds`, `hr_shuttle_routes_manifests`, `hr_employee_zimmet_items`.
 
+### 15.5 HR, Payroll, *Lojman* & Shuttle Feature Elimination Checklist (`HR-F01` to `HR-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`HR-F01`** | ***4857* Statutory Shift Roster Guard (`11h / 45h / 7.5h`)** | Hard-blocks publishing rosters violating `11h` rest, `45h` weekly regular, or `7.5h` night shift limits. | **CORE** |
+| **`HR-F02`** | **Cryptographic DESFire EV3 PDKS (`Zero Biometric`)** | Tracks staff time & attendance via DESFire EV3 challenge-response without KVKK biometric fines (`P3-60`). | **CORE** |
+| **`HR-F03`** | **Turkish *Bordro*, `MUHSGK` & `İİK Art. 83` *İcra* Engine** | Computes statutory payroll and deducts `100%` Cari Nafaka then `25%` 1st-rank *İcra* (`INV-28`). | **CORE** |
+| **`HR-F04`** | **Staff *Lojman* Bed Matrix & Shift Anti-Sleep-Clash** | Blocks putting night-shift and day-shift workers in the same dormitory room and prorates `>120 kWh` overages. | **CORE** |
+| **`HR-F05`** | **Dynamic `T-18h` Bolu Shuttle Optimizer & `T-30m` Alert**| Right-sizes commuter bus capacities (`19/27/45-seat`) and alerts Sous Chef `35m` early if cook misses bus. | **PHASE-2** |
+| **`HR-F06`** | ***6331 İSG-KATİP* & Medical Exam Expiration Gate** | Blocks scheduling boiler/electrician/kitchen staff whose statutory medical or safety certs expired. | **CORE** |
+| **`HR-F07`** | **6-Department Exit Clearance (*İlişik Kesme*) Gate** | Requires Uniform, *Lojman*, IT, Security, Finance, and HR sign-offs before final severance release. | **CORE** |
+| **`HR-F08`** | **UHF Uniform Cabinet & *İŞKUR* Grant Optimizer** | Automated `1-dirty-in = 1-clean-out` uniform cabinet and *İŞKUR* OJT grant payroll tracker. | **OPTIONAL** |
+
 ---
 
 ## Chapter 16: Finance, Dual-Ledger Accounting (`THP <-> USALI 12th Ed.`), Turkish Fiscal E-Docs (`GİB`), Treasury, State Grants (*DYS/E-TUYS*) & CAPEX *Taşeron Hakediş* Department
@@ -776,6 +949,19 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-196`..`RPT-210` & `MV-01`, `MV-10`, `MV-11`, `MV-13` (3-Ledger Trial Balance vs. GL Control, USALI Schedules 1–14 Departmental P&L, Statutory THP *Mizan* & *Bilanço*, Bank POS *Valör* Cash-Flow Calendar, *Konaklama Vergisi* & *Turizm Payı* Declarations, *E-TUYS* Contribution Tracker, Subcontractor *Hakediş* & Retention Ledger).
 * **Owned Tables:** `fin_gl_accounts`, `fin_dual_chart_mappings`, `fin_journal_vouchers`, `fin_journal_lines`, `fin_gib_edocuments`, `fin_pos_settlement_reconciliations`, `fin_stamp_tax_register`, `fin_state_grant_dossiers`, `capex_subcontractor_contracts`, `capex_hakedis_certificates`, `fin_fixed_assets`.
 
+### 16.5 Finance, Accounting, Tax, Grants & CAPEX Feature Elimination Checklist (`FIN-F01` to `FIN-F10`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`FIN-F01`** | **Simultaneous Dual-Ledger (`THP 100–799` $\leftrightarrow$ `USALI 12`)** | Posts every voucher simultaneously to Turkish statutory THP and USALI 12th Ed. Departmental P&L (`INV-03`). | **CORE** |
+| **`FIN-F02`** | **Full GİB E-Transformation & Hardware HSM `e-Defter`** | Automates `e-Fatura`, `e-Arşiv`, `e-İrsaliye`, `e-Adisyon`, `e-SMM`, `e-Müstahsil`, and `e-Defter`. | **CORE** |
+| **`FIN-F03`** | ***Konaklama Vergisi* (`2%`), *Turizm Payı* (`7.5‰`) & *Tevkifat*** | Independent-base `2%` tax calculation, TGA net base (`MV-10`), and automatic KDV2 withholding. | **CORE** |
+| **`FIN-F04`** | **Bank POS *Valör* (`+1..+38d`) & Early-Unblock Arbitrage** | Tracks bank POS settlement calendars and compares early-unblock discount rates against `TLREF`. | **CORE** |
+| **`FIN-F05`** | **15-Second 6-Artifact Chargeback Defense Builder** | Compiles MRZ/NFC + KBS + SALTO Lock + 5651 Wi-Fi + 3DS + ANPR photo into a 1-click bank dispute PDF. | **CORE** |
+| **`FIN-F06`** | **CAPEX Subcontractor *Taşeron Hakediş* & `SGK` Gate** | Automates *Metraj* billing, retention/rebar/meal deductions, and blocks EFT without `SGK` clearance (`INV-29`). | **PHASE-2** |
+| **`FIN-F07`** | **State Grants (*DYS / E-TUYS 5-Yr Lock / KVK 32/A*)** | Enforces 5-year non-disposal lock (`T-37`) and computes *KVK 32/A Tevsi Yatırım* `80%` corporate tax cut. | **PHASE-2** |
+| **`FIN-F08`** | **Sequential Stamp Tax Register (*488 Damga Vergisi*)** | Assigns sequential *Sıra No* and computes `9.48‰` stamp tax on contracts (`P3-06`). | **CORE** |
+| **`FIN-F09`** | ***TMS 29 / VUK 298-Ç* Inflation Accounting Workbench** | Applies `Yİ-ÜFE` purchasing-power coefficients to non-monetary assets (`GL 150/250/500`). | **PHASE-2** |
+| **`FIN-F10`** | **Multi-Property Holding Consolidation & Elimination** | Consolidates multi-entity resort holdings with automatic inter-company elimination vouchers. | **OPTIONAL** |
 
 ---
 
@@ -820,6 +1006,18 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-211`..`RPT-225` & `MV-15` (Geothermal Extraction vs. Reinjection Ledger, PHE Fouling $R_f$ Trend, 14-Pool Hourly Ministry Chemistry Log, `AAT` Effluent SKKY Table 21 Compliance, *MoTAT* Waste Manifest & Fryer Oil Mass-Balance, GSTC Scope 1/2/3 Carbon & Water per Occupied Room-Night, CMMS SLA & MTTR).
 * **Owned Tables:** `scada_geothermal_readings`, `scada_pool_chemistry_logs`, `iot_grms_room_states`, `env_aat_wastewater_telemetry`, `env_waste_motat_manifests`, `esg_daily_sustainability_metrics`, `ops_cmms_work_orders`, `capex_unit_commissioning_checklists`.
 
+### 17.5 Engineering, Geothermal/Pool/AAT SCADA & Environmental Feature Elimination Checklist (`ENG-F01` to `ENG-F08`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`ENG-F01`** | **CMMS Preventive Maintenance & Mobile Technician App** | Dispatches plumbers/electricians with room OOO/OOS triggers and spare-part inventory deduction. | **CORE** |
+| **`ENG-F02`** | **Geothermal Wellhead (`>=3.0 bar`), Reinjection & PHE $R_f$ SCADA** | Prevents $\text{CO}_2$ pipe scaling (`INV-21`), verifies `>=99.5%` reinjection (`Law 5686`), and predicts PHE CIP descaling. | **CORE** |
+| **`ENG-F03`** | **14-Pool `ORP / Free-Cl / pH` SCADA & Turnstile Lockout** | Polls pool chemistry every `30s` and physically locks pool entry turnstiles on out-of-spec water (`INV-22`). | **CORE** |
+| **`ENG-F04`** | **Smart Apartment `GRMS` (`-18°C` Frost & Multi-Occupant Guard)**| Keeps heating `>=+6°C` when balcony open in Bolu winter and never cuts power while family remains inside (`T-33`). | **PHASE-2** |
+| **`ENG-F05`** | **M-Bus Ultrasonic Pipe-Burst Solenoid Shutoff** | Detects `>25 L/min` night/vacant water leaks via M-Bus and closes motorized apartment shutoff valve. | **PHASE-2** |
+| **`ENG-F06`** | **Wastewater (`AAT`) SCADA & Irrigation Valve Interlock** | Monitors `COD / BOD5 / DO`, modulates VFD blowers (`-20% kWh`), and blocks irrigation reuse if `COD > 90`. | **PHASE-2** |
+| **`ENG-F07`** | ***MoTAT* Medical Waste (`48h`) & Fryer-Oil (`>=65%`) Gate** | Enforces `+4°C` `48h` medical waste evacuation (`INV-31`) and audits kitchen fryer-oil recovery. | **CORE** |
+| **`ENG-F08`** | **120-Point New Unit Commissioning (*Geçici Kabul*)** | Enforces 120 MEP/KNX/Envelope/HK checks before activating newly built apartments and capitalizing `GL 258`. | **PHASE-2** |
+
 ---
 
 ## Chapter 18: Campus Security, ANPR Gates, NFC Guard Patrols, *6331 İSG* Contractor Gate, Wooden-Resort Fire Permits, Seismic Mustering & 45-Vehicle Fleet (`UTTS`) Department
@@ -858,6 +1056,17 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 * **Reports:** `RPT-226`..`RPT-235` (ANPR Gate Vehicle Log, Forest Guard Patrol SLA, Contractor *6331 İSG* Blocked Entry Log, Hot-Work Permit & Smolder Audit, Seismic Mustering Drill Speed, Fleet `UTTS` Fuel vs. CAN-Bus Variance, Snowplow Engine-Hr Log).
 * **Owned Tables:** `ops_anpr_gate_events`, `ops_guard_patrol_checkpoints`, `ops_contractor_isg_clearances`, `ops_hot_work_permits`, `ops_emergency_muster_sessions`, `ops_campus_fleet_vehicles`, `ops_fleet_utts_fuel_logs`, `ops_electric_buggies`.
 
+### 18.5 Security, Fire-Safety, Mustering & Fleet Feature Elimination Checklist (`SEC-F01` to `SEC-F07`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`SEC-F01`** | **4-Gate Highway ANPR & ONVIF CCTV Audit Bookmarking** | Matches vehicle plates at 4 gates and bookmarks `RTSP` video clips on POS voids, safe opens, or overrides. | **CORE** |
+| **`SEC-F02`** | **Contractor *6331 İSG* Service-Gate Turnstile Lock** | Physically blocks subcontractor workers lacking active `SGK`, High-Hazard `İSG`, or Medical Exam certs. | **CORE** |
+| **`SEC-F03`** | **Wooden-Resort Hot-Work Permit & `+60m` Smolder NFC Gate**| Requires `+30m` and `+60m` post-welding NFC tap + photo before closing any hot-work permit. | **CORE** |
+| **`SEC-F04`** | **AFAD Seismic / Fire Fail-Open & Live RFID Mustering** | Drops all 24 turnstiles to free-wheeling fail-open and builds ADA/Infant priority rescue lists (`F12`). | **CORE** |
+| **`SEC-F05`** | **Bolu Winter Tire (`>=4.0mm`) & Snow-Chain Gate (`T-39`)**| Hard-blocks highway vehicle dispatch (`Nov 15 – Apr 15`) without winter tires and snow chains (`INV-32`). | **CORE** |
+| **`SEC-F06`** | **GİB `UTTS` Fuel vs. CAN-Bus / Engine-Hour Siphoning Audit**| Reconciles `UTTS` fuel pumped against CAN-bus tank level and snowplow/generator engine hours (`>3%` alert). | **PHASE-2** |
+| **`SEC-F07`** | **450-Ha Forest NFC Guard Patrol & `90s` Man-Down Alarm** | Tracks randomized forest guard NFC tours and triggers P0 alarm if accelerometer detects `90s` fall immobility. | **PHASE-2** |
+
 ---
 
 ## Chapter 19: Campus IT, 12-VLAN Cybersecurity, Law No. 5651 TÜBİTAK WORM Logger & 48-Hour Offline Edge HA Cluster Department
@@ -883,6 +1092,15 @@ When legacy resorts attempt to run these on separate software silos (*ElektraWeb
 ### 19.4 Department Reports & Owned Database Tables
 * **Reports:** `RPT-251`..`RPT-255` (Law No. 5651 TÜBİTAK Daily Time-Stamp Audit, Edge Cluster Replication & Failover Health, IPTV Checkout Privacy Wipe Log, Offline Outbox Queue Drain Audit, Hardware Terminal Heartbeat Matrix).
 * **Owned Tables:** `it_5651_wifi_auth_sessions`, `it_5651_tubitak_daily_archives`, `it_edge_cluster_nodes`, `it_offline_sync_outbox`.
+
+### 19.5 Campus IT, 5651 WORM & Offline Edge Feature Elimination Checklist (`IT-F01` to `IT-F05`)
+| Feature ID | Feature Name | Concrete Operational Function | Tier |
+| :--- | :--- | :--- | :---: |
+| **`IT-F01`** | **3-Node On-Premise Edge HA Cluster (`48h` Island Mode)** | Runs Patroni PG 17.11 + NATS JetStream locally so campus survives 48h Bolu winter WAN fiber cuts (`T-40`). | **CORE** |
+| **`IT-F02`** | **Law No. 5651 TÜBİTAK `RFC 3161` WORM Logger** | Logs DHCP/NAT port ranges and signs daily `SHA-512` archives with TÜBİTAK Kamu SM time-stamps. | **CORE** |
+| **`IT-F03`** | **Per-Apartment `PPSK` Micro-VLAN & `<100ms` `RADIUS CoA`**| Isolates Smart TV casting per apartment and re-tags Wi-Fi sessions seamlessly on room moves (`P3-25`). | **CORE** |
+| **`IT-F04`** | **Checkout Smart TV (`IPTV`) Credential Wipe** | Remotely clears Netflix/YouTube tokens and pairing cache the millisecond an apartment checks out. | **CORE** |
+| **`IT-F05`** | **Offline Government Outbox (`KBS / GİB / MEDULA / U-ETDS`)**| Queues statutory payloads during WAN outages and flushes idempotently (`Law 15`) upon reconnection. | **CORE** |
 
 ---
 
