@@ -148,3 +148,4 @@ CREATE TABLE pbx_wakeup_calls (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+

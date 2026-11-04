@@ -286,3 +286,4 @@ CREATE TABLE fnb_buffet_production_runs (
     closed_at TIMESTAMPTZ
 );
 ```
+

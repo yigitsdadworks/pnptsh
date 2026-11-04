@@ -212,3 +212,4 @@ CREATE TABLE ret_concessionaire_leases (
     deleted_by_tx_id UUID
 );
 ```
+
