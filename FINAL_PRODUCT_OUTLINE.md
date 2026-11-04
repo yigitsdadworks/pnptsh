@@ -474,3 +474,510 @@ Every module, table, and workflow is governed by **21 non-negotiable engineering
 4. **Stage 4 — Trial-Balance & Open-Folio / *Tapu* / *Senet* Parallel Shadow Run:**
    * Reconciles every in-house guest folio balance, city-ledger AR account, warehouse stock lot, timeshare deed (*Tapu*), *Aidat* balance, and active *Senet* note to `0.00 TRY` variance during a 14-day parallel shadow operation.
 5. **Stage 5 — Atomic Cutover & Read-Only Legacy Archive Vault.**
+
+
+---
+
+## 17. Complete 115-Screen UI, Button, Hotkey & Workflow Encyclopedia
+*Detailed in [`research019`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research019_ui_screen_catalog_shortcuts_role_views.md), [`research025`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md), [`research026`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md)*
+
+### 17.1 Global Keyboard Shortcuts, Command Bar & Tape Chart Visual Grammar
+* **Zero-Mouse Receptionist & Cashier Hotkeys:**
+  * `Cmd/Ctrl + K`: Universal Command Palette & Instant Record Jump (`#res-88412`, `@utku`, `room:B3-204`, `senet:2026-0981`, `sku:meat-001`)
+  * `Cmd/Ctrl + J`: Context-Aware Zero-PII AI Copilot Drawer (pre-loaded with the active screen's entity context)
+  * `F2`: Quick Availability & Rate Lookup Matrix (Room Class $\times$ Board $\times$ Child Bracket calculator)
+  * `F3`: Instant Guest / Timeshare Owner / Walk-In Search (by Name, TCKN, Phone, Plate, Wristband UID, *Tapu* No)
+  * `F4`: In-House Rack / Tape Chart (*Oda Durum Çizelgesi*) Toggle
+  * `F5`: Fast Folio & Split-Window Cashier Drawer (`Window 1–8` drag-and-drop routing)
+  * `F6`: MRZ / NFC Passport & TCKN Reader Trigger + Live KBS XML Outbox Status
+  * `F7`: MIFARE DESFire EV3 Wristband Encoder & Family Spending-Cap Configurator
+  * `F8`: Quick POS / Outlet Adisyon Lookup & Room-Charge Verification
+  * `F9`: Housekeeping Live Unit Status Override & DND Photo Inspection Popup
+  * `F10`: Shift Handover Log (*Vardiya Devir Defteri*) & Sticky `@mention` Drawer
+  * `F12`: Emergency Seismic / Fire Mustering Roll-Call & ADA Priority Extraction Screen
+* **Tape Chart (*Oda Planı*) Visual Badge Vocabulary (14 Simultaneous Micro-Indicators):**
+  * `[LOCK-OFF: PARENT / A / B]` (Physical dependency indicator), `[DEVREMÜLK: OWNER / RENTAL POOL / RCI]`, `[VIP-1..5]`, `[KBS: PENDING / SENT / ERROR]`, `[DND: 14h / 48h ALERT]`, `[PEST-HOLD: 02:15 left]`, `[BABY-CRIB]`, `[ALLERGY-SEVERE]`, `[FTR-MEDICAL-ALERT]`, `[LATE-CO: 16:00]`, `[UNASSIGNED-OVERBOOK-SHIELD]`, `[VCC-UNCHARGED]`, `[AIDAT-BLOCK]`, `[CONNECTING-DOOR]`.
+* **16 Right-Click Context Actions on Any Tape Chart Reservation Block:**
+  1. Open 360° Reservation & Companion Card
+  2. Open Multi-Window Folio (`F5`)
+  3. Trigger Express Check-In + Encode Wristbands (`F7`)
+  4. Scan TCKN/Passport & Push to KBS (`F6`)
+  5. Auto-Assign Optimal Room (by floor/view/proximity/lock-off score)
+  6. Lock Room Assignment (`DO_NOT_MOVE` pin with mandatory reason)
+  7. Split Stay / Mid-Stay Room Move (with automatic HK turnover + Bellboy luggage task)
+  8. Companion Split-Check-In / Partial Early Departure
+  9. View / Edit *Termal Kür* & Ashvin Spa Itinerary
+  10. Configure Wristband Family Spending Caps & Freeze Lost Band
+  11. Post Manual Charge / Allowance / Package Upgrade
+  12. Preview & Issue e-Fatura / e-Arşiv Invoice
+  13. Initiate Early Departure / Shortened Stay Penalty Calculator
+  14. Attach Contextual `@mention` Note or Open ISO 9001 DÖF (CAPA)
+  15. Trigger Smart-Room KNX Pre-Heat (`22.5°C`) or Check-Out Eco Setback (`14°C`)
+  16. View Immutable Audit Trail & CCTV Bookmark Timeline
+
+---
+
+### 17.2 Master Catalog of All 115 Application Screens (Staff Web, POS/KDS, Mobile Handhelds & Guest/Owner Super-App)
+
+#### Module A: Executive God View, Governance & Constant Panel (`EXEC-01` to `EXEC-06`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`EXEC-01`** | **Omniscient "God View" 450-Ha Campus Command Canvas** | L4 Board, L3 GM, Duty Mgr | 18 live telemetry widgets (`W01–W18`), 3D/2D isometric block heatmap, Flight-Recorder Time-Machine slider (`T-7d` to `T+14d`), 1-click drill-down into any room/well/POS/turnstile with inline `@mention` and DÖF creation. |
+| **`EXEC-02`** | **Enterprise Constant Panel & Bounds Editor** | L4 Board, L3 GM | Versioned key-value & JSON schema table for all tax rates, FX tolerances, overbooking caps, penalty formulas, child brackets, and thermodynamic thresholds; `[Simulate Impact]`, `[Submit Maker Proposal]`, `[L4 Approve & Activate]`. |
+| **`EXEC-03`** | **L4 Visual AST Rule Builder & Sandbox Simulator** | L4 Board, Revenue Dir | Drag-and-drop non-Turing-complete rule nodes (`IF/AND/OR/DECISION_TABLE`) for pricing, commissions, and cancellation penalties; `[Run Against 10,000 Historical Stays]`, `[View Margin Delta]`, `[Publish Signed Snapshot]`. |
+| **`EXEC-04`** | **Maker-Checker Approval Workbench & Soft-Delete Recovery Queue** | L4 Board, L3 Dept Heads | Unified inbox for pending high-value voids, rate overrides, contract cancellations, and soft-delete restore requests (`Rule 3` / `Rule 3-bis`); side-by-side pre/post JSON diff viewer, `[Approve with 2FA]`, `[Reject with Reason]`. |
+| **`EXEC-05`** | **AI Copilot (`T01–T45`) & Frontier Delta (`M01–M20`) Recommendation Hub** | L4 Board, L3 Dept Heads | Displays daily prescriptive recommendations from the 20 Frontier AI models (`public.ai_recommendations`) with quantified TRY margin impact; `[Preview Affected Records]`, `[Accept & Convert to Proposal]`, `[Dismiss & Log Feedback]`. |
+| **`EXEC-06`** | **ISO 9001 / 14001 / 22000 / 45001 / 50001 & DÖF (CAPA) Quality Board** | Quality Mgr, L3 Dept Heads | 5W1H / Fishbone root-cause editor, corrective/preventive task assignments, mandatory photo evidence upload, 30-day effectiveness verification gate, and live Ministry/TGA inspection dossier export. |
+
+#### Module B: Front Office, Reservations, CRS, Cashiering & Night Audit (`FO-01` to `FO-16`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`FO-01`** | **Interactive Hybrid Tape Chart (*Oda Planı*) & Lock-Off DAG Visualizer** | Front Desk, Reservations | Zoomable 7/14/30-day horizontal unit timeline showing parent villas and nested lock-off child units (`3+1 → 2+1 + 1+0`), drag-and-drop move with real-time price/compatibility validation, unassigned category ribbon at top. |
+| **`FO-02`** | **Unified Reservation Super-Screen (Transient, Timeshare, Tour Op, MICE)** | Reservations, CRO, Front Desk | Single-screen booking builder with live Room $\times$ Board (`RO/BB/HB/FB/THERMAL_CURE`) $\times$ Child-Age (`fn_age_completed_months`) matrix, companion grid, upsell prompts, deposit schedule, and `[Send 3DS Pay-By-Link]`. |
+| **`FO-03`** | **Arrival Queue, Express Check-In & Companion Split-Check-In Workbench** | Front Desk, Guest Relations | Filterable arrival list (`VIP`, `Early Arrival`, `Owner`, `Group`, `Mobile Pre-Checked`), MRZ/NFC passport/TCKN scan button (`fn_tckn_is_valid`), digital Registration Card signature pad, `[Partial Check-In Arrived Guests]`, `[Encode Wristbands]`. |
+| **`FO-04`** | **Live KBS (Jandarma / EGM) Outbox & Identity Exception Monitor** | Front Desk, Night Auditor | Real-time status of every check-in/out/room-move XML transmission (`QUEUED`, `DELIVERED`, `RETRYING`, `CHECKSUM_ERROR`), TCKN checksum repair modal, and 1-click `[Force Re-Sync to KBS]`. |
+| **`FO-05`** | **MIFARE DESFire EV3 Wristband Encoder & Family Wallet Console** | Front Desk, Spa Desk | Encodes main + child wristbands with diversified AES-128 keys, assigns age-tier color/permissions (`Adult`, `Teen 13–17`, `Child 6–12`, `Infant 0–5`), sets daily/total TRY spending caps, `[Instant Lost Band Freeze & Re-Issue]`. |
+| **`FO-06`** | **8-Window Split-Folio Cashiering & FX Lock Workbench** | Front Desk Cashier, Finance | Interactive 8-window folio view (`1: Master/OTA/Agency`, `2: Personal Extras`, `3: Spa`, `4: Companion B`, etc.); drag-and-drop charge transfer, multi-currency TCMB FX rate lock viewer, `[Split Charge by % or TRY]`, `[Post Payment]`, `[Issue e-Fatura / e-Arşiv]`. |
+| **`FO-07`** | **OTA Virtual Credit Card (VCC) Batch Charger & Isolation Guard** | Front Office Mgr, AR Clerk | Lists all due/active Expedia EVC & Booking.com VCCs with activation date, exact authorized amount, and `NET_REMIT` vs `GROSS_REMIT` mode; `[Run 08:00 Batch Charge]`, `[Route Declined VCC to OTA Exception Queue]`. |
+| **`FO-08`** | **Group Block, Rooming List Excel Importer & Batch Key/Band Encoder** | Groups Coordinator, Front Desk | Drag-and-drop Tour Operator / MICE Excel rooming list parser with fuzzy column mapping, automatic quad/triple sharing split calculation, batch room auto-assignment by block/floor, and `[Batch Encode 100 Wristbands]`. |
+| **`FO-09`** | **Waitlist, Overbooking Walk Calculator & Relocation Compensation Ledger** | Revenue Mgr, Duty Mgr | Ranks waitlisted guests by LTV/VIP score when a cancel occurs; calculates exact Turkish legal walk compensation (transport + equivalent hotel + apology credit) if an overbook walk is required. |
+| **`FO-10`** | **20-Step Automated Night Audit (*Gece Raporu*) Cockpit** | Night Auditor, Finance | Pre-flight blocker checklist (`18:00 / 21:00 / 23:00` auto-sweep), 1-click resolution links for open POS checks / pending arrivals / KBS queue, live progress bar across all 20 transactional steps, and Merkle-root daily closure certificate. |
+| **`FO-11`** | **City Ledger (AR) Aging, Travel Agency Statement & Dunning Workbench** | AR Accountant, Finance Mgr | 30/60/90/120+ day aging buckets per agency/corporate account, automated voucher-to-invoice matching, credit-limit hard stop indicator, and `[Generate Statement & Send Dunning Notice]`. |
+| **`FO-12`** | **Cashier Shift Closure, Blind Cash Drop & Safe Vault Count** | All Cashiers, Chief Cashier | Multi-currency blind cash denomination counter (`TRY, EUR, USD, GBP`), physical POS Z-report reconciliation, over/short variance explanation prompt, and dual-custody safe drop receipt. |
+| **`FO-13`** | **Deposit Ledger, Pre-Payment & Advance *Avans* E-Arşiv Manager** | Reservations, Cashier | Tracks advance reservation deposits in Liability Ledger (`Guest Deposit Ledger`), automatically transferring to `Guest Ledger` upon check-in or applying forfeiture rules on late cancellation. |
+| **`FO-14`** | **Mid-Stay Room Move & Upgrade Upsell Impact Calculator** | Front Desk, Duty Mgr | Compares old vs new unit class (`Free Operational Upgrade` vs `Paid Upsell`), triggers automatic Housekeeping inspection + Bellboy luggage move task + KNX HVAC transfer + wristband door-key re-sync. |
+| **`FO-15`** | **Early Departure / Late Check-Out Dynamic Fee & OTA Sync Modal** | Front Desk | Evaluates tier-based Late Check-Out availability (checking HK Cuma/Pazar turnover load) and Early Departure penalties, automatically reporting stayed-date modifications to Booking.com/Expedia to reduce OTA commission. |
+| **`FO-16`** | **Master Guest & Household 360° Identity Resolution Workbench** | CRM Mgr, Data Steward | Side-by-side Golden Record merge tool with explicit `HOUSEHOLD_LINKED` vs `TRUE_DUPLICATE` controls (`P2-I02`), KVKK consent timeline, stay/spend history, and crypto-shredding erasure status. |
+
+#### Module C: Channel Manager, OTA, B2B Tour Operators & AI RMS (`CRS-01` to `CRS-10`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`CRS-01`** | **Zero-Hop Channel Manager Grid & 2-Way OTA Sync Telemetry** | Revenue Mgr, E-Commerce | Live ARI push latency monitor (`<500ms`), channel-by-channel status (`Booking.com, Expedia, ETS, Jolly, Setur, Paximum, Airbnb, Google Hotel Ads`), dead-man switch circuit breaker toggle, and `[Emergency Stop-Sell All]`. |
+| **`CRS-02`** | **Promotion Stacking Simulator & Hard Price-Floor Firewall** | Revenue Mgr | Interactive calculator showing how Base Rate $\times$ Early Booking $\times$ Geo-Rate $\times$ Mobile Rate $\times$ Genius/Preferred stack on each OTA, highlighting any combination that breaches `min_net_adr_floor_try`. |
+| **`CRS-03`** | **Inbound OTA Modification Quarantine & Hurdle Violation Queue** | Revenue Mgr, Reservations | Quarantines OTA stay-shortening modifications that violate MinLOS or Early Booking hurdles (e.g., Saturday Night Loophole), letting staff `[Enforce Re-Price to BAR]` or `[Override with L3 Approval]`. |
+| **`CRS-04`** | **Monthly OTA Commission Reconciliation & Dispute Export Workbench** | Revenue Mgr, Finance | Compares OTA provisional commission invoice against PMS actual stayed nights, No-Shows, Invalid VCCs, and Early Departures before the 4th-of-month cutoff; `[Push Bulk Dispute via OTA API]`. |
+| **`CRS-05`** | **Turkish Tour Operator Contract Builder (*Kontenjan, Aksiyon & Çocuk Matrisi*)** | Sales Dir, Contracting Mgr | Builds complex seasonal B2B contracts with EB1/EB2/EB3 rolling cutoffs, `PP DBL` multipliers (`1.5x SGL`, `2.7x TRP`), 1st/2nd child age brackets, `7=6` combinability matrix, and release-day (*Opsiyon*) timers. |
+| **`CRS-06`** | **AI RMS Open-Pricing Cockpit & FPLOS Hurdle Matrix** | Revenue Mgr, L3 GM | Displays AI-recommended BAR and independent room-class offsets across a 365-day calendar, Full-Pattern Length-of-Stay (`FPLOS`) accept/reject strings, pickup pace vs LY/STLY, and `[Accept AI Pricing Batch]`. |
+| **`CRS-07`** | **Thermal Competitor Rate Shopper & Parity Violation Monitor** | Revenue Mgr | Compares Narven's public rates across OTAs/Metasearch against regional thermal competitors (Gazelle, NG Afyon, Akrones, Güral Sapanca, Richmond Nua) and flags wholesale-to-B2C rate undercuts with traceable test-booking IDs. |
+| **`CRS-08`** | **MICE & Group *BlockBuster* Displacement Analyzer** | Revenue Mgr, MICE Sales | Calculates transient room + F&B + thermal ancillary revenue displaced by a proposed group block vs total group room + banquet + AV contribution margin (`Accept / Counter-Offer Rate / Decline`). |
+| **`CRS-09`** | **Airbnb / Vrbo Vacation-Rental & Villa Consignment Channel Console** | Revenue Mgr, Owner Relations | Manages multi-unit apartment and single-unit forest villa listings, per-stay cleaning fee routing (100% to HK GL), security deposit holds, and unified Airbnb/Booking.com guest messaging inbox. |
+| **`CRS-10`** | **Direct Booking Engine CMS, Voucher Studio & Abandoned-Cart Recovery** | Marketing, E-Commerce | Configures direct web booking promos, family thermal bundles, custom gift voucher templates, and automated WhatsApp/Email abandoned-booking recovery triggers. |
+
+#### Module D: Deeded Timeshare (*Devremülk*), ClubPoints, HOA (*Aidat*), Sales Tour CRM & Legal (`TS-01` to `TS-16`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`TS-01`** | **4D Fractional Inventory Tensor (*Blok × Daire × 52 Hafta × Yıl*) Matrix** | Timeshare Dir, Tapu Officer | Visual master grid of all 7,200+ fractional shares across apartments/villas and weeks (`W01–W52`, plus `W53` leap week and maintenance weeks), showing Deed No, Owner, Usage Election, and Encumbrance state. |
+| **`TS-02`** | **Timeshare Sales Tour (*Tanıtım Turu*) Check-In, OPC Attribution & Table Assignment** | Hostess, Sales Floor Mgr | Tracks tour bus/family arrivals, verifies tour gift voucher eligibility (`60-min minimum tour duration`), runs AI Closer Matchmaker (`M09`) to assign the optimal sales rep, and updates live floor table status (`GREEN/AMBER/RED/BELL_RUNG`). |
+| **`TS-03`** | **Interactive Sales Pricing Proposal (*Teklif*) & VLO Liner-to-TO Closer Screen** | Sales Rep, TO Manager | Configures deed price, down payment, and installment plan (`Nama Yazılı Senet` schedule with compounding interest); runs live Constant Panel boundary validation (`ERR_BELOW_FLOOR_PRICE`) and submits for L3 approval. |
+| **`TS-04`** | **Law No. 6502 Contract Generator & 14-Day *Cayma Hakkı* Zero-Payment Vault** | Contract Officer, Legal | Prints statutory 12-pt bold Pre-Information Form (*Ön Bilgilendirme Formu*) + *Devre Tatil Sözleşmesi*, captures wet-ink scan, locks contract in `COOLING_OFF_14_DAY_LOCK`, and **hard-blocks any cash/CC/Senet collection until Day 15 (`P2-F01`)**. |
+| **`TS-05`** | **Member Relations 14-Day Anti-Rescission Welcome Call & Remorse Radar (`M03`)** | Member Relations | Prioritized queue of contracts in Days 1–14 of cooling-off scored by AI cancellation risk (`M03`), guiding welcome calls, onboarding assistance, and legally compliant contract withdrawal (*Cayma*) processing. |
+| **`TS-06`** | ***Tapu* (Title Deed) Transfer Tracker & Off-Plan *Bina Tamamlama Sigortası* Ledger** | Tapu Officer, Legal | Tracks *Tapu Randevu*, power of attorney (*Vekaletname*), mortgage (*İpotek*) release upon final *Senet* payment, and construction milestone progress for off-plan phases (`<=36 months`). |
+| **`TS-07`** | ***Nama Yazılı Senet* (Promissory Note) Physical Vault, Bank Collection & Protesto Engine** | Treasury, Credit & Collections | Tracks every physical promissory note by barcode, vault drawer, or bank collection status (`Tahsil / Teminat`); enforces `is_nama_yazili = TRUE`, calculates notary *Protesto* deadlines (`Maturity + 2 Business Days`), and processes restructurings (*Yeniden Yapılandırma*). |
+| **`TS-08`** | **Owner Annual Usage Election, Split-Week (`3+4`) & ClubPoints Conversion Desk** | Member Services (`Üye İlişkileri`) | Processes owner requests to occupy their fixed week, split into midweek/weekend stays, convert to `Narven ClubPoints` (before 90-day banking deadline), or issue a Guest Certificate (*Misafir Sertifikası*). |
+| **`TS-09`** | **Rental Pool (*Kiralama Havuzu*) Consignment Contract & Owner Revenue Settlement** | Member Services, Finance | Tracks owner weeks consigned for transient hotel/OTA sale, calculates pooled vs unit-specific net revenue (`Gross Room Rev - OTA Comm - Cleaning - Management Fee`), and issues *Gider Pusulası* / *Aidat* offset credits. |
+| **`TS-10`** | **RCI / Interval International (II) External Spacebank & Exchange Desk** | Exchange Coordinator | Verifies zero *Aidat* arrears, validates week Trading Power (`TPU`) or RCI Points value, exports spacebank deposit batch, and imports inbound RCI/II exchange guest reservations. |
+| **`TS-11`** | **Annual *Aidat* (HOA Maintenance Fee) Budget Builder & Utility Sub-Meter Billing** | Site Yönetimi, Finance | Allocates annual KMK-approved operating budget + Reserve Fund (*Yedek Akçe*) by land-share (*Arsa Payı*) + actual stay utility consumption (`kWh` electricity, `m³` hot water/heating from KNX/M-Bus check-in/out deltas). |
+| **`TS-12`** | ***Aidat* Delinquency Gate, KMK Art. 20 Late-Fee Engine (`5%/mo`) & *İcra* Dossier Exporter** | Legal Counsel, Collections | Enforces automatic reservation/check-in/RCI lock on delinquent deeds, computes statutory KMK Art. 20 late penalties capped at principal (`P2-F03`), and exports 1-click UYAP `.udf` enforcement (*İcra Takibi*) files. |
+| **`TS-13`** | **Official Secondary Resale (*İkinci El Devir*) Marketplace & ROFR Workbench** | Resale Desk, L3 GM | Manages verified owner resale listings, enforces the 15-day Right of First Refusal (`ROFR / Önalım Hakkı`) workflow for management buyback, and executes atomic deed/points/contract transfer upon closing. |
+| **`TS-14`** | **KMK Annual General Assembly (*Kat Malikleri Kurulu*) & Proxy Voting Cap Engine** | Site Yönetimi, Legal | Generates statutory call rosters, registers physical/digital proxies while strictly enforcing the **5% (1/20) single-representative proxy ceiling** (`40%` for co-owners of same unit) under KMK Art. 31, and records resolution tallies. |
+| **`TS-15`** | **Legacy Inheritance (*Veraset / Miras*), Divorce Split & Co-Owner Partition Desk** | Legal, Tapu Officer | Handles deceased owner estate succession (*Veraset İlamı*), co-owner alternating-year usage agreements, and corporate-to-individual deed transfers. |
+| **`TS-16`** | **Sales Rep, OPC & TO Closer Commission & Clawback Statement Console** | Sales Ops, HR/Payroll | Calculates multi-tier commissions (25% unlocked on Day 15 post-*Cayma* + down-payment clearance, 75% pro-rata as *Senet* notes are paid, with automatic clawback if default occurs before installment 3). |
+
+#### Module E: Ashvin Medical SPA, FTR Clinic, *Aile Banyoları* & Turnstiles (`SPA-01` to `SPA-12`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`SPA-01`** | **4D Multi-Resource Appointment Gantt (`Therapist × Room × Equipment × Guest`)** | Spa Reception, Reservations | Drag-and-drop scheduling grid showing color-coded appointments, automatic 15-min post-treatment sanitization buffer blocks, therapist gender-match badges, and real-time conflict solver. |
+| **`SPA-02`** | **Physiotherapist / Physician FTR Clinical EMR & Interactive 2D/3D Body Map** | Physician, Physiotherapist | Interactive anatomical pain/ROM pin map, ICD-10 diagnosis coding, Visual Analog Scale (`VAS 0–10`) pain tracker, InBody 770 bio-impedance import, and *Medula* / private insurance e-claim export. |
+| **`SPA-03`** | **Absolute Contraindication Gatekeeper & Multi-Day *Termal Kür* Prescription Builder** | Spa Physician, FTR Lead | Screens for uncontrolled hypertension (`BP >= 160/100`), open wounds, pregnancy, or cardiac risk; auto-schedules a 7/14/21-day balneotherapy + mud/peloid + hydrotherapy sequence enforcing mandatory 45-min rest intervals. |
+| **`SPA-04`** | ***Aile Banyoları* (Private Family Thermal Suites) Hydro-Control & Turnaround Board** | Family Bath Attendant, Spa Desk | Live 28-suite status grid (`AVAILABLE`, `OCCUPIED`, `DRAINING_6M`, `SANITIZING_15M`, `FILLING_12M`, `OVERSTAY_ALERT`), motorized thermal valve trigger, and automatic 15-min grace + pro-rata overstay folio charge. |
+| **`SPA-05`** | **Gender-Segregated Thermal Zone Turnstile & Anti-Clustering Smart Locker Console** | Spa Desk, Locker Attendant | Live bather headcount vs Ministry capacity cap for Men's & Women's Thermal Wings, child gender-age cutoff alert (`>6.00 years`), and spatial-spread smart locker assignment/override. |
+| **`SPA-06`** | **Therapist Tablet — Treatment Queue, Contraindication Sign-Off & Back-Bar BOM** | Spa Therapist | Displays upcoming client's pressure/temperature/music preferences and clinical alerts, captures pre-treatment safety confirmation, records back-bar oil/mud lot usage (`FEFO`), and prompts retail home-care recommendations. |
+| **`SPA-07`** | **Local Community Wellness Membership, 10-Pack Punch-Card & Freeze Manager** | Spa Sales, Reception | Manages Bolu local residents' annual/6-month thermal & fitness memberships, photo biometric anti-passback check-in, freeze day allowance (`max 30d/yr`), and guest-pass quotas. |
+| **`SPA-08`** | **Spa Retail POS, Home-Care Prescription Checkout & Therapist Commission Tracker** | Spa Cashier | Processes retail cosmetic/peloid sales and treatment checkouts via wristband/room-charge/card, attributing 5-tier service and retail commissions to the prescribing and performing therapists. |
+| **`SPA-09`** | **Mud (*Peloid*) Batch Preparation, Pasteurization & Traceability Log** | Peloid Technician, Quality | Tracks raw thermal mud maturation, batch thermal pasteurization temperature/duration curves, single-use disposal compliance, and lot assignment to treatment rooms. |
+| **`SPA-10`** | **Thermal Pool & Hydro-Equipment Daily Biocide / Sanitization Checklist** | Spa Hygiene Attendant | Guided mobile checklist with mandatory NFC tag tap at each *Aile Banyosu* tub, Vichy shower, and hydro-massage jet station between sessions. |
+| **`SPA-11`** | **Spa Robe, Towel & Peshtemal UHF-RFID Loan / Return Kiosk Counter** | Towel Desk Attendant | Tracks wristband-linked bathrobe and towel loans against UHF-RFID return bin reads, flagging unreturned robes prior to guest check-out. |
+| **`SPA-12`** | **Fitness Trainer PT Session, Class Roster (Pilates/Aqua-Gym) & InBody Progress Screen** | Fitness Coach | Manages group wellness classes, personal training packages, and longitudinal body-composition trend charts. |
+
+#### Module F: F&B POS, KDS, Banquet, Open-Buffet, *Kasaba Market* & Kitchen (`POS-01` to `POS-14`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`POS-01`** | **Interactive Outlet Floorplan, Table Status & Course Pacing Terminal** | Waiter, Cashier, Sommelier | Multi-zone restaurant/cafe floorplan (`Vacant`, `Seated`, `Appetizers Fired`, `Mains Hold`, `Check Printed`, `Busser Needed`), seat-number (`S1–S12`) assignment, and `<50ms` offline-capable order entry. |
+| **`POS-02`** | **Forced/Optional Modifier Matrix & Live Allergen/Religious Cross-Check Modal** | Waiter, Order Taker | Prompts mandatory doneness/side/sauce modifiers with BOM multipliers (`NO=0.0x`, `LIGHT=0.5x`, `EXTRA=1.5x`), and flashes a hard red warning if an ordered dish's recipe BOM conflicts with the guest's wristband allergen profile! |
+| **`POS-03`** | **Fractional Check Split (`1/N`), Seat Split & Multi-Tender Wristband/GMP-3 Checkout** | Outlet Cashier, Waiter | Drag-and-drop items across seats or split any item (e.g., *Serpme Kahvaltı* or birthday cake) into `1/N` exact penny-reconciled shares; supports simultaneous Room Charge + Wristband + Credit Card + Cash with automatic e-Adisyon & YN ÖKC fiscal receipt. |
+| **`POS-04`** | **Multi-Station Backward-Paced Kitchen Display System (KDS) & Expo Screen** | Line Cooks, Chef, Expo | Color-coded prep timers (`Green -> Amber -> Flashing Red`), automatic backward fire scheduling (`Grill 18m` fires 10m before `Salad 8m`), recipe photo/allergen card popup, and 86'd item instant broadcast to all waiter tablets. |
+| **`POS-05`** | **Main Buffet Board-Entitlement Turnstile & Hostess Family Monitor** | Buffet Hostess | Displays live wristband taps at restaurant entrance (`BB/HB/FB Included` in Green vs `RO Walk-In / Extra Meal` prompt in Amber), automatically calculating child-bracket discounts and posting walk-in covers to room folios. |
+| **`POS-06`** | **Open-Buffet Pan Replenishment, 4-Color E-Ink Tag Manager & Leftover Yield Console** | Buffet Chef, Steward | One-tap request for fresh GN 1/1 pans from main kitchen, wireless Pricer/Hanshow E-Ink buffet label sync (TR/EN/AR/DE/RU + 14 allergens + kcal), and post-service leftover weighing (`Waste` vs `Staff Cafeteria Transformation` vs `Safe Chill`). |
+| **`POS-07`** | ***Kasaba Market* & Butcher/Deli Variable-Weight EAN-13 Barcode Checkout** | Market Cashier | High-speed barcode scanner parsing `Prefix 27/28/29 + 5-digit PLU + 5-digit Grams/Price` from Bizerba/Digi deli scales, supporting apartment delivery scheduling and wristband checkout. |
+| **`POS-08`** | **Villa BBQ (*Kendin Pişir Kendin Ye*) & Apartment Culinary Kit Dispatcher** | Butcher, Room Service | Manages raw meat/vegetable/charcoal BBQ kits and breakfast baskets ordered by villa/apartment guests, scheduling cold-box electric buggy delivery and next-day grill/chafing-dish pickup. |
+| **`POS-09`** | **In-Room / In-Apartment Dining (IRD) Dispatch & Corridor Tray Retrieval Board** | IRD Coordinator, Runner | Tracks apartment delivery orders from KDS to insulated buggy box, captures door delivery timestamp, and starts a 90-min timer to collect soiled trays/trolleys from apartment corridors. |
+| **`POS-10`** | **Patisserie Custom Celebration Cake Configurator & Pre-Order Scheduler** | Guest Relations, Pastry Chef | Visual builder for birthday/anniversary/wedding cakes (size, sponge, filling, inscription, sparklers, delivery outlet/room & exact time), generating a timed Pastry Kitchen production ticket + automatic folio charge. |
+| **`POS-11`** | **MICE Divisible Ballroom Space Diary & Visual 2D/3D Seating Floorplan Designer** | MICE Sales, Banquet Mgr | Manages composite ballroom partitions (`Salon A + B + C = Grand Ballroom`) with soundproof acoustic conflict locks and interactive round/classroom/theater/cabaret table layout design. |
+| **`POS-12`** | **Banquet Event Order (BEO) Redline Version Controller & DDP Revenue Unbundler** | Banquet Mgr, Finance | Tracks every client change (`v1 -> v2 -> v3`) with red/green diffs alerting Kitchen/AV/Setup teams, and unbundles Inclusive Day-Delegate Packages (`DDP`) into exact Room (`10% VAT`) + F&B (`10% VAT`) + AV (`20% VAT`) USALI lines. |
+| **`POS-13`** | **Beverage Gun / Draft Meter Reconciliation & Full-Bottle Corkage / Custody Locker** | Bar Manager, Cost Control | Compares poured draft/spirits flow-meter volume against POS sold ounces, and tracks VIP guests' purchased high-end bottles stored in the restaurant locker by bottle tag & remaining fill level. |
+| **`POS-14`** | **ISO 22000 72-Hour Witness Sample (*Şahit Numune*) & Cooking Temperature Log** | Hygiene Officer, Sous Chef | Bluetooth probe temperature logger (`>=75°C` core cooking, `<=4°C` cold holding, `>=63°C` hot holding) + barcode printer for mandatory 150g 72-hour witness sample jars for every buffet dish and banquet event. |
+
+#### Module G: Multi-Depot WMS, Procurement, Butchery Yield & Cost Control (`WMS-01` to `WMS-10`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`WMS-01`** | **Departmental Purchase Requisition (*Satınalma Talebi*) & Budget Guard Screen** | Chefs, Dept Heads | Creates item requests checked against real-time min/max par levels, upcoming 7-day occupancy forecast (`M01`), and remaining departmental USALI monthly budget. |
+| **`WMS-02`** | **3-Quote Supplier e-Bidding Matrix & Net Present Value (NPV) Comparator** | Purchasing Mgr, L3/L4 | Sends Magic-Link RFQ portals to approved vendors, normalizes nominal quotes by payment-term days (`Cash vs 60-Day Term`) using the Constant Panel discount rate, and highlights AI supplier-anomaly warnings (`M13`). |
+| **`WMS-03`** | **Blind Receiving (*Kör Mal Kabul*) Dock Terminal & HACCP Temperature Gate** | Receiving Clerk, Quality | Displays PO item names/specs **with ordered quantities hidden** so the clerk must physically weigh/count every crate; blocks cold-chain acceptance if Bluetooth probe reads `>4.0°C` (chilled) or `>-18.0°C` (frozen). |
+| **`WMS-04`** | **Multi-Depot Inventory Topology, FEFO Lot Tracker & Inter-Depot Transfer Console** | Warehouse Mgr, Cost Control | Manages Main Warehouse, Cold Rooms, 12 Kitchen/Bar Sub-Depots, Spa Back-Bar, HK/Technical Stores, and Consignment Depots; enforces strict FEFO lot picking and two-step digital transfer signatures. |
+| **`WMS-05`** | **Nested Recipe BOM Studio, Sub-Recipe Builder & Allergen/Calorie Auto-Rollup** | Executive Chef, Cost Control | Builds 4-level nested recipes (`Dish <- Sauce <- Stock <- Raw SKU`) with prep/cooking yield loss factors, live FIFO/WAC unit cost, target food-cost % alert (`M10`), and automatic 14-allergen propagation. |
+| **`WMS-06`** | **Butchery (*Kasaphane*) Carcass Breakdown & Market-Value Coefficient Yield Calculator** | Master Butcher, Cost Control | Records raw beef/lamb/poultry carcass input weight and cut outputs (`Tenderloin, Entrecôte, Mince, Soup Bones, Fat Trim`), allocating cost via **Market-Value Coefficients** so tenderloin and bones receive realistic unit costs. |
+| **`WMS-07`** | **End-of-Month Physical Stock Count (*Sayım*) Mobile Scanner & Theoretical Variance Matrix** | Cost Controller, Auditors | Offline-capable barcode/QR shelf counting with blind recount triggers for high-variance items, comparing `Opening + Purchases - Closing = Actual SMM` vs `POS Theoretical BOM Depletion`. |
+| **`WMS-08`** | **3-Way Purchase Invoice Matching (`PO <-> Blind GRN <-> GİB e-Fatura`) Workbench** | AP Accountant, Cost Control | Automatically matches incoming supplier e-Fatura XML lines against PO price and Blind Receiving weight within Constant Panel tolerance (`±1.5%`), quarantining mismatches for L3 review. |
+| **`WMS-09`** | **Return-to-Vendor (RTV), Spoilage (*Zayi Tutanak*) & Photo Evidence Log** | Warehouse Mgr, Chef | Logs damaged, expired, or kitchen-spoiled stock with mandatory photo proof, reason code, and automatic supplier debit-note (*İade e-Fatura*) generation. |
+| **`WMS-10`** | **Staff Cafeteria (*Personel Yemeği*) Meal Cost & Leftover Transformation Ledger** | Cost Control, HR | Tracks raw ingredients + transformed safe buffet surplus consumed by staff cafeteria, allocating exact per-meal cost across departments by daily biometric PDKS headcount. |
+
+#### Module H: Housekeeping, Laundry, Geothermal SCADA, Maintenance & HR/Payroll (`OPS-01` to `OPS-14`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`OPS-01`** | **Cuma/Pazar 450-Unit Mass Turnover Command Center & AI Maid Dispatch (`M05`)** | Executive Housekeeper | Live visual progress board for Friday/Sunday timeshare + hotel mass changeovers, dynamically balancing maid credit points across apartment blocks and re-prioritizing units when guests arrive early at the gate. |
+| **`OPS-02`** | **Room Attendant Mobile App (Clean Checklist, DND Photo, Minibar & *Daire Demirbaş*)** | Room Attendant, Inspector | Guided unit cleaning timer, mandatory `14:00` DND door photo upload, 68-item apartment kitchen/appliance inventory verification (*Demirbaş Eksik/Hasar*), and 1-tap voice-to-ticket maintenance reporting. |
+| **`OPS-03`** | **48-Hour Continuous DND Welfare Check Alert & Security Escort Log** | Duty Mgr, Security, HK | Tracks all rooms on continuous DND; escalates at `24h` (seniors/medical) and `48h` (all guests) requiring dual-custody (Security + Duty Mgr) physical welfare check sign-off. |
+| **`OPS-04`** | **90-Day 45-Point Deep Clean, Mattress Orthogonal Flip (`Q1–Q4`) & Pest Quarantine Console** | Executive Housekeeper | Tracks quarterly deep cleans, mattress rotation state, and *Biyosidal* pest-control treatments with an automatic 4-hour `PEST_CONTROL_VENTILATION_HOLD` check-in block. |
+| **`OPS-05`** | **UHF-RFID Industrial Laundry Portal, Linen Aging & External Wash Reconciliation** | Laundry Mgr | Bulk portal reader dashboard counting soiled/clean sheets, duvet covers, and towels by UHF-RFID EPC tag, alerting when items exceed `120 washes` or remain unreturned from an external laundry vendor. |
+| **`OPS-06`** | **Geothermal Wellfield, Plate Heat-Exchanger ($\text{PHE}$) Fouling ($R_f$) & Reinjection SCADA** | Chief Engineer, Technical | Live Modbus schematic of extraction wellhead temp/pressure/flow, $\text{CO}_2$ bubble-point scaling guard, real-time $\Delta T_{\text{LMTD}}$ fouling resistance $R_f$ (`M06`), Acid CIP scheduler, and 100% reinjection mass-balance compliance (*Law 5686*). |
+| **`OPS-07`** | **Automated Pool Chemistry (ORP/pH/Cl), Sand-Filter Backwash & *Legionella* Ledger** | Pool Technician, Hygiene | Displays live controller telemetry alongside mandatory 3x/day (`07:30, 13:30, 19:30`) manual photometer cross-checks, automatic `POOL_BIO_CHEMICAL_CLOSURE_INTERLOCK`, weekly $70^\circ\text{C}$ legionella thermal shock logs, and monthly Ministry lab certificates. |
+| **`OPS-08`** | **CMMS Work Order Dispatch, Preventive Maintenance (PPM) & Spare Parts Store** | Engineering Team | Manages reactive guest-room repairs (with SLA timers) and scheduled PPM checklists for elevators, chillers, generators, and kitchen ovens, deducting spare parts directly from the Technical Warehouse. |
+| **`OPS-09`** | **Bolu Winter Snowplow Zone Tracker, Generator Diesel Autonomy & Freeze Guard** | Grounds & Technical Mgr | Tracks 6 campus snow-clearing zones (enforcing Rock Salt on asphalt vs Eco-Urea on stone/forest paths), backup generator weekly load tests, and 48-hour winter diesel tank reserves. |
+| **`OPS-10`** | **4857 Labor Law Shift Roster Builder, Biometric PDKS & Certification Gatekeeper** | HR Mgr, Dept Heads | Builds departmental shift rosters enforcing 45h/wk, 11h daily max, 11h inter-shift rest, and 270h annual OT caps; **hard-blocks assigning staff whose *SGK İşe Giriş*, *Hijyen Belgesi*, *Cankurtaran*, or *Çalışma İzni* is missing/expired**. |
+| **`OPS-11`** | **Turkish Payroll (*Bordro*) Calculator, BES, *Maaş Haczi* FIFO Queue & Tip Pool** | Payroll Specialist, HR Dir | Computes monthly Gross-to-Net / Net-to-Gross payroll, cumulative income tax brackets, minimum-wage tax exemptions, 3% BES, FIFO wage garnishments (*Alimony + 1/4 Net cap*), Article 51 tip points, and *Kıdem/İhbar* accruals. |
+| **`OPS-12`** | **Campus Security Command, NFC Guard Tour Patrols & Man-Down Alarm Monitor** | Security Chief | Live map of security guards on 450-ha forest/perimeter patrols (`NFC checkpoint timestamps`), 90-second accelerometer **Man-Down immobility alarm**, and ONVIF CCTV bookmark player linked to POS/Cashier audit events. |
+| **`OPS-13`** | **External Contractor *6331 İSG* Gatekeeper & Hot-Work / Roof Permit Console** | OHS (*İSG*) Specialist, Gate | Blocks contractor turnstile/gate entry unless valid *SGK Hizmet Listesi*, *İSG Eğitimi*, and *Ağır ve Tehlikeli İşler Raporu* are uploaded; manages time-bounded Hot-Work (*Sıcak İş*) fire-watch permits. |
+| **`OPS-14`** | **Mandatory GSTC Stage-3 Carbon/Water/Energy & *Sıfır Atık / MoTAT* ESG Dashboard** | Sustainability Officer, GM | Tracks daily `kg CO2e / Guest-Night`, `Liters Water / Guest-Night`, 8-stream waste weighing, hazardous waste *MoTAT* manifests, and exports audit-ready GSTC / Türkiye Sürdürülebilir Turizm Sertifikası reports. |
+
+#### Module I: Accounting, FinOps, USALI / Turkish THP Dual-Ledger & Compliance (`FIN-01` to `FIN-08`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`FIN-01`** | **Dual-Ledger General Ledger (*Muhasebe*) & USALI 12th Ed. <-> Turkish THP Explorer** | CFO, Chief Accountant | Interactive drill-down from USALI Departmental Schedules (`Rooms, F&B, Spa, Minor Operated, Undistributed`) and Turkish Uniform Chart of Accounts (`100–799`) down to the individual folio/invoice voucher. |
+| **`FIN-02`** | **GİB e-Fatura, e-Arşiv, e-İrsaliye, e-Adisyon & e-Defter Berat Command Center** | Tax Accountant, Finance | Monitors real-time GİB outbox/inbox, `TICARI` vs `TEMEL` e-Fatura 8-day rejection timers, Tourism Accommodation Tax (`2% Konaklama Vergisi`) split validation, and monthly e-Defter XML *Berat* signing. |
+| **`FIN-03`** | **Bank POS Valor (*Valör*), Commission Settlement & Daily Bank Statement Reconciler** | Treasury Specialist | Reconciles every credit card slip across Turkish banks (Garanti, İş, Yapı Kredi, Akbank, Ziraat) against contracted valor days (`T+1` vs `T+28`) and installment commission rates (`Taksit Komisyonu`), flagging bank over-deductions. |
+| **`FIN-04`** | **Automated Credit Card Chargeback (*Ters İbraz*) Defense Dossier Generator** | Finance, Legal | Compiles a 1-click PDF defense bundle within 60 seconds containing: 3DS cryptogram log, MRZ/NFC passport/TCKN scan, KBS police confirmation receipt, signed Registration Card, room door-lock tap log, and POS receipts. |
+| **`FIN-05`** | **TGA *Turizm Payı* (`Binde 7.5`) & Municipal *Konaklama Vergisi* (`2%`) Return Builder** | Chief Accountant | Computes monthly statutory tax bases (properly excluding *Devremülk* capital deed sales while including transient stays, *Aidat*, and F&B/Spa revenues) and exports XML declarations. |
+| **`FIN-06`** | ***Kapalı Sokaklar* Commercial Tenant Lease, Sub-Meter & *Ciro Kirası* Clearinghouse** | Commercial Leasing, Finance | Tracks leased shops (hairdresser, pharmacy, boutique, souvenir) where guests pay via Narven wristbands; calculates `max(Base_Rent_TRY, X% of Wristband_Turnover) + Sub_Meter_Utilities` and settles net payout on the 5th of each month. |
+| **`FIN-07`** | **Multi-Company Holding Consolidation & Inter-Property ClubPoints Clearinghouse** | Holding CFO | Eliminates inter-company revenues/expenses across legal entities and settles Due-To / Due-From balances for cross-property ClubPoints, gift cards, and centralized procurement. |
+| **`FIN-08`** | **Quarterly Soft-Close / Yearly Hard-Close Merkle Seal & External Auditor Portal** | CFO, L4 Board, Statutory Auditor | Executes Temporal Cushion closures (`OPEN -> QUARTERLY_SOFT_CLOSED -> YEARLY_HARD_CLOSED`), verifies recursive SHA-256 Merkle roots, and provides read-only scoped access for independent auditors (*YMM / Bağımsız Denetim*). |
+
+#### Module J: Omnichannel GX, Mini Club, *Macera Parkı*, *Revir*, Kiosk & Guest/Owner Super-App (`GX-01` to `GX-19`)
+| Screen ID | Screen Title | Primary Roles | Core UI Components, Buttons & State Transitions |
+| :--- | :--- | :--- | :--- |
+| **`GX-01`** | **Guest Relations 360° Desk, In-Stay Pulse Monitor (`T+4h`) & Detractor Rescue (`M07`)** | Guest Relations | Live feed of `T+4h` post-check-in WhatsApp pulse responses, VIP arrival preparation checklists, automatic birthday/anniversary celebration workflow tracker, and AI silent-detractor rescue alerts. |
+| **`GX-02`** | **Mini Club (Kids Club) Cryptographic Guardian-Child Dual-RFID Custody Console** | Mini Club Staff | Enforces simultaneous tap of Child Wristband + Authorized Parent/Guardian Wristband at drop-off and pick-up; displays child allergy/medical badges and triggers an alarm if an unauthorized adult attempts pick-up. |
+| **`GX-03`** | ***Macera Parkı* (Zipline / High Ropes / ATV) Waiver, Scale Interlock & PPE Hour Console** | Adventure Park Instructor | Captures digital liability waiver signature, reads connected floor-scale weight/height (`30kg–110kg` zipline interlock), and tracks harness/carabiner/ATV cumulative usage hours (`SAFETY_LOCKOUT_MAINTENANCE_DUE`). |
+| **`GX-04`** | **On-Site Infirmary (*Revir*) Clinical Incident Log & GI Outbreak / Thermal Lockout** | Resort Nurse / Doctor | Records guest/staff medical incidents, places immediate 24-hour high-temperature thermal pool locks on syncope/hypertensive patients' wristbands, and triggers an **ISO 22000 Food Safety Alert** if `>=2` GI cases occur within 12h. |
+| **`GX-05`** | **Valet Parking 4-Corner Vehicle Photo Walkaround, Key Safe & OCPP EV Charger Console** | Valet, Bell Captain | Captures 4-corner damage inspection photos upon arrival, assigns physical key-hook barcode, monitors OCPP 1.6J/2.0.1 EV charger `kWh` sessions (auto-posting idle fees after 30m grace), and manages buggy hail queues. |
+| **`GX-06`** | **Photo-Logged Lost & Found (*Kayıp Eşya*) 90-Day Custody & Courier Return Tracker** | Housekeeping, Guest Relations | Logs found items with photo, exact room/zone, finder staff ID, and automated guest matching; manages 90-day legal custody vault and DHL/Yurtiçi Kargo shipping label generation. |
+| **`GX-07`** | **Bolu Nature Excursions (Abant / Yedigöller / Kartalkaya) Bus Seat Map & *Kumanya* Sync** | Activities Desk | Interactive tour bus/minibus seat selector (`Seat 1A–8D`), family grouping, weather cancellation mass-refund, and automatic T-12h kitchen order for packed box lunches (*Kumanya*) for Half/Full-Board guests. |
+| **`GX-08`..`GX-19`** | **Guest & Timeshare Owner Mobile Super-App (`APP-01..12`), Lobby Kiosk (`KIOSK-01..04`) & In-Room Smart TV (`IPTV-01..05`)** | Guests, Timeshare Owners, Patients | Complete pre-arrival mobile check-in, Gate QR pass, family wristband spending sliders & 1-tap freeze, live pool crowd gauges, *Aile Banyosu* & Spa booking, *Kasaba Market* 30-min grocery delivery, Uber-style buggy hail, and Timeshare Owner 5-year calendar / Split-Week / Rental Pool / *Aidat* / KMK voting portal. |
+
+
+---
+
+## 18. Master Encyclopedia of All 255 Standard Operational, Financial, Statutory & BI Reports
+*Detailed in [`research009`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research009_competitor_matrix_turkish_global_pms.md), [`research010`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research010_competitor_timeshare_hoa_resale_club.md), [`research016`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research016_competitor_spa_wellness_balneotherapy_clinic.md), [`research020`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research020_fnb_pos_kds_banquet_table_service_deep_dive.md), [`research024`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md)*
+
+Every report in Panoptes supports:
+1. **Temporal Cushion Point-in-Time Replay** (`As-Of` timestamp / Soft-Closed vs Live view)
+2. **Multi-Currency View** (`TRY` statutory ledger, `EUR`/`USD` TCMB historical rate, or Constant-Currency indexed)
+3. **1-Click Export** (`PDF`, `Excel .xlsx` with formulas preserved, `CSV`, `GİB XML`, or `Signed Audit Snapshot`)
+4. **Drill-Through to Source Voucher** (clicking any summary cell opens the underlying folios, POS checks, or journal lines).
+
+### 18.1 Front Office, Reservations, Cashiering & Night Audit Reports (`RPT-001` to `RPT-075`)
+* **`RPT-001` Manager Flash Report (*Yönetici Günlük Özet Raporu*):** Today / MTD / YTD actuals vs Budget vs STLY vs Full-Year Forecast for Total Rooms, OOO, OOS, Comp, House Use, Owner Occupied, Transient Sold, Group Sold, Occupancy %, ADR, RevPAR, TRevPAR, F&B Covers & Revenue, Ashvin Spa Revenue, and Cash/CC/AR collections.
+* **`RPT-002` History & Forecast (`H&F`) 365-Day Rolling Horizon:** Day-by-day past actuals + future on-the-books (`OTB`) definite/tentative rooms, adult/child PAX breakdown, board meal counts (`RO/BB/HB/FB`), room revenue, ADR, and remaining sellable physical vs virtual Lock-Off capacity.
+* **`RPT-003` Daily Trial Balance (*Günlük Mizan & Üçlü Defter Mutabakatı*):** Validates the Three-Ledger Identity ($\Delta \text{Guest} + \Delta \text{Deposit} + \Delta \text{City} = \text{Net Charges} - \text{Net Payments}$) to `0.00 TRY`.
+* **`RPT-004` Expected Arrivals Detailed Manifest:** Sorted by ETA / VIP Tier / Block, flagging Airport Transfers, Baby Cribs, Severe Allergies, Unassigned Rooms, Pre-Authorized Cards, and Smart-Room Pre-Heat status.
+* **`RPT-005` Expected Departures & Late Check-Out Roster:** Lists departing rooms with open folio balance, unreturned spa robes, unbilled minibar/utility sub-meters, Valet car status, and approved Late Check-Out times.
+* **`RPT-006` In-House Guest & Companion Registry (*Konaklayan Misafir Listesi*):** Complete room-by-room manifest with adult/child ages, board codes, wristband UIDs, vehicle license plates, and KBS transmission reference IDs.
+* **`RPT-007` KBS (Jandarma / EGM) Reconciliation & Discrepancy Audit:** Compares physical in-house occupants against the Jandarma/Police XML outbox (`MATCHED`, `MISSING_TCKN`, `PENDING_SEND`, `DEPARTED_NOT_CLEARED`).
+* **`RPT-008` High-Balance & Floor-Limit Exception Report:** Flags any in-house folio whose net unpaid balance exceeds the Constant Panel credit limit (`default: 25,000 TRY`) or whose pre-authorization coverage is `< 110%`.
+* **`RPT-009` Rate Variance & Manual Override Audit Report (*Fiyat Fark & İndirim Denetim Raporu*):** Compares each room's charged rate against the published rack/contracted rate, highlighting manual overrides, discount reason codes, and L2/L3 approver signatures.
+* **`RPT-010` Complimentary & House-Use Justification Report:** Lists all `0.00 TRY` rooms with mandatory authorization code, host department cost allocation, and imputed accommodation tax status.
+* **`RPT-011` No-Show, Late Cancellation & Penalty Retention Report:** Tracks guaranteed vs non-guaranteed no-shows, automated VCC/deposit forfeiture charges, and OTA No-Show fee waiver submissions.
+* **`RPT-012` Walk-In & Same-Day Booking Audit:** Highlights walk-in arrivals, payment methods collected at check-in, and receptionist upsell conversion.
+* **`RPT-013` Mid-Stay Room Move & Upgrade Audit Log:** Details every room move (`from_unit -> to_unit`), distinguishing free operational moves (maintenance/lock-off) from paid front-desk upsells.
+* **`RPT-014` Early Departure & Stay-Shortening Penalty Report:** Tracks shortened stays, early departure fees charged, and OTA stayed-night adjustments.
+* **`RPT-015` Companion Split-Arrival & Partial Check-Out Log:** Audits rooms where family members checked in or out on staggered dates and the resulting per-person board/utility recalculations.
+* **`RPT-016` Lock-Off Virtual Inventory Split & Combination Efficiency Report:** Measures how often `3+1` parent villas were sold whole vs split into `2+1 + 1+0` child units, and calculates the net incremental yield (`Lock-Off Premium %`).
+* **`RPT-017` Cashier Shift Closure & Blind Drop Over/Short Report:** Per-cashier shift summary of Cash (`TRY/EUR/USD/GBP`), Credit Card slips, Refunds, Paid-Outs, and physical drop variances.
+* **`RPT-018` Rebate, Allowance, Void & Adjustment Forensic Report:** Lists every negative posting or void across Front Office and POS with timestamp, staff ID, approver ID, reason code, and linked CCTV bookmark.
+* **`RPT-019` Open Folios on Checked-Out / Post-Master (`PM`) Accounts:** Flags any `PM` or departed folio carrying a non-zero balance past `24 hours`.
+* **`RPT-020` Deposit Ledger Liability & Unapplied Advance Payment Schedule:** Reconciles advance deposits held for future arrivals against issued *Avans* receipts.
+* **`RPT-021` Foreign Currency Exchange (`Döviz Bozdurma`) & TCMB Valuation Report:** Tracks cash FX purchases at reception, applied spread, and unrealized FX gains/losses on foreign-currency folios.
+* **`RPT-022` Daily Credit Card Settlement by Bank, POS Terminal & Installment Count (`Taksit`):** Breaks down card collections by acquiring bank, single-shot vs 2–12 installment plans, and expected valor settlement dates.
+* **`RPT-023` OTA Virtual Credit Card (`VCC`) Uncharged & Expiring Balance Alert:** Lists all active/upcoming Expedia EVC and Booking.com VCCs that have not yet been charged or are within 7 days of expiration.
+* **`RPT-024` City Ledger (`Cari Hesap`) 30/60/90/120+ Day Aging & Credit Limit Report:** Tracks outstanding B2B agency and corporate receivables, disputed invoices, and credit-limit utilization.
+* **`RPT-025` Travel Agency Voucher-to-Invoice Reconciliation Matrix:** Matches physical/XML tour operator vouchers against generated e-Fatura lines and flags rate/child-age discrepancies.
+* **`RPT-026` Package Unbundling & USALI Departmental Allocation Journal:** Shows how inclusive packages (`HB`, `FB`, `Thermal Cure`, `DDP`) were split across Rooms, Breakfast, Lunch, Dinner, and Spa general ledger accounts.
+* **`RPT-027` Child-Bracket Age Verification & Revenue Leakage Prevented Report:** Audits guests whose declared booking age differed from their MRZ/TCKN birth date at check-in (`fn_age_completed_months`) and quantifies the recovered surcharge revenue.
+* **`RPT-028` Front Desk Upsell Leaderboard & Incentive Statement:** Ranks receptionists by converted room upgrades, early check-ins, late check-outs, and thermal package add-ons.
+* **`RPT-029` VIP & Repeat Guest Arrival Preparation Dossier:** Combines lifetime spend, past DÖF/complaints, pillow/minibar/room preferences, and special occasion flags for the daily `09:30` morning briefing.
+* **`RPT-030` Group Block Pickup, Wash & Attrition Cutoff Monitor:** Tracks contracted group room blocks against actual rooming-list pickup and upcoming attrition penalty deadlines.
+* **`RPT-031`..`RPT-075` Standard Hospitality Operational & Night Audit Reports:** Includes *Source of Business*, *Market Segment Production*, *Geographic / Nationality Origin (`TÜİK Turizm İstatistikleri`)*, *Length of Stay (`ALOS`) Distribution*, *Booking Lead-Time Pace*, *Day-of-Week Occupancy Pattern*, *Out-of-Order (`OOO`) Revenue Loss Impact*, *Wake-Up Call Execution & Missed-Call Welfare Log*, *Lost & Found 90-Day Custody Register*, *Valet Vehicle Custody & EV Charging Revenue*, *Wristband Float & Unspent Balance Liability*, *Gate ANPR Vehicle Entry/Exit Log*, and *Night Audit 20-Step Execution Certificate*.
+
+### 18.2 Deeded Timeshare (*Devremülk*), ClubPoints, HOA (*Aidat*), Sales Tour & Legal Reports (`RPT-076` to `RPT-125`)
+* **`RPT-076` 4D Fractional Inventory Master Status Report (*Blok × Daire × 52 Hafta*):** Complete matrix of Sold Deeded Weeks, Unsold Developer Inventory, RCI/Club Exchange Pool, Maintenance Weeks (`W16/W45`), and Legal Encumbrances (*İpotek / Haciz*).
+* **`RPT-077` Timeshare Sales Tour Funnel & OPC Source Attribution Report:** Tracks Lead Source $\rightarrow$ Tour Bus Arrival $\rightarrow$ Qualified Tour (`>=60m`) $\rightarrow$ Liner Table Presentation $\rightarrow$ TO Closer Handover $\rightarrow$ Signed Contract $\rightarrow$ Net Post-*Cayma* Conversion %, OPC Tour Cost per Net Sale (`CPS`), and Promotional Gift Voucher Cost.
+* **`RPT-078` 14-Day *Cayma Hakkı* (Right of Withdrawal) Escrow & Remorse Risk Monitor (`M03`):** Lists all contracts currently inside the statutory 14-day cooling-off window, verifying `0.00 TRY` collected (`P2-F01`), welcome-call status, and AI rescission risk score.
+* **`RPT-079` *Nama Yazılı Senet* (Promissory Note) Maturity, Collection & Default Aging Portfolio:** Tracks active promissory notes by maturity month, physical location (`Kasada`, `Bankada Tahsilde`, `Teminatta`, `Avukatta İcrada`), on-time collection rate, and *Protesto* countdowns (`Maturity + 2 Business Days`).
+* **`RPT-080` *Tapu* (Title Deed) Transfer Eligibility & Mortgage (*İpotek*) Release Queue:** Identifies contracts where 100% of *Senet* notes have cleared so the *Tapu* transfer or mortgage release can be scheduled.
+* **`RPT-081` Off-Plan Pre-Paid Timeshare (*Ön Ödemeli Devre Tatil*) 36-Month Completion & Insurance Report:** Audits compliance with TKHK Art. 51 (*Bina Tamamlama Sigortası* policy coverage vs cumulative buyer payments and construction progress).
+* **`RPT-082` Annual Owner Usage Election & 90-Day Banking Cutoff Report:** Breaks down how owners elected to use their upcoming week (`Owner Occupy`, `Split-Week 3+4`, `ClubPoints Conversion`, `Rental Pool Consignment`, `RCI/II Spacebank`, `Unconfirmed / Default`).
+* **`RPT-083` ClubPoints Issuance, Redemption, Expiration & Deferred Revenue Liability Roll-Forward:** IFRS 15 / VUK deferred revenue schedule tracking points minted, redeemed across rooms/spa/F&B, and expiring at year-end.
+* **`RPT-084` Rental Pool (*Kiralama Havuzu*) Consignment Performance & Owner Payout Statement:** Shows each consigned week's transient nights sold, gross room revenue, OTA commission deduction, turnover cleaning deduction, Narven management split, net owner payout, and automatic *Aidat* offset transfers.
+* **`RPT-085` Annual *Aidat* (HOA Maintenance Fee) Assessment, Collection & Delinquency Aging:** Tracks current-year and prior-year *Aidat* assessments across all 7,200+ shares, payment channel breakdown, and KMK Art. 20 `5%/month` late penalty accruals (capped at principal `P2-F03`).
+* **`RPT-086` Stay-Based Utility Sub-Metering (`kWh` Electricity / `m³` Thermal Heating & Hot Water) Audit:** Lists check-in vs check-out M-Bus/KNX meter readings per timeshare stay, unit tariff applied, and variance vs block master meter.
+* **`RPT-087` Legal Enforcement (*Hukuk & İcra Takibi*) Dossier & Recovery Pipeline:** Tracks defaulted *Aidat* and *Senet* files handed over to legal counsel, UYAP case numbers, court/attorney fee advances, and collected recoveries.
+* **`RPT-088` Official Secondary Resale (*İkinci El Devir*) Board & ROFR Exercise Report:** Audits owner-to-buyer resale transactions, transfer prices vs developer floor prices, Right of First Refusal (`ROFR`) buybacks, and transfer fee revenue.
+* **`RPT-089` KMK Annual General Assembly (*Kat Malikleri Kurulu*) Quorum & Proxy Cap Compliance Certificate:** Verifies total *Arsa Payı* quorum and certifies that no proxy holder exceeded the statutory **5% (1/20)** voting cap (`40%` for co-owners) under KMK Art. 31.
+* **`RPT-090` Sales Representative, Liner & TO Closer Commission, Holdback & Clawback Statement:** Detailed payroll feeder report showing earned commissions, 14-day *Cayma* holdbacks, pro-rata *Senet* collection releases, and early-default clawbacks.
+* **`RPT-091`..`RPT-125` Additional Timeshare & HOA Reports:** Includes *Biennial/Triennial Odd-Even Year Parity Audit*, *Split-Week Midweek vs Weekend Balance*, *Guest Certificate (*Misafir Sertifikası*) Usage Audit*, *RCI/II Inbound vs Outbound Exchange Balance*, *HOA Reserve Fund (*Yedek Akçe*) Capital Expenditure Tracker*, and *Owner Lifetime Value & Referral Leaderboard*.
+
+### 18.3 Ashvin Medical SPA, FTR Clinic, *Aile Banyoları* & Balneotherapy Reports (`RPT-126` to `RPT-160`)
+* **`RPT-126` 4D Spa Resource Utilization Matrix (`Therapist × Treatment Room × Equipment`):** Hourly and daily utilization % across massage rooms, peloid cabins, Vichy showers, hydrotherapy tubs, and FTR traction/electrotherapy units.
+* **`RPT-127` *Aile Banyoları* (Private Family Suites) Turnaround, Hydro-Cycle & Overstay Revenue Report:** Tracks total sessions per suite, average drain/sanitize/fill turnaround minutes, water/thermal energy consumed per session, and 15-min grace vs paid overstay extensions.
+* **`RPT-128` Balneotherapy & FTR Clinical Outcomes Report (`VAS Pain Delta` & `ROM Improvement`):** Aggregates anonymized pre-cure vs post-cure Visual Analog Scale pain reductions and joint range-of-motion gains across ICD-10 diagnostic cohorts.
+* **`RPT-129` Contraindication Gatekeeper & Medical Hold Audit Log:** Lists all guests flagged with high blood pressure (`>=160/100`), cardiac conditions, or *Revir* syncope holds whose wristbands were restricted from high-temperature thermal zones.
+* **`RPT-130` Therapist Productivity, Request-Rate & 5-Tier Commission Statement:** Tracks treatment hours performed, client re-booking / specific-request rate, retail home-care attachment %, and tiered commission payouts.
+* **`RPT-131` Spa Back-Bar Theoretical BOM vs Physical Cabin Consumption Variance:** Compares standard per-treatment ml/gram recipes for massage oils, thermal mud (*peloid*), and clinical consumables against actual lot scans (`FEFO`).
+* **`RPT-132` Gender-Segregated Thermal Zone Bather Load & Turnstile Peak-Hour Heatmap:** Tracks hourly bather density in Men's and Women's Thermal Wings against Ministry of Health capacity limits.
+* **`RPT-133` Local Community Membership Retention, Freeze & Punch-Card Liability Report:** Tracks active Bolu local members, visit frequency, remaining 10-pack sessions, and deferred membership revenue.
+* **`RPT-134`..`RPT-160` Additional Spa & Wellness Reports:** Includes *Peloid Pasteurization Batch Compliance*, *Smart Locker Anti-Clustering Efficiency*, *Unreturned Spa Robe & Towel Loss Report*, *InBody Assessment Conversion to PT Packages*, and *Medula / International Health Tourism Invoice Register*.
+
+### 18.4 F&B POS, Kitchen KDS, Banquet, *Kasaba Market*, WMS & Cost Control Reports (`RPT-161` to `RPT-215`)
+* **`RPT-161` Menu Engineering Matrix (*Kasavana & Smith Stars / Plowhorses / Puzzles / Dogs*):** Classifies every F&B menu item by Contribution Margin (`Selling Price - Live Recipe BOM Cost`) vs Sales Volume Popularity.
+* **`RPT-162` Actual vs Theoretical (`AvT`) Food & Beverage Cost (`SMM`) Reconciliation:** Compares `Opening Inventory + Purchases - Closing Inventory - Staff Meals = Actual SMM` against `POS Sold Items × Nested Recipe BOM + Modifier Multipliers = Theoretical SMM`, isolating unexplained variance by ingredient and kitchen station.
+* **`RPT-163` Open-Buffet Per-PAX Consumption, Pan Replenishment & Leftover Waste Report:** Tracks total grams/cost produced per buffet service, cost per adult/child cover, safe leftover transformation to staff cafeteria, and plate/pan waste (`g / cover`).
+* **`RPT-164` Butchery (*Kasaphane*) Carcass Yield & Market-Value Cost Allocation Report:** Compares actual butcher cut weights (`Tenderloin, Entrecôte, Mince, Bone, Trim`) against standard breed yield benchmarks and calculates net value-added savings vs buying pre-portioned meat.
+* **`RPT-165` POS Void, Post-Print Cancellation, Complimentary (*İkram*) & `NO_SALE` Drawer Forensic Log (`M16`):** Correlates cashier/waiter voids, line discounts, and `NO_SALE` drawer opens with KDS fire timestamps and ONVIF CCTV bookmarks.
+* **`RPT-166` Kitchen KDS Pacing, Prep-Time SLA & 86'd Item Availability Report:** Measures average ticket prep times per station (`Grill, Cold, Pastry, Bar`), percentage of tables where courses arrived together, and revenue lost to out-of-stock (`86'd`) dishes.
+* **`RPT-167` Buffet Hostess Board-Entitlement vs Walk-In Extra Meal Capture Report:** Audits total in-house `BB/HB/FB` entitlements against actual buffet turnstile taps, no-show meals, and paid walk-in covers.
+* **`RPT-168` *Kasaba Market* & Deli Variable-Weight Scale Sales, Margin & Shrinkage Report:** Tracks supermarket SKU velocity, butcher/deli scale barcode accuracy, apartment delivery SLA (`<=30m`), and FEFO expiry markdowns.
+* **`RPT-169` MICE & Banquet Event Profitability (`BEO Actual vs Estimated Margin`):** Compares contracted BEO revenue (`Room Hire + DDP F&B + AV`) against actual banquet kitchen food cost, casual labor hours, and energy usage.
+* **`RPT-170` 3-Quote Purchasing Compliance, NPV Payment-Term Savings & Supplier Price Drift (`M13`):** Audits all purchase orders for 3-quote compliance, emergency single-source overrides, and price deviations vs market indices.
+* **`RPT-171` Blind Receiving (*Kör Mal Kabul*) Discrepancy & HACCP Cold-Chain Rejection Log:** Lists supplier deliveries where physical dock weight/count differed from the PO/e-İrsaliye or where truck/product temperature failed ISO 22000 thresholds.
+* **`RPT-172` FEFO Lot Expiry Horizon (`7 / 14 / 30 Days`) & Slow-Moving / Dead Stock Report:** Alerts Chefs and Cost Control to lots approaching expiration so they can be prioritized in daily specials before spoiling.
+* **`RPT-173`..`RPT-215` Additional POS, WMS & Cost Control Reports:** Includes *Modifier BOM Impact Report (`EXTRA` vs `NO`)*, *Villa BBQ Kit Profitability*, *In-Room Dining Corridor Tray Retrieval SLA*, *Patisserie Custom Cake Production Schedule*, *Beverage Draft Flow-Meter vs POS Variance*, *72-Hour Witness Sample (*Şahit Numune*) Custody Log*, and *Staff Cafeteria Per-Capita Meal Cost*.
+
+### 18.5 Housekeeping, Engineering SCADA, HR/Payroll, Security, Finance & ESG Reports (`RPT-216` to `RPT-255`)
+* **`RPT-216` Cuma/Pazar 450-Unit Mass Turnover Velocity & Maid Credit Productivity Report:** Tracks average cleaning minutes per unit class, inspection pass rate on first check, and Friday/Sunday `16:00` check-in readiness SLA %.
+* **`RPT-217` Continuous DND (`24h / 48h`) Welfare Check & Door Photo Compliance Audit:** Verifies that every DND room had a timestamped `14:00` proof photo and that all `>=48h` rooms received a dual-custody welfare check.
+* **`RPT-218` UHF-RFID Laundry Cycle Aging, Wash Loss & External Laundry Vendor Reconciliation:** Tracks linen stock in circulation, items exceeding `120 wash cycles`, and overdue pieces at external laundries.
+* **`RPT-219` Apartment *Daire Demirbaş* Missing/Damaged Inventory & Security Deposit Deduction Log.**
+* **`RPT-220` Geothermal Wellfield Extraction-to-Reinjection Mass Balance (*Law 5686*) & PHE Fouling ($R_f$) Log.**
+* **`RPT-221` Ministry of Health Pool Water Chemistry (`ORP/pH/Free & Bound Cl`) & *Legionella* Thermal Shock Log.**
+* **`RPT-222` Smart Room KNX/BMS Pre-Heating Accuracy & Vacant-Unit Energy Savings Report.**
+* **`RPT-223` 4857 Labor Law Overtime (`270h Cap`), 11-Hour Inter-Shift Rest & Sunday/UBGT Holiday Audit.**
+* **`RPT-224` Staff Certification, *Hijyen Belgesi*, Lifeguard & Foreign Work Permit (*Çalışma İzni*) Expiry Radar.**
+* **`RPT-225` Monthly Turkish Payroll (*Bordro*), SGK *Muhtasar*, BES & *Maaş Haczi* FIFO Deduction Summary.**
+* **`RPT-226` USALI 12th Revised Edition Departmental & Undistributed Operating Statement (`Summary P&L`).**
+* **`RPT-227` Turkish Uniform Chart of Accounts (*Tekdüzen Hesap Planı — THP*) Official Trial Balance (*Mizan*) & *Yevmiye Defteri*.**
+* **`RPT-228` TGA *Turizm Payı* (`Binde 7.5`) & Municipal *Konaklama Vergisi* (`2%`) Statutory Tax Working Paper.**
+* **`RPT-229` Bank POS Valor (*Valör*) Cash-Flow Forecast & Commission Over-Deduction Claim Report.**
+* **`RPT-230` *Kapalı Sokaklar* Commercial Tenant Wristband Clearing & *Ciro Kirası* Settlement Statement.**
+* **`RPT-231` Law No. 5651 Guest Wi-Fi DHCP/NAT Session & TÜBİTAK Time-Stamped WORM Integrity Report.**
+* **`RPT-232` NFC Guard Tour Patrol Completion, Missed-Checkpoint & Man-Down Incident Report.**
+* **`RPT-233` Seismic / Fire Emergency RFID Mustering Roll-Call & ADA Priority Extraction Drill Report.**
+* **`RPT-234` Mandatory GSTC Stage-3 Carbon (`Scope 1, 2, 3 kg CO2e / Guest-Night`), Water & *Sıfır Atık / MoTAT* ESG Dossier.**
+* **`RPT-235`..`RPT-255` Channel Manager, Parity, Multi-Property & AI Performance Reports:** Includes *OTA Commission Reconciliation Savings*, *Rate Parity Undercut Incident Log*, *Google Hotel Ads ROAS*, *Tour Operator Allotment Pickup vs Release*, *Inter-Property ClubPoints Due-To/Due-From Settlement*, and *AI Frontier Model (`M01–M20`) Forecast Accuracy & Accepted-Proposal ROI Ledger*.
+
+
+---
+
+## 19. Complete Database Schema Directory Across All 16 Bounded Contexts (138 PostgreSQL 17 OLTP Tables + 15 ClickHouse OLAP Tables)
+*Detailed SQL DDL provided across [`research002`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research002_operations_bi_engine.md) through [`research027`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md)*
+
+### 19.1 Bounded Context 1: Governance, Constant Panel, AST Rules, RBAC & Audit (`gov_*`)
+1. `gov_constant_panel_parameters` — Versioned operational/tax/financial constants with hard min/max bounds (`Rule 2`).
+2. `gov_ast_rule_definitions` — Non-Turing-complete JSON AST rule trees with SHA-256 integrity hashes (`Rule 1`).
+3. `gov_maker_checker_proposals` — Pending L3/L4 approvals for sensitive overrides, rules, and soft-delete restores.
+4. `gov_rbac_roles_permissions` — 4-Tier hierarchical roles (`L1–L4`) + departmental ABAC attribute scopes.
+5. `gov_immutable_audit_trail` — Hash-chained before/after JSONB audit log with ONVIF CCTV bookmark pointers.
+6. `gov_temporal_cushion_periods` — Quarterly soft-close (`SOFT_CLOSE_VOUCHER`) and yearly hard-close Merkle seals (`Rule 12`).
+7. `gov_iso_dof_capa_records` — ISO 9001/14001/22000/45001/50001 corrective/preventive actions (`DÖF`) & 5W1H root causes.
+
+### 19.2 Bounded Context 2: Master Identity, KVKK Crypto-Shredding & Collaboration (`iam_*` / `collab_*`)
+8. `iam_master_identities` — Single Golden Record per human/company (`guest`, `owner`, `patient`, `staff`, `vendor`, `prospect`).
+9. `iam_subject_encryption_keys` — Per-subject AES-256 PII encryption keys for KVKK Art. 7 crypto-shredding (`Rule 3-ter`).
+10. `iam_household_relationships` — Explicit `SPOUSE`, `PARENT_CHILD`, `SHARED_PHONE_FAMILY`, `GUARDIAN` links (`P2-I02`).
+11. `iam_kvkk_iys_consents` — Granular consent ledger (`KVKK_EXPLICIT`, `HEALTH_DATA_ART6`, `IYS_SMS`, `IYS_WHATSAPP`, `IYS_EMAIL`).
+12. `collab_entity_threads` — Contextual `@mention` threads anchored to any `OperationalEntityRef`.
+13. `collab_shift_handover_logs` — Immutable *Vardiya Devir Defteri* with mandatory incoming-shift counter-signature.
+
+### 19.3 Bounded Context 3: Hybrid Inventory Tensor, Lock-Off DAG, PMS & CRS (`inv_*` / `pms_*` / `crs_*`)
+14. `inv_physical_units` — Physical rooms, apartments (`1+1, 2+1, 3+1`), and forest villas with coordinates & sub-meter IDs.
+15. `inv_lockoff_dag_edges` — Directed Acyclic Graph mapping composite parent units to lock-off child units + soundproof doors.
+16. `inv_unit_allocations` — GiST-indexed (`btree_gist`) allocation ledger with `coexist_key` for lock-off sibling shadows (`P2-A01`).
+17. `inv_category_day_ledger` — Category-level daily sold/held counters preventing unassigned booking over-allocation (`P2-A02`).
+18. `pms_reservations` — Master booking header (Transient, Timeshare Owner, Rental Pool, RCI, Tour Op, MICE).
+19. `pms_reservation_companions` — Per-person occupant rows with exact birth date (`fn_age_completed_months`), TCKN, and split-stay dates.
+20. `pms_kbs_transmission_outbox` — Transactional outbox for Jandarma/EGM instant identity reporting with backoff retry.
+21. `pms_wristband_credentials` — MIFARE DESFire EV3 UIDs, diversified key versions, age tiers, and TRY spending limits.
+22. `crs_distribution_channels` — OTA, GDS, Metasearch, and B2B Tour Operator channel configs & circuit-breaker thresholds.
+23. `crs_channel_rate_mappings` — Derived rate formulas, promotion stacking ceilings, and hard net-ADR floors.
+24. `crs_ota_virtual_cards` — Expedia/Booking VCC vault tokens, activation windows, exact balance, and `NET/GROSS` mode.
+25. `crs_modification_quarantine_queue` — Inbound OTA stay-shortening modifications violating MinLOS/FPLOS hurdles.
+26. `crs_ota_commission_reconciliation` — Monthly OTA commission dispute ledger (No-Shows, Invalid Cards, Shortened Stays).
+27. `crs_tour_operator_allotments` — Contracted B2B *Kontenjan*, release days (*Opsiyon*), and EB1/EB2/EB3 tiers.
+28. `crs_vacation_rental_fee_splits` — Airbnb/Vrbo cleaning fee isolation from Timeshare Rental Pool splits.
+29. `crs_omnichannel_guest_messages` — Unified Booking.com, Airbnb, WhatsApp, and Webchat messaging inbox.
+
+### 19.4 Bounded Context 4: Multi-Window Folios, Cashiering, AR & Dual-Ledger FinOps (`fin_*`)
+30. `fin_folios` — Up to 8 routing windows per stay (`Master`, `Incidental`, `Spa`, `Companion`, `OTA_VCC_Confidential`).
+31. `fin_folio_ routing_rules` — Automated transaction-code routing across windows, corporate AR, or group masters.
+32. `fin_folio_postings` — Append-only (`Rule 3-bis`) financial transaction ledger with locked historical TCMB FX rates.
+33. `fin_three_ledger_snapshots` — Daily Night Audit reconciliation of `Guest Ledger`, `Deposit Ledger`, and `City Ledger`.
+34. `fin_city_ledger_accounts` — B2B Travel Agency and Corporate AR accounts with credit limits and aging buckets.
+35. `fin_cashier_shifts` — Blind cash drops, multi-currency vault counts, and over/short variance records.
+36. `fin_gib_einvoice_outbox` — GİB *e-Fatura*, *e-Arşiv*, *e-Adisyon*, and *e-İrsaliye* UBL-TR 2.1 XML queue (`TICARI` 8-day tracker).
+37. `fin_usali_thp_gl_entries` — Dual-mapped USALI 12th Ed. departmental schedules + Turkish Uniform Chart of Accounts (`THP`).
+38. `fin_bank_pos_valor_settlements` — Credit card terminal slip valor dates, installment commissions, and bank reconciliation.
+39. `fin_chargeback_defense_dossiers` — Compiled 3DS + MRZ/NFC + KBS + Door-Lock evidence bundles.
+40. `fin_commercial_tenant_leases` — *Kapalı Sokaklar* leased shop contracts, sub-meters, and monthly *Ciro Kirası* clearing.
+
+### 19.5 Bounded Context 5: Deeded Timeshare (*Devremülk*), ClubPoints, HOA (*Aidat*) & Legal (`ts_*`)
+41. `ts_fractional_deeds` — 4D inventory registry (`Block × Apartment × Week 1..52 × Ownership Fraction`) & *Tapu* metadata.
+42. `ts_sales_tours_opc_leads` — Marketing tour check-ins, OPC promoter attribution, gift vouchers, and table timers.
+43. `ts_contracts_6502` — Timeshare sales contracts with hard 14-day *Cayma Hakkı* zero-payment lock (`P2-F01`).
+44. `ts_preconstruction_escrow` — Off-plan TKHK Art. 51 *Bina Tamamlama Sigortası* and 36-month delivery tracking.
+45. `ts_promissory_notes_senet` — *Nama Yazılı Senet* (`is_nama_yazili = TRUE`) physical barcode, maturity, and *Protesto* state.
+46. `ts_owner_annual_elections` — Annual usage choices (`Occupy`, `Split-Week 3+4`, `ClubPoints`, `Rental Pool`, `RCI/II`).
+47. `ts_clubpoints_ledger` — Minting, banking, borrowing, redemption, and IFRS 15 deferred revenue valuation.
+48. `ts_rental_pool_consignments` — Consigned owner weeks, transient occupancy, cleaning/OTA deductions, and net payouts.
+49. `ts_rci_ii_spacebank_deposits` — External exchange deposits, Trading Power (`TPU`), and inbound exchange bookings.
+50. `ts_hoa_aidat_assessments` — Annual KMK maintenance fee + Reserve Fund assessments and stay sub-meter utility bills.
+51. `ts_hoa_late_penalties` — Statutory KMK Art. 20 `5%/month` simple-interest late penalties capped at principal (`P2-F03`).
+52. `ts_legal_icra_dossiers` — Defaulted *Aidat* and *Senet* enforcement files and UYAP `.udf` export logs.
+53. `ts_secondary_resale_listings` — Verified owner resale marketplace listings and 15-day ROFR (*Önalım Hakkı*) workflows.
+54. `ts_kmk_general_assembly_votes` — Annual HOA resolution voting enforcing the 5% (`1/20`) / 40% KMK Art. 31 proxy cap.
+55. `ts_sales_commissions_clawbacks` — Tiered Liner/TO/OPC commissions, 14-day holdbacks, and default clawbacks.
+
+### 19.6 Bounded Context 6: Ashvin Medical SPA, FTR Clinic, *Aile Banyoları* & Balneotherapy (`spa_*`)
+56. `spa_treatment_catalog` — Massages, balneotherapy, peloid mud wraps, and FTR clinical sessions with 4D resource requirements.
+57. `spa_4d_appointments` — Conflict-free `Therapist × Room × Equipment × Guest` bookings + 15m sanitization buffers.
+58. `spa_ftr_clinical_emr` — Physician/Physiotherapist assessments, 2D/3D body pain maps, ICD-10 codes, and VAS/ROM scores.
+59. `spa_thermal_cure_prescriptions` — Multi-day *Termal Kür* protocols with contraindication locks and 45m rest intervals.
+60. `spa_aile_banyosu_suites` — 28 private family thermal suites with PLC hydro-cycle state machine (`Drain/Sanitize/Fill`).
+61. `spa_smart_locker_allocations` — Gender-segregated turnstile headcount and anti-clustering locker assignments.
+62. `spa_peloid_mud_batches` — Thermal mud maturation, pasteurization temperature logs, and single-use traceability.
+63. `spa_local_memberships` — Bolu resident wellness memberships, biometric anti-passback, freeze days, and punch cards.
+64. `spa_therapist_commissions` — 5-tier service performance, specific-request bonuses, and retail home-care commissions.
+
+### 19.7 Bounded Context 7: F&B POS, Kitchen KDS, Banquet, *Kasaba Market* & WMS (`pos_*` / `wms_*`)
+65. `pos_outlets_floorplans` — Restaurants, cafes, pool bars, and *Kasaba Market* with table layouts and GMP-3 terminal IDs.
+66. `pos_checks_headers` — Guest checks with seat numbers, course states, e-Adisyon UUIDs, and split-check provenance.
+67. `pos_check_line_items` — Ordered dishes with forced/optional modifiers (`NO/LIGHT/EXTRA/ON_SIDE`) and allergen flags.
+68. `pos_kds_station_tickets` — Backward-paced kitchen prep tickets, fire timestamps, and expo bump logs.
+69. `pos_buffet_eink_batches` — Open-buffet GN pan replenishment cycles, 4-color E-Ink tag payloads, and leftover yields.
+70. `pos_witness_samples_72h` — Mandatory ISO 22000 150g 72-hour *Şahit Numune* jar barcodes and core temperature logs.
+71. `pos_mice_function_spaces` — Divisible ballroom DAG (`Salon A+B+C`), acoustic locks, and 2D/3D seating layouts.
+72. `pos_mice_beo_versions` — Redline-versioned Banquet Event Orders and DDP package revenue unbundling rules.
+73. `wms_depots_locations` — Main warehouse, cold rooms, kitchen sub-depots, spa back-bar, and consignment stores.
+74. `wms_sku_master` — Inventory items with base/purchase/recipe units, allergen tags, and cold-chain thresholds.
+75. `wms_fefo_inventory_lots` — Batch/lot ledger sorted by expiry date (`FEFO`) with FIFO/WAC cost layers.
+76. `wms_purchase_requisitions_rfqs` — Purchase requests and 3-quote supplier e-bidding NPV comparisons.
+77. `wms_blind_receiving_grns` — Blind dock weight/count receipts and Bluetooth probe HACCP temperature gates.
+78. `wms_nested_recipe_boms` — 4-level nested recipes (`Dish <- Sauce <- Stock <- Raw SKU`) with yield loss percentages.
+79. `wms_butchery_carcass_yields` — *Kasaphane* carcass breakdown tests with Market-Value Coefficient cost allocation.
+80. `wms_monthly_smm_reconciliations` — Actual vs Theoretical (`AvT`) food cost variance matrices.
+
+### 19.8 Bounded Context 8: Housekeeping, Engineering SCADA, HR/Payroll, Security, GX & AI (`ops_*` / `hr_*` / `gx_*` / `ai_*`)
+81. `ops_hk_turnover_tasks` — Cuma/Pazar 450-unit cleaning assignments, maid credits, and `14:00` DND proof photos.
+82. `ops_hk_dnd_welfare_escalations` — 24h/48h continuous DND tracking and dual-custody security welfare check logs.
+83. `ops_hk_pest_control_holds` — Biocide treatment logs enforcing a 4-hour `PEST_CONTROL_VENTILATION_HOLD` check-in block.
+84. `ops_uhf_rfid_laundry_items` — Individual linen EPC tags tracking wash counts (`<=120`) and external laundry custody.
+85. `ops_apartment_demirbas_manifests` — 68-item apartment furnishing checklists and missing/damage deposit charges.
+86. `ops_scada_geothermal_telemetry` — Extraction/reinjection wellhead pressure/flow/temp and PHE fouling resistance $R_f$.
+87. `ops_pool_chemistry_logs` — Live ORP/pH/Cl telemetry + 3x/day manual photometer cross-checks + *Legionella* shocks.
+88. `ops_cmms_work_orders` — Reactive maintenance tickets, preventive PPM schedules, and technical spare-part deductions.
+89. `ops_esg_gstc_sustainability_ledger` — Daily Scope 1/2/3 carbon, water intensity, and 8-stream *Sıfır Atık / MoTAT* waste logs.
+90. `hr_employees_certifications` — Staff master, SGK status, *Hijyen/Cankurtaran* expiry dates, and foreign work permits.
+91. `hr_shifts_pdks_biometrics` — 4857-compliant shift rosters (11h rest, 45h/wk, 270h OT cap) and turnstile attendance.
+92. `hr_turkish_payroll_bordro` — Monthly Gross/Net payroll runs, BES, *Maaş Haczi* FIFO queues, and *Kıdem/İhbar* accruals.
+93. `gx_miniclub_custody_logs` — Cryptographic dual-RFID Child + Guardian drop-off/pick-up verification records.
+94. `gx_macera_parki_waivers_ppe` — Adventure park digital waivers, scale weight checks, and PPE/ATV usage-hour lockouts.
+95. `gx_revir_infirmary_incidents` — Clinical incident logs, 24h thermal wristband holds, and GI outbreak triggers (`>=2 in 12h`).
+96. `gx_security_patrols_contractors` — NFC guard tour checkpoints, Man-Down alarms, and *6331 İSG* contractor permits.
+97. `gx_5651_wifi_worm_logs` — Guest/staff DHCP/NAT logs sealed daily with TÜBİTAK Kamu SM RFC 3161 timestamps.
+98. `ai_action_proposals` & `ai_recommendations` — Quarantined AI Copilot (`T01–T45`) and Frontier Model (`M01–M20`) outputs.
+99. `mp_intercompany_clearing_ledger` & `api_webhook_subscriptions` — Multi-property ClubPoints clearing & 65 signed webhooks.
+100. **Plus 15 ClickHouse OLAP Star-Schema Tables (`dim_*` & `fact_*`, including `fact_godview_state_1m`)** for `<50ms` analytical queries and God View Flight-Recorder replay.
+
+---
+
+## 20. Master Mathematical, Thermodynamic, Financial & Legal Formula Reference
+
+1. **Three-Ledger Night-Audit Conservation Identity:**
+   $$\Delta \text{Guest Ledger}_t + \Delta \text{Deposit Ledger}_t + \Delta \text{City Ledger}_t \equiv \sum \text{Posted Debits}_t - \sum \text{Posted Credits}_t$$
+2. **Exact Calendar-Month Child Age Bracket Evaluation (`P2-D01`):**
+   $$\text{Age}_{\text{months}}(d_{\text{birth}}, d_{\text{eval}}) = 12(Y_e - Y_b) + (M_e - M_b) - \mathbb{I}(D_e < D_b)$$
+3. **Turkish Tour Operator Compound Early-Booking & Free-Night Stack:**
+   $$\text{Rate}_{\text{net}} = \max\left(\text{Floor}_{\text{RoomClass}}, \; \text{Rate}_{\text{Base}} \times \text{Mult}_{\text{Occ}} \times \frac{N_{\text{paid}}}{N_{\text{stayed}}} \times (1 - d_{\text{EB}}) \times (1 - d_{\text{Geo}})\right)$$
+4. **3-Quote Procurement Net Present Value (`NPV`) Normalization:**
+   $$\text{NPV}(\text{Quote}_i) = \frac{\text{Price}_{\text{Nominal}, i}}{\left(1 + \frac{r_{\text{annual}}}{365}\right)^{\Delta t_{\text{credit days}, i}}}$$
+5. **Butchery (*Kasaphane*) Market-Value Coefficient Cost Allocation:**
+   $$\text{UnitCost}_k = \text{TotalCarcassCost} \times \frac{w_k \cdot P_{\text{market}, k}}{\sum_{j=1}^{m} w_j \cdot P_{\text{market}, j}} \div w_k$$
+6. **Geothermal Plate Heat-Exchanger ($\text{PHE}$) Fouling Resistance ($R_f$):**
+   $$R_f(t) = \frac{1}{U_{\text{actual}}(t)} - \frac{1}{U_{\text{clean}}} = \frac{A \cdot \Delta T_{\text{LMTD}}(t)}{\dot{Q}(t)} - \frac{1}{U_{\text{clean}}}, \quad \Delta T_{\text{LMTD}} = \frac{\Delta T_1 - \Delta T_2}{\ln(\Delta T_1 / \Delta T_2)}$$
+7. **Turkish KMK Art. 20 *Aidat* Late Penalty with Statutory Principal Cap (`P2-F03`):**
+   $$\text{Penalty}(t) = \min\left(\text{Principal}_{\text{unpaid}}, \; \text{Principal}_{\text{unpaid}} \times 0.05 \times \frac{\text{DaysLate}(t)}{30}\right)$$
+8. **KMK Art. 31 Annual General Assembly Proxy Cap:**
+   $$\text{MaxVotes}_{\text{Proxy}}(p) = \begin{cases} \min\left(\lfloor 0.05 \times N_{\text{TotalShares}} \rfloor, \; V_{\text{delegated}}(p)\right) & \text{if } N_{\text{TotalShares}} > 40 \\ \min\left(\lfloor 0.40 \times N_{\text{UnitShares}} \rfloor, \; V_{\text{delegated}}(p)\right) & \text{for co-owners of a single unit} \end{cases}$$
+
+---
+
+## 21. Phase-2 & Phase-3 Red-Team S0/S1 Verification Matrix (98 Findings Closed)
+*Detailed in [`research008_opus_redteam_phase2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research008_opus_redteam_phase2.md)*
+
+| Finding ID | Severity | Vulnerability / Edge Case Discovered by Opus 5.5 Red-Team | Architectural Fix Enforced in Panoptes |
+| :--- | :--- | :--- | :--- |
+| **`P2-A01`** | **S0** | Lock-off sibling bookings (`2+1` and `1+0` on parent `3+1`) blocked each other in GiST constraint | Added `coexist_key` (`'DIRECT'` vs `'CHILD_SHADOW'`) with `WITH <>` in PostgreSQL GiST exclusion constraint; verified on PG 17.11. |
+| **`P2-A02`** | **S0** | Unassigned category reservations (`physical_unit_id IS NULL`) bypassed GiST unit overlap check | Added atomic `inv_category_day_ledger` with `CHECK (sold_count + held_count <= physical_capacity + overbook_allowance)`. |
+| **`P2-C01`** | **S0** | Offline POS wristband spending could exceed family limit if two terminals were offline simultaneously | Divided family credit between Online Ledger and bounded DESFire EV3 cryptographically signed offline purse counter (`max 750 TRY`). |
+| **`P2-D01`** | **S0** | `DAYS_BETWEEN / 365.2425` miscalculated child age as `6.998` on their exact 7th birthday | Replaced float division with exact integer calendar-month function `fn_age_completed_months(dob, eval_date)`. |
+| **`P2-D02`** | **S0** | Re-opening a closed folio window risked altering historical VAT/Konaklama Vergisi declarations | Enforced append-only `fin_folio_postings` (`Rule 3-bis`); adjustments post-invoice require a linked GİB *İade / Fiyat Farkı e-Fatura*. |
+| **`P2-F01`** | **S0** | Taking down-payments or *Senet* notes during the 14-day *Cayma Hakkı* period violates TKHK Art. 50 | Added `trg_enforce_6502_cooling_off_zero_payment` blocking any Cash/CC/Senet entry until `contract_date + 14 days` expires. |
+| **`P2-F02`** | **S0** | *Emre Yazılı Senet* (order promissory notes) taken from consumers are legally void under TKHK Art. 4/5 | Enforced `is_nama_yazili = TRUE` check constraint and mandatory `"NAMA YAZILIDIR - CİRO EDİLEMEZ"` print watermark. |
+| **`P2-F03`** | **S1** | Compounding 5%/month *Aidat* late penalties violated KMK Art. 20 & Supreme Court caps | Enforced simple daily pro-rata calculation strictly capped at 100% of unpaid principal (`cap = principal`). |
+| **`P2-H01`** | **S0** | Soft-delete (`Rule 3`) conflicted with GİB VUK 219 financial immutability and KVKK Art. 7 erasure | Split into `Rule 3` (Operational Soft-Delete), `Rule 3-bis` (Financial Append-Only Reversal), and `Rule 3-ter` (KVKK Per-Subject Key Crypto-Shredding). |
+| **`P2-I01`** | **S1** | Legacy ElektraWeb guest record (`TCKN 56983838198`) fails official Turkish ID checksum | Added `fn_tckn_is_valid(tckn)` gate; invalid legacy IDs quarantine into `TCKN_INVALID_LEGACY` for receptionist re-scan at check-in. |
+| **`P2-I02`** | **S1** | Legacy ElektraWeb guests (`Utku Kapoğlu` & `Uğur Utku Kapoğlu`) share `+905545734846` | Prevented blind phone-based auto-merge; classified shared-phone distinct names/DOBs as `HOUSEHOLD_LINKED`. |
+| **`P2-J05`** | **S0** | AI Copilot SQL/tool calls could leak guest PII (TCKN, phone, medical notes) into LLM context | Created isolated `ai_copilot_ro` PostgreSQL role + `security_barrier` views (`ai_ro_*`) + regex/checksum output redaction filter. |
+
+---
+
+## 22. Complete Index of Deep-Dive Specification Files in `llm-notes/`
+
+1. [`llm-notes/handoff.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/handoff.md) — Master Session Handoff, Architecture Guardrails & Progress Ledger
+2. [`llm-notes/elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/elektra_guests.md) — Legacy ElektraWeb Sample Guest Records & Migration Edge Cases
+3. [`llm-notes/research001.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research001.md) — Executive Vision, Hybrid Hospitality/Timeshare Problem Statement & Initial Architecture
+4. [`llm-notes/research002_operations_bi_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research002_operations_bi_engine.md) — L4 AST Rule Engine, Constant Panel, 4-Tier RBAC, Soft-Delete Engine, ISO/DÖF & BI
+5. [`llm-notes/research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research003_god_view_collaboration_bi.md) — God View Command Center, Master Identity, Financial Gate Forwarder, Temporal Cushions & KBS
+6. [`llm-notes/research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research004_proposals_upsell_warehouse.md) — Sales Pricing Proposals, Universal Board Matrix, Consignment Upsell & Multi-Depot WMS/FEFO
+7. [`llm-notes/research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research005_thermal_pos_wristband_hardware.md) — Ashvin Medical SPA 4D Solver, *Aile Banyoları* Hydro-Engine, DESFire EV3 Wristbands & POS BOM Depletion
+8. [`llm-notes/research006_crs_frontoffice_folio_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research006_crs_frontoffice_folio_engine.md) — Hybrid Inventory Tensor, Lock-Off DAG, 2-Way OTA CRS, Child-Bracket AST & 8-Window FX Folios
+9. [`llm-notes/research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research007_workforce_crm_legal_lifecycle.md) — Timeshare Sales Tour CRM, 14-Day *Cayma Hakkı* Vault, *Senet/İcra* Engine, 4857 Workforce & Migration
+10. [`llm-notes/research008_opus_redteam_phase2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research008_opus_redteam_phase2.md) — Claude Opus 5.5 Phase-2 Adversarial Red-Team Report (98 Findings, PG 17.11 Verified Fixes & Chaos Matrix)
+11. [`llm-notes/research009_competitor_matrix_turkish_global_pms.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research009_competitor_matrix_turkish_global_pms.md) — Exhaustive Turkish & Global PMS Teardown (ElektraWeb, Sedna, Opera Cloud, Mews) & 125 Core PMS Reports
+12. [`llm-notes/research010_competitor_timeshare_hoa_resale_club.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research010_competitor_timeshare_hoa_resale_club.md) — Exhaustive Timeshare, Vacation Club, RCI/II, KMK HOA, Sub-Metering & Secondary Resale Teardown
+13. [`llm-notes/research011_mice_banquet_groups_b2b_tour_operators.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research011_mice_banquet_groups_b2b_tour_operators.md) — MICE Divisible Function Space Diary, BEO Versioning, DDP Unbundling & Turkish Tour Operator Contracting
+14. [`llm-notes/research012_procurement_costcontrol_fnb_kitchen_ops.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research012_procurement_costcontrol_fnb_kitchen_ops.md) — 3-Quote NPV e-Bidding, Blind Receiving, HACCP Gate, Butchery Carcass Yield & Monthly SMM Reconciliation
+15. [`llm-notes/research013_guest_experience_crm_iot_bms_concierge.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research013_guest_experience_crm_iot_bms_concierge.md) — 8-Stage Omnichannel Guest Journey, Mini Club Dual-RFID Custody, *Macera Parkı*, *Revir* & Smart Room KNX/BMS
+16. [`llm-notes/research014_rms_yield_fixed_assets_quality_reputation.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research014_rms_yield_fixed_assets_quality_reputation.md) — AI RMS Open Pricing, FPLOS, Rate Shopper, *Daire Demirbaş*, UHF-RFID Laundry & Leased Shop Clearinghouse
+17. [`llm-notes/research015_pbx_callcenter_omnibooking_kiosk_digitalkey.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research015_pbx_callcenter_omnibooking_kiosk_digitalkey.md) — Self-Service Lobby Kiosks, Apple/Google Wallet Keys, FIAS IP-PBX, Call Center CTI & Direct Booking Engine
+18. [`llm-notes/research016_competitor_spa_wellness_balneotherapy_clinic.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research016_competitor_spa_wellness_balneotherapy_clinic.md) — Complete Medical SPA & Balneotherapy Teardown (TAC, Zenoti, SpaSoft), FTR Body Map, Smart Lockers & 32 Spa Reports
+19. [`llm-notes/research017_accounting_finops_treasury_budget_usali.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research017_accounting_finops_treasury_budget_usali.md) — USALI 12th Ed. + Turkish THP Dual-Ledger, Bank POS Valor Reconciliation, Chargeback Dossiers & TGA *Turizm Payı*
+20. [`llm-notes/research018_security_guard_patrol_fleet_sustainability_esg.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research018_security_guard_patrol_fleet_sustainability_esg.md) — NFC Guard Patrols (Man-Down), *6331 İSG* Contractor Gate, CCTV Bookmarking, Buggy Dispatch & GSTC Stage-3 ESG
+21. [`llm-notes/research019_ui_screen_catalog_shortcuts_role_views.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research019_ui_screen_catalog_shortcuts_role_views.md) — Global Keyboard Shortcuts, Tape Chart Visual Grammar & Application Screen Catalog
+22. [`llm-notes/research020_fnb_pos_kds_banquet_table_service_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research020_fnb_pos_kds_banquet_table_service_deep_dive.md) — Table-Service POS, Modifier BOM Multipliers, `1/N` Check Split, Backward KDS, E-Ink Buffet Tags & *Kasaba Market*
+23. [`llm-notes/research021_housekeeping_engineering_hr_payroll_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research021_housekeeping_engineering_hr_payroll_deep_dive.md) — Predictive Housekeeping, 48h DND Welfare, Geothermal SCADA ($R_f$), Pool ORP/pH Interlocks & Turkish Payroll (*Bordro*)
+24. [`llm-notes/research022_it_cybersecurity_5651_dr_offline_edge_architecture.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research022_it_cybersecurity_5651_dr_offline_edge_architecture.md) — Law No. 5651 TÜBİTAK Time-Stamped WORM Wi-Fi Logs, Smart TV IPTV Credential Wipe & Offline Edge Cluster
+25. [`llm-notes/research023_animation_arcade_excursions_seismic_mustering_preconstruction.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research023_animation_arcade_excursions_seismic_mustering_preconstruction.md) — Seismic/Fire RFID Mustering, Off-Plan 6502 Pre-Paid Timeshare Insurance, Coinless Arcade & Excursion Bus *Kumanya* Sync
+26. [`llm-notes/research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md) — Channel Manager, OTA VCC Dual-Window Isolation, Stacking Firewall, Hurdle Quarantine, Airbnb & Paximum B2B XML
+27. [`llm-notes/research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md) — 18-Widget God View Flight-Recorder, 45 Zero-PII Copilot Tools (`T01–T45`), 20 Frontier Models (`M01–M20`) & ClickHouse OLAP
+28. [`llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md) — Guest & Timeshare Owner Mobile Super-App (`APP-01..12`), Self-Service Wristband Kiosk (`KIOSK-01..04`) & Smart TV (`IPTV-01..05`)
+29. [`llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md) — Multi-Property Holding Consolidation, Inter-Company ClubPoints Clearinghouse, 4 Industry Blueprints, 65 Webhooks & Hardware HAL
+30. [`llm-notes/research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_erp_fiscal.md), [`llm-notes/research_timeshare.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_timeshare.md) & [`llm-notes/research_redteam_critique.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_redteam_critique.md) — Foundational Turkish Fiscal ERP, Deeded Timeshare & Phase-1 Red-Team Studies
