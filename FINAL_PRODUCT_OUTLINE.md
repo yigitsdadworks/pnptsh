@@ -981,3 +981,270 @@ Every report in Panoptes supports:
 28. [`llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md) — Guest & Timeshare Owner Mobile Super-App (`APP-01..12`), Self-Service Wristband Kiosk (`KIOSK-01..04`) & Smart TV (`IPTV-01..05`)
 29. [`llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md) — Multi-Property Holding Consolidation, Inter-Company ClubPoints Clearinghouse, 4 Industry Blueprints, 65 Webhooks & Hardware HAL
 30. [`llm-notes/research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_erp_fiscal.md), [`llm-notes/research_timeshare.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_timeshare.md) & [`llm-notes/research_redteam_critique.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_redteam_critique.md) — Foundational Turkish Fiscal ERP, Deeded Timeshare & Phase-1 Red-Team Studies
+
+
+---
+
+## 23. Complete End-to-End Operational State Machines & Edge-Case Playbooks (35 Core Workflows)
+
+### 23.1 Front Office, Hybrid Inventory & Folio Edge-Case Workflows (`WF-01` to `WF-10`)
+1. **`WF-01` Lock-Off Parent-Child Dynamic Split & Re-Merge (`3+1 <-> 2+1 + 1+0`):**
+   * **Trigger:** Guest books `2+1 Apartment` when standalone `2+1` units are 100% sold out, but a Lock-Off `3+1 Parent Villa` is vacant.
+   * **State Machine:**
+     1. CRS evaluates `LockOffSplitScore`: verifies `Rate(2+1) + E[Prob(1+0 sells) × Rate(1+0)] - SplitHousekeepingCost >= ShadowPrice(3+1)`.
+     2. Inserts `DIRECT` allocation on Child `2+1` and `CHILD_SHADOW` (`coexist_key = 'CHILD_SHADOW'`) on Parent `3+1` (`P2-A01`).
+     3. Automatically spawns a **Housekeeping & Bellboy Inter-Connecting Door Lock Task** (`DEADBOLT_ENGAGED_AND_SEALED` with dual-sensor magnetic contact verification) before check-in.
+     4. Splits KNX/M-Bus HVAC and utility sub-meters so `2+1` and `1+0` circuits are metered and controlled independently.
+     5. Upon departure of both child units, once both children reach `INSPECTED` status and inter-connecting door is unlocked, Parent `3+1` automatically returns to whole-unit sellable inventory.
+2. **`WF-02` Companion Staggered Check-In / Early Partial Departure (`Split-Stay Family`):**
+   * **Trigger:** Father checks in on Friday `15:00`, left on Monday `08:00` for work in Ankara, returns Thursday `20:00`, while Mother + 2 Children stay Friday-to-Friday.
+   * **State Machine:**
+     1. Each occupant row in `pms_reservation_companions` carries independent `actual_checkin_at`, `actual_checkout_at`, and `kbs_status`.
+     2. When Father departs Monday `08:00`, Front Desk clicks `[Partial Check-Out Companion]` on Father's row $\rightarrow$ transmits immediate **KBS Departure XML** for Father's TCKN only, deactivates Father's wristband until Thursday, and recalculates Tuesday–Wednesday Half-Board meal entitlements (`1 Adult + 2 Children` instead of `2 Adults + 2 Children`).
+3. **`WF-03` Undeclared Child / Age-Bracket Discrepancy at Check-In (`P2-D01`):**
+   * **Trigger:** Reservation booked via OTA as `2 Adults + 1 Child (Age 5 — Free)`, but MRZ/NFC scan of `T.C. Kimlik Kartı` at reception shows `fn_age_completed_months(dob, checkin_date) = 86 months` (`7 years, 2 months` — inside the `7–12 Years 50% Surcharge Bracket`).
+   * **State Machine:**
+     1. Check-in screen flashes `AGE_BRACKET_MISMATCH_DETECTED` modal comparing booked age (`5y`) vs legal birth date (`7y 2m`).
+     2. L4 AST Pricing Engine automatically computes exact daily board + extra-bed delta (`e.g., +1,450 TRY/night × 4 nights = +5,800 TRY`).
+     3. Routes the surcharge to `Window 2: Guest Personal Folio` (never touching `Window 1: OTA VCC Master`), prints updated Registration Card, and logs recovered revenue to `RPT-027`.
+4. **`WF-04` Inbound OTA Stay-Shortening Hurdle Loophole Quarantine (`Saturday Night Loophole`):**
+   * **Trigger:** Guest books Thursday–Sunday (3 nights) on Booking.com to satisfy a 3-night weekend MinLOS hurdle and receive a 15% multi-night discount, then sends an OTA XML modification 24 hours later shortening the stay to Saturday night only (1 night).
+   * **State Machine:**
+     1. Inbound OTA webhook interceptor evaluates modified stay against original booking date's `FPLOS` hurdle string and discount eligibility.
+     2. Detects `HURDLE_BYPASS_SHORTENING`; accepts the inventory release for Thursday/Friday nights so those nights can be resold, but places the reservation rate in `HURDLE_VIOLATION_MODIFICATION_QUEUE` and recalculates the Saturday night rate to Peak Single-Night BAR (or applies the contracted early-cancellation penalty).
+5. **`WF-05` Multi-Currency Folio FX Lock & Split-Tender Checkout (`TRY + EUR Cash + Foreign Visa`):**
+   * **Trigger:** Guest with a `EUR`-priced room rate + `TRY`-priced spa/restaurant extras pays at checkout with `500 EUR` physical cash + a German Visa card for the remainder.
+   * **State Machine:**
+     1. Every nightly room charge locks the official TCMB `15:30` *Döviz Satış* rate on the night of posting (`fin_folio_postings.locked_fx_rate`).
+     2. At checkout, `500 EUR` cash is recorded in the Cashier Shift EUR Vault and credited against the folio at the current day's reception FX buying rate, generating an automatic `FX Realized Gain/Loss (646/656)` journal line for any delta between nightly posting FX and settlement FX.
+     3. Remaining balance is charged via 3DS/EMV terminal and reconciled to `0.00 TRY` before generating the UBL-TR 2.1 *e-Arşiv* invoice.
+6. **`WF-06` Post-Invoice Rebate / Allowance on a Closed Folio (`Rule 3-bis`):**
+   * **Trigger:** Two days after checkout (after *e-Fatura* has been transmitted to GİB), a corporate client disputes a 3,500 TRY meeting room AV charge.
+   * **State Machine:**
+     1. Direct mutation or soft-delete of the historical folio posting is **strictly blocked** by PostgreSQL trigger (`ERR_FINANCIAL_LEDGER_IMMUTABLE`).
+     2. Finance opens a **Credit Note / Allowance Proposal (`İade / Fiyat Farkı`)** referencing the original folio posting UUID.
+     3. Upon L3 approval, the system either tracks the corporate customer's incoming *İade e-Faturası* or issues an outbound GİB credit e-Arşiv voucher, posting an offsetting reversal entry in the current open accounting period (or `SOFT_CLOSE_VOUCHER` delta layer if the prior quarter is soft-closed).
+7. **`WF-07` Night Audit 20-Step Zero-Downtime Atomic Rollover (`02:00 AM`):**
+   * **Trigger:** Night Auditor initiates `FO-10` after `18:00 / 21:00 / 23:00` AI pre-flight sweeps (`M20`) have cleared anomalies.
+   * **State Machine:**
+     1. Verifies zero open non-24h POS checks, zero pending arrivals (marking remaining as `NO_SHOW` and firing automated VCC no-show charges), and 100% KBS transmission parity.
+     2. Acquires logical business-date transition lock while allowing 24h outlets (Room Service / Lobby Bar) to continue ringing sales tagged with `business_date = D+1`.
+     3. Posts idempotent Room + Board + Package + Tax splits (`unique(reservation_id, business_date, charge_type)`), runs the Three-Ledger Conservation assertion (`0.00 TRY` variance), seals the daily SHA-256 Merkle root, and advances `current_business_date`.
+8. **`WF-08` Lost Wristband Instant Freeze & Seamless Balance/Key Transfer (`<250ms`):**
+   * **Trigger:** Parent taps `[Freeze Child Wristband]` on `APP-03` (or calls Reception) because their 10-year-old dropped their wristband in the wave pool.
+   * **State Machine:**
+     1. Immediately adds the lost wristband's `desfire_uid` to the Redis + Edge-Terminal Blacklist (`<250ms` propagation to all POS terminals and arcade readers) so anyone finding the band gets `ERR_CARD_BLACKLISTED_LOST` at the market or game center.
+     2. When the family stops by Reception or a Lobby Kiosk, a replacement band is encoded with a rotated key version (`key_ver + 1`); all remaining spending allowances, Mini Club guardian links, and Salto/Assa Abloy apartment door permissions transfer atomically to the new band.
+9. **`WF-09` Overbooking Prevention & Emergency Guest Relocation (`Walk Protocol`):**
+   * **Trigger:** Unexpected emergency plumbing failure forces a `2+1` apartment into `OUT_OF_ORDER (OOO)` on a 100% sold-out Saturday.
+   * **State Machine:**
+     1. System first attempts a **DAG Lock-Off Split** or **Complimentary Upgrade** to a vacant `3+1` or `Forest Villa`.
+     2. If 100% of physical units across the campus are occupied, `FO-09` ranks incoming arrivals to protect Timeshare Owners, VIPs, families with children, and FTR patients from ever being walked, and calculates the statutory relocation package for the selected transient booking.
+10. **`WF-10` Automated Chargeback (`Ters İbraz`) Evidence Dossier Compilation:**
+    * **Trigger:** Acquiring bank notifies Finance of a `Fraud / Cardholder Not Present` or `Services Not Rendered` dispute on a past stay.
+    * **State Machine:**
+      1. `FIN-04` queries the immutable audit vault by `reservation_id` and `payment_transaction_id`.
+      2. Within 60 seconds, generates a watermarked PDF containing: (a) 3DS / EMV chip cryptogram certificate, (b) NFC/MRZ passport/TCKN scan checksum, (c) Jandarma KBS check-in/out police confirmation receipt, (d) wet-ink/vector signed Registration Card, (e) Salto/Assa Abloy door lock entry timestamps, and (f) itemized e-Arşiv invoice.
+
+---
+
+### 23.2 Deeded Timeshare (*Devremülk*), HOA (*Aidat*), Sales Floor & Legal Workflows (`WF-11` to `WF-20`)
+11. **`WF-11` Law No. 6502 Sales Contract & 14-Day *Cayma Hakkı* Zero-Payment Lock (`P2-F01`):**
+    * **Trigger:** Prospect family signs a *Devremülk / Devre Tatil* purchase contract at the Narven Sales Center on `Day 0`.
+    * **State Machine:**
+      1. System prints the statutory 12-pt bold *Ön Bilgilendirme Formu* and captures the buyer's handwritten *"Okudum, bir nüshasını elden teslim aldım"* scan.
+      2. Contract enters `COOLING_OFF_14_DAY_LOCK` (`unlock_at = contract_signed_date + 14 calendar days`).
+      3. PostgreSQL trigger `trg_enforce_6502_cooling_off_zero_payment` **hard-blocks** Cashiering, POS, Virtual POS, and the *Senet* Vault from recording any down payment, deposit, credit card charge, or promissory note for this contract during Days 0–14 (`ERR_6502_CAYMA_ZERO_PAYMENT_VIOLATION`).
+      4. On `Day 15 00:01`, if no withdrawal notice was logged, the contract transitions to `ACTIVE_COLLECTIBLE`, fires the automated 3DS down-payment link, activates the *Nama Yazılı Senet* schedule, and releases the initial 25% sales commission pool.
+12. **`WF-12` *Nama Yazılı Senet* Lifecycle, Bank Collection & Notary *Protesto* Escalation (`P2-F02`):**
+    * **Trigger:** Monthly promissory note installment approaches maturity date $M$.
+    * **State Machine:**
+      1. At $M - 15\text{d}$, $M - 3\text{d}$, and $M$, automated İYS-compliant WhatsApp/SMS reminders (`M04`) are sent with a 1-click 3DS/EFT payment link.
+      2. When paid, the physical *Senet* barcode is scanned out of the vault (`PAID_RETURNED_TO_BUYER`) and pro-rata sales commissions are unlocked.
+      3. If unpaid at $M + 2\text{ business days}$, `TS-07` flags the note for **Notary Non-Payment Protest (*Ödememe Protestosu*)** or transfers the file to `TS-12` Legal *İcra* Workbench, placing an immediate reservation/RCI lock on the deed.
+13. **`WF-13` Owner Annual Election & 90-Day Rental Pool / ClubPoints Banking Cutoff:**
+    * **Trigger:** 90 days prior to the start of an owner's deeded week (`T - 90d`).
+    * **State Machine:**
+      1. Owner receives push/WhatsApp notification opening `APP-10` Election Wizard (`Occupy`, `Split-Week 3+4`, `Convert to ClubPoints`, `Consign to Rental Pool`, `Deposit to RCI/II`).
+      2. First, the system verifies `aidat_arrears_try == 0.00` and `overdue_senet_count == 0`.
+      3. If the owner chooses **Rental Pool Consignment**, the 7 nights are immediately released into the transient Hotel/OTA CRS inventory, and once the week concludes, `Net Payout = Gross Room Rev - OTA Comm - Turnover Cleaning - Narven Split` is credited to the owner's wallet (or offset against next year's *Aidat*).
+14. **`WF-14` Stay-Based Utility Sub-Metering (`kWh / m³`) Check-In to Check-Out Delta Billing:**
+    * **Trigger:** Timeshare owner checks into Apartment `B4-108` on Friday `16:00` and checks out the following Friday `11:00`.
+    * **State Machine:**
+      1. Upon check-in wrist-key encoding, `panoptes-hald` polls the apartment's KNX/M-Bus electricity (`kWh`), cold water (`m³`), hot water (`m³`), and thermal heating (`kcal/MWh`) sub-meters, recording a signed baseline snapshot (`meter_start`).
+      2. Upon check-out, a final snapshot (`meter_end`) is captured; the exact delta (`meter_end - meter_start`) is multiplied by the KMK-approved unit cost tariff (with zero illegal reseller markup) and posted to the owner's exit folio alongside check-in/out meter register proof.
+15. **`WF-15` KMK Annual General Assembly (*Kat Malikleri Kurulu*) Proxy Cap Validation (`5% / 40%`):**
+    * **Trigger:** A proxy representative attempts to upload 450 signed owner powers-of-attorney (*Vekaletname*) out of 7,200 total shares (`6.25%`) at the annual HOA meeting.
+    * **State Machine:**
+      1. `TS-14` evaluates KMK Art. 31: since total shares $> 40$, a single proxy holder cannot represent more than **5% (`1/20 = 360 shares`)** of total votes (or **40%** when representing co-owners of a single independent unit).
+      2. The first 360 valid proxies are accepted (`ACTIVE_VOTING_PROXY`), and proxies `#361–#450` are automatically rejected with `ERR_KMK_ART31_PROXY_CAP_EXCEEDED`, alerting the donor owners via SMS so they can vote digitally in person or designate an alternate proxy.
+16. **`WF-16` Secondary Resale (*İkinci El Devir*) & 15-Day Right of First Refusal (`ROFR`):**
+    * **Trigger:** An existing owner lists their Red-Season `2+1` Week 28 deed on the Official Narven Resale Marketplace for `420,000 TRY` and a buyer accepts.
+    * **State Machine:**
+      1. Listing enters a 15-day **Right of First Refusal (`ROFR / Önalım Hakkı`)** review queue (`TS-13`).
+      2. L4 AI Valuation Model compares `420,000 TRY` against current primary sales floor price (`780,000 TRY`); since the discount exceeds threshold, it recommends **Exercising ROFR Buyback** so Narven acquires the week for inventory rather than letting low-priced secondary sales cannibalize the sales floor.
+      3. If ROFR is waived, escrow settles: unpaid *Aidat* is deducted from seller proceeds, *Tapu* transfer is logged, and future reservations/points transfer atomically to the new owner.
+
+---
+
+### 23.3 Ashvin Medical SPA, FTR Clinic, F&B POS, WMS, Engineering & Safety Workflows (`WF-21` to `WF-35`)
+17. **`WF-21` *Aile Banyoları* (Private Family Thermal Suites) Automated Hydro-Turnaround Cycle:**
+    * **Trigger:** Family finishes their 90-minute private thermal suite session and taps out at the suite corridor reader (or reaches `T = 90m`).
+    * **State Machine:**
+      1. `OCCUPIED` $\rightarrow$ `GRACE_15M` (if still inside; past `T+15m`, automatic pro-rata 30-min overstay charge posts to folio) $\rightarrow$ `DRAINING_6M` (PLC opens motorized quick-drain valve).
+      2. `SANITIZING_15M` (Attendant receives mobile alert, enters suite, scans inner-tub NFC tag, applies biocide disinfectant, and logs completion).
+      3. `FILLING_12M` (PLC mixes $68^\circ\text{C}$ geothermal mineral water + cold spring water to the next family's pre-selected $38.0^\circ\text{C}$ temperature from `APP-05`, verifying level sensor before switching suite to `READY_FOR_GUEST`).
+18. **`WF-22` FTR Clinical Contraindication Gate & *Revir* Syncope Thermal Lockout:**
+    * **Trigger:** Guest visits the on-site Infirmary (*Revir*) after feeling dizzy in the sauna, or records `BP = 175/105 mmHg` during FTR intake.
+    * **State Machine:**
+      1. Nurse/Physician logs clinical reading in `GX-04` / `SPA-03`.
+      2. System immediately broadcasts `MEDICAL_THERMAL_CONTRAINDICATION_HOLD` to the guest's wristband.
+      3. For the next 24 hours (or until Physician clearance), if the guest taps their wristband at the High-Temp Thermal Pool or Sauna turnstile, the gate stays locked (`AMBER_MEDICAL_HOLD: Please visit Spa Physician Desk`), while still allowing access to their apartment, restaurants, and low-temperature relaxation lounges.
+19. **`WF-23` POS Allergen Hard-Stop & Nested Recipe BOM FEFO Depletion:**
+    * **Trigger:** Waiter rings a *Kuzu İncik* or *Baklava* for `Seat 3` whose wristband carries a `SEVERE_TREE_NUT / GLUTEN` allergy flag.
+    * **State Machine:**
+      1. Before the order can be sent to KDS, `POS-02` traverses the 4-level nested recipe BOM (`Dish -> Sauce -> Sub-Recipe -> Raw Ingredient SKUs`) and checks all 14 EU/Turkish allergen flags.
+      2. Detects `PISTACHIO / WHEAT_GLUTEN` in sub-recipe $\rightarrow$ blocks order submission with a flashing red modal (`CRITICAL ALLERGY CONFLICT: Guest has severe Nut/Gluten allergy`) requiring either dish change or Chef-approved allergen-free prep override.
+      3. Upon KDS `FIRE`, exact ingredient quantities (adjusted by `NO=0x / LIGHT=0.5x / EXTRA=1.5x` modifiers) are depleted from the kitchen sub-depot's oldest non-expired lots (`FEFO`).
+20. **`WF-24` Blind Receiving (*Kör Mal Kabul*), Cold-Chain HACCP Gate & 3-Way e-Fatura Match:**
+    * **Trigger:** Refrigerated meat truck arrives at the Narven Main Receiving Dock at `06:30 AM`.
+    * **State Machine:**
+      1. Receiving clerk opens `WMS-03` on the rugged tablet: the screen lists *Dana Bonfile* and *Kuzu Pirzola* **with ordered kg quantities masked (`*** kg`)**.
+      2. Clerk inserts Bluetooth core temperature probe: if reading is `> 4.0°C` (e.g., `7.8°C`), the system **hard-blocks acceptance (`HACCP_COLD_CHAIN_REJECTED`)**, demands a rejection photo, and auto-generates a Vendor Quality Non-Conformance notice.
+      3. If temperature passes (`2.1°C`), the crate is placed on the connected floor scale (`148.40 kg`), printing FEFO lot barcodes; when the supplier's GİB *e-Fatura* arrives, `WMS-08` verifies that `Invoice Qty (148.40 kg) == Scale GRN Qty (148.40 kg)` and `Invoice Price <= PO Contract Price`.
+21. **`WF-25` Cuma/Pazar 450-Unit Mass Turnover, Pest-Hold & 48-Hour DND Welfare Protocol:**
+    * **Trigger:** Friday `11:00 AM` mass timeshare departure + `16:00 PM` mass arrival across 450 apartments, with 3 apartments treated for pest control and 2 stayover rooms showing continuous DND since Wednesday.
+    * **State Machine:**
+      1. `M05` AI Dispatcher assigns apartments to maids dynamically as guests tap out at the gate or drop keys, re-sorting queues whenever an incoming family registers early arrival at the Main Gate ANPR camera.
+      2. The 3 pest-sprayed apartments are locked in `PEST_CONTROL_VENTILATION_HOLD` (`4h00m` countdown timer); Front Desk cannot check a family in until the timer expires and the inspector logs post-ventilation clearance.
+      3. The 2 stayover rooms hitting `48h continuous DND` trigger a mandatory **Dual-Custody Security + Duty Manager Welfare Check (`OPS-03`)** to verify guest safety.
+22. **`WF-26` Geothermal Plate Heat-Exchanger ($\text{PHE}$) Fouling ($R_f$) & Automated Acid CIP Scheduling:**
+    * **Trigger:** `M06` SCADA telemetry detects $\Delta T_{\text{LMTD}}$ rising and thermal heat-transfer coefficient $U_{\text{actual}}$ dropping across Heat Exchanger `#2`, pushing fouling resistance $R_f$ toward the scaling threshold.
+    * **State Machine:**
+      1. Before guests ever experience lukewarm tap or pool water, `OPS-06` predicts the exact date $R_f$ will breach threshold (e.g., 9 days out).
+      2. Automatically schedules a **Closed-Loop Acid CIP (Clean-in-Place) Descaling Work Order** for Tuesday `02:00–05:00 AM` (lowest campus thermal load), switches thermal load seamlessly to standby Heat Exchanger `#3`, and deducts descaling chemicals from the Technical Store.
+23. **`WF-27` Pool Bio-Chemical Interlock (`ORP / pH / Cl`) & *Legionella* Governance:**
+    * **Trigger:** Peak Bayram afternoon bather load causes Men's Thermal Pool Free Chlorine to dip to `0.35 ppm` (below the `0.50 ppm` Ministry lower limit) or ORP to drop below `650 mV`.
+    * **State Machine:**
+      1. Prominent Dulcomarin dosing pump increases shock dosing while `OPS-07` alerts the Pool Technician for an immediate manual photometer verification within 15 minutes.
+      2. If chemistry remains out of bounds after 15 minutes (or pH breaches `<6.5` / `>7.8`), `POOL_BIO_CHEMICAL_CLOSURE_INTERLOCK` engages: the pool's RFID entry turnstiles lock to new entrants, IPTV/Super-App status changes to `TEMPORARY_HYGIENE_CYCLE_30M`, and re-opening requires a passed digital + manual photometer dual sign-off.
+24. **`WF-28` Seismic / Fire Emergency Campus-Wide RFID Mustering & ADA Priority Extraction:**
+    * **Trigger:** Bolu seismic accelerometer or fire alarm panel triggers a Campus Evacuation Alert (`F12`).
+    * **State Machine:**
+      1. All turnstiles and emergency exit doors immediately drop into **Fail-Safe Free-Egress Open Mode**.
+      2. `OPS-12` / `GX-04` instantly generates the **Priority Life-Safety Extraction List**: every in-house wheelchair/ADA guest, high fall-risk senior (`Barthel/Morse`), FTR mobility patient, and infant, ordered by their **exact last-seen RFID zone or smart-room occupancy sensor**.
+      3. Security & Emergency Wardens at the 8 outdoor Assembly Points (*Toplanma Alanları*) sweep evacuees with handheld UHF/NFC readers (`or Gate ANPR departures`), providing Fire Command with a real-time countdown of unaccounted-for guests.
+
+---
+
+## 24. Domain 15 & 16: Multi-Property Holding Consolidation, Open API / 65 Webhooks, Universal Hardware HAL, International Health Tourism (`KDV 13/l`), TİTCK Pharma Congresses & Pro Sports Camps
+*Detailed in [`research027`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md), [`research028`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md), [`research029`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md)*
+
+### 24.1 Multi-Property Holding Consolidation & Inter-Company ClubPoints Clearinghouse (`research027`)
+* **4-Ring Federated Identity Privacy Model:** Shares life-safety/allergies (`Ring 0`) and hospitality preferences (`Ring 1`) across sister resorts while isolating per-legal-entity KVKK/İYS marketing consents (`Ring 2`) and strictly quarantining clinical/FTR health records (`Ring 3`).
+* **Arm's-Length Inter-Company ClubPoints & Loyalty Clearinghouse (`KVK Art. 13` Transfer Pricing Safe-Harbor):**
+  * When an owner of Property A (Narven Bolu) redeems ClubPoints at Property B (e.g., an urban Ashvin Clinic or coastal partner resort), the system computes:
+    $$R_{\text{inter}}(t) = \max\left(C_{\text{floor}}, \; \alpha_{\text{occ}}(t) \times \text{BAR}_t\right)$$
+  * Automatically posts mirror `Due-To / Due-From` (`136 / 336`) journal lines and settles net inter-company balances on the last day of each month via automated GİB *e-Fatura*.
+* **Zero-Code `< 4-Hour` Property Launchpad & 4 Industry Blueprints:**
+  * Pre-configured templates for **`BP-01` Thermal Health Town & Deeded Timeshare Hybrid**, **`BP-02` 5-Star Coastal Ultra All-Inclusive Resort**, **`BP-03` Standalone Medical Wellness & FTR Clinic**, and **`BP-04` Urban Business & MICE Congress Hotel**.
+* **OHIP-Grade Open Integration Platform (40 REST/GraphQL Endpoints + 65 `HMAC-SHA256` Signed Webhooks) & Universal Edge Hardware Daemon (`panoptes-hald`):**
+  * Native certified drivers for Salto / Assa Abloy / Dormakaba / Häfele / Özdisan, GİB GMP-3 Fiscal POS (Ingenico, Beko, Hugin, Paygo), Desko / Regula / Thales passport scanners, Siemens KNX / Schneider GRMS / Prominent Pool / Grundfos SCADA, and Bizerba / Digi scales & Pricer 4-color E-Ink buffet tags.
+
+### 24.2 TİTCK Medical/Pharma Congress Firewall, Weddings & Tour Operator Advance Amortization (`research028`)
+* **Turkish Ministry of Health *TİTCK* & EFPIA/AİFD Pharmaceutical Congress Compliance Firewall:**
+  * Manages PCO congress master blocks split across multiple pharma sponsor sub-blocks (`Pfizer`, `Novartis`, `Abdi İbrahim`, etc.).
+  * **Hard-blocks** spouse/child companion charges (`Refakatçi Farkı`), room upgrades, minibar, alcohol, and non-scientific extras from ever posting to the Pharma Sponsor Master Folio (`Window 1`), isolating them onto the physician's personal folio (`Window 2`) so every sponsor *e-Fatura* passes Ministry of Health *TİTCK* audit with zero manual scrubbing.
+* **End-to-End Turkish Wedding & Gala Lifecycle:**
+  * Includes **Outdoor Lawn + Indoor Ballroom Weather Backup Dual-Hold (`B Planı Gölge Blokaj`)**, **Menu Tasting (*Menü Tadımı*) Recipe Lock**, **Dual-Custody Wedding Gold/Jewelry Safe Protocol (*Çift Anahtarlı Takı Kasası Muhafaza Tutanağı*)**, and *MESAM/MSG* music copyright tracking.
+* **Turkish Tour Operator (`ETS / Jolly / Setur`) Winter Early-Booking Advance Amortization Engine (*EB Avans Mahsubu*) & Counter-Signed Stop-Sale Registry:**
+  * Tracks multi-million TRY winter pre-payments advanced by tour operators and automatically deducts the contracted recoupment percentage (`e.g., 30%–50%`) from each summer stay invoice until the advance is amortized to `0.00 TRY`.
+
+### 24.3 International Health Tourism (`KDV 13/l` 0% VAT), Ministry *USS / E-Nabız*, Geriatric Rehab & Pro Sports Camps (`research029`)
+* **International Health Tourism Tax Exemption Gate (`KDV Kanunu Madde 13/l` 0% VAT & `KVK Madde 10/1-ğ` 80% Corporate Tax Deduction):**
+  * Unlocks `0% KDV` (GİB Code `351`) on FTR/clinical packages only when all 4 statutory checks pass: (1) foreign passport/non-resident verification, (2) border entry stamp scan, (3) active Ministry *Uluslararası Sağlık Turizmi Yetki Belgesi*, and (4) strict invoice separation between **0% VAT Clinical Rehabilitation** vs **10% VAT Accommodation/F&B**.
+  * Native HL7 FHIR / XML sync with Ministry of Health **USS / E-Nabız**, **SGK Medula FTR (`A/B/C/D` groups)**, and international insurance **`GOP` (Guarantee of Payment)** direct billing.
+* **Geriatric Long-Stay Thermal Rehabilitation & Assisted Living:**
+  * **Morse Fall Scale & Barthel ADL** room-assignment filter (barrier-free ground/elevator units), **e-MAR** medication & vital-sign pre-bath checks, BLE wristband fall/wander-guard alerts, and clinical diet restrictions (`Low-Sodium Hypertension / Diabetic / Pureed`) synced to KDS.
+* **Bolu High-Altitude Pro Football & Basketball Pre-Season Camp Module:**
+  * FIFA grass training pitch slot & turf agronomy scheduler (`mowing height 22–26mm`, irrigation, floodlights), **4x/Day Express Kit Laundry by Player Squad Number (`Forma/File #1–#99`)**, Club Nutritionist Custom Macro Buffet, Ice-Bath/Cryo team blocks, and exclusive team-floor elevator/corridor security lockdown.
+
+
+---
+
+## 25. Domain 17 & 18: Forest Villas, Equestrian & Wildlife Center, *e-Müstahsil* Artisanal Production, Pet Hotel (*Pati Kasabası*), State Grants (*DYS / E-TUYS*) & 7-Authority Inspection Simulator
+*Detailed in [`research030`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md) & [`research031`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md)*
+
+### 25.1 VIP Forest Villas, Butler (*Kâhya*) Pods, Fireplace Safety & Dedicated Buggy Fleet (`research030`)
+* **Private Villa Thermal Pool & Fireplace (*Şömine*) Governance:**
+  * Remote Butler pre-fill (`38.5°C` geothermal mineral fill at `T-3h`) and inter-stay sanitization.
+  * **Creosote Chimney-Sweep Counter (`max_burns = 30`):** Tracks firewood bundle deliveries per villa, auto-scheduling a chimney sweep at 30 burns and hard-blocking firewood orders at 35 burns (`ERR_CHIMNEY_SWEEP_OVERDUE_FIRE_HAZARD`), backed by KNX `CO >= 25 ppm` fresh-air damper interlocks.
+* **Dedicated Villa Electric Golf Carts:** Keyed strictly to adult (`>=18y`) driver-verified DESFire EV3 wristbands (`blocking child/teen wristbands from energizing the ignition relay!`) with nighttime speed governors (`15 km/h`) and campus geofencing.
+
+### 25.2 Equestrian Center (*Atlı Spor Kulübü*), Wildlife Park & Equine Welfare Gatekeeper (`research030`)
+* **Biological Asset Registry (`TMS 41 Canlı Varlıklar` — Horses, Ponies, Bolu Red Deer, Roe Deer):**
+  * Tracks ISO microchips, temperament tiers, farrier/shoeing cycles (`42 days`), and veterinary vaccinations.
+  * **Hard Equine Welfare Interlocks:** Blocks scheduling any horse/pony for `> 4 hours/day` or `> 2 continuous hours` without a mandatory **60-minute unsaddled rest block** (`ERR_EQUINE_WELFARE_REST_REQUIRED`), enforces rider-to-horse weight limits ($\le 20\%$ of body weight), and tracks daily oats/alfalfa feed rations + RFID guest carrot/apple feeding cup dispensers.
+
+### 25.3 Farm-to-Table Villager Sourcing (*GİB e-Müstahsil Makbuzu*), Artisanal Workshops & Hobby Gardens (`research030`)
+* **Native GİB *e-Müstahsil Makbuzu* Issuance at the Receiving Dock (`WMS-03`):**
+  * Allows direct purchase of wild *Kanlıca* mushrooms, pinecones, buffalo milk, walnuts, and village eggs from non-VAT-registered Bolu villagers, automatically computing `2% / 4%` statutory *Gelir Vergisi Stopajı* (50% discounted if *Borsa Tescilli*), transmitting signed XML to GİB, and generating **Story QR Codes** for artisanal jars (*Kozalak Şurubu, Tarhana, Keş, Taş Fırın Ekmeği*) sold at *Kasaba Market*.
+* **Timeshare Owner Hobby Gardens (*Üye Hobi Bahçeleri*):** Manages seasonal $15\text{ m}^2$ organic plot leases with monthly growth photos and courier harvest delivery.
+
+### 25.4 On-Campus Pet Hotel (*Pati Kasabası*) & Pet-Friendly Villa Ozone Quarantine (`research030`)
+* **Digital Veterinary Vaccination Gate:** Hard-blocks Pet Hotel check-in unless `rabies_vaccine_expiry >= checkout_date`, *Bordetella*, and internal/external parasite treatments are verified; provides live kennel webcam streaming in the Panoptes Super-App (`APP-08`).
+* **Strict Apartment Allergy Firewall:** Confines in-unit pets exclusively to designated ground-floor Pet-Friendly Villas and enforces a mandatory post-checkout **`PET_DANDER_OZONE_DEEP_CLEAN_HOLD`**.
+
+### 25.5 Ministry of Trade Export Grants (*DYS / Karar 5448*), *E-TUYS Yatırım Teşvik* & 7-Authority Inspection Radar (`research031`)
+* **Automated Ministry of Trade *DYS* Grant Dossier Harvester (`50%–70% Cash Grant Reimbursement`):**
+  * Captures foreign digital ad spend, international trade fair booths, foreign health-tourism flight subsidies, and *GSTC/ISO* certification expenses, automatically linking invoices + bank SWIFT *Dekont* + foreign passport check-ins into a 1-click *KEP/DYS* submission package.
+* **Ministry of Industry *E-TUYS Yatırım Teşvik Belgesi* (`KDV 13/d` Zero-VAT & `KVK 32/A` Reduced Corporate Tax):**
+  * Links capital equipment POs directly to *E-TUYS Global Liste* quotas (`0% VAT`), enforces the statutory **5-Year Non-Disposal Asset Lock (*5 Yıl Satılamaz Şerhi*)**, and tracks *Yatırıma Katkı Tutarı* tax shields.
+* **24/7 Continuous 7-Authority Ministry Inspection Readiness Simulator (*Denetim Hazırlık Radarı*):**
+  * Continuously audits 65 statutory compliance indicators across the Ministries of Tourism, Health, Agriculture, Labor, Interior (Jandarma KBS/5651), Trade (6502), and Finance (GİB), generating a 1-click **"Inspector at the Gate"** signed PDF binder in `< 15 seconds`.
+
+---
+
+## 26. Role-by-Role Daily Operational Playbooks & Shift Checklists (20 Key Resort Roles)
+
+| Role | Shift Start / Core Screen | Mandatory Daily Workflow & System Guardrails |
+| :--- | :--- | :--- |
+| **1. General Manager (`L3 GM`)** | `08:30` / `EXEC-01` God View | Reviews Manager Flash (`RPT-001`), scrubs God View Flight Recorder across last night's peak, approves pending Maker-Checker proposals (`EXEC-04`), reviews AI Frontier recommendations (`EXEC-05`), and checks 7-Authority Inspection Readiness (`EXEC-06`). |
+| **2. Front Office Agent** | `07:00 / 15:00` / `FO-01, FO-03` | Processes pre-checked mobile arrivals, scans MRZ/NFC `T.C. Kimlik Kartı` (`fn_tckn_is_valid`), resolves any Child-Age discrepancy (`WF-03`), encodes DESFire EV3 family wristbands with child spend caps (`F7`), and monitors live KBS XML delivery (`FO-04`). |
+| **3. Night Auditor** | `23:30` / `FO-10` | Reviews `23:00` AI pre-flight anomaly sweep (`M20`), resolves any open POS checks or pending no-shows, runs the 20-step atomic Night Audit rollover at `02:00`, verifies `0.00 TRY` Three-Ledger balance, and seals the daily Merkle root. |
+| **4. Revenue & Distribution Mgr** | `09:00` / `CRS-01, CRS-06` | Reviews AI Open-Pricing & FPLOS hurdle recommendations, checks Thermal Competitor Rate Shopper (`CRS-07`), processes quarantined OTA stay-shortening modifications (`CRS-03`), and runs the `08:00` OTA VCC batch charger (`FO-07`). |
+| **5. Timeshare Sales Closer (`TO`)** | `10:00` / `TS-02, TS-03` | Receives AI-matched family tour (`M09`), builds deed + *Nama Yazılı Senet* proposal within Constant Panel floor bounds, and hands signed contract to Contract Officer for mandatory 14-day *Cayma Hakkı* zero-payment vaulting (`TS-04`). |
+| **6. Member Relations Specialist** | `09:00` / `TS-05, TS-08` | Conducts Day 2 & Day 7 welcome calls prioritized by AI Remorse Radar (`M03`), processes owner annual usage elections (`Use / Split 3+4 / ClubPoints / Rental Pool / RCI`), and verifies zero *Aidat* arrears. |
+| **7. HOA / *Site Yönetimi* Mgr** | `09:00` / `TS-11, TS-14` | Monitors *Aidat* and stay-based `kWh / m³` utility sub-meter collections, manages KMK Art. 20 late-fee notices, and prepares KMK Annual General Assembly proxy verification (`5% / 40%` cap). |
+| **8. Ashvin Spa & FTR Physician** | `08:30` / `SPA-02, SPA-03` | Conducts clinical intake & 2D/3D body-map pain scoring (`VAS/ROM`), checks vital-sign contraindications (`BP < 160/100`), prescribes 7/14/21-day *Termal Kür* protocols, and signs off International Health Tourism (`KDV 13/l`) medical dossiers. |
+| **9. *Aile Banyosu* Attendant** | `08:00` / `SPA-04, SPA-10` | Monitors the 28 private family suites, enters immediately upon `DRAINING_6M` completion, taps inner-tub NFC tag, completes 15-min biocide sanitization, and verifies PLC thermal fill (`38°C`) for the next family. |
+| **10. Executive Chef** | `06:30` / `WMS-05, POS-04, POS-14` | Reviews `M01` AI cover & buffet pan prep forecast, checks FEFO 7-day expiring lots (`RPT-172`), oversees *Kasaphane* carcass yield tests (`WMS-06`), and verifies 100% 72-hour *Şahit Numune* barcode logging (`POS-14`). |
+| **11. Receiving & Cost Controller** | `06:00` / `WMS-03, WMS-08` | Executes Blind Receiving (*Kör Mal Kabul*) on dock scales with Bluetooth HACCP probe gates (`<=4°C / <=-18°C`), issues GİB *e-Müstahsil Makbuzu* for local villagers, and runs 3-way PO-GRN-eFatura matching. |
+| **12. Restaurant Waiter / Hostess** | `07:00 / 18:00` / `POS-01..05` | Verifies board entitlements via wristband tap at buffet turnstile (`POS-05`), takes à-la-carte orders with forced modifiers and automatic wristband allergen cross-check (`POS-02`), and processes `1/N` split checks. |
+| **13. Executive Housekeeper** | `08:00` / `OPS-01..05` | Orchestrates Cuma/Pazar 450-unit mass turnovers with `M05` dynamic maid dispatch, audits `14:00` DND proof photos and `48h` welfare escalations, oversees *Daire Demirbaş* checks, and monitors UHF-RFID laundry portal counts. |
+| **14. Chief Engineer & SCADA Lead** | `08:00` / `OPS-06..09` | Monitors Geothermal wellhead extraction/reinjection mass balance (*Law 5686*), checks Plate Heat-Exchanger fouling resistance $R_f$ (`M06`), verifies 3x/day pool ORP/pH/Cl cross-checks, and manages winter snowplow zones. |
+| **15. HR & Payroll Manager** | `08:30` / `OPS-10, OPS-11` | Audits biometric PDKS attendance against 4857 shift rules, monitors 60/30/15-day certificate & foreign permit expiry radar, and runs monthly *Bordro* with BES, *Maaş Haczi* FIFO queues, and Article 51 tip points. |
+| **16. CFO & Chief Accountant** | `09:00` / `FIN-01..08` | Reviews Dual-Ledger USALI + Turkish THP daily journal postings, reconciles bank POS valor settlements (`FIN-03`), manages GİB e-Fatura/e-Defter queues, and prepares TGA *Turizm Payı* & *DYS / E-TUYS* incentive filings. |
+| **17. MICE & Congress Manager** | `09:00` / `POS-11, POS-12` | Manages divisible ballroom diaries, enforces *TİTCK* pharmaceutical congress folio isolation (`Window 1 Sponsor` vs `Window 2 Doctor Personal`), and locks outdoor wedding indoor backup spaces (`B Planı`). |
+| **18. Mini Club & *Macera* Lead** | `09:00` / `GX-02, GX-03` | Enforces dual-RFID Guardian + Child custody taps at Mini Club gates and verifies digital liability waivers + connected scale weight interlocks + PPE usage-hour caps at the Zipline/Adventure Park. |
+| **19. Campus Security Chief** | `00:00 / 08:00` / `OPS-12, OPS-13` | Monitors 450-ha NFC guard tour patrols and Man-Down alarms, enforces *6331 İSG* contractor gate permits, manages Main Gate ANPR barriers, and leads Seismic/Fire RFID emergency mustering drills (`F12`). |
+| **20. Villa Butler (*Kâhya*)** | `08:00` / `GX-01, APP-Pod` | Pre-heats assigned Forest Villas and private thermal plunge pools, manages firewood deliveries within the 30-burn chimney-sweep interlock, and responds to dedicated Villa Pod WhatsApp requests in `< 3 minutes`. |
+
+---
+
+## 27. Executive Master Capability Comparison: Panoptes vs Turkish & Global Competitors
+
+| Domain / Capability Cluster | ElektraWeb / Sedna | Oracle Opera Cloud | Mews / Apaleo | SPI / Viewpoint | TAC / Zenoti | Panoptes Enterprise |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Hybrid Hotel + 4D Deeded *Devremülk* (`Blok×Daire×52W`) in Single DB** | Partial / Add-on | Via OVC Module | No | Timeshare Only | No | **Native Core (`GiST` + `coexist_key`)** |
+| **2. Recursive DAG Lock-Off (`3+1 <-> 2+1 + 1+0`) + Sub-Meter Split** | Basic Virtual | Connecting Rooms | Virtual Space | Fixed Lock-Off | No | **Native DAG + KNX/M-Bus Split** |
+| **3. Law 6502 14-Day *Cayma Hakkı* Zero-Payment Trigger & *Nama Yazılı Senet*** | Manual | No | No | US Escrow Only | No | **Hard DB Trigger (`P2-F01 / P2-F02`)** |
+| **4. KMK Art. 20 *Aidat* Cap, Art. 31 `5%/40%` Proxy Vote & Stay `kWh/m³` Billing** | Basic Aidat | No | No | US HOA Only | No | **Native Turkish KMK + M-Bus Engine** |
+| **5. 4D Medical SPA + FTR Body Map + *Aile Banyosu* PLC Hydro-Cycle** | Basic Spa | No | No | No | Strong Spa/EMR | **Native 4D Solver + PLC + *USS/Medula*** |
+| **6. Offline/Online DESFire EV3 Family Wristband + Child Spend Sliders** | Basic RFID | Via Interface | No | No | Basic RFID | **Diversified AES-128 + `<250ms` Freeze** |
+| **7. Table/Buffet POS + Modifier BOM + `1/N` Split + *Kasaba Market* Scales** | Basic POS | Simphony Separate | POS Basic | No | No | **Native POS + E-Ink + FEFO Depletion** |
+| **8. 3-Quote NPV Bidding + Blind Receiving + HACCP Probe + *Kasaphane* Yield** | Standard Stock | Materials Ctrl | No | No | No | **Native Blind Dock + Probe + *e-Müstahsil*** |
+| **9. Geothermal Wellfield SCADA ($R_f$ Fouling) + Pool ORP/pH Turnstile Lock** | No | No | No | No | No | **Native Modbus SCADA + Safety Lock** |
+| **10. Turkish 4857 PDKS + Cert Gate + *Bordro* (*BES + Maaş Haczi FIFO*)** | Basic HR | No | No | No | Basic Comm | **Native 4857 + Cert Lock + *Bordro*** |
+| **11. USALI 12th Ed. + Turkish THP Dual-Ledger + Bank Valor + *DYS/E-TUYS* Grants** | Turkish Accounting | USALI Back-Office | Basic Export | US GL Only | No | **Native Dual-Ledger + Valor + Grants** |
+| **12. 18-Widget God View Flight-Recorder + 45 Zero-PII AI Tools + 20 AI Models** | Basic Dashboards | Basic BI | Basic BI | No | Analytics | **Native ClickHouse Time-Machine + AI** |
