@@ -1877,3 +1877,35 @@ All deep-dive competitor teardowns, mathematical proofs, statutory analyses, ASC
 | [`research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_erp_fiscal.md) | Turkish Statutory Tax, GİB UBL-TR, e-Ledger (`e-Defter`), *Konaklama Vergisi* & ERP Baseline. |
 | [`research_timeshare.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_timeshare.md) | Turkish *Devremülk* (`KMK Art. 57–65` & `TKHK Art. 50`) Legal & Operational Baseline. |
 | [`research_redteam_critique.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research_redteam_critique.md) | Phase-1 Initial Red-Team Structural Critique & Remediation Notes. |
+
+
+---
+
+## 48. 15 Mission-Critical Reconciliation Materialized Views (`MV-01`..`MV-15`), Zero-PII Tokenization Boundary & Legacy Cutover Matrix
+*Detailed in [`research047`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research047_complete_255_report_columns_formulas_filter_encyclopedia.md), [`research048`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research048_complete_150_table_erd_foreign_key_index_dictionary.md), [`research049`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md), and [`research050`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md)*
+
+### 48.1 The 15 Real-Time Reconciliation Materialized Views (`MV-01` to `MV-15`)
+| MV ID | Materialized View Name | Engine | Primary Reconciliation & Statutory Guarantee |
+| :--- | :--- | :--- | :--- |
+| **`MV-01`** | `mv_three_ledger_gl_control_recon` | PostgreSQL 17.11 | Asserts `Guest + City + Deposit == GL 108.01 + 120.01 - 380.01` (`0.00 TRY` variance). |
+| **`MV-02`** | `mv_kbs_inhouse_mismatch_matrix` | PostgreSQL 17.11 | Diffs physical in-house beds/cribs (`pms_reservation_companions`) against active `KBS` police records. |
+| **`MV-03`** | `mv_kmk_aidat_arrears_simple_interest` | PostgreSQL 17.11 | Computes `KMK Art. 20` simple `5%/month` late penalty capped at `100%` of principal (`zero compound interest`). |
+| **`MV-04`** | `mv_fnb_avt_recipe_cost_variance` | ClickHouse 24.8 | Compares theoretical POS recipe BOM depletion against physical blind-inventory + weighbridge (`WMS`). |
+| **`MV-05`** | `mv_clubpoints_ifrs15_liability_roll` | PostgreSQL 17.11 | Tracks deferred revenue (`GL 380.05`) per point-issuance cohort, redemption, and breakage recognition. |
+| **`MV-06`** | `mv_medula_health_tourism_claim_aging` | PostgreSQL 17.11 | Reconciles `SGK MEDULA V3` `Grup A/B/C` sessions (`SÜDGE` vein-verified) and `KDV 13/l` (`0% VAT`) dossiers. |
+| **`MV-07`** | `mv_kapali_sokaklar_ciro_kirasi_recon` | PostgreSQL 17.11 | Computes `MAX(MAG_Rent, α · Net_Turnover)` and separates `Model A` pass-through vs. `Model B` consignment VAT. |
+| **`MV-08`** | `mv_cayma_14day_escrow_compliance` | PostgreSQL 17.11 | Verifies `100%` of funds collected within 14 days of deed signing remain frozen in `GL 380.09 Escrow`. |
+| **`MV-09`** | `mv_titck_pharma_congress_firewall` | PostgreSQL 17.11 | Audits *TİTCK* Congress folios (`SGL` to Sponsor `W1`, `DBL-SGL` to Physician `W2`, zero companion PII in XML). |
+| **`MV-10`** | `mv_turizm_payi_konaklama_vergisi_ws` | PostgreSQL 17.11 | Prepares monthly `2% Konaklama Vergisi` (`GL 360.04`) and `7.5‰ / 3.75‰ TGA Turizm Payı` tax bases. |
+| **`MV-11`** | `mv_bank_pos_valor_mdr_arbitrage` | PostgreSQL 17.11 | Audits slip-by-slip bank POS valor release dates (`+1..+38d`), MDR commissions, and early-unblock spreads. |
+| **`MV-12`** | `mv_rental_pool_owner_withholding_net` | PostgreSQL 17.11 | Computes owner Rental Pool payout waterfall (`Gross - OTA - HK - 25% Mgmt Fee - 20% GVK Art. 70 Stopaj`). |
+| **`MV-13`** | `mv_taseron_hakedis_sgk_retention_gate` | PostgreSQL 17.11 | Tracks construction *Hakediş* progress, `15%` advance amortization, `10%` retention, `4/10` KDV2, and SGK clearance. |
+| **`MV-14`** | `mv_godview_flash_usali_live_1m` | ClickHouse 24.8 | Sub-second 1-minute rollup of Occupancy, `ADR`, `RevPAR`, `TRevPAR`, `GOPPAR`, and departmental labor cost %. |
+| **`MV-15`** | `mv_geothermal_phe_fouling_mass_balance` | ClickHouse 24.8 | Tracks wellhead extraction vs. reinjection mass balance (`>=99.5%`) and heat-exchanger fouling resistance $R_f(t)$. |
+
+### 48.2 Zero-PII Tokenization Boundary (`pii_vault.*` vs. Operational Schema) & 15-Anomaly Legacy Cleansing
+* **Strict Cryptographic PII Isolation (`Rule 13` & `Rule 3-ter`):**
+  * All direct personal identifiers (`TCKN`, `Passport No`, `Full Legal Name`, `Phone`, `Email`, `Address`, `Clinical Anamnesis Notes`, `Biometric Hash`) reside **exclusively** inside the isolated `pii_vault.*` schema encrypted with per-subject AES-256-GCM keys (`pii_vault.pii_subject_keys`).
+  * All 135+ operational tables (`public.*`) and all 15 ClickHouse OLAP tables reference only opaque **`guest_token_uuid`** / **`employee_token_uuid`** tokens and non-identifying demographic buckets (`age_months`, `country_iso2`, `vip_tier`), guaranteeing that AI Copilot tools (`T01`–`T45`) and BI analysts never touch raw PII.
+* **15-Anomaly Legacy Cleansing Pipeline (`ElektraWeb + Netsis + Riser -> Panoptes`, `research050`):**
+  * Quarantines and resolves duplicate guest profiles, over-issued historical *Tapu* fractions (`>26/27`), unlinked *Senet* notes, compound-interest *Aidat* errors, orphaned OTA advances (`GL 380`), negative warehouse stock, unclosed POS checks, undated ClubPoints, missing `İYS` timestamps, legacy paper vouchers, *Kıdem* date drifts, fixed-asset depreciation drifts, open *Taşeron* retentions, active mid-stay FTR cure plans, and silent DESFire EV3 wristband re-keying during the **30-Day Parallel Shadow Run**.
