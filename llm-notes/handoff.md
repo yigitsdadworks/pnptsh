@@ -137,3 +137,55 @@ We focus strictly on the **pipeline harness, data sanitization, and execution wo
 ## 3. Current Phase Status
 * **Status:** **Final Product Outline & Phase-2 Red-Teamed Architectural Blueprint Complete** (7,460+ lines across 12 specification documents, with core S0 constraints verified against PostgreSQL 17).
 * Ready to transition into **Sprint 0 / Phase 1 Database DDL Migration & Monorepo Scaffolding** (or legal/YMM sign-off review on `[VERIFY]` statutory default parameters) whenever approved.
+
+
+---
+
+## 4. Multi-Wave Competitor Teardown & 26-Domain Functional Expansion (Waves 1–8)
+
+### 4.1 Retrospective Reasoning on Why 26 Integrated Domains Are Required
+During the multi-wave competitor teardown across Turkish and global hospitality/timeshare/wellness software (**ElektraWeb, Sedna, AmonRa, Mod, RMOS, Oracle Opera Cloud, Mews, Apaleo, Cloudbeds, SPI, Viewpoint, Merlin, RCI/II, Apsiyon, TAC, Zenoti, SpaSoft, Pabau, Simphony, Toast, SambaPOS, BirchStreet, Materials Control, M3, SunSystems, Logo Tiger 3, IDeaS G3, Duetto, ReviewPro, Şikayetvar, Wintersteiger**), we identified that a 450-hectare thermal health town and deeded timeshare ecosystem like **Narven Termal Kasaba (Bolu)** cannot run on stitched-together point solutions without suffering severe data/tax collisions:
+
+1. **Inventory & Physical Plant Unity:** Transient rooms, 1/52 deeded *Devremülk* weeks, Split-Week (`3+4`) remainders, ClubPoints conversions, Rental Pool consignments, and recursive Lock-Off villas (`3+1 <-> 2+1 + 1+0`) share the same physical beds, housekeeping maids, and KNX/M-Bus utility sub-meters.
+2. **Fiscal & Statutory Firewall Unity:** A single family stay can simultaneously involve an OTA Virtual Credit Card (`Window 1`), personal extras + *Kapalı Sokaklar* `Model A` third-party shop pass-through receipts (`Window 2`), `0% KDV` (`KDV Art. 13/l`) International Health Tourism FTR clinical procedures (`Window 3`), or a *TİTCK*-regulated Pharmaceutical Congress sponsor bill.
+3. **Life-Safety & Biometric/RFID Unity:** A guest's **MIFARE DESFire EV3 wristband** is simultaneously their apartment door key, thermal turnstile pass (`enforcing gender-zone child age cutoffs and clinical BP/syncope holds`), Mini Club guardian custody token, minor adventure-park/ski-room waiver verifier (`TMK Art. 16`), cashless POS/arcade wallet (`with <50ms LAN multicast freeze`), and emergency seismic/fire mustering beacon.
+
+### 4.2 Complete Directory of Specification Files in `llm-notes/` (24,500+ Lines)
+All detailed research, competitor matrices, SQL schemas, mathematical proofs, and red-team reports reside in `/Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/`, while `/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md` remains the single root-level Master System & Functional Outline:
+* `llm-notes/research001.md` through `llm-notes/research007_workforce_crm_legal_lifecycle.md` — Core Foundation & Architecture Suites 1–11.
+* `llm-notes/research008_opus_redteam_phase2.md` — Phase-2 Red-Team Report (98 findings closed, PG 17.11 verified).
+* `llm-notes/research009_competitor_matrix_turkish_global_pms.md` — PMS Teardown, Front Office, 3-Ledger & 125 PMS Reports.
+* `llm-notes/research010_competitor_timeshare_hoa_resale_club.md` — Timeshare, ClubPoints, RCI/II, KMK HOA, Sub-Meters & ROFR Resale.
+* `llm-notes/research011_mice_banquet_groups_b2b_tour_operators.md` — MICE Ballroom DAG, BEO Versioning & Tour Op Contracting.
+* `llm-notes/research012_procurement_costcontrol_fnb_kitchen_ops.md` — 3-Quote NPV Bidding, Blind Receiving, HACCP & Carcass Yield.
+* `llm-notes/research013_guest_experience_crm_iot_bms_concierge.md` — 8-Stage GX, Mini Club Custody, *Macera Parkı*, *Revir* & GRMS.
+* `llm-notes/research014_rms_yield_fixed_assets_quality_reputation.md` — AI RMS, *Daire Demirbaş*, UHF-RFID Laundry & Tenant Clearing.
+* `llm-notes/research015_pbx_callcenter_omnibooking_kiosk_digitalkey.md` — Lobby Kiosks, Wallet Keys, FIAS IP-PBX & Direct Booking.
+* `llm-notes/research016_competitor_spa_wellness_balneotherapy_clinic.md` — Medical SPA Teardown, FTR Body Map, Smart Lockers & 32 Spa Reports.
+* `llm-notes/research017_accounting_finops_treasury_budget_usali.md` — USALI 12th Ed. + THP, POS Valor, Chargeback Dossiers & TGA *Turizm Payı*.
+* `llm-notes/research018_security_guard_patrol_fleet_sustainability_esg.md` — NFC Guard Patrols, *6331 İSG* Gate, Buggy Dispatch & GSTC Stage-3 ESG.
+* `llm-notes/research019_ui_screen_catalog_shortcuts_role_views.md` — Hotkeys (`F2–F12`), Tape Chart Grammar & Application Screen Catalog.
+* `llm-notes/research020_fnb_pos_kds_banquet_table_service_deep_dive.md` — Table POS, Modifier BOMs, `1/N` Split, Backward KDS & *Kasaba Market*.
+* `llm-notes/research021_housekeeping_engineering_hr_payroll_deep_dive.md` — HK Credits, 48h DND Welfare, Geothermal SCADA ($R_f$), Pool ORP/pH & *Bordro*.
+* `llm-notes/research022_it_cybersecurity_5651_dr_offline_edge_architecture.md` — Law 5651 TÜBİTAK WORM Logs, IPTV Wipe & Offline Edge Cluster.
+* `llm-notes/research023_animation_arcade_excursions_seismic_mustering_preconstruction.md` — Seismic RFID Mustering, Off-Plan 6502 Insurance, Arcade & Excursions.
+* `llm-notes/research024_channel_manager_ota_gds_metasearch_b2b_api_deep_dive.md` — Channel Manager, OTA VCC Isolation, Hurdle Quarantine, Airbnb & Paximum XML.
+* `llm-notes/research025_ai_copilot_frontier_delta_godview_analytics_deep_dive.md` — 18-Widget God View Flight-Recorder, 45 AI Tools (`T01–T45`), 20 AI Models (`M01–M20`) & ClickHouse OLAP.
+* `llm-notes/research026_guest_owner_superapp_pwa_kiosk_ux_deep_dive.md` — Guest/Owner/Patient Super-App (`APP-01..12`), Kiosk (`KIOSK-01..04`) & Smart TV (`IPTV-01..05`).
+* `llm-notes/research027_multi_property_holding_consolidation_franchise_api_webhook_marketplace.md` — Multi-Property Holding Consolidation, ClubPoints Clearing, 4 Blueprints, 65 Webhooks & Hardware HAL.
+* `llm-notes/research028_mice_weddings_congress_tour_operator_contracting_deep_dive.md` — *TİTCK* Pharma Congress Firewall, PCO Sub-Blocks, Weddings (*Takı Kasası*) & Tour Op EB Advance Amortization.
+* `llm-notes/research029_international_health_tourism_sgk_medula_geriatric_rehab_deep_dive.md` — Health Tourism (`KDV 13/l`), *USS/E-Nabız*, *Medula*, Geriatric Fall-Risk Rehab & Pro Sports Camps.
+* `llm-notes/research030_forest_villas_glamping_equestrian_agriculture_pet_hotel_deep_dive.md` — Forest Villas (30-Burn Chimney Lock), Equestrian Welfare, *GİB e-Müstahsil* & Pet Hotel (*Pati Kasabası*).
+* `llm-notes/research031_government_incentives_turquality_yatirim_tesvik_inspection_readiness_deep_dive.md` — Ministry of Trade *DYS* Grants, *E-TUYS* (`KDV 13/d` & `KVK 32/A`) & 7-Authority Inspection Radar.
+* `llm-notes/research032_procurement_wms_costcontrol_butchery_central_kitchen_deep_dive.md` — Commissary Kitchen, ISO 22000 `Cook-Chill` Printer Lock, Carcass/Fish Yield Math, 3s BLE Bar Scale & Stewarding CGS.
+* `llm-notes/research033_accounting_finops_usali_thp_e_transformation_treasury_deep_dive.md` — USALI Schedules 1–14 <-> THP `100–799`, `741/761/771` Reflections, *e-Gider Pusulası*, *e-Defter* & *VUK 298-Ç* Inflation Accounting.
+* `llm-notes/research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md` — Staff Dormitories (*Lojman* Anti-Sleep-Clash), Shift-Synced Shuttles & 6-Point *Zimmet* Clearance Gate.
+* `llm-notes/research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md` — *Kapalı Sokaklar* Commercial Town Leasing, VUK Double-VAT Firewall & *Ciro Kirası* Netting.
+* `llm-notes/research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md` — Winter Ski Room, ISO 11088 DIN Binding Torque Solver, Kartalkaya Bus Roll-Call & GPS *Après-Ski* Sync.
+* `llm-notes/research037_callcenter_cro_telemarketing_whatsapp_iys_paybylink_deep_dive.md` — `444/0850` CRO Call Center, `<200ms` CTI Screen-Pop, 3-Tier WhatsApp Quote Cards, PCI Pay-By-Link & *İYS* Firewall.
+* `llm-notes/research038_iot_bms_smart_campus_5651_cybersecurity_offline_mesh_dr_deep_dive.md` — 8-State Smart Apartment GRMS, 7-VLAN Segmentation, Per-Room `PPSK` Casting Isolation, IPTV Wipe & Blizzard Edge DR.
+* `llm-notes/research039_halal_family_tourism_ramadan_bayram_smiic_privacy_deep_dive.md` — *TS OIC/SMIIC 9* Family Privacy, Sightline Airlocks, Women's Wing Escort Protocol & 1,800-Cover *İftar/Sahur* Wave Solver.
+* `llm-notes/research040_opus_redteam_phase3.md` — Phase-3 Cross-Domain Adversarial Red-Team Audit (`P3-01` to `P3-60` & Chaos Matrix `T-16` to `T-40`).
+* `llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md` — Multi-Phase CAPEX, Subcontractor *Hakediş*, `4/10` VAT Tevkifat, GVK Art. 42 `5%` Stopaj, SGK Gate & Unit Commissioning.
+* `llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md` — *Şikayetvar.com* 120m SLA, Root-Cause Attribution, LQA Stealth Mystery Shopper & State Protocol (`INCOGNITO_ALIAS`).
+* `llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md` — AI Total-RMS, EM Unconstrained Demand, Bid-Price `FPLOS` 14-Bit Hurdles, Midweek Orphan-Night Solver & Group Displacement.

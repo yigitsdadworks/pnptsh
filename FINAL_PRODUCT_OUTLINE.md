@@ -1615,3 +1615,45 @@ All parameters below live in `gov_constant_panel_parameters` (`EXEC-02`), requir
 44. [`llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research041_fixed_assets_capex_subcontractor_hakedis_unit_commissioning_deep_dive.md) — Multi-Phase Construction CAPEX, Subcontractor *Hakediş*, `4/10` VAT Tevkifat, GVK Art. 42 `5%` Stopaj, SGK *Asgari İşçilik* Gate & Unit Commissioning (`258 -> 252/255`)
 45. [`llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research042_reputation_sikayetvar_lqa_mystery_shopper_state_protocol_deep_dive.md) — *Şikayetvar.com* 120m SLA Engine, Multi-Module Root-Cause Attribution, LQA Stealth Mystery Shopper & Ankara–Istanbul State Protocol (`INCOGNITO_ALIAS`)
 46. [`llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research043_rms_open_pricing_fplos_goppar_yield_midweek_solver_deep_dive.md) — AI Total-RMS, EM Unconstrained Demand, Bid-Price `FPLOS` 14-Bit Hurdles, Midweek Thermal Cure Orphan-Night Solver & *BlockBuster* GOP Displacement
+
+
+---
+
+## 40. Domain 27 & 28: Municipal-Scale Water/Wastewater (`AAT`), *Sıfır Atık / MoTAT* Medical Waste (`18 01 03*`), 45-Vehicle Fleet (`UTTS` & Bolu Winter Tire Gate) & 4-Tier Kids/Teen Ecosystem (`Smiling Babies`, Kiln Tracker & `PEGI` Gaming)
+*Detailed in [`research044`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md) & [`research045`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md)*
+
+### 40.1 8-Stream *Sıfır Atık*, *ECBS / MoTAT* Medical/Hazardous Waste & `AAT` Wastewater SCADA (`research044`)
+* **Bluetooth Scale Weighing & *ECBS / MoTAT* Manifests:**
+  * Tracks **Infectious Medical Waste (`EWC 18 01 03*` from *Revir* & Ashvin FTR Clinic)** in locked $+4^\circ\text{C}$ biohazard storage (`max 48h`), **Waste Cooking Oil (`EWC 20 01 25` — verifying $\ge 65\%$ recovery vs fresh fryer oil issued + 14-day grease-trap *Yağ Tutucu* pump-outs)**, **Hazardous Chemical/Battery/Lube Drums (`EWC 15 01 10* / 13 02 08*`)**, **$+4^\circ\text{C}$ Refrigerated Wet Organic Garbage Rooms**, and 4 recyclable streams for **GSTC Stage-3 Landfill Diversion**.
+* **Potable Water, Wastewater Treatment (`AAT`) & 450-Ha Forest Fire-Hydrant Ring (`>= 6.0 bar`):**
+  * Logs daily `COD (KOİ)`, `BOD5 (BOİ5)`, `AKM`, `pH`, and UV-treated greywater irrigation reuse, while monitoring the outdoor pine-forest fire-hydrant ring for pressure drops or diesel fire-pump trips (`P0 Fire Command Alert`).
+* **45-Vehicle Campus Fleet, GİB `UTTS` Fuel Theft Radar & Bolu Winter Tire Gate (`Nov 15 – Apr 15`):**
+  * Manages 24 Electric Buggies, VIP Mercedes Vitos, Snowplow Tractors, Forest Fire/Ambulance Pickups, and Safari ATVs; **hard-blocks off-campus dispatch between Nov 15 and Apr 15 if winter tires (`>=4.0mm tread`) and snow chains are not mounted (`ERR_WINTER_TIRE_MANDATE_VIOLATION`)**, and reconciles `UTTS` fuel dispensing against odometer/engine-hour baselines.
+
+### 40.2 4-Tier Kids & Teen Ecosystem (*Smiling Babies 0–3y, Mini 4–7y, Junior 8–12y, Teen 13–17y*) (`research045`)
+* **Cryptographic Dual-RFID Guardian Custody & Spa Cabin Parent Alert (`GX-02`):**
+  * Exit turnstile stays magnetically locked unless the child's wristband is tapped simultaneously with an authorized guardian's wristband (`chk_valid_pickup_guardian`); 1-tap `[Summon Parent]` notifies both the parent's phone and the **Ashvin Spa Cabin Therapist Tablet** if the parent is in a massage room.
+* ***Smiling Babies (`0–36 Months`)* Pre-Arrival Kit, 24/7 *Mamahane* Puree KDS & 1-on-1 Certified Babysitting:**
+  * Auto-assigns crib, sterilizer, bottle warmer, and baby bathtub to `OPS-02` room setup; routes custom `IDDSI Level 3/4` salt-free baby puree orders to the *Mamahane* KDS; and requires 30-minute heartbeat welfare logs from pedagogically certified babysitters.
+* **Ceramic Kiln & Craft Workshop Artifact Tracker (*Atölye Eseri Teslim Takibi*):**
+  * Tags children's painted pottery/crafts with heat-resistant kiln numbers (`gx_kids_workshop_artifacts`), notifying parents on `APP-08` when kiln firing finishes and alerting Front Desk if an uncollected craft remains on departure morning.
+* **`PEGI` Age-Gated & Parent Screen-Time-Bounded E-Sports / PS5 / VR Lounge (`Teen Club`):**
+  * Reads exact player age (`fn_age_completed_months`) upon wristband tap to filter out `PEGI 12/16/18` games (`chk_pegi_age_compliance`) and enforces the parent's daily gaming duration cap (`default: 90m/day`).
+
+
+---
+
+## 41. Domain 29: 365-Day Synthetic Digital Twin Simulator (`Panoptes-Sim`), Hardware-in-the-Loop (`Panoptes-HIL`) & Thursday `03:00 AM` Atomic Cutover
+*Detailed in [`research046`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md)*
+
+* **`Panoptes-Sim` (365-Day Discrete-Event Digital Twin & 12-Invariant Property Checker):**
+  * Replays a full year of Narven Bolu operations (`3,200 Timeshare Owner families`, `45,000 Transient/OTA/Tour Op bookings`, `52 Cuma/Pazar 450-unit mass turnovers`, `18,000 Spa/Aile Banyosu sessions`, and `1.1M POS/Market taps`) in `< 45 minutes`, asserting **12 Nightly Mathematical & Statutory Invariants (`INV-01` to `INV-12`)** to `0.00 TRY` / `0 unit` variance after every simulated day.
+* **`Panoptes-HIL` (Hardware-in-the-Loop Protocol & Fault-Injection Emulator):**
+  * Emulates MIFARE DESFire EV3 card tearing/double-spend, GİB GMP-3 fiscal paper-out/3DS timeouts, Salto door lock deadbolt alarms, KNX/M-Bus `-12°C` balcony freeze overrides, and Geothermal/Pool Modbus trips automatically in CI/CD.
+* **14-Day Parallel Shadow Run & Wednesday/Thursday `03:00 AM` Atomic Cutover Playbook:**
+  * Executes a 14-day one-way shadow sync from legacy ElektraWeb reconciling Trial Balances to `0.00 TRY`, followed by a 60-minute atomic cutover on **Thursday `03:00 AM`** (avoiding Friday/Sunday mass turnover peaks) sealed with a cryptographic `GENESIS_CUTOVER_SEAL`.
+
+### Additional Deep-Dive Specification Files (`research044` to `research046`)
+47. [`llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md) — 8-Stream *Sıfır Atık*, *ECBS / MoTAT* Medical (`18 01 03*`) & Cooking Oil (`20 01 25`) Manifests, `AAT` Wastewater SCADA & 45-Vehicle Fleet (`UTTS` & Bolu Winter Tire Gate)
+48. [`llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md) — 4-Tier Kids & Teen Ecosystem (*Smiling Babies 0–3y*, Dual-RFID Custody, Ceramic Kiln Artifact Tracker & `PEGI` Age-Gated E-Sports Lounge)
+49. [`llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md) — `Panoptes-Sim` 365-Day Digital Twin (`INV-01..12`), `Panoptes-HIL` Hardware Fault Emulator & 14-Day ElektraWeb Shadow Cutover
