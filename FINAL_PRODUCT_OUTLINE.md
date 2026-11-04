@@ -1657,3 +1657,97 @@ All parameters below live in `gov_constant_panel_parameters` (`EXEC-02`), requir
 47. [`llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research044_water_treatment_aat_motat_medical_waste_campus_fleet_utts_deep_dive.md) — 8-Stream *Sıfır Atık*, *ECBS / MoTAT* Medical (`18 01 03*`) & Cooking Oil (`20 01 25`) Manifests, `AAT` Wastewater SCADA & 45-Vehicle Fleet (`UTTS` & Bolu Winter Tire Gate)
 48. [`llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research045_kids_club_smiling_babies_teen_esports_pegi_workshops_deep_dive.md) — 4-Tier Kids & Teen Ecosystem (*Smiling Babies 0–3y*, Dual-RFID Custody, Ceramic Kiln Artifact Tracker & `PEGI` Age-Gated E-Sports Lounge)
 49. [`llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md) — `Panoptes-Sim` 365-Day Digital Twin (`INV-01..12`), `Panoptes-HIL` Hardware Fault Emulator & 14-Day ElektraWeb Shadow Cutover
+
+
+---
+
+## 42. Extended Phase-3 Cross-Domain Red-Team Matrix (`P3-21` to `P3-60`) & The 40-Scenario Chaos Verification Matrix (`T-01` to `T-40`)
+*Detailed in [`research008_opus_redteam_phase2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research008_opus_redteam_phase2.md) & [`research040_opus_redteam_phase3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research040_opus_redteam_phase3.md)*
+
+### 42.1 Extended Phase-3 S0/S1 Cross-Domain Remediations (`P3-21` to `P3-60`)
+
+| Finding ID | Severity | Cross-Domain Edge Case / Statutory Trap | Production Fix Enforced in Panoptes |
+| :--- | :---: | :--- | :--- |
+| **`P3-21`** | **S0** | OTA VCC guest extending stay by 2 direct-paid nights mid-stay (`VCC ceiling exhaustion`) | `pms_reservation_stay_segments` + `fn_extend_ota_or_voucher_stay()` locks `Segment 1` to `Window 1 (OTA VCC)` and routes `Segment 2` nights to `Window 2 (Guest Direct)`. |
+| **`P3-22`** | **S0** | Tour Operator XML rooming-list primary guest name-swap speculation on `EB1` 45%-off rooms | `trg_guard_eb_name_swap_speculation` blocks primary guest identity replacement after EB cutoff (`allowing typo edits <=2 Levenshtein distance`), re-pricing speculative swaps to current BAR. |
+| **`P3-23`** | **S1** | Airbnb/Vrbo post-checkout Resolution Center clawback after Timeshare Rental Pool payout | Holds a 14-day post-checkout dispute escrow before releasing Rental Pool payouts and issues an automated GİB adjustment voucher on clawback. |
+| **`P3-24`** | **S1** | AI Total-RMS discounting transient rates below Timeshare Owner RCI/Rental Pool floor | Enforces `rate >= max(MVC_Floor, Owner_Parity_Floor)` unless L3 GM activates distress inventory mode. |
+| **`P3-25`** | **S1** | Lock-Off `3+1` where `2+1` checks in and `1+0` no-shows (tempting staff to unlock connecting door) | Inter-connecting door deadbolt remains hardware-sealed (`DEADBOLT_ENGAGED_AND_SEALED`) unless the guest purchases the paid `Upgrade to 3+1` delta. |
+| **`P3-26`** | **S1** | Tax-inclusive gross package rate rounding drift (`10% VAT + 2% Konaklama Vergisi`) | Applies deterministic `Net = ROUND(Gross / 1.12, 2)` reverse-calculation absorbing sub-cent remainders into the base room line so gross total never drifts by `0.01 TRY`. |
+| **`P3-27`** | **S1** | Free operational upgrade into a Timeshare Rental Pool villa diluting owner pool ADR | Credits the owner pool at the villa's imputed shadow rate (`charging the difference to Hotel Front-Office Promotional Expense GL 760`). |
+| **`P3-28`** | **S1** | Tour group late bus departure (`17:00`) after `11:00` apartment check-out | Transitions wristband from `ROOM_KEY_ACTIVE` to `PUBLIC_LOUNGE_PREPAID_ONLY` upon `11:00` folio checkout so departing guests can still buy lunch/coffee via prepaid balance. |
+| **`P3-29`** | **S0** | Deceased Timeshare Owner (*Vefat*) with multiple heirs in deadlock (**TMK Art. 640** *Elbirliği Mülkiyeti*) | `fn_enforce_tmk640_heir_unanimity()` locks unilateral points conversion or resale until all heirs listed on the *Veraset İlamı* co-sign in `APP-12` or appoint an estate representative (*Tereke Temsilcisi*). |
+| **`P3-30`** | **S0** | Family Court divorce interim injunction (*İhtiyati Tedbir Şerhi*) on a *Devremülk* deed | Places an atomic `COURT_INJUNCTION_FREEZE` across `TS-08` (Points Conversion) and `TS-13` (Secondary Resale) while allowing court-designated occupancy. |
+| **`P3-31`** | **S0** | Buyer wiring *Senet* payment to Narven IBAN at `16:45` while physical note is at Bank for collection | `fn_senet_direct_wire_bank_recall_interlock()` fires an instant API/KEP **Bank Protest Recall Notice (*Protesto Durdurma Talimatı*)** under **TTK Art. 714** to prevent wrongful notary protest! |
+| **`P3-32`** | **S1** | Mid-year KMK Art. 37 supplementary *Ek İşletme Projesi* emergency heating assessment | Generates a separate `SUPPLEMENTARY_AIDAT_TRANCHE` with its own 30-day notice clock before KMK Art. 20 late penalties begin. |
+| **`P3-33`** | **S1** | Floating-week owners repeatedly losing peak *Sömestr / Temmuz* weeks in lottery | Uses a **Fairness-Weighted Priority Score** incrementing each owner's priority weight every year their #1 request is not granted. |
+| **`P3-34`** | **S1** | Inbound RCI/II exchange guest `kWh/m³` utility sub-meter billing | Routes check-in/out utility delta directly to the inbound RCI guest's `Window 2` folio (secured by check-in card pre-auth), never billing the depositing owner. |
+| **`P3-35`** | **S0** | Deducting bank POS commissions or admin fees from a 14-day *Cayma Hakkı* rescission | Enforces **100% Zero-Deduction Return** of any voided document under **TKHK Art. 50/6** (absorbing any cost into `GL 760`). |
+| **`P3-36`** | **S1** | Biennial (`Tek/Çift Yıl`) deed owner attempting to book in off-year | Enforces `MOD(calendar_year, 2) == deed_parity_bit` unless converted to ClubPoints. |
+| **`P3-37`** | **S0** | Emergency red pull-cord triggered inside a locked *Aile Banyosu* private suite | PLC hardware override immediately retracts the electronic door deadbolt for Nurse/Security entry, opens the rapid tub drain valve (anti-drowning), and activates 100% fresh-air exhaust. |
+| **`P3-38`** | **S0** | Foreign FTR patient on `0% KDV` (`Code 351`) package pausing cure mid-stay due to fever | `fn_reconcile_ftr_completed_sessions_before_invoice()` bills `0% KDV` strictly for completed *USS/E-Nabız*-logged sessions and converts unused medical balance into a medical credit note. |
+| **`P3-39`** | **S1** | Bolu grid power dip tripping geothermal well pump (`Water Hammer & Calcite Flashing`) | SCADA VFD executes a 90-second soft-ramp restart while holding the wellhead back-pressure sustaining valve at `>=3.5 bar`. |
+| **`P3-40`** | **S1** | Wet cupping (*Hacamat*) / acupuncture sharps & biohazard waste mass balance | Requires scanning a serialized `UN-3291` sharps/biohazard container barcode in `SPA-06` reconciled against weighed `EWC 18 01 03*` *MoTAT* manifests (`research044`). |
+| **`P3-41`** | **S1** | Performing high-risk FTR traction/electrotherapy when Responsible Physician is off-campus | Interlocks high-risk FTR equipment release with the Responsible Physician's active on-campus biometric PDKS status (`or designated backup MD`). |
+| **`P3-42`** | **S1** | Kids thermal pool chlorine/pH drift (`stricter pediatric Ministry bounds`) | Enforces tight pediatric bounds (`Free Cl 1.0–1.5 ppm`, `pH 7.0–7.4`, `Temp <=33.0°C`) with instant turnstile lock. |
+| **`P3-43`** | **S1** | Couples massage room booked with mismatched therapist gender preferences | Evaluates `therapist_gender_pref` independently per companion (`Husband -> Male/Any`, `Wife -> Female Only`) inside the 4D solver. |
+| **`P3-44`** | **S1** | Using uncertified or expired thermal mud (*Peloid*) batch in treatment cabins | Blocks cabin barcode scan if `peloid_batch.ministry_lab_cert_valid == FALSE`. |
+| **`P3-45`** | **S0** | *Kasaba Market* variable-weight butcher delivery (`+15%` pre-auth vs actual scale weight) | `fn_settle_catch_weight_market_order()` executes an atomic single-reference partial capture for `min(actual_scale_try, preauth_try)` and immediately releases the unused hold. |
+| **`P3-46`** | **S1** | Non-fasting international guests or young children dining 45m before Ramadan *İftar* | Operates a dedicated screened **Daytime / Kids Dining Zone** while keeping the main 1,800-cover *İftar* hall staged for *Akşam Ezanı*. |
+| **`P3-47`** | **S1** | Villager *e-Müstahsil* cumulative purchases exceeding **GVK Art. 54** commercial farmer size | Tracks cumulative annual purchases per villager TCKN and alerts Accounting if statutory small-farmer thresholds are approached. |
+| **`P3-48`** | **S1** | Anaphylactic guest at Open Buffet where cross-contamination risk exists on tongs | Guest taps wristband at Buffet Info Kiosk to highlight green safe dishes and can request a **Sealed Back-Kitchen Allergen-Safe Plate** directly to their table. |
+| **`P3-49`** | **S1** | Supplier substituting a sub-ingredient batch whose Halal certificate expired | Validates `GTIN + Lot Expiry + Halal Cert Expiry` at `WMS-03` dock scan. |
+| **`P3-50`** | **S1** | Carcass breakdown where total weight matches (`0% loss`) but *Bonfile* is missing (`swapped with mince`) | Enforces per-cut anatomical yield tolerance bands (`e.g., Tenderloin must be 1.6%–2.2% of carcass weight`), flagging any sub-cut anomaly to Cost Control. |
+| **`P3-51`** | **S1** | Returnable 19L polycarbonate water carboys (*Damacana*), beer kegs & gas cylinders | Tracks returnable container deposits (`Depozitolu Kap / Palet Defteri GL 126/326`) across vendors and apartments. |
+| **`P3-52`** | **S1** | MICE Banquet where 520 guests walk in on a 500-pax guarantee (`5% buffer clause`) | Enforces contracted `5% Kitchen Preparation Buffer` (`525 plates staged`) and captures organizer tablet signature on the spot for `Pax > 500` overage billing. |
+| **`P3-53`** | **S0** | Employee with multiple concurrent wage garnishments (**İİK Art. 83** Priority Waterfall) | `fn_calculate_iik83_garnishment_waterfall()` deducts: (1) **Ongoing Monthly Alimony (*Nafaka*) 100% first**, (2) **25% (`1/4`) of remaining post-alimony net pay** to the oldest FIFO *İcra* file, and (3) voluntary advances from the unencumbered remainder. |
+| **`P3-54`** | **S0** | Guest moving from Apartment `B3-204` to Villa `V-08` mid-stay while connected to 5651 Wi-Fi | Fires an automated **RFC 5176 RADIUS `CoA-Request` (Change of Authorization)** re-binding the active MAC/IP session to the new room and re-pairing the new Villa's Smart TV `mDNS` cast group! |
+| **`P3-55`** | **S1** | Assigning night shifts (`> 7.5 hours` between `20:00–06:00`) without written tourism worker consent | Enforces **Law No. 4857 Art. 69** (Tourism/Security/Health exception requires signed `night_work_over_7_5h_consent = TRUE` in `hr_employees`). |
+| **`P3-56`** | **S1** | Terminated employee locked out of *Lojman* dormitory before packing personal belongings | Revokes ERP/POS/Back-of-House access immediately (`<1s`) while granting a **4-Hour Supervised Lojman Packing Window** accompanied by Lojman Supervisor. |
+| **`P3-57`** | **S1** | Construction subcontractor unpaid worker wages (**4857 Art. 36** *Ücret Garanti*) | Requires subcontractor bank payroll *Dekont* match for all site-turnstile workers before releasing monthly *Hakediş*. |
+| **`P3-58`** | **S1** | Ministry of Trade *DYS* grant rejection due to missing bank SWIFT currency code | Validates 4-way match (`Contract <-> Invoice <-> Bank SWIFT DAB <-> Target Country Ad Proof`) before marking a claim `READY_FOR_DYS`. |
+| **`P3-59`** | **S1** | Guest requesting KVKK Art. 11 erasure 2 months after checkout while VUK requires 5–10y tax retention | Destroys marketing/preference keys immediately while moving statutory invoice/KBS fields into the **Access-Locked Statutory Cold Vault (`ROLE_TAX_AUDITOR_ONLY`)** until the VUK/1774 retention period expires. |
+| **`P3-60`** | **S0** | Using fingerprint/face biometric scanners for staff PDKS attendance (`KVKK Art. 6 Proportional Data Principle`) | Following **KVKK Board Precedent Decisions**, staff PDKS turnstiles use **Cryptographic MIFARE DESFire EV3 Badges + Anti-Passback + Random Camera Audit Snapshot** (`zero raw biometric template storage!`). |
+
+---
+
+### 42.2 Summary of the 40-Scenario End-to-End Chaos Verification Matrix (`T-01` to `T-40`)
+* **`T-01` to `T-15` (Phase-2 Core Chaos Scenarios — `research008`):** Concurrent Lock-Off parent/child booking race, unassigned category over-allocation, mid-stay KDV rate change from 10% to 12%, father/son shared-phone ElektraWeb import, invalid TCKN checksum at check-in, 14-day *Cayma Hakkı* premature payment attempt, offline wristband double-spend, 48h continuous DND escalation, and Night Audit crash recovery.
+* **`T-16` to `T-40` (Phase-3 Cross-Domain Chaos Scenarios — `research040`):**
+  * `T-16`: OTA VCC stay extension + minibar charge attempt on Window 1.
+  * `T-17`: Tour Operator `EB1` guest name-swap 48h before August arrival.
+  * `T-18`: *Kapalı Sokaklar* `Model A` boutique purchase exceeding guest's pre-authorization.
+  * `T-19`: Foreign FTR patient `KDV 13/l` (`0% VAT`) all-inclusive package unbundling + mid-stay fever pause.
+  * `T-20`: *TİTCK* Pharma Congress physician checking in with spouse + child (`DBL - SGL` split + UBL XML sanitization).
+  * `T-21`: 15-year-old attempting to sign Zipline / Ski Room DIN waiver without parent wristband tap (`TMK Art. 16`).
+  * `T-22`: Deceased Timeshare Owner's 3 heirs attempting conflicting elections on Week 28 (`TMK Art. 640`).
+  * `T-23`: Buyer wiring *Senet* payment at `16:45` on maturity date while note is at Bank for collection (`TTK Art. 714` protest recall).
+  * `T-24`: Proxy holder uploading 400 proxies (`> 5%` cap) at KMK Annual General Assembly (`KMK Art. 31`).
+  * `T-25`: Emergency pull-cord triggered inside a deadbolted *Aile Banyosu* private thermal suite.
+  * `T-26`: Women's Thermal Wing daytime pipe burst requiring male plumber entry (`3-Point NFC Sweep + Escort`).
+  * `T-27`: Pro football camp kit bag entering laundry with an unremoved Lithium-Ion Catapult GPS pod.
+  * `T-28`: *Kasaba Market* `2.00 kg` meat order pre-authorized at `+15%`, weighed at `1.84 kg` on Digi scale.
+  * `T-29`: Ramadan 1,800-cover simultaneous *İftar* wave + `03:15 AM` silent *Sahur* delivery to DND apartment.
+  * `T-30`: Villager delivering wild foraged *Kanlıca* mushrooms via *e-Müstahsil* without mycologist sign-off.
+  * `T-31`: Kartalkaya `17:00` return ski coach missing 1 morning passenger (`Mountain Stranding Alert`).
+  * `T-32`: Guest attempting Express Check-Out on room TV while rented skis are still in their locker.
+  * `T-33`: Smart-Room `TEMPORARY_AWAY` setback when parents tap into Spa while Grandmother stays in apartment with baby.
+  * `T-34`: Guest moving from Apartment `B3-204` to Villa `V-08` while streaming on 5651 Wi-Fi (`RADIUS CoA`).
+  * `T-35`: State Protocol Minister checking in under `INCOGNITO_ALIAS` and visiting *Revir* for medical care (`Ring 0`).
+  * `T-36`: Subcontractor requesting monthly *Hakediş* EFT with expired SGK *Borcu Yoktur* certificate (`Law 5510`).
+  * `T-37`: Accounting attempting to write off an *E-TUYS* `0% VAT` chiller in Year 3 (`5-Year Disposal Lock`).
+  * `T-38`: Employee payroll run with simultaneous Alimony (`Nafaka`), 2 *İcra* files, and a salary advance (`İİK Art. 83`).
+  * `T-39`: Off-campus VIP transfer van dispatch on November 20th with summer tires still mounted (`Bolu Winter Tire Gate`).
+  * `T-40`: 24-hour Bolu blizzard severing external fiber trunk during Friday 450-unit mass turnover (`Patroni Local Edge Survival`).
+
+
+---
+
+## 43. Ministry of Transport `U-ETDS` Highway Manifest Gate, TÜRSAB Law No. 1618 & Coinless Arcade `e-Ticket` Prize WMS
+*Detailed in [`research023`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research023_animation_arcade_excursions_seismic_mustering_preconstruction.md)*
+
+* **Zero-Touch Ministry of Transport `U-ETDS` (*Ulaştırma Elektronik Takip ve Denetim Sistemi*) & TÜRSAB Law No. 1618 Gate (`GX-07` & `OPS-12`):**
+  * Whenever any resort vehicle carrying guests (Airport VIP Mercedes Vito, Kartalkaya Ski Coach, Abant/Yedigöller Excursion Bus, or Pro Sports Team Bus) exits the campus onto public highways, Panoptes automatically compiles the verified passenger manifest (`TCKN/Passport, Full Name, Seat No, Driver TCKN, TÜRSAB Voucher, Guide Kokart No`) and transmits it via SOAP/REST to **`servis.turkiye.gov.tr` (`U-ETDS`)** at `T - 30m`.
+  * **Main Gate ANPR Barrier Interlock (`chk_uetds_gate_release`):** The Main Gate exit barrier **refuses to open** for an excursion/transfer bus until `uetds_sefer_referans_no IS NOT NULL` is received and the QR road manifest prints at the gatehouse—eliminating roadside Jandarma/Ministry traffic fines.
+* **Coinless RFID Arcade Redemption `e-Ticket` Pooling & Prize Shop WMS Depletion:**
+  * Skill-game tickets won on arcade machines accumulate digitally on the child's MIFARE DESFire EV3 wristband (`wristband_eticket_balance`), allow sibling ticket pooling at the Prize Counter, and atomically deplete barcoded plush/gift SKUs from the Game Center Retail Sub-Depot (`WMS-04`).

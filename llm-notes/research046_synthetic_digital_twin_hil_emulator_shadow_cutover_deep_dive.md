@@ -63,3 +63,113 @@ If any invariant deviates by even **`0.01 TRY`** or **`1 unit`**, the simulation
    * `02:45 AM`: Run final delta import + verify `0.00 TRY` Trial Balance parity + seal Genesis Merkle Root (`GENESIS_CUTOVER_SEAL`).
    * `03:00 AM`: Switch `panoptes-hald` hardware daemon (Salto Locks, KBS Outbox, GMP-3 POS, Turnstiles, PBX, Channel Manager ARI) to Panoptes Production Primary.
    * `03:15 AM`: Run live test check-in, wristband encode, `1.00 TRY` POS fiscal test receipt, and KBS ping $\rightarrow$ **Go-Live Complete**.
+
+
+---
+
+## 5. Complete 32-Invariant Mathematical & Statutory Verification Catalog (`INV-01` to `INV-32`)
+
+In addition to `INV-01` through `INV-12` in Section 2.2, `Panoptes-Sim` asserts invariants `INV-13` through `INV-32` after every simulated tick:
+
+| Invariant ID | Bounded Context | Formal Mathematical / SQL Invariant Expression Asserted (`0 Tolerance`) |
+| :--- | :--- | :--- |
+| **`INV-13`** |CRS / OTA VCC | `SUM(vcc_charged_try) <= vcc_exact_authorized_balance` AND `COUNT(incidental_lines_on_window_1) == 0` |
+| **`INV-14`** |Tour Op EB | `SUM(eb_advance_deductions_try ± fx_kur_farki_try) <= initial_eb_advance_try` (`GL 340 >= 0.00`) |
+| **`INV-15`** |*Kapalı Sokaklar* | `Model A Pass-Through (GL 329.90)` has `0.00 TRY` Narven VAT (`KDV`) and `preauth_coverage >= 100%` |
+| **`INV-16`** |Timeshare *Senet* | `COUNT(senet WHERE is_nama_yazili = FALSE) == 0` AND `protesto_recall_sent == TRUE` on direct IBAN wires (`P3-31`) |
+| **`INV-17`** |Timeshare Estate | Deceased owner deeds (`TMK Art. 640`) have `0` unilateral transfers without `100%` heir unanimity (`P3-29`) |
+| **`INV-18`** |Sub-Meters | Lock-Off shared utility meter billing never exceeds `KMK_Daily_Climate_Ceiling × Stayed_Days` (`P3-09`) |
+| **`INV-19`** |Ashvin 4D Spa | Zero overlapping `Therapist`, `Cabin`, or `Equipment` allocations; `>= 15m` sanitization gap enforced |
+| **`INV-20`** |*Aile Banyoları* | No suite transitions from `DRAINING_6M` to `FILLING_12M` without a valid intermediate `NFC_SANITIZE_TAP` |
+| **`INV-21`** |Geothermal SCADA | `Wellhead_Pressure >= 3.0 bar` ($\text{CO}_2$ anti-flashing) AND `Reinjection_Mass_Ratio >= 99.5%` (*Law 5686*) |
+| **`INV-22`** |Pool Chemistry | Turnstile state `== LOCKED` whenever `Free_Cl NOT BETWEEN min_ppm AND max_ppm` OR `pH NOT BETWEEN 6.5 AND 7.8` |
+| **`INV-23`** |Kitchen `Cook-Chill` | Zero ZPL shelf-life labels printed unless Blast Chiller probe cooled `+65°C -> <=+10°C` in `<=120 mins` |
+| **`INV-24`** |Butchery Yield | $\sum \text{AllocatedCutCost}_k \equiv \text{TotalCarcassCost}$ (`0.00 TRY` rounding loss) AND sub-cut weights within breed bands (`P3-50`) |
+| **`INV-25`** |Bar BLE Control | Full-for-empty bottle issue (`bar_serialized_bottles`) requires matching empty bottle QR scan in crush bin |
+| **`INV-26`** |Minor Waivers | Zero active Zipline, ATV, Equestrian, or Ski rentals for `< 216 months` (`<18y`) without verified parent signature (`P3-05`) |
+| **`INV-27`** |Ski Room `ISO 11088`| Express Check-Out blocked (`ERR_UNRETURNED_SKI_EQUIPMENT_HOLD`) whenever `out_on_slope_count > 0` |
+| **`INV-28`** |Payroll `İİK Art. 83`| Garnishment deduction strictly obeys `Alimony (100%) -> FIFO İcra (25% of post-alimony net) -> Voluntary` (`P3-53`) |
+| **`INV-29`** |CAPEX *Hakediş* | Zero subcontractor *Hakediş* EFTs released where `sgk_borcu_yoktur_verified = FALSE` (`Law 5510 Art. 12`) |
+| **`INV-30`** |Stamp Tax | Every commercial B2B, Lease, and *Taşeron* contract has a sequential entry in `fin_stamp_tax_register` (`P3-06`) |
+| **`INV-31`** |*MoTAT* Waste | `Weighed_Waste_Cooking_Oil_200125 >= 0.65 * Issued_Fryer_Oil` AND `Medical_180103_Retention_Hours <= 48h` |
+| **`INV-32`** |Bolu Winter Fleet | Zero off-campus highway dispatches between `Nov 15` and `Apr 15` with `tire_season_mounted = 'SUMMER'` (`T-39`) |
+
+---
+
+## 6. Production PostgreSQL 17 DDL for Nightly Invariant Verification Runner (`fn_run_nightly_32_invariants`)
+
+```sql
+CREATE TABLE gov_nightly_invariant_audit_runs (
+    audit_run_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_date DATE NOT NULL UNIQUE,
+    total_invariants_checked INTEGER NOT NULL DEFAULT 32,
+    passed_count INTEGER NOT NULL,
+    failed_count INTEGER NOT NULL,
+    three_ledger_variance_try NUMERIC(14,2) NOT NULL DEFAULT 0.00,
+    usali_thp_variance_try NUMERIC(14,2) NOT NULL DEFAULT 0.00,
+    merkle_root_hash CHAR(64) NOT NULL,
+    failure_details_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_zero_invariant_failures CHECK (failed_count = 0 AND three_ledger_variance_try = 0.00 AND usali_thp_variance_try = 0.00)
+);
+```
+
+
+---
+
+## 7. Hardware-in-the-Loop (`HIL`) Virtual Campus Emulator Architecture (18 Simulated Hardware Protocols)
+
+To prevent unverified firmware updates or network edge cases from breaking physical resort operations at Narven Termal Kasaba, Panoptes includes a containerized **Hardware-in-the-Loop (`HIL`) Virtual Campus Emulator (`sim_campus_hil_cluster`)** that emulates every physical hardware bus and Turkish government gateway with deterministic latency, packet loss, and fault-injection hooks:
+
+| Emulator ID | Emulated Hardware / Statutory Gateway | Protocol / Transport | Determinism & Fault-Injection Capabilities (`Chaos T-01`..`T-40`) |
+| :--- | :--- | :--- | :--- |
+| **`HIL-01`** | **Mifare DESFire EV3 Turnstiles & Locks (450 Doors / 24 Turnstiles)** | TCP / WebSocket / RS-485 (`SALTO SHIP`) | Simulates 500 concurrent morning turnstile taps (`<100ms`), cloned UID replay attacks, low-battery door locks, and antipassback tailgating. |
+| **`HIL-02`** | **Beko 300 TR / Ingenico ØKC EFT-POS Terminals (35 Terminals)** | GMP3 / TCP-IP Encrypted | Simulates split-tender (`Wristband + Credit Card + Cash`), timeout mid-authorization, duplicate ACK replay, and offline store-and-forward. |
+| **`HIL-03`** | **KNX IP / BACnet Room Thermostats & Window Reed Switches (1,200 Rooms)** | KNXnet/IP UDP Multicast | Simulates balcony door open in `-12°C` Bolu frost (`+6°C` floor guard), condensation dew-point events, and stuck motorized heating valves. |
+| **`HIL-04`** | **M-Bus Ultrasonic Heat (`kWh`), Hot Water & Cold Water Meters (2,400 Meters)** | EN 13757 M-Bus / Modbus TCP | Simulates monotonic counter rollover, frozen pipe burst (`> 25 L/min` at `03:00 AM`), and reverse-flow tampering alerts. |
+| **`HIL-05`** | **Geothermal Wellhead (`BJ-1..BJ-4`) & Plate Heat Exchanger SCADA** | Modbus TCP / OPC-UA | Simulates wellhead pressure drop (`< 3.0 bar` $\text{CO}_2$ flashing), scaling $\Delta P > 0.8\text{ bar}$, and reinjection flow meter drift (`T-23`). |
+| **`HIL-06`** | **14 Thermal & Chlorinated Pool ORP / Free-Cl / pH Analyzers** | Modbus RTU-over-TCP | Simulates fecal/vomitus shock dosing (`Free Cl = 20 ppm`), sensor probe fouling, and acid pump interlock cutoff. |
+| **`HIL-07`** | **46 *Aile Banyoları* Motorized DN50 Fill, Drain & Sanitize Valves** | Modbus TCP PLC | Simulates `6m Drain -> Maid NFC Tap -> 12m Fill` state machine, stuck drain valve flood sensor, and emergency pull-cord alarm (`T-25`). |
+| **`HIL-08`** | **Bolu Highway ANPR Cameras (4 Gates) & Weighbridge (`Kantar`)** | ONVIF / RTSP + RS-232 Serial | Simulates muddy snow-covered plates, blacklisted contractor plates, and supplier truck weight tare variances. |
+| **`HIL-09`** | **Winter Ski Room `ISO 11088` Electronic Binding Testers (Wintersteiger)** | RS-232 / USB Virtual COM | Simulates `DIN Z-value` lookup table, torque release pass/fail packets, and age/weight/sole-length calibration mismatches (`T-13`). |
+| **`HIL-10`** | **Bluetooth / RS-232 Butchery, Buffet Waste & *MoTAT* Scales** | BLE GATT / Serial ASCII | Simulates carcass hanging tare weights, sub-cut yield tagging, and hazardous waste barrel barcodes (`T-38`). |
+| **`HIL-11`** | **Zebra ZPL Thermal Printers (Kitchen `Cook-Chill`, Ski Tags, Wristbands)** | Raw TCP Port 9100 ZPL-II | Parses emitted ZPL-II streams to assert shelf-life expiry dates, allergen icons, and barcode check-digits. |
+| **`HIL-12`** | **Jandarma / Polis `KBS` (*Kimlik Bildirme Sistemi*) Gateway** | HTTPS SOAP / XML + OTP | Simulates 60-second check-in registration, `MERNİS` birth-date mismatches (`T-05`), and 6-hour KBS endpoint outages. |
+| **`HIL-13`** | **GİB `e-Fatura` / `e-Arşiv` / `e-İrsaliye` / `e-SMM` / `e-Müstahsil` Integrator** | UBL-TR 1.2 SOAP / REST | Validates XSD schema, `KDV 13/l` Exemption Code `351`, *TİTCK* companion sanitization (`P3-03`), and `9/10` VAT withholding (`T-17`). |
+| **`HIL-14`** | **SGK `MEDULA V3` & Ministry of Health `USS / E-Nabız` Gateway** | SOAP WS-Security / HL7 FHIR | Simulates `FTR Grup A/B/C` pre-authorizations, `SÜDGE` finger-vein biometric tokens (`T-11`), and `ICD-10` code rejections. |
+| **`HIL-15`** | **Ministry of Transport `U-ETDS` Highway Manifest Gateway** | REST / SOAP JSON-XML | Simulates excursion/shuttle passenger manifest submission and blocks Main Gate barrier if `uetds_sefer_referans_no IS NULL`. |
+| **`HIL-16`** | **`İYS` (*İleti Yönetim Sistemi*) & WhatsApp Business BSP Gateway** | REST Webhook + HMAC-SHA256 | Simulates real-time opt-out revocation during active telemarketing dialer batches (`T-15`). |
+| **`HIL-17`** | **Central Bank (`TCMB`) FX Feed & 6 Turkish Bank Host-to-Host APIs** | ISO 20022 XML / MT940 / VPOS | Simulates 3D Secure callbacks, *Senet* bank protest recall interlock (`P3-31`), and multi-currency DCC spreads. |
+| **`HIL-18`** | **WAN Fiber Cut & Split-Brain Network Partition Controller (`Toxiproxy`)** | Linux `tc netem` / `iptables` | Injects 48-hour Ankara/Istanbul cloud fiber cuts (`T-03`, `T-24`), `250ms` jitter, and packet reordering during peak Friday arrivals. |
+
+---
+
+## 8. 30-Day Parallel Shadow-Cutover & Automated Daily Parity Auditor (`ElektraWeb + Netsis + Riser -> Panoptes`)
+
+Before decommissioning legacy software at Narven Termal Kasaba, Panoptes executes a **30-Day Live Parallel Shadow Run** governed by 5 strict Go/No-Go gates:
+
+```
++----------------------------------------------------------------------------------------------------------------------+
+| PANOPTES SHADOW-CUTOVER PARITY DASHBOARD (30-DAY PARALLEL RUN: ELEKTRAWEB + NETSIS + RISER <-> PANOPTES)             |
+| Parallel Day: Day 28 of 30 (Target Cutover: Tuesday 03:00 AM Low-Occupancy Window) | Overall Parity: 100.000% [PASS] |
++----------------------------------------------------------------------------------------------------------------------+
+| Parity Dimension                        | Legacy Source (Elektra/Netsis/Riser) | Panoptes Shadow Engine | Delta      |
+| ----------------------------------------+--------------------------------------+------------------------+------------|
+| 1. In-House Occupied Units & Pax Count  | 842 Units / 2,614 Guests             | 842 Units / 2,614 Pax  | 0          |
+| 2. Guest Ledger Closing Balance (TRY)   | 14,892,410.50 TRY                    | 14,892,410.50 TRY      | 0.00 TRY   |
+| 3. City Ledger / B2B AR Balance (TRY)   | 38,410,200.00 TRY                    | 38,410,200.00 TRY      | 0.00 TRY   |
+| 4. Deposit / Deferred Revenue (380/480) | 62,105,880.25 TRY                    | 62,105,880.25 TRY      | 0.00 TRY   |
+| 5. Deeded Timeshare Deeds & Tapu Shares | 72,418 Active Deeds (0 Over-Issued)  | 72,418 Active Deeds    | 0          |
+| 6. KMK HOA Aidat Principal & Interest   | 19,204,115.80 TRY                    | 19,204,115.80 TRY      | 0.00 TRY   |
+| 7. WMS Stock Valuation (68 Depots)      | 24,512,900.40 TRY                    | 24,512,900.40 TRY      | 0.00 TRY   |
+| 8. Nightly 32 Invariants (INV-01..32)   | N/A (14 Historical Bugs Isolated!)   | 32 / 32 PASSED         | 0 Failures |
++----------------------------------------------------------------------------------------------------------------------+
+| [Run Instant Parity Diff]  [Inspect 14 Legacy Quarantine Adjustments]  [Download Statutory Cutover Sign-Off PDF]     |
++----------------------------------------------------------------------------------------------------------------------+
+```
+
+1. **Automated Legacy-Bug Quarantine (`legacy_reconciliation_adjustments`):** Whenever the Shadow Parity Auditor detects that legacy ElektraWeb or Netsis produced a mathematically invalid state (e.g., an unlinked deposit or a `1 Kuruş` VAT rounding drift), Panoptes logs the exact diff into `legacy_reconciliation_adjustments` for CFO review so Panoptes's strict `0.00 TRY` invariant is never compromised while still reconciling `100%` to the legacy trial balance.
+2. **Zero-Downtime Tuesday `03:00 AM` Cutover Choreography (`15 Minutes Total`):**
+   * `02:45 AM`: Final Night Audit completes on legacy systems; final CDC snapshot ingested and verified (`Delta == 0.00 TRY`).
+   * `02:50 AM`: DNS / VLAN switchover points all 35 Beko ØKC terminals, 450 SALTO locks, 24 turnstiles, and 18 KDS screens from theHIL shadow collector to the live Panoptes On-Premise Edge Cluster.
+   * `03:00 AM`: Front desk, security gate, and 24/7 F&B outlets confirm live wristband tap and fiscal receipt printing; legacy systems are flipped to **Read-Only Archival Mode (`10-Year VUK Retention`)**.

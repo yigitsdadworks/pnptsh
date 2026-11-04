@@ -106,3 +106,303 @@ CREATE TABLE cro_quote_cards (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+
+
+---
+
+## 6. 40-Capability Hospitality Call Center & Conversational Commerce Competitor Matrix
+
+To benchmark **Panoptes CRO (`FO-02` / `TS-01` / `SPA-03`)** against global hospitality voice-sales leaders and Turkish cloud PBX platforms, the matrix below evaluates **40 critical capabilities** across **Revinate Reservation Sales (formerly Navis)**, **Genesys Cloud CX**, **Alotech / CallCenterStudio**, **Karel IP PBX**, **ElektraWeb Call Center Module**, and **Panoptes Native CRO Engine**.
+
+| # | Capability / Feature Domain | Revinate (Navis) | Genesys Cloud CX | Alotech (Turkey) | Karel IP PBX | ElektraWeb Call Center | **Panoptes CRO Engine** |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1** | **WebRTC Browser Softphone (`Zero Desktop App`)** | ✅ | ✅ | ✅ | ⚠️ Add-on | ⚠️ External | **✅ Native WebRTC + SIP (`<200ms` Pop)** |
+| **2** | **Pre-Ring 5-Cohort Caller Classification** | ⚠️ Hotel only | ⚠️ Custom API | ❌ | ❌ | ⚠️ Basic Guest | **✅ In-House / Owner / Quote / FTR / Lead** |
+| **3** | **Deeded Timeshare (*Devremülk Tapu/Dönem*) Screen-Pop** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Native Tapu Week, ClubPoints & Aidat Pop** |
+| **4** | **Clinical FTR / Thermal Cure Screen-Pop (`KDV 13/l`)** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Native Ashvin FTR & Doctor Slot Pop** |
+| **5** | **Sticky Agent Routing (`72h Active Quote Owner`)** | ✅ | ✅ | ✅ | ⚠️ Basic | ⚠️ Manual | **✅ Auto-Routes to Exact Quote Creator** |
+| **6** | **RPC (*Revenue Per Call*) Performance-Weighted ACD** | ✅ | ⚠️ Custom | ❌ | ❌ | ❌ | **✅ Real-Time RPC & Conversion-Weighted** |
+| **7** | **1-Click "Good / Better / Best" 3-Tier Quote Builder** | ⚠️ Email Focus | ❌ | ❌ | ❌ | ⚠️ Single Quote | **✅ Native 3-Option Card (`1+1 / 2+1 / 3+1`)** |
+| **8** | **Live Turkish Bank *Taksit* (`3/6/9/12`) Quote Table** | ❌ | ❌ | ❌ | ❌ | ⚠️ Manual | **✅ Live BKM BIN + Vade Farkı Matrix** |
+| **9** | **Interactive WhatsApp Multi-Option Card (`Meta Cloud`)** | ❌ | ⚠️ Generic Bot | ⚠️ Generic Bot | ❌ | ⚠️ Plain Text | **✅ Rich Carousel + `[Select & Pay]` CTA** |
+| **10** | **Exact Child Age in Completed Months (`fn_age_months`)** | ❌ | ❌ | ❌ | ❌ | ⚠️ Year-based | **✅ Exact Check-In Day Month-Bracket Engine** |
+| **11** | **Lock-Off Villa (`3+1 -> 2+1 + 1+0`) Split Quoting** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Native Lock-Off Tree Availability** |
+| **12** | **Time-Bounded Inventory `OPTION_HOLD` (`4h / 24h / 48h`)** | ❌ (PMS side) | ❌ | ❌ | ❌ | ✅ | **✅ Auto-Release + `T-2h` WhatsApp Nudge** |
+| **13** | **Real-Time Live 3DS Payment Progress on Agent Screen** | ❌ | ❌ | ⚠️ Basic Link | ❌ | ⚠️ Post-hook | **✅ `Delivered -> Opened -> 3DS -> Approved`** |
+| **14** | **PCI-DSS Level 1 DTMF Keypad Tone Masking (`****`)** | ✅ | ✅ | ✅ | ⚠️ Add-on | ❌ | **✅ Native SIP RTP DTMF Strip & Vault** |
+| **15** | **Split-Card / Multi-Card Payment over WhatsApp Link** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Family/Group Split Link (`2+ Cards`)** |
+| **16** | **Turkish *İYS (`iys.org.tr`)* Pre-Dial Hard Firewall** | ❌ | ❌ | ⚠️ Custom Int. | ❌ | ❌ | **✅ Native Real-Time Voice/SMS/WA Gate** |
+| **17** | **Statutory Turkish Calling Window (`09:00–20:00`) Lock** | ⚠️ US TCPA | ✅ | ✅ | ⚠️ Manual | ❌ | **✅ Hard Dial Block Outside Allowed Hours** |
+| **18** | **Predictive / Progressive Outbound Timeshare Dialer** | ⚠️ Outbound | ✅ | ✅ | ✅ | ❌ | **✅ Native Tour-Invitation Progressive Dialer** |
+| **19** | **Timeshare Tour Couple Qualification & Gift Voucher** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Native Tour Slot + QR Voucher Issue** |
+| **20** | **14-Day *Cayma Hakkı* (`6502`) Post-Tour Call Guardrail** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Blocks Illegal Early Collection Calls** |
+| **21** | **Owner *Aidat* & *Nama Yazılı Senet* Reminder Dialer** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Native Delinquency Tier Queue + Link** |
+| **22** | **Owner ClubPoints Exchange & Bank-to-Next-Year Assisted** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ 1-Click Agent-Assisted Point Banking** |
+| **23** | **In-House Guest Desk Bypass (`Room # + Open Tickets`)** | ❌ | ❌ | ❌ | ❌ | ⚠️ Basic | **✅ Instant Bypass to Concierge w/ Live Room** |
+| **24** | **Simultaneous *Aile Banyosu* & Spa Add-On Booking** | ❌ | ❌ | ❌ | ❌ | ⚠️ Separate UI | **✅ Single-Screen Room + Aile Banyosu Cart** |
+| **25** | **Abandoned Web Booking Engine Cart Recovery Queue** | ✅ | ⚠️ Webhook | ❌ | ❌ | ⚠️ Basic | **✅ `<15 min` High-Intent Callback Queue** |
+| **26** | **OTA Masked-Email / Virtual-Card Guest Upgrade Pitch** | ✅ | ❌ | ❌ | ❌ | ❌ | **✅ Direct-Extend & Room-Upgrade Script** |
+| **27** | **Local Whisper/LLM Turkish Speech-to-Text Transcription** | ⚠️ English/EU | ✅ (Cloud Cost) | ✅ (Per-Min Fee) | ❌ | ❌ | **✅ Zero-Per-Min-Fee Tier-1 Local Whisper** |
+| **28** | **Automated 10-Point Hospitality Sales Rubric QA Score** | ⚠️ Manual QA | ✅ | ⚠️ Add-on | ❌ | ❌ | **✅ 100% of Calls Scored Automatically** |
+| **29** | **PII & Credit Card Redaction in Audio Recordings** | ✅ | ✅ | ✅ | ❌ | ❌ | **✅ Automatic RTP Pause + Transcript Mask** |
+| **30** | **Real-Time Competitor / OTA Rate Disparity Proof Widget** | ✅ | ❌ | ❌ | ❌ | ⚠️ Basic | **✅ Live OTA vs Direct Parity Comparison** |
+| **31** | **Agent Objection-Handling Battlecards (`Dynamic Pop`)** | ✅ | ⚠️ Scripting | ❌ | ❌ | ❌ | **✅ Triggered by Live Keyword Detection** |
+| **32** | **Multi-Touch Attribution (`Morning Call -> Night WA Pay`)** | ✅ | ❌ | ❌ | ❌ | ❌ | **✅ Time-Decay + Role-Weighted Commission** |
+| **33** | **Clawback on Cancelled / *Cayma* Exercised Bookings** | ❌ | ❌ | ❌ | ❌ | ❌ | **✅ Automatic Payroll Commission Reversal** |
+| **34** | **B2B Corporate / MICE Group Block Inquiry Transfer** | ✅ | ❌ | ❌ | ❌ | ✅ | **✅ 1-Click Escalation to `B2B-02` Desk** |
+| **35** | **Multilingual Routing (`TR / EN / DE / RU / AR`)** | ✅ | ✅ | ✅ | ✅ | ✅ | **✅ DID + IVR + WhatsApp Language Auto-Detect** |
+| **36** | **Callback-in-Queue (`Sıranız Gelince Biz Arayalım`)** | ✅ | ✅ | ✅ | ✅ | ❌ | **✅ Holds Virtual Queue Position & Auto-Dials** |
+| **37** | **Missed-Call Instant WhatsApp Auto-Recovery (`<5 sec`)** | ❌ | ⚠️ Workflow | ❌ | ❌ | ❌ | **✅ Auto-Sends Interactive WA Menu on Drop** |
+| **38** | **Wallboard Telemetry (`SLA %, ASA, Abandon %, Today TRY`)** | ✅ | ✅ | ✅ | ✅ | ⚠️ Basic | **✅ Live Revenue + Queue SLA Wallboard** |
+| **39** | **KVKK Explicit Consent Audio Snippet Vault (`Sesli Onay`)** | ❌ | ⚠️ Custom | ✅ | ❌ | ❌ | **✅ Hashes & Links Audio Consent to `iam_kvkk`** |
+| **40** | **Zero External Per-Seat CTI/CRM Integration Middleware** | ❌ | ❌ | ❌ | ❌ | ⚠️ Partial | **✅ 100% Unified inside Single PostgreSQL DB** |
+
+---
+
+## 7. Complete Call-Flow State Machine, WhatsApp Interactive JSON Template Payload (`Good / Better / Best` + Bank `Taksit` Table) & Multi-Touch Agent Commission Attribution Formula
+
+### 7.1 Deterministic Call-Flow & Conversational Commerce State Machine
+
+Every inbound or outbound CRO interaction transitions through a strict 11-state finite state machine (`cro_interactions.state_code`) governing SIP audio, WhatsApp quote pushes, inventory `OPTION_HOLD` timers, and 3DS payment webhooks:
+
+```mermaid
+stateDiagram-v2
+    [*] --> S01_RINGING_COHORT_RESOLVE: SIP INVITE / WA Inbound
+    S01_RINGING_COHORT_RESOLVE --> S02_INHOUSE_CONCIERGE: Cohort = IN_HOUSE_GUEST
+    S01_RINGING_COHORT_RESOLVE --> S03_OWNER_SERVICES: Cohort = TIMESHARE_OWNER
+    S01_RINGING_COHORT_RESOLVE --> S04_STICKY_AGENT_POP: Cohort = ACTIVE_QUOTE_LEAD (<72h)
+    S01_RINGING_COHORT_RESOLVE --> S05_DISCOVERY_AND_QUOTING: Cohort = NEW_PROSPECT / FTR_LEAD
+
+    S04_STICKY_AGENT_POP --> S06_3TIER_QUOTE_PUSHED: Resume / Modify Saved Quote
+    S05_DISCOVERY_AND_QUOTING --> S06_3TIER_QUOTE_PUSHED: Agent Sends Good/Better/Best WA Card
+
+    S06_3TIER_QUOTE_PUSHED --> S07_OPTION_HOLD_ACTIVE: Guest Requests Time to Decide (4h-48h Hold)
+    S06_3TIER_QUOTE_PUSHED --> S08_PCI_3DS_PAYMENT_IN_FLIGHT: Guest Taps [Pay Now] or Enters DTMF Vault
+
+    S07_OPTION_HOLD_ACTIVE --> S08_PCI_3DS_PAYMENT_IN_FLIGHT: Guest Opens WA Link & Starts 3DS
+    S07_OPTION_HOLD_ACTIVE --> S09_T_MINUS_2H_WA_NUDGE: Hold Timer Reaches T - 2 Hours
+    S09_T_MINUS_2H_WA_NUDGE --> S08_PCI_3DS_PAYMENT_IN_FLIGHT: Guest Clicks Nudge CTA
+    S09_T_MINUS_2H_WA_NUDGE --> S10_HOLD_EXPIRED_INVENTORY_RELEASED: Timer Hits 00:00 Unpaid
+
+    S08_PCI_3DS_PAYMENT_IN_FLIGHT --> S11_CONVERTED_BOOKED_PAID: Bank 3DS Auth = APPROVED (Folio + Voucher Created)
+    S08_PCI_3DS_PAYMENT_IN_FLIGHT --> S06_3TIER_QUOTE_PUSHED: 3DS Declined -> Agent Offers Alternate Card / Split-Link
+```
+
+#### State Transition Invariants & Hard Failure Safeguards:
+1. **No Phantom Inventory Lock (`S06 -> S07`):** Creating a 3-Tier Quote Card (`S06`) does **not** lock physical room inventory until the agent explicitly activates **`OPTION_HOLD` (`S07`)** on the guest's chosen tier (`Option 1, 2, or 3`). Once `S07` is entered, `pms_inventory_holds` decrements sellable availability across all OTAs (Booking.com, Expedia, ETS) within `< 2 seconds` so an OTA cannot double-book the apartment while the family is completing their 3D-Secure payment!
+2. **Idempotent Webhook Conversion (`S08 -> S11`):** If the guest completes 3DS payment at `23:14` while the hold expired at `23:00` (`S10`), the payment gateway pre-check verifies live CRS availability *before* capturing the 3DS authorization; if the last unit was sold at `23:05`, the gateway voids the pre-auth immediately and alerts the on-duty Night Supervisor to offer a complimentary upgrade to the next higher category (`2+1 -> 3+1`).
+
+---
+
+### 7.2 Production WhatsApp Business Cloud API Interactive JSON Payload (`Good / Better / Best` Carousel + Turkish Bank *Taksit* Table)
+
+When the CRO agent clicks **`[Send 3-Tier WhatsApp Quote]`** on `FO-02`, Panoptes dispatches the following **Meta WhatsApp Cloud API (`v21.0`) Interactive Carousel Template** (`cro_3tier_family_quote_tr_v3`) populated with live child-bracket pricing and Turkish bank credit card installment (*Taksit*) schedules:
+
+```json
+{
+  "messaging_product": "whatsapp",
+  "recipient_type": "individual",
+  "to": "+905321234567",
+  "type": "template",
+  "template": {
+    "name": "narven_cro_3tier_quote_carousel_v3",
+    "language": { "code": "tr" },
+    "components": [
+      {
+        "type": "body",
+        "parameters": [
+          { "type": "text", "text": "Ahmet Kapoğlu" },
+          { "type": "text", "text": "16 Kasım 2026 – 20 Kasım 2026 (4 Gece)" },
+          { "type": "text", "text": "2 Yetişkin + 2 Çocuk (9 Yaş, 4 Yaş)" },
+          { "type": "text", "text": "Ayşe Yılmaz (Dahili: 4108)" },
+          { "type": "text", "text": "04.11.2026 Saat 21:30" }
+        ]
+      },
+      {
+        "type": "carousel",
+        "cards": [
+          {
+            "card_index": 0,
+            "components": [
+              {
+                "type": "header",
+                "parameters": [
+                  {
+                    "type": "image",
+                    "image": { "link": "https://cdn.narven.com.tr/rooms/1plus1_garden_suite.jpg" }
+                  }
+                ]
+              },
+              {
+                "type": "body",
+                "parameters": [
+                  { "type": "text", "text": "SEÇENEK 1 (Ekonomik): 1+1 Bahçe Manzaralı Daire (65 m²)" },
+                  { "type": "text", "text": "Oda + Açık Büfe Kahvaltı (BB) + Termal Havuzlar Dahil" },
+                  { "type": "text", "text": "28.400,00 TL" },
+                  { "type": "text", "text": "Peşin Fiyatına 3 Taksit: 3 x 9.466,67 TL | 6 Taksit: 6 x 5.041,00 TL (Bonus/World/Maximum/Axess)" }
+                ]
+              },
+              {
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": [
+                  { "type": "text", "text": "pay/9f8e7d6c-01?tier=1&3ds=true" }
+                ]
+              }
+            ]
+          },
+          {
+            "card_index": 1,
+            "components": [
+              {
+                "type": "header",
+                "parameters": [
+                  {
+                    "type": "image",
+                    "image": { "link": "https://cdn.narven.com.tr/rooms/2plus1_lake_residence.jpg" }
+                  }
+                ]
+              },
+              {
+                "type": "body",
+                "parameters": [
+                  { "type": "text", "text": "⭐ SEÇENEK 2 (ÖNERİLEN): 2+1 Göl Manzaralı Geniş Daire (105 m²)" },
+                  { "type": "text", "text": "Yarım Pansiyon (Sabah + Akşam Büfe) + 1 Seans Özel Aile Banyosu Hediye!" },
+                  { "type": "text", "text": "38.900,00 TL" },
+                  { "type": "text", "text": "Peşin Fiyatına 3 Taksit: 3 x 12.966,67 TL | 6 Taksit: 6 x 6.904,75 TL | 9 Taksit: 9 x 4.819,20 TL" }
+                ]
+              },
+              {
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": [
+                  { "type": "text", "text": "pay/9f8e7d6c-01?tier=2&3ds=true" }
+                ]
+              }
+            ]
+          },
+          {
+            "card_index": 2,
+            "components": [
+              {
+                "type": "header",
+                "parameters": [
+                  {
+                    "type": "image",
+                    "image": { "link": "https://cdn.narven.com.tr/rooms/3plus1_vip_forest_villa.jpg" }
+                  }
+                ]
+              },
+              {
+                "type": "body",
+                "parameters": [
+                  { "type": "text", "text": "👑 SEÇENEK 3 (VIP): 3+1 Orman & Göl Manzaralı Özel Villa (165 m²)" },
+                  { "type": "text", "text": "Tam Pansiyon Plus + Özel Şömine + Sınırsız Macera Parkı & VIP Aile Banyosu" },
+                  { "type": "text", "text": "54.600,00 TL" },
+                  { "type": "text", "text": "Peşin Fiyatına 3 Taksit: 3 x 18.200,00 TL | 6 Taksit: 6 x 9.691,50 TL | 9 Taksit: 9 x 6.764,33 TL" }
+                ]
+              },
+              {
+                "type": "button",
+                "sub_type": "url",
+                "index": "0",
+                "parameters": [
+                  { "type": "text", "text": "pay/9f8e7d6c-01?tier=3&3ds=true" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### Interactive Pay-By-Link Checkout Page Capabilities (`https://pay.narven.com.tr/pay/9f8e7d6c-01`):
+1. **Live BKM BIN Installment Lookup:** As soon as the guest enters the first 8 digits (`BIN`) of their Turkish credit card, the page queries the active Virtual POS matrix (`Garanti Bonus, Yapı Kredi World, İş Bankası Maximum, Akbank Axess, Ziraat Bankkart Combo`) and renders the exact installment radio buttons (`Tek Çekim, 3 Taksit Peşin Fiyatına, 6 Taksit, 9 Taksit`).
+2. **Commercial Card (`Ticari Kart`) Detection & VUK e-Fatura Auto-Capture:** If the BIN belongs to a Turkish Corporate/Commercial Card, the page offers a 1-click toggle *"Şirketim Adına e-Fatura İstiyorum"*, verifies the company's VKN against GİB `Mükellef Sorgulama`, and binds the corporate billing profile to the reservation folio automatically.
+3. **Split-Payment Across Multiple Family Cards (*Çoklu Kart ile Parçalı Ödeme*):** Allows the guest to pay `20,000.00 TRY` on Card A and the remaining `18,900.00 TRY` on Card B (or via Instant FAST IBAN Transfer) within the same quote session.
+
+---
+
+### 7.3 Multi-Touch Agent Commission Attribution Formula & Anti-Gaming Rules
+
+In high-volume Turkish resort call centers, bookings frequently involve **multiple agent touches** across shifts:
+* **Touch 1 (Discovery & Quote Creator — $A_{\text{quote}}$):** Agent Ayşe spends 14 minutes on a morning inbound call qualifying the family, explaining thermal pool rules, and sending the 3-Tier WhatsApp Quote Card (`Option 2 = 38,900 TRY`).
+* **Touch 2 (Follow-Up / Objection Closer — $A_{\text{close}}$):** While Ayşe is off-shift in the evening, the guest calls back asking to add a crib and verify installment rates; Evening Agent Burak answers, adjusts the quote, and triggers the 3DS payment link while on the phone.
+* **Touch 3 (Self-Service Async Web/WA Checkout):** Alternatively, the guest taps Ayşe's WhatsApp 3DS link at `22:45` and pays without speaking to a second agent.
+
+#### Mathematical Multi-Touch Commission Split Model (`cro_commission_ledger`)
+
+Let $R_{\text{net}}$ be the **Net Realized Accommodation & Package Revenue (excluding KDV and *Konaklama Vergisi*)** after check-out (or after the 14-day *Cayma Hakkı* window for timeshare packages), and let $\beta_{\text{tier}}$ be the commission rate for the booked room tier (`e.g., 1.25% for Option 1 Standard, 1.75% for Option 2 Recommended Upsell, 2.25% for Option 3 VIP Villa`) multiplied by the agent's **AI Call QA Rubric Multiplier ($\mu_{\text{QA}} \in [0.80, 1.20]$)**:
+
+$$\text{TotalCommissionPool } (C_{\text{pool}}) = R_{\text{net}} \times \beta_{\text{tier}} \times \mu_{\text{QA}}$$
+
+Panoptes distributes $C_{\text{pool}}$ across participating agents $(A_1, \dots, A_k)$ within the **7-Day Attribution Lookback Window** using a **Role-Weighted + Talk-Time-Bounded Split Formula**:
+
+$$C(A_i) = C_{\text{pool}} \times \left( w_{\text{origin}} \cdot \mathbb{I}(A_i = A_{\text{quote}}) + w_{\text{assist}} \cdot \frac{\min(\tau_i, 900)}{\sum_{j} \min(\tau_j, 900)} + w_{\text{closer}} \cdot \mathbb{I}(A_i = A_{\text{close}}) \right)$$
+
+Where the three attribution weights sum to $1.00$ under two distinct conversion topologies:
+
+| Conversion Scenario | Originator / Quote Creator Weight ($w_{\text{origin}}$) | Qualifying Talk-Time Assist Weight ($w_{\text{assist}}$) | Live Payment Closer Weight ($w_{\text{closer}}$) | Anti-Gaming / Fairness Rule Enforced by Panoptes |
+| :--- | :---: | :---: | :---: | :--- |
+| **Scenario A — Single Agent + Async Self-Service WhatsApp 3DS Checkout** | **`100.0%`** (`1.00`) | `0.0%` | `0.0%` | Agent who built and pushed the converted WhatsApp Quote Card earns **100% of the commission** even if the guest pays at `02:00 AM` while the agent is asleep! |
+| **Scenario B — Multi-Agent Assisted Conversion (`Originator != Closer`)** | **`50.0%`** (`0.50`) | **`20.0%`** (`0.20`) | **`30.0%`** (`0.30`) | Second agent ($A_{\text{close}}$) ONLY qualifies for the `30%` Closer share if their call duration $\tau_{\text{close}} \ge \mathbf{90\text{ seconds}}$ AND they actively re-sent the 3DS link or modified the quote (prevents "link-sniping" where a second agent merely re-sends an existing link in 15 seconds to steal commission!). |
+
+#### Hard Anti-Gaming & Payroll Clawback Rules (`HR-04` Integration):
+1. **Quote Cloning Lock (`Quote Stealing Prevention`):** If an active quote (`quote_age < 72h`) already exists for `caller_e164` or `guest_identity_id`, a second agent is **blocked from creating a brand-new blank quote** to overwrite `originator_agent_id`; they must open and revise the existing `quote_id`, preserving $A_{\text{quote}}$'s `50%` originator credit.
+2. **Realized-Stay / Post-Cooling-Off Vesting Gate:**
+   * **Transient Hotel Bookings:** Commission transitions from `PENDING_STAY` to `VESTED_PAYABLE` only upon **`CHECKED_OUT_PAID`** (or non-refundable no-show collection). If a booking is cancelled and refunded prior to check-in, `cro_commission_ledger` automatically posts a reversal (`0.00 TRY` payout).
+   * **Timeshare (`Devremülk`) & Tour Packages:** Commission is strictly held in `ESCROW_COOLING_OFF` until `CURRENT_DATE > contract.cooling_off_expires_at` (`Day 15` after the statutory 14-day *TKHK Art. 50 Cayma Hakkı* window) AND the down payment is cleared.
+
+```sql
+-- 3. Multi-Touch CRO Agent Commission Attribution & Vesting Ledger
+CREATE TABLE cro_commission_ledger (
+    commission_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id UUID NOT NULL,
+    quote_id UUID NOT NULL REFERENCES cro_quote_cards(quote_id),
+    agent_id UUID NOT NULL,
+    attribution_role VARCHAR(24) NOT NULL CHECK (attribution_role IN ('SOLE_ORIGINATOR', 'MULTI_ORIGINATOR_50', 'TALK_ASSIST_20', 'LIVE_CLOSER_30')),
+    booked_tier_index INTEGER NOT NULL CHECK (booked_tier_index IN (1, 2, 3)),
+    net_eligible_revenue_try NUMERIC(14,2) NOT NULL,
+    tier_commission_rate_pct NUMERIC(5,3) NOT NULL,
+    ai_qa_multiplier NUMERIC(4,2) NOT NULL DEFAULT 1.00,
+    attribution_share_pct NUMERIC(5,2) NOT NULL,
+    earned_commission_try NUMERIC(12,2) NOT NULL,
+    vesting_status VARCHAR(24) NOT NULL DEFAULT 'PENDING_STAY' CHECK (vesting_status IN ('PENDING_STAY', 'ESCROW_14D_CAYMA', 'VESTED_PAYABLE', 'CLAWED_BACK_CANCELLED')),
+    payroll_period_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+
+#### 7.4 Worked Numerical Walkthrough: Multi-Touch CRO Commission + AI Call QA Multiplier
+
+Consider the 4-night `2+1 Göl Manzaralı Geniş Daire` quote (`Option 2 — Recommended Tier`) sold to the **Kapoğlu Family** for **`38,900.00 TRY` Gross** (`16–20 Nov 2026`):
+
+1. **Step 1 — Tax Stripping (`10% KDV` + `2% Konaklama Vergisi`) to Derive Net Commissionable Base ($R_{\text{net}}$):**
+   * Gross Package Price (inclusive of `10% KDV` and `2% Konaklama Vergisi` = `1.12` divisor):
+     $$R_{\text{net}} = \frac{38,900.00\text{ TRY}}{1.12} = \mathbf{34,732.14\text{ TRY}}$$
+   * (`KDV 10%` = `3,473.21 TRY`; `Konaklama Vergisi 2%` = `694.65 TRY`).
+
+2. **Step 2 — Tier Commission Rate ($\beta_{\text{tier}}$) & AI Call QA Rubric Score ($\mu_{\text{QA}}$):**
+   * Because the guest selected **Option 2 (`Recommended Upsell Tier — 2+1 Half Board + Free Aile Banyosu`)**, the tier commission rate is $\beta_2 = \mathbf{1.75\%}$ (vs. `1.25%` on Option 1).
+   * Panoptes's local Whisper/LLM post-call evaluator scored Originator Agent Ayşe's 14-minute call (`840 sec`) at **`94 / 100`** on the 10-point Hospitality Sales Rubric (verified child birth dates in months, pitched `1+1 -> 2+1` upsell, pitched *Aile Banyosu*, pushed 3-Tier WhatsApp card), yielding a QA multiplier of $\mu_{\text{QA}} = \mathbf{1.15}$ (`+15%` quality bonus):
+     $$C_{\text{pool}} = 34,732.14\text{ TRY} \times 0.0175 \times 1.15 = \mathbf{699.03\text{ TRY}}$$
+
+3. **Step 3 — Multi-Agent Attribution Split (`Originator Ayşe` + `Evening Closer Burak`):**
+   * **Morning Inbound Call (Agent Ayşe — $A_{\text{quote}}$):** Talk duration $\tau_1 = 840\text{ sec}$; created `quote_id = 9f8e7d6c-01` and sent the WhatsApp Carousel.
+   * **Evening Inbound Callback (Agent Burak — $A_{\text{close}}$):** Talk duration $\tau_2 = 210\text{ sec}$ ($\ge 90\text{ sec}$ threshold); added baby crib note, re-pushed the 3DS link while on the line, and guided the guest through `6 Taksit` 3DS approval.
+   * **Talk-Time Assist Pool ($\tau_1 + \tau_2 = 1,050\text{ sec}$):**
+     * Ayşe's Assist Share: $20\% \times \frac{840}{1,050} = \mathbf{16.00\%}$
+     * Burak's Assist Share: $20\% \times \frac{210}{1,050} = \mathbf{4.00\%}$
+   * **Final Payout Breakdown (`cro_commission_ledger`):**
+
+| CRO Sales Agent | Role(s) Credited | Attribution Share (%) | Vested Commission (TRY) | Vesting Trigger |
+| :--- | :--- | ---: | ---: | :--- |
+| **Ayşe Yılmaz (`4108`)** | Quote Originator (`50.0%`) + Talk Assist (`16.0%`) | **`66.00%`** | **`461.36 TRY`** | Vests to `HR-04` Payroll at Check-Out (`2026-11-20`) |
+| **Burak Demir (`4112`)** | Live 3DS Closer (`30.0%`) + Talk Assist (`4.0%`) | **`34.00%`** | **`237.67 TRY`** | Vests to `HR-04` Payroll at Check-Out (`2026-11-20`) |
+| **Total Distributed** | **100% Reconciled (`Zero Unallocated Leakage`)** | **`100.00%`** | **`699.03 TRY`** | Audited against Folio `#F-2026-88412` |

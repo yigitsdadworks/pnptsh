@@ -176,3 +176,28 @@ CREATE TABLE esg_daily_sustainability_metrics (
 );
 ```
 
+
+
+---
+
+## 6. Campus Security, Contractor *6331 İSG*, Buggy Fleet & GSTC Stage-3 ESG Competitor Matrix (35+ Capabilities)
+
+| Capability / Feature | TrackTik / GuardTek | Samsara / Uber Fleet | GreenView / EarthCheck | ElektraWeb | Panoptes Security, *6331 İSG* & GSTC ESG Engine |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **1. 450-Ha Forest/Perimeter NFC Guard Tour Checkpoint Tracking** | Yes | No | No | No | **Native (`Weatherproof NFC + Randomized Route Order`)** |
+| **2. 90-Second Accelerometer "Man-Down" Guard Immobility Alarm** | Premium Add-on | No | No | No | **Native (`Auto-Alerts Security Command + Last GPS/NFC`)** |
+| **3. Contractor *6331 İSG* Turnstile Gate (`SGK + İSG Cert + Medical`)** | Basic Visitor | No | No | No | **Hard Turnstile Lock if Any Contractor Doc Expired** |
+| **4. Time-Bounded Hot-Work (*Sıcak İş*) & Fire-Watch Permit Interlock** | Manual Form | No | No | No | **Native (`Requires Fire-Watch Post-Work +60m NFC Check`)**|
+| **5. ONVIF CCTV Cryptographic Audit-Log Video Bookmarking** | No | Dashcam Only | No | Basic | **Native (`Links POS Void / Safe Open / Takı Kasası to RTSP`)**|
+| **6. Uber-Style Guest & Bellboy Electric Buggy Dispatch (`CVRPTW-E`)** | No | External | No | No | **Native (`<20% SoC Auto-Rotation to Charging Bay`)** |
+| **7. GSTC Stage-3 Daily `kg CO2e` & `Liters Water` per Guest-Night** | Monthly Manual | No | Monthly Manual | No | **Native (`Real-Time Automated M-Bus/SCADA Rollup`)** |
+| **8. Geothermal Extraction-to-Reinjection Mass Balance (*Law 5686*)** | No | No | No | No | **Native (`>=99.5% Closed-Loop Reinjection Proof`)** |
+
+---
+
+## 7. Complete Hot-Work (*Sıcak İş İzni*) Fire-Safety State Machine for a Wooden-Clad Forest Resort
+
+In a pine-forest resort like Narven Termal Kasaba with timber roof trusses and wooden villa facades, unauthorized welding, grinding, or torch roofing (*İzolasyon Şaloma İşi*) is the #1 catastrophic fire risk:
+1. **`STEP 1 — Digital Permit Request (`OPS-13`)`:** Engineering or Subcontractor requests a `HOT_WORK_PERMIT` specifying exact building/roof zone, tool type (`Welder / Grinder / Torch`), start/end window (`max 4 hours`), and assigned **Fire Watcher (*Yangın Gözcüsü*)**.
+2. **`STEP 2 — Smoke-Detector Zone Isolation (Not Global Disable!)`:** Rather than turning off the building's fire alarm panel, `OPS-13` switches **only the specific room/zone's optical smoke head** to `THERMAL_RATE_OF_RISE_ONLY` for the 4-hour window, with an automatic hard restore timer when the permit expires!
+3. **`STEP 3 — Mandatory `T + 60 Minute` Post-Work Smolder NFC Check:** After welding concludes, the permit **cannot** be closed until the Fire Watcher physically returns to the work site at `T + 30m` and `T + 60m`, taps the zone's NFC tag, and uploads a thermal/visual clear photo to verify zero smoldering embers!

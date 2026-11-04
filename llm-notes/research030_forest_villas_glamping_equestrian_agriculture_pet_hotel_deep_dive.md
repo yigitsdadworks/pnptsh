@@ -145,3 +145,258 @@ CREATE TABLE gx_pet_hotel_bookings (
     CONSTRAINT chk_pet_rabies_valid CHECK (rabies_vaccine_expiry >= checkout_date)
 );
 ```
+
+
+---
+
+## 7. 40-Capability Country-Estate, Equestrian, Agro-Tourism & Pet Hotel Competitor Matrix
+
+The matrix below benchmarks **Panoptes Eco-Estate & Agro-Tourism ERP** against five global and regional benchmarks: **Center Parcs Europe** (Village & Forest Operations), **Gleneagles Scotland** (Equestrian & Country Pursuits), **Six Senses Earth Lab** (Sustainability & Artisanal Alchemy), **Longosphere Glamping** (Igneada Forest Glamping), and **Gazelle Resort Bolu** (Regional Luxury Forest Hotel).
+
+| # | Capability / Architectural Feature | Center Parcs | Gleneagles | Six Senses | Longosphere | Gazelle Bolu | **Panoptes (`Narven Kasaba`)** |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A.** | **VIP Forest Villas, Butler Pods & Fireplace Safety** | | | | | | |
+| 1 | Remote Geothermal Plunge Pool Pre-Arrival Auto-Fill (`T - 3h`, `38.5°C`) | Partial | ❌ | ❌ | ❌ | Partial | **Native KNX/BACnet Valve Control** |
+| 2 | Wood-Burning Fireplace (*Şömine*) Firewood Package Ordering via Super-App | ✅ | ❌ | ❌ | ✅ | ❌ | **Native (`APP-06` + Butler Dispatch)** |
+| 3 | Creosote Chimney-Sweep Counter (`30 burns` soft warn / `35 burns` hard lockout) | Partial | ❌ | ❌ | ❌ | ❌ | **Native (`ERR_CHIMNEY_SWEEP_OVERDUE`)** |
+| 4 | KNX Dual `CO >= 25 ppm` + Smoke Damper Auto-Open & Security Escalation | ✅ | ✅ | ✅ | Partial | ✅ | **Native Sub-Second Life-Safety Interlock** |
+| 5 | Dedicated Villa Electric Buggy Ignition Relay Keyed to Adult (`>= 18y`) Wristband | ❌ | ❌ | Partial | ❌ | ❌ | **Native MIFARE DESFire EV3 + DL Check** |
+| 6 | Campus Buggy GPS Geofence & Nighttime Speed Governor (`max 15 km/h`) | Partial | ✅ | ✅ | ❌ | ❌ | **Native Telemetry & Perimeter Cut-Off** |
+| 7 | Dedicated Villa Butler (*Kâhya*) Pod Routing (`< 3 min` SLA + In-Villa Chef BBQ) | ❌ | ✅ | ✅ | ❌ | Partial | **Native (`GX-02` Butler Tablet Queue)** |
+| 8 | Glamping Dome Dual-Fuel Pellet Stove Burn-Back & Low-Pellet Hopper Telemetry | ❌ | ❌ | ❌ | Partial | ❌ | **Native IoT Hopper & Flue Temp Guard** |
+| **B.** | **Equestrian Center (*Atlı Spor Kulübü*) & Wildlife Welfare** | | | | | | |
+| 9 | ISO 11784/11785 Microchip Biological Asset Registry (*TMS 41 Canlı Varlıklar*) | ❌ | ✅ | ❌ | ❌ | Partial | **Native (`eq_animals_registry` + GL)** |
+| 10 | Hard Equine Welfare Daily Cap (`max 4h/day`, `max 2h continuous`, `60m rest`) | Partial | ✅ | ❌ | ❌ | ❌ | **Native Hard Booking Gatekeeper** |
+| 11 | Dynamic Rider-to-Horse Weight Ratio Gate ($\le 20\%$ body weight / Scale Check) | ❌ | ✅ | ❌ | ❌ | ❌ | **Native (`GX-03` Connected Scale Gate)** |
+| 12 | Farrier (*Nalbant*) 42-Day Shoeing Cycle Auto-Hold (`FARRIER_DUE_HOLD`) | ❌ | ✅ | ❌ | ❌ | ❌ | **Native Automated Calendar Lockout** |
+| 13 | Veterinary Rabies/Tetanus/Equine Influenza Expiry Hard Scheduling Block | Partial | ✅ | ❌ | ❌ | Partial | **Native (`VET_MEDICAL_HOLD` State)** |
+| 14 | Saddle & Tack Serialized Inspection Log (Girth/Stirrup Leather Fatigue Tracking) | ❌ | ✅ | ❌ | ❌ | ❌ | **Native Tack Barcode Safety Ledger** |
+| 15 | Morning/Evening Barn Feed Ration Auto-Depletion (`Oats, Hay, Barley, Salt`) | ❌ | Partial | ❌ | ❌ | ❌ | **Native Multi-Depot Agricultural BOM** |
+| 16 | Cashless RFID Animal Feeding Cup Dispensers with Daily Per-Zone Calorie Cap | ✅ | ❌ | ❌ | ❌ | ❌ | **Native Wristband Tap + Overfeed Cap** |
+| 17 | Forest Trail Safari Convoy GPS Tracker & Guide Panic Button (`OPS-12` Sync) | ❌ | ✅ | ❌ | Partial | ❌ | **Native Trail State Machine (`Section 9`)** |
+| 18 | Rider Helmet Barcode Issuance & Digital Risk Acknowledgment Waiver | ✅ | ✅ | ❌ | ✅ | ❌ | **Native Turnstile Release Interlock** |
+| **C.** | **GİB *e-Müstahsil* Villager Sourcing & Artisanal Workshops** | | | | | | |
+| 19 | Native GİB *e-Müstahsil Makbuzu* XML Generation at Receiving Dock (`WMS-03`) | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Turkish Tax-Compliant Engine** |
+| 20 | Automatic Stopaj Calculation (`2%` Plant / `4%` Animal / `50%` *Borsa Tescil* Discount) | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Deterministic Tax Formula** |
+| 21 | Mandatory Wild Mushroom Mycologist Sign-Off Gate (`ISO 22000` / `P3-18` Guard) | ❌ | ❌ | ❌ | ❌ | ❌ | **Native (`ERR_MYCOLOGIST_SIGN_OFF_REQ`)** |
+| 22 | Instant FAST IBAN Payout to Non-VAT-Registered Bolu Villagers upon Dock Receipt | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Bank API Integration** |
+| 23 | Artisanal Workshop Batch Cooking BOM (*Kozalak Şurubu, Tarhana, Keş, Erişte*) | ❌ | ❌ | Partial | ❌ | ❌ | **Native Yield, Waste & Utility Roll-Up** |
+| 24 | Batch Unit Costing (`Raw Müstahsil + Sugar + Jar/Lid + Steam/Power Allocation`) | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Moving-Average Lot Costing** |
+| 25 | "Story QR Code" Label Printing (Villager Origin Village + Harvest Date + Mycologist) | ❌ | ❌ | ✅ | ❌ | ❌ | **Native Zebra ZPL Barcode + Story QR** |
+| 26 | Stone Bakery (*Taş Fırın*) Sourdough Mother Starter & Wood-Fired Batch Schedule | Partial | ❌ | ✅ | ❌ | ✅ | **Native Bakery KDS & Flour Depletion** |
+| 27 | Raw Buffalo/Cow Milk (*Manda/İnek Sütü*) Dock Antibiotic & pH/Density Test Gate | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Dairy Lab Quality Hold** |
+| 28 | Timeshare Owner Hobby Garden ($15\text{ m}^2$) Lease, Drip Irrigation & Courier Harvest | ❌ | ❌ | Partial | ❌ | ❌ | **Native (`APP-09` Photo Log + Cold Ship)** |
+| 29 | Organic Compost & Food-Waste-to-Fertilizer Circular Mass Balance Tracker | ✅ | ✅ | ✅ | Partial | ❌ | **Native ESG & Zero-Waste Ledger** |
+| 30 | Forest Foraging Permit & Sustainable Harvest Quota Tracker by Bolu Micro-Zone | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Ecological Quota Guard** |
+| **D.** | **On-Campus Pet Hotel (*Pati Kasabası*) & Allergy Isolation** | | | | | | |
+| 31 | Pre-Arrival Digital Veterinary Passport (*Aşı Karnesi*) Upload & OCR Verification | ❌ | ✅ | ❌ | ✅ | ❌ | **Native (`APP-01` Vet Gatekeeper)** |
+| 32 | Hard Check-In Block on Expired Rabies, Bordetella, or Ectoparasite Treatment | ❌ | ✅ | ❌ | Partial | ❌ | **Native DB Constraint & Desk Lock** |
+| 33 | Climate-Controlled Kennel Suite Live HD RTSP/WebRTC Stream in Guest Super-App | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Tokenized (`webcam_stream_token`)** |
+| 34 | Custom Pet Feeding Schedule, Medication Log & Forest-Walk GPS Activity Push | ❌ | ✅ | ✅ | ❌ | ❌ | **Native (`Pati Kasabası` Attendant App)** |
+| 35 | Strict Apartment/FTR Allergy Firewall (`NO_PETS_ALLOWED` on Non-Designated Units) | ✅ | ✅ | ✅ | ✅ | ✅ | **Native Room Assignment Hard Block** |
+| 36 | Automated Post-Checkout `PET_DANDER_OZONE_DEEP_CLEAN_HOLD` & HEPA Verification | Partial | ✅ | ✅ | ❌ | ❌ | **Native HK Ozone Timer & ATP Swab Gate** |
+| 37 | Aggressive/Anxious Pet Isolation Pod Assignment & Bark-Decibel Alert Sensor | ❌ | ❌ | ❌ | ❌ | ❌ | **Native Acoustic Kennel Monitoring** |
+| 38 | Pet Emergency Veterinary Triage & 24/7 Bolu Vet Clinic Dispatch Protocol | ❌ | ✅ | ❌ | ❌ | ❌ | **Native Escalation State Machine** |
+| 39 | Cashless Pet Spa (*Pati Kuaför*), Grooming & Retail Treat Posting to Owner Folio | ❌ | ✅ | ✅ | ❌ | ❌ | **Native Wristband / Folio Integration** |
+| 40 | Multi-Species Compatibility Matrix (Separating Cat Wing, Small Dog, Large Breed) | ❌ | ✅ | ❌ | ❌ | ❌ | **Native Kennel Zone Partitioning** |
+
+---
+
+## 8. Worked Numerical Example: GİB *e-Müstahsil Makbuzu* + Mycologist Gate (`P3-18`) + Artisanal *Kozalak Şurubu* BOM Transformation
+
+To demonstrate end-to-end agricultural procurement, tax compliance (**GVK Art. 94/11**), food safety (**ISO 22000 `P3-18`**), and manufacturing accounting (**TMS 2 Stoklar**), consider the following real-world morning transaction at **Narven Receiving Dock (`WMS-03`)** on **04 November 2026**.
+
+### 8.1 Step 1 — Dock Receipt of Foraged Forest Produce from Two Bolu Villagers
+Two non-VAT-registered local villagers (*Esnaf Muaflığından Yararlanan Çiftçi*) arrive from **Seben** and **Kıbrıscık** villages:
+
+1. **Receipt #1 (`EMM-2026-000841`) — Wild *Kanlıca Mantarı* (*Lactarius deliciosus*) for Fine-Dining & *Kasaba Market*:**
+   * **Supplier:** Hüseyin Yılmaz (`TCKN: 28491038472`, Seben / Bolu).
+   * **Delivered Quantity:** `200.00 kg` gross weight on dock scale; `0.00 kg` reject after sorting = **`200.00 kg` net accepted**.
+   * **Contracted Unit Gross Price:** `350.00 TRY / kg`.
+   * **Gross Producer Amount (*Brüt Tutar*):**
+     $$\text{Gross}_{\text{Kanlıca}} = 200.00\text{ kg} \times 350.00\text{ TRY/kg} = 70,000.00\text{ TRY}$$
+   * **Borsa Registration Status:** Registered on **Bolu Ticaret Borsası** (*Borsa Tescil Beyannamesi* uploaded) $\rightarrow$ statutory plant/forest produce withholding rate of `2.00%` is reduced by `50%` to **`1.00%` (*İndirimli Gelir Vergisi Stopajı*)**:
+     $$\text{Stopaj}_{1\%} = 70,000.00\text{ TRY} \times 0.01 = 700.00\text{ TRY}$$
+     $$\text{Net Payable to Villager #1} = 70,000.00 - 700.00 = 69,300.00\text{ TRY (paid via FAST IBAN)}$$
+   * **Mandatory Mycologist / Food Engineer Sign-Off Gate (`P3-18` Wild Mushroom Quarantine):**
+     * Upon weighing, Lot `LOT-MUSH-20261104-01` enters `QUARANTINE_MYCOLOGY_HOLD` (`is_available_for_kds = FALSE`).
+     * Certified Agricultural/Food Engineer (`staff_id: 'ENG-MYCO-04'`, Diploma `#ZMO-48219`) inspects each crate under UV/macroscopic spore/gill verification to guarantee zero toxic look-alikes (*Lactarius torminosus* or *Amanita* cross-contamination), logs `receiving_temp_c = 6.2°C`, uploads a high-resolution crate macro photo, and signs with a hardware FIDO2 key to transition the lot to `RELEASED_SAFE`.
+
+2. **Receipt #2 (`EMM-2026-000842`) — Fresh Green Baby Pinecones (*Bebek Çam Kozalağı — Pinus nigra*) for Artisanal Syrup Workshop:**
+   * **Supplier:** Fatma Demir (`TCKN: 41920384710`, Kıbrıscık / Bolu).
+   * **Delivered Quantity:** **`500.00 kg` net accepted** green pinecones.
+   * **Contracted Unit Gross Price:** `90.00 TRY / kg`.
+   * **Gross Producer Amount (*Brüt Tutar*):**
+     $$\text{Gross}_{\text{Kozalak}} = 500.00\text{ kg} \times 90.00\text{ TRY/kg} = 45,000.00\text{ TRY}$$
+   * **Borsa Registration Status:** Direct dock purchase **without** Commodity Exchange registration (`borsa_registered = FALSE`) $\rightarrow$ standard statutory plant withholding rate of **`2.00%` Stopaj** applies:
+     $$\text{Stopaj}_{2\%} = 45,000.00\text{ TRY} \times 0.02 = 900.00\text{ TRY}$$
+     $$\text{Net Payable to Villager #2} = 45,000.00 - 900.00 = 44,100.00\text{ TRY (paid via FAST IBAN)}$$
+
+> **Crucial Accounting Rule:** Under Turkish Tax Law, the `1.00%` (`700 TRY`) and `2.00%` (`900 TRY`) income tax withholdings are withheld *from the villager's gross proceeds* and remitted by Narven on the monthly *Muhtasar ve Prim Hizmet Beyannamesi* (`GL 360.01`). Therefore, Narven's **inventory acquisition cost (`GL 150 İlk Madde ve Malzeme`)** equals the full **Gross Amount (`70,000.00 TRY` and `45,000.00 TRY`)**, with `0% KDV`!
+
+### 8.2 Step 2 — Artisanal Workshop BOM Transformation (`500 kg` Pinecones $\rightarrow$ `1,200 Jars` of *Kozalak Şurubu*)
+On the same afternoon, the **Yöresel Ürün Atölyesi** executes Production Work Order `PWO-2026-1104-KZ` to cook **`1,200 retail jars` (`350g net / jar`, total finished mass `420 kg`)** of **Narven Bolu Çam Kozalağı Şurubu**.
+
+| Cost Component | Turkish THP Account | Quantity Consumed | Unit Cost (ex-VAT) | Total Batch Cost (TRY) |
+| :--- | :---: | :---: | :---: | :---: |
+| **1. Raw Baby Pinecones (*e-Müstahsil* Lot)** | `150.01.042` | `500.00 kg` | `90.00 TRY / kg` | **`45,000.00 TRY`** |
+| **2. Refined Beet Sugar (*Kristal Pancar Şekeri*)** | `150.02.010` | `280.00 kg` | `38.50 TRY / kg` | **`10,780.00 TRY`** |
+| **3. Fresh Lemon Juice & Filtered Karacasu Spring Water** | `150.02.019` | `15.00 L` + `450 L` | `68.00 TRY / L` (lemon) | **`1,020.00 TRY`** |
+| **4. Sterilized 350g Hexagonal Glass Jars + Twist-Off Lids** | `150.03.105` | `1,212 pcs` *(incl. 1% breakage)* | `11.50 TRY / set` | **`13,938.00 TRY`** |
+| **5. Tamper-Evident Shrink Bands + Thermal Story QR Labels** | `150.03.108` | `1,200 sets` | `1.85 TRY / set` | **`2,220.00 TRY`** |
+| **6. Direct Artisanal Kitchen Labor (*Üretim İşçiliği*)** | `720.01.001` | `24.0 man-hours` | `275.00 TRY / hr` | **`6,600.00 TRY`** |
+| **7. Sub-Metered Steam Kettle Energy & Sterilization Overhead** | `730.04.012` | `310.0 kWh-eq` | `6.00 TRY / kWh-eq` | **`1,860.00 TRY`** |
+| **TOTAL BATCH MANUFACTURING COST (`1,200 Jars`)** | **`152.01.088`** | **`1,200 Jars` (`350g`)** | **`67.8483 TRY / Jar`** | **`81,418.00 TRY`** |
+
+* **Exact Unit Manufacturing Cost:**
+  $$\text{UnitCost}_{\text{Jar}} = \frac{81,418.00\text{ TRY}}{1,200\text{ jars}} = \mathbf{67.85\text{ TRY / jar}} \quad (\text{exact: } 67.848333\text{ TRY})$$
+* **Retail Pricing at *Kasaba Market* & Online Store:**
+  * Retail Selling Price (incl. `1%` Basic Food VAT / or `10%` Processed Food VAT per GTİP): **`275.00 TRY / jar`** (`250.00 TRY` net ex-VAT at `10% KDV`).
+  * **Gross Margin per Jar:** $250.00 - 67.85 = \mathbf{182.15\text{ TRY / jar}}$ (**`72.86%` gross margin!**).
+
+### 8.3 Step 3 — Turkish Uniform Chart of Accounts (*Tekdüzen Hesap Planı*) Journal Entries
+```text
+-- JOURNAL 1: Dock Receipt of Kanlıca Mantarı (70,000 TRY) & Çam Kozalağı (45,000 TRY) via e-Müstahsil Makbuzu
+150.01.041  İlk Madde: Kanlıca Mantarı (Seben Lot)               70,000.00 TRY (Debit)
+150.01.042  İlk Madde: Bebek Çam Kozalağı (Kıbrıscık Lot)        45,000.00 TRY (Debit)
+    360.01.011  Ödenecek Gelir Vergisi Stopajı (%1 Borsa Tescilli)                  700.00 TRY (Credit)
+    360.01.012  Ödenecek Gelir Vergisi Stopajı (%2 Borsa Tescilsiz)                 900.00 TRY (Credit)
+    320.09.841  Müstahsil Cari: Hüseyin Yılmaz (FAST Ödeme)                      69,300.00 TRY (Credit)
+    320.09.842  Müstahsil Cari: Fatma Demir (FAST Ödeme)                         44,100.00 TRY (Credit)
+
+-- JOURNAL 2: Artisanal Workshop BOM Consumption & Finished Goods Receipt (1,200 Jars Kozalak Şurubu)
+152.01.088  Mamuller: Narven Bolu Çam Kozalağı Şurubu (350g x 1,200)  81,418.00 TRY (Debit)
+    150.01.042  İlk Madde: Bebek Çam Kozalağı (500 kg)                           45,000.00 TRY (Credit)
+    150.02.010  Yardımcı Madde: Pancar Şekeri & Limon (280 kg + 15L)             11,800.00 TRY (Credit)
+    150.03.105  Ambalaj: 350g Cam Kavanoz, Kapak ve Story QR Etiket              16,158.00 TRY (Credit)
+    721.01.001  Direkt İşçilik Giderleri Yansıtma Hesabı                          6,600.00 TRY (Credit)
+    731.04.012  Genel Üretim (Buhar/Enerji) Giderleri Yansıtma Hesabı             1,860.00 TRY (Credit)
+```
+
+### 8.4 Step 4 — "Story QR Code" Payload Printed on Every Jar (`EAN-13` + Dynamic JSON)
+When a guest scans the jar's QR code at *Kasaba Market*, the Panoptes Consumer Provenance Portal renders:
+```json
+{
+  "sku": "NRV-KZL-350G",
+  "product_name": "Narven Geleneksel Bolu Çam Kozalağı Şurubu (350g)",
+  "batch_lot_no": "PWO-2026-1104-KZ",
+  "gib_emustahsil_ref": "EMM-2026-000842",
+  "foraged_origin": {
+    "village": "Kıbrıscık / Bolu (Köroğlu Mountains, 1,450m Altitude)",
+    "producer_display": "Fatma D. (Bolu Yerel Üretici Kooperatifi / Müstahsil)",
+    "harvest_date": "2026-11-04"
+  },
+  "food_safety_verification": {
+    "standard": "ISO 22000:2018 & HACCP Gate P3-18",
+    "verified_by_engineer": "Ziraat/Gıda Müh. Ayşe Kaya (Dip. #ZMO-48219)",
+    "brix_refractometer_reading": "68.4°Bx",
+    "heavy_metal_pesticide_screen": "PASS_CLEAN_FOREST_ZONE"
+  },
+  "production_timestamp": "2026-11-04T17:40:00+03:00",
+  "best_before_date": "2028-11-04"
+}
+```
+
+---
+
+## 9. Equestrian Arena & Forest Safari Trail State Machine + Pet Hotel (*Pati Kasabası*) Emergency Veterinary Escalation Protocol
+
+### 9.1 Equestrian Arena & Forest Trail Safari Lifecycle State Machine
+Every horse (`animal_id`) and scheduled ride (`eq_ride_session_id`) transitions through a deterministic 8-state machine enforced by PostgreSQL triggers and the Equestrian Tablet (`GX-03`):
+
+```
+  ┌──────────────────────────────────────────────────────────────────────────────────────┐
+  │                       STABLE_IDLE_READY (Horse in Stall)                             │
+  │  Pre-Conditions: status = 'ACTIVE', farrier_days <= 42, vaccines_valid = TRUE,       │
+  │  daily_work_minutes < 240, continuous_work_minutes < 120                             │
+  └──────────────────────────────────────────┬───────────────────────────────────────────┘
+                                             │ [1. Booking Matched & Rider Scale Weigh-In]
+                                             │ Guard: rider_weight_kg <= horse.max_rider_weight_kg
+                                             ▼
+  ┌──────────────────────────────────────────────────────────────────────────────────────┐
+  │                 TACKING_AND_PRE_RIDE_CHECK (Grooming & Saddle Bay)                   │
+  │  Groom scans Saddle + Bridle + Rider Helmet barcode; checks girth & hoof pick.       │
+  │  Guest signs Digital Equine Risk Waiver on GX-03 terminal.                           │
+  └──────────────────────┬────────────────────────────────────────┬──────────────────────┘
+                         │ [2a. Indoor/Outdoor Paddock]           │ [2b. Forest Safari Convoy]
+                         ▼                                        ▼
+  ┌─────────────────────────────────────────────┐  ┌─────────────────────────────────────┐
+  │        IN_ARENA_LESSON_ACTIVE               │  │    ON_FOREST_TRAIL_SAFARI           │
+  │  Turnstile unlocks; timer starts.           │  │  Lead Guide GPS tracker paired;     │
+  │  Instructor tablet monitors session.        │  │  5-min LoRaWAN/LTE heartbeat to     │
+  └──────────────────────┬──────────────────────┘  │  Security Command (OPS-12).         │
+                         │                         └──────────────┬──────────────────────┘
+                         │ [3. Normal Ride Completion]            │ [3b. Trail SOS / Deviation]
+                         ▼                                        ▼
+  ┌─────────────────────────────────────────────┐  ┌─────────────────────────────────────┐
+  │      UNSADDLING_AND_COOLDOWN_WALK           │  │   TRAIL_EMERGENCY_INTERVENTION      │
+  │  Groom logs post-ride hoof/gait check;      │  │  Alerts OPS-12 + On-Campus Paramedic│
+  │  accumulates work_minutes on horse ledger.  │  │  + Vet; dispatches 4x4 Rescue UTV.  │
+  └──────────────────────┬──────────────────────┘  └──────────────┬──────────────────────┘
+                         │ [4. If continuous_work >= 120m         │ [Post-Incident Vet Exam]
+                         │     OR daily_work >= 240m]             ▼
+                         ▼                         ┌─────────────────────────────────────┐
+  ┌─────────────────────────────────────────────┐  │         VET_MEDICAL_HOLD            │
+  │       MANDATORY_REST_HYDRATION_LOCK         │  │  Hard-blocks all future bookings    │
+  │  60-min hard cooldown lock (if 2h cont.)    │  │  until Resort Veterinarian signs    │
+  │  or overnight lock (if 4h daily cap hit).   │  │  digital clearance certificate.     │
+  └─────────────────────────────────────────────┘  └─────────────────────────────────────┘
+```
+
+#### Forest Safari Trail Safety Interlocks (`ON_FOREST_TRAIL_SAFARI`)
+1. **Weather & Lightning Lockout:** If the Bolu MGM / campus weather station records wind gusts `> 45 km/h`, active lightning within `15 km`, or heavy black-ice warnings on forest paths, all `ON_FOREST_TRAIL_SAFARI` dispatches are automatically blocked (`ERR_TRAIL_WEATHER_UNSAFE`), offering instant re-accommodation in the covered indoor riding arena (*Kapalı manej*).
+2. **Convoy Telemetry & "Man-Down / Horse-Halt" Detection:** The Lead Trail Guide carries a LoRaWAN + GPS beacon. If the convoy remains stationary outside a designated scenic rest point for `> 6 minutes` or deviates `> 100 meters` from the approved Bolu forest trail polygon, `OPS-12` Security Command receives an automatic yellow warning; pressing the SOS button triggers immediate 4x4 UTV extraction to exact GPS coordinates.
+
+---
+
+### 9.2 Pet Hotel (*Pati Kasabası*) Emergency Veterinary Escalation & Quarantine Protocol
+When a boarded dog or cat in *Pati Kasabası* (or a registered pet staying in a Pet-Friendly Villa) exhibits acute clinical distress, Panoptes executes a legally auditable **4-Tier Veterinary Escalation Protocol**:
+
+#### Tier 1: Automated Bio-Behavioral & Environmental Anomaly Detection (`T = 0 min`)
+* Each kennel suite (`K-01..K-30`) is monitored by ambient temperature/humidity sensors (`target 20°C–22°C, 45%–55% RH`), acoustic bark/distress analytics, and attendant meal/water intake logs:
+  * **Refusal of 2 consecutive meals** or **zero water intake over 8 hours** spawns a `YELLOW_VET_CHECK_TASK`.
+  * **Acute GI symptoms (vomiting/diarrhea), respiratory distress, lethargy, seizure, or injury** logged by the attendant immediately triggers a **`RED_PET_MEDICAL_EMERGENCY`** workflow.
+
+#### Tier 2: Immediate Quarantine Isolation & Guest Live-Stream Notification (`T + 2 min`)
+1. **Infectious Contagion Firewall:** If the symptom involves coughing, nasal discharge, or acute GI distress, the pet is transferred within `< 3 minutes` to the **Negative-Pressure Veterinary Isolation Suite (`K-ISO-01`)** with independent HEPA exhaust so airborne pathogens (*Canine Parvovirus, Bordetella, Feline Calicivirus*) cannot spread to other boarded pets.
+2. **Instant Owner Multi-Channel Alert:**
+   * Panoptes fires a high-priority push notification + WhatsApp message + direct phone call to the pet owner's cell and room extension (and pauses public spa/F&B Do-Not-Disturb flags!).
+   * If the owner is inside the Thermal Spa or *Aile Banyosu* without their phone, the **Spa Reception Desk (`SPA-01`)** tablet flashes an urgent runner message (`RUNNER_TO_THERMAL_ZONE: Pet Owner Medical Consent Required`).
+
+#### Tier 3: Pre-Authorized Emergency Care Limit & 24/7 Bolu Veterinary Clinic Dispatch (`T + 10 min`)
+* **Pre-Authorized Medical Intervention Clause:** At Pet Hotel check-in, the owner signs a digital consent form specifying an **Emergency Unreachable Veterinary Treatment Limit** (default `15,000 TRY` or `UNLIMITED_LIFE_SAVING_CARE`).
+* If the owner cannot be reached within `10 minutes` during a life-threatening emergency (e.g., gastric dilatation-volvulus / bloat, heatstroke, anaphylaxis):
+  1. The on-call Veterinarian and Certified Pet Attendant stabilize the animal and transport it in the climate-controlled **Narven Pet Ambulance Van** to the contracted **24/7 Bolu Veterinary Hospital / BAİBÜ Veterinary Faculty Clinic**.
+  2. Every vital sign, administered medication, timestamp, and veterinary invoice is logged to `gx_pet_medical_incidents` with body-cam/photo verification, eliminating liability disputes while prioritizing animal survival.
+
+```sql
+-- 4. Wild Mushroom Mycologist Sign-Off & Pet Emergency Veterinary Incident Ledger
+CREATE TABLE wms_mycologist_quarantine_releases (
+    release_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    mustahsil_id UUID NOT NULL REFERENCES wms_gib_emustahsil_receipts(mustahsil_id),
+    lot_code VARCHAR(40) UNIQUE NOT NULL,
+    species_latin_name VARCHAR(80) NOT NULL, -- e.g., 'Lactarius deliciosus'
+    mycologist_staff_id UUID NOT NULL,
+    diploma_license_no VARCHAR(32) NOT NULL,
+    macro_spore_inspection_passed BOOLEAN NOT NULL,
+    uv_fluorescence_check_passed BOOLEAN NOT NULL,
+    crate_photo_uri TEXT NOT NULL,
+    fido2_signature_hash CHAR(64) NOT NULL,
+    released_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_myco_all_passed CHECK (macro_spore_inspection_passed = TRUE AND uv_fluorescence_check_passed = TRUE)
+);
+
+CREATE TABLE gx_pet_medical_incidents (
+    incident_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    pet_booking_id UUID NOT NULL REFERENCES gx_pet_hotel_bookings(pet_booking_id),
+    severity_tier VARCHAR(16) NOT NULL CHECK (severity_tier IN ('YELLOW_OBSERVATION', 'ORANGE_CLINIC_CONSULT', 'RED_LIFE_THREATENING')),
+    isolated_to_unit VARCHAR(16), -- e.g., 'K-ISO-01'
+    symptoms_logged TEXT NOT NULL,
+    owner_notified_at TIMESTAMPTZ,
+    owner_consent_mode VARCHAR(32) NOT NULL CHECK (owner_consent_mode IN ('LIVE_OWNER_APPROVED', 'PRE_AUTH_EMERGENCY_CLAUSE')),
+    attending_vet_name VARCHAR(120) NOT NULL,
+    external_hospital_dispatched BOOLEAN NOT NULL DEFAULT FALSE,
+    treatment_cost_try NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```

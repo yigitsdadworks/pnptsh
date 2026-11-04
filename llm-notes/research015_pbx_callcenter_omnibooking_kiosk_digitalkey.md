@@ -149,3 +149,31 @@ CREATE TABLE pbx_wakeup_calls (
 );
 ```
 
+
+
+---
+
+## 6. Lobby Kiosk, Digital Key, FIAS IP-PBX & Direct Booking Engine Competitor Matrix (35+ Capabilities)
+
+| Capability / Feature | Ariane / Alliants Kiosk | Assa Abloy / Salto Wallet | Mitel / Nec / Karel FIAS PBX | SynXis / D-Edge IBE | Panoptes Kiosk, Wallet, PBX & IBE Engine |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **1. Dual-Hopper Motorized MIFARE DESFire EV3 Wristband Dispenser** | Keycard Only | Keycard Only | No | No | **Native (`Hopper A: Adult Band, Hopper B: Child Band`)** |
+| **2. Optical MRZ + NFC Chip (`ICAO 9303`) Kiosk Identity Verification** | Yes | No | No | No | **Native (`Desko/Regula + fn_tckn_is_valid + Face Match`)**|
+| **3. Apple Wallet & Google Wallet NFC Express Mode Room Key** | Via Partner | Yes | No | No | **Native (`VAS / Smart Tap Provisioned on Check-In`)** |
+| **4. FIAS / SIP Wake-Up Call 3-Strike Bellboy Welfare Check Escalation**| No | No | Basic Ring Only | No | **Native (`3 Unanswered Rings -> P1 Bellboy Welfare Task`)**|
+| **5. Emergency `112 / 999` Room-Phone Dial Intercept & Location Alert** | No | No | Partial | No | **Native (`Alerts Gate/Revir with Exact Block & Apartment`)**|
+| **6. Maid Room-Phone Status Codes (`*901..*905`) + Caller-ID Verify** | No | No | Yes | No | **Native (`Verifies Phone Extension == Assigned Unit`)** |
+| **7. Check-In / Check-Out Automatic Room-Phone Class-of-Service (`CoS`)**| No | No | Yes | No | **Native (`Locks External Toll Calls on Checkout`)** |
+| **8. Hybrid Multi-Unit + Lock-Off + Thermal Bundle Direct Web IBE** | No | No | No | Room Only | **Native (`Family Child-Age AST + Thermal Cure Builder`)** |
+
+---
+
+## 7. Complete FIAS / SIP IP-PBX Protocol State Machine & Wake-Up Welfare Escalation
+
+1. **`EVENT_CHECKIN` $\rightarrow$ `FIAS GI (Guest In)`:** Unlocks internal campus dialing, sets room display name (`or Pseudonym if INCOGNITO_ALIAS_MODE`), and schedules welcome voicemail/screen greeting.
+2. **`EVENT_WAKEUP_SCHEDULED` $\rightarrow$ `FIAS WR (Wakeup Request)`:**
+   * Attempt 1 (`T = 00:00`): Rings room SIP extension for 45 seconds + plays localized weather/breakfast audio prompt.
+   * Attempt 2 (`T + 03:00`): If unanswered, rings room extension + triggers parallel push alarm on `Panoptes Super-App`.
+   * Attempt 3 (`T + 06:00`): If still unanswered, **automatically spawns a High-Priority `WAKEUP_NO_ANSWER_WELFARE_CHECK` task (`OPS-03`)** on the nearest Bellboy / Floor Supervisor's mobile device (critical for elderly FTR patients or guests catching early flights!).
+3. **`EVENT_EMERGENCY_DIAL` (`112 / 911 / 999 / 7777 Revir`):**
+   * SIP B2BUA connects the call with zero delay while simultaneously firing a flashing red popup on `OPS-12` (Security Command) and `GX-04` (*Revir* Nurse Station) showing `Caller Apartment #B3-204`, `Occupant Names & Ages`, and `Known Medical Conditions`, and automatically holding the building elevator at the ground floor for the stretcher team!

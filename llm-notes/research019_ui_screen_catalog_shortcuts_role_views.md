@@ -179,3 +179,29 @@ Right-clicking any reservation bar on the Tape Chart exposes:
 94. **`ADM-01` L4-T Constant Panel, Sandboxed AST Formula Editor & Dry-Run Simulator (`Rule 1`).**
 95. **`ADM-02` L4 Super-Admin Soft-Delete Recovery Vault (`deleted_by_tx_id`), KVKK Crypto-Shredding Scheduler (`Rule 3-ter`) & 4-Tier ABAC Policy Matrix.**
 
+
+
+---
+
+## 6. Role-Based Default Landing Workspace & Permission Matrix Across All 20 Resort Roles (`L1` to `L4`)
+
+| Role Title | RBAC Tier | Default Landing Screen | Permitted Screen Modules | Maker-Checker Proposal Rights (`Draft` vs `Approve`) |
+| :--- | :---: | :--- | :--- | :--- |
+| **1. Board Member / Super Admin** | `L4` | `EXEC-01` God View | All (`EXEC, FO, CRS, TS, SPA, POS, WMS, OPS, FIN, GX`) | Approves L4 Constant Panel, AST Rules, Soft-Delete Revert & Yearly Hard-Close |
+| **2. General Manager (`GM`)** | `L3` | `EXEC-01` God View | All Operational & Financial Dashboards | Approves L3 Rate Overrides, Comp Rooms, Group Displacement & CAPEX *Hakediş* |
+| **3. Chief Financial Officer (`CFO`)**| `L3` | `FIN-01` Dual-Ledger | `FIN-01..08`, `WMS-08`, `TS-07..12`, `EXEC-04` | Approves Rebates `>5,000 TRY`, Quarterly Soft-Close, *DYS/E-TUYS* Claims |
+| **4. Revenue & Distribution Dir** | `L2/L3`| `CRS-06` AI Total-RMS | `CRS-01..10`, `FO-01`, `EXEC-03` | Proposes/Approves Open-Pricing Batches, FPLOS Hurdles & Tour Op Contracts |
+| **5. Front Office Manager** | `L2` | `FO-01` Tape Chart | `FO-01..16`, `GX-01` | Approves Early/Late Fees, Rebates `<=5,000 TRY`, Walk Relocations |
+| **6. Front Desk Receptionist** | `L1` | `FO-03` Arrivals | `FO-01..06`, `FO-12..15` | Executes Check-In/Out, KBS Scan, Wristband Encode; Drafts Rebate Proposals |
+| **7. Night Auditor** | `L2` | `FO-10` Night Audit | `FO-01..13`, `FIN-01` | Executes 20-Step Night Audit Rollover & Daily Three-Ledger Seal |
+| **8. Timeshare Sales Director** | `L3` | `TS-01` 4D Tensor | `TS-01..16` | Approves Sales Floor Proposals, ROFR Buybacks & Commission Runs |
+| **9. Member Services (`Üye İlişkileri`)**| `L1/L2`| `TS-08` Elections | `TS-05, TS-08..12`, `FO-02` | Processes Annual Elections, Split-Weeks, ClubPoints & Rental Pool Contracts |
+| **10. Ashvin Spa & FTR Director** | `L2` | `SPA-01` 4D Gantt | `SPA-01..12`, `GX-04` | Approves *Termal Kür* Protocols, Therapist Commissions & *KDV 13/l* Dossiers |
+| **11. FTR Physician / Nurse** | `L2` | `SPA-02` Clinical EMR | `SPA-02, SPA-03`, `GX-04` | Sets/Clears Clinical Contraindication Wristband Holds & *USS/E-Nabız* Sync |
+| **12. Executive Chef** | `L2` | `WMS-05` Recipe Studio | `POS-04, POS-06, POS-14`, `WMS-01..10` | Approves Nested Recipe BOMs, *Kasaphane* Yields & Buffet Production Orders |
+| **13. Cost Controller** | `L2` | `WMS-07` AvT Variance | `WMS-01..10`, `POS-13`, `FIN-01` | Audits Blind Receiving, 3-Way Match, BLE Bar Inventory & Monthly `AvT` SMM |
+| **14. Outlet Waiter / Cashier** | `L1` | `POS-01` Floorplan | `POS-01..03, POS-07` | Enters Table Orders, Modifiers, `1/N` Splits & Wristband/GMP-3 Payments |
+| **15. Executive Housekeeper** | `L2` | `OPS-01` Mass Turnover | `OPS-01..05` | Manages Cuma/Pazar 450-Unit Gantt, 48h DND Escalations & *Daire Demirbaş* |
+| **16. Chief Engineer & SCADA Lead** | `L2` | `OPS-06` Geothermal | `OPS-06..09`, `OPS-13`, `OPS-14` | Controls Wellhead/PHE SCADA, Pool Interlocks, CMMS & *6331 İSG* Hot-Work |
+| **17. HR & Payroll Director** | `L2/L3`| `OPS-10` 4857 Roster | `OPS-10, OPS-11`, `HR-Lojman/Shuttle` | Approves 4857 Shift Rosters, Monthly *Bordro*, *Maaş Haczi* & 6-Point *Zimmet* |
+| **18. Campus Security Chief** | `L2` | `OPS-12` Security Cmd | `OPS-12, OPS-13`, `FO-04` | Manages NFC Guard Tours, Contractor Gate, CCTV Bookmarks & `F12` Mustering |

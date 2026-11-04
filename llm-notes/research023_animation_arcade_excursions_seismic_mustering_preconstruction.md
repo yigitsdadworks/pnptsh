@@ -142,3 +142,103 @@ CREATE TABLE ts_offplan_construction_guarantees (
 );
 ```
 
+
+
+---
+
+## 6. Family Entertainment Center (`FEC`), Excursions & Emergency Mustering Competitor Matrix (35+ Capabilities)
+
+| Capability / Feature | Semnox Parafait / Embed |Bokun / FareHarbor | TÜRSAB / U-ETDS Portals | ElektraWeb | Panoptes Arcade, Excursion & Mustering Engine |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **1. Coinless MIFARE DESFire EV3 Arcade Tap-to-Play (`Zero Plastic Card`)** | Separate Card | No | No | Basic | **Native (`Same Resort/Room/Pool Wristband`)** |
+| **2. Digital Redemption Ticket (`e-Ticket`) Accumulation & Prize Shop WMS** | Yes | No | No | No | **Native (`e-Tickets on Band -> Prize SKU Depletion`)** |
+| **3. Bowling Lane & Billiards Per-Minute / Per-Game Pro-Rata Timer** | Yes | No | No | Basic | **Native (`Modbus Lighting Relay + Pro-Rata Split`)** |
+| **4. Excursion Coach Visual Seat Map (`1A–12D`) & Family Grouping** | No | Basic | No | No | **Native (`Interactive Bus Seat Picker in APP-05`)** |
+| **5. Ministry of Transport `U-ETDS` Passenger Manifest Auto-Sync** | No | No | Manual Portal | No | **Native (`SOAP/REST Push T-30m Before Departure`)** |
+| **6. TÜRSAB Law No. 1618 A-Group Voucher & Licensed Guide (`Kokart`) Gate**| No | No | Manual | No | **Native (`Blocks Excursion Dispatch w/o U-ETDS & Guide`)** |
+| **7. Automatic Kitchen *Kumanya* (Packed Box-Lunch) KDS Order (`T-12h`)** | No | No | No | Manual | **Native (`Auto-Orders Allergen-Safe Box Lunch for HB/FB`)**|
+| **8. Seismic Accelerometer Trigger -> Automatic Turnstile Fail-Open** | No | No | No | No | **Native (`Dry-Contact + Modbus Fail-Safe Open`)** |
+| **9. ADA / Wheelchair / FTR / Infant Priority Extraction List by Last Zone** | No | No | No | No | **Native (`Instant Last-Seen RFID Zone + Room Sensor`)** |
+| **10. TKHK Art. 51 Off-Plan 36-Month Clock & *Bina Tamamlama Sigortası*** | No | No | No | No | **Native (`Blocks Off-Plan Contract w/o Policy Match`)** |
+
+---
+
+## 7. Turkish Ministry of Transport `U-ETDS` (*Ulaştırma Elektronik Takip ve Denetim Sistemi*) & TÜRSAB Law No. 1618 Compliance Gate
+
+### 7.1 Why Every Resort Transfer, Kartalkaya Ski Coach & Abant/Yedigöller Excursion Requires `U-ETDS`
+Under the **Turkish Road Transport Regulation (*Karayolu Taşıma Yönetmeliği — B2 / D2 / A1 Yetki Belgeleri*)** and **Law No. 1618 (*TÜRSAB*)**, whenever a resort shuttle, VIP airport Mercedes Vito, Kartalkaya ski coach, or Abant/Yedigöller excursion bus exits the private campus onto public highways carrying guests:
+1. **Roadside Jandarma & Ministry Inspection:** Traffic and Jandarma checkpoints at the Bolu Highway exit, Abant toll gate, and Kartalkaya mountain road scan the vehicle's license plate against the **Ministry of Transport `U-ETDS` real-time database**.
+2. **Mandatory Payload (`uetdsSeferBildirimi`):** If the trip (`Sefer`), driver (`Şoför TCKN`), staff (`Rehber/Personel`), and exact passenger list (`Yolcu TCKN/Pasaport, Ad Soyad, Koltuk No`) have not been transmitted to `U-ETDS` prior to departure, the vehicle receives immediate administrative fines (*Uyarma / Para Cezası*) and roadside delay!
+
+### 7.2 Zero-Touch `U-ETDS` Manifest Compiler in Panoptes (`GX-07` & `OPS-12`)
+* Because Panoptes already holds the verified MRZ/NFC `TCKN / Passport` and `Full Name` of every guest in `pms_reservation_companions` and their selected bus seat (`Seat 1A..12D`) or wristband boarding tap:
+  1. At `T - 30 minutes` before departure (or immediately upon driver `[Lock Boarding & Depart]` tap at the Main Gate), Panoptes calls the official **`servis.turkiye.gov.tr` `U-ETDS` SOAP/REST API**.
+  2. Receives the official **`uetdsSeferReferansNo`** (`e.g., UETDS-20261104-884912`), prints the QR-coded **U-ETDS + TÜRSAB Road Manifest** on the Main Gate printer for the driver's clipboard, and only then raises the Main Gate ANPR exit barrier!
+
+---
+
+## 8. Coinless RFID Arcade Redemption Ticket (`e-Ticket`) & Prize Shop WMS Engine
+
+* **Digital `e-Ticket` Counter on MIFARE DESFire EV3:**
+  * When children play skill games (Basketball Hoop, Skee-Ball, Claw Crane, Air Hockey) in the Narven Game Center, won tickets are credited directly to `wristband_eticket_balance` (eliminating paper ticket jams and litter).
+* **Family Ticket Pooling & Prize Counter WMS Depletion:**
+  * At the Redemption Prize Shop (`Oyun Merkezi Hediye Bankosu`), siblings can pool their `e-Ticket` balances (`e.g., Sister 420 tickets + Brother 380 tickets = 800 tickets`) to redeem a barcoded prize (`Narven Plush Deer = 750 e-Tickets`), which atomically deducts the plush toy SKU from the Game Center Retail Sub-Depot (`WMS-04`).
+
+---
+
+## 9. Production PostgreSQL 17 DDL for `U-ETDS` Highway Manifests & Arcade `e-Ticket` Redemption
+
+```sql
+-- 1. Ministry of Transport U-ETDS & TÜRSAB Highway Excursion / Transfer Manifests
+CREATE TABLE gx_uetds_highway_manifests (
+    uetds_manifest_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    trip_type VARCHAR(24) NOT NULL CHECK (trip_type IN ('AIRPORT_VIP_TRANSFER', 'EXCURSION_ABANT_YEDIGOLLER', 'KARTALKAYA_SKI_SHUTTLE', 'SPORTS_TEAM_BUS')),
+    vehicle_id UUID NOT NULL,
+    vehicle_plate VARCHAR(16) NOT NULL,
+    primary_driver_tckn CHAR(11) NOT NULL,
+    secondary_driver_tckn CHAR(11),
+    tursab_agency_license_no VARCHAR(24),
+    licensed_guide_kokart_no VARCHAR(24),
+    origin_code VARCHAR(32) NOT NULL DEFAULT 'BOLU_NARVEN_CAMPUS',
+    destination_code VARCHAR(64) NOT NULL,
+    scheduled_departure_at TIMESTAMPTZ NOT NULL,
+    passenger_manifest_json JSONB NOT NULL, -- Array of {companion_id, tckn_or_passport, full_name, seat_no}
+    uetds_sefer_referans_no VARCHAR(48) UNIQUE,
+    uetds_transmitted_at TIMESTAMPTZ,
+    gate_barrier_released BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(24) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'UETDS_CONFIRMED', 'DEPARTED_ON_HIGHWAY', 'RETURNED_COMPLETED', 'CANCELLED')),
+    CONSTRAINT chk_uetds_gate_release CHECK (gate_barrier_released = FALSE OR uetds_sefer_referans_no IS NOT NULL)
+);
+```
+
+
+---
+
+## 10. Textual UI Wireframe: `GX-07` Excursions (`U-ETDS`), RFID Arcade & `OPS-14` Seismic Emergency Mustering Console
+
+```
++----------------------------------------------------------------------------------------------------------------------+
+| PANOPTES GX-07 / OPS-14 : EXCURSIONS (U-ETDS), COINLESS RFID ARCADE & AFAD SEISMIC MUSTERING COMMAND                 |
+| Active Excursions: 2 Coaches | Arcade Active Players: 38 | Seismic Accelerometer (Bolu Fault): 0.001g [NORMAL GREEN] |
++----------------------------------------------------------------------------------------------------------------------+
+| [A] HIGHWAY EXCURSION & TRANSFER COACH MANIFESTS (MINISTRY OF TRANSPORT U-ETDS & TÜRSAB LAW 1618 GATE)               |
+|  Trip Code   | Destination & Coach     | Guide (Kokart) | Pax / Seats | U-ETDS Reference No       | Main Gate Status |
+|  ------------+-------------------------+----------------+-------------+---------------------------+------------------|
+|  EXC-ABANT-1 | Abant Lake (14-NRV-004) | M. Kaya #08412 | 18 / 19 Pax | UETDS-20261104-884912 [OK]| BARRIER RELEASED |
+|  EXC-YEDIG-2 | Yedigöller (14-NRV-006) | S. Demir #1194 | 16 / 19 Pax | PENDING (1 Pax Missing ID)| GATE LOCKED [!]  |
+|  * Automatic Kitchen Kumanya (Box-Lunch) KDS Status for EXC-YEDIG-2: 16 Boxes (2 Gluten-Free, 1 Nut-Free) [LOADED]   |
++----------------------------------------------------------------------------------------------------------------------+
+| [B] COINLESS RFID ARCADE, BOWLING LANE TIMER & REDEMPTION PRIZE SHOP (WMS-04)                                        |
+|  * Bowling Lanes 1–4: Lane 1 (Room B-204, 42m elapsed -> 560 TRY) | Lane 2 (Room A-118, Game 2/2) | Lane 3-4: FREE   |
+|  * Arcade Redemption Banko: Today's e-Tickets Won: 28,450 | Redeemed: 19,200 (14 Plush Toys, 8 Board Games -> WMS)  |
++----------------------------------------------------------------------------------------------------------------------+
+| [C] AFAD SEISMIC / FIRE EMERGENCY MUSTERING DRILL & PRIORITY ADA / FTR / INFANT EXTRACTION LIST                      |
+|  Muster Zone               | Expected Pax/Staff | Accounted (NFC/BLE/WiFi) | Missing | Priority ADA / FTR / Infants  |
+|  --------------------------+--------------------+--------------------------+---------+-------------------------------|
+|  Muster Point A (Town Sq.) | 840                | 840 (100.0%)             | 0       | 14 Wheelchair / 8 Infants [OK]|
+|  Muster Point B (Spa Lawn) | 412                | 412 (100.0%)             | 0       | 6 Geriatric FTR (Evac Chair)  |
+|  Muster Point C (Villas)   | 318                | 318 (100.0%)             | 0       | 0                             |
++----------------------------------------------------------------------------------------------------------------------+
+| [Transmit U-ETDS Manifest]  [Print TÜRSAB Road Clipboard]  [Redeem Family e-Tickets]  [Run Silent Mustering Audit]   |
++----------------------------------------------------------------------------------------------------------------------+
+```

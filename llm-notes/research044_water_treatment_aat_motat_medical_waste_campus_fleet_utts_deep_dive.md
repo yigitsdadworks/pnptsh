@@ -94,3 +94,135 @@ CREATE TABLE ops_campus_fleet_vehicles (
     status VARCHAR(24) NOT NULL DEFAULT 'READY' CHECK (status IN ('READY', 'DISPATCHED', 'CHARGING', 'WINTER_TIRE_HOLD', 'MAINTENANCE_HOLD'))
 );
 ```
+
+
+---
+
+## 6. Environmental ESG, Medical Waste (`MoTAT`), Wastewater (`AAT`) & Campus Fleet Competitor Matrix (35+ Capabilities)
+
+| Capability / Feature | EarthCheck / GreenView | Samsara / Geotab Fleet | Turkish Hospital HBYS (Tıbbi Atık) | ElektraWeb | Panoptes Environmental, `AAT` & Fleet Engine |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **1. Bluetooth Scale 8-Stream *Sıfır Atık* Weighing & QR Tagging** | Manual Input | No | Medical Only | No | **Native (`Connected Floor Scale + Origin Dept QR`)** |
+| **2. Ministry of Environment *ECBS / MoTAT* API (`18 01 03*` & `20 01 25`)** | No | No | Medical Only | No | **Native (`Medical + Waste Oil + Hazardous Drums`)** |
+| **3. Fresh Fryer Oil vs Waste Cooking Oil (`20 01 25`) $\ge 65\%$ Mass Balance** | No | No | No | No | **Native (`Links WMS Fryer Oil Issue to MoTAT Barrel`)** |
+| **4. Wet cupping (*Hacamat*) / FTR Sharps `UN-3291` Barcode Custody (`P3-40`)** | No | No | Partial | No | **Native (`Cabin Scan -> +4°C Biohazard Depot -> MoTAT`)** |
+| **5. $+4^\circ\text{C}$ Refrigerated Organic Garbage Room Temp Telemetry** | No | No | No | No | **Native (`Modbus Probe <=+5.0°C Alert`)** |
+| **6. Wastewater Treatment (`AAT`) `COD / BOD5 / AKM / pH` & Greywater Reuse** | Manual | No | No | No | **Native (`SCADA + Lab Log + GSTC Stage-3 Ratio`)** |
+| **7. 450-Ha Forest Fire-Hydrant Ring Pressure (`>=6.0 bar`) & Jockey Pump Alert**| No | No | No | No | **Native (`P0 Fire Command Alert on Pressure Drop`)** |
+| **8. 45-Vehicle Multi-Modal Fleet (`EV Buggies + Vitos + Snowplows + ATVs`)** | No | Highway Only | No | No | **Native (`Highway + Off-Road + EV Buggy SoC Rotation`)** |
+| **9. Bolu Mandatory Winter Tire (`Nov 15 – Apr 15`) Hard Dispatch Lock (`T-39`)**| No | Maintenance Note| No | No | **Native (`Hard-Blocks Off-Campus Dispatch w/o Winter Tires`)** |
+| **10. GİB `UTTS` (*Ulusal Taşıt Tanıma*) Fuel vs Odometer/Engine-Hour Radar** | No | Fuel Card | No | No | **Native (`Flags >15% L/100km or L/hr Variance`)** |
+
+---
+
+## 7. Worked Mass-Balance & Compliance Walkthroughs: Kitchen Frying Oil (`20 01 25`), Medical Waste (`18 01 03*`) & Bolu Winter Fleet
+
+### 7.1 Kitchen Frying Oil (`EWC 20 01 25`) & Grease-Trap (`FOG`) Mass-Balance Audit
+1. **WMS Issue:** During November, Main Kitchen and Snack Bars draw **`1,200 Liters` (`1,104 kg` at $\rho = 0.92\text{ kg/L}$)** of sunflower frying oil from the Main Warehouse (`WMS-04`).
+2. **Expected Waste Oil Recovery (`65%–78%` after food absorption & evaporation):**
+   $$\text{ExpectedWasteOil}_{\min} = 1,104\text{ kg} \times 0.65 = 717.6\text{ kg}$$
+3. **MoTAT Barrel Weighing:** Every Friday, used oil is drained from deep fryers into sealed 50 kg blue HDPE drums and weighed on the Environmental Center scale (`env_waste_motat_manifests`).
+4. **Illicit Resale / Sink-Dumping Detection:** If November's weighed `EWC 20 01 25` barrels total only `510 kg` (`46.2% < 65%`), Panoptes automatically triggers an **ISO 14001 Environmental DÖF (`EXEC-06`)** to investigate whether kitchen staff poured hot oil down floor drains (risking `AAT` biological membrane fouling!) or illicitly diverted barrels.
+
+### 7.2 Bolu Winter Fleet Readiness & `UTTS` Diesel Generator/Tractor Reconciliation
+* **Snowplow & Salt Tractor (`L / Engine Hour`) Audit:**
+  * Unlike highway vans measured in `L / 100 km`, snowplow tractors and 1,250 kVA backup diesel generators operate stationary or at low speed under heavy load and are measured in **Liters per Engine Operating Hour (`L / Engine-Hr`)** via Modbus ECU telemetry.
+  * If Tractor `#TR-02` logs `8.0 engine hours` clearing the 6 campus snow zones (`expected burn: 8.0h × 11.5 L/h = 92 L`), but the on-site diesel dispenser logs `165 L` pumped (`+79% anomaly`), `OPS-09` flags a **`P1_FUEL_SIPHONING_ALERT`** with linked CCTV bookmark (`OPS-12`).
+
+---
+
+## 8. Additional PostgreSQL 17 Triggers for Bolu Winter Tire Mandate (`Nov 15 – Apr 15`) & Medical Waste 48h Custody
+
+```sql
+-- 1. Trigger Hard-Blocking Off-Campus Highway Vehicle Dispatch Between Nov 15 and Apr 15 Without Winter Tires (T-39)
+CREATE OR REPLACE FUNCTION fn_enforce_bolu_winter_tire_mandate()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    v_vehicle RECORD;
+    v_month_day INTEGER;
+BEGIN
+    SELECT * INTO v_vehicle FROM ops_campus_fleet_vehicles WHERE vehicle_id = NEW.vehicle_id;
+
+    -- Format MMDD as integer (e.g., Nov 15 = 1115, Apr 15 = 0415)
+    v_month_day := EXTRACT(MONTH FROM NEW.dispatch_time)::INTEGER * 100 + EXTRACT(DAY FROM NEW.dispatch_time)::INTEGER;
+
+    IF v_vehicle.vehicle_class IN ('VIP_TRANSFER_VAN', 'LOGISTICS_TRUCK')
+       AND (v_month_day >= 1115 OR v_month_day <= 415) THEN
+        IF v_vehicle.tire_season_mounted = 'SUMMER' OR v_vehicle.tire_tread_depth_mm < 4.00 OR v_vehicle.snow_chains_onboard = FALSE THEN
+            RAISE EXCEPTION 'ERR_BOLU_WINTER_TIRE_MANDATE: Vehicle % cannot be dispatched off-campus between Nov 15 and Apr 15 with Summer Tires, tread < 4.0mm (% mm), or missing snow chains.',
+                v_vehicle.plate_or_fleet_no, v_vehicle.tire_tread_depth_mm;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+```
+
+
+---
+
+## 9. Environmental, Wastewater (`AAT`), *MoTAT* Hazardous Waste & Campus Fleet Competitor Matrix (30+ Capabilities)
+
+| Capability / Feature | Generic Fleet GPS (Arvento / Mobiliz) | Standalone SCADA (Siemens WinCC) | Çevre Bakanlığı *EÇBS / MoTAT* Portal | ElektraWeb / Protel PMS | Panoptes Environmental & Fleet Engine |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **1. Real-Time `AAT` Biological Wastewater (`COD`, `BOD5`, `TSS`, `pH`, `DO`) Telemetry** | No | Raw PLC Tags | Manual Monthly Entry | No | **Native (`OPS-10` Live SCADA + `SKKY Table 21` Auto-Interlock)** |
+| **2. Automatic Treated-Effluent Diversion (`Irrigation vs. Emergency Buffer Basin`)** | No | PLC Only | No | No | **Native (`Auto-Closes Landscape Irrigation Valve if COD > 90 mg/L`)** |
+| **3. Kitchen Fryer Oil (`WMS-04`) vs. *MoTAT* Waste Oil (`EWC 20 01 25`) Mass-Balance** | No | No | Manifest Only | No | **Native (`Flags Sink-Dumping / Theft if Recovery < 65%`)** |
+| **4. Ashvin Medical Waste (`EWC 18 01 03*`) 48-Hour Cold-Depot Custody Gate** | No | No | Manifest Only | No | **Native (`Bluetooth Scale + +4°C Probe + 42h Escalation`)** |
+| **5. Spent Geothermal Mud (*Peloid*) Batch Disposal vs. Autoclave Gate** | No | No | No | No | **Native (`Single-Patient Disposal / Lab Spore Certificate Gate`)** |
+| **6. GİB `UTTS` (*Ulusal Taşıt Tanıma Sistemi*) Hardware Fuel Pump Reconciliation** | Telemetry Only | No | No | No | **Native (`UTTS Pump Liters vs. CAN-Bus Fuel Level Delta Audit`)** |
+| **7. Snowplow & Generator `Liters / Engine Operating Hour` Siphoning Detection** | Partial | Generator Only | No | No | **Native (`Modbus Engine-Hr × Rated Burn vs. Dispenser Audit`)** |
+| **8. Bolu Mandatory Winter Tire (`Nov 15 – Apr 15`, `>= 4.0mm`) & Snow-Chain Gate** | Manual Note | No | No | No | **Native (`fn_enforce_bolu_winter_tire_mandate` Hard Dispatch Block)** |
+| **9. 28-Golf-Cart Lithium BMS (`SoC %`, Cell Temp, Contactor Cutout) Telemetry** | GPS Only | No | No | No | **Native (`Auto-Blocks Dispatch if SoC < 25% or Battery Temp > 55°C`)** |
+| **10. ISO 14001 & GSTC Scope 1 / 2 / 3 Per-Occupied-Room (`kg CO2e / RN`) Ledger** | No | No | No | Basic Estimate | **Native (`Exact Sub-Meter + UTTS + Waste Factor Carbon Ledger`)** |
+
+---
+
+## 10. Mathematical Formulations for Wastewater (`AAT`) Mass-Balance, Sludge Yield & Carbon Footprint
+
+### 10.1 Biological Wastewater Treatment (`AAT`) Oxygen Demand & Sludge Production Formula
+For the on-site Membrane Bioreactor (`MBR`) / Extended Aeration `AAT` serving Narven's 1,200+ units (`Q_in ≈ 850–1,400 m³/day`):
+1. **Daily Organic Load (`kg BOD5 / day`):**
+   $$\text{Load}_{\text{BOD5}} = \frac{Q_{\text{in}}\ (\text{m}^3/\text{day}) \times C_{\text{BOD5,in}}\ (\text{mg/L})}{1000}$$
+2. **Blower Aeration Energy Optimization (`DO` Target `2.0–2.8 mg/L`):**
+   $$\text{O}_2\text{ Required (kg/day)} = 1.42 \times \Delta\text{BOD}_5 + 4.57 \times \Delta\text{NH}_4\text{-N} - 2.86 \times \Delta\text{NO}_3\text{-N}_{\text{denitrified}}$$
+   * If dissolved oxygen (`DO`) in the aeration basin exceeds `3.2 mg/L` for `> 15 minutes`, `OPS-10` automatically steps down the VFD (Variable Frequency Drive) blower frequency via Modbus TCP, saving **`18%–24%`** of `AAT` electricity consumption while preserving nitrification efficiency.
+3. **Dewatered Filter-Press Sludge (`EWC 19 08 05`) Mass-Balance Check:**
+   $$\text{ExpectedDrySludge (kg/day)} = Y_{\text{obs}} \times \Delta\text{COD (kg/day)}, \quad Y_{\text{obs}} \approx 0.35\text{ kg TSS / kg COD}$$
+   * Prevents illegal midnight sludge bypassing (*Kaçak Çamur Deşarjı*) by cross-checking filter-press runtime, polymer dosing consumption (`WMS`), and weighed sludge cake containers.
+
+### 10.2 Scope 1, Scope 2 & Scope 3 Carbon Intensity per Occupied Room-Night (`kg CO2e /POR`)
+$$\text{Carbon}_{\text{Total}} = \underbrace{\sum_f \left(\text{Fuel}_f \times EF_f\right) + \sum_r \left(\text{RefrigerantLeak}_r \times \text{GWP}_r\right)}_{\text{Scope 1 (Natural Gas, UTTS Diesel, Chillers)}} + \underbrace{\left(\text{Grid\_kWh} - \text{Solar\_kWh}\right) \times EF_{\text{TR\_Grid}}}_{\text{Scope 2 (0.44 kg CO2e/kWh)}} + \underbrace{\sum_w \left(\text{Waste}_w \times EF_w\right)}_{\text{Scope 3}}$$
+* Because Narven's geothermal cascading provides **`~78%` of space and domestic hot water heating** without fossil fuel combustion, `RPT-218` (*GSTC Sustainable Tourism & Carbon Certificate Audit*) automatically calculates the **Geothermal Carbon Abatement Credit (`Tonnes CO2e Avoided vs. Natural Gas Baseline`)** for B2B corporate ESG RFPs and green-loan interest rate step-downs!
+
+---
+
+## 11. Textual UI Wireframe: `OPS-10` Environmental (`AAT` & *MoTAT*) & `OPS-09` Fleet (`UTTS`) Command Console
+
+```
++----------------------------------------------------------------------------------------------------------------------+
+| PANOPTES OPS-10 / OPS-09 : ENVIRONMENTAL (AAT & MoTAT) & 45-VEHICLE CAMPUS FLEET (UTTS) COMMAND                      |
+| Date: 18 Jan 2026 (Bolu Winter Regime: ACTIVE -3.5°C) | AAT Status: GREEN (SKKY Table 21 Compliant) | MoTAT: 0 Alerts|
++----------------------------------------------------------------------------------------------------------------------+
+| [A] WASTEWATER TREATMENT PLANT (AAT - 1,400 m3/day MBR) & LANDSCAPE IRRIGATION REUSE                                 |
+|  * Influent Flow (Today): 942 m3  | Effluent Treated: 918 m3 | Reused for Landscape/Flush: 310 m3 (33.8%)            |
+|  * Live Effluent Analyzer: COD: 42.4 mg/L (Max 90) [OK] | TSS: 11.2 mg/L (Max 60) [OK] | pH: 7.34 [OK] | DO: 2.35mg/L|
+|  * Grease Traps (6 Kitchens): Main Kitchen #1 Level 78% [PUMP SCHEDULED 03:00] | Kasaba Rest. #2 Level 34% [OK]      |
++----------------------------------------------------------------------------------------------------------------------+
+| [B] MoTAT HAZARDOUS / MEDICAL WASTE COLD-DEPOT & FRYER OIL MASS-BALANCE                                              |
+|  * EWC 18 01 03* (Ashvin Infectious Medical): 14.8 kg in Cold Depot (+3.6°C) | Oldest Bag: 19h 20m (Limit 48h) [OK]  |
+|  * EWC 20 01 25 (Waste Cooking Oil - Jan MTD): WMS Fryer Oil Issued: 840 kg | Weighed Waste Drums: 598 kg (71.2%) [OK]|
+|  * EWC 13 05 02* (Oil/Water Separator Sludge): 180 kg | Next Licensed MoTAT Hauler Pickup: 20 Jan 10:00 (Bolu Çevre) |
++----------------------------------------------------------------------------------------------------------------------+
+| [C] 45-VEHICLE CAMPUS FLEET, WINTER TIRE GATE (Nov 15 - Apr 15) & GİB UTTS FUEL AUDIT                                |
+|  Fleet ID     | Class            | Status        | Tire / Tread | Battery / Fuel (UTTS vs CAN) | Current Assignment   |
+|  -------------+------------------+---------------+--------------+------------------------------+---------------------|
+|  14-NRV-001   | VIP Mercedes Vito| EN_ROUTE_ESB  | WINTER 6.8mm | 74% (UTTS Delta: +0.2L OK)   | Booking #99412 (ESB) |
+|  14-NRV-004   | VIP Sprinter 19p | KARTALKAYA_SKI| WINTER 7.2mm | 61% + Snow Chains Verified   | 08:30 Ski Shuttle    |
+|  14-NRV-009   | Logistics Truck  | BLOCKED_GATE  | SUMMER 3.4mm | ERR_BOLU_WINTER_TIRE_MANDATE | BLOCKED AT MAIN GATE |
+|  TRACTOR-02   | Snowplow + Salter| ACTIVE_ZONE_3 | CHAINS_MOUNT | 11.2 L/Eng-Hr (Normal)       | Clearing Villa Hills |
+|  BUGGY-EV-14  | 6-Seat Bell Cart | CHARGING_BAY  | ALL_SEASON   | SoC: 22% (Locked until >=35%)| Residence Block C    |
++----------------------------------------------------------------------------------------------------------------------+
+| [Log MoTAT Barcode Manifest]  [Trigger Emergency AAT Buffer Valve]  [Audit UTTS Fuel Variance]  [Snowplow Zone Map]  |
++----------------------------------------------------------------------------------------------------------------------+
+```
