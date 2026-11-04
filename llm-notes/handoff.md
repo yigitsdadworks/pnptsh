@@ -1,7 +1,7 @@
 # PANOPTES ENTERPRISE PLATFORM — ARCHITECTURAL HANDOFF & ARCHIVE GUIDE
 
 > **CRITICAL CONTEXT-WINDOW RULE FOR ALL FUTURE AGENTS & SUBAGENTS:**
-> 1. **Single Source of Truth:** `/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md` is the self-contained, department-aligned Master Product & System Outline (**Parts I–IX, Chapters 1–23**).
+> 1. **Single Source of Truth (`v3.0 — Universal Multi-Tenant & Seat-Based Commercial Edition`):** `/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md` is the self-contained, department-aligned, universal multi-tenant Master Product & System Outline (**Parts I–IX, Chapters 1–23**). Panoptes is a one-fits-all commercial B2B SaaS + Hybrid Edge Hospitality OS licensed per Seat/Terminal + Add-On Module Pack, where Spa, Medical Clinic, Private Bath Suites, Kids Club, Adventure Park, Ski/Equipment Rental, Minimarket, Leased Retail, and SCADA nodes are **instantiable Sub-Facility Archetypes (`tenant_sub_facilities`)** (with *Narven* serving strictly as Beta Reference Tenant #1).
 > 2. **Do NOT Bulk-Read `llm-notes/archive/`:** All 55 early research specifications (`research001`–`research050`) and the chronological early draft (`EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`, ~30,000 lines total) have been moved into `/Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/`. **Never scan or bulk-read `llm-notes/archive/`** unless you need to check the retrospective mathematical proof or raw SQL DDL for one specific chapter listed in the table below.
 > 3. **Model Policy:** **NEVER invoke `opus` or `sonnet` (via CLI or subagent) without a direct, explicit command from the user.**
 
