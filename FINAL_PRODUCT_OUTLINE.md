@@ -1248,3 +1248,92 @@ Every report in Panoptes supports:
 | **10. Turkish 4857 PDKS + Cert Gate + *Bordro* (*BES + Maaş Haczi FIFO*)** | Basic HR | No | No | No | Basic Comm | **Native 4857 + Cert Lock + *Bordro*** |
 | **11. USALI 12th Ed. + Turkish THP Dual-Ledger + Bank Valor + *DYS/E-TUYS* Grants** | Turkish Accounting | USALI Back-Office | Basic Export | US GL Only | No | **Native Dual-Ledger + Valor + Grants** |
 | **12. 18-Widget God View Flight-Recorder + 45 Zero-PII AI Tools + 20 AI Models** | Basic Dashboards | Basic BI | Basic BI | No | Analytics | **Native ClickHouse Time-Machine + AI** |
+
+
+---
+
+## 28. Domain 19 & 20: Workforce Lojman, Commuter Shuttles & *Zimmet* Gate, *Kapalı Sokaklar* Commercial Town Leasing (`VUK` Double-VAT Firewall) & Winter Ski Room (`ISO 11088 DIN` & Kartalkaya Roll-Call)
+*Detailed in [`research034`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research034_employee_housing_lojman_shuttle_servis_uniform_zimmet_deep_dive.md), [`research035`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research035_retail_leasing_kapali_sokaklar_concessionaires_ciro_kirasi_deep_dive.md), [`research036`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research036_winter_ski_room_iso11088_din_kartalkaya_shuttle_apresski_deep_dive.md)*
+
+### 28.1 Employee Dormitories (*Personel Lojmanı*), Shift-Synced Shuttles & 6-Point *Zimmet* Exit Gate (`research034`)
+* **Anti-Sleep-Clash Lojman Bed Solver (`SHIFT_SLEEP_CLASH_GUARD`):**
+  * Manages 250+ staff dormitory beds across gender/executive/foreign-therapist wings, **hard-blocking** room assignments that mix `NIGHT_23_07` staff with `MORNING_07_15` staff in the same sleeping room, and automatically transmitting Law 1774 KBS employee housing notifications.
+* **Shift-Synced Commuter Shuttle Optimizer (*Personel Servisi*):**
+  * Compiles next-day bus passenger manifests at `14:00` directly from `OPS-10` shift rosters, right-sizing buses (`16 / 27 / 45 seats`), providing live bus GPS ETA on the Employee App during `-10°C` Bolu winters, logging boarding taps (`alerting Dept Heads at T-30m if a cook or receptionist missed the bus`), and reconciling monthly transport contractor *Hakediş* invoices against GPS-verified trips.
+* **UHF-RFID Uniform Wardrobe & Mandatory 6-Point Termination Clearance Gate (*İşten Çıkış Zimmet Kapısı*):**
+  * Tracks 1-for-1 soiled-for-clean uniform exchange via UHF-RFID chutes and **hard-blocks final severance/payroll release** until all 6 gates (`Wardrobe`, `IT/DESFire Badge`, `Salto Master Key`, `Lojman Bed`, `Cash Advance`, `HR Legal`) turn `GREEN`.
+
+### 28.2 *Kapalı Sokaklar* Commercial Town Leasing, Concessionaires & VUK Double-VAT Firewall (`research035`)
+* **Dual Settlement Architecture Preventing VUK Double-Taxation:**
+  * **Model A (`Pass-Through Payment Clearing / Tahsilata Aracılık` for Independent Tenant VKNs):** When a guest taps their Narven wristband at a leased boutique or hairdresser inside *Kapalı Sokaklar*, the shop's own GMP-3 fiscal POS prints the tax receipt under the **Tenant's VKN**, while the guest's Narven Folio records a **`0% KDV` Pass-Through Clearing Line (`GL 329.90 Emanet Tahsilat`)**—ensuring VAT is never double-invoiced at hotel checkout!
+  * **Model B (`Principal Revenue-Share / Hakediş` for Activity Concessionaires):** Narven invoices the guest (`20% KDV`) and generates a monthly reverse-charge *Hakediş* statement (`Gross Sales - Narven Share % - Staff Meals - Lojman Beds - Sub-Meter Utilities`).
+* **Automated 5th-of-Month *Ciro Kirası* (Turnover Rent) Netting:**
+  * Evaluates $\text{Rent}_m = \max(\text{BaseRent}_{\text{TÜFE}}, \sum \text{TierRate} \times \text{VerifiedTurnover}) + \text{CAM} + \text{ModbusSubMeters}$ and nets the invoice automatically against collected wristband clearing funds (`GL 329.90`).
+
+### 28.3 Winter Ski & Snowboard Rental Room (*Kayak Odası*), ISO 11088 DIN Torque Calculator & Kartalkaya Shuttle Roll-Call (`research036`)
+* **Deterministic ISO 11088 Skier Code (`A–P`) & DIN Binding Release ($Z$-Value) Solver:**
+  * Intersects connected-scale **Weight (`kg`)**, **Height (`cm`)**, **Exact Age (`<=9y` or `>=50y` automatic 1-row step-down)**, **Skier Type (`I/II/III`)**, and **Boot Sole Length (`mm`)** to output the exact toe/heel DIN release torque (`0.75–12.0+`), requiring technician torque-test sign-off + digital indemnity waiver before printing the rental ticket, and **hard-blocking hotel Express Check-Out** if serialized ski gear remains unreturned (`ERR_UNRETURNED_SKI_EQUIPMENT_HOLD`).
+* **Kartalkaya Mountain Ski Coach Outbound vs Return Safety Roll-Call (*Dağ Dönüş Yoklaması*) & *Après-Ski* Sync:**
+  * Compares morning outbound bus wristband taps against `16:30 / 17:00` mountain return taps, flashing a red **`MISSING SKIER ON MOUNTAIN`** alert before the coach departs Kartalkaya; when the coach crosses the `T-20m` return GPS geofence, boosts apartment heating by `+1.5°C` and alerts the Lobby *Sahlep* & *Aile Banyosu* teams.
+
+---
+
+## 29. Complete Enterprise Constant Panel Parameter Catalog (80 Core Tunable Constants with Default Values & Hard Bounds)
+
+All parameters below live in `gov_constant_panel_parameters` (`EXEC-02`), require L3/L4 Maker-Checker approval to modify, and never require code deployments:
+
+| Constant Key | Domain | Default Value (Narven Bolu) | Hard Bounds (`Min .. Max`) | Statutory / Operational Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `TAX_VAT_ACCOMMODATION_PCT` | Fiscal | `10.00%` | `0.00% .. 25.00%` | Turkish VAT rate on room & board accommodation |
+| `TAX_KONAKLAMA_VERGISI_PCT` | Fiscal | `2.00%` | `0.00% .. 10.00%` | Municipal Accommodation Tax (computed on ex-VAT base) |
+| `TAX_VAT_FNB_STANDARD_PCT` | Fiscal | `10.00%` | `0.00% .. 25.00%` | Standard food & non-alcoholic beverage VAT |
+| `TAX_VAT_ALCOHOL_RETAIL_SPA_PCT` | Fiscal | `20.00%` | `0.00% .. 30.00%` | Standard VAT for massage, retail, AV, and general services |
+| `TAX_VAT_HEALTH_TOURISM_13L_PCT` | Fiscal | `0.00%` | `0.00% .. 0.00%` | KDV Art. 13/l exemption (`Code 351`) for qualified foreign FTR patients |
+| `TAX_TGA_TURIZM_PAYI_PER_MILLE` | Fiscal | `7.50‰` (`0.0075`) | `0.00‰ .. 15.00‰` | TGA Tourism Share declaration rate on net operating turnover |
+| `TAX_MUSTAHSIL_STOPAJ_PLANT_PCT` | Fiscal | `2.00%` (`1.00%` Borsa) | `0.00% .. 10.00%` | Income tax withholding on villager plant produce purchases |
+| `TAX_MUSTAHSIL_STOPAJ_ANIMAL_PCT` | Fiscal | `4.00%` (`2.00%` Borsa) | `0.00% .. 10.00%` | Income tax withholding on villager milk/egg/animal purchases |
+| `GIB_EFATURA_TICARI_REJECT_DAYS` | Fiscal | `8 days` | `7 .. 8 days` | Statutory TTK commercial e-Fatura rejection window |
+| `FX_TCMB_MAX_SPREAD_TOLERANCE_PCT` | Treasury | `3.50%` | `0.50% .. 10.00%` | Max allowed deviation from TCMB daily FX rate at Front Desk |
+| `FOLIO_HIGH_BALANCE_ALERT_TRY` | Front Office | `25,000 TRY` | `5,000 .. 250,000 TRY` | Triggers `RPT-008` high-balance credit review |
+| `FOLIO_PREAUTH_COVERAGE_MIN_PCT` | Front Office | `110.00%` | `100.00% .. 150.00%` | Required CC pre-authorization coverage over projected folio |
+| `CHILD_BRACKET_INFANT_MAX_MONTHS` | CRS / Pricing | `23 months` (`0–1.99y`) | `11 .. 35 months` | Infant free bracket evaluated via `fn_age_completed_months` |
+| `CHILD_BRACKET_FREE_FIRST_MAX_MOS` | CRS / Pricing | `83 months` (`0–6.99y`) | `36 .. 143 months` | First child 100% free board/bed cutoff |
+| `CHILD_BRACKET_HALF_MAX_MONTHS` | CRS / Pricing | `155 months` (`7–12.99y`) | `84 .. 191 months` | Junior child 50% discount bracket cutoff |
+| `WRISTBAND_OFFLINE_PURSE_MAX_TRY` | Hardware/POS | `750 TRY` | `0 .. 2,500 TRY` | Max offline spending counter on DESFire EV3 before online sync (`P2-C01`) |
+| `WRISTBAND_CHILD_DEFAULT_CAP_TRY` | Hardware/POS | `500 TRY / day` | `0 .. 5,000 TRY` | Default daily arcade/market cap for minor wristbands |
+| `KBS_MAX_TRANSMISSION_DELAY_MIN` | Compliance | `15 minutes` | `1 .. 60 minutes` | Escalates red alert on `FO-04` if Jandarma KBS XML is unconfirmed |
+| `TS_6502_CAYMA_COOLING_OFF_DAYS` | Timeshare | `14 days` | `14 .. 30 days` | Statutory Law 6502 cooling-off period (`0.00 TRY` collection lock `P2-F01`) |
+| `TS_PRECON_MAX_DELIVERY_MONTHS` | Timeshare | `36 months` | `12 .. 36 months` | Statutory TKHK Art. 51 off-plan construction completion limit |
+| `TS_SENET_PROTESTO_BUSINESS_DAYS` | Timeshare | `2 business days` | `2 .. 2 business days` | TTK statutory notary non-payment protest deadline after maturity |
+| `TS_AIDAT_LATE_PENALTY_MONTHLY_PCT`| Timeshare/HOA | `5.00% / month` | `1.00% .. 5.00%` | Statutory KMK Art. 20 simple monthly late fee |
+| `TS_AIDAT_LATE_PENALTY_MAX_CAP_PCT`| Timeshare/HOA | `100.00% of Principal` | `50.00% .. 100.00%` | Statutory principal cap on accrued *Aidat* late penalties (`P2-F03`) |
+| `TS_KMK_PROXY_SINGLE_HOLDER_CAP` | Timeshare/HOA | `5.00%` (`1/20`) | `5.00% .. 5.00%` | Statutory KMK Art. 31 proxy cap when total shares `> 40` |
+| `TS_ROFR_DECISION_WINDOW_DAYS` | Timeshare | `15 days` | `7 .. 30 days` | Developer Right of First Refusal window on secondary resales |
+| `TS_BANKING_CUTOFF_DAYS_PRIOR` | Timeshare | `90 days` | `30 .. 180 days` | Deadline to convert fixed week to ClubPoints or Rental Pool |
+| `SPA_AILE_BANYOSU_DRAIN_MINUTES` | Ashvin Spa | `6 minutes` | `4 .. 15 minutes` | PLC motorized drain duration for private family thermal suites |
+| `SPA_AILE_BANYOSU_SANITIZE_MINS` | Ashvin Spa | `15 minutes` | `10 .. 30 minutes` | Mandatory attendant NFC biocide scrubbing window between families |
+| `SPA_AILE_BANYOSU_FILL_MINUTES` | Ashvin Spa | `12 minutes` | `8 .. 20 minutes` | PLC geothermal + cold spring mixing fill duration |
+| `SPA_AILE_BANYOSU_GRACE_MINUTES` | Ashvin Spa | `15 minutes` | `5 .. 30 minutes` | Grace period before automatic 30-min overstay charge posts |
+| `SPA_CONTRAINDICATION_MAX_SBP` | Ashvin Spa | `160 mmHg` | `140 .. 180 mmHg` | Systolic BP threshold triggering high-temp thermal turnstile lock |
+| `SPA_GENDER_SEPARATION_MAX_AGE_MOS`| Ashvin Spa | `72 months` (`6.00y`) | `60 .. 84 months` | Maximum child age permitted inside opposite-gender thermal wing |
+| `POS_KDS_TICKET_AMBER_SLA_MINS` | F&B / KDS | `12 minutes` | `5 .. 25 minutes` | KDS ticket timer transition from Green to Amber |
+| `POS_KDS_TICKET_RED_SLA_MINS` | F&B / KDS | `18 minutes` | `10 .. 35 minutes` | KDS ticket timer transition to Flashing Red + Expo alert |
+| `POS_IRD_TRAY_RETRIEVAL_SLA_MINS` | F&B / IRD | `90 minutes` | `45 .. 180 minutes` | Timer to retrieve soiled room-service trays from apartment corridors |
+| `WMS_HACCP_CHILLED_MAX_TEMP_C` | WMS / Food | `+4.0°C` | `+2.0°C .. +5.0°C` | Hard dock rejection ceiling for chilled meat/dairy deliveries |
+| `WMS_HACCP_FROZEN_MAX_TEMP_C` | WMS / Food | `-18.0°C` | `-22.0°C .. -15.0°C` | Hard dock rejection ceiling for frozen deliveries |
+| `WMS_BLAST_CHILL_MAX_DURATION_MIN` | Kitchen | `120 minutes` | `90 .. 120 minutes` | ISO 22000 time limit to chill cooked batches from `+65°C` to `<=+10°C` |
+| `WMS_WITNESS_SAMPLE_RETENTION_HRS` | Kitchen | `72 hours` (`150g`) | `72 .. 168 hours` | Mandatory Ministry of Agriculture *Şahit Numune* retention period |
+| `WMS_3WAY_MATCH_TOLERANCE_PCT` | Procurement | `±1.50%` | `0.00% .. 5.00%` | Allowed weight/price tolerance between PO, Blind GRN, and e-Fatura |
+| `HK_DND_PHOTO_PROOF_DEADLINE` | Housekeeping | `14:00` | `12:00 .. 16:00` | Time by which attendants must log timestamped DND door photo |
+| `HK_DND_WELFARE_CHECK_MAX_HOURS` | Housekeeping | `48 hours` (`24h` senior)| `24 .. 72 hours` | Continuous DND threshold triggering mandatory L2 Security welfare check |
+| `HK_PEST_CONTROL_HOLD_HOURS` | Housekeeping | `4.0 hours` | `2.0 .. 24.0 hours` | Hard check-in lockout duration after biocide spraying |
+| `HK_LINEN_RFID_MAX_WASH_CYCLES` | Laundry | `120 washes` | `80 .. 200 washes` | UHF-RFID linen retirement threshold |
+| `SCADA_GEOTHERMAL_MIN_PRESS_BAR` | Engineering | `3.0 bar` | `2.2 .. 5.0 bar` | Anti-flashing $\text{CO}_2$ bubble-point pressure floor on extraction line |
+| `SCADA_POOL_FREE_CL_MIN_MAX_PPM` | Engineering | `1.0 .. 3.0 ppm` (`0.5–1.5` thermal)| Statutory bounds | Triggers `POOL_BIO_CHEMICAL_CLOSURE_INTERLOCK` if breached |
+| `SCADA_POOL_PH_MIN_MAX` | Engineering | `6.50 .. 7.80` | `6.50 .. 7.80` | Ministry of Health pool pH bounds |
+| `GRMS_VACANT_WINTER_SETBACK_TEMP_C`| Smart Room | `14.0°C` | `10.0°C .. 17.0°C` | Vacant apartment anti-freeze eco-mode temperature |
+| `GRMS_PREHEAT_TARGET_TEMP_C` | Smart Room | `22.5°C` (`T-90m`) | `20.0°C .. 25.0°C` | Arrival pre-heating comfort target |
+| `HR_4857_MIN_INTERSHIFT_REST_HRS` | HR / PDKS | `11.0 hours` | `11.0 .. 12.0 hours` | Mandatory uninterrupted rest between shifts |
+| `HR_4857_MAX_ANNUAL_OVERTIME_HRS` | HR / PDKS | `270.0 hours` | `200.0 .. 270.0 hours` | Statutory Turkish Labor Law annual overtime ceiling |
+| `VILLA_CHIMNEY_MAX_BURNS_SWEEP` | Forest Villas | `30 burns` (`lock at 35`)| `20 .. 50 burns` | Creosote fire-prevention chimney-sweep lockout counter |
+| `EQUINE_MAX_DAILY_WORK_MINUTES` | Equestrian | `240 mins` (`120m` cont.)| `120 .. 240 mins` | Hard horse/pony welfare daily riding limit |
