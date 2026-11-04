@@ -170,3 +170,4 @@ CREATE TABLE fin_pos_settlement_reconciliations (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+

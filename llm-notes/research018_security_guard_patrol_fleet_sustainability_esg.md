@@ -175,3 +175,4 @@ CREATE TABLE esg_daily_sustainability_metrics (
     liters_water_per_guest_night NUMERIC(10,2) NOT NULL
 );
 ```
+

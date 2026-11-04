@@ -178,3 +178,4 @@ Right-clicking any reservation bar on the Tape Chart exposes:
 93. **`EXEC-03` Departmental & Personal (*"Panom"*) Kanban Hub (`Rule 8`).**
 94. **`ADM-01` L4-T Constant Panel, Sandboxed AST Formula Editor & Dry-Run Simulator (`Rule 1`).**
 95. **`ADM-02` L4 Super-Admin Soft-Delete Recovery Vault (`deleted_by_tx_id`), KVKK Crypto-Shredding Scheduler (`Rule 3-ter`) & 4-Tier ABAC Policy Matrix.**
+
