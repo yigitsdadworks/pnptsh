@@ -1,56 +1,47 @@
 # PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
-## Step 4A: Canonical Database Schema (`PostgreSQL 16+ DDL`), Entity-Relationship Diagrams (`ERD`) & Storage Invariants (`All 20 Departments`)
+## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `62 Tables`)
 
-> **Architectural Scope of Step 4A:**
-> Defines the canonical **PostgreSQL 16+** relational schema, custom domains, `GiST` exclusion constraints, double-entry ledger invariants, and Edge-to-Cloud replication boundaries that power all **192 Screens (`STEP_3A`–`STEP_3F`)** and all **7 Core Mathematical Engines (`STEP_2_CORE_BACKBONE.md`)**.
+> **Architectural Scope of Step 4A (`Part 1 + Part 2 = 124 Canonical Tables across All 20 Departments`):**
+> * **Part 1 (`STEP_4A_DATABASE_SCHEMA_AND_ERD.md` — This File, `62 Tables`):**
+>   * **Domain 1 (`Dept 01`):** Multi-VKN Legal Entities, Fiscal Series, Two-Tier Policy Toggles, Tax Registry, RBAC, Maker-Checker & Crypto-Shredding Audit (`11 Tables`)
+>   * **Domain 2 (`Depts 02 & 05`):** Buildings, Physical Units, Lock-Off `DAG`, Orthogonal States, Inventory Leases, Rate Plans, Completed-Month Child Brackets (`0..215m`), Packages, Season Calendar & Channel Manager (`15 Tables`)
+>   * **Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`16 Tables`)
+>   * **Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers, City Ledger (`AR`), *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`20 Tables`)
+> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `62 Tables`):**
+>   * **Domains 5–9 (`Depts 07–15, 17–20`):** Deeded *Devremülk* & `634 KMK` HOA (`13 Tables`), F&B POS, KDS, Culinary, Butchery & `WMS` (`19 Tables`), 5D Thermal Spa, *Aile Banyoları*, FTR Clinic, Health Tourism & Recreation (`12 Tables`), Effort-Credit Housekeeping, Laundry, `CMMS`, Utilities, Security & Infirmary (`10 Tables`), and `HR` *Puantaj* / *Denkleştirme* / *Lojman*, Digital Channels & `İYS` Marketing (`8 Tables`).
 
 ---
 
-## 1. Storage Engine Rules, Money Precision & Edge/Cloud Replication Topology
+## 1. Global Storage Engine Rules & Precision Standards
 
-### 1.1 Global Data Integrity Principles
-1. **Strict Fixed-Point Monetary & Share Arithmetic (`Zero Binary Float`):**
-   * All monetary columns use `NUMERIC(18, 4)` for unit prices/rates and `NUMERIC(18, 2)` for settled currency amounts, accompanied by an explicit `ISO-4217` `currency_code CHAR(3)` and `tcmb_fx_rate NUMERIC(18, 6)`.
-   * All *Devremülk* deeded fractional shares use exact integer rational pairs (`share_numerator SMALLINT NOT NULL, share_denominator SMALLINT NOT NULL, CHECK (share_numerator > 0 AND share_numerator <= share_denominator)`).
+1. **Strict Fixed-Point Arithmetic (`Zero Binary Float`):**
+   * Monetary columns use `NUMERIC(18, 4)` for unit prices/rates and `NUMERIC(18, 2)` for posted ledger amounts, paired with `currency_code CHAR(3)` and `tcmb_fx_rate NUMERIC(18, 6)`.
+   * Fractional *Devremülk* ownership shares use exact integer rationals (`share_numerator SMALLINT, share_denominator SMALLINT`).
 2. **Dual Timestamp Discipline (`business_date` vs. `wall_clock_ts`):**
-   * Every operational and financial table stores both `business_date DATE NOT NULL` (governed by `PMS-10` Night Audit rollover for USALI reporting) and `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` (true calendar wall-clock timestamp required for GİB `e-Fatura / e-Arşiv` and `VUK` statutory filings).
-3. **Append-Only Financial & Audit Immutability:**
-   * `folio_ledger_entries`, `pos_check_lines`, `stock_ledger_movements`, and `audit_trail_events` are strictly **append-only** (`UPDATE` and `DELETE` are blocked via database triggers; all adjustments post as linked `REVERSAL` or `CORRECTION` rows).
-4. **Per-Subject `KVKK` Envelope Encryption (`Crypto-Shredding`):**
-   * Personal PII columns referenced in immutable audit logs (`audit_trail_events.encrypted_pii_payload`) are encrypted using a per-profile AES-256-GCM key stored in `subject_encryption_keys(profile_id, key_ciphertext)`. Executing a `KVKK` right-to-erasure request in `EXEC-11` shreds the row in `subject_encryption_keys` while keeping the tamper-evident SHA-256 audit hash chain intact.
+   * Every operational and financial transaction records both `business_date DATE NOT NULL` (advanced by `PMS-10` Night Audit) and `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` (true calendar wall-clock timestamp for GİB `e-Fatura / e-Arşiv` compliance).
+3. **Append-Only Financial & Audit Ledgers:**
+   * `folio_ledger_entry`, `package_allowance_ledger`, `pos_check_line`, `wms_stock_movement_ledger`, and `audit_trail_events` block `UPDATE` and `DELETE` via PostgreSQL triggers; corrections post strictly as linked reversal rows.
 
 ---
 
-## 2. Master Entity-Relationship Diagram (`Core Domain Backbone`)
-
-```mermaid
-erDiagram
-    LEGAL_ENTITY_VKN ||--o{ PROFIT_CENTER : "owns (1 VKN per outlet)"
-    LEGAL_ENTITY_VKN ||--o{ FISCAL_SERIES_REGISTRY : "allocates EFO/WEB/LGO prefixes"
-    PHYSICAL_UNIT ||--o{ LOCK_OFF_DAG_EDGE : "parent_unit_id / child_unit_id"
-    PHYSICAL_UNIT ||--o{ UNIT_INVENTORY_DAY_LOCK : "atomic unit x date lock"
-    GOLDEN_PROFILE ||--o{ HOUSEHOLD_RELATIONSHIP : "parent / child / guardian"
-    GOLDEN_PROFILE ||--o{ PROFILE_ALLERGY_FLAG : "14 major allergens + severity"
-    GOLDEN_PROFILE ||--o{ RESERVATION_MASTER : "primary_guest"
-    RESERVATION_MASTER ||--|{ RESERVATION_STAY_OCCUPANT : "staggered sharer stay_id"
-    RESERVATION_STAY_OCCUPANT ||--o{ CREDENTIAL_MEDIA_PASS : "Kale Kilit card / MIFARE band"
-    RESERVATION_MASTER ||--|{ FOLIO_WINDOW : "1 Window = 1 seller_vkn_id"
-    FOLIO_WINDOW ||--o{ FOLIO_LEDGER_ENTRY : "double-entry debit/credit"
-    FOLIO_WINDOW ||--o| E_DOCUMENT_INVOICE : "locks GİB ETTN"
-    PHYSICAL_UNIT ||--o{ TIMESHARE_DEED_CONTRACT : "KMK >=15d or TKHK period"
-    TIMESHARE_DEED_CONTRACT ||--o{ PROMISSORY_SENET_NOTE : "TKHK Art 4(5) Nama Yazili"
-    TIMESHARE_DEED_CONTRACT ||--o{ ANNUAL_USAGE_ELECTION : "Stay / Split / Pool / Points"
-    ANNUAL_USAGE_ELECTION ||--o| RENTAL_POOL_PAYOUT : "Tri-Party Aidat Mahsup"
-```
-
----
-
-## 3. Domain 1: Multi-VKN Legal Entities, Policy Toggles & Crypto-Shredding Audit (`Dept 01`)
+## 2. Domain 1: Governance, Multi-VKN, Policy Toggles, RBAC & Crypto-Shredding Audit (`Dept 01` — `11 Tables`)
 
 ```sql
--- =============================================================================
--- 1.1 LEGAL ENTITIES (MULTI-VKN) & GİB FISCAL SERIES REGISTRY (FIN-02 / EXEC-04C)
--- =============================================================================
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+-- 1.01 Multi-Tenant Campus Master
+CREATE TABLE resort_tenant_campus (
+    tenant_id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    campus_code             VARCHAR(24) NOT NULL UNIQUE, -- e.g. 'NARVEN_BOLU'
+    campus_name             TEXT NOT NULL,
+    current_business_date   DATE NOT NULL,
+    night_audit_cutoff_time TIME NOT NULL DEFAULT '03:00:00',
+    default_currency        CHAR(3) NOT NULL DEFAULT 'TRY',
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.02 Legal Entities (Multi-VKN) & Dual HOA Mode (FIN-02 / EXEC-04C)
 CREATE TYPE hoa_fiscal_mode_enum AS ENUM (
     'NON_KDV_KMK_SITE_YONETIMI',       -- Mode 1: Issues non-KDV Aidat Tahsilat Makbuzu
     'COMMERCIAL_MGMT_COMPANY_E_FATURA' -- Mode 2: Issues KDV e-Fatura / e-Arsiv
@@ -58,21 +49,38 @@ CREATE TYPE hoa_fiscal_mode_enum AS ENUM (
 
 CREATE TABLE legal_entity_vkn (
     vkn_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id               UUID NOT NULL,
-    vkn_tax_number          VARCHAR(11) NOT NULL UNIQUE, -- 10-digit VKN or 11-digit TCKN
+    tenant_id               UUID NOT NULL REFERENCES resort_tenant_campus(tenant_id),
+    vkn_tax_number          VARCHAR(11) NOT NULL UNIQUE,
     legal_title             TEXT NOT NULL,
     tax_office_name         TEXT NOT NULL,
     mersis_no               VARCHAR(20),
     entity_role             VARCHAR(32) NOT NULL
         CHECK (entity_role IN ('HOTEL_OPCO', 'TIMESHARE_DEVCO', 'HOA_SITE_MGMT', 'MEDICAL_CLINIC', 'RETAIL_TENANT')),
     hoa_fiscal_mode         hoa_fiscal_mode_enum,
-    health_tourism_cert_no  VARCHAR(64), -- Required for SPA-04 KDVK 13/l 0% KDV
-    logo_company_nr         SMALLINT NOT NULL, -- Target Logo Firma No (e.g., 001, 002)
-    logo_period_nr          SMALLINT NOT NULL, -- Target Logo Donem No (e.g., 01)
+    health_tourism_cert_no  VARCHAR(64),
+    logo_company_nr         SMALLINT NOT NULL,
+    logo_period_nr          SMALLINT NOT NULL,
     e_defter_locked_until   DATE NOT NULL DEFAULT '2025-12-31',
     created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
+-- 1.03 Profit Centers & Composable Sub-Facilities (EXEC-04B)
+CREATE TABLE profit_center_facility (
+    profit_center_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id               UUID NOT NULL REFERENCES resort_tenant_campus(tenant_id),
+    seller_vkn_id           UUID NOT NULL REFERENCES legal_entity_vkn(vkn_id),
+    facility_code           VARCHAR(24) NOT NULL UNIQUE,
+    facility_name_tr        TEXT NOT NULL,
+    department_no           SMALLINT NOT NULL CHECK (department_no BETWEEN 1 AND 20),
+    usali_schedule_code     VARCHAR(16) NOT NULL,
+    logo_cost_center_code   VARCHAR(32) NOT NULL,
+    scheduling_engine_mode  VARCHAR(16) NOT NULL DEFAULT 'NONE'
+        CHECK (scheduling_engine_mode IN ('NONE', 'DAG_ROOM_NIGHT', 'SPA_5D_SLOT', 'MICE_DAG_SLOT')),
+    e_adisyon_obligated     BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 1.04 Gapless 3-Character GİB Fiscal Series Registry (FIN-02)
 CREATE TABLE fiscal_series_registry (
     series_id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     vkn_id                  UUID NOT NULL REFERENCES legal_entity_vkn(vkn_id),
@@ -80,15 +88,13 @@ CREATE TABLE fiscal_series_registry (
         CHECK (document_type IN ('E_FATURA', 'E_ARSIV', 'E_IRSALIYE', 'E_ADISYON', 'GIDER_PUSULASI', 'AIDAT_MAKBUZU')),
     emitter_channel         VARCHAR(16) NOT NULL
         CHECK (emitter_channel IN ('EDGE_FO', 'EDGE_POS', 'CLOUD_WEB', 'LOGO_DIRECT')),
-    series_prefix           CHAR(3) NOT NULL, -- e.g. 'EFO', 'EPS', 'WEB', 'LGO'
+    series_prefix           CHAR(3) NOT NULL,
     fiscal_year             SMALLINT NOT NULL,
     last_assigned_seq       BIGINT NOT NULL DEFAULT 0,
     UNIQUE (vkn_id, document_type, series_prefix, fiscal_year)
 );
 
--- =============================================================================
--- 1.2 TWO-TIER ADMIN POLICY TOGGLES & EFFECTIVE-DATED TAX REGISTRY (EXEC-04C)
--- =============================================================================
+-- 1.05 Two-Tier Admin Policy Toggles (Engine 7, EXEC-04C)
 CREATE TYPE policy_enforcement_mode_enum AS ENUM (
     'STRICT_BLOCK',
     'SUPERVISOR_PIN_OVERRIDE',
@@ -103,18 +109,19 @@ CREATE TABLE admin_policy_toggles (
     enforcement_mode        policy_enforcement_mode_enum NOT NULL,
     threshold_numeric       NUMERIC(18, 4),
     updated_by_user_id      UUID NOT NULL,
-    legal_2fa_approval_id   UUID, -- Mandatory when mutating TIER_2_STATUTORY_PROTECTED
+    legal_2fa_approval_id   UUID,
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT chk_statutory_not_disabled
         CHECK (policy_tier <> 'TIER_2_STATUTORY_PROTECTED' OR enforcement_mode <> 'DISABLED')
 );
 
+-- 1.06 Effective-Dated Statutory Tax & Parameter Schedule (EXEC-04C)
 CREATE TABLE statutory_tax_rate_schedule (
     tax_schedule_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tax_type_code           VARCHAR(32) NOT NULL
         CHECK (tax_type_code IN ('KDV_ROOM_FNB', 'KDV_ALCOHOL_GENERAL', 'KDV_EXEMPT_HEALTH_13L', 'KONAKLAMA_VERGISI', 'TGA_TURIZM_PAYI', 'KMK_DELAY_COMPENSATION')),
-    rate_percent            NUMERIC(8, 4) NOT NULL, -- e.g. 1.0000 until 2026-12-31, 2.0000 from 2027-01-01
-    gib_exemption_code      VARCHAR(16),            -- e.g. '325' for KDVK Art. 13/l Health Tourism
+    rate_percent            NUMERIC(8, 4) NOT NULL,
+    gib_exemption_code      VARCHAR(16),
     effective_from          DATE NOT NULL,
     effective_to            DATE,
     presidential_decree_ref TEXT,
@@ -124,9 +131,56 @@ CREATE TABLE statutory_tax_rate_schedule (
     )
 );
 
--- =============================================================================
--- 1.3 CRYPTO-SHREDDING ENVELOPE KEYS & IMMUTABLE AUDIT LOG (EXEC-05 / EXEC-11)
--- =============================================================================
+-- 1.07 Staff Users, RBAC Roles & Shared Terminal PIN/Badge Auth (EXEC-04A / EXEC-07)
+CREATE TABLE iam_staff_user (
+    user_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    employee_id             UUID,
+    username                VARCHAR(64) NOT NULL UNIQUE,
+    full_name               TEXT NOT NULL,
+    role_code               VARCHAR(48) NOT NULL, -- Maps to the 157 cataloged resort positions
+    department_no           SMALLINT NOT NULL,
+    password_argon2_hash    TEXT,
+    terminal_quick_pin_hash TEXT,                 -- For <200ms POS / Front Desk terminal switching
+    mifare_badge_uid_hex    VARCHAR(32) UNIQUE,
+    supervisor_override_cap NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    allowed_vkn_ids         UUID[] NOT NULL,
+    is_ReadOnly_ymm_auditor BOOLEAN NOT NULL DEFAULT FALSE,
+    auditor_access_until    TIMESTAMPTZ,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 1.08 Maker-Checker Dual-Control Approval Queue (EXEC-03 / EXEC-13)
+CREATE TABLE maker_checker_approval_request (
+    approval_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    screen_code             VARCHAR(16) NOT NULL,
+    action_code             VARCHAR(32) NOT NULL,
+    target_aggregate_type   VARCHAR(32) NOT NULL,
+    target_aggregate_id     UUID NOT NULL,
+    maker_user_id           UUID NOT NULL REFERENCES iam_staff_user(user_id),
+    maker_reason_code       VARCHAR(32) NOT NULL,
+    maker_notes             TEXT,
+    financial_impact_try    NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    before_state_jsonb      JSONB NOT NULL,
+    proposed_after_jsonb    JSONB NOT NULL,
+    approval_status         VARCHAR(24) NOT NULL DEFAULT 'PENDING'
+        CHECK (approval_status IN ('PENDING', 'APPROVED', 'REJECTED', 'EXPIRED')),
+    checker_user_id         UUID REFERENCES iam_staff_user(user_id),
+    decided_at              TIMESTAMPTZ,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CHECK (maker_user_id <> checker_user_id)
+);
+
+-- 1.09 Master Reason-Code & Transaction-Code Dictionary (EXEC-14)
+CREATE TABLE master_reason_code (
+    reason_code             VARCHAR(32) PRIMARY KEY,
+    reason_category         VARCHAR(24) NOT NULL
+        CHECK (reason_category IN ('VOID_POST_FIRE', 'REBATE', 'COMP_UPGRADE', 'ROOM_MOVE', 'OOO_HOLD', 'BLACKLIST', 'SOLE_SOURCE_PO', 'PRICE_OVERRIDE')),
+    description_tr          TEXT NOT NULL,
+    requires_photo_evidence BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 1.10 Per-Subject KVKK Envelope Encryption Keys (EXEC-11 Crypto-Shredding)
 CREATE TABLE subject_encryption_keys (
     profile_id              UUID PRIMARY KEY,
     key_algorithm           VARCHAR(24) NOT NULL DEFAULT 'AES-256-GCM',
@@ -135,78 +189,80 @@ CREATE TABLE subject_encryption_keys (
     shred_reason_dsar_id    UUID
 );
 
+-- 1.11 Immutable Hash-Chained Audit Trail (EXEC-05)
 CREATE TABLE audit_trail_events (
     event_id                BIGSERIAL PRIMARY KEY,
     occurred_at             TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     business_date           DATE NOT NULL,
     actor_user_id           UUID NOT NULL,
-    supervisor_Authorizer   UUID,
+    supervisor_authorizer   UUID,
     department_code         VARCHAR(8) NOT NULL,
     screen_code             VARCHAR(16) NOT NULL,
     action_type             VARCHAR(32) NOT NULL,
     aggregate_type          VARCHAR(32) NOT NULL,
     aggregate_id            UUID NOT NULL,
     subject_profile_id      UUID REFERENCES subject_encryption_keys(profile_id),
-    public_diff_jsonb       JSONB NOT NULL,      -- Non-PII operational state diff
-    encrypted_pii_payload   BYTEA,               -- Encrypted with subject_encryption_keys.encrypted_dek
-    reason_code             VARCHAR(32),
+    public_diff_jsonb       JSONB NOT NULL,
+    encrypted_pii_payload   BYTEA,
+    reason_code             VARCHAR(32) REFERENCES master_reason_code(reason_code),
     prev_event_sha256       CHAR(64) NOT NULL,
-    event_sha256            CHAR(64) NOT NULL    -- Signs (prev_event_sha256 || public_diff_jsonb || encrypted_pii_payload)
+    event_sha256            CHAR(64) NOT NULL
 );
 ```
 
 ---
 
-## 4. Domain 2: Physical Units, Lock-Off `DAG`, Orthogonal States & Inventory Leases (`Depts 02, 05, 07, 08`)
+## 3. Domain 2: Physical Units (`DAG`), `RMS`, Completed-Month Pricing, Packages & Channel Manager (`Depts 02 & 05` — `15 Tables`)
 
 ```sql
--- =============================================================================
--- 2.1 PHYSICAL UNITS, LOCK-OFF DAG & ORTHOGONAL OCCUPANCY x HK CONDITION (PMS-01)
--- =============================================================================
-CREATE TYPE fo_occupancy_status_enum AS ENUM (
-    'VACANT',
-    'OCCUPIED',
-    'DUE_OUT',
-    'DAY_USE_OCCUPIED'
+-- 2.01 Campus Buildings / Residence Blocks (PMS-01-CFG)
+CREATE TABLE campus_building_block (
+    block_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    block_code              VARCHAR(16) NOT NULL UNIQUE,
+    block_name              TEXT NOT NULL,
+    block_type              VARCHAR(24) NOT NULL
+        CHECK (block_type IN ('HOTEL_MAIN', 'THERMAL_RESIDENCE', 'FOREST_VILLA', 'COMMERCIAL_ARCADE', 'STAFF_LOJMAN')),
+    default_changeover_day  SMALLINT CHECK (default_changeover_day BETWEEN 1 AND 7) -- Fri=5, Sat=6, Sun=7
 );
 
-CREATE TYPE hk_condition_status_enum AS ENUM (
-    'DIRTY',
-    'CLEANING_IN_PROGRESS',
-    'CLEAN',
-    'INSPECTED',
-    'OOO', -- Out of Order: deducts sellable channel inventory
-    'OOS'  -- Out of Service: minor hold, guarded by OverbookingBuffer
-);
-
+-- 2.02 Room & Villa Categories (PMS-01-CFG / PMS-12)
 CREATE TABLE unit_category (
     category_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    category_code           VARCHAR(24) NOT NULL UNIQUE, -- e.g. 'STD_DBL', 'RES_2PLUS1_PARENT', 'RES_1PLUS1_CHILD_A'
+    category_code           VARCHAR(24) NOT NULL UNIQUE,
     category_name_tr        TEXT NOT NULL,
     is_composite_parent     BOOLEAN NOT NULL DEFAULT FALSE,
+    base_occupancy_adults   SMALLINT NOT NULL DEFAULT 2,
     max_adults              SMALLINT NOT NULL,
     max_children            SMALLINT NOT NULL,
+    max_infants             SMALLINT NOT NULL DEFAULT 1,
     hk_stayover_credits     NUMERIC(5, 2) NOT NULL DEFAULT 0.50,
     hk_departure_credits    NUMERIC(5, 2) NOT NULL DEFAULT 1.00,
-    edge_offline_lease_pct  NUMERIC(5, 2) NOT NULL DEFAULT 20.00 -- Reserved for Edge during WAN drop
+    overbooking_buffer_qty  SMALLINT NOT NULL DEFAULT 0,
+    edge_offline_lease_pct  NUMERIC(5, 2) NOT NULL DEFAULT 20.00
 );
+
+-- 2.03 Physical Units & Orthogonal FO Occupancy x HK Condition Axes (PMS-01)
+CREATE TYPE fo_occupancy_status_enum AS ENUM ('VACANT', 'OCCUPIED', 'DUE_OUT', 'DAY_USE_OCCUPIED');
+CREATE TYPE hk_condition_status_enum AS ENUM ('DIRTY', 'CLEANING_IN_PROGRESS', 'CLEAN', 'INSPECTED', 'OOO', 'OOS');
 
 CREATE TABLE physical_unit (
     unit_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     unit_number             VARCHAR(16) NOT NULL UNIQUE,
-    building_block_code     VARCHAR(16) NOT NULL,
+    block_id                UUID NOT NULL REFERENCES campus_building_block(block_id),
     floor_number            SMALLINT NOT NULL,
+    hk_section_code         VARCHAR(16) NOT NULL,
     category_id             UUID NOT NULL REFERENCES unit_category(category_id),
-    changeover_weekday      SMALLINT CHECK (changeover_weekday BETWEEN 1 AND 7), -- Fri=5, Sat=6, Sun=7 (TS-01)
-    kale_lock_door_addr     VARCHAR(32), -- Kale Kilit encoder door address / sector ID
+    changeover_weekday      SMALLINT CHECK (changeover_weekday BETWEEN 1 AND 7),
+    kale_lock_door_addr     VARCHAR(32),
+    kale_lock_is_online     BOOLEAN NOT NULL DEFAULT FALSE,
     fo_occupancy_status     fo_occupancy_status_enum NOT NULL DEFAULT 'VACANT',
     hk_condition_status     hk_condition_status_enum NOT NULL DEFAULT 'INSPECTED',
     connecting_door_bolted  BOOLEAN NOT NULL DEFAULT TRUE,
     is_wheelchair_accessible BOOLEAN NOT NULL DEFAULT FALSE,
-    tapu_ada_parsel_meta    JSONB -- Land registry metadata for deeded Devremulk units
+    tapu_ada_parsel_meta    JSONB
 );
 
--- Directed Acyclic Graph (DAG) mapping composite Parent suites to Child physical units
+-- 2.04 Lock-Off Directed Acyclic Graph (DAG) Edges (PMS-01-CFG)
 CREATE TABLE lock_off_dag_edge (
     parent_unit_id          UUID NOT NULL REFERENCES physical_unit(unit_id),
     child_unit_id           UUID NOT NULL REFERENCES physical_unit(unit_id),
@@ -215,13 +271,9 @@ CREATE TABLE lock_off_dag_edge (
     CHECK (parent_unit_id <> child_unit_id)
 );
 
--- Atomic Unit x Business Date Availability Lock Table (Engine 1)
+-- 2.05 Atomic Unit x Stay-Date Availability Lock Table (Engine 1)
 CREATE TYPE unit_day_lock_source_enum AS ENUM (
-    'DIRECT_RESERVATION',
-    'LOCKED_BY_PARENT',
-    'LOCKED_BY_CHILD',
-    'OOO_MAINTENANCE',
-    'TIMESHARE_ANNUAL_BAKIM'
+    'DIRECT_RESERVATION', 'LOCKED_BY_PARENT', 'LOCKED_BY_CHILD', 'OOO_MAINTENANCE', 'TIMESHARE_ANNUAL_BAKIM'
 );
 
 CREATE TABLE unit_inventory_day_lock (
@@ -230,25 +282,159 @@ CREATE TABLE unit_inventory_day_lock (
     lock_source             unit_day_lock_source_enum NOT NULL,
     reservation_id          UUID,
     caused_by_unit_id       UUID REFERENCES physical_unit(unit_id),
-    inventory_seq_no        BIGINT NOT NULL, -- Monotonic sequence number for OTA ARI sync
+    inventory_seq_no        BIGINT NOT NULL,
     PRIMARY KEY (unit_id, stay_date)
+);
+
+-- 2.06 Season, Bayram, School-Break & Demand Calendar (PMS-12-CAL)
+CREATE TABLE rms_demand_calendar_day (
+    calendar_date           DATE PRIMARY KEY,
+    season_band             VARCHAR(16) NOT NULL CHECK (season_band IN ('RED_PEAK', 'WHITE_HIGH', 'BLUE_SHOULDER')),
+    holiday_event_code      VARCHAR(32), -- e.g. 'RAMAZAN_BAYRAMI', 'KURBAN_BAYRAMI', 'SOMESTR_TATILI'
+    demand_weight_index     NUMERIC(5, 2) NOT NULL DEFAULT 1.00,
+    is_changeover_wave_day  BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- 2.07 Cross-Facility Package Wrappers & Allowance Rules (PMS-12-PKG)
+CREATE TABLE package_wrapper (
+    package_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    package_code            VARCHAR(24) NOT NULL UNIQUE, -- 'BB', 'HB', 'FB', 'AI', 'THERMAL_CURE_7D'
+    package_name_tr         TEXT NOT NULL,
+    allowance_rollover_mode VARCHAR(24) NOT NULL DEFAULT 'DAILY_USE_OR_LOSE'
+        CHECK (allowance_rollover_mode IN ('DAILY_USE_OR_LOSE', 'STAY_ROLLOVER')),
+    is_bundled_konaklama_base BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 2.08 Package Statutory Multi-Rate KDV & USALI Decomposition Lines (PMS-12-PKG)
+CREATE TABLE package_allowance_split_line (
+    split_line_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    package_id              UUID NOT NULL REFERENCES package_wrapper(package_id),
+    component_code          VARCHAR(32) NOT NULL, -- 'ROOM_BASE', 'FNB_NON_ALC_10', 'FNB_ALCOHOL_20', 'SPA_WELLNESS_20'
+    profit_center_id        UUID NOT NULL REFERENCES profit_center_facility(profit_center_id),
+    per_adult_daily_amt     NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    per_child_daily_amt     NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    kdv_rate_pct            NUMERIC(5, 2) NOT NULL, -- 10.00 or 20.00
+    logo_revenue_gl_code    VARCHAR(32) NOT NULL,
+    logo_breakage_gl_code   VARCHAR(32) NOT NULL
+);
+
+-- 2.09 Cancellation, Deposit & No-Show Policies (PMS-12-POL)
+CREATE TABLE cancellation_deposit_policy (
+    policy_id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    policy_code             VARCHAR(24) NOT NULL UNIQUE,
+    deposit_pct_at_booking  NUMERIC(5, 2) NOT NULL DEFAULT 30.00,
+    balance_due_days_before SMALLINT NOT NULL DEFAULT 14,
+    free_cancel_days_before SMALLINT NOT NULL DEFAULT 7,
+    late_cancel_penalty_type VARCHAR(24) NOT NULL
+        CHECK (late_cancel_penalty_type IN ('FIRST_NIGHT', 'PERCENT_OF_STAY', 'FULL_STAY')),
+    late_cancel_penalty_val NUMERIC(18, 2) NOT NULL DEFAULT 100.00
+);
+
+-- 2.10 Rate Plans, Derived Formulas & Day-Use (Günübirlik) Rules (PMS-12-RTE)
+CREATE TABLE rms_rate_plan (
+    rate_plan_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rate_plan_code          VARCHAR(24) NOT NULL UNIQUE,
+    rate_plan_name_tr       TEXT NOT NULL,
+    package_id              UUID NOT NULL REFERENCES package_wrapper(package_id),
+    cancel_policy_id        UUID NOT NULL REFERENCES cancellation_deposit_policy(policy_id),
+    parent_rate_plan_id     UUID REFERENCES rms_rate_plan(rate_plan_id),
+    derived_offset_pct      NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
+    derived_offset_flat     NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    currency_code           CHAR(3) NOT NULL DEFAULT 'TRY',
+    is_day_use_gunubirlik   BOOLEAN NOT NULL DEFAULT FALSE,
+    day_use_Checkin_time    TIME,
+    day_use_checkout_cutoff TIME,
+    age_reference_rule      VARCHAR(24) NOT NULL DEFAULT 'ARRIVAL_DATE'
+        CHECK (age_reference_rule IN ('ARRIVAL_DATE', 'BOOKING_DATE', 'EACH_STAY_NIGHT')),
+    child_ordering_rule     VARCHAR(24) NOT NULL DEFAULT 'OLDEST_FIRST'
+        CHECK (child_ordering_rule IN ('OLDEST_FIRST', 'YOUNGEST_FIRST'))
+);
+
+-- 2.11 Contiguous Completed-Month Child-Age Brackets (0..215 Months, PMS-12-AGE)
+CREATE TABLE rate_plan_child_age_bracket (
+    bracket_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    child_ordinal           SMALLINT NOT NULL CHECK (child_ordinal BETWEEN 1 AND 4),
+    min_completed_months    SMALLINT NOT NULL CHECK (min_completed_months >= 0),
+    max_completed_months    SMALLINT NOT NULL CHECK (max_completed_months <= 215),
+    discount_pct            NUMERIC(5, 2) NOT NULL CHECK (discount_pct BETWEEN 0 AND 100),
+    fixed_supplement_amt    NUMERIC(18, 2),
+    single_adult_override   BOOLEAN NOT NULL DEFAULT FALSE,
+    CHECK (min_completed_months <= max_completed_months),
+    EXCLUDE USING gist (
+        rate_plan_id WITH =,
+        child_ordinal WITH =,
+        int4range(min_completed_months, max_completed_months, '[]') WITH &&
+    )
+);
+
+-- 2.12 Daily Rate, Restriction & Hurdle Matrix (PMS-12)
+CREATE TABLE rms_daily_rate_restriction_grid (
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    category_id             UUID NOT NULL REFERENCES unit_category(category_id),
+    stay_date               DATE NOT NULL,
+    single_rate             NUMERIC(18, 2) NOT NULL,
+    double_rate             NUMERIC(18, 2) NOT NULL,
+    extra_adult_rate        NUMERIC(18, 2) NOT NULL,
+    bid_hurdle_price        NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    stop_sell               BOOLEAN NOT NULL DEFAULT FALSE,
+    closed_to_arrival_cta   BOOLEAN NOT NULL DEFAULT FALSE,
+    closed_to_departure_ctd BOOLEAN NOT NULL DEFAULT FALSE,
+    min_los_nights          SMALLINT NOT NULL DEFAULT 1,
+    max_los_nights          SMALLINT NOT NULL DEFAULT 30,
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (rate_plan_id, category_id, stay_date)
+);
+
+-- 2.13 Native 2-Way Channel Manager Connections (PMS-11)
+CREATE TABLE channel_manager_connection (
+    channel_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_code            VARCHAR(32) NOT NULL UNIQUE, -- 'BOOKING_DIRECT', 'EXPEDIA_EQC', 'SAN_TSG_SEJOUR', 'ETS_ODAMAX'
+    channel_name            TEXT NOT NULL,
+    endpoint_url            TEXT NOT NULL,
+    commission_default_pct  NUMERIC(5, 2) NOT NULL DEFAULT 15.00,
+    is_foreign_non_resident BOOLEAN NOT NULL DEFAULT FALSE, -- True triggers KDV-2 reverse charge in FIN-12A
+    last_heartbeat_at       TIMESTAMPTZ,
+    last_pushed_seq_no      BIGINT NOT NULL DEFAULT 0,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 2.14 Channel Room & Rate SKU Mapping Grid (PMS-11)
+CREATE TABLE channel_sku_mapping (
+    mapping_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id              UUID NOT NULL REFERENCES channel_manager_connection(channel_id),
+    category_id             UUID NOT NULL REFERENCES unit_category(category_id),
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    external_room_code      VARCHAR(64) NOT NULL,
+    external_rate_code      VARCHAR(64) NOT NULL,
+    rate_multiplier_pct     NUMERIC(6, 2) NOT NULL DEFAULT 100.00,
+    UNIQUE (channel_id, external_room_code, external_rate_code)
+);
+
+-- 2.15 Demand Forecast & STLY Pace Snapshot (PMS-12-FC)
+CREATE TABLE rms_pace_forecast_snapshot (
+    snapshot_date           DATE NOT NULL,
+    target_stay_date        DATE NOT NULL,
+    segment_code            VARCHAR(24) NOT NULL,
+    otb_rooms               INTEGER NOT NULL,
+    otb_room_revenue_try    NUMERIC(18, 2) NOT NULL,
+    forecast_final_rooms    INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_date, target_stay_date, segment_code)
 );
 ```
 
 ---
 
-## 5. Domain 3: Golden Profile, Completed-Month Pricing, Reservations & `Kale Kilit` Credentials (`Depts 02–06`)
+## 4. Domain 3: 360° Golden Profile, B2B Tour Operators, Groups & MICE (`Depts 03 & 04` — `16 Tables`)
 
 ```sql
--- =============================================================================
--- 3.1 360 GOLDEN PROFILE, HOUSEHOLD GRAPH & ALLERGIES (PMS-09)
--- =============================================================================
+-- 3.01 360 Golden Guest & Owner Profile (PMS-09)
 CREATE TYPE dob_precision_enum AS ENUM ('EXACT_DAY', 'MONTH_ONLY', 'YEAR_ONLY_OTA_PROVISIONAL');
 
 CREATE TABLE golden_profile (
     profile_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tckn_or_passport        VARCHAR(32),
-    citizenship_country     CHAR(2) NOT NULL, -- 'TR' vs foreign ISO-3166 (checked by SPA-04)
+    citizenship_country     CHAR(2) NOT NULL,
     holds_tr_ykn_residence  BOOLEAN NOT NULL DEFAULT FALSE,
     first_name              TEXT NOT NULL,
     last_name               TEXT NOT NULL,
@@ -257,11 +443,12 @@ CREATE TABLE golden_profile (
     gender                  CHAR(1) CHECK (gender IN ('F', 'M', 'U')),
     mobile_phone_e164       VARCHAR(20),
     email_address           TEXT,
+    vip_loyalty_tier        VARCHAR(24) NOT NULL DEFAULT 'CLASSIC',
     blacklist_status        VARCHAR(24) NOT NULL DEFAULT 'NONE'
         CHECK (blacklist_status IN ('NONE', 'WATCHLIST_VIP_CARE', 'BLACKLISTED_DO_NOT_RENT')),
-    blacklist_reason_code   VARCHAR(32),
-    mobility_evac_assist    BOOLEAN NOT NULL DEFAULT FALSE, -- Priority 1 on SEC-05 Muster
-    thermal_cardiac_flag    BOOLEAN NOT NULL DEFAULT FALSE, -- Checked by SPA-02 / GX-04
+    blacklist_reason_code   VARCHAR(32) REFERENCES master_reason_code(reason_code),
+    mobility_evac_assist    BOOLEAN NOT NULL DEFAULT FALSE,
+    thermal_cardiac_flag    BOOLEAN NOT NULL DEFAULT FALSE,
     iys_sms_opt_in          BOOLEAN NOT NULL DEFAULT FALSE,
     iys_whatsapp_opt_in     BOOLEAN NOT NULL DEFAULT FALSE,
     iys_email_opt_in        BOOLEAN NOT NULL DEFAULT FALSE,
@@ -269,74 +456,242 @@ CREATE TABLE golden_profile (
     created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
+-- 3.02 Household & Authorized Kids-Club Guardian Graph (PMS-09 / GX-02)
 CREATE TABLE household_guardian_link (
     child_profile_id        UUID NOT NULL REFERENCES golden_profile(profile_id),
     guardian_profile_id     UUID NOT NULL REFERENCES golden_profile(profile_id),
-    relationship_type       VARCHAR(24) NOT NULL, -- 'MOTHER', 'FATHER', 'GRANDPARENT', 'NANNY'
+    relationship_type       VARCHAR(24) NOT NULL,
     authorized_kids_pickup  BOOLEAN NOT NULL DEFAULT TRUE,
-    court_custody_blocked   BOOLEAN NOT NULL DEFAULT FALSE, -- GX-02 crimson block flag
+    court_custody_blocked   BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (child_profile_id, guardian_profile_id)
 );
 
--- =============================================================================
--- 3.2 CONTIGUOUS COMPLETED-MONTH CHILD BRACKETS (0..215 MONTHS, PMS-12-AGE)
--- =============================================================================
-CREATE TABLE rate_plan_child_age_bracket (
-    bracket_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    rate_plan_id            UUID NOT NULL,
-    child_ordinal           SMALLINT NOT NULL CHECK (child_ordinal BETWEEN 1 AND 4), -- 1st, 2nd, 3rd+ Child
-    min_completed_months    SMALLINT NOT NULL CHECK (min_completed_months >= 0),
-    max_completed_months    SMALLINT NOT NULL CHECK (max_completed_months <= 215),
-    discount_pct            NUMERIC(5, 2) NOT NULL CHECK (discount_pct BETWEEN 0 AND 100),
-    fixed_supplement_amt    NUMERIC(18, 2),
-    CHECK (min_completed_months <= max_completed_months),
-    -- Enforces contiguous non-overlapping month brackets per rate_plan_id and child_ordinal
-    EXCLUDE USING gist (
-        rate_plan_id WITH =,
-        child_ordinal WITH =,
-        int4range(min_completed_months, max_completed_months, '[]') WITH &&
-    )
+-- 3.03 Profile Severe Allergies & Dietary Flags (PMS-09 -> FNB-01/02/GX-02)
+CREATE TABLE profile_allergy_flag (
+    profile_id              UUID NOT NULL REFERENCES golden_profile(profile_id),
+    allergen_code           VARCHAR(24) NOT NULL, -- 14 EU/TR major allergens + 'FEATHER_PILLOW'
+    severity_level          VARCHAR(16) NOT NULL CHECK (severity_level IN ('ANAPHYLAXIS_SEVERE', 'INTOLERANCE', 'PREFERENCE')),
+    clinical_notes          TEXT,
+    PRIMARY KEY (profile_id, allergen_code)
 );
 
--- =============================================================================
--- 3.3 RESERVATIONS, STAGGERED SHARER SUB-STAYS & KALE KILIT PASSES (PMS-02..04)
--- =============================================================================
+-- 3.04 B2B Accounts: Tour Operators, Agencies, Corporates & PCOs (SLS-01 / FIN-05)
+CREATE TABLE b2b_cari_account (
+    cari_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_type            VARCHAR(24) NOT NULL
+        CHECK (account_type IN ('TOUR_OPERATOR', 'OTA_GLOBAL', 'CORPORATE_LRA', 'PCO_ORGANIZER', 'INSURANCE_GOP')),
+    logo_arp_code           VARCHAR(32) NOT NULL UNIQUE, -- Synced 1:1 with Logo 120/320 Cari
+    vkn_tax_number          VARCHAR(20),
+    legal_title             TEXT NOT NULL,
+    tursab_license_no       VARCHAR(24),
+    contract_currency       CHAR(3) NOT NULL DEFAULT 'EUR',
+    city_ledger_credit_limit NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 3.05 B2B Tour Operator Master Contract (PMS-14A)
+CREATE TABLE b2b_tour_operator_contract (
+    to_contract_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cari_id                 UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    contract_code           VARCHAR(32) NOT NULL UNIQUE,
+    season_year             SMALLINT NOT NULL,
+    market_nationality_codes CHAR(2)[] NOT NULL,
+    contract_currency       CHAR(3) NOT NULL,
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    free_pax_group_ratio    SMALLINT NOT NULL DEFAULT 20, -- e.g. 20+1 free pax
+    free_driver_guide_rooms SMALLINT NOT NULL DEFAULT 1,
+    anti_name_swap_after_eb BOOLEAN NOT NULL DEFAULT TRUE,
+    contract_status         VARCHAR(24) NOT NULL DEFAULT 'APPROVED'
+);
+
+-- 3.06 Tour Operator Early Booking (EB1 / EB2 / EB3) Tiers (PMS-14A)
+CREATE TABLE b2b_contract_eb_tier (
+    eb_tier_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    to_contract_id          UUID NOT NULL REFERENCES b2b_tour_operator_contract(to_contract_id),
+    tier_code               VARCHAR(16) NOT NULL, -- 'EB1', 'EB2', 'EB3'
+    booking_window_start    DATE NOT NULL,
+    booking_window_end      DATE NOT NULL,
+    stay_window_start       DATE NOT NULL,
+    stay_window_end         DATE NOT NULL,
+    discount_pct            NUMERIC(5, 2) NOT NULL,
+    payment_due_date        DATE NOT NULL
+);
+
+-- 3.07 Tour Operator Special Promotion Offers (SPO) & Combinability (PMS-14-SPO)
+CREATE TABLE b2b_contract_spo_offer (
+    spo_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    to_contract_id          UUID NOT NULL REFERENCES b2b_tour_operator_contract(to_contract_id),
+    spo_code                VARCHAR(24) NOT NULL UNIQUE,
+    sale_date_from          DATE NOT NULL,
+    sale_date_to            DATE NOT NULL,
+    stay_date_from          DATE NOT NULL,
+    stay_date_to            DATE NOT NULL,
+    spo_type                VARCHAR(24) NOT NULL
+        CHECK (spo_type IN ('PERCENT_DISCOUNT', 'FLAT_RATE_REDUCTION', 'LONG_STAY_7_EQUALS_6', 'FREE_BOARD_UPGRADE')),
+    spo_value               NUMERIC(18, 2) NOT NULL,
+    combinable_with_eb      BOOLEAN NOT NULL DEFAULT FALSE,
+    combinable_with_longstay BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 3.08 Tour Operator Allotment & Release Monitor (PMS-14B)
+CREATE TABLE b2b_allotment_daily_block (
+    to_contract_id          UUID NOT NULL REFERENCES b2b_tour_operator_contract(to_contract_id),
+    category_id             UUID NOT NULL REFERENCES unit_category(category_id),
+    stay_date               DATE NOT NULL,
+    allotment_type          VARCHAR(24) NOT NULL CHECK (allotment_type IN ('GUARANTEED_COMMITMENT', 'RELEASE_ALLOTMENT')),
+    allocated_rooms         SMALLINT NOT NULL,
+    sold_rooms              SMALLINT NOT NULL DEFAULT 0,
+    release_days_before     SMALLINT NOT NULL DEFAULT 14,
+    PRIMARY KEY (to_contract_id, category_id, stay_date)
+);
+
+-- 3.09 Early Booking (EB) Pre-Season Cash Advance Burn-Down Pool (PMS-14C)
+CREATE TABLE b2b_eb_advance_cash_pool (
+    eb_pool_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    to_contract_id          UUID NOT NULL REFERENCES b2b_tour_operator_contract(to_contract_id),
+    advance_received_amt    NUMERIC(18, 2) NOT NULL,
+    currency_code           CHAR(3) NOT NULL,
+    per_invoice_deduct_pct  NUMERIC(5, 2) NOT NULL DEFAULT 30.00,
+    utilized_burn_down_amt  NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    remaining_pool_amt      NUMERIC(18, 2) NOT NULL
+);
+
+-- 3.10 Tour Operator Voucher Inbox & 7-Layer Fiyat Kontrol Queue (PMS-14-INB)
+CREATE TABLE to_voucher_price_check_queue (
+    voucher_check_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    to_contract_id          UUID NOT NULL REFERENCES b2b_tour_operator_contract(to_contract_id),
+    reservation_id          UUID,
+    agency_voucher_no       VARCHAR(48) NOT NULL,
+    voucher_claimed_net     NUMERIC(18, 2) NOT NULL,
+    panoptes_computed_net   NUMERIC(18, 2) NOT NULL,
+    discrepancy_diff        NUMERIC(18, 2) NOT NULL,
+    discrepancy_reason_code VARCHAR(32), -- e.g. 'EB_CUTOFF_EXCEEDED', 'CHILD_MONTH_BRACKET_MISMATCH'
+    audit_status            VARCHAR(24) NOT NULL DEFAULT 'PENDING'
+        CHECK (audit_status IN ('AUTO_MATCHED_GREEN', 'DISCREPANCY_FLAGGED', 'CLAIM_SENT_TO_TO', 'APPROVED_OVERRIDE'))
+);
+
+-- 3.11 Corporate Negotiated Rates (LRA / NLRA, PMS-14-CORP)
+CREATE TABLE corporate_rate_agreement (
+    corp_agreement_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cari_id                 UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    availability_type       VARCHAR(16) NOT NULL CHECK (availability_type IN ('LRA', 'NLRA')),
+    discount_off_bar_pct    NUMERIC(5, 2) NOT NULL,
+    annual_rn_target        INTEGER NOT NULL DEFAULT 100
+);
+
+-- 3.12 Group Block & Congress Master Routing (PMS-08)
+CREATE TABLE group_block_master (
+    group_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    group_code              VARCHAR(24) NOT NULL UNIQUE,
+    group_name              TEXT NOT NULL,
+    organizer_cari_id       UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    arrival_date            DATE NOT NULL,
+    departure_date          DATE NOT NULL,
+    block_status            VARCHAR(24) NOT NULL CHECK (block_status IN ('TENTATIVE', 'DEFINITE', 'IN_HOUSE', 'COMPLETED', 'LOST')),
+    routing_template_code   VARCHAR(32) NOT NULL DEFAULT 'SPONSOR_SINGLE_COMPANION_SPLIT',
+    master_pm_folio_win_id  UUID
+);
+
+-- 3.13 MICE Function Spaces & Divisible Ballroom DAG (PMS-13A)
+CREATE TABLE mice_function_space (
+    space_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    space_code              VARCHAR(24) NOT NULL UNIQUE, -- 'GRAND_BALLROOM', 'HALL_A', 'HALL_B'
+    space_name_tr           TEXT NOT NULL,
+    is_composite_ballroom   BOOLEAN NOT NULL DEFAULT FALSE,
+    area_sqm                NUMERIC(8, 2) NOT NULL,
+    max_banquet_pax         SMALLINT NOT NULL,
+    max_theater_pax         SMALLINT NOT NULL,
+    default_setup_mins      SMALLINT NOT NULL DEFAULT 120,
+    default_teardown_mins   SMALLINT NOT NULL DEFAULT 60
+);
+
+CREATE TABLE mice_space_dag_edge (
+    parent_space_id         UUID NOT NULL REFERENCES mice_function_space(space_id),
+    child_space_id          UUID NOT NULL REFERENCES mice_function_space(space_id),
+    PRIMARY KEY (parent_space_id, child_space_id)
+);
+
+-- 3.14 Banquet Event Order (BEO) & Guaranteed Cover Studio (PMS-13B / SLS-02)
+CREATE TABLE banquet_event_order_beo (
+    beo_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    beo_number              VARCHAR(24) NOT NULL UNIQUE,
+    group_id                UUID REFERENCES group_block_master(group_id),
+    space_id                UUID NOT NULL REFERENCES mice_function_space(space_id),
+    event_start_ts          TIMESTAMPTZ NOT NULL,
+    event_end_ts            TIMESTAMPTZ NOT NULL,
+    setup_buffer_range      TSTZRANGE NOT NULL,
+    expected_pax            SMALLINT NOT NULL,
+    guaranteed_pax          SMALLINT NOT NULL,
+    actual_counted_pax      SMALLINT,
+    billed_pax              SMALLINT GENERATED ALWAYS AS (GREATEST(guaranteed_pax, COALESCE(actual_counted_pax, 0))) STORED,
+    ddr_per_person_rate     NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    version_no              SMALLINT NOT NULL DEFAULT 1,
+    organizer_signed_at     TIMESTAMPTZ
+);
+
+-- 3.15 BEO Live Redline Diff Revisions (PMS-13B -> FNB-02 / WMS-10 / SLS-02)
+CREATE TABLE beo_redline_revision_alert (
+    redline_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    beo_id                  UUID NOT NULL REFERENCES banquet_event_order_beo(beo_id),
+    version_no              SMALLINT NOT NULL,
+    changed_field_summary   TEXT NOT NULL,
+    diff_payload_jsonb      JSONB NOT NULL,
+    kitchen_ack_by          UUID,
+    banquet_ack_by          UUID,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+```
+
+---
+
+## 5. Domain 4: Reservations, Staggered Sharers, `Kale Kilit`, `N`-Window Folios, Cashiering, Guest Ops & Finance (`Depts 05, 06 & 16` — `20 Tables`)
+
+```sql
+-- 4.01 Reservation Master Record (PMS-02 / PMS-02-RES)
 CREATE TABLE reservation_master (
     reservation_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     pnr_code                VARCHAR(16) NOT NULL UNIQUE,
     primary_profile_id      UUID NOT NULL REFERENCES golden_profile(profile_id),
+    group_id                UUID REFERENCES group_block_master(group_id),
     booked_category_id      UUID NOT NULL REFERENCES unit_category(category_id),
     assigned_unit_id        UUID REFERENCES physical_unit(unit_id),
-    rate_plan_id            UUID NOT NULL,
-    package_wrapper_id      UUID,
-    channel_source_code     VARCHAR(24) NOT NULL, -- 'DIRECT_WEB', 'CRO', 'BOOKING_COM', 'SAN_TSG', 'DEVREMULK_STAY'
-    agency_cari_id          UUID,
+    rate_plan_id            UUID NOT NULL REFERENCES rms_rate_plan(rate_plan_id),
+    package_id              UUID NOT NULL REFERENCES package_wrapper(package_id),
+    channel_source_code     VARCHAR(24) NOT NULL,
+    agency_cari_id          UUID REFERENCES b2b_cari_account(cari_id),
     arrival_date            DATE NOT NULL,
     departure_date          DATE NOT NULL,
     is_day_use_gunubirlik   BOOLEAN NOT NULL DEFAULT FALSE,
+    is_queue_room_waiting   BOOLEAN NOT NULL DEFAULT FALSE, -- PMS-07 Mass Turnover Queue
     reservation_status      VARCHAR(24) NOT NULL
         CHECK (reservation_status IN ('INQUIRY', 'OPTION_HOLD', 'CONFIRMED', 'WAITLISTED', 'IN_HOUSE', 'CHECKED_OUT', 'CANCELLED', 'NO_SHOW')),
     option_expires_at       TIMESTAMPTZ,
-    hold_generation_token   UUID NOT NULL DEFAULT gen_random_uuid(), -- Idempotency guard for PMS-15 Pay-by-Link
-    vcc_vault_token          VARCHAR(64), -- Token in Self-Hosted Isolated PCI-DSS Vault
+    hold_generation_token   UUID NOT NULL DEFAULT gen_random_uuid(),
+    vcc_vault_token          VARCHAR(64),
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     CHECK (departure_date > arrival_date OR (is_day_use_gunubirlik = TRUE AND departure_date = arrival_date))
 );
 
--- Staggered companion/sharer sub-stays: every occupant has their own arrival/departure and folio binding
+-- 4.02 Staggered Companion/Sharer Sub-Stays & KBS Outbox State (PMS-02-RES / PMS-03)
 CREATE TABLE reservation_stay_occupant (
     stay_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     reservation_id          UUID NOT NULL REFERENCES reservation_master(reservation_id),
     profile_id              UUID NOT NULL REFERENCES golden_profile(profile_id),
     sharer_arrival_date     DATE NOT NULL,
     sharer_departure_date   DATE NOT NULL,
-    completed_months_at_ref SMALLINT NOT NULL, -- Computed via clamped completed-month formula
-    target_folio_window_id  UUID NOT NULL,     -- Bound to specific folio window (never room number alone)
+    completed_months_at_ref SMALLINT NOT NULL,
+    booked_child_months     SMALLINT,
+    age_discrepancy_flagged BOOLEAN NOT NULL DEFAULT FALSE,
+    target_folio_window_id  UUID NOT NULL,
+    reg_card_signature_uri  TEXT,
     kbs_arrival_status      VARCHAR(24) NOT NULL DEFAULT 'PENDING'
         CHECK (kbs_arrival_status IN ('PENDING', 'QUEUED_OFFLINE', 'TRANSMITTED_ACK', 'EXEMPT')),
     kbs_departure_status    VARCHAR(24) NOT NULL DEFAULT 'NOT_DEPARTED',
     kbs_reference_uuid      UUID
 );
 
+-- 4.03 Multi-Scope Wristband & Kale Kilit Smart Card Credentials (PMS-04)
 CREATE TABLE credential_media_pass (
     credential_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     stay_id                 UUID NOT NULL REFERENCES reservation_stay_occupant(stay_id),
@@ -349,21 +704,28 @@ CREATE TABLE credential_media_pass (
     scope_2_wallet_mode     VARCHAR(24) NOT NULL
         CHECK (scope_2_wallet_mode IN ('POST_PAID_FOLIO', 'PRE_PAID_STORED_VALUE', 'NO_CHARGE')),
     daily_spend_cap_try     NUMERIC(18, 2),
-    prepaid_wallet_bal_try  NUMERIC(18, 2) NOT NULL DEFAULT 0.00, -- Backed by 340/380 Liability Ledger
-    scope_4_board_code      VARCHAR(16) NOT NULL, -- 'BB', 'HB', 'FB', 'AI', 'DAY_PASS', 'OWNER'
+    prepaid_wallet_bal_try  NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    scope_4_board_code      VARCHAR(16) NOT NULL,
     issued_at               TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     revoked_at              TIMESTAMPTZ
 );
-```
 
----
+-- 4.04 CRO Quote-to-Close & Idempotent 3DS Pay-by-Link Intents (PMS-15 / PMS-02-DEP)
+CREATE TABLE pay_by_link_intent (
+    payment_intent_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id          UUID NOT NULL REFERENCES reservation_master(reservation_id),
+    hold_generation_token   UUID NOT NULL,
+    amount_requested        NUMERIC(18, 2) NOT NULL,
+    currency_code           CHAR(3) NOT NULL DEFAULT 'TRY',
+    installment_count       SMALLINT NOT NULL DEFAULT 1,
+    vpos_gateway_code       VARCHAR(24) NOT NULL,
+    webhook_status          VARCHAR(32) NOT NULL DEFAULT 'LINK_SENT'
+        CHECK (webhook_status IN ('LINK_SENT', 'LINK_OPENED', '3DS_IN_PROGRESS_EXTENDED', 'PAID_POSTED', 'CARD_DECLINED', 'EXPIRED_REVOKED')),
+    bank_rrn_auth_code      VARCHAR(32),
+    expires_at              TIMESTAMPTZ NOT NULL
+);
 
-## 6. Domain 4: `N`-Window Double-Entry Folio (`1 Window = 1 Seller VKN`) & `Logo` Sync (`Depts 05 & 16`)
-
-```sql
--- =============================================================================
--- 4.1 N-WINDOW FOLIO (STRICT 1 WINDOW = 1 SELLER VKN INVARIANT, PMS-05)
--- =============================================================================
+-- 4.05 N-Window Split Folio (Strict 1 Window = 1 Seller VKN Invariant, PMS-05)
 CREATE TABLE folio_window (
     folio_window_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     reservation_id          UUID REFERENCES reservation_master(reservation_id),
@@ -372,12 +734,13 @@ CREATE TABLE folio_window (
         CHECK (window_purpose IN ('W1_ACCOMMODATION_AGENCY', 'W2_GUEST_EXTRAS', 'W3_MEDICAL_CLINIC_13L', 'W4_HOA_UTILITY', 'GROUP_MASTER_PM', 'LATE_CHARGE_POST_CHECKOUT')),
     seller_vkn_id           UUID NOT NULL REFERENCES legal_entity_vkn(vkn_id),
     payer_profile_id        UUID REFERENCES golden_profile(profile_id),
-    payer_cari_id           UUID,
+    payer_cari_id           UUID REFERENCES b2b_cari_account(cari_id),
     window_status           VARCHAR(24) NOT NULL DEFAULT 'OPEN'
         CHECK (window_status IN ('OPEN', 'CLOSED_INVOICED', 'LATE_CHARGE_QUEUE')),
     UNIQUE (reservation_id, window_number)
 );
 
+-- 4.06 Double-Entry Folio Ledger Postings (Append-Only, PMS-05 / PMS-06 / PMS-10)
 CREATE TABLE folio_ledger_entry (
     entry_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     folio_window_id         UUID NOT NULL REFERENCES folio_window(folio_window_id),
@@ -385,10 +748,10 @@ CREATE TABLE folio_ledger_entry (
     stay_id                 UUID REFERENCES reservation_stay_occupant(stay_id),
     business_date           DATE NOT NULL,
     occurred_at             TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    entry_direction         CHAR(1) NOT NULL CHECK (entry_direction IN ('D', 'C')), -- Debit / Credit
+    entry_direction         CHAR(1) NOT NULL CHECK (entry_direction IN ('D', 'C')),
     trx_code                VARCHAR(24) NOT NULL,
     usali_schedule_code     VARCHAR(16) NOT NULL,
-    logo_gl_account_code    VARCHAR(32) NOT NULL, -- e.g. '600.01.001', '340.01', '335.09_TIP_LIABILITY'
+    logo_gl_account_code    VARCHAR(32) NOT NULL,
     net_amount_try          NUMERIC(18, 2) NOT NULL,
     kdv_rate_pct            NUMERIC(5, 2) NOT NULL,
     kdv_amount_try          NUMERIC(18, 2) NOT NULL,
@@ -399,228 +762,219 @@ CREATE TABLE folio_ledger_entry (
     fx_amount               NUMERIC(18, 2) NOT NULL,
     tcmb_fx_rate            NUMERIC(18, 6) NOT NULL DEFAULT 1.000000,
     reverses_entry_id       UUID REFERENCES folio_ledger_entry(entry_id),
-    prior_okc_receipt_ref   VARCHAR(64) -- Prevents double KDV when converting OKC receipt to e-Fatura
+    prior_okc_receipt_ref   VARCHAR(64)
 );
 
--- =============================================================================
--- 4.2 E-DOCUMENT INVOICE & IDEMPOTENT LOGO REST API OUTBOX (FIN-01 / FIN-02)
--- =============================================================================
+-- 4.07 Package Allowance Accrual, Drawdown & Breakage Sub-Ledger (PMS-12-PKG / PMS-10)
+CREATE TABLE package_allowance_ledger (
+    allowance_entry_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id          UUID NOT NULL REFERENCES reservation_master(reservation_id),
+    split_line_id           UUID NOT NULL REFERENCES package_allowance_split_line(split_line_id),
+    business_date           DATE NOT NULL,
+    entry_type              VARCHAR(24) NOT NULL
+        CHECK (entry_type IN ('NIGHTLY_ACCRUAL', 'OUTLET_CONSUMPTION', 'NIGHT_AUDIT_BREAKAGE_SWEEP')),
+    amount_try              NUMERIC(18, 2) NOT NULL,
+    source_pos_check_id     UUID
+);
+
+-- 4.08 Cashier Shift Sessions & Blind Cash Drops (PMS-06-CLS / FNB-07 / FIN-12)
+CREATE TABLE cashier_shift_session (
+    shift_session_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cashier_user_id         UUID NOT NULL REFERENCES iam_staff_user(user_id),
+    profit_center_id        UUID NOT NULL REFERENCES profit_center_facility(profit_center_id),
+    business_date           DATE NOT NULL,
+    opening_float_try       NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    system_expected_cash    NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    blind_declared_cash     NUMERIC(18, 2),
+    general_cashier_counted NUMERIC(18, 2),
+    over_short_variance_try NUMERIC(18, 2),
+    variance_reason_code    VARCHAR(32),
+    shift_status            VARCHAR(24) NOT NULL DEFAULT 'OPEN'
+        CHECK (shift_status IN ('OPEN', 'BLIND_DROPPED', 'VERIFIED_BY_ANA_KASA'))
+);
+
+-- 4.09 Zero-Downtime Night Audit & Morning Income Audit Exceptions (PMS-10 / PMS-10-IA)
+CREATE TABLE night_audit_run_log (
+    audit_run_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_date_closed    DATE NOT NULL UNIQUE,
+    cutoff_partition_ts     TIMESTAMPTZ NOT NULL,
+    guest_ledger_balance    NUMERIC(18, 2) NOT NULL,
+    city_ledger_balance     NUMERIC(18, 2) NOT NULL,
+    deposit_ledger_balance  NUMERIC(18, 2) NOT NULL,
+    income_auditor_user_id  UUID REFERENCES iam_staff_user(user_id),
+    income_audit_signed_at  TIMESTAMPTZ,
+    logo_mahsup_pushed      BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE income_audit_exception_task (
+    exception_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    business_date           DATE NOT NULL,
+    exception_type          VARCHAR(32) NOT NULL
+        CHECK (exception_type IN ('CHILD_AGE_MISMATCH', 'MANUAL_RATE_OVERRIDE', 'POST_FIRE_VOID', 'REBATE_ISSUED', 'SLEEP_SKIP_DISCREPANCY')),
+    reservation_id          UUID REFERENCES reservation_master(reservation_id),
+    pos_check_id            UUID,
+    financial_delta_try     NUMERIC(18, 2) NOT NULL,
+    resolution_status       VARCHAR(24) NOT NULL DEFAULT 'OPEN'
+        CHECK (resolution_status IN ('OPEN', 'BILLED_TO_AGENCY', 'CHARGED_TO_GUEST', 'APPROVED_WAIVED'))
+);
+
+-- 4.10 Omnichannel Concierge Requests, Traces & SLA Escalation (GX-01 / PMS-17)
+CREATE TABLE guest_concierge_request (
+    request_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id          UUID REFERENCES reservation_master(reservation_id),
+    unit_id                 UUID REFERENCES physical_unit(unit_id),
+    source_channel          VARCHAR(24) NOT NULL CHECK (source_channel IN ('GUEST_APP', 'WHATSAPP', 'PBX_CALL', 'IN_STAY_PULSE_GX10')),
+    request_category        VARCHAR(24) NOT NULL CHECK (request_category IN ('HK_AMENITY', 'CMMS_FAULT', 'BELL_LUGGAGE', 'VIP_SETUP_GX13', 'SERVICE_RECOVERY')),
+    description_text        TEXT NOT NULL,
+    linked_hk_task_id       UUID,
+    linked_cmms_wo_id       UUID,
+    sla_due_at              TIMESTAMPTZ NOT NULL,
+    request_status          VARCHAR(24) NOT NULL DEFAULT 'OPEN'
+);
+
+-- 4.11 Lost & Found Chain-of-Custody Register (GX-12)
+CREATE TABLE lost_and_found_item (
+    found_item_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    found_in_unit_id        UUID REFERENCES physical_unit(unit_id),
+    found_zone_description  TEXT NOT NULL,
+    found_by_user_id        UUID NOT NULL REFERENCES iam_staff_user(user_id),
+    item_photo_uri          TEXT NOT NULL,
+    storage_bin_barcode     VARCHAR(32) NOT NULL,
+    matched_profile_id      UUID REFERENCES golden_profile(profile_id),
+    custody_status          VARCHAR(24) NOT NULL DEFAULT 'IN_STORAGE'
+        CHECK (custody_status IN ('IN_STORAGE', 'CLAIMED_BY_GUEST', 'SHIPPED_COURIER', 'STATUTORY_DISPOSED'))
+);
+
+-- 4.12 Bell Desk Luggage Custody & Queue-Room Auto-Dispatch (OPS-03A)
+CREATE TABLE bell_luggage_custody_tag (
+    luggage_tag_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id          UUID NOT NULL REFERENCES reservation_master(reservation_id),
+    bag_count               SMALLINT NOT NULL,
+    holding_rack_slot       VARCHAR(16),
+    bellboy_user_id         UUID REFERENCES iam_staff_user(user_id),
+    luggage_stage           VARCHAR(32) NOT NULL DEFAULT 'CURB_TAGGED_HOLDING'
+        CHECK (luggage_stage IN ('CURB_TAGGED_HOLDING', 'AUTO_DISPATCHED_ROOM_READY', 'IN_TRANSIT', 'DELIVERED_IN_ROOM', 'DEPARTURE_STORED')),
+    delivered_photo_uri     TEXT
+);
+
+-- 4.13 Valet Parking, Walk-Around Photos & EV Charging (OPS-03B)
+CREATE TABLE valet_vehicle_custody (
+    valet_ticket_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    reservation_id          UUID REFERENCES reservation_master(reservation_id),
+    license_plate           VARCHAR(20) NOT NULL,
+    walk_around_photo_uris  TEXT[] NOT NULL,
+    parking_bay_code        VARCHAR(16) NOT NULL,
+    key_safe_hook_no        SMALLINT NOT NULL,
+    ev_kwh_delivered        NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+    valet_status            VARCHAR(24) NOT NULL DEFAULT 'PARKED'
+        CHECK (valet_status IN ('PARKED', 'SUMMONED_BY_GUEST', 'RETRIEVING', 'DELIVERED_AT_PORCH'))
+);
+
+-- 4.14 Airport Transfer & TÜRSAB / U-ETDS Excursion Manifest (GX-11 / GX-07)
+CREATE TABLE transport_shuttle_manifest (
+    manifest_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    transport_type          VARCHAR(24) NOT NULL CHECK (transport_type IN ('VIP_AIRPORT_TRANSFER', 'RESORT_SHUTTLE', 'TURSAB_EXCURSION_GX07')),
+    flight_number           VARCHAR(16),
+    tursab_agency_license   VARCHAR(24),
+    vehicle_d2_cert_no      VARCHAR(24),
+    vehicle_plate           VARCHAR(20) NOT NULL,
+    scheduled_departure_ts  TIMESTAMPTZ NOT NULL,
+    kumanya_lunchbox_count  SMALLINT NOT NULL DEFAULT 0,
+    uetds_transmission_ref  VARCHAR(48)
+);
+
+-- 4.15 Formalized E-Document Invoice & Locked GİB ETTN (FIN-02 / PMS-05-HIST)
 CREATE TABLE e_document_invoice (
     invoice_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     folio_window_id         UUID REFERENCES folio_window(folio_window_id),
     seller_vkn_id           UUID NOT NULL REFERENCES legal_entity_vkn(vkn_id),
-    gib_ettn_uuid           UUID NOT NULL UNIQUE, -- Locked 36-char GİB ETTN
-    document_type           VARCHAR(24) NOT NULL,
-    gib_invoice_number      VARCHAR(16) NOT NULL UNIQUE, -- e.g. 'EFO2026000001482'
-    fiscal_document_ts      TIMESTAMPTZ NOT NULL,        -- True calendar timestamp
-    business_date           DATE NOT NULL,               -- Hotel Night Audit date
-    gib_exemption_code      VARCHAR(16),                 -- e.g. '325' for KDVK 13/l
+    buyer_cari_id           UUID REFERENCES b2b_cari_account(cari_id),
+    gib_ettn_uuid           UUID NOT NULL UNIQUE,
+    document_type           VARCHAR(24) NOT NULL
+        CHECK (document_type IN ('TEMEL_E_FATURA', 'TICARI_E_FATURA', 'E_ARSIV', 'E_IADE', 'GIDER_PUSULASI', 'AIDAT_MAKBUZU')),
+    gib_invoice_number      VARCHAR(16) NOT NULL UNIQUE,
+    fiscal_document_ts      TIMESTAMPTZ NOT NULL,
+    business_date           DATE NOT NULL,
+    earliest_checkout_date  DATE, -- Enforces VUK 231/5 <= 7 days & same month on batch agency invoices
+    gib_exemption_code      VARCHAR(16),
     already_sent_to_gib     BOOLEAN NOT NULL DEFAULT TRUE,
-    panoptes_ext_ref_uid    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(), -- Logo REST API idempotency key
+    refund_workflow_state   VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (refund_workflow_state IN ('ACTIVE', 'CANCELLED_IN_8D_WINDOW', 'GIDER_PUSULASI_REFUNDED', 'AWAITING_BUYER_E_IADE', 'E_IADE_MATCHED')),
+    panoptes_ext_ref_uid    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     logo_sync_status        VARCHAR(24) NOT NULL DEFAULT 'PENDING'
         CHECK (logo_sync_status IN ('PENDING', 'PUSHED_VERIFIED', 'RETRY_QUEUED', 'PRIOR_PERIOD_ADJUSTED')),
-    logo_logical_ref        INTEGER -- Returned by Logo REST API upon commit
-);
-```
-
----
-
-## 7. Domain 5: Deeded Timeshare (*Devremülk*), `TKHK` Cooling-Off, *Nama Yazılı Senet* & Dual HOA (`Dept 15`)
-
-```sql
--- =============================================================================
--- 5.1 TIMESHARE PERIOD CALENDAR & INTEGER RATIONAL SHARE CONSERVATION (TS-01..04)
--- =============================================================================
-CREATE TYPE timeshare_legal_regime_enum AS ENUM (
-    'KMK_634_DEED_MIN_15D',   -- Requires period_nights >= 15 under 634 KMK Art. 59
-    'TKHK_6502_RIGHT_TO_USE'  -- Contractual Devre Tatil / Club membership (7d / Points)
+    logo_logical_ref        INTEGER
 );
 
-CREATE TABLE timeshare_deed_contract (
-    ts_contract_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    contract_no             VARCHAR(24) NOT NULL UNIQUE,
-    legal_regime            timeshare_legal_regime_enum NOT NULL,
-    unit_id                 UUID NOT NULL REFERENCES physical_unit(unit_id),
-    annual_period_no        SMALLINT NOT NULL,
-    period_nights           SMALLINT NOT NULL,
-    share_numerator         SMALLINT NOT NULL, -- Exact integer numerator (e.g. 1)
-    share_denominator       SMALLINT NOT NULL, -- Exact integer denominator (e.g. 24 or 52)
-    buyer_profile_id        UUID NOT NULL REFERENCES golden_profile(profile_id),
-    contract_currency       CHAR(3) NOT NULL DEFAULT 'TRY', -- Decree 32: TRY mandatory for TR residents
-    total_contract_price    NUMERIC(18, 2) NOT NULL,
-    signed_at               TIMESTAMPTZ NOT NULL,
-    all_3_statutory_docs_ok BOOLEAN NOT NULL DEFAULT FALSE, -- Ön Bilgilendirme + Sözleşme + Cayma Formu
-    docs_delivered_at       TIMESTAMPTZ,
-    cooling_off_ends_at     TIMESTAMPTZ NOT NULL, -- T_docs + 14d (or T_sign + 1yr + 14d if docs missing)
-    contract_status         VARCHAR(32) NOT NULL DEFAULT 'COOLING_OFF_LOCKED'
-        CHECK (contract_status IN (
-            'COOLING_OFF_LOCKED',
-            'WITHDRAWN_CAYMA_14D',
-            'ACTIVE_MATURED',
-            'CAYMA_AFTER_UNLOCK_REVERSED',
-            'DEFAULT_LEGAL_FOLLOWUP'
-        )),
-    CONSTRAINT chk_kmk_59_min_15_days
-        CHECK (legal_regime <> 'KMK_634_DEED_MIN_15D' OR period_nights >= 15),
-    CONSTRAINT chk_valid_rational_share
-        CHECK (share_numerator > 0 AND share_numerator <= share_denominator)
+-- 4.16 City Ledger (AR) Open Items & Pro-Rata Kur Farkı Settlement (FIN-05)
+CREATE TABLE city_ledger_ar_settlement (
+    settlement_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    invoice_id              UUID NOT NULL REFERENCES e_document_invoice(invoice_id),
+    cari_id                 UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    logo_bank_voucher_ref   INTEGER NOT NULL, -- Pulled from Logo REST API 102 Banka Tahsilatı
+    invoice_fx_rate         NUMERIC(18, 6) NOT NULL,
+    payment_fx_rate         NUMERIC(18, 6) NOT NULL,
+    settled_fx_amount       NUMERIC(18, 2) NOT NULL,
+    realized_kur_farki_try  NUMERIC(18, 2) NOT NULL,
+    pro_rata_kdv_10_try     NUMERIC(18, 2) NOT NULL DEFAULT 0.00, -- KDVK Art. 24/c underlying rate match
+    pro_rata_kdv_20_try     NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    kur_farki_invoice_id    UUID REFERENCES e_document_invoice(invoice_id)
 );
 
--- =============================================================================
--- 5.2 TKHK ART. 4(5) NAMA YAZILI SENET VAULT & ART. 19 ACCELERATION (TS-05)
--- =============================================================================
-CREATE TABLE promissory_senet_note (
-    senet_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    ts_contract_id          UUID NOT NULL REFERENCES timeshare_deed_contract(ts_contract_id),
-    installment_seq_no      SMALLINT NOT NULL, -- Strictly 1 note per single installment date
-    total_installments      SMALLINT NOT NULL,
-    note_legal_form         VARCHAR(24) NOT NULL DEFAULT 'NAMA_YAZILI_CIRO_EDILEMEZ'
-        CHECK (note_legal_form = 'NAMA_YAZILI_CIRO_EDILEMEZ'), -- TKHK Art. 4(5) hard invariant
-    due_date                DATE NOT NULL,
-    amount_try              NUMERIC(18, 2) NOT NULL,
-    custody_status          VARCHAR(40) NOT NULL DEFAULT 'PRINTED_AWAITING_SIGNATURE'
-        CHECK (custody_status IN (
-            'PRINTED_AWAITING_SIGNATURE',
-            'IN_PROPERTY_SAFE',
-            'DEPOSITED_FOR_COLLECTION', -- Tahsil Vekaleti (never commercial endorsement)
-            'COLLECTED_PAID',
-            'EARLY_WIRE_BANK_RECALL_URGENT',
-            'RETURNED_TO_BUYER',
-            'OVERDUE_1',
-            'OVERDUE_2_ELIGIBLE_FOR_TKHK19_WARNING',
-            'WARNING_SENT_30D_CURE_WAIT',
-            'ACCELERATED_LEGAL_FOLLOWUP'
-        )),
-    UNIQUE (ts_contract_id, installment_seq_no)
-);
-
--- =============================================================================
--- 5.3 DUAL-MODE HOA AIDAT & RENTAL POOL TRI-PARTY MAHSUP (TS-08B / TS-10)
--- =============================================================================
-CREATE TABLE rental_pool_consignment_payout (
-    payout_id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    ts_contract_id          UUID NOT NULL REFERENCES timeshare_deed_contract(ts_contract_id),
-    owner_profile_id        UUID NOT NULL REFERENCES golden_profile(profile_id),
-    fiscal_year             SMALLINT NOT NULL,
-    tri_party_mandate_signed BOOLEAN NOT NULL DEFAULT TRUE, -- Required for Aidat Mahsup
-    gross_room_revenue_try  NUMERIC(18, 2) NOT NULL,
-    ota_agency_comm_try     NUMERIC(18, 2) NOT NULL,
-    hk_turnover_fee_try     NUMERIC(18, 2) NOT NULL,
-    operator_mgmt_share_try NUMERIC(18, 2) NOT NULL,
-    net_distributable_try   NUMERIC(18, 2) NOT NULL,
-    aidat_mahsup_offset_try NUMERIC(18, 2) NOT NULL DEFAULT 0.00, -- Clears TS-08B & TS-09 first
-    gvk_stopaj_rate_pct     NUMERIC(5, 2) NOT NULL DEFAULT 0.00,  -- Per-payee Muhtasar detail for Logo
-    gvk_stopaj_amount_try   NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
-    net_bank_payout_try     NUMERIC(18, 2) NOT NULL,
+-- 4.17 Tour Operator & Foreign-OTA Statement Reconciliation & KDV-2 (FIN-12A)
+CREATE TABLE agency_ota_statement_recon (
+    recon_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cari_id                 UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    statement_month         CHAR(7) NOT NULL, -- 'YYYY-MM'
+    gross_booking_amt_try   NUMERIC(18, 2) NOT NULL,
+    eb_advance_deducted_try NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    commission_net_try      NUMERIC(18, 2) NOT NULL,
+    domestic_kdv_191_try    NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    foreign_ota_kdv2_360_try NUMERIC(18, 2) NOT NULL DEFAULT 0.00, -- Sorumlu Sıfatıyla KDV-2 (20%)
     logo_ext_ref_uid        UUID NOT NULL UNIQUE DEFAULT gen_random_uuid()
 );
-```
 
----
-
-## 8. Domain 6: F&B POS, Nested Recipe BOM, `FEFO` Physical Lots vs. Accounting Valuation (`Depts 09, 10, 14`)
-
-```sql
--- =============================================================================
--- 6.1 ITEM MASTER, VENDOR-BRAND ALLERGENS & MOVING WEIGHTED AVERAGE COST (WMS-04/11)
--- =============================================================================
-CREATE TABLE wms_sku_master (
-    sku_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    sku_code                VARCHAR(32) NOT NULL UNIQUE,
-    sku_name_tr             TEXT NOT NULL,
-    stocking_uom            VARCHAR(16) NOT NULL, -- 'KG', 'LITER', 'PIECE'
-    recipe_uom              VARCHAR(16) NOT NULL, -- 'GRAM', 'CL', 'PORTION'
-    stock_to_recipe_factor  NUMERIC(12, 4) NOT NULL,
-    base_allergen_mask      BIT(14) NOT NULL DEFAULT B'00000000000000', -- 14 major EU/Turkish allergens
-    moving_weighted_avg_try NUMERIC(18, 4) NOT NULL DEFAULT 0.0000,     -- Financial valuation synced to Logo
-    logo_inventory_gl_code  VARCHAR(32) NOT NULL, -- e.g. '150.01.004'
-    logo_cogs_gl_code       VARCHAR(32) NOT NULL  -- e.g. '740.01.004'
+-- 4.18 Bank POS Valör Calendar & KVKK-Safe Chargeback Dossier (FIN-04)
+CREATE TABLE bank_pos_valor_settlement (
+    pos_trx_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    folio_entry_id          UUID REFERENCES folio_ledger_entry(entry_id),
+    bank_terminal_id        VARCHAR(24) NOT NULL,
+    gross_swipe_amt_try     NUMERIC(18, 2) NOT NULL,
+    mdr_commission_pct      NUMERIC(5, 2) NOT NULL,
+    expected_valor_date     DATE NOT NULL,
+    chargeback_case_status  VARCHAR(24) NOT NULL DEFAULT 'NONE'
+        CHECK (chargeback_case_status IN ('NONE', 'DOSSIER_COMPILED_NO_KBS', 'WON', 'LOST'))
 );
 
--- Physical Depot Lot Table: Picked by FEFO (expiry_date ASC), valued by Moving Weighted Average / FIFO
-CREATE TABLE wms_depot_physical_lot (
-    lot_id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    depot_id                UUID NOT NULL,
-    sku_id                  UUID NOT NULL REFERENCES wms_sku_master(sku_id),
-    vendor_brand_name       TEXT,
-    lot_allergen_mask       BIT(14) NOT NULL, -- Overrides/unions with base_allergen_mask on WMS-02 dock intake
-    received_date           DATE NOT NULL,
-    expiry_date_skt         DATE NOT NULL,    -- Drives FEFO picking order
-    qty_on_hand_stock_uom   NUMERIC(18, 4) NOT NULL CHECK (qty_on_hand_stock_uom >= 0),
-    lot_purchase_unit_cost  NUMERIC(18, 4) NOT NULL
+-- 4.19 Commercial Retail Tenant Leases (Models A, B & C, FIN-17)
+CREATE TABLE retail_tenant_lease_contract (
+    lease_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_cari_id          UUID NOT NULL REFERENCES b2b_cari_account(cari_id),
+    shop_unit_id            UUID NOT NULL REFERENCES physical_unit(unit_id),
+    commercial_model         VARCHAR(16) NOT NULL
+        CHECK (commercial_model IN ('MODEL_A_OWN_VKN_CLEARING', 'MODEL_B_RESORT_VKN_CONCESSION', 'MODEL_C_BASE_OR_TURNOVER_RENT')),
+    monthly_base_rent_try   NUMERIC(18, 2) NOT NULL DEFAULT 0.00,
+    turnover_rent_pct       NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
+    clearing_fee_pct        NUMERIC(5, 2) NOT NULL DEFAULT 2.50
 );
 
-CREATE INDEX idx_wms_lot_fefo_pick
-    ON wms_depot_physical_lot (depot_id, sku_id, expiry_date_skt ASC)
-    WHERE qty_on_hand_stock_uom > 0;
-```
-
----
-
-## 9. Domain 7: 5D Thermal Spa, *Aile Banyoları* Refill Pool, Health Tourism Gate & HR *Denkleştirme* (`Depts 11, 12, 17`)
-
-```sql
--- =============================================================================
--- 7.1 5D THERMAL SPA & AILE BANYOLARI GEOTHERMAL REFILL POOL (SPA-01 / SPA-05)
--- =============================================================================
-CREATE TABLE spa_appointment_booking (
-    spa_booking_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    guest_profile_id        UUID NOT NULL REFERENCES golden_profile(profile_id),
-    service_id              UUID NOT NULL,
-    cabin_resource_id       UUID NOT NULL,
-    treatment_range         TSTZRANGE NOT NULL,
-    turnaround_clean_range  TSTZRANGE NOT NULL, -- Includes 15m sanitize or 25m Aile Banyosu drain/refill
-    requires_thermal_refill BOOLEAN NOT NULL DEFAULT FALSE,
-    refill_window_range     TSTZRANGE,          -- Checked against max concurrent geothermal header flow
-    booking_status          VARCHAR(32) NOT NULL,
-    -- Prevents double-booking the physical cabin during treatment OR sanitization tail
-    EXCLUDE USING gist (
-        cabin_resource_id WITH =,
-        tstzrange(lower(treatment_range), upper(turnaround_clean_range), '[)') WITH &&
-    ) WHERE (booking_status NOT IN ('CANCELLED', 'NO_SHOW'))
-);
-
--- =============================================================================
--- 7.2 8-POINT INTERNATIONAL HEALTH TOURISM KDV 13/L GATE (SPA-04)
--- =============================================================================
-CREATE TABLE health_tourism_exemption_dossier (
-    dossier_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    folio_window_id         UUID NOT NULL UNIQUE REFERENCES folio_window(folio_window_id),
-    patient_profile_id      UUID NOT NULL REFERENCES golden_profile(profile_id),
-    clinic_vkn_id           UUID NOT NULL REFERENCES legal_entity_vkn(vkn_id),
-    citizenship_country     CHAR(2) NOT NULL CHECK (citizenship_country <> 'TR'),
-    holds_tr_ykn_residence  BOOLEAN NOT NULL CHECK (holds_tr_ykn_residence = FALSE),
-    days_in_tr_last_365d    SMALLINT NOT NULL CHECK (days_in_tr_last_365d < 180),
-    passport_no             VARCHAR(32) NOT NULL,
-    foreign_home_address    TEXT NOT NULL,
-    entry_stamp_scan_uri    TEXT NOT NULL,
-    licensed_clinic_premise BOOLEAN NOT NULL CHECK (licensed_clinic_premise = TRUE),
-    service_class           VARCHAR(24) NOT NULL CHECK (service_class IN ('PREVENTIVE', 'CURATIVE', 'REHABILITATIVE_FTR')),
-    gib_exemption_code      VARCHAR(8) NOT NULL DEFAULT '325',
-    physician_approved_by   UUID NOT NULL,
-    auditor_approved_by     UUID NOT NULL
-);
-
--- =============================================================================
--- 7.3 HR TOURISM DENKLESTIRME & ZERO-SALARY-PII ADVANCE CEILING (HR-01..07)
--- =============================================================================
-CREATE TABLE hr_employee_operational_card (
-    employee_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tckn_no                 CHAR(11) NOT NULL UNIQUE,
-    sgk_ise_giris_bildirge  VARCHAR(32) NOT NULL, -- Mandatory gate before shift assignment in HR-01/SLS-02
-    birth_date              DATE NOT NULL,
-    is_under_18_intern      BOOLEAN NOT NULL DEFAULT FALSE, -- Blocks night work (20:00-06:00) & overtime
-    department_code         VARCHAR(8) NOT NULL,
-    mifare_pdks_badge_uid   VARCHAR(32) NOT NULL UNIQUE,
-    tis_union_active        BOOLEAN NOT NULL DEFAULT FALSE, -- False = max 4m Denklestirme; True = up to 6m
-    denklestirme_bank_hours NUMERIC(7, 2) NOT NULL DEFAULT 0.00,
-    ytd_overtime_hours      NUMERIC(6, 2) NOT NULL DEFAULT 0.00 CHECK (ytd_overtime_hours <= 270.00),
-    max_advance_limit_try   NUMERIC(18, 2) NOT NULL DEFAULT 0.00 -- Pulled from Logo REST API (zero base salary PII)
+-- 4.20 Transactional Integration Outbox & Dead-Letter Queue (EXEC-06A)
+CREATE TABLE integration_transactional_outbox (
+    outbox_id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    target_system           VARCHAR(24) NOT NULL
+        CHECK (target_system IN ('LOGO_REST_API', 'GIB_SPECIAL_INTEGRATOR', 'EGM_JANDARMA_KBS', 'OTA_CHANNEL_SWITCH', 'IYS_GATEWAY', 'HOTSPOT_5651')),
+    idempotency_key         VARCHAR(128) NOT NULL UNIQUE,
+    payload_jsonb           JSONB NOT NULL,
+    delivery_status         VARCHAR(24) NOT NULL DEFAULT 'PENDING'
+        CHECK (delivery_status IN ('PENDING', 'IN_FLIGHT_QUERY_BEFORE_RETRY', 'DELIVERED_ACK', 'DEAD_LETTER_REPAIR_QUEUE')),
+    retry_count             SMALLINT NOT NULL DEFAULT 0,
+    next_retry_at           TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    last_error_detail       TEXT,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 ```
 
 ---
 
-## 10. Step 4A Verification Summary
-* **Database Engine:** PostgreSQL 16+ with `btree_gist` range exclusion constraints (`unit_inventory_day_lock`, `rate_plan_child_age_bracket`, `statutory_tax_rate_schedule`, `spa_appointment_booking`).
-* **Next File in Sequence:** [`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md) (Complete 2-Way `Logo REST API` JSON Contracts, `Kale Kilit` Smart Lock & MIFARE SDK Payloads, Direct OTA / `SAN TSG` / Self-Hosted PCI Vault Contracts, and `KBS` / `UBL-TR` / `GMP-3` Statutory Wire Payloads).
+## 6. Continuation to Step 4A Part 2 (`Domains 5–9: Remaining 62 Tables`)
+See **[`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md)** for the remaining **62 canonical PostgreSQL 16+ tables** (`Depts 07–15, 17–20`).

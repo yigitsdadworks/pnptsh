@@ -1,0 +1,137 @@
+# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+## Step 4C: Edge-to-Cloud Mastership Matrix, Internal Event Bus, Real-Time WebSocket Topology, Failure-Recovery Sagas, Fast Terminal Auth & Cryptographic Key Hierarchy
+
+> **Architectural Scope of Step 4C:**
+> Completes the internal distributed-systems architecture connecting the **124 Canonical PostgreSQL Tables (`STEP_4A` Part 1 & 2)** and the **External Wire Contracts (`STEP_4B`)**:
+> 1. **Table-by-Table Edge vs. Cloud Write Mastership & Split-Horizon Mobile Routing**
+> 2. **Internal Domain Event Bus Catalog & Real-Time WebSocket Pub/Sub Channels**
+> 3. **4 Multi-System Failure-Recovery Sagas (`GMP-3 YN ÖKC`, `GİB + Logo`, `Kale Kilit`, `CAYMA_AFTER_UNLOCK`)**
+> 4. **Shared Terminal Fast Badge/PIN Switching (`<200ms`), Scoped RBAC/ABAC (`157 Roles`), and 3-Tier Cryptographic Key Management (`PCI Vault + KVKK Crypto-Shredding + MIFARE Sector Diversification`)**
+
+---
+
+## 1. Table-by-Table Edge vs. Cloud Mastership & Split-Horizon Routing
+
+### 1.1 Write-Authority Classification Across All 124 Tables
+To prevent distributed write conflicts between the on-site **Local Facility Edge Server (`10.10.0.10`)** and the **Cloud Plane**, every table in `STEP_4A` belongs to one of three strict replication classes:
+
+| Replication Class | Authoritative Write Master | Covered Table Groups (`124 Tables`) | WAN Outage & Reconnection Behavior |
+| :--- | :--- | :--- | :--- |
+| **`CLASS 1: EDGE-AUTHORITATIVE` (`84 Tables`)** | **Local Facility Edge Server (`Active/Passive HA Pair`)** | All physical room states (`physical_unit`), check-ins/stays (`reservation_stay_occupant`), `Kale Kilit` & MIFARE passes (`credential_media_pass`), `N`-Window Folios & ledger entries (`folio_window`, `folio_ledger_entry`, `package_allowance_ledger`), Cashier shifts (`cashier_shift_session`), Night Audit (`night_audit_run_log`), all POS & KDS tables (`pos_*`, `buffet_*`, `bar_*`), all `WMS` physical lots & receiving (`wms_*`), all Spa execution & turnstile states (`spa_cabin_resource`, `gender_zone_transition_log`), all HK, `CMMS`, Gate, Security, Infirmary, and `PDKS` punch tables. | Writes execute locally at `< 2 ms` with **zero internet dependency**. Changes stream asynchronously to the Cloud Replica via PostgreSQL Logical Replication (`WAL`) for executive BI (`EXEC-01A/02`) and off-site backup. |
+| **`CLASS 2: CLOUD-AUTHORITATIVE` (`22 Tables`)** | **Cloud CRS & Governance Plane** | Channel Manager connections & mappings (`channel_manager_connection`, `channel_sku_mapping`), B2B Tour Operator tariffs, `EB` tiers, `SPO`s & allotments (`b2b_*`), `PMS-14-INB` inbound voucher queue, `MKT-01` campaign & `İYS` logs (`outbound_iys_message_dispatch_log`), and multi-property templates (`EXEC-12`). | Replicated down to the Facility Edge Server as read-only local caches every `5 seconds`. During a WAN drop, Edge reads the last cached B2B contract/rate tables locally. |
+| **`CLASS 3: LEASE-PARTITIONED / SPLIT-MASTER` (`18 Tables`)** | **Disjoint Lease Quotas (`Edge 20% Lease vs. Cloud 80% Lease`)** | `reservation_master`, `unit_inventory_day_lock`, `rms_daily_rate_restriction_grid`, `pay_by_link_intent`, `golden_profile`, `ts_annual_usage_election`, `spa_appointment_booking`, `e_document_invoice` (`partitioned by 3-char series prefix: EFO/EPS on Edge vs. WEB on Cloud`). | During normal WAN connectivity, Cloud mutations proxy through the Edge primary lock table (`< 25 ms`). If WAN drops (`> 6s`), Edge consumes strictly from `edge_offline_lease_pct` (`20%`) and Cloud consumes strictly from the remaining `80% Cloud Lease`, guaranteeing **zero colliding room or invoice numbers**. |
+
+---
+
+### 1.2 Split-Horizon DNS Routing for the Guest & Owner SuperApp (`APP-01..08`)
+A critical hospitality failure occurs when an in-house guest sitting by the thermal pool connected to **Resort Campus Wi-Fi** tries to view their folio (`APP-03`), freeze a lost child wristband (`APP-03`), or order Cabana food (`APP-06`) during an external ISP fiber cut.
+* **Split-Horizon DNS Resolution (`api.panoptes.narven.com`):**
+  1. **On Resort Campus Wi-Fi (`VLAN_GUEST`):** Campus DNS resolves `api.panoptes.narven.com` directly to the **Local Facility Edge Server DMZ Ingress (`10.10.0.10:443`)** with a local TLS certificate. Even if external internet is completely severed, in-house guests on Resort Wi-Fi can check their live folio, freeze wristbands, summon their valet car (`OPS-03B`), and place QR orders (`APP-06`) at `< 5 ms` LAN speed.
+  2. **On External Cellular `4G / 5G` or Home Broadband:** Public DNS resolves `api.panoptes.narven.com` to the **Panoptes Cloud Gateway**, which serves cached owner/guest views and routes live mutations over the persistent mTLS WireGuard tunnel to the Facility Edge Server.
+
+---
+
+## 2. Internal Domain Event Bus & Real-Time WebSocket Topology
+
+### 2.1 Transactional Outbox $\rightarrow$ Internal Event Bus Catalog
+All cross-departmental side effects are driven by a PostgreSQL `LISTEN/NOTIFY` + durable `internal_domain_events` table committed in the **exact same database transaction** as the triggering state change:
+
+| Domain Event (`Committed in DB Tx`) | Producer Screen | Subscribed Idempotent Consumers (`Executed Within < 250 ms`) |
+| :--- | :--- | :--- |
+| **`StayCheckedInEvent`** | `PMS-03`, `APP-02`, `KSK-01` | 1. **`PMS-04`:** Encodes `Kale Kilit` card / MIFARE wristband (`ACTIVE` or `HELD_UNTIL_ROOM_READY`).<br>2. **`EXEC-06A (KBS)`:** Queues per-occupant `GIRIS_BILDIRIMI` XML.<br>3. **`EXEC-06A (5651)`:** Activates guest room Wi-Fi hotspot credentials.<br>4. **`TS-09`:** Records check-in utility sub-meter baseline index (`for Devremülk/Residence`).<br>5. **`GX-10`:** Schedules `T + 4h` Day-1 In-Stay Comfort Pulse. |
+| **`UnitMarkedInspectedEvent`** | `OPS-02`, `OPS-01` | 1. **`PMS-01`:** Updates `hk_condition_status = INSPECTED`.<br>2. **`PMS-07` (`If Queue Room Waiting`):** Flips `credential_media_pass.scope_1_door_status = ACTIVE`, arms online turnstiles/wall-updaters with `kale_sector_write_back`, dispatches Bellboy (`OPS-03A` `AUTO_DISPATCHED_ROOM_READY`), and sends `"Your Room #204 is Ready!"` (`STRICT_TRANSACTIONAL`). |
+| **`SharerOrStayCheckedOutEvent`** | `PMS-03-OUT`, `APP-08` | 1. **`PMS-04`:** Immediately revokes departing `stay_id`'s `Scope 1 (Door)` and `Scope 2 (POS)` permissions (`leaving any remaining sharers active`).<br>2. **`OPS-01` (`If Last Occupant`):** Transitions `fo_occupancy_status = VACANT`, `hk_condition_status = DIRTY` and spawns turnover cleaning task.<br>3. **`EXEC-06A (KBS)`:** Queues `CIKIS_BILDIRIMI` XML.<br>4. **`KSK-01` & `5651`:** Wipes in-room Smart TV session and revokes Wi-Fi login. |
+| **`CMMSWorkOrderCompletedEvent`** | `OPS-05` | 1. **Occupancy-Preserving Interlock:** Checks `physical_unit.fo_occupancy_status`:<br>   • If `OCCUPIED` $\rightarrow$ sets `OCCUPIED + DIRTY` and spawns `15m POST_CMMS_TOUCHUP` task in `OPS-01`.<br>   • If `VACANT` $\rightarrow$ sets `VACANT + DIRTY` and spawns full turnover cleaning task in `OPS-01`. |
+| **`LogoBankWireSyncedEvent`** | `FIN-01` (`2-Way Pull`) | 1. **`TS-04` (`If Contract in Days 1..14`):** Fires Mandatory Immediate Return Wire Alert.<br>2. **`TS-05` (`If Senet at Bank`):** Transitions note to `EARLY_WIRE_BANK_RECALL_URGENT` and alerts Finance.<br>3. **`FIN-05` (`If FX Agency Invoice`):** Computes pro-rata `10% / 20% / 0%` *Kur Farkı* `e-Fatura`.<br>4. **`PMS-02-DEP` / `TS-08B`:** Clears reservation deposit or HOA *Aidat* installment. |
+| **`EmployeeExitedEvent`** | `HR-08` | 1. **`EXEC-07` & `FNB-01`:** Revokes web session & POS quick-PIN.<br>2. **`SEC-04`:** Revokes MIFARE badge on all online turnstiles and prompts Security to encode a `Kale Kilit` Floor Sequence-Bump Cancellation Card if the staff member held an offline master card. |
+
+---
+
+### 2.2 Real-Time WebSocket Channels & Reconnect Catch-Up Protocol
+Every live operational screen subscribes to a scoped WebSocket room (`wss://edge-local.panoptes.internal:9443/ws`) carrying a monotonic per-channel `ws_seq_id`:
+* `ws:campus:{id}:tape-chart` (`PMS-01`, `PMS-07`): Pushes room occupancy/HK pill diffs and Lock-Off exclusions in `< 50 ms`.
+* `ws:outlet:{id}:kds:{station}` (`FNB-02`, `FNB-05`, `SLS-02`): Pushes Course-Paced firing tickets, flashing crimson `ALLERGY_CLEAN_STATION` alerts, `86` portion countdowns, and `BEO` Redline diffs.
+* `ws:spa:aile-banyolari` (`SPA-05`): Pushes 6-state suite countdowns, `T-10m` warnings, and 5D Geothermal Refill queue slots.
+* `ws:security:emergency-muster` (`SEC-05`, `GX-02`): Synchronizes real-time `[SAFE / ACCOUNTED FOR]` taps across all assembly-point tablets.
+* **Tablet Sleep/Wake Catch-Up:** When a tablet wakes from Wi-Fi sleep, it sends `{ "last_seen_ws_seq_id": 48190 }`; the Edge server replays all missed delta frames from its 10,000-event ring buffer (or triggers a clean state snapshot fetch if gap $> 10,000$).
+
+---
+
+## 3. Distributed Hardware & External API Failure-Recovery Sagas
+
+### 3.1 Saga 1: `GMP-3 YN ÖKC / EFT-POS` Split-Brain Settlement Recovery (`PMS-06 / FNB-01`)
+**Failure Scenario:** A guest taps their credit card on the physical `YN ÖKC / EFT-POS` terminal for `12,500 TRY`. The bank approves the charge, **and then the receipt paper jams or the LAN cable drops before Panoptes receives the TCP/IP `GMP-3` completion packet**.
+```mermaid
+sequenceDiagram
+    participant C as Cashier Screen (PMS-06 / FNB-01)
+    participant E as Edge Hardware Agent (GMP-3)
+    participant T as Physical YN ÖKC / EFT-POS Terminal
+    C->>E: 1. Initiate Card Settlement (trx_attempt_uuid = "a81f...", 12,500 TRY)
+    E->>T: 2. GMP-3 Sale Command (ExternalRef = "a81f...")
+    Note over T: Guest taps card -> Bank Approves -> Paper Jam / LAN Drop!
+    E--xC: 3. Socket Timeout after 45s -> Folio Lock set to "PENDING_TERMINAL_RECON"
+    Note over C,E: [Charge Card] button is HARD-LOCKED so cashier cannot double-swipe!
+    E->>T: 4. Automatic GMP-3 QueryLastTransaction(ExternalRef = "a81f...")
+    alt Terminal Confirms Bank Approved (RRN + Fiscal Receipt # Returned)
+        T-->>E: 5a. Status = APPROVED (RRN: 918273, OKC_No: 0042)
+        E->>C: 6a. Commit Folio Credit + Print Duplicate Slip -> Unlock Folio (CLOSED)
+    else Terminal Confirms Aborted / Never Reached Bank
+        T-->>E: 5b. Status = NOT_FOUND / DECLINED
+        E->>C: 6b. Mark Attempt Failed -> Safely Re-Enable [Retry Payment] Button
+    end
+```
+
+---
+
+### 3.2 Saga 2: `e-Fatura` Formalized at GİB (`ETTN` Locked), Rejected by `Logo REST API` (`FIN-01 / FIN-02`)
+**Failure Scenario:** At checkout (`PMS-06`) or batch agency billing (`FIN-05`), the Special Integrator formalizes `EFO2026000001482` with GİB (`ETTN` locked), and then `Logo REST API` returns HTTP 400 (`"GL Account 600.01.099 is blocked or Cari Tax Office name invalid"`).
+* **Compensating Recovery Rules:**
+  1. **Zero GİB Rollback:** Because the invoice is already legally registered with GİB, Panoptes **never** voids or re-issues the GİB invoice.
+  2. **`DEAD_LETTER_REPAIR_QUEUE` (`EXEC-06A / FIN-01`):** The voucher enters `logo_sync_status = RETRY_QUEUED`.
+  3. **1-Click Accounting Mapping Fix & Idempotent Replay:** The Chief Accountant opens `EXEC-06A`, corrects the GL account mapping or updates the `Cari` card via `POST /api/v1/Arps`, and clicks **`[Replay Voucher to Logo with Locked ETTN]`** (`sending the exact same panoptes_ext_ref_uid and ALREADY_SENT_TO_GIB = true`).
+
+---
+
+### 3.3 Saga 3: `PMS-03` Family Check-In + Mid-Batch `Kale Kilit` Encoder Failure (`PMS-04`)
+**Failure Scenario:** Reception checks in a family of 4 (`Room B-204`). Cards 1 and 2 encode cleanly on the USB `Kale Kilit` encoder; Card 3 fails (`defective MIFARE chip`).
+* **Compensating Recovery Rules:**
+  1. The database check-in (`IN_HOUSE`) and `KBS` arrival outbox **are NOT rolled back** (Cards 1 and 2 are already in the father's and mother's hands).
+  2. `PMS-04` marks only Occupant 3's defective credential `REVOKED_DEFECTIVE_CHIP`, preserves the room's `kale_key_seq_counter` (`using Kale's "Duplicate/Join Guest Card" command rather than "New Guest Override" so Cards 1 and 2 are not invalidated at the door lock!`), and encodes a fresh card for Occupant 3 in 1 click.
+
+---
+
+### 3.4 Saga 4: `TS-04 / TS-05` Day-14 Postmarked *Cayma* Notice Arriving on Day 16 (`CAYMA_AFTER_UNLOCK`)
+**Failure Scenario:** A *Devremülk* contract matures at `00:00:01` on Day 15 (`ACTIVE_MATURED`), the buyer pays the down payment and signs 24 *Nama Yazılı Senet* notes on Day 15, and on Day 16 a Notary Withdrawal Notice (*Noter Cayma İhtarnamesi*) arrives postmarked on **Day 14**.
+* **Automated 5-Step Reversal Saga in `TS-04`:**
+  1. **Verify Timely Dispatch:** Compliance Officer uploads the notary scan and enters `notary_dispatch_date <= cooling_off_ends_at`.
+  2. **Transition Contract:** Sets `timeshare_deed_contract.contract_status = CAYMA_AFTER_UNLOCK_REVERSED`.
+  3. **Void & Recall All *Senet* Notes (`TS-05`):** Transitions all 24 notes in `promissory_senet_note` to `RETURNED_TO_BUYER` (and fires an immediate Bank Recall if any note was already placed in `DEPOSITED_FOR_COLLECTION`).
+  4. **Claw Back Sales Commissions (`TS-14`):** Reverses any matured commission lines in `ts_qa_and_commission_ledger` (`CLAWED_BACK_ON_CAYMA`).
+  5. **Statutory 14-Day Refund & Inventory Restore:** Queues a priority refund voucher (`FIN-12 / Logo REST API`) for the Day-15 down payment and releases the `Unit × Period × Share` cell in `TS-01` back to `AVAILABLE`.
+
+---
+
+## 4. Shared Terminal Fast-Switching, Scoped RBAC & Cryptographic Key Hierarchy
+
+### 4.1 `< 200ms` Shared Shift-Terminal Context Switching vs. Supervisor PIN Elevation
+1. **Device-Bound Terminal Session + Fast Staff Switch (`PMS-03, FNB-01, SPA-01`):**
+   * Shared touch terminals authenticate to the Facility Edge Server using a **Hardware Device mTLS Certificate (`device_id = POS_POOL_BAR_01`)**, keeping the WebSocket and `GMP-3 YN ÖKC` connection permanently warm.
+   * When Waiter A finishes ringing an order and Waiter B taps their **Staff MIFARE `DESFire` Badge** (or enters their 4-digit quick PIN), the UI swaps the active `actor_user_id` JWT context in `< 200 ms` without reloading the web page or dropping the WebSocket.
+2. **Single-Action Supervisor Elevation (`Engine 7 — SUPERVISOR_PIN_OVERRIDE`):**
+   * When a receptionist or waiter hits a policy-toggled gate (`e.g., Post-Fire Void in FNB-01 or Complimentary Room Upgrade in PMS-01`), the modal prompts for a **Supervisor Badge Tap / Override PIN + Mandatory Reason Code**.
+   * The Edge Server verifies that the supervisor's `supervisor_override_cap >= financial_impact_try`, signs **only that single atomic database mutation** with `supervisor_authorizer = supervisor_user_id` in `audit_trail_events`, and immediately returns the screen to the frontline staff member's session.
+
+---
+
+### 4.2 Three-Tier Cryptographic Key Hierarchy (`Zero Plaintext Secrets on Disk`)
+To protect cardholder data, `KVKK` personal data, and MIFARE cashless wallets on the Local Facility Edge Server:
+1. **Tier 1 — Self-Hosted Isolated PCI-DSS Vault Keys (`panoptes-pci-vault`):**
+   * Runs in an isolated network namespace accessible only via internal mTLS from `PMS-11` (OTA `VCC` ingest) and `PMS-06` (card settlement).
+   * Encrypts `VCC` PANs using envelope encryption (`Master KEK held in Cloud KMS / local TPM 2.0 + per-card DEK`). Core Panoptes PostgreSQL tables store **only** `tok_vcc_...` tokens.
+2. **Tier 2 — Per-Subject `KVKK` Crypto-Shredding Keys (`subject_encryption_keys`):**
+   * Every `golden_profile` receives a unique 256-bit `DEK` encrypted under the Tenant Master Key.
+   * All PII snapshots inside `audit_trail_events.encrypted_pii_payload` are encrypted with that subject's `DEK`. Deleting `encrypted_dek` upon a `KVKK Art. 7` erasure request renders historical audit PII permanently unreadable across all backups while preserving `event_sha256` hash-chain verification.
+3. **Tier 3 — Diversified MIFARE `DESFire EV3` & `Kale Kilit` Sector Keys (`edge-hardware-agent`):**
+   * Rather than writing a single static master key onto guest wristbands (`which would allow cloning one wristband to forge cashless balances`), `edge-hardware-agent` uses **NXP AN10922 AES-128 Key Diversification**:
+     $$K_{\text{card}} = \text{AES-CMAC}(K_{\text{master}}, \ \text{UID}_{\text{7-byte}} \parallel \text{ApplicationID} \parallel \text{CampusCode})$$
+   * The master key $K_{\text{master}}$ resides strictly inside the reader's Secure Access Module (`SAM AV3`) / Edge TPM 2.0, and all Pre-Paid Wristband Wallet balances are authorized atomically against the Edge PostgreSQL database (`credential_media_pass.prepaid_wallet_bal_try`).
