@@ -1,13 +1,13 @@
 # PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
-## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `63 Tables`)
+## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Dual-Plane AI (`Step 7`), Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `76 Tables`)
 
-> **Architectural Scope of Step 4A (`Part 1 + Part 2 = 125 Canonical Tables across All 20 Departments`):**
-> * **Part 1 (`STEP_4A_DATABASE_SCHEMA_AND_ERD.md` — This File, `63 Tables`):**
->   * **Domain 1 (`Dept 01`):** Multi-VKN Legal Entities, Fiscal Series, Two-Tier Policy Toggles, Tax Registry, RBAC, Maker-Checker & Crypto-Shredding Audit (`11 Tables`)
+> **Architectural Scope of Step 4A (`Part 1 + Part 2 = 150 Canonical Tables across All 20 Departments`):**
+> * **Part 1 (`STEP_4A_DATABASE_SCHEMA_AND_ERD.md` — This File, `76 Tables`):**
+>   * **Domain 1 (`Dept 01 & Step 7 Dual-Plane AI`):** Multi-VKN Legal Entities, Fiscal Series, Two-Tier Policy Toggles, Tax Registry, RBAC, Maker-Checker, Crypto-Shredding Audit, Shift Handover Logbook, Internal Event Bus, Versioned `MetricRegistry`, Local AI Proposal Staging (`ai_action_proposal`), Quarantined Frontier Recommendations (`ai_recommendation`), Structural Export Audit (`structural_export_audit_log`) & Resumable Ingest Sources (`21 Tables`)
 >   * **Domain 2 (`Depts 02 & 05`):** Buildings, Physical Units, Lock-Off `DAG`, Orthogonal States, Inventory Leases, Rate Plans, Completed-Month Child Brackets (`0..215m`), Packages, Season Calendar & Channel Manager (`15 Tables`)
->   * **Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`16 Tables`)
->   * **Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers, City Ledger (`AR`), *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`21 Tables`)
-> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `62 Base + 12 Expanded Operational Tables`):**
+>   * **Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Document History, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`17 Tables`)
+>   * **Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Folio Routing Rules, Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers/Passengers, City Ledger (`AR`), Gross-Bucket *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`23 Tables`)
+> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `74 Tables`):**
 >   * **Domains 5–9 (`Depts 07–15, 17–20`):** Deeded *Devremülk* & `634 KMK` HOA, F&B POS, KDS, Culinary, Butchery & `WMS`, 5D Thermal Spa, *Aile Banyoları*, FTR Clinic, Health Tourism & Recreation, Effort-Credit Housekeeping, Laundry, `CMMS`, Utilities, Security & Infirmary, and `HR` *Puantaj* / *Denkleştirme* / *Lojman*, Digital Channels & `İYS` Marketing.
 
 ---
@@ -278,6 +278,107 @@ CREATE TABLE internal_domain_events (
     payload_jsonb           JSONB NOT NULL,
     published_to_ws         BOOLEAN NOT NULL DEFAULT FALSE,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.16 Database-Backed Versioned Metric Registry (STEP_7 V-003: Single Source of Truth for Dashboards & EXEC-08 Reports)
+CREATE TABLE metric_definition (
+    metric_key              VARCHAR(64) PRIMARY KEY,
+    display_name_i18n_key   VARCHAR(128) NOT NULL,
+    unit_code               VARCHAR(24) NOT NULL,
+    grain_entity            VARCHAR(64) NOT NULL,
+    min_access_tier         VARCHAR(8) NOT NULL DEFAULT 'L1' CHECK (min_access_tier IN ('L1', 'L2', 'L3', 'L4')),
+    active_version_no       INT NOT NULL DEFAULT 1,
+    active_sql_definition   TEXT NOT NULL,
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.17 Append-Only Metric Definition Version History (STEP_7 V-003: Immutable Author, Note & Timestamp Trail)
+CREATE TABLE metric_definition_version (
+    metric_version_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    metric_key              VARCHAR(64) NOT NULL REFERENCES metric_definition(metric_key),
+    version_no              INT NOT NULL,
+    sql_definition          TEXT NOT NULL,
+    author_user_id          UUID NOT NULL REFERENCES iam_staff_user(user_id),
+    author_display_name     VARCHAR(128) NOT NULL,
+    change_note             TEXT NOT NULL,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (metric_key, version_no)
+);
+
+-- 1.18 AI Layer 1 & Layer 2 Human-in-the-Loop Action Proposal Staging (STEP_7: Zero Direct Domain Writes)
+CREATE TABLE ai_action_proposal (
+    proposal_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id               UUID NOT NULL REFERENCES resort_tenant_campus(tenant_id),
+    source_layer            VARCHAR(16) NOT NULL CHECK (source_layer IN ('AI_LAYER_1_TOOL', 'AI_LAYER_2_SWEEP')),
+    tool_or_job_name        VARCHAR(64) NOT NULL,
+    target_department_code  VARCHAR(32) NOT NULL,
+    target_entity_type      VARCHAR(32) NOT NULL,
+    target_entity_code      VARCHAR(64) NOT NULL,
+    proposed_trpc_procedure VARCHAR(128) NOT NULL,
+    proposed_payload_jsonb  JSONB NOT NULL,
+    rationale_summary       TEXT NOT NULL,
+    requested_by_user_id    UUID REFERENCES iam_staff_user(user_id),
+    approval_status         VARCHAR(24) NOT NULL DEFAULT 'PENDING_HUMAN_APPROVAL'
+        CHECK (approval_status IN ('PENDING_HUMAN_APPROVAL', 'APPROVED_AND_EXECUTED', 'REJECTED_BY_USER', 'EXPIRED_UNACTED')),
+    reviewed_by_user_id     UUID REFERENCES iam_staff_user(user_id),
+    reviewed_at             TIMESTAMPTZ,
+    executed_audit_event_id UUID,
+    expires_at              TIMESTAMPTZ NOT NULL,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.19 Quarantined Frontier Encoded Model Recommendations (STEP_7: 20 Optimization Models -> Human Review Inbox)
+CREATE TABLE ai_recommendation (
+    recommendation_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id               UUID NOT NULL REFERENCES resort_tenant_campus(tenant_id),
+    model_id                VARCHAR(32) NOT NULL,
+    model_version           VARCHAR(32) NOT NULL,
+    target_department_code  VARCHAR(32) NOT NULL,
+    target_entity_type      VARCHAR(32) NOT NULL,
+    target_entity_code      VARCHAR(64) NOT NULL,
+    severity_priority       VARCHAR(16) NOT NULL CHECK (severity_priority IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
+    confidence_score        NUMERIC(5, 4) NOT NULL CHECK (confidence_score BETWEEN 0 AND 1),
+    expected_gain_try       NUMERIC(18, 4),
+    expected_gain_metric    VARCHAR(64),
+    delta_feature_summary   JSONB NOT NULL,
+    proposed_action_payload JSONB NOT NULL,
+    quarantine_status       VARCHAR(32) NOT NULL DEFAULT 'QUARANTINED_PENDING_REVIEW'
+        CHECK (quarantine_status IN ('QUARANTINED_PENDING_REVIEW', 'APPROVED_CONVERTED_TO_TASK', 'REJECTED_FALSE_POSITIVE', 'EXPIRED_UNACTED')),
+    reviewed_by_user_id     UUID REFERENCES iam_staff_user(user_id),
+    reviewed_at             TIMESTAMPTZ,
+    realized_gain_try       NUMERIC(18, 4),
+    valid_until             TIMESTAMPTZ NOT NULL,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.20 Structural Export Envelope & Line-by-Line Pre-Send Audit Log (STEP_7 W8-034 / T-563)
+CREATE TABLE structural_export_audit_log (
+    export_id               VARCHAR(64) PRIMARY KEY,
+    installation_id         VARCHAR(64) NOT NULL,
+    schema_version          VARCHAR(16) NOT NULL,
+    total_records_count     INT NOT NULL CHECK (total_records_count >= 0),
+    payload_line_count      INT NOT NULL CHECK (payload_line_count >= 0),
+    has_unregistered_fields BOOLEAN NOT NULL DEFAULT FALSE CHECK (has_unregistered_fields = FALSE),
+    prohibited_key_count    INT NOT NULL DEFAULT 0 CHECK (prohibited_key_count = 0),
+    exact_inspected_json    JSONB NOT NULL,
+    inspected_by_user_id    UUID REFERENCES iam_staff_user(user_id),
+    transmission_status     VARCHAR(24) NOT NULL DEFAULT 'STAGED_FOR_INSPECTION'
+        CHECK (transmission_status IN ('STAGED_FOR_INSPECTION', 'APPROVED_TRANSMITTED', 'ABORTED')),
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- 1.21 Config-Only Resumable External Ingest Source Registry (STEP_7 Acceptance 9 & 10)
+CREATE TABLE external_ingest_source_config (
+    source_key              VARCHAR(64) PRIMARY KEY,
+    tenant_id               UUID NOT NULL REFERENCES resort_tenant_campus(tenant_id),
+    display_name            VARCHAR(128) NOT NULL,
+    endpoint_uri            TEXT NOT NULL,
+    source_kind             VARCHAR(32) NOT NULL CHECK (source_kind IN ('ERP', 'WEATHER_METEO', 'HIGHWAY_FEED', 'OPTIONAL_SCADA', 'BENCHMARK')),
+    poll_cadence            VARCHAR(24) NOT NULL DEFAULT 'HOURLY',
+    field_mapping_jsonb     JSONB NOT NULL,
+    high_water_mark_cursor  VARCHAR(128),
+    is_enabled              BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 ```
 

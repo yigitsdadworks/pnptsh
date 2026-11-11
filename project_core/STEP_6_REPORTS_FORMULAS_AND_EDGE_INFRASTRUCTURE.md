@@ -124,7 +124,7 @@ To ensure receptionists and cashiers operate faster than on legacy desktop PMS a
 * **Form Factor:** 2 $\times$ Compact 1U Rack Servers (`or Enterprise Mini-Servers installed in the Resort Server Room`).
 * **Per-Node Spec (`Node A Primary + Node B Hot Standby`):**
   * **CPU:** 8-Core / 16-Thread Xeon E / Ryzen Pro (`>= 3.4 GHz`).
-  * **Memory:** `64 GB ECC DDR5 RAM` (`32 GB allocated to PostgreSQL 16 shared_buffers/cache; entire 144-table operational dataset fits 100% in RAM`).
+  * **Memory:** `64 GB ECC DDR5 RAM` (`32 GB allocated to PostgreSQL 16 shared_buffers/cache; entire 150-table operational dataset fits 100% in RAM`).
   * **Storage:** `2 × 1 TB Enterprise NVMe SSD in Hardware/ZFS Mirror (RAID-1)` (`< 0.1 ms disk commit latency`).
   * **Power Continuity:** Connected to Resort Dual-Online UPS + Emergency Diesel Generator circuit (`minimum 4 hours local battery runtime for Edge Pair + Core PoE Switches`).
 

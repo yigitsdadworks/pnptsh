@@ -28,16 +28,18 @@ panoptes-hotel/
 │   └── pci-tokenization-vault/         # Isolated zero-middleman PCI-DSS container for OTA VCC & card tokenization (PMS-11)
 ├── packages/
 │   ├── contracts/                      # @panoptes/contracts: zod@^3.24.2 input/output schemas & canonical 192-Screen SCREEN_CATALOGUE
-│   ├── db/                             # @panoptes/db: PostgreSQL 16+ schema, pg@^8.13.3 pool & src/apply-constraints.ts (GiST, RLS, append-only)
+│   ├── db/                             # @panoptes/db: PostgreSQL 16+ schema (150 tables), replicaPrisma (ai_copilot_ro) & src/apply-constraints.ts
 │   ├── kernel/                         # @panoptes/kernel: decimal.js@^10.5.0 Money/Quantity wrappers, actionRegistry, can() RBAC/ABAC & KVKK PII registry
-│   ├── domain/                         # @panoptes/domain: Encapsulated domain modules + the 7 Core Hospitality Engines (Arch Rule 2 enforced)
+│   ├── domain/                         # @panoptes/domain: 7 Core Engines + Step 7 Dual-Plane Intelligence (PanoptesPlaneService, MetricRegistry, ThreeMargins)
 │   ├── ui/                             # @panoptes/ui: React 19 + Radix UI + TanStack Table/Virtual + ECharts 6 + cmdk + Hospitality Kit
 │   ├── connector-logo-rest/            # 2-Way Logo REST API client (idempotent AUXIL_CODE/DOC_NUMBER push + bank-wire/overhead/advance pull)
 │   ├── connector-ota-santsg/           # Native 2-Way Channel Manager (Booking, Expedia, Airbnb, Hotelbeds, SAN TSG, ETS, Jolly, Setur)
 │   └── connector-tr-statutory/         # EGM/Jandarma KBS (dual endpoint), Special Integrator UBL-TR 1.2 (e-Fatura/e-Arsiv/e-Irsaliye/e-Adisyon), IYS
 ├── tests/
 │   ├── arch/arch.test.ts               # Static TypeScript AST gate (enforces Decimal-only math, zero Float, module boundaries & screen/PII registries)
-│   └── db_enforcement.test.ts          # Verifies app_user privilege separation, _append_only ledger triggers & GiST exclusion constraints
+│   ├── ai_layer1_territory.test.ts     # Verifies AI Layer 1 scope, byte-identical refusal & honest MODEL_UNAVAILABLE behavior (Step 7)
+│   ├── wave_8_intelligence_planes.test.ts # Verifies MetricRegistry versioning, ThreeMargins, STRUCTURAL_ALLOWLIST & pre-send review (Step 7)
+│   └── db_enforcement.test.ts          # Verifies app_user & ai_copilot_ro privilege separation, _append_only ledger triggers & GiST constraints
 └── tools/
     ├── elektra-cutover-cli/            # Astral uv Python/TS CLI for ElektraWeb import, Alpha Shadow-Replay & Parity Diff (EXEC-10)
     └── hil-hardware-simulators/        # Software emulators for Logo REST API, Kale Kilit Encoder, GMP-3 YN OKC, KBS & OTA webhooks
