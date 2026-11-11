@@ -1,12 +1,12 @@
 # PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
-## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `62 Tables`)
+## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `63 Tables`)
 
-> **Architectural Scope of Step 4A (`Part 1 + Part 2 = 124 Canonical Tables across All 20 Departments`):**
-> * **Part 1 (`STEP_4A_DATABASE_SCHEMA_AND_ERD.md` — This File, `62 Tables`):**
+> **Architectural Scope of Step 4A (`Part 1 + Part 2 = 125 Canonical Tables across All 20 Departments`):**
+> * **Part 1 (`STEP_4A_DATABASE_SCHEMA_AND_ERD.md` — This File, `63 Tables`):**
 >   * **Domain 1 (`Dept 01`):** Multi-VKN Legal Entities, Fiscal Series, Two-Tier Policy Toggles, Tax Registry, RBAC, Maker-Checker & Crypto-Shredding Audit (`11 Tables`)
 >   * **Domain 2 (`Depts 02 & 05`):** Buildings, Physical Units, Lock-Off `DAG`, Orthogonal States, Inventory Leases, Rate Plans, Completed-Month Child Brackets (`0..215m`), Packages, Season Calendar & Channel Manager (`15 Tables`)
 >   * **Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`16 Tables`)
->   * **Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers, City Ledger (`AR`), *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`20 Tables`)
+>   * **Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers, City Ledger (`AR`), *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`21 Tables`)
 > * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `62 Tables`):**
 >   * **Domains 5–9 (`Depts 07–15, 17–20`):** Deeded *Devremülk* & `634 KMK` HOA (`13 Tables`), F&B POS, KDS, Culinary, Butchery & `WMS` (`19 Tables`), 5D Thermal Spa, *Aile Banyoları*, FTR Clinic, Health Tourism & Recreation (`12 Tables`), Effort-Credit Housekeeping, Laundry, `CMMS`, Utilities, Security & Infirmary (`10 Tables`), and `HR` *Puantaj* / *Denkleştirme* / *Lojman*, Digital Channels & `İYS` Marketing (`8 Tables`).
 

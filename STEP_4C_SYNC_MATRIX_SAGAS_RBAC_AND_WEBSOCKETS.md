@@ -2,7 +2,7 @@
 ## Step 4C: Edge-to-Cloud Mastership Matrix, Internal Event Bus, Real-Time WebSocket Topology, Failure-Recovery Sagas, Fast Terminal Auth & Cryptographic Key Hierarchy
 
 > **Architectural Scope of Step 4C:**
-> Completes the internal distributed-systems architecture connecting the **124 Canonical PostgreSQL Tables (`STEP_4A` Part 1 & 2)** and the **External Wire Contracts (`STEP_4B`)**:
+> Completes the internal distributed-systems architecture connecting the **125 Canonical PostgreSQL Tables (`STEP_4A` Part 1 & 2)** and the **External Wire Contracts (`STEP_4B`)**:
 > 1. **Table-by-Table Edge vs. Cloud Write Mastership & Split-Horizon Mobile Routing**
 > 2. **Internal Domain Event Bus Catalog & Real-Time WebSocket Pub/Sub Channels**
 > 3. **4 Multi-System Failure-Recovery Sagas (`GMP-3 YN ÖKC`, `GİB + Logo`, `Kale Kilit`, `CAYMA_AFTER_UNLOCK`)**
@@ -12,12 +12,12 @@
 
 ## 1. Table-by-Table Edge vs. Cloud Mastership & Split-Horizon Routing
 
-### 1.1 Write-Authority Classification Across All 124 Tables
+### 1.1 Write-Authority Classification Across All 125 Tables
 To prevent distributed write conflicts between the on-site **Local Facility Edge Server (`10.10.0.10`)** and the **Cloud Plane**, every table in `STEP_4A` belongs to one of three strict replication classes:
 
-| Replication Class | Authoritative Write Master | Covered Table Groups (`124 Tables`) | WAN Outage & Reconnection Behavior |
+| Replication Class | Authoritative Write Master | Covered Table Groups (`125 Tables`) | WAN Outage & Reconnection Behavior |
 | :--- | :--- | :--- | :--- |
-| **`CLASS 1: EDGE-AUTHORITATIVE` (`84 Tables`)** | **Local Facility Edge Server (`Active/Passive HA Pair`)** | All physical room states (`physical_unit`), check-ins/stays (`reservation_stay_occupant`), `Kale Kilit` & MIFARE passes (`credential_media_pass`), `N`-Window Folios & ledger entries (`folio_window`, `folio_ledger_entry`, `package_allowance_ledger`), Cashier shifts (`cashier_shift_session`), Night Audit (`night_audit_run_log`), all POS & KDS tables (`pos_*`, `buffet_*`, `bar_*`), all `WMS` physical lots & receiving (`wms_*`), all Spa execution & turnstile states (`spa_cabin_resource`, `gender_zone_transition_log`), all HK, `CMMS`, Gate, Security, Infirmary, and `PDKS` punch tables. | Writes execute locally at `< 2 ms` with **zero internet dependency**. Changes stream asynchronously to the Cloud Replica via PostgreSQL Logical Replication (`WAL`) for executive BI (`EXEC-01A/02`) and off-site backup. |
+| **`CLASS 1: EDGE-AUTHORITATIVE` (`85 Tables`)** | **Local Facility Edge Server (`Active/Passive HA Pair`)** | All physical room states (`physical_unit`), check-ins/stays (`reservation_stay_occupant`), `Kale Kilit` & MIFARE passes (`credential_media_pass`), `N`-Window Folios & ledger entries (`folio_window`, `folio_ledger_entry`, `package_allowance_ledger`), Cashier shifts (`cashier_shift_session`), Night Audit (`night_audit_run_log`), all POS & KDS tables (`pos_*`, `buffet_*`, `bar_*`), all `WMS` physical lots & receiving (`wms_*`), all Spa execution & turnstile states (`spa_cabin_resource`, `gender_zone_transition_log`), all HK, `CMMS`, Gate, Security, Infirmary, and `PDKS` punch tables. | Writes execute locally at `< 2 ms` with **zero internet dependency**. Changes stream asynchronously to the Cloud Replica via PostgreSQL Logical Replication (`WAL`) for executive BI (`EXEC-01A/02`) and off-site backup. |
 | **`CLASS 2: CLOUD-AUTHORITATIVE` (`22 Tables`)** | **Cloud CRS & Governance Plane** | Channel Manager connections & mappings (`channel_manager_connection`, `channel_sku_mapping`), B2B Tour Operator tariffs, `EB` tiers, `SPO`s & allotments (`b2b_*`), `PMS-14-INB` inbound voucher queue, `MKT-01` campaign & `İYS` logs (`outbound_iys_message_dispatch_log`), and multi-property templates (`EXEC-12`). | Replicated down to the Facility Edge Server as read-only local caches every `5 seconds`. During a WAN drop, Edge reads the last cached B2B contract/rate tables locally. |
 | **`CLASS 3: LEASE-PARTITIONED / SPLIT-MASTER` (`18 Tables`)** | **Disjoint Lease Quotas (`Edge 20% Lease vs. Cloud 80% Lease`)** | `reservation_master`, `unit_inventory_day_lock`, `rms_daily_rate_restriction_grid`, `pay_by_link_intent`, `golden_profile`, `ts_annual_usage_election`, `spa_appointment_booking`, `e_document_invoice` (`partitioned by 3-char series prefix: EFO/EPS on Edge vs. WEB on Cloud`). | During normal WAN connectivity, Cloud mutations proxy through the Edge primary lock table (`< 25 ms`). If WAN drops (`> 6s`), Edge consumes strictly from `edge_offline_lease_pct` (`20%`) and Cloud consumes strictly from the remaining `80% Cloud Lease`, guaranteeing **zero colliding room or invoice numbers**. |
 
