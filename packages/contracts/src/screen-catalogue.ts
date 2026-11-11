@@ -16,6 +16,7 @@ export interface ScreenDefinition {
   readonly targetRoles: string;
   readonly formFactor: string;
   readonly operationalSummary: string;
+  readonly requiredPermissionKey?: string;
 }
 
 export const WORKSPACE_SCREEN_COUNT = 129;
@@ -65,6 +66,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "SAP *Workflow Inbox*",
     targetRoles: "GM, CFO, Duty Mgr, Dept Heads",
     formFactor: "Web + Mobile",
+    requiredPermissionKey: "EXEC_TOGGLE_MUTATE",
     operationalSummary: "Pending high-risk mutations (`rebates, rate overrides, contract cancellations`) with `Before vs. After` diffs and 2FA approval/rejection controls.",
   },
   {
@@ -538,6 +540,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Opera *Arrivals* / ElektraWeb *Check-In*",
     targetRoles: "Receptionist, Shift Leader, Lobby Greeter",
     formFactor: "Web Split-View",
+    requiredPermissionKey: "FO_CHECKIN_EXECUTE",
     operationalSummary: "Single-grid family, staggered-sharer & **Day-Use (*G\u00fcn\u00fcbirlik*)** check-in, Passport/ID scan, **policy-toggled child-age discrepancy check**, async per-person `KBS` transmission, and individual early sharer checkout.",
   },
   {
@@ -560,6 +563,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "SALTO *Space* / Opera *Cut Keys*",
     targetRoles: "Receptionist, Shift Leader",
     formFactor: "Web Drawer in `PMS-01/03/08`",
+    requiredPermissionKey: "FO_KEYCARD_ISSUE",
     operationalSummary: "Configures 4 independent scopes per person (`1. Door/Turnstile Access`, `2. POS Spend Cap & Pre-Paid Cashless Wallet Top-Up`, `3. Kids Club Guardian Custody`, `4. Wellness Tier`) with lost-band balance transfer and manual room+ID fallback.",
   },
   {
@@ -571,6 +575,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Opera *Billing (8-Window Folio)* / ElektraWeb *Folyo*",
     targetRoles: "Cashier, Receptionist, Duty Mgr",
     formFactor: "Web Full-Canvas",
+    requiredPermissionKey: "FO_FOLIO_POST",
     operationalSummary: "Side-by-side folio windows driven by **Purpose Templates** (`Resort 4W` vs. `City Corporate`), automated routing rule editor, line split/transfer, pre-auth tracker, and `e-Fatura / e-Ar\u015fiv` preview.",
   },
   {
@@ -758,6 +763,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Opera *HK Mgmt* / Optii / ElektraWeb *Housekeeping*",
     targetRoles: "Exec Housekeeper, Asst Exec HK, Floor Sup",
     formFactor: "Web / Tablet Full-Canvas",
+    requiredPermissionKey: "HK_TURNOVER_READ",
     operationalSummary: "Live departure/dirty/clean/inspected counters, attendant effort-credit bars, route-stable priority bump (`locks Current + Next 1 room`), and `SLEEP/SKIP` discrepancy handshake.",
   },
   {
@@ -769,6 +775,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Mews *HK App* / ElektraWeb *Mobil HK*",
     targetRoles: "Room Attendant, Houseman, Minibar/Demirba\u015f Runner, Floor Sup",
     formFactor: "Mobile Touch PWA",
+    requiredPermissionKey: "HK_STATUS_SET",
     operationalSummary: "Prioritized room queue + 4-tab card (`1. Cleaning & Allergy/Baby Kit Check`, `2. Minibar [Priced or AI Free Mode]`, `3. Policy-Configurable Unit Demirba\u015f Checklist + Photo`, `4. 1-Tap CMMS Fault Report`).",
   },
   {
@@ -835,6 +842,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "HotSOS / MaintainX / ElektraWeb *Teknik Servis*",
     targetRoles: "Chief Engineer, Shift Sup, Technician",
     formFactor: "Web Kanban/Grid + Mobile PWA",
+    requiredPermissionKey: "ENG_WO_CLOSE",
     operationalSummary: "Work-order dispatch board (`Reported -> Assigned -> Spare Part Reserved -> In Repair -> Verified`), direct `PMS-01` `OOO/OOS` hold toggle, asset QR history, and spare-part stock drawdown (`WMS-04`).",
   },
   {
@@ -923,6 +931,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Oracle *Simphony* / Adisyo / ElektraWeb *POS*",
     targetRoles: "Captain, Waiter, Bartender, Outlet Cashier",
     formFactor: "Touch POS + Handheld",
+    requiredPermissionKey: "FNB_ORDER_BILL",
     operationalSummary: "Interactive floorplan map, touch PLU grid (with live portion countdowns), Course 1/2/3 grouping, Package Allowance drawdown, Policy-Toggled Allergy Guard, split check (`by seat/item/1-N`), and `\u00d6KC` + `e-Adisyon` settlement.",
   },
   {
@@ -1099,6 +1108,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Book4Time / TAC / ElektraWeb *Spa*",
     targetRoles: "Spa Receptionist, Spa Dir, Concierge",
     formFactor: "Web Full-Canvas",
+    requiredPermissionKey: "SPA_BOOKING_CREATE",
     operationalSummary: "Pivotable Gantt (`by Cabin, Therapist, or Equipment`), shaded turnaround buffer tails, **Couples / Multi-Therapist booking**, **Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund**, and Package Allowance drawdown.",
   },
   {
@@ -1374,6 +1384,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Materials Control *Receiving* / ElektraWeb *Tesell\u00fcm*",
     targetRoles: "Receiving Clerk, Receiving Sup",
     formFactor: "Rugged Tablet",
+    requiredPermissionKey: "WMS_PO_RECEIVE",
     operationalSummary: "Supplier delivery queue, **policy-toggled Blind SKU list (`PO quantities hidden`)**, weight/count entry (`scale or manual`), core temperature log, and `FEFO` expiry (`SKT`) barcode printer.",
   },
   {
@@ -1627,6 +1638,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "SunSystems / PMI + ElektraWeb *Muhasebe Entegrasyonu*",
     targetRoles: "CFO, Controller, Chief Accountant",
     formFactor: "Web Full-Canvas",
+    requiredPermissionKey: "FIN_OUTBOX_READ",
     operationalSummary: "Live **USALI 12th Ed. P&L (`Schedules 1\u201316 + All-Inclusive`)** with source-folio drill-down, **Daily `TCMB` FX Rate Manager**, GL mapping table, **idempotent operational voucher push** (`respecting Logo e-Defter period locks`), and **reverse `Logo` overhead/payroll/bank-collection pull**.",
   },
   {
@@ -2012,6 +2024,7 @@ export const SCREEN_CATALOGUE: readonly ScreenDefinition[] = [
     competitorBenchmark: "Gate access software",
     targetRoles: "Gate Security Officer, Shift Sup, Bell Captain",
     formFactor: "Gate Touch Terminal + Tablet",
+    requiredPermissionKey: "SEC_GATE_OVERRIDE",
     operationalSummary: "Live arrival/owner plate lookup (`with KVKK retention timer`), visitor ID registration, contractor work-permit check (`OPS-05-PTW`), and delivery truck dock dispatch (`WMS-02`).",
   },
   {

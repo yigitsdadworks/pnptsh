@@ -6,7 +6,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/**/*.test.ts', 'packages/**/*.test.ts'],
-    exclude: [...defaultExclude, 'tests/arch/**', 'tests/e2e/**'],
+    exclude: [...defaultExclude, 'tests/e2e/**'],
     passWithNoTests: true,
     fileParallelism: false,
     testTimeout: 15000,
@@ -15,6 +15,8 @@ export default defineConfig({
     alias: {
       '@panoptes/kernel': path.resolve(__dirname, './packages/kernel/src'),
       '@panoptes/contracts': path.resolve(__dirname, './packages/contracts/src'),
+      '@panoptes/db': path.resolve(__dirname, './packages/db/src'),
+      '@panoptes/domain': path.resolve(__dirname, './packages/domain/src'),
     },
   },
 });

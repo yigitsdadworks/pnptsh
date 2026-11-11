@@ -27,6 +27,7 @@ export interface ActionDefinition {
   maxSingleActorImpactTry?: number;
   isMultiRowScan?: boolean;
   requiresMakerChecker?: boolean;
+  isProposalAction?: boolean;
 }
 
 export interface ActorContext {
@@ -51,6 +52,7 @@ export interface PolicyEvaluationContext {
   financialImpactTry?: number;
   policyToggles?: Record<string, 'ENABLED' | 'DISABLED' | boolean>;
   isTaintedByUntrustedFreeText?: boolean;
+  taintedByUntrustedFreeText?: boolean;
 }
 
 export type CanDenyReason =
@@ -2113,6 +2115,13 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
   }],
 ]);
 
+// Ensure all PROPOSAL actions carry isProposalAction: true
+for (const def of ACTION_REGISTRY.values()) {
+  if (def.mode === 'PROPOSAL') {
+    def.isProposalAction = true;
+  }
+}
+
 /**
  * Resolves or builds a 192-bit role bitmask for an actor.
  */
@@ -2240,7 +2249,8 @@ export function can(
   }
 
   // Gate 9: Indirect Prompt Injection Taint Gate (Blocks proposals if tainted by untrusted free text)
-  if (action.mode === 'PROPOSAL' && context?.isTaintedByUntrustedFreeText) {
+  const isTainted = context?.isTaintedByUntrustedFreeText || context?.taintedByUntrustedFreeText;
+  if ((action.mode === 'PROPOSAL' || action.isProposalAction) && isTainted) {
     return {
       allowed: false,
       reason: 'DENIED_PROMPT_INJECTION_TAINT',
