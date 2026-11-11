@@ -1,14 +1,77 @@
-# PANOPTES ENTERPRISE PLATFORM — ARCHITECTURAL HANDOFF & ARCHIVE GUIDE
+# PANOPTES ENTERPRISE PLATFORM — ARCHITECTURAL HANDOFF & STANDALONE GUIDE
 
-> **CRITICAL CONTEXT-WINDOW & DOCUMENT HYGIENE RULES FOR ALL AGENTS:**
-> 1. **Keep `FINAL_PRODUCT_OUTLINE.md` 100% Pure Product Content:** `/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md` is the live product specification being built step-by-step with the user. **NEVER contaminate `FINAL_PRODUCT_OUTLINE.md` with version history, draft lineage, red-team IDs (`CRITICAL-xx`, `RT-xx`), or references to which model/subagent suggested a change.**
-> 2. **Track All Revisions & Red-Team History in `llm-notes/REVISION_HISTORY.md`:** All prior drafts (`draft-2.md`, `draft-3.md`) and red-team logs (`out-redteam/`) are cataloged in [`llm-notes/REVISION_HISTORY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/REVISION_HISTORY.md).
-> 3. **Do NOT Bulk-Read `llm-notes/archive/`:** All 55 early research specifications (`research001`–`research050`) and archived drafts live in `/Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/`. Never scan or bulk-read `llm-notes/archive/` unless you need to check a specific reference file from the index below.
-> 4. **Model Policy:** **NEVER invoke `opus` or `sonnet` (via CLI or subagent) without a direct, explicit command from the user.**
+> **CRITICAL CONTEXT-WINDOW, WORKFLOW & DOCUMENT HYGIENE RULES FOR ALL AGENTS:**
+> 1. **Keep `FINAL_PRODUCT_OUTLINE.md` 100% Pure Product Content:** [`/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md) is the live master product specification. **NEVER contaminate `FINAL_PRODUCT_OUTLINE.md` with version history, draft lineage, red-team IDs (`CRITICAL-xx`, `RT-xx`, `I-1`, `P-1`), or references to which model/subagent suggested a change.**
+> 2. **Multi-Step Top-Down Methodology (Never Dump the Whole System in One Run):** The Founder intentionally structured this project from **Big Picture $\rightarrow$ Smaller Parts**. Do NOT attempt to write all 192 screen wireframes, state machines, and SQL tables in a single monolithic turn. Work step-by-step and department-by-department with the user.
+> 3. **Reading Comfort & Interactive HTML Polls:** Dense walls of IDE text are fatiguing for the user. Keep chat responses concise and well-structured; when presenting multi-question architectural decisions, generate a clean, high-contrast, eye-friendly HTML poll file (with dark/warm-sepia theme, large typography, and 1-click Markdown export).
+> 4. **Track All Revisions & Red-Team History in `llm-notes/REVISION_HISTORY.md`:** All prior drafts (`draft-2.md`, `draft-3.md`) and red-team logs (`out-redteam/`) are cataloged in [`llm-notes/REVISION_HISTORY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/REVISION_HISTORY.md).
+> 5. **Do NOT Bulk-Read `llm-notes/archive/`:** All 55 early research specifications (`research001`–`research050`) and archived drafts live in `/Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/`. Never scan or bulk-read `llm-notes/archive/` unless you need to check a specific reference file from the index in Section 3 below.
+> 6. **Model Policy:** **NEVER invoke `opus` or `sonnet` (via CLI or subagent) without a direct, explicit command from the user.**
 
 ---
 
-## 1. Retrospective Research Archive Index (`llm-notes/archive/`)
+## 1. Current Project Status & Founder-Approved Architectural Decisions
+
+### 1.1 Where We Are Right Now
+* **Step 1 (`FINAL_PRODUCT_OUTLINE.md`) — COMPLETED & SIGNED OFF:**
+  * [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md) is the **Step 1 Master Catalog** across **20 Departments**, **157 Staff Positions + 8 External Personas**, **Competitor Ecosystem Mapping**, **Operational Tools**, **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)**, and **32 Departmental Report Families (`~200 standard reports in EXEC-08`)**.
+  * Independently audited and verified by Claude Opus 5.5 (`out-redteam/261111-opus-review.md`) and Gemini 4 Carbon (`out-redteam/261111-carbon-review.md`), with all 6 final refinement sets approved by the Founder and applied.
+* **Next Step (`Step 2+` on Antigravity Standalone):**
+  * Drill down from the Step 1 Master Catalog into detailed module/department specifications (workflows, screen layouts/actions, edge cases, and data contracts) **one department or pillar at a time**, using `draft-2.md`, `draft-3.md`, and `llm-notes/archive/` strictly as selective reference material.
+
+### 1.2 The 6 Non-Negotiable Founder Architectural Decisions
+1. **Rollout Strategy (Alpha Test $\rightarrow$ Beta Full `ElektraWeb` Replacement at Narven):**
+   * Panoptes will **NOT** run side-by-side with `ElektraWeb` in production.
+   * It will be validated in **Alpha** at **Narven Thermal Resort & Residence** (using `EXEC-10` Shadow Transaction Replay & Parity Verification) and will **completely replace `ElektraWeb` in Beta** (including seamless overnight transfer of mid-stay `IN-HOUSE` open folios and active `KBS` arrival states).
+   * Scope is a **complete `ElektraWeb` alternative and functional upgrade** across all resort & *Devremülk* operations.
+2. **Native 2-Way Channel Management (`PMS-11`) in Alpha/Beta:**
+   * Channel management is a core pillar of `ElektraWeb` parity and is **included natively in Alpha/Beta**.
+   * Rather than an exaggerated "150+ OTAs", the real market is covered by the **core global OTA/bedbank switches** (`Booking.com, Expedia, Airbnb, Hotelbeds, GDS, Metasearch`) that downstream OTAs pull from, plus the **3–4 major local Turkish channels/switches** (`ETS, Jolly, Setur, Tatilbudur, Sejour, Paximum`).
+3. **Statutory Accounting & Payroll Boundary (`Logo / Mikro` Stays Indefinitely):**
+   * Official statutory tax accounting (`Tekdüzen Hesap Planı / Resmi Muhasebe`, `e-Defter`, monthly tax declarations) and official statutory payroll filing remain in **`Logo / Mikro / Netsis`**.
+   * Panoptes owns 100% of operational sub-ledgers (`Folios, City Ledger AR, Tour Operator Mutabakat, WMS Stock/Lots, Recipe/Butchery Costing, USALI 12th Ed. Schedules 1–16, PDKS Puantaj, Salary Advances, Tip/Commission Pools`) and connects to `Logo / Mikro` under 5 strict boundary rules:
+     1. **1-Way Operational Voucher Push + Reverse `Logo` Overhead/Payroll Summary Pull** (so Panoptes computes true `GOP / GOPPAR` without importing individual salary PII).
+     2. **Single E-Document Issuer (`ETTN` Lock):** Sales e-documents issued by Panoptes carry a locked GİB `ETTN` into `Logo / Mikro` so `Logo / Mikro` never double-sends to GİB.
+     3. **Clean `Cari` Master Boundary:** B2C guests post to consolidated *Muhtelif Müşteriler* accounts in `Logo / Mikro`; 1:1 `Cari` cards sync only for B2B Agencies, Corporates, Suppliers, Commercial Tenants, and *Devremülk* Owners.
+     4. **Stock Sub-Ledger Boundary:** Panoptes (`WMS-04`) is the sole physical SKU/lot sub-ledger and exports GL-summarized purchase (`150`) and monthly consumption (`740`) vouchers to `Logo / Mikro`.
+     5. **Multi-VKN Inter-Company Clearing (`136 <-> 336`) & Month-End Straddle Accruals (with Day-1 *Ters Kayıt*).**
+4. **Two-Tier Policy Toggles (`EXEC-04C`):**
+   * **Tier 1 — Operational Policy Toggles:** Every operational lock/check (`child-age mismatch at check-in, POS allergy lock, blind receiving dock, HK Demirbaş audit, credit limits, blind cash drops, approval thresholds`) is freely configurable by the Admin (`Strict Block`, `Supervisor PIN Override`, `Warning + Audit Queue`, or `Disabled`).
+   * **Tier 2 — Protected Statutory Compliance Guards:** Mandatory laws (`KBS` police/jandarma reporting, `TKHK Art. 50` 14-day timeshare cooling-off lock, `TKHK Art. 18` *Nama Yazılı Senet* rules, `KVKK` masking, `<216m` minor co-signature) sit in a protected **Statutory Compliance** tab requiring Super-Admin/Legal warning confirmation.
+5. **Pragmatic Hardware, IoT & Offline Survival Posture:**
+   * Zero invented hardware/sensor bloat (removed Bluetooth bottle-scale math, Coravin nitrogen timers, Nature Quests, shuttle route solvers, and Ski `DIN`/Lift-Pass bloat). Any physical IoT/telemetry will be checked directly with Narven.
+   * Law No. `5651` hotspot log signing remains in Narven's existing hotspot/firewall appliance; Panoptes provides the real-time `PMS-01` Room/Guest check-in authentication hook.
+   * Tier-0 stations (`PMS-03/04`, `FNB-01`, `OPS-02`, `SEC-03`, `SEC-05`) maintain local offline queues and auto-cached **Printable Downtime Report Packs** (`EXEC-08`).
+6. **Real-World Turkish Thermal Resort, `ElektraWeb` & *Devremülk* Physics:**
+   * **Timeshare (*Devremülk*):** Annual Period Calendars (*Dönem Takvimi*) with annual Maintenance Weeks (*Bakım Haftası*), 53rd-week handling, staggered `Fri/Sat/Sun` block changeover days (`TS-01`), Owner Guest Authorization (*Misafir Kullandırım*) & Owner Day-Use (`TS-06 / APP-04`), and Rental Pool $\rightarrow$ *Aidat Mahsup* offset (`TS-10`).
+   * **Daily Hotel Operations:** Pre-Paid Wristband Cashless Wallet (`Top-Up & Refund` in `PMS-04/06/SPA-01`), Daily `TCMB` FX Rate Manager (`FIN-01/PMS-06`), Folio-to-City-Ledger Batch Agency Invoicing (*Toplu Acenta Faturası*, `FIN-05`), Internal Departmental Consumption & OPC Tour Gift Chargebacks (*İç Tüketim / İkram*, `FNB-12/TS-13`), Mid-Stay Concept Upgrades (`BB->HB->AI`, `PMS-02-RES`), Driver/Guide & `20+1` Free-Pax rules (`PMS-14A/08`), Guest Blacklist flag (`PMS-09`), and Tourism 4–6 Month *Denkleştirme* & Salary Advances (`HR-01/03A`).
+
+---
+
+## 2. Active Files & Red-Team Review Index
+
+| File Path | Role |
+| :--- | :--- |
+| [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md) | **Step 1 Master Catalog (Complete):** 20 Departments, 157 Staff Positions + 8 Personas, 192 Screen Entries, 32 Report Families. |
+| [`STEP_2_CORE_BACKBONE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_2_CORE_BACKBONE.md) | **Step 2 Shared Core Backbone (Complete):** Hybrid Cloud + On-Site Facility Edge Server, Zero-Middleman Native 2-Way Channel Manager, Direct Automated `Logo REST API` Bridge, Greenfield Hardware Kit, and the 7 Shared Backbone Engines. |
+| [`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md) | **Step 3A Specification (`47 Screens`):** Depts 02, 03, 04, 05, 06 (RMS, Lock-Off `DAG`, Native Channel Mgr, CRS, TO Contracting & *Fiyat Kontrol*, MICE, Front Office, Folios, Night/Income Audit, Golden Profile, Bell/Valet). |
+| [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) | **Step 3B Specification (`14 Screens + Cross-Links`):** Dept 15 + `TS-09` & `APP-04` (*Devremülk*, *Dönem Takvimi*, Maintenance Weeks, OPC & *Çark*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, `634 KMK` HOA). |
+| [`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3C_FNB_POS_KITCHEN_WMS.md) | **Step 3C Specification (`27 Screens`):** Depts 09, 10, 14 (Multi-Concept Touch POS, Course-Paced KDS, Allergy Clean-Station, Nested Recipe BOMs, Butchery Sub-Cut Costing, *İç Tüketim / İkram*, Blind Receiving, 3-Way Match, `FEFO` Stock, Monthly `AvT`). |
+| [`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md) | **Step 3D Specification (`23 Screens`):** Depts 11, 12, 13 (4D Spa Solver, *Aile Banyoları* Turnaround Board, Gender-Transition Turnstiles, FTR Cure Scheduler, Health Tourism `KDV` Gate, Kids Club Custody, Activity Waivers, Bike/ATV Rentals). |
+| [`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md) | **Step 3E Specification (`22 Screens`):** Depts 07, 08, 19 (Effort-Credit HK Dispatch, Mobile Room Execution & Configurable *Demirbaş* Check, Industrial Laundry, `CMMS` Work Orders & `OOO/OOS`, Legionella/Pool Logs, Main Gate ANPR, `Kale Kilit` Access Audit, Emergency Muster, *Revir*). |
+| [`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md) | **Step 3F Specification (`59 Screens`):** Depts 01, 16, 17, 18, 20 (Executive Governance, Two-Tier Policy Toggles, Alpha Shadow-Replay & Beta Cutover, USALI 12th Ed. P&L, 2-Way `Logo REST API` Bridge, Multi-VKN E-Docs, *Acenta & OTA Mutabakat*, HR / *Denkleştirme* / *Lojman*, Guest/Owner App, Direct `IBE`). |
+| [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | **Step 4A Specification (`PostgreSQL 16+ DDL & ERD`):** Complete canonical relational schema, `GiST` range exclusions, integer rational share math, orthogonal FO $\times$ HK state enums, `1 Folio Window = 1 Seller VKN`, and `KVKK` crypto-shredding envelope keys. |
+| [`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md) | **Step 4B Specification (`External API & Hardware Wire Contracts`):** Complete 2-Way `Logo REST API` push/pull contracts, Narven `Kale Kilit` & MIFARE hardware encoder payloads, Self-Hosted PCI-DSS Vault & OTA ARI contracts, and `KBS` / `UBL-TR 1.2` statutory XML payloads. |
+| [`out-redteam/261111-opus-step3-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-opus-step3-review.md) | **Claude Opus 5.5 Audit of Step 2 & Step 3A–3F:** Full architectural, concurrency, and Turkish statutory red-team review (all Group A & Group B decisions integrated). |
+| [`llm-notes/archive/draft-2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/draft-2.md) & [`llm-notes/archive/draft-3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/draft-3.md) | **Archived Reference Material:** Earlier drafts stored purely in `llm-notes/archive/`. |
+| [`out-redteam/261111-opus-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-opus-review.md) | Claude Opus 5.5 (`claude-opus-5-5-high`) review of the reconciled Step 1 outline (all approved items integrated). |
+| [`out-redteam/261111-carbon-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-carbon-review.md) | Gemini 4 Carbon (`gemini-4-carbon-high`) review of the reconciled Step 1 outline (all approved items integrated). |
+| [`out-redteam/261108-opus_redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261108-opus_redteam.md) & [`out-redteam/261108-argonreview.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261108-argonreview.md) | Earlier architectural red-team reviews of Draft 3 (`v5.0`). |
+| [`llm-notes/REVISION_HISTORY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/REVISION_HISTORY.md) | Complete changelog and draft lineage ledger. |
+
+---
+
+## 3. Retrospective Research Archive Index (`llm-notes/archive/`)
 
 | Operational Domain | Retrospective Deep-Dive File(s) in `llm-notes/archive/` |
 | :--- | :--- |
