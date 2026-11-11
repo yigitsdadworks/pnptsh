@@ -1,7 +1,8 @@
 # PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
-## Step 4A (Part 2 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Deeded Timeshare (*Devremülk*), `634 KMK` HOA, F&B POS/KDS/WMS, 5D Thermal Spa, Clinic, Recreation, Housekeeping, `CMMS`, Security & Workforce `HR` (`Depts 07–15, 17–20` — `74 Tables`)
+## Step 4A (Part 2 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Deeded Timeshare (*Devremülk*), `634 KMK` HOA, F&B POS/KDS/WMS, 5D Thermal Spa, Clinic, Recreation, Housekeeping, `CMMS`, Security & Workforce `HR` (`Depts 07–15, 17–20` — `74 Tables across Sections 7–14`)
 
-> **Architectural Scope of Step 4A Part 2 (`74 Canonical Tables` + `76 in Part 1` = `150 Total Canonical Tables`):**
+> **Architectural Scope of Step 4A Part 2 (`74 Canonical Tables in Part 2` + `79 in Part 1` = `153 Total Canonical PostgreSQL 16+ Tables`):**
+> * **Sections 7–14 Breakdown:** Section 7 (F&B / POS / KDS), Section 8 (`6 tables: 8.01..8.06`), Section 9 (`10 tables: 9.01..9.10`), Section 10 (Spa / Clinic), Section 11 (`7 tables: 11.01..11.07`), Section 12 (`8 tables: 12.01..12.08`), Section 13 (`11 tables: 13.01..13.11`), and Section 14 (Workforce HR / PUANTAJ). Total in Part 2 = `15 + 22 + 17 + 11 + 9 = 74 Tables` across Domains 5–9.
 > * **Domain 5 (`Dept 15`):** Deeded *Devremülk* Period Calendar, OPC Tours, Rep Rotation (*Çark*), `KMK >= 15d` vs. `TKHK` Contracts, 14-Day Cooling-Off (`+ CAYMA_AFTER_UNLOCK`), `TKHK Art. 4(5)` *Nama Yazılı Senet* Vault & `Art. 19` Acceleration, Owner Elections & Stay Allocations, `ClubPoints`, Dual-Mode `634 KMK` HOA (`Art. 20 / 31 / 37`), Assembly Voting, Rental Pool Tri-Party *Aidat Mahsup* & *Tapu* Transfers (`15 Tables`)
 > * **Domain 6 (`Depts 09, 10 & 14`):** Multi-Concept Touch POS, Table Reservations, `GMP-3 YN ÖKC` & `e-Adisyon`, Decoupled Course-Paced KDS State, Buffet Pans, Nested Recipe BOM (`14 Allergens`), Butchery Carcass Sub-Cuts, `72h` Witness Samples, Stewarding `OE` Breakage, `WMS` Requisitions, NPV 3-Quote Bids, Purchase Orders, Blind Receiving, `e-İrsaliye Yanıtı`, 3-Way Match, `FEFO` Physical Lots vs. Moving Weighted Average Valuation, and Monthly `AvT` (`22 Tables`)
 > * **Domain 7 (`Depts 11, 12 & 13`):** 5D Thermal Spa (`+ GiST Therapist/Equipment/Geothermal Refill Locks`), Service Menu, Local Memberships, *Aile Banyoları* Geothermal Refill Pool, Gender-Transition Turnstile State Machine (`+ Fire Fail-Open Interlock`), Locker/Bathrobe Custody, Basin-Specific Water Logs, FTR Cure Plans, 8-Point `KDVK 13/l` Health Tourism Gate, Kids Club Custody (`+ Court-Order Block`), `< 216m` Minor Waivers, Cabanas & Serialized Equipment Rentals (`17 Tables`)
@@ -10,7 +11,7 @@
 
 ---
 
-## 1. Domain 5: Deeded Timeshare (*Devremülk*), `TKHK` Cooling-Off, *Nama Yazılı Senet* & Dual-Mode `634 KMK` HOA (`Dept 15` — `13 Tables`)
+## 1. Section 8 / Domain 5: Deeded Timeshare (*Devremülk*), `TKHK` Cooling-Off, *Nama Yazılı Senet* & Dual-Mode `634 KMK` HOA (`Dept 15` — `Section 8: 6 Tables: 8.01..8.06 / Domain 5: 15 Tables Total`)
 
 ```sql
 -- 5.01 Annual Period Calendar (Dönem Takvimi) & Maintenance Weeks (TS-01)
@@ -284,7 +285,7 @@ CREATE TABLE hoa_assembly_resolution_vote (
 
 ---
 
-## 2. Domain 6: F&B Service, POS, Course-Paced KDS, Culinary, Butchery & `WMS` (`Depts 09, 10 & 14` — `19 Tables`)
+## 2. Section 9 / Domain 6: F&B Service, POS, Course-Paced KDS, Culinary, Butchery & `WMS` (`Depts 09, 10 & 14` — `Section 9: 10 Tables: 9.01..9.10 / Domain 6: 22 Tables Total`)
 
 ```sql
 -- 6.01 Warehouse Depots & Outlet Stores (WMS-04)
@@ -463,7 +464,7 @@ CREATE TABLE pos_check_line (
     created_at              TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
--- 6.11B Mutable Kitchen Display System (KDS) Preparation State (Decoupled from Append-Only pos_check_line, FNB-02)
+-- 6.11B / 7.04 Mutable Kitchen Display System (KDS) Preparation State (Decoupled from Append-Only pos_check_line, FNB-02 / M-OPS-03 / T-444)
 CREATE TABLE pos_kds_ticket_state (
     check_line_id           UUID PRIMARY KEY REFERENCES pos_check_line(check_line_id),
     kds_station_code        VARCHAR(24) NOT NULL,
@@ -471,8 +472,12 @@ CREATE TABLE pos_kds_ticket_state (
         CHECK (kds_status IN ('HOLD_SYNC', 'FIRED_PREP', 'BUMPED_READY', 'DELIVERED', 'VOIDED_CANCELLED')),
     fired_at                TIMESTAMPTZ,
     bumped_ready_at         TIMESTAMPTZ,
+    expo_ready_at           TIMESTAMPTZ,
+    table_delivered_at      TIMESTAMPTZ,
     delivered_at            TIMESTAMPTZ,
-    expo_acknowledged_by    UUID REFERENCES iam_staff_user(user_id)
+    expo_acknowledged_by    UUID REFERENCES iam_staff_user(user_id),
+    is_experiment           BOOLEAN NOT NULL DEFAULT FALSE,
+    is_reconstructed        BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- 6.12 Buffet Pan Replenishment, Leftover Return & AI Diner Flow (FNB-05 / FNB-13)
@@ -585,7 +590,7 @@ CREATE TABLE stewarding_oe_breakage_log (
 
 ---
 
-## 3. Domain 7: 5D Thermal Spa, *Aile Banyoları*, FTR Clinic, Health Tourism & Recreation (`Depts 11, 12 & 13` — `12 Tables`)
+## 3. Section 11 / Domain 7: 5D Thermal Spa, *Aile Banyoları*, FTR Clinic, Health Tourism & Recreation (`Depts 11, 12 & 13` — `Section 11: 7 Tables: 11.01..11.07 / Domain 7: 17 Tables Total`)
 
 ```sql
 -- 7.01 Spa Cabins & Private Family Bath Suites (Aile Banyoları 6-State Machine, SPA-05)
@@ -644,9 +649,9 @@ CREATE TABLE spa_therapist_roster (
     daily_fatigue_cap_pts   NUMERIC(5, 2) NOT NULL DEFAULT 14.00
 );
 
--- 7.03 5D Multi-Resource Appointment & Geothermal Refill Capacity Lock (SPA-01 / SPA-05)
+-- 7.03 / 10.02 5D Multi-Resource Appointment & Geothermal Refill Capacity Lock (SPA-01 / SPA-05 / M-OPS-04 / T-444)
 CREATE TABLE spa_appointment_booking (
-    spa_booking_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    spa_booking_id          UUID PRIMARY KEY DEFAULT pg_uuidv7(),
     guest_profile_id        UUID NOT NULL REFERENCES golden_profile(profile_id),
     service_id              UUID REFERENCES spa_service_menu_item(service_id),
     cabin_id                UUID NOT NULL REFERENCES spa_cabin_resource(cabin_id),
@@ -656,9 +661,13 @@ CREATE TABLE spa_appointment_booking (
     turnaround_clean_range  TSTZRANGE NOT NULL,
     requires_thermal_refill BOOLEAN NOT NULL DEFAULT FALSE,
     refill_window_range     TSTZRANGE,
+    therapist_ready_at      TIMESTAMPTZ,
+    session_completed_at    TIMESTAMPTZ,
     fatigue_points_score    NUMERIC(4, 2) NOT NULL DEFAULT 2.00,
     health_intake_signed    BOOLEAN NOT NULL DEFAULT FALSE,
     booking_status          VARCHAR(24) NOT NULL DEFAULT 'BOOKED',
+    is_experiment           BOOLEAN NOT NULL DEFAULT FALSE,
+    is_reconstructed        BOOLEAN NOT NULL DEFAULT FALSE,
     EXCLUDE USING gist (
         cabin_id WITH =,
         tstzrange(lower(treatment_range), upper(turnaround_clean_range), '[)') WITH &&
@@ -825,12 +834,12 @@ CREATE TABLE recreation_rental_and_cabana_booking (
 
 ---
 
-## 4. Domain 8: Housekeeping (`HK`), Laundry, `CMMS`, Utilities, Security & Infirmary (`Depts 07, 08 & 19` — `10 Tables`)
+## 4. Section 12 / Domain 8: Housekeeping (`HK`), Laundry, `CMMS`, Utilities, Security & Infirmary (`Depts 07, 08 & 19` — `Section 12: 8 Tables: 12.01..12.08 / Domain 8: 11 Tables Total`)
 
 ```sql
 -- 8.01 Route-Stable Effort-Credit HK Tasks & SLEEP/SKIP Discrepancy (OPS-01 / OPS-02 / OPS-07)
 CREATE TABLE hk_room_cleaning_task (
-    hk_task_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    hk_task_id              UUID PRIMARY KEY DEFAULT pg_uuidv7(),
     unit_id                 UUID NOT NULL REFERENCES physical_unit(unit_id),
     business_date           DATE NOT NULL,
     assigned_attendant_id   UUID REFERENCES iam_staff_user(user_id),
@@ -842,7 +851,15 @@ CREATE TABLE hk_room_cleaning_task (
     hypoallergenic_kit_req  BOOLEAN NOT NULL DEFAULT FALSE,
     sleep_skip_discrepancy  VARCHAR(16) NOT NULL DEFAULT 'NONE' CHECK (sleep_skip_discrepancy IN ('NONE', 'SLEEP_FOUND', 'SKIP_FOUND')),
     dnd_door_photo_uri      TEXT,
-    task_status             VARCHAR(24) NOT NULL DEFAULT 'QUEUED'
+    task_status             VARCHAR(24) NOT NULL DEFAULT 'QUEUED',
+    queued_at               TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    strip_done_at           TIMESTAMPTZ,
+    clean_started_at        TIMESTAMPTZ,
+    clean_done_at           TIMESTAMPTZ,
+    inspector_requested_at  TIMESTAMPTZ,
+    inspected_at            TIMESTAMPTZ,
+    is_experiment           BOOLEAN NOT NULL DEFAULT FALSE,
+    is_reconstructed        BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- 8.02 Policy-Toggled Residence Demirbaş Audit & Guest Loan Items (OPS-02 / OPS-08)
@@ -971,7 +988,7 @@ CREATE TABLE infirmary_and_muster_log (
 
 ---
 
-## 5. Domain 9: Workforce `HR` (*Puantaj*, *Denkleştirme*, *Lojman*), Digital & `İYS` Marketing (`Depts 17, 18 & 20`)
+## 5. Section 13 / Domain 9: Workforce `HR` (*Puantaj*, *Denkleştirme*, *Lojman*), Digital & `İYS` Marketing (`Depts 17, 18 & 20` — `Section 13: 11 Tables: 13.01..13.11 / Domain 9: 9 Tables Total`)
 
 ```sql
 -- 9.01 Employee Operational Card, SGK Gate, Foreign Work Permit & Logo Advance Ceiling (HR-01..10)
@@ -1098,7 +1115,7 @@ CREATE TABLE outbound_iys_message_dispatch_log (
 
 | Domain Group | Specification File | Canonical Tables Defined |
 | :--- | :--- | :---: |
-| **Domain 1 (`Dept 01` — Governance, Multi-VKN, Policy Toggles, Audit, Terminals, Events)** | [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | `15 Tables` |
+| **Domain 1 (`Dept 01 & Step 7` — Governance, Multi-VKN, Policy Toggles, Audit, Dual-Plane AI, Terminals, Events)** | [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | `24 Tables` |
 | **Domain 2 (`Depts 02 & 05` — Units `DAG`, `RMS`, Pricing, Packages, Channels)** | [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | `15 Tables` |
 | **Domain 3 (`Depts 03 & 04` — Golden Profile, Document History, B2B TO Contracts, MICE/`BEO`)** | [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | `17 Tables` |
 | **Domain 4 (`Depts 05, 06 & 16` — Stays, `Kale Kilit`, Folios, Routing, Cashier, Finance)** | [`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md) | `23 Tables` |
@@ -1107,4 +1124,4 @@ CREATE TABLE outbound_iys_message_dispatch_log (
 | **Domain 7 (`Depts 11, 12 & 13` — 5D Spa GiST Locks, *Aile Banyoları*, Clinic, Recreation)** | [`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) | `17 Tables` |
 | **Domain 8 (`Depts 07, 08 & 19` — HK, Laundry, `CMMS`, Utilities, Safe Box, Security, *Revir*)** | [`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) | `11 Tables` |
 | **Domain 9 (`Depts 17, 18 & 20` — `HR` *Denkleştirme*, Leave Ledger, *Lojman*, Digital, `İYS`)** | [`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) | `9 Tables` |
-| **TOTAL CANONICAL POSTGRESQL 16+ TABLES** | **All 20 Departments (`192 / 192 Screens`)** | **`144 Tables` (`70 in Part 1 + 74 in Part 2 — 100% Complete`)** |
+| **TOTAL CANONICAL POSTGRESQL 16+ TABLES** | **All 20 Departments (`192 / 192 Screens`)** | **`153 Tables` (`79 in Part 1 + 74 in Part 2 — 100% Complete across Sections 1–14`)** |

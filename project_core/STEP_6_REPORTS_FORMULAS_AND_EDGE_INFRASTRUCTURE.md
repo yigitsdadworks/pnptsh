@@ -120,13 +120,17 @@ To ensure receptionists and cashiers operate faster than on legacy desktop PMS a
 
 ## 4. On-Site Local Facility Edge Server Sizing, Network VLANs & Disaster Recovery
 
-### 4.1 Recommended Hardware Specification for Narven (`2-Node Active/Passive HA Pair`)
-* **Form Factor:** 2 $\times$ Compact 1U Rack Servers (`or Enterprise Mini-Servers installed in the Resort Server Room`).
-* **Per-Node Spec (`Node A Primary + Node B Hot Standby`):**
+### 4.1 Recommended Hardware Specification for Narven (`2-Node Active/Passive HA Pair + Optional AI Sidecar Node C`)
+* **Form Factor:** 2 $\times$ Compact 1U Rack Servers (`or Enterprise Mini-Servers installed in the Resort Server Room`) + 1 $\times$ 2U GPU Sidecar Server.
+* **Tier-0 OLTP Core Nodes (`Node A Primary + Node B Hot Standby` — 100% Dedicated to Transactional Operations):**
   * **CPU:** 8-Core / 16-Thread Xeon E / Ryzen Pro (`>= 3.4 GHz`).
-  * **Memory:** `64 GB ECC DDR5 RAM` (`32 GB allocated to PostgreSQL 16 shared_buffers/cache; entire 150-table operational dataset fits 100% in RAM`).
+  * **Memory:** `64 GB ECC DDR5 RAM` (`32 GB allocated to PostgreSQL 16 shared_buffers/cache; entire 153-table operational dataset [1.16..1.24] fits 100% in RAM`).
   * **Storage:** `2 × 1 TB Enterprise NVMe SSD in Hardware/ZFS Mirror (RAID-1)` (`< 0.1 ms disk commit latency`).
   * **Power Continuity:** Connected to Resort Dual-Online UPS + Emergency Diesel Generator circuit (`minimum 4 hours local battery runtime for Edge Pair + Core PoE Switches`).
+* **Dedicated AI & OLAP Sidecar Node (`Edge Node C` — Optional Intelligence Appliance):**
+  * **Role:** Hosts local LLM inference (`vLLM` serving the 45 scoped Turkish tool schemas for AI Layer 1 Copilot), local OLAP historical engine (`ClickHouse 24.8 LTS` storing the 1-minute `fact_godview_state_1m` flight recorder ring and star schema), and mathematical solvers (`Google OR-Tools CP-SAT / MILP` for AI Layer 2 nightly sweeps: M01 housekeeping staging, M10 FEFO LP, M17 Denkleştirme, M19 buggy routing).
+  * **Specifications:** 16 vCPU / 32-Thread Xeon / EPYC, `128 GB ECC RAM`, **1× NVIDIA L4 (24 GB VRAM) / RTX 4000 Ada (20 GB VRAM) GPU**, `2 × 2 TB Enterprise NVMe SSD`.
+  * **Isolation Guarantee:** Reads asynchronously from Edge Node B (Hot Standby replica) under the strictly restricted read-only role `ai_copilot_ro`. If Edge Node C is powered down, experiences maintenance, or is not provisioned at a smaller boutique property, **Edge Node A & Node B suffer zero CPU/RAM impact**, and Tier-0 operations (`< 2 ms` check-in, POS, Turnstiles, and GMP-3 EFT-POS) run with 100% hardware isolation while AI Copilot tools cleanly return honest `MODEL_UNAVAILABLE`.
 
 ### 4.2 Campus Network VLAN Segregation
 1. **`VLAN 10 (EDGE_CORE_SERVERS)`:** `10.10.0.10` (`Patroni Virtual IP`), `edge-api-server`, `edge-lan-hardware-service` (`Active/Active TCP/IP daemon for GMP-3 YN ÖKC, turnstiles, ESC/POS printers & ANPR`), `pci-tokenization-vault`.
