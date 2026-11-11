@@ -178,4 +178,4 @@ In a multi-block resort combining compact hotel rooms (`28 m²`), `2+1` *Devrem�
 
 ## 5. Step 3E Verification Summary
 * **Total Screens Specified in Step 3E:** **22 / 22 Screens** (`Dept 07: 7`, `Dept 08: 8`, `Dept 19: 7`).
-* **Next File in Sequence:** [`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md) (Executive Governance, Operational Finance, Automated `Logo REST API` Bridge, Multi-VKN E-Documents, HR / *Puantaj* / Tourism *Denkleştirme* / *Lojman*, Guest & Owner Digital Channels, and Direct Commerce & Property IT).
+* **Next File in Sequence:** [`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md) (Executive Governance, Operational Finance, Automated `Logo REST API` Bridge, Multi-VKN E-Documents, HR / *Puantaj* / Tourism *Denkleştirme* / *Lojman*, Guest & Owner Digital Channels, and Direct Commerce & Property IT).

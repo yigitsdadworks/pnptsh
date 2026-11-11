@@ -18,19 +18,21 @@ sequenceDiagram
     P->>L: GET /api/v1/companyPeriods/{firmNr}/lockStatus
     L-->>P: 200 OK { "e_defter_locked_until": "2026-09-30" }
     Note over P: If trx_date <= 2026-09-30, route to 2026-10-01 Prior-Period Adjustment
-    Note over P,L: 2. Idempotent Outbound Push (Query-Before-Retry on Timeout)
-    P->>L: POST /api/v1/glVouchers (AUXIL_CODE = panoptes_ext_ref_uid)
-    L-->>P: 200 OK { "INTERNAL_REFERENCE": 849201, "AUXIL_CODE": "9b1deb4d-..." }
+    Note over P,L: 2. Idempotent Outbound Push (Query-Before-Retry via 32-Char Hex DOC_NUMBER / DOC_TRACK_NR)
+    P->>L: POST /api/v1/glVouchers (AUXIL_CODE = "PANOPTES", DOC_NUMBER = 32-char hex panoptes_ext_ref_uid)
+    L-->>P: 200 OK { "INTERNAL_REFERENCE": 849201, "DOC_NUMBER": "9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d" }
     Note over P,L: 3. Inbound 2-Way Pull (Bank Wires, Overhead, Payroll & Advance Ceilings)
     P->>L: GET /api/v1/bankVouchers?since_logical_ref=410200&trcode_in=3,4
     L-->>P: 200 OK [Verified 102 Cari Bank Wire Collections (Havale / EFT)]
     Note over P: Auto-matches to FIN-05 (AR), PMS-02-DEP (Deposits), TS-05 (Senet Recall), TS-08B (Aidat)
 ```
 
+> **Logo Tiger Column-Width Invariant (`10-Char SPECODE Guard`):** Because `Logo Tiger` truncates `AUXIL_CODE` (`SPECODE`) to **`10 usable characters` (`VARCHAR(11)`)**, Panoptes sets `"AUXIL_CODE": "PANOPTES"` (`8 chars`) and writes the 32-character hyphen-stripped hex `panoptes_ext_ref_uid` into **`"DOC_NUMBER"` (`BELGE_NO`, `VARCHAR(33)`)** and **`"DOC_TRACK_NR"`** (`plus "GUID" on glVouchers`). `EXEC-06A`'s **Query-Before-Retry** queries `GET /api/v1/glVouchers?q=DOC_NUMBER eq '9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d'`, guaranteeing 100% collision-free idempotency.
+
 ---
 
 ### 1.2 Outbound Contract A: Daily Night Audit & Multi-VKN Clearing Voucher (`POST /api/v1/glVouchers`)
-Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries `panoptes_ext_ref_uid` in `AUXIL_CODE` / `DOC_NUMBER` for strict idempotency:
+Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries 32-char hex `panoptes_ext_ref_uid` in `DOC_NUMBER` and `GUID` for strict idempotency:
 
 ```json
 {
@@ -38,7 +40,9 @@ Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries `panoptes_ext_
   "NUMBER": "~",
   "DATE": "2026-11-11",
   "DOC_DATE": "2026-11-11",
-  "AUXIL_CODE": "panoptes_ext_ref_uid:9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "AUXIL_CODE": "PANOPTES",
+  "DOC_NUMBER": "9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d",
+  "GUID": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
   "NOTES1": "Panoptes Night Audit Mahsup - Business Date 2026-11-11 (VKN: Hotel OpCo)",
   "TRANSACTIONS": {
     "items": [
@@ -93,13 +97,14 @@ Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries `panoptes_ext_
 
 ---
 
-### 1.3 Outbound Contract B: Formalized `e-Fatura / e-Arşiv` with Locked GİB `ETTN` (`POST /api/v1/salesInvoices`)
-Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to GİB, while supporting pro-rata *Kur Farkı* `KDV` (`KDVK Art. 24/c`) and Health Tourism `Exemption Code 325` (`KDVK Art. 13/l`):
+### 1.3 Outbound Contract B: Formalized `e-Fatura / e-Arşiv` with Locked GİB `ETTN` & `0059 Konaklama Vergisi` (`POST /api/v1/salesInvoices`)
+Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to GİB, includes the statutory **`Konaklama Vergisi` (`GİB TaxTypeCode = 0059` / `Logo` `360.04`)** so `Logo` `120 Cari` (`111,000.00` or `112,000.00`) reconciles to the penny with the GİB `PayableAmount`, and supports gross-bucket *Kur Farkı* `KDV` (`KDVK Art. 24/c`) and Health Tourism `Exemption Code 325` (`KDVK Art. 13/l`):
 
 ```json
 {
   "TYPE": 9,
   "NUMBER": "EFO2026000001482",
+  "DOC_TRACK_NR": "7c9e6679742540de944be07fc1f90ae7",
   "DATE": "2026-11-11",
   "TIME": 254803968,
   "DOC_DATE": "2026-11-11",
@@ -108,7 +113,7 @@ Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to 
   "EINVOICE": 1,
   "ESTATUS": 10,
   "ALREADY_SENT_TO_GIB": true,
-  "AUXIL_CODE": "panoptes_ext_ref_uid:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "AUXIL_CODE": "PANOPTES",
   "CURR_INVOICE": 2,
   "TC_XRATE": 37.452000,
   "VAT_EXCEPT_CODE": "",
@@ -117,9 +122,15 @@ Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to 
       {
         "TYPE": 4,
         "MASTER_CODE": "SRV.KONAKLAMA.10",
+        "GL_CODE1": "600.01.001",
+        "GL_CODE2": "391.01.010",
         "QUANTITY": 1,
         "PRICE": 100000.00,
         "VAT_RATE": 10.00,
+        "ADD_TAX_CODE": "0059_KONAKLAMA",
+        "ADD_TAX_RATE": 1.00,
+        "ADD_TAX_AMOUNT": 1000.00,
+        "ADD_TAX_GL_CODE": "360.04.001",
         "DESCRIPTION": "Batch Agency Accommodation Voucher Settlement (VUK 231/5 <= 7d Verified)"
       }
     ]
@@ -129,21 +140,36 @@ Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to 
 
 ---
 
-### 1.4 Outbound Contract C: Foreign-OTA Commission & `KDV-2` Reverse-Charge Voucher (`FIN-12A -> Logo`)
-When reconciling foreign non-resident OTA statements (`Booking.com BV, Expedia, Airbnb`) in `FIN-12A`, Panoptes pushes the ready-to-file **`Sorumlu Sıfatıyla KDV-2`** voucher to `Logo REST API`:
+### 1.4 Outbound Contract C: Foreign-OTA Commission & `KDV-2` Reverse-Charge Purchase Invoice (`POST /api/v1/purchaseInvoices`)
+To prevent `Muhasebe (GL 320) <-> Cari (CLFLINE)` sub-ledger drift in `Logo`, foreign non-resident OTA commission statements (`Booking.com BV, Expedia, Airbnb`) reconciled in `FIN-12A` are pushed via **`POST /api/v1/purchaseInvoices` (`TYPE = 4`, Alınan Hizmet Faturası)** rather than raw `glVouchers`, updating `760.03`, `191.02`, `360.02` (`Sorumlu Sıfatıyla KDV-2`), **and** `Logo`'s `320.09.BKG` `Cari` sub-ledger atomically:
 
 ```json
 {
   "TYPE": 4,
+  "NUMBER": "~",
+  "DOC_NUMBER": "f12akdv2202611bookingcom00000001",
+  "DOC_TRACK_NR": "f12akdv2202611bookingcom00000001",
   "DATE": "2026-11-30",
-  "AUXIL_CODE": "panoptes_ext_ref_uid:f12a-kdv2-202611-bookingcom",
+  "DOC_DATE": "2026-11-30",
+  "ARP_CODE": "320.09.BKG",
+  "AUXIL_CODE": "PANOPTES",
   "NOTES1": "FIN-12A Foreign OTA Commission Reconciliation & Reverse-Charge KDV-2 (Booking.com BV)",
   "TRANSACTIONS": {
     "items": [
-      { "GL_CODE": "760.03.001", "DEBIT": 150000.00, "CREDIT": 0.00, "DESCRIPTION": "Foreign OTA Commission Expense (Booking.com Nov 2026)" },
-      { "GL_CODE": "191.02.020", "DEBIT": 30000.00,  "CREDIT": 0.00, "DESCRIPTION": "Indirilecek Sorumlu Sifatiyla KDV-2 (20%)" },
-      { "GL_CODE": "320.09.BKG", "DEBIT": 0.00,      "CREDIT": 150000.00, "DESCRIPTION": "Booking.com BV Payable / VCC Net Offset" },
-      { "GL_CODE": "360.02.020", "DEBIT": 0.00,      "CREDIT": 30000.00,  "DESCRIPTION": "Sorumlu Sifatiyla Odenecek KDV-2 (20%)" }
+      {
+        "TYPE": 4,
+        "MASTER_CODE": "SRV.OTA.KOMISYON",
+        "GL_CODE1": "760.03.001",
+        "GL_CODE2": "191.02.020",
+        "DEDUCTION_GL_CODE": "360.02.020",
+        "QUANTITY": 1,
+        "PRICE": 150000.00,
+        "VAT_RATE": 20.00,
+        "CANDEDUCT": 1,
+        "DEDUCTION_PART1": 1,
+        "DEDUCTION_PART2": 1,
+        "DESCRIPTION": "Foreign OTA Commission & 10/10 Sorumlu Sifatiyla KDV-2 (Booking.com Nov 2026)"
+      }
     ]
   }
 }
@@ -317,22 +343,27 @@ Every availability/rate/restriction (`ARI`) delta push includes the Bipartite Ma
 
 ## 4. Turkish Statutory Gateways (`KBS`, GİB `UBL-TR 1.2` Health Tourism & `GMP-3 YN ÖKC`)
 
-### 4.1 `EGM Polis / Jandarma KBS` Staggered-Occupant Outbox Contract (`PMS-03 / TS-06`)
-Queued per individual `stay_id` (`supporting staggered sharer arrivals/departures and verified Misafir Kullandırım owner guests`):
+### 4.1 Dual-Jurisdiction `Jandarma KBS` vs. `EGM Polis KBS` Staggered-Occupant Outbox Contract (`PMS-03 / TS-06`)
+Queued per individual `stay_id` (`routing per campus_building_block.kbs_authority_type ∈ {'JANDARMA', 'EGM_POLIS'}`, supporting both `TC Vatandaşı / Mavi Kart` and `Yabancı` schemas with `BabaAdi`, `AnaAdi`, `BelgeTuru`, and `BelgeGecerlilikTarihi`, and failing over automatically to the 4G/5G cellular WAN interface if primary fiber drops):
 
 ```xml
-<KBSKonaklamaBildirim>
+<KBSKonaklamaBildirim kbsAuthority="JANDARMA_GENEL_KOMUTANLIGI">
   <TesisKodu>14008921</TesisKodu>
   <IslemTipi>GIRIS_BILDIRIMI</IslemTipi>
+  <KimlikKategorisi>TC_VATANDASI_VEYA_YABANCI</KimlikKategorisi>
   <PanoptesStayId>6f9619ff-8b86-d011-b42d-00cf4fc964ff</PanoptesStayId>
   <OdaNumarasi>B-204</OdaNumarasi>
   <GirisTarihiSaati>2026-11-11T14:12:09+03:00</GirisTarihiSaati>
   <KimlikBilgisi>
+    <BelgeTuru>TCKK</BelgeTuru>
     <Uyruk>TUR</Uyruk>
-    <TCKimlikNo>12345678902</TCKimlikNo>
+    <TCKimlikVeyaPasaportNo>12345678902</TCKimlikVeyaPasaportNo>
     <Ad>MEHMET</Ad>
     <Soyad>KAYA</Soyad>
+    <BabaAdi>HASAN</BabaAdi>
+    <AnaAdi>AYSE</AnaAdi>
     <DogumTarihi>1984-05-19</DogumTarihi>
+    <BelgeGecerlilikTarihi>2032-05-19</BelgeGecerlilikTarihi>
   </KimlikBilgisi>
   <KonaklamaTuru>DEVREMULK_MISAFIR_KULLANDIRIM</KonaklamaTuru>
 </KBSKonaklamaBildirim>
@@ -374,5 +405,5 @@ Generated only when all 8 gates in `health_tourism_exemption_dossier` (`SPA-04`)
 ---
 
 ## 5. Step 4 Complete Verification Summary (`STEP_4A` + `STEP_4B`)
-* **[`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4A_DATABASE_SCHEMA_AND_ERD.md):** Complete PostgreSQL 16+ canonical DDL, `GiST` exclusion constraints, integer rational share math, orthogonal FO $\times$ HK state enums, `1 Folio Window = 1 Seller VKN`, and `KVKK` crypto-shredding envelope keys.
-* **[`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md):** Complete 2-Way `Logo REST API` push/pull contracts, Narven `Kale Kilit` & MIFARE hardware encoder payloads, Self-Hosted PCI-DSS Vault & OTA ARI contracts, and `KBS` / `UBL-TR 1.2` statutory XML specifications.
+* **[`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md):** Complete PostgreSQL 16+ canonical DDL, `GiST` exclusion constraints, integer rational share math, orthogonal FO $\times$ HK state enums, `1 Folio Window = 1 Seller VKN`, and `KVKK` crypto-shredding envelope keys.
+* **[`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md):** Complete 2-Way `Logo REST API` push/pull contracts, Narven `Kale Kilit` & MIFARE hardware encoder payloads, Self-Hosted PCI-DSS Vault & OTA ARI contracts, and `KBS` / `UBL-TR 1.2` statutory XML specifications.

@@ -184,12 +184,12 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 
 ### `FIN-17` — Commercial Retail Tenant Leasing (`Models A / B / C`) & Clearing Console (`Workspace`)
 * **Purpose:** Manages third-party shops, hair salons, photo studios, markets, and boutiques operating along the resort's retail arcade (*Kapalı Sokaklar / Çarşı*):
-  * **`Model A (Independent Tenant VKN + Room-Charge Clearing)`:** Guest taps their hotel wristband at a third-party shop; the shop issues its own fiscal receipt under its own VKN while Panoptes collects from the guest's hotel folio and settles with the tenant (`minus a configured clearing/handling fee %`) via `136 / 336`.
+  * **`Model A (Independent Tenant VKN + Room-Charge Clearing)`:** Guest taps their hotel wristband at a third-party shop; the shop issues its own fiscal receipt under its own VKN while Panoptes records the guest folio entry strictly as a non-fiscal financial collection pass-through (`is_non_fiscal_passthrough = TRUE`, `window_purpose = 'TENANT_VKN_PASS_THROUGH'`, `0% KDV` so `Hotel OpCo` never double-taxes revenue) and settles with the tenant (`minus a configured clearing/handling fee %`) via `136 / 336`.
   * **`Model B (Resort VKN Consignment / Concession)`:** Resort rings the sale under the Resort VKN and credits the operator their revenue-share % upon incoming commission invoice.
-  * **`Model C (Base Minimum Rent vs. % Turnover Rent + TS-09 Utilities)`:** Bills monthly fixed lease rent (`CPI/TÜFE indexed`), compares against declared/POS turnover % rent, appends `TS-09` electricity/water/heating sub-meter charges, and pushes the tenant `e-Fatura` to `Logo REST API`.
+  * **`Model C (Base Minimum Rent vs. % Turnover Rent + TS-09 Utilities)`:** Bills monthly fixed lease rent (`CPI/TÜFE indexed`), compares against declared/POS turnover % rent, appends `TS-09` electricity/water/heating sub-meter charges (`via utility_sub_meter_reading.lease_id`), and pushes the tenant `e-Fatura` to `Logo REST API`.
 
 ### `FIN-03` — Operational Tax & Tourism Levy Summary Worksheet (`Konaklama Vergisi & TGA`) (`Drawer / Mode in FIN-01`)
-* **Purpose:** Prepares reconciled monthly operational revenue schedules (`10% vs. 20% vs. 0% Health Tourism KDV`, effective-dated `Konaklama Vergisi [1% until 31 Dec 2026 / 2% from 1 Jan 2027]` accommodation base net of diplomatic/student exemptions, and `0.075% TGA Turizm Payı` net revenue base) for the Chief Accountant and Sworn CPA (`YMM`) filing in `Logo`.
+* **Purpose:** Prepares reconciled monthly operational revenue schedules (`1% vs. 10% vs. 20% vs. 0% Health Tourism KDV`, effective-dated `Konaklama Vergisi [read from statutory_tax_rate_schedule: 1% or 2% per active Resmi Gazete decree]` accommodation base net of diplomatic/student exemptions, and effective-dated **`0.50%` (*binde beş* = `0.005` under Law No. 7183 Art. 6 as amended by Law No. 7491) `TGA Turizm Payı`** net tourism operating revenue base excluding passive non-tourism commercial real-estate lease rents) for the Chief Accountant and Sworn CPA (`YMM`) filing in `Logo`.
 
 ---
 
@@ -347,14 +347,14 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 
 ## 7. Complete Step 3 Master Verification Summary (`STEP_3A` through `STEP_3F`)
 
-Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
+Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
 
 | Specification File | Covered Departments | Total Screens Detailed |
 | :--- | :--- | :--- |
-| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
-| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
-| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
-| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
-| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
-| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
+| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
+| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
+| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
+| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
+| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
+| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
 | **TOTAL ACROSS STEP 3 (`3A–3F`)** | **All 20 Departments (`Depts 01–20`)** | **`192 / 192 Cataloged Screens` (`100% Coverage`)** |

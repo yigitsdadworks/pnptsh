@@ -214,4 +214,4 @@ $$\text{Theoretical Consumption}(s) = \underbrace{\sum_{p} Q_{\text{sold}}(p) \c
 
 ## 5. Step 3C Verification Summary
 * **Total Screens Specified in Step 3C:** **27 / 27 Screens** (`Dept 09: 9`, `Dept 10: 7`, `Dept 14: 11`).
-* **Next File in Sequence:** [`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md) (Thermal Spa, *Aile Banyoları* Turnaround Board, Gender-Segregated Turnstiles, Medical/FTR Cure Clinic, Health Tourism `KDV` Exemption Unbundling, Kids Club Custody, Waivers & Bike/ATV/Sports Rentals).
+* **Next File in Sequence:** [`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md) (Thermal Spa, *Aile Banyoları* Turnaround Board, Gender-Segregated Turnstiles, Medical/FTR Cure Clinic, Health Tourism `KDV` Exemption Unbundling, Kids Club Custody, Waivers & Bike/ATV/Sports Rentals).

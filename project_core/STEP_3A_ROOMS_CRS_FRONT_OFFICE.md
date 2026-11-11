@@ -253,7 +253,7 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
   1. **`Scope 1 — Physical Door & Turnstile Access`:** `Kale Kilit` room door(s), Lock-Off connecting doors, building entrances, and time/gender-scheduled thermal zones (`GX-04`).
   2. **`Scope 2 — Financial Mode (Post-Paid Room Charge vs. Pre-Paid Cashless Wallet)`:**
      * *Post-Paid Mode:* Sets per-person (`stay_id`) daily/stay POS spending cap (`e.g., Adults = Unlimited, Child = 500 TRY/day; adjustable live by parents in APP-03`).
-     * *Pre-Paid Cashless Wallet Mode:* Allows Day-Pass visitors (*Günübirlik*), cash guests, or kids to **Top-Up (`Nakit / EFT-POS`)** a stored-value wallet balance (`recorded as an unearned 340/380 wallet liability until spent at an outlet`) directly onto their wristband, transfer full balance to a replacement band if lost, and refund unused balance at exit (`PMS-06`).
+     * *Pre-Paid Cashless Wallet Mode:* Allows Day-Pass visitors (*Günübirlik*), cash guests, or kids to **Top-Up (`Nakit / EFT-POS`)** a stored-value wallet balance (`recorded as an unearned 340/380 wallet liability until spent at an outlet`) directly onto their wristband, transfer balance to a replacement band if lost, and refund unused balance at exit (`PMS-06`). **Offline Forest Kiosk Pocket Guard:** If remote offline kiosks are enabled (`offline_kiosk_pocket_cap_try = 250 TRY`), `"Lost Band"` replacement places up to `250 TRY` into a 24-hour `OFFLINE_SYNC_ESCROW` hold until all disconnected kiosks sync their offline chip counters and receive the hotlist revocation.
   3. **`Scope 3 — Kids Club Guardian Custody`:** Encodes authorized pickup guardian link for `GX-02`.
   4. **`Scope 4 — Meal-Plan & Wellness Entitlement Tier`:** Encodes `BB / HB / FB / AI / Day-Pass / Owner` entitlement read by restaurant hosts (`FNB-10`) and spa reception (`SPA-01`).
 
@@ -270,9 +270,9 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
 
 ### `PMS-05-HIST` — Folio History, Invoice Reprint & Statutory Refund Drawer (`Drawer / Mode in PMS-05`)
 * **Purpose:** Post-checkout invoice lookup and legally compliant Turkish fiscal cancellation/refund processor.
-* **Statutory Turkish Refund Decision Tree:**
-  1. **Within Statutory GİB `e-Arşiv` Cancellation Window (`B2C Consumer — Same Day or within 8-Day GİB Portal Cancel Window prior to e-Defter Lock`):** Executes Special Integrator `e-Arşiv İptal` (with mandatory guest notification & reason code) and voids/refunds payment, or issues a linked partial adjustment where only a single line item is refunded.
-  2. **Post-Window / Closed-Period `e-Arşiv` (`B2C Consumer`):** Blocks illegal retroactive invoice deletion; automatically generates a statutory **Expense Voucher (`Gider Pusulası`)** for guest digital/wet signature and links it to the original `ETTN`.
+* **Statutory Turkish Refund Decision Tree (`Parameterized via EXEC-04C`):**
+  1. **Same-Day Pre-Departure Clerical Cancellation (`B2C Consumer — business_date == today` or within `EXEC-04C` YMM-approved GİB `e-Arşiv` window prior to `e-Defter` Lock):** Executes Special Integrator `e-Arşiv İptal` (with mandatory guest notification & reason code) and voids/refunds payment, or issues a linked partial adjustment where only a single line item is refunded.
+  2. **Post-Checkout / Post-Window `e-Arşiv` Refund (`B2C Consumer — VUK Art. 234`):** Blocks unilateral retroactive B2C invoice deletion after guest departure; automatically generates a statutory **Expense Voucher (`Gider Pusulası`)** for guest digital/wet signature and links it to the original `ETTN`.
   3. **Commercial `e-Fatura` (`B2B Agency / Corporate`):** Within 8 days (`Ticari e-Fatura`), triggers GİB `Red` workflow; after 8 days or for `Temel e-Fatura`, enters `AWAITING_BUYER_E_IADE` state and matches the buyer's incoming Return Invoice (`e-İade Faturası` from `FIN-02`) before releasing the credit/refund.
 
 ### `PMS-06` — Fiscal Cashiering, Split-Tender, Wristband Refund & `TCMB` FX Drawer (`Drawer / Mode in PMS-05 & PMS-03-OUT`)
@@ -280,7 +280,7 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
 * **Core Capabilities:**
   * **Multi-Tender Settlement:** Combines `TCP/IP YN ÖKC / EFT-POS` (sending exact amount to the physical terminal and capturing `Bank Batch / Auth / RRN`), `TRY Cash`, `Foreign Currency Cash (EUR/USD/GBP/SAR)`, `OTA Virtual Credit Card (VCC)`, `3DS Pay-by-Link`, and `City Ledger (AR) Transfer` (`checking credit limit in FIN-05`).
   * **Daily `TCMB` FX Exchange Rate Board:** Automatically pulls the prior business day's **`15:30 TCMB` indicative/effective buying rates** (`applicable for all invoices and settlements on the current day, synced with FIN-01`), supports configurable hotel buying spread % for physical foreign-banknote exchange, and prints statutory currency exchange slips where licensed.
-  * **Pre-Paid Wristband Unused Balance Refund:** Reads the departing guest's or Day-Pass visitor's wristband (`PMS-04`), displays remaining stored-value cashless balance, and executes instant cash or card refund while zeroing the `340/380` wristband wallet liability.
+  * **Pre-Paid Wristband Unused Balance Refund (`with Chip Offline Counter Read`):** Reads the departing guest's or Day-Pass visitor's `DESFire EV3` wristband on the USB reader (`PMS-04`), deducts any unsynced offline forest-kiosk pocket spends recorded on the chip counter, displays the net refundable cashless balance, and executes instant cash or card refund while zeroing the `340/380` wristband wallet liability.
   * **Advance Deposit & Prior `ÖKC` Receipt Deduction (*Mahsup*):** Automatically references pre-arrival deposits (`PMS-02-DEP`, which remain unearned `340 Alınan Sipariş Avansları` liabilities until the stay service is rendered) and prior fiscal `ÖKC` receipts on the final `e-Fatura / e-Arşiv` (`marking the invoice as ÖKC Bilgi Fişli / Mahsuplu`) so revenue and `KDV` are never double-counted.
 
 ### `PMS-06-CLS` — Front Office Cashier Shift Open/Close, Float & Blind Drop (`Workspace`)
@@ -375,4 +375,4 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
 
 ## 7. Step 3A Verification Summary
 * **Total Screens Specified in Step 3A:** **47 / 47 Screens** (`Dept 02: 10`, `Dept 03: 6`, `Dept 04: 10`, `Dept 05: 13`, `Dept 06: 8`).
-* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).
+* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).
