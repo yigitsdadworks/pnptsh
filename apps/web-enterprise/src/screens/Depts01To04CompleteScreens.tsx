@@ -1,0 +1,2278 @@
+import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { GodViewCommandWallScreen, BiStudioAndCopilotScreen } from './ExecutiveAndDeptScreens.js';
+import { TwoTierPolicyGovernanceScreen } from './EngineeringSecurityAndGovernanceScreens.js';
+import { ReportCatalogueStudioScreen, ElektraCutoverCommandScreen } from './FinanceAndStatutoryScreens.js';
+import { ChannelAndRmsScreen, BanquetAndMiceScreen } from './CommercialAndCrmScreens.js';
+
+export { Fragment, type VNode };
+
+// ============================================================================
+// Shared Screen Header & Chrome Helpers
+// ============================================================================
+
+interface CanonicalHeaderProps {
+  screenCode: string;
+  screenTitle: string;
+  departmentNumber: number;
+  departmentName: string;
+  competitorBenchmark: string;
+  formFactor: 'WORKSPACE' | 'DRAWER';
+  targetRoles: string;
+  operationalSummary: string;
+}
+
+const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
+  screenCode,
+  screenTitle,
+  departmentNumber,
+  departmentName,
+  competitorBenchmark,
+  formFactor,
+  targetRoles,
+  operationalSummary,
+}) => {
+  return (
+    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-sm px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-300 font-bold border border-indigo-700/50">
+            {screenCode}
+          </span>
+          <span className={`text-xs px-2 py-0.5 rounded font-semibold ${
+            formFactor === 'DRAWER' ? 'bg-amber-900/50 text-amber-300 border border-amber-700/50' : 'bg-emerald-900/50 text-emerald-300 border border-emerald-700/50'
+          }`}>
+            {formFactor}
+          </span>
+          <span className="text-xs text-slate-400">
+            Dept {departmentNumber}: {departmentName}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+            Benchmark: {competitorBenchmark}
+          </span>
+          <span className="text-xs text-slate-400">
+            Roles: {targetRoles}
+          </span>
+        </div>
+      </div>
+      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
+      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+    </header>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 01: Executive Management, Platform Administration & Governance
+// 19 Screens: EXEC-01A..14 + OPS-00
+// ============================================================================
+
+// 1. EXEC-01A: Executive Morning Flash & Daily Comparison Dashboard
+export const Exec01AMorningFlashScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-01A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-01A"
+        screenTitle="Executive Morning Flash & Daily Comparison Dashboard"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Manager Flash* / ElektraWeb *Yönetim Özeti*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, Board, Resident Mgr, CFO"
+        operationalSummary="Yesterday Actual vs. Budget vs. STLY (Occupancy, ADR, RevPAR, TRevPAR, GOPPAR), department revenue breakdown, and automated morning email/WhatsApp distribution."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Occupancy</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">84.2%</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: 82.0% | STLY: 79.5%</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">ADR</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">4850.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: 4600.00 TRY | STLY: 3950.00 TRY</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">RevPAR</div>
+          <div className="text-2xl font-bold text-indigo-400 mt-1">4083.70 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: 3772.00 TRY | STLY: 3140.25 TRY</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">TRevPAR</div>
+          <div className="text-2xl font-bold text-purple-400 mt-1">7420.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: 6900.00 TRY | STLY: 5820.00 TRY</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">GOPPAR</div>
+          <div className="text-2xl font-bold text-teal-400 mt-1">3580.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Budget: 3300.00 TRY | STLY: 2750.00 TRY</div>
+        </div>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Department Revenue Breakdown (Yesterday Actual)</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Department</th>
+              <th className="py-2">Actual Revenue</th>
+              <th className="py-2">Budget Target</th>
+              <th className="py-2">STLY Revenue</th>
+              <th className="py-2">Variance</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-medium">Rooms (Konaklama)</td>
+              <td className="py-2 font-mono">2041850.00 TRY</td>
+              <td className="py-2 font-mono">1886000.00 TRY</td>
+              <td className="py-2 font-mono">1570125.00 TRY</td>
+              <td className="py-2 text-emerald-400 font-semibold">+8.26%</td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-medium">Food & Beverage (F&B)</td>
+              <td className="py-2 font-mono">1185400.00 TRY</td>
+              <td className="py-2 font-mono">1100000.00 TRY</td>
+              <td className="py-2 font-mono">920000.00 TRY</td>
+              <td className="py-2 text-emerald-400 font-semibold">+7.76%</td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-medium">Thermal Cure & Spa Wellness</td>
+              <td className="py-2 font-mono">380500.00 TRY</td>
+              <td className="py-2 font-mono">360000.00 TRY</td>
+              <td className="py-2 font-mono">310000.00 TRY</td>
+              <td className="py-2 text-emerald-400 font-semibold">+5.69%</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-medium">Ancillary & Recreation</td>
+              <td className="py-2 font-mono">102250.00 TRY</td>
+              <td className="py-2 font-mono">94000.00 TRY</td>
+              <td className="py-2 font-mono">80000.00 TRY</td>
+              <td className="py-2 text-emerald-400 font-semibold">+8.78%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex items-center justify-end gap-3 pt-2">
+        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+          Download PDF Morning Flash
+        </button>
+        <button type="button" className="px-3 py-1.5 text-xs bg-emerald-700 hover:bg-emerald-600 rounded text-emerald-100 font-medium">
+          Trigger WhatsApp Broadcast (GM & Board)
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 2. EXEC-01B: Live Campus Command Wall & Bottleneck Radar (delegates to GodViewCommandWallScreen)
+export const Exec01BCommandWallScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-01B" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="EXEC-01B"
+        screenTitle="Live Campus Command Wall & Bottleneck Radar"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Custom NOC dashboards"
+        formFactor="WORKSPACE"
+        targetRoles="GM, Resident Mgr, Rooms Div Dir, EAM"
+        operationalSummary="Real-time arrival/departure wave progress, live outlet cover flow, spa/private-bath occupancy, gate queue, and active SLA alerts."
+      />
+      <GodViewCommandWallScreen />
+    </div>
+  );
+};
+
+// 3. EXEC-02: USALI Business Intelligence Studio & AI Query Copilot (delegates to BiStudioAndCopilotScreen)
+export const Exec02BiStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-02" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="EXEC-02"
+        screenTitle="USALI Business Intelligence Studio & AI Query Copilot"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="PowerBI / Duetto Analytics"
+        formFactor="WORKSPACE"
+        targetRoles="GM, CFO, Asset Mgr, Revenue Dir"
+        operationalSummary="Drag-and-drop cross-module pivots (Hotel + Devremülk + Spa + F&B + WMS) and guardrailed natural-language metric queries with source-voucher drill-down."
+      />
+      <BiStudioAndCopilotScreen />
+    </div>
+  );
+};
+
+// 4. EXEC-03: Maker-Checker Governance & Approval Inbox
+export const Exec03MakerCheckerScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-03" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-03"
+        screenTitle="Maker-Checker Governance & Approval Inbox"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="SAP *Workflow Inbox*"
+        formFactor="WORKSPACE"
+        targetRoles="General Manager, Financial Controller, Duty Manager"
+        operationalSummary="Pending high-risk mutations (rebates, rate overrides, contract cancellations) with Before vs. After diffs and 2FA approval/rejection controls."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-amber-400"></span>
+            <span className="text-sm font-semibold text-slate-200">3 High-Risk Proposals Awaiting 2FA Verification</span>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">Precondition State SHA-256 Hash Enforced</span>
+        </div>
+
+        <div className="border border-slate-700 rounded overflow-hidden">
+          <table className="w-full text-left text-xs text-slate-300">
+            <thead className="bg-slate-800/80 text-slate-400 border-b border-slate-700">
+              <tr>
+                <th className="py-2.5 px-3">Proposal ID</th>
+                <th className="py-2.5 px-3">Action Type</th>
+                <th className="py-2.5 px-3">Requested By (Maker)</th>
+                <th className="py-2.5 px-3">Target Entity</th>
+                <th className="py-2.5 px-3">Before / After Mutation Diff</th>
+                <th className="py-2.5 px-3 text-right">2FA Controls</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-700/60">
+              <tr>
+                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-091</td>
+                <td className="py-3 px-3 font-semibold">Folio Rebate Override</td>
+                <td className="py-3 px-3 text-slate-400">usr_fo_supervisor_41</td>
+                <td className="py-3 px-3 font-mono">FOLIO-WIN-102-A</td>
+                <td className="py-3 px-3 font-mono text-xs">
+                  <span className="text-rose-400 line-through">"1450.00 TRY"</span>
+                  <span className="text-slate-400"> → </span>
+                  <span className="text-emerald-400">"0.00 TRY (Comp HVAC)"</span>
+                </td>
+                <td className="py-3 px-3 text-right space-x-2">
+                  <button type="button" className="px-2.5 py-1 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium">
+                    2FA Approve
+                  </button>
+                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:bg-rose-700 text-white rounded">
+                    Reject
+                  </button>
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-092</td>
+                <td className="py-3 px-3 font-semibold">BAR Rate Override Below Hurdle</td>
+                <td className="py-3 px-3 text-slate-400">usr_rev_analyst_12</td>
+                <td className="py-3 px-3 font-mono">RATE-STD-2026-11-20</td>
+                <td className="py-3 px-3 font-mono text-xs">
+                  <span className="text-rose-400 line-through">Hurdle: "3200.00 TRY"</span>
+                  <span className="text-slate-400"> → </span>
+                  <span className="text-emerald-400">Quoted: "2800.00 TRY"</span>
+                </td>
+                <td className="py-3 px-3 text-right space-x-2">
+                  <button type="button" className="px-2.5 py-1 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium">
+                    2FA Approve
+                  </button>
+                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:bg-rose-700 text-white rounded">
+                    Reject
+                  </button>
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 px-3 font-mono font-medium text-amber-300">PROP-202611-093</td>
+                <td className="py-3 px-3 font-semibold">VIP Complementary Upgrade</td>
+                <td className="py-3 px-3 text-slate-400">usr_duty_mgr_03</td>
+                <td className="py-3 px-3 font-mono">RES-8841-VILLA</td>
+                <td className="py-3 px-3 font-mono text-xs">
+                  <span className="text-rose-400 line-through">Deluxe Room 204</span>
+                  <span className="text-slate-400"> → </span>
+                  <span className="text-emerald-400">Thermal Villa 901</span>
+                </td>
+                <td className="py-3 px-3 text-right space-x-2">
+                  <button type="button" className="px-2.5 py-1 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium">
+                    2FA Approve
+                  </button>
+                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:bg-rose-700 text-white rounded">
+                    Reject
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 5. EXEC-04A: Tenant Seat, Shift-Terminal & Subscription Console
+export const Exec04ATenantSeatScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-04A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-04A"
+        screenTitle="Tenant Seat, Shift-Terminal & Subscription Console"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *OIM* / Mews *Subscriptions*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, IT Director, CFO"
+        operationalSummary="Named User Seats vs. Shared Shift Terminals, staff PIN/badge fast-switch binding (<200ms), and module pack toggles."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Named User Seats</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">48 / 60 Active</div>
+          <div className="text-xs text-slate-400 mt-1">12 Provisioned Seats Remaining</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Shared Shift Terminals</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">14 Workstations</div>
+          <div className="text-xs text-slate-400 mt-1">Average Switch Latency: 142 ms (&lt;200ms SLA)</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Subscription Tier</div>
+          <div className="text-2xl font-bold text-indigo-400 mt-1">Enterprise Campus</div>
+          <div className="text-xs text-slate-400 mt-1">Modules: PMS, POS, SPA, MICE, WMS, BI</div>
+        </div>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Live Active Operator Sessions & Terminal Bindings</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Station Hardware ID</th>
+              <th className="py-2">Location</th>
+              <th className="py-2">Active Operator</th>
+              <th className="py-2">RFID Badge ID</th>
+              <th className="py-2">Fast Switch Latency</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono">STAT-FD-01</td>
+              <td className="py-2">Reception Main Desk A</td>
+              <td className="py-2 font-medium">Ayşe Yılmaz (FO Agent)</td>
+              <td className="py-2 font-mono text-slate-400">RFID-78419</td>
+              <td className="py-2 text-emerald-400 font-mono">118 ms</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">BOUND</span></td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono">STAT-FD-02</td>
+              <td className="py-2">Reception Main Desk B</td>
+              <td className="py-2 font-medium">Mehmet Kaya (FO Agent)</td>
+              <td className="py-2 font-mono text-slate-400">RFID-78422</td>
+              <td className="py-2 text-emerald-400 font-mono">134 ms</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">BOUND</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono">STAT-SPA-01</td>
+              <td className="py-2">Thermal Spa Welcome Desk</td>
+              <td className="py-2 font-medium">Elif Demir (Spa Desk)</td>
+              <td className="py-2 font-mono text-slate-400">RFID-78450</td>
+              <td className="py-2 text-emerald-400 font-mono">152 ms</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">BOUND</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 6. EXEC-04B: Composable Sub-Facility Studio
+export const Exec04BSubFacilityStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-04B" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-04B"
+        screenTitle="Composable Sub-Facility Studio"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Property Config*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, Operations Director, IT Director"
+        operationalSummary="Visual property topology tree and 6-step capability composer (Profit Center, Bookable Resource, POS Catalog, Access Policy, Task Workflow, Telemetry)."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">
+          6-Step Sub-Facility Capability Wizard
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-center text-xs">
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">1. Profit Center</span>
+            <p className="text-[10px] text-slate-400 mt-1">USALI &amp; GL Mapping</p>
+          </div>
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">2. Bookable Resource</span>
+            <p className="text-[10px] text-slate-400 mt-1">Capacity &amp; Buffer</p>
+          </div>
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">3. POS Catalog</span>
+            <p className="text-[10px] text-slate-400 mt-1">Menu &amp; Tax Rules</p>
+          </div>
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">4. Access Policy</span>
+            <p className="text-[10px] text-slate-400 mt-1">RFID &amp; Wristband</p>
+          </div>
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">5. Task Workflow</span>
+            <p className="text-[10px] text-slate-400 mt-1">Turnover &amp; SLA</p>
+          </div>
+          <div className="p-2.5 rounded bg-indigo-900/40 border border-indigo-700/60">
+            <span className="font-bold text-indigo-300">6. Telemetry</span>
+            <p className="text-[10px] text-slate-400 mt-1">Sensors &amp; Energy</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Active Campus Sub-Facilities</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
+            <div>
+              <div className="font-semibold text-slate-200">Thermal Cure &amp; Hydrotherapy Complex</div>
+              <div className="text-slate-400 text-[11px]">8 Private Baths + 2 Olympic Thermal Pools</div>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">All 6 Caps Active</span>
+          </div>
+          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
+            <div>
+              <div className="font-semibold text-slate-200">Olive Grove Tennis Academy &amp; Padel Club</div>
+              <div className="text-slate-400 text-[11px]">4 Clay Courts + Floodlight + Equipment Rental</div>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">All 6 Caps Active</span>
+          </div>
+          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
+            <div>
+              <div className="font-semibold text-slate-200">Rooftop VIP Helipad &amp; Sky Lounge</div>
+              <div className="text-slate-400 text-[11px]">ICAO Heliport + Customs Clear Desk</div>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">All 6 Caps Active</span>
+          </div>
+          <div className="p-3 bg-slate-900/70 border border-slate-700 rounded flex justify-between items-center">
+            <div>
+              <div className="font-semibold text-slate-200">Aegean Pier VIP Cabanas</div>
+              <div className="text-slate-400 text-[11px]">12 Overwater Suites with Private Butler Service</div>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">All 6 Caps Active</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 7. EXEC-04C: Admin Policy Toggles & Statutory Parameter Registry (delegates to TwoTierPolicyGovernanceScreen)
+export const Exec04CPolicyRegistryScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-04C" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="EXEC-04C"
+        screenTitle="Admin Policy Toggles & Statutory Parameter Registry"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="ElektraWeb *Sistem Parametreleri*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, CFO, Sworn CPA, Legal Counsel"
+        operationalSummary="Two-Tier Policy Governance (Tab 1: Operational Toggles vs. Tab 2: Protected Statutory Compliance Guards), TCMB FX Rate Rules, and effective-dated tax rates."
+      />
+      <TwoTierPolicyGovernanceScreen />
+    </div>
+  );
+};
+
+// 8. EXEC-05: Immutable Audit Trail & Override Explorer
+export const Exec05AuditTrailScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-05" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-05"
+        screenTitle="Immutable Audit Trail & Override Explorer"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *User Activity Log* / ElektraWeb *Loglar*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, Internal Auditor, CFO, Sworn CPA"
+        operationalSummary="Filterable log of every create/update/void/override action across all modules with field-level JSON payload diffs backed by 16-shard RFC 6962 Merkle chains."
+      />
+
+      <div className="flex items-center justify-between p-3 bg-slate-800 rounded border border-slate-700 text-xs">
+        <div className="flex items-center gap-3">
+          <span className="text-emerald-400 font-bold">16-Shard Merkle Chain Status: VERIFIED</span>
+          <span className="text-slate-400 font-mono">Root: 7a82b9e4...f139</span>
+        </div>
+        <button type="button" className="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+          Verify Cryptographic Proof
+        </button>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Field-Level Mutation &amp; Override Audit Log</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Timestamp (TRT)</th>
+              <th className="py-2">Shard ID</th>
+              <th className="py-2">Actor (User)</th>
+              <th className="py-2">Entity ID</th>
+              <th className="py-2">Action / Mutation</th>
+              <th className="py-2">Field Diff</th>
+              <th className="py-2">Merkle Hash</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono">2026-11-12 10:14:22</td>
+              <td className="py-2 font-mono">SHARD-04</td>
+              <td className="py-2 font-medium">usr_gm_01</td>
+              <td className="py-2 font-mono">FOLIO-WIN-402</td>
+              <td className="py-2 text-amber-300">CHARGE_VOID_REBATE</td>
+              <td className="py-2 font-mono text-[11px]">balance: "1850.00" → "0.00"</td>
+              <td className="py-2 font-mono text-emerald-400">b4e9...18d2</td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono">2026-11-12 09:48:05</td>
+              <td className="py-2 font-mono">SHARD-02</td>
+              <td className="py-2 font-medium">usr_frontdesk_08</td>
+              <td className="py-2 font-mono">ROOM-101-CFG</td>
+              <td className="py-2 text-sky-300">LOCK_OFF_SEVER</td>
+              <td className="py-2 font-mono text-[11px]">childLocked: true → false</td>
+              <td className="py-2 font-mono text-emerald-400">9c3a...04a1</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono">2026-11-12 08:30:19</td>
+              <td className="py-2 font-mono">SHARD-01</td>
+              <td className="py-2 font-medium">usr_rev_mgr_02</td>
+              <td className="py-2 font-mono">RMS-HURDLE-GRID</td>
+              <td className="py-2 text-purple-300">HURDLE_STEP_CHANGE</td>
+              <td className="py-2 font-mono text-[11px]">hurdle: "2900.00" → "3400.00"</td>
+              <td className="py-2 font-mono text-emerald-400">3f7e...98c0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 9. EXEC-06A: Integration Hub
+export const Exec06AIntegrationHubScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-06A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-06A"
+        screenTitle="Integration Hub (Logo / Mikro, E-Documents, KBS, OTAs)"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *OXI / OHIP* / ElektraWeb *Entegrasyonlar*"
+        formFactor="WORKSPACE"
+        targetRoles="IT Director, CFO, Revenue Manager"
+        operationalSummary="Live sync status, retry queues, and error logs for Logo / Mikro 1-way voucher push / reverse cost pull, Special Integrators (e-Fatura / e-Arşiv with locked ETTN), KBS, and OTAs."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Logo / Mikro ERP</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">CONNECTED</div>
+          <div className="text-xs text-slate-400 mt-1">Last Voucher: VCH-20261112-9841</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">GİB e-Fatura ETTN Lock</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">100% TRANSMITTED</div>
+          <div className="text-xs text-slate-400 mt-1">0 Pending Outbox Rows</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Dual KBS (Police/Jandarma)</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">ACTIVE SYNC</div>
+          <div className="text-xs text-slate-400 mt-1">All Checked-In Guests Staged</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">OTA 2-Way Push Queue</div>
+          <div className="text-xl font-bold text-sky-400 mt-1">0 Failed (Normal)</div>
+          <div className="text-xs text-slate-400 mt-1">Booking, Expedia, HotelRunner</div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+          Replay Failed Payloads
+        </button>
+        <button type="button" className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium">
+          Force Immediate GİB Outbox Flush
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 10. EXEC-06B: Peripheral & Hardware Adapter Monitor (DRAWER)
+export const Exec06BPeripheralMonitorDrawer: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-06B" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="EXEC-06B"
+        screenTitle="Peripheral & Hardware Adapter Monitor Drawer"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Device managers"
+        formFactor="DRAWER"
+        targetRoles="IT Support, Front Desk Lead, Cashier"
+        operationalSummary="Connection status for EFT-POS terminals, passport scanners, keycard/wristband encoders, turnstiles, and station-usb-bridge wss://127.0.0.1:9443."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold uppercase text-slate-400">Station USB Bridge</span>
+          <span className="font-mono text-xs text-emerald-400">wss://127.0.0.1:9443 (Latency: 9 ms)</span>
+        </div>
+
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div>
+              <span className="font-medium text-slate-200">GMP-3 ÖKC Cash Register (Ingenico / Hugin)</span>
+              <p className="text-[11px] text-slate-400">COM3 (USB-Serial) • Heartbeat Normal</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">ONLINE</span>
+          </div>
+
+          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div>
+              <span className="font-medium text-slate-200">Kale Kilit RFID Keycard &amp; Wristband Encoder</span>
+              <p className="text-[11px] text-slate-400">USB-HID VID:2184 PID:0052 • Ready for Sector Write</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">READY</span>
+          </div>
+
+          <div className="flex items-center justify-between p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div>
+              <span className="font-medium text-slate-200">MRZ / TCKK Optical Passport Scanner</span>
+              <p className="text-[11px] text-slate-400">USB-HID ICAO 9303 OCR Engine Active</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">ARMED</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+          Ping All Peripheral Adapters
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 11. EXEC-07: RBAC Role, Field-Masking & Auditor Access Designer
+export const Exec07RbacDesignerScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-07" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-07"
+        screenTitle="RBAC Role, Field-Masking & Auditor Access Designer"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Role Manager* / ElektraWeb *Yetkiler*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, IT Director, Data Protection Officer (DPO), Legal"
+        operationalSummary="157-role 3x64-bit BigInt bitmask matrix, PII field masking (TCKN, passport, PAN), outlet scoping, and Time-Boxed Read-Only Sworn CPA (YMM) Auditor role."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">157-Role Bitmask Matrix</div>
+          <div className="text-xl font-bold text-sky-400 mt-1">3x64-bit BigInt Enforced</div>
+          <div className="text-xs text-slate-400 mt-1">192 Action Registry Keys Indexed</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Time-Boxed YMM Auditor Pass</div>
+          <div className="text-xl font-bold text-amber-400 mt-1">ACTIVE (2h 45m left)</div>
+          <div className="text-xs text-slate-400 mt-1">Strict Read-Only Watermarked Session</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">PII Masking Rules</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">100% Compliant</div>
+          <div className="text-xs text-slate-400 mt-1">TCKN, Passport, Phone, Credit Card</div>
+        </div>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Field Masking Transformations</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">PII Field Key</th>
+              <th className="py-2">Raw Value (Restricted)</th>
+              <th className="py-2">Standard Masked Projection</th>
+              <th className="py-2">YMM Auditor Projection</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono font-medium">TCKN / National ID</td>
+              <td className="py-2 font-mono text-rose-400">12345678901</td>
+              <td className="py-2 font-mono text-emerald-400">TR********01</td>
+              <td className="py-2 font-mono text-amber-400">12345678901 (Statutory Audit)</td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono font-medium">Passport Number</td>
+              <td className="py-2 font-mono text-rose-400">U88921741</td>
+              <td className="py-2 font-mono text-emerald-400">U*******41</td>
+              <td className="py-2 font-mono text-amber-400">U88921741 (Statutory Audit)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-medium">Credit Card PAN</td>
+              <td className="py-2 font-mono text-rose-400">5421 8890 1234 4242</td>
+              <td className="py-2 font-mono text-emerald-400">****-****-****-4242</td>
+              <td className="py-2 font-mono text-emerald-400">****-****-****-4242 (Never Unmasked)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 12. EXEC-08: Operational Report Center, Scheduler & Offline Downtime Pack (delegates to ReportCatalogueStudioScreen)
+export const Exec08ReportCenterScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-08" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="EXEC-08"
+        screenTitle="Operational Report Center, Scheduler & Offline Downtime Pack"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Reports* / ElektraWeb *Raporlar*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, CFO, Dept Heads, Night Auditor"
+        operationalSummary="Central library of 32 Departmental Report Families with filter presets, PDF/Excel/CSV export, scheduled jobs, and Auto-Cached Offline Downtime Report Packs."
+      />
+      <ReportCatalogueStudioScreen />
+    </div>
+  );
+};
+
+// 13. EXEC-09: Multi-Language Document, Reg-Card & Messaging Template Studio
+export const Exec09DocTemplateStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-09" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-09"
+        screenTitle="Multi-Language Document, Reg-Card & Messaging Template Studio"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Confirmation Letters*"
+        formFactor="WORKSPACE"
+        targetRoles="Marketing Dir, Rooms Div Dir, Guest Relations Lead"
+        operationalSummary="Designs confirmation letters, digital reg cards, folio/invoice layouts, waivers, BEOs, and WhatsApp/SMS/email templates (TR, EN, DE, RU, AR-RTL)."
+      />
+
+      <div className="flex gap-2 border-b border-slate-700 pb-2">
+        <span className="px-3 py-1 text-xs rounded bg-indigo-700 text-white font-medium cursor-pointer">Turkish (TR)</span>
+        <span className="px-3 py-1 text-xs rounded bg-slate-800 text-slate-300 cursor-pointer">English (EN)</span>
+        <span className="px-3 py-1 text-xs rounded bg-slate-800 text-slate-300 cursor-pointer">German (DE)</span>
+        <span className="px-3 py-1 text-xs rounded bg-slate-800 text-slate-300 cursor-pointer">Russian (RU)</span>
+        <span className="px-3 py-1 text-xs rounded bg-amber-900/60 text-amber-300 border border-amber-700/50 cursor-pointer">
+          Arabic RTL (AR-RTL)
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <h3 className="text-xs font-semibold uppercase text-slate-400">Available Document Templates</h3>
+          <ul className="space-y-2 text-xs">
+            <li className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+              <span>Digital Registration Card (Konaklama Belgesi)</span>
+              <span className="text-emerald-400 font-mono text-[11px]">TR, EN, RU, AR-RTL</span>
+            </li>
+            <li className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+              <span>VIP Booking Confirmation &amp; Transport Voucher</span>
+              <span className="text-emerald-400 font-mono text-[11px]">All 5 Languages</span>
+            </li>
+            <li className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+              <span>WhatsApp Pre-Arrival Welcome &amp; Mobile Check-in Link</span>
+              <span className="text-emerald-400 font-mono text-[11px]">All 5 Languages</span>
+            </li>
+          </ul>
+        </div>
+
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <h3 className="text-xs font-semibold uppercase text-slate-400">Dynamic Variable Tokens</h3>
+          <div className="flex flex-wrap gap-1.5 text-xs font-mono">
+            <span className="px-2 py-0.5 bg-slate-900 text-sky-300 rounded border border-slate-700">{'{{guest.fullName}}'}</span>
+            <span className="px-2 py-0.5 bg-slate-900 text-sky-300 rounded border border-slate-700">{'{{stay.checkInDate}}'}</span>
+            <span className="px-2 py-0.5 bg-slate-900 text-sky-300 rounded border border-slate-700">{'{{room.type}}'}</span>
+            <span className="px-2 py-0.5 bg-slate-900 text-sky-300 rounded border border-slate-700">{'{{folio.outstandingBalance}}'}</span>
+            <span className="px-2 py-0.5 bg-slate-900 text-sky-300 rounded border border-slate-700">{'{{hotel.wifiPassword}}'}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 14. EXEC-10: Legacy Data Import, Alpha Shadow-Replay & Beta Cutover Studio (delegates to ElektraCutoverCommandScreen)
+export const Exec10CutoverStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-10" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="EXEC-10"
+        screenTitle="Legacy Data Import, Alpha Shadow-Replay & Beta Cutover Studio"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Vendor migration tools"
+        formFactor="WORKSPACE"
+        targetRoles="Cutover Commander, IT Dir, GM, CFO"
+        operationalSummary="Master entity crosswalk, automated migration runbook, 7-day shadow replay, 0.00 TRY financial balance parity gate, and cutover rollback safeguards."
+      />
+      <ElektraCutoverCommandScreen />
+    </div>
+  );
+};
+
+// 15. EXEC-11: KVKK / GDPR Privacy, VERBİS, Consent & Retention Console
+export const Exec11KvkkPrivacyConsoleScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-11" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-11"
+        screenTitle="KVKK / GDPR Privacy, VERBİS, Consent & Retention Console"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Standalone privacy tools"
+        formFactor="WORKSPACE"
+        targetRoles="DPO, Legal Counsel, GM, IT Director"
+        operationalSummary="VERBİS data categories inventory, İYS commercial consent audit log, crypto-shredding scheduler with automated 10-year statutory retention timer, and DSAR ticket queue."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">VERBİS Data Registry</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">REGISTERED &amp; SYNCED</div>
+          <div className="text-xs text-slate-400 mt-1">6 Personal Data Processing Categories</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">İYS Commercial Consents</div>
+          <div className="text-xl font-bold text-sky-400 mt-1">14,280 Valid Consents</div>
+          <div className="text-xs text-slate-400 mt-1">0 Unverified Opt-in Dispatches</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Statutory Crypto-Shredding</div>
+          <div className="text-xl font-bold text-purple-400 mt-1">10-Year Purge Engine</div>
+          <div className="text-xs text-slate-400 mt-1">Irreversible Cryptographic Key Shred</div>
+        </div>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Pending DSAR (Data Subject Access Request) Tickets</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Ticket ID</th>
+              <th className="py-2">Data Subject</th>
+              <th className="py-2">Request Type</th>
+              <th className="py-2">Statutory Deadline</th>
+              <th className="py-2">Status</th>
+              <th className="py-2 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="py-2 font-mono font-medium text-amber-300">DSAR-2026-004</td>
+              <td className="py-2">Hans Mueller (GER)</td>
+              <td className="py-2 font-medium">Right to Erasure (Crypto-Shred)</td>
+              <td className="py-2 font-mono">18 Days Remaining</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300">LEGAL REVIEW</span></td>
+              <td className="py-2 text-right">
+                <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:bg-rose-700 text-white rounded">
+                  Execute Crypto-Shred
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 16. EXEC-12: Multi-Property Chain Template & Config Inheritance Studio
+export const Exec12ChainTemplateStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-12" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-12"
+        screenTitle="Multi-Property Chain Template & Config Inheritance Studio"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera Cloud *Enterprise Templates*"
+        formFactor="WORKSPACE"
+        targetRoles="Group VP Ops, Chain CFO, Brand Standard Auditor"
+        operationalSummary="Multi-property chain hierarchy, HQ chart-of-accounts and master code inheritance, locked vs overridable SOP templates, and multi-property config push."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Campus Property Hierarchy &amp; Master SOP Sync</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-indigo-300">HQ Group Master Template (Chain HQ)</span>
+              <p className="text-[11px] text-slate-400">Master Chart-of-Accounts, Turkish Statutory GİB/KBS Policies, USALI Standards</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">AUTHORITATIVE</span>
+          </div>
+          <div className="pl-6 space-y-2">
+            <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <span className="font-semibold text-slate-200">Panoptes Bodrum Luxury Resort &amp; Villas (500 Units)</span>
+                <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-sky-900/60 text-sky-300">SYNCED</span>
+            </div>
+            <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <span className="font-semibold text-slate-200">Panoptes Bursa Thermal Spa &amp; Wellness Resort (320 Units)</span>
+                <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-sky-900/60 text-sky-300">SYNCED</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button type="button" className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium">
+          Push Master Templates to All Chain Properties
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 17. EXEC-13: Alert Routing, SLA Escalation & Night Delegation Matrix Drawer (DRAWER)
+export const Exec13AlertRoutingDrawer: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-13" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="EXEC-13"
+        screenTitle="Alert Routing, SLA Escalation & Night Delegation Matrix Drawer"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="HotSOS *Escalation Rules*"
+        formFactor="DRAWER"
+        targetRoles="Resident Mgr, Duty Mgr, Night Mgr, Chief Engineer"
+        operationalSummary="P1/P2 incident escalation SLA matrix, automated department dispatch, and overnight Maker-Checker Duty Manager delegation (23:00-07:00 TRT)."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold uppercase text-slate-400">Overnight Duty Delegation Mode</span>
+          <span className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 text-xs font-semibold">
+            DELEGATED: Duty Manager (23:00 - 07:00 TRT)
+          </span>
+        </div>
+        <p className="text-xs text-slate-300">
+          Maker-checker financial thresholds &lt; 25,000 TRY are temporarily delegated to Night Duty Manager with 2FA logging.
+        </p>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-xs font-semibold uppercase text-slate-400 mb-2">P1 / P2 Incident SLA Escalation Chain</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>P1 HVAC / Thermal Water Stoppage</span>
+            <span className="text-rose-400 font-mono">15m Duty Eng → 30m Tech Dir → 45m GM</span>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>P2 VIP Guest Complaint / Room Move</span>
+            <span className="text-amber-400 font-mono">10m Guest Rel → 20m FO Mgr → 35m Resident Mgr</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 18. EXEC-14: Master Code & Reason-Code Tables Studio
+export const Exec14MasterCodeStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-EXEC-14" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="EXEC-14"
+        screenTitle="Master Code & Reason-Code Tables Studio"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Config* / ElektraWeb *Tanımlar*"
+        formFactor="WORKSPACE"
+        targetRoles="GM, Revenue Dir, Financial Controller, FO Mgr"
+        operationalSummary="Master Code registry: Market Segments, Source Codes, Trx Transaction Codes, and mandatory Reason Codes for Void, Rebate, Comp, and Out-of-Order (OOO)."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <h3 className="text-xs font-semibold uppercase text-slate-400">Market Segments &amp; Source Codes</h3>
+          <table className="w-full text-left text-xs text-slate-300">
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-400">
+                <th className="py-1.5">Segment Code</th>
+                <th className="py-1.5">Description</th>
+                <th className="py-1.5">Source Channel</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-b border-slate-700/50">
+                <td className="py-1.5 font-mono font-medium">FIT-DIR</td>
+                <td className="py-1.5">Direct Transient FIT</td>
+                <td className="py-1.5">Web Engine &amp; CRO</td>
+              </tr>
+              <tr className="border-b border-slate-700/50">
+                <td className="py-1.5 font-mono font-medium">B2B-TO</td>
+                <td className="py-1.5">Tour Operator Allotment</td>
+                <td className="py-1.5">Sejour / XML Bridge</td>
+              </tr>
+              <tr>
+                <td className="py-1.5 font-mono font-medium">MICE-CORP</td>
+                <td className="py-1.5">Corporate Negotiated &amp; Congress</td>
+                <td className="py-1.5">Sales CRM RFP</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+          <h3 className="text-xs font-semibold uppercase text-slate-400">Mandatory Override Reason Codes</h3>
+          <table className="w-full text-left text-xs text-slate-300">
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-400">
+                <th className="py-1.5">Reason Code</th>
+                <th className="py-1.5">Category</th>
+                <th className="py-1.5">Requires 2FA</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="border-b border-slate-700/50">
+                <td className="py-1.5 font-mono font-medium">VOID-CASHIER-ERR</td>
+                <td className="py-1.5">Folio Line Void</td>
+                <td className="py-1.5 text-emerald-400 font-semibold">YES</td>
+              </tr>
+              <tr className="border-b border-slate-700/50">
+                <td className="py-1.5 font-mono font-medium">REB-GUEST-COMP</td>
+                <td className="py-1.5">Service Recovery Rebate</td>
+                <td className="py-1.5 text-emerald-400 font-semibold">YES</td>
+              </tr>
+              <tr>
+                <td className="py-1.5 font-mono font-medium">OOO-HVAC-REPAIR</td>
+                <td className="py-1.5">Room Out-of-Order</td>
+                <td className="py-1.5 text-slate-400 font-semibold">NO (HK Lead)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 19. OPS-00: Cross-Department Digital Shift Logbook (Nöbet Defteri)
+export const Ops00ShiftLogbookScreen: FC = () => {
+  return (
+    <div data-testid="screen-OPS-00" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="OPS-00"
+        screenTitle="Cross-Department Digital Shift Logbook (Nöbet Defteri)"
+        departmentNumber={1}
+        departmentName="Executive Management, Platform Administration & Governance"
+        competitorBenchmark="Opera *Logbook* / Alice"
+        formFactor="WORKSPACE"
+        targetRoles="All Department Heads, Duty Managers, Shift Supervisors"
+        operationalSummary="Structured shift handover entries across FO, HK, F&B, Maintenance, and Security with room/guest links, VIP flags, and incoming-shift read acknowledgment."
+      />
+
+      <div className="flex gap-2 border-b border-slate-700 pb-2">
+        <span className="px-3 py-1 text-xs rounded bg-slate-800 text-slate-300">Morning Shift (07:00 - 15:00)</span>
+        <span className="px-3 py-1 text-xs rounded bg-indigo-700 text-white font-medium">Evening Shift (15:00 - 23:00)</span>
+        <span className="px-3 py-1 text-xs rounded bg-slate-800 text-slate-300">Night Shift (23:00 - 07:00)</span>
+      </div>
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Active Shift Logbook Entries</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-amber-300">VIP Arrival: Amb. Al-Mansoor (Villa 901)</span>
+              <span className="text-slate-400 font-mono">16:42 TRT • Duty Mgr</span>
+            </div>
+            <p className="text-slate-300">
+              Personal security detail requested early check-in. Pre-arrival inspection confirmed complete with private thermal pool at 38.5°C.
+            </p>
+            <div className="flex gap-2 pt-1 text-[11px] text-slate-400">
+              <span className="px-1.5 py-0.5 bg-slate-800 rounded">Room 901</span>
+              <span className="px-1.5 py-0.5 bg-slate-800 rounded">VIP Tier 1</span>
+              <span className="px-1.5 py-0.5 bg-emerald-900/40 text-emerald-300 rounded">HK Inspected</span>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sky-300">Ballroom A Setup for Global Cardiology Gala Dinner</span>
+              <span className="text-slate-400 font-mono">18:15 TRT • Banquet Ops</span>
+            </div>
+            <p className="text-slate-300">
+              Stage and audiovisual rig verified. Sound check passed at 17:30. 450 covers pre-set for 20:00 start.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button type="button" className="px-3 py-1.5 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium">
+          Acknowledge Shift Handover (Digital Signature)
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 02: Revenue Management, RMS & Pricing Topology
+// 10 Screens: PMS-01-CFG, PMS-12, PMS-12-RTE, PMS-12-POL, PMS-12-CAL,
+//             PMS-12-FC, PMS-12-GRP, PMS-12-PKG, PMS-12-AGE, PMS-11
+// ============================================================================
+
+// 20. PMS-01-CFG: Physical Unit & Lock-Off Topology Builder
+export const Pms01CfgTopologyBuilderScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-01-CFG" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-01-CFG"
+        screenTitle="Physical Unit & Lock-Off Topology Builder"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="Opera *Component Rooms* / ElektraWeb *Oda Tanımları*"
+        formFactor="WORKSPACE"
+        targetRoles="Rooms Div Dir, Revenue Mgr, Executive Housekeeper"
+        operationalSummary="DAG parent/child Lock-Off composer, housekeeping effort credit calculator, and Demirbaş fixed-asset inventory binding."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Directed Acyclic Graph (DAG) Lock-Off Hierarchy</h3>
+        <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2 text-xs">
+          <div className="flex items-center justify-between font-bold text-slate-200">
+            <span>Parent Unit: 101 Master Suite (4+2 Occupancy)</span>
+            <span className="text-emerald-400 font-mono">HK Credits: 45 / 50 min</span>
+          </div>
+          <div className="pl-6 space-y-1.5 text-[11px] text-slate-300">
+            <div className="flex items-center justify-between p-2 bg-slate-800 rounded">
+              <span>Child Unit: 101A Deluxe King Suite (2+1)</span>
+              <span className="text-slate-400 font-mono">HK Credits: 25 / 30 min • Demirbaş: Smart TV 65", Safebox</span>
+            </div>
+            <div className="flex items-center justify-between p-2 bg-slate-800 rounded">
+              <span>Child Unit: 101B Twin Studio (2+0)</span>
+              <span className="text-slate-400 font-mono">HK Credits: 20 / 20 min • Demirbaş: Smart TV 55", Minibar</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-3">
+        <button type="button" className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium">
+          Validate Lock-Off DAG Topology
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 21. PMS-12: Revenue Management (RMS) Rate, Restriction & Hurdle Matrix
+export const Pms12RateMatrixScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-12"
+        screenTitle="Revenue Management (RMS) Rate, Restriction & Hurdle Matrix"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="IDeaS *G3* / Duetto / ElektraWeb *Fiyat Matrisi*"
+        formFactor="WORKSPACE"
+        targetRoles="Revenue Director, Revenue Analyst, GM"
+        operationalSummary="365-day RMS rate matrix: BAR rates, dynamic hurdle values, restrictions (CTA/CTD/MinLOS), and effective Lock-Off availability."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Live Rate, Hurdle &amp; Restriction Grid (Next 5 Days)</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Date</th>
+              <th className="py-2">Standard Room Hurdle</th>
+              <th className="py-2">Deluxe Suite Hurdle</th>
+              <th className="py-2">Thermal Villa Hurdle</th>
+              <th className="py-2">MinLOS</th>
+              <th className="py-2">CTA / CTD</th>
+              <th className="py-2">Lock-Off Avail</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono font-medium">2026-11-13 (Fri)</td>
+              <td className="py-2 font-mono text-sky-300">3200.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">5800.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">12500.00 TRY</td>
+              <td className="py-2 font-mono">2 Nights</td>
+              <td className="py-2"><span className="text-emerald-400">OPEN</span></td>
+              <td className="py-2 font-mono text-slate-300">8 Units</td>
+            </tr>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono font-medium">2026-11-14 (Sat)</td>
+              <td className="py-2 font-mono text-sky-300">3600.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">6400.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">14000.00 TRY</td>
+              <td className="py-2 font-mono">2 Nights</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 text-[10px]">CTA ACTIVE</span></td>
+              <td className="py-2 font-mono text-slate-300">4 Units</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-medium">2026-11-15 (Sun)</td>
+              <td className="py-2 font-mono text-sky-300">2800.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">5200.00 TRY</td>
+              <td className="py-2 font-mono text-sky-300">11000.00 TRY</td>
+              <td className="py-2 font-mono">1 Night</td>
+              <td className="py-2"><span className="text-emerald-400">OPEN</span></td>
+              <td className="py-2 font-mono text-slate-300">14 Units</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 22. PMS-12-RTE: Rate Plan, Derived-Rate, Day-Use & Hierarchy Configurator Drawer (DRAWER)
+export const Pms12RteRatePlanDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-RTE" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-RTE"
+        screenTitle="Rate Plan, Derived-Rate, Day-Use & Hierarchy Configurator Drawer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="Opera *Rate Codes* / ElektraWeb *Fiyat Kodları*"
+        formFactor="DRAWER"
+        targetRoles="Revenue Manager, CRO Lead, EAM"
+        operationalSummary="Rate Plan derivation rules, percentage offsets from base BAR, Günübirlik Day-Use (09:00-18:00 no overnight) config, and meal-plan supplements."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-xs font-semibold uppercase text-slate-400">Rate Plan Derivation Hierarchy</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span className="font-bold text-sky-300">BAR-FLEX (Base Available Rate)</span>
+            <span className="text-slate-400">Anchor Master Plan (100%)</span>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span className="font-medium text-slate-200">BAR-NONREF (Non-Refundable)</span>
+            <span className="text-emerald-400 font-mono">BAR-FLEX - 10%</span>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span className="font-medium text-slate-200">DAY-USE (Günübirlik 09:00-18:00)</span>
+            <span className="text-indigo-400 font-mono">50% BAR • Spa Access Included</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 23. PMS-12-POL: Cancellation, Deposit & No-Show Policy Studio Drawer (DRAWER)
+export const Pms12PolPolicyStudioDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-POL" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-POL"
+        screenTitle="Cancellation, Deposit & No-Show Policy Studio Drawer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="Opera *Deposit / Cancel Rules*"
+        formFactor="DRAWER"
+        targetRoles="Revenue Manager, CFO, Reservations Manager"
+        operationalSummary="Tiered deposit schedule (30% at booking, 70% before arrival) and tiered penalty formulas by season and market segment."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Deposit &amp; Cancellation Waterfall</h3>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Deposit Requirement</span>
+          <span className="font-bold text-sky-300">30% at booking, 70% before arrival (14 days)</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Cancellation &gt; 14 Days Prior</span>
+          <span className="text-emerald-400 font-semibold">100% Full Refund (0% Penalty)</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Cancellation 7 to 14 Days Prior</span>
+          <span className="text-amber-400 font-semibold">50% Deposit Forfeiture</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Cancellation &lt; 7 Days Prior or No-Show</span>
+          <span className="text-rose-400 font-semibold">100% Total Stay Forfeiture</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 24. PMS-12-CAL: Season, Holiday, School-Break & Demand Event Calendar Drawer (DRAWER)
+export const Pms12CalCalendarDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-CAL" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-CAL"
+        screenTitle="Season, Holiday, School-Break & Demand Event Calendar Drawer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="Duetto *Events Calendar*"
+        formFactor="DRAWER"
+        targetRoles="Revenue Director, Marketing Lead, GM"
+        operationalSummary="High Summer, Ramazan Bayramı, Kurban Bayramı, Semester Winter Break, and New Year demand event calendar with automated RMS multipliers."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-2 text-xs">
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+          <div>
+            <span className="font-bold text-slate-200">Ramazan Bayramı Peak Surge</span>
+            <p className="text-[11px] text-slate-400">4 Days • Minimum 3 Nights Stay</p>
+          </div>
+          <span className="text-emerald-400 font-mono">+35% Demand Surge</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+          <div>
+            <span className="font-bold text-slate-200">Kurban Bayramı Peak Surge</span>
+            <p className="text-[11px] text-slate-400">4.5 Days • Minimum 4 Nights Stay</p>
+          </div>
+          <span className="text-emerald-400 font-mono">+40% Demand Surge</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+          <div>
+            <span className="font-bold text-slate-200">Semester Winter Thermal Cure Break</span>
+            <p className="text-[11px] text-slate-400">Jan 20 - Feb 05 • Hydrotherapy Packages</p>
+          </div>
+          <span className="text-sky-400 font-mono">+25% Thermal Surge</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 25. PMS-12-FC: Demand Forecast, Pickup/Pace & STLY Segment Analyzer
+export const Pms12FcDemandForecastScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-FC" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-FC"
+        screenTitle="Demand Forecast, Pickup/Pace & STLY Segment Analyzer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="IDeaS / Duetto *Pickup & Pace*"
+        formFactor="WORKSPACE"
+        targetRoles="Revenue Director, GM, CFO"
+        operationalSummary="Unconstrained demand forecast vs physical capacity, 30/60/90-day pickup tracking, and STLY segment pacing comparison."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">30-Day Pickup</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">+142 Rooms</div>
+          <div className="text-xs text-slate-400 mt-1">Pace: +18.4% vs STLY</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Unconstrained Demand</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">114.8%</div>
+          <div className="text-xs text-slate-400 mt-1">Surge pricing triggered</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Forecast Confidence</div>
+          <div className="text-2xl font-bold text-purple-400 mt-1">94.2%</div>
+          <div className="text-xs text-slate-400 mt-1">Machine Learning Ensemble</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Projected ADR</div>
+          <div className="text-2xl font-bold text-amber-400 mt-1">5250.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">+12.8% over Budget</div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 26. PMS-12-GRP: Group & MICE Displacement Evaluator Drawer (DRAWER)
+export const Pms12GrpDisplacementDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-GRP" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-GRP"
+        screenTitle="Group & MICE Displacement Evaluator Drawer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="IDeaS *Group Evaluation*"
+        formFactor="DRAWER"
+        targetRoles="Revenue Director, Sales Director, GM"
+        operationalSummary="Transient displacement vs Group Total GOP comparison (Rooms + F&B + Banquet Rental + Ancillary) to evaluate group quotes."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Displacement Evaluation: Cardiology Summit 2026 (60 Rooms x 4 Nights)</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <div className="text-slate-400">Displaced Transient Revenue</div>
+            <div className="text-lg font-bold text-rose-400 font-mono mt-1">912000.00 TRY</div>
+            <div className="text-[11px] text-slate-400">Estimated ADR: 3800.00 TRY</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <div className="text-slate-400">Total Group GOP (Rooms + F&B + MICE)</div>
+            <div className="text-lg font-bold text-emerald-400 font-mono mt-1">1160500.00 TRY</div>
+            <div className="text-[11px] text-slate-400">Net Incremental GOP: +248500.00 TRY</div>
+          </div>
+        </div>
+        <div className="flex justify-end pt-2">
+          <button type="button" className="px-3 py-1.5 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded font-medium">
+            Approve Group Hurdle Quote
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 27. PMS-12-PKG: Package, Meal-Plan (BB/HB/FB/AI) & Tax-Unbundling Studio
+export const Pms12PkgPackageStudioScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-PKG" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-PKG"
+        screenTitle="Package, Meal-Plan (BB/HB/FB/AI) & Tax-Unbundling Studio"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="Opera *Package Codes* / ElektraWeb *Paket Tanımları*"
+        formFactor="WORKSPACE"
+        targetRoles="Revenue Manager, F&B Director, CFO"
+        operationalSummary="8-Step Turkish Tax Waterfall rule builder, meal-plan unbundling (BB, HB, FB, AI), and statutory accommodation tax (2%) vs KDV unbundling."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">8-Step Turkish Tax Waterfall Execution</h3>
+        <ol className="space-y-1.5 text-xs text-slate-300">
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 1: Base Room Accommodation Component</span>
+            <span className="font-mono text-sky-300">Base Net Rate</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 2: Meal-Plan Unbundled Allowance (F&amp;B Component)</span>
+            <span className="font-mono text-sky-300">Breakfast &amp; Dinner</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 3: Thermal / Spa Cure Medical Exemption Component</span>
+            <span className="font-mono text-emerald-400">0% KDV (KDVK 13/l Verified)</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 4: Alcohol &amp; Minibar Luxury Surcharge</span>
+            <span className="font-mono text-amber-300">20% KDV Standard Goods</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 5: Konaklama Vergisi (Accommodation Tax)</span>
+            <span className="font-mono text-purple-300">2% Statutory Base</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 6: Food &amp; Accommodation KDV</span>
+            <span className="font-mono text-purple-300">10% KDV Reduced Rate</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>Step 7: General Services &amp; Alcoholic Beverage KDV</span>
+            <span className="font-mono text-purple-300">20% KDV General Rate</span>
+          </li>
+          <li className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between font-bold text-slate-100">
+            <span>Step 8: Gross Consumer Folio Package Total</span>
+            <span className="font-mono text-emerald-400">Deterministic Sum</span>
+          </li>
+        </ol>
+      </div>
+    </div>
+  );
+};
+
+// 28. PMS-12-AGE: Child Age-Bucket & Extra-Bed Pricing Matrix Drawer (DRAWER)
+export const Pms12AgeChildAgeDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-12-AGE" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-12-AGE"
+        screenTitle="Child Age-Bucket & Extra-Bed Pricing Matrix Drawer"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="ElektraWeb *Çocuk Yaş İndirim Tablosu*"
+        formFactor="DRAWER"
+        targetRoles="Revenue Director, Reservations Mgr, Front Desk Lead"
+        operationalSummary="Contiguous child-age boundary configurator in completed months (0..215m) ensuring zero gaps and zero overlaps."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-2 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Contiguous Completed-Month Boundaries</h3>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Infant (Bebek): 0 .. 23 months</span>
+          <span className="text-emerald-400 font-semibold">100% Free (Baby Cot Provided)</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Child 1 (1. Çocuk): 24 .. 71 months</span>
+          <span className="text-emerald-400 font-semibold">100% Free in Existing Bedding</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Child 2 (2. Çocuk): 72 .. 143 months</span>
+          <span className="text-sky-400 font-semibold">50% Adult Rate (Rollaway Extra Bed)</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Teen / Junior: 144 .. 215 months</span>
+          <span className="text-indigo-400 font-semibold">70% Adult Rate</span>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Adult: 216+ months (18.0y+)</span>
+          <span className="text-slate-300 font-semibold">100% Full Adult Pricing</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 29. PMS-11: Native 2-Way Channel Manager & OTA Mapping Console (delegates to ChannelAndRmsScreen)
+export const Pms11ChannelManagerScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-11" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="PMS-11"
+        screenTitle="Native 2-Way Channel Manager & OTA Mapping Console"
+        departmentNumber={2}
+        departmentName="Revenue Management, RMS & Pricing Topology"
+        competitorBenchmark="SiteMinder / HotelRunner / ElektraWeb *Kanal Yöneticisi*"
+        formFactor="WORKSPACE"
+        targetRoles="Revenue Manager, E-Commerce Lead, Channel Specialist"
+        operationalSummary="Direct 2-way sync with global OTAs and Turkish channel managers with rate push, allotment updates, and stop-sale broadcast."
+      />
+      <ChannelAndRmsScreen />
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 03: Central Reservations Office, Fast-Quote & Staging
+// 6 Screens: PMS-02, PMS-15, PMS-14-INB, PMS-02-RES, PMS-02-DEP, PMS-02-WL
+// ============================================================================
+
+// 30. PMS-02: Multi-Property Availability, Rate Quote & Package Search Engine
+export const Pms02UnifiedQuoteScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-02" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-02"
+        screenTitle="Multi-Property Availability, Rate Quote & Package Search Engine"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="Opera *Look to Book* / ElektraWeb *Hızlı Rezervasyon*"
+        formFactor="WORKSPACE"
+        targetRoles="CRO Agents, Front Desk, Sales Agents"
+        operationalSummary="Multi-property fast quote engine across Bodrum & Bursa resorts with instant rate quotes, package add-ons, and direct reservation staging."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Property</label>
+            <select className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200">
+              <option>Panoptes Bodrum Luxury Resort &amp; Villas</option>
+              <option>Panoptes Bursa Thermal Spa &amp; Wellness</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Stay Dates</label>
+            <input type="text" value="2026-11-20 to 2026-11-24 (4 Nights)" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono" readOnly />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Guests</label>
+            <input type="text" value="2 Adults, 1 Child (48m)" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200" readOnly />
+          </div>
+          <div className="flex items-end">
+            <button type="button" className="w-full py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium">
+              Search Live Inventory
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-100">Deluxe Sea-View Suite (2+1)</span>
+              <p className="text-[11px] text-slate-400">Concept: Bed &amp; Breakfast • Free Cancellation &gt; 14d</p>
+            </div>
+            <div className="text-right">
+              <span className="font-mono text-base font-bold text-emerald-400">18400.00 TRY</span>
+              <p className="text-[10px] text-slate-400">Total 4 Nights (Taxes Included)</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 31. PMS-15: Call Center (CRO) Agent Console, Telephony Screen-Pop & Pay-by-Link Generator
+export const Pms15CallCenterConsoleScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-15" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-15"
+        screenTitle="Call Center (CRO) Agent Console, Telephony Screen-Pop & Pay-by-Link Generator"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="Revinate *Reservation Sales* / ElektraWeb *Çağrı Merkezi*"
+        formFactor="WORKSPACE"
+        targetRoles="CRO Agents, CRO Supervisor, Telephony Lead"
+        operationalSummary="CTI Telephony incoming caller screen-pop, guest caller profile, quote-to-close workflow, and Pay-by-Link 3D-Secure SMS/WhatsApp generator."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between p-3 bg-indigo-950/60 border border-indigo-700/60 rounded">
+          <div className="flex items-center gap-3">
+            <span className="h-3 w-3 rounded-full bg-emerald-400 animate-pulse"></span>
+            <div>
+              <span className="font-bold text-indigo-200">INCOMING CTI CALL: +90 (532) 984-1234</span>
+              <p className="text-xs text-slate-300">Caller: Zeynep Arslan (VIP Gold • 4 Previous Stays in Bodrum)</p>
+            </div>
+          </div>
+          <button type="button" className="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded text-xs font-semibold">
+            Answer &amp; Pop Booking Profile
+          </button>
+        </div>
+
+        <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2 text-xs">
+          <div className="font-semibold text-slate-300">3D-Secure Pay-by-Link Generator</div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            <input type="text" value="8500.00 TRY" className="bg-slate-800 border border-slate-700 rounded p-1.5 font-mono text-slate-200" readOnly />
+            <input type="text" value="+905329841234 (WhatsApp / SMS)" className="bg-slate-800 border border-slate-700 rounded p-1.5 text-slate-200" readOnly />
+            <button type="button" className="bg-sky-700 hover:bg-sky-600 text-white rounded py-1.5 font-medium">
+              Dispatch 3D-Secure Payment Link
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 32. PMS-14-INB: Tour Operator Rooming-List Import & XML Voucher Staging Queue
+export const Pms14InbVoucherQueueScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14-INB" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-14-INB"
+        screenTitle="Tour Operator Rooming-List Import & XML Voucher Staging Queue"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="ElektraWeb *Acenta Fiyat Kontrol* / Sejour Bridge"
+        formFactor="WORKSPACE"
+        targetRoles="Inbound Specialist, TO Contract Analyst, FO Lead"
+        operationalSummary="Inbound vouchers from SAN TSG, Paximum, and Sejour with automated Fiyat Kontrol contract price matching and batch reservation staging."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Inbound Voucher Staging &amp; Fiyat Kontrol Audit</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Voucher Ref</th>
+              <th className="py-2">Agency</th>
+              <th className="py-2">Guest Name</th>
+              <th className="py-2">Voucher Rate</th>
+              <th className="py-2">Contract Tariff</th>
+              <th className="py-2">Fiyat Kontrol</th>
+              <th className="py-2 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono font-medium">VCH-TUI-88102</td>
+              <td className="py-2">TUI Germany</td>
+              <td className="py-2">Klaus Schneider (2 Pax)</td>
+              <td className="py-2 font-mono">14200.00 TRY</td>
+              <td className="py-2 font-mono">14200.00 TRY</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">MATCH_EXACT</span></td>
+              <td className="py-2 text-right">
+                <button type="button" className="px-2 py-0.5 bg-emerald-700 text-white rounded">Commit</button>
+              </td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-medium">VCH-ODEON-901</td>
+              <td className="py-2">Odeon Tours</td>
+              <td className="py-2">Olga Ivanova (2+1 Pax)</td>
+              <td className="py-2 font-mono text-rose-400">12000.00 TRY</td>
+              <td className="py-2 font-mono text-sky-400">13500.00 TRY</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-rose-900/60 text-rose-300">RATE_MISMATCH</span></td>
+              <td className="py-2 text-right">
+                <button type="button" className="px-2 py-0.5 bg-amber-700 text-white rounded">Flag TO</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 33. PMS-02-RES: Master Reservation Workspace
+export const Pms02ResMasterWorkspaceScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-02-RES" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-02-RES"
+        screenTitle="Master Reservation Workspace"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="Opera *Reservation* / ElektraWeb *Rezervasyon Kartı*"
+        formFactor="WORKSPACE"
+        targetRoles="Reservations Agents, Front Desk, Duty Managers"
+        operationalSummary="Multi-Room, Split-Stay, Sharer management, Mid-Stay BB->HB->AI Concept Upgrades with pro-rata allowance adjustments, and folio routing rules."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Reservation Master</div>
+          <div className="text-xl font-bold text-sky-300 mt-1 font-mono">RES-202611-7741</div>
+          <div className="text-xs text-slate-400 mt-1">Lead Guest: Dr. Emre Öztürk</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Split-Stay Timeline</div>
+          <div className="text-sm font-semibold text-emerald-300 mt-1">Deluxe King (3N) → Thermal Villa (4N)</div>
+          <div className="text-xs text-slate-400 mt-1">Staggered Room Assignment</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Mid-Stay Concept Upgrade</div>
+          <div className="text-sm font-semibold text-purple-300 mt-1">BB → Ultra All-Inclusive (Day 4)</div>
+          <div className="text-xs text-slate-400 mt-1">Pro-rata F&amp;B allowance updated</div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 34. PMS-02-DEP: Reservation Deposit, Pre-Payment & 3D-Secure Link Ledger Drawer (DRAWER)
+export const Pms02DepDepositLedgerDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-02-DEP" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-02-DEP"
+        screenTitle="Reservation Deposit, Pre-Payment & 3D-Secure Link Ledger Drawer"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="Opera *Deposit Ledger*"
+        formFactor="DRAWER"
+        targetRoles="Reservations Cashier, Front Desk, Accounting"
+        operationalSummary="Advance deposit due-dates, bank wire match queue, virtual POS pre-auth, and 3D-Secure link payment reconciliation."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Advance Deposit Due-Date Queue</h3>
+        <table className="w-full text-left text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Reservation</th>
+              <th className="py-2">Guest</th>
+              <th className="py-2">Deposit Due</th>
+              <th className="py-2">Required Amount</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-mono">RES-9901</td>
+              <td className="py-2">Selim Kaya</td>
+              <td className="py-2 font-mono">2026-11-15</td>
+              <td className="py-2 font-mono text-emerald-400">5000.00 TRY</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">PAID_LINK</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono">RES-9902</td>
+              <td className="py-2">Elena Rostova</td>
+              <td className="py-2 font-mono">2026-11-16</td>
+              <td className="py-2 font-mono text-amber-400">7500.00 TRY</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300">WIRE_PENDING</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 35. PMS-02-WL: Waitlist Priority, Auto-Match & Option-Expiry Queue Drawer (DRAWER)
+export const Pms02WlWaitlistDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-02-WL" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-02-WL"
+        screenTitle="Waitlist Priority, Auto-Match & Option-Expiry Queue Drawer"
+        departmentNumber={3}
+        departmentName="Central Reservations Office, Fast-Quote & Staging"
+        competitorBenchmark="Opera *Waitlist Screen*"
+        formFactor="DRAWER"
+        targetRoles="Reservations Lead, Revenue Analyst, Front Desk"
+        operationalSummary="Waitlist priority queue ranked by guest VIP tier and request date, option-hold countdown timers, and duplicate-booking resolver."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Waitlist Ranked Priority</h3>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+          <div>
+            <span className="font-bold text-slate-200">Prof. Ahmet Yılmaz (VIP Tier 1)</span>
+            <p className="text-[11px] text-slate-400">Requested: 2026-11-20 (3N) • Thermal Villa</p>
+          </div>
+          <button type="button" className="px-2.5 py-1 bg-emerald-700 text-white rounded text-xs font-semibold">
+            Auto-Match Available Room
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 04: Sales, B2B Contracts, Groups & MICE
+// 10 Screens: SLS-01, PMS-14A, PMS-14B, PMS-14C, PMS-14-SPO, PMS-14-CORP,
+//             PMS-08, PMS-13A, PMS-13B, SLS-02
+// ============================================================================
+
+// 36. SLS-01: B2B Agency, Corporate & Tour Operator Account CRM
+export const Sls01B2bCrmPipelineScreen: FC = () => {
+  return (
+    <div data-testid="screen-SLS-01" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SLS-01"
+        screenTitle="B2B Agency, Corporate & Tour Operator Account CRM"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Amadeus *Delphi* / Opera *S&C Accounts*"
+        formFactor="WORKSPACE"
+        targetRoles="Sales Director, Account Executives, Corporate Sales Mgr"
+        operationalSummary="B2B Account hierarchy, VKN validation, credit limits, room-night production vs annual target, and RFP opportunity pipeline."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Corporate &amp; Agency Accounts Portfolio</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Account Name</th>
+              <th className="py-2">VKN / Tax ID</th>
+              <th className="py-2">Credit Limit</th>
+              <th className="py-2">YTD Production</th>
+              <th className="py-2">Target Room Nights</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-slate-700/50">
+              <td className="py-2 font-medium">Koç Holding A.Ş.</td>
+              <td className="py-2 font-mono">5720019284</td>
+              <td className="py-2 font-mono text-sky-400">500000.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">412 R/N</td>
+              <td className="py-2 font-mono">500 R/N (82.4%)</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">ACTIVE_LRA</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-medium">TUI Deutschland GmbH</td>
+              <td className="py-2 font-mono">DE115894120</td>
+              <td className="py-2 font-mono text-sky-400">2500000.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">1840 R/N</td>
+              <td className="py-2 font-mono">2000 R/N (92.0%)</td>
+              <td className="py-2"><span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">ALLOTMENT_TIER1</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 37. PMS-14A: Tour Operator Contract, Season Allotment & Early-Booking (EB) Builder
+export const Pms14AContractTariffScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-14A"
+        screenTitle="Tour Operator Contract, Season Allotment & Early-Booking (EB) Builder"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="ElektraWeb *Acenta Kontrat*"
+        formFactor="WORKSPACE"
+        targetRoles="Contract Manager, Sales Director, Revenue Analyst"
+        operationalSummary="B2B Tour Operator contract grids, chained Early Booking discounts (EB1, EB2, EB3), 20+1 Free-Pax rules, and Tour Driver/Guide accommodation tariffs."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Early Booking (EB) Chained Discount Stages</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="font-bold text-emerald-400">EB Phase 1 (until Dec 31)</span>
+            <p className="text-slate-300 mt-1">25% Discount • 20% Non-refundable advance</p>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="font-bold text-sky-400">EB Phase 2 (until Feb 28)</span>
+            <p className="text-slate-300 mt-1">15% Discount • 30% Non-refundable advance</p>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="font-bold text-indigo-400">EB Phase 3 (until Apr 30)</span>
+            <p className="text-slate-300 mt-1">10% Discount • Standard deposit</p>
+          </div>
+        </div>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between">
+          <span>Group Free-Pax Policy:</span>
+          <span className="font-semibold text-emerald-400">20+1 Free-Pax (Every 21st Pax Free of Charge)</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 38. PMS-14B: Allotment Utilization, Release-Period & Stop-Sale Matrix Drawer (DRAWER)
+export const Pms14BAllotmentMonitorDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14B" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-14B"
+        screenTitle="Allotment Utilization, Release-Period & Stop-Sale Matrix Drawer"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Opera *Allotment Grid* / ElektraWeb *Kontenjan*"
+        formFactor="DRAWER"
+        targetRoles="Contract Specialist, Revenue Analyst, Reservations Lead"
+        operationalSummary="Guaranteed vs release-period allotment tracking (T-14d / T-7d), utilization rates, and emergency 1-click Stop-Sale toggles per agency."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Tour Operator Allotment Utilization</h3>
+        <table className="w-full text-left text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Agency</th>
+              <th className="py-2">Allotted Rooms</th>
+              <th className="py-2">Picked Up</th>
+              <th className="py-2">Remaining</th>
+              <th className="py-2">Release Period</th>
+              <th className="py-2 text-right">Stop-Sale</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="py-2 font-medium">Coral Travel</td>
+              <td className="py-2 font-mono">40 Rooms</td>
+              <td className="py-2 font-mono text-emerald-400">32 Rooms (80%)</td>
+              <td className="py-2 font-mono text-slate-400">8 Rooms</td>
+              <td className="py-2 font-mono">T-14 Days</td>
+              <td className="py-2 text-right">
+                <button type="button" className="px-2 py-0.5 bg-rose-800 text-white rounded text-[11px]">Stop-Sale</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 39. PMS-14C: Special Offer (SPO), Long-Stay, Free-Night & Override Drawer (DRAWER)
+export const Pms14CEbAdvanceDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14C" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-14C"
+        screenTitle="Special Offer (SPO), Long-Stay, Free-Night & Override Drawer"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="ElektraWeb *EB Avans Takibi*"
+        formFactor="DRAWER"
+        targetRoles="B2B Accountant, Contract Mgr, Revenue Analyst"
+        operationalSummary="Special promotion offers (Stay 7 Pay 6, Long-Stay 14+ nights) and Early Booking advance cash burn-down ledger tracking."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Early Booking Advance Cash Burn-Down Ledger</h3>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Total Advance Received</span>
+            <div className="text-sm font-bold text-sky-400 font-mono mt-1">2000000.00 TRY</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Burned-Down Stays</span>
+            <div className="text-sm font-bold text-amber-400 font-mono mt-1">1450000.00 TRY</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Unburned Balance</span>
+            <div className="text-sm font-bold text-emerald-400 font-mono mt-1">550000.00 TRY</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 40. PMS-14-SPO: Tour Operator Proforma & Agency Invoice Audit Workbench (DRAWER)
+export const Pms14SpoAuditWorkbenchDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14-SPO" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-14-SPO"
+        screenTitle="Tour Operator Proforma & Agency Invoice Audit Workbench"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Sejour / HotelRunner *Stop-Sale Push*"
+        formFactor="DRAWER"
+        targetRoles="B2B Auditor, Billing Specialist, CFO"
+        operationalSummary="Fiyat Kontrol contract vs agency invoice diff viewer, tax variance checks (Accommodation tax 2% + KDV 10%), and stop-sale broadcast."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Proforma vs Contract Line Diff Viewer</h3>
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 space-y-1">
+          <div className="flex justify-between">
+            <span className="font-bold text-slate-200">Invoice Line: TUI Schneider (7 Nights HB)</span>
+            <span className="text-emerald-400 font-semibold">PASSED AUDIT</span>
+          </div>
+          <p className="text-slate-400 font-mono">Contract: 24500.00 TRY • Agency Proforma: 24500.00 TRY • Diff: 0.00 TRY</p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 41. PMS-14-CORP: Corporate Negotiated Rate, LRA & RFP Contract Drawer (DRAWER)
+export const Pms14CorpNegotiatedDrawer: FC = () => {
+  return (
+    <div data-testid="screen-PMS-14-CORP" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="PMS-14-CORP"
+        screenTitle="Corporate Negotiated Rate, LRA & RFP Contract Drawer"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Opera *Company Negotiated Rates*"
+        formFactor="DRAWER"
+        targetRoles="Corporate Sales Mgr, Revenue Analyst, Reservations Lead"
+        operationalSummary="Last Room Availability (LRA vs NLRA) rules, corporate negotiated rate codes, blackout dates, and RFP volume production tracking."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-2 text-xs">
+        <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+          <div>
+            <span className="font-bold text-slate-200">Turkish Airlines (THY Crew &amp; Corporate)</span>
+            <p className="text-[11px] text-slate-400">Rate: 3500.00 TRY (Room + Breakfast) • LRA: ACTIVE</p>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">LRA GUARANTEED</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 42. PMS-08: Group Block, Rooming List, Wash-Factor & Pick-Up Master
+export const Pms08GroupBlockMasterScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-08" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-08"
+        screenTitle="Group Block, Rooming List, Wash-Factor & Pick-Up Master"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Opera *Group Rooming List* / ElektraWeb *Grup Rezervasyon*"
+        formFactor="WORKSPACE"
+        targetRoles="Group Coordinator, MICE Specialist, Front Desk"
+        operationalSummary="Bulk rooming list import, auto room assignment, wash-factor slippage curve, master folio routing templates, and bulk key/wristband pre-encoding."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Group Master: Global Cardiology Summit 2026 (120 Rooms)</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Block Allocation</span>
+            <div className="text-lg font-bold text-sky-400 mt-1 font-mono">120 Rooms x 4 Nights</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Wash-Factor Slippage</span>
+            <div className="text-lg font-bold text-amber-400 mt-1 font-mono">10% Expected at 60d</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Rooming List Picked-Up</span>
+            <div className="text-lg font-bold text-emerald-400 mt-1 font-mono">108 Names Staged</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 43. PMS-13A: MICE Function Space Diary & Ballroom Partition Scheduler
+export const Pms13AFunctionSpaceDiaryScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-13A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="PMS-13A"
+        screenTitle="MICE Function Space Diary & Ballroom Partition Scheduler"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Opera *Function Diary* / Delphi"
+        formFactor="WORKSPACE"
+        targetRoles="MICE Director, Banquet Sales Manager, Event Coordinator"
+        operationalSummary="Interactive function space diary for divisible ballrooms, partition scheduler (Theater, Banquet, Classroom), and Day-Delegate Rate (DDR) package calculator."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">Divisible Function Spaces &amp; Setup Status</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-200">Grand Ballroom (Combined A + B + C)</span>
+              <p className="text-[11px] text-slate-400">Capacity: 800 Theater • Turnaround Buffer: 90 min</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">BOOKED (Cardiology Gala)</span>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-200">Ephesus Boardroom Suite</span>
+              <p className="text-[11px] text-slate-400">Capacity: 24 Executive Boardroom • 4K Video Wall</p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-sky-900/60 text-sky-300">AVAILABLE</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 44. PMS-13B: Banquet Event Order (BEO) Studio & Split-Folio Routing (delegates to BanquetAndMiceScreen)
+export const Pms13BBanquetOrderScreen: FC = () => {
+  return (
+    <div data-testid="screen-PMS-13B" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="PMS-13B"
+        screenTitle="Banquet Event Order (BEO) Studio & Split-Folio Routing"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Delphi *BEO* / ElektraWeb *Banket*"
+        formFactor="WORKSPACE"
+        targetRoles="Banquet Operations Mgr, Executive Chef, F&B Director"
+        operationalSummary="Detailed BEO composer (seating, timed courses, AV specs) that broadcasts post-publication Redline Diffs on Kitchen and Banquet tablets."
+      />
+      <BanquetAndMiceScreen />
+    </div>
+  );
+};
+
+// 45. SLS-02: Sales Activity, Site-Inspection & Proposal (RFP) Tracker Drawer (DRAWER)
+export const Sls02BanquetOpsDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SLS-02" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SLS-02"
+        screenTitle="Sales Activity, Site-Inspection & Proposal (RFP) Tracker Drawer"
+        departmentNumber={4}
+        departmentName="Sales, B2B Contracts, Groups & MICE"
+        competitorBenchmark="Simphony *Banquet Check* / Delphi Ops"
+        formFactor="DRAWER"
+        targetRoles="Banquet Floor Mgr, Casual Staffing Lead, Head Waiter"
+        operationalSummary="Room-turn setup checklist, casual staffing shift roster, Guaranteed vs. Actual Cover counter, and digital organizer signature on the final Banquet Folio Check."
+      />
+
+      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3 text-xs">
+        <h3 className="font-semibold uppercase text-slate-400">Banquet Check Final Reconciliation</h3>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Guaranteed Covers: 450</span>
+            <div className="font-bold text-slate-200 mt-1">Actual Covers Served: 462</div>
+            <div className="text-[11px] text-amber-400 mt-0.5">+12 Over-Guarantee Covers Billed</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Organizer Digital Signature</span>
+            <div className="font-bold text-emerald-400 mt-1">SIGNED BY DR. ÖZTÜRK</div>
+            <div className="text-[11px] text-slate-400 mt-0.5">Time: 23:14 TRT (Final Locked Folio)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// CANONICAL DISPATCHER: renderDept01To04Screen
+// Maps all 45 Canonical Screens in Depts 01..04
+// ============================================================================
+
+export function renderDept01To04Screen(screenCode: string): VNode | null {
+  const norm = (screenCode ?? '').trim().toUpperCase();
+
+  switch (norm) {
+    // Dept 01: Executive Management, Platform Administration & Governance (19 screens)
+    case 'EXEC-01A': return <Exec01AMorningFlashScreen />;
+    case 'EXEC-01B': return <Exec01BCommandWallScreen />;
+    case 'EXEC-02': return <Exec02BiStudioScreen />;
+    case 'EXEC-03': return <Exec03MakerCheckerScreen />;
+    case 'EXEC-04A': return <Exec04ATenantSeatScreen />;
+    case 'EXEC-04B': return <Exec04BSubFacilityStudioScreen />;
+    case 'EXEC-04C': return <Exec04CPolicyRegistryScreen />;
+    case 'EXEC-05': return <Exec05AuditTrailScreen />;
+    case 'EXEC-06A': return <Exec06AIntegrationHubScreen />;
+    case 'EXEC-06B': return <Exec06BPeripheralMonitorDrawer />;
+    case 'EXEC-07': return <Exec07RbacDesignerScreen />;
+    case 'EXEC-08': return <Exec08ReportCenterScreen />;
+    case 'EXEC-09': return <Exec09DocTemplateStudioScreen />;
+    case 'EXEC-10': return <Exec10CutoverStudioScreen />;
+    case 'EXEC-11': return <Exec11KvkkPrivacyConsoleScreen />;
+    case 'EXEC-12': return <Exec12ChainTemplateStudioScreen />;
+    case 'EXEC-13': return <Exec13AlertRoutingDrawer />;
+    case 'EXEC-14': return <Exec14MasterCodeStudioScreen />;
+    case 'OPS-00': return <Ops00ShiftLogbookScreen />;
+
+    // Dept 02: Revenue Management, RMS & Pricing Topology (10 screens)
+    case 'PMS-01-CFG': return <Pms01CfgTopologyBuilderScreen />;
+    case 'PMS-12': return <Pms12RateMatrixScreen />;
+    case 'PMS-12-RTE': return <Pms12RteRatePlanDrawer />;
+    case 'PMS-12-POL': return <Pms12PolPolicyStudioDrawer />;
+    case 'PMS-12-CAL': return <Pms12CalCalendarDrawer />;
+    case 'PMS-12-FC': return <Pms12FcDemandForecastScreen />;
+    case 'PMS-12-GRP': return <Pms12GrpDisplacementDrawer />;
+    case 'PMS-12-PKG': return <Pms12PkgPackageStudioScreen />;
+    case 'PMS-12-AGE': return <Pms12AgeChildAgeDrawer />;
+    case 'PMS-11': return <Pms11ChannelManagerScreen />;
+
+    // Dept 03: Central Reservations Office, Fast-Quote & Staging (6 screens)
+    case 'PMS-02': return <Pms02UnifiedQuoteScreen />;
+    case 'PMS-15': return <Pms15CallCenterConsoleScreen />;
+    case 'PMS-14-INB': return <Pms14InbVoucherQueueScreen />;
+    case 'PMS-02-RES': return <Pms02ResMasterWorkspaceScreen />;
+    case 'PMS-02-DEP': return <Pms02DepDepositLedgerDrawer />;
+    case 'PMS-02-WL': return <Pms02WlWaitlistDrawer />;
+
+    // Dept 04: Sales, B2B Contracts, Groups & MICE (10 screens)
+    case 'SLS-01': return <Sls01B2bCrmPipelineScreen />;
+    case 'PMS-14A': return <Pms14AContractTariffScreen />;
+    case 'PMS-14B': return <Pms14BAllotmentMonitorDrawer />;
+    case 'PMS-14C': return <Pms14CEbAdvanceDrawer />;
+    case 'PMS-14-SPO': return <Pms14SpoAuditWorkbenchDrawer />;
+    case 'PMS-14-CORP': return <Pms14CorpNegotiatedDrawer />;
+    case 'PMS-08': return <Pms08GroupBlockMasterScreen />;
+    case 'PMS-13A': return <Pms13AFunctionSpaceDiaryScreen />;
+    case 'PMS-13B': return <Pms13BBanquetOrderScreen />;
+    case 'SLS-02': return <Sls02BanquetOpsDrawer />;
+
+    default:
+      return null;
+  }
+}

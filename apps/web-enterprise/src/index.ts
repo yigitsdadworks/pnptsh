@@ -1480,6 +1480,7 @@ export * from './screens/FinanceAndStatutoryScreens.js';
 export * from './screens/CommercialAndCrmScreens.js';
 export * from './screens/MedicalAndRecreationScreens.js';
 export * from './screens/EngineeringSecurityAndGovernanceScreens.js';
+export * from './screens/Depts01To04CompleteScreens.js';
 export * from './portal-server.js';
 
 

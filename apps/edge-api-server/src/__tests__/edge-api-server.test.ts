@@ -8,6 +8,10 @@ import {
   EdgeRpcRequest,
 } from '../routers/domain-routers.js';
 import {
+  verifyAllDomainRouterHandlersBound,
+  DOMAIN_ROUTER_HANDLERS,
+} from '../routers/domain-router-handlers.js';
+import {
   HOSPITALITY_AI_MODEL_CATALOGUE,
   CLOUD_FRONTIER_MODELS,
   LOCAL_EDGE_MODELS,
@@ -34,9 +38,9 @@ const authorizedGmActor: ActorContext = {
   roleIndex: 2,
   isActive: true,
   sgkVerified: true,
-  allowedVknIds: ['VKN-HOTEL-01', 'VKN-HOA-01'],
+  allowedVknIds: ['VKN-HOTEL-01', 'VKN-HOA-01', '9990001111', '9990002222', '9990003333', '9990004444'],
   allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
-  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'],
+  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-FNB-01'],
   singleActorLimitTry: 100000,
 };
 
@@ -665,6 +669,357 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       expect(dofRes.targetTable).toBe('quality_dof_capa_case');
       expect(dofRes.details['departmentNo']).toBe(13);
       expect(dofRes.details['status']).toBe('CAPA_INITIATED');
+    });
+  });
+
+  // ===========================================================================
+  // SECTION 4: 31-Router Domain Handler Engine Binding & Rich Domain Outputs
+  // ===========================================================================
+  describe('4. 31-Router Domain Handler Engine Binding & Rich Domain Outputs', () => {
+    it('verifies 100% of all 31 routers and all 62 procedures are bound using verifyAllDomainRouterHandlersBound()', () => {
+      const verification = verifyAllDomainRouterHandlersBound(DOMAIN_ROUTER_REGISTRY);
+      expect(verification.totalRouters).toBe(31);
+      expect(verification.totalProcedures).toBe(62);
+      expect(verification.boundProcedures).toBe(62);
+      expect(verification.allBound).toBe(true);
+      expect(verification.missing).toHaveLength(0);
+
+      // Verify every single procedure on DOMAIN_ROUTER_REGISTRY has a callable handler
+      for (const [routerKey, routerMeta] of Object.entries(DOMAIN_ROUTER_REGISTRY)) {
+        for (const [procKey, procDef] of Object.entries(routerMeta.procedures)) {
+          expect(
+            typeof procDef.handler,
+            `Procedure ${routerKey}.${procKey} must have a function handler`,
+          ).toBe('function');
+        }
+      }
+    });
+
+    it('proves DOMAIN_ROUTER_HANDLERS contains handlers for all 31 canonical domain router keys', () => {
+      const registeredHandlerKeys = Object.keys(DOMAIN_ROUTER_HANDLERS);
+      expect(registeredHandlerKeys.length).toBe(31);
+
+      for (const routerKey of Object.keys(DOMAIN_ROUTER_REGISTRY) as CanonicalDomainRouterKey[]) {
+        expect(DOMAIN_ROUTER_HANDLERS[routerKey]).toBeDefined();
+        const procKeys = Object.keys(DOMAIN_ROUTER_REGISTRY[routerKey].procedures);
+        for (const procKey of procKeys) {
+          expect(
+            typeof DOMAIN_ROUTER_HANDLERS[routerKey][procKey],
+            `DOMAIN_ROUTER_HANDLERS[${routerKey}][${procKey}] must be defined`,
+          ).toBe('function');
+        }
+      }
+    });
+
+    it('executes pmsTapeChart handlers returning Lock-Off DAG grid and physical unit allocation', async () => {
+      // 1. getTapeChartGrid
+      const gridReq: EdgeRpcRequest = {
+        router: 'pmsTapeChart',
+        procedure: 'getTapeChartGrid',
+        callType: 'QUERY',
+        actor: authorizedGmActor,
+        permissionKey: 'FO_ARRIVAL_READ',
+        scopeContext: { vknId: 'VKN-HOTEL-01' },
+      };
+      const gridRes = await executeEdgeRpcCall(gridReq, { idempotencyStore, auditLedger });
+      expect(gridRes.success).toBe(true);
+      const gridData = gridRes.data as Record<string, unknown>;
+      expect(gridData.status).toBe('EXECUTED');
+      expect(gridData.screenCode).toBe('PMS-01');
+      expect(gridData.departmentNo).toBe(2);
+      expect(gridData.domainResult).toBeDefined();
+      const domainResult = gridData.domainResult as Record<string, unknown>;
+      expect(domainResult.lockOffCoupledTreesCount).toBe(1);
+      expect(gridData.sellableParentSuitesCount).toBeDefined();
+
+      // 2. assignRoomAllocation
+      const allocReq: EdgeRpcRequest = {
+        router: 'pmsTapeChart',
+        procedure: 'assignRoomAllocation',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-pms-alloc-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FO_UNIT_MATCH',
+        scopeContext: { vknId: 'VKN-HOTEL-01' },
+        input: {
+          reservationId: 'RES-TAPE-01',
+          targetUnitId: 'UNIT-STD-101',
+          categoryCode: 'STD_ROOM_A',
+        },
+      };
+      const allocRes = await executeEdgeRpcCall(allocReq, { idempotencyStore, auditLedger });
+      expect(allocRes.success).toBe(true);
+      const allocData = allocRes.data as Record<string, unknown>;
+      expect(allocData.assignedUnitId).toBe('UNIT-STD-101');
+      expect(allocData.foOccupancyStatus).toBe('OCCUPIED');
+      expect(allocData.verified).toBe(true);
+    });
+
+    it('executes reservationCrs handlers returning completed-month child pricing and guaranteed PNR', async () => {
+      const bkgReq: EdgeRpcRequest = {
+        router: 'reservationCrs',
+        procedure: 'createReservationBooking',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-crs-bkg-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FO_RESERVATION_READ',
+        scopeContext: { vknId: 'VKN-HOTEL-01' },
+        input: {
+          arrivalDate: '2026-12-01',
+          departureDate: '2026-12-05',
+          adultCount: 2,
+          childBirthDates: ['2018-06-15'],
+          baseContractRate: '8000.00',
+          earlyBirdDiscountPercent: '0.10',
+        },
+      };
+      const bkgRes = await executeEdgeRpcCall(bkgReq, { idempotencyStore, auditLedger });
+      expect(bkgRes.success).toBe(true);
+      const bkgData = bkgRes.data as Record<string, unknown>;
+      expect(bkgData.reservationStatus).toBe('CONFIRMED');
+      expect(bkgData.guaranteeStatus).toBe('CREDIT_CARD_GUARANTEED');
+      expect(bkgData.pnr).toBeDefined();
+      const domainResult = bkgData.domainResult as Record<string, unknown>;
+      const waterfall = domainResult.waterfall as Record<string, unknown>;
+      expect(waterfall.step1BaseRate).toBe('8000.00 TRY');
+      expect(waterfall.step2EarlyBirdDiscount).toBe('800.00 TRY');
+      expect(waterfall.step5NetAccommodationBase).toBe('7200.00 TRY');
+    });
+
+    it('executes frontDeskCheckIn handlers returning Kale keycard and dual KBS XML payloads', async () => {
+      const checkInReq: EdgeRpcRequest = {
+        router: 'frontDeskCheckIn',
+        procedure: 'executeFrontDeskCheckIn',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-fo-checkin-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FO_CHECKIN_EXECUTE',
+        scopeContext: { vknId: 'VKN-HOTEL-01' },
+        input: {
+          reservationId: 'RES-KBS-771',
+          roomNumber: 'ROOM-201',
+          jurisdiction: 'JANDARMA',
+          facilityCode: '14008921',
+          tcknOrPassport: '12345678901',
+        },
+      };
+      const checkInRes = await executeEdgeRpcCall(checkInReq, { idempotencyStore, auditLedger });
+      expect(checkInRes.success).toBe(true);
+      const data = checkInRes.data as Record<string, unknown>;
+      expect(data.occupancyStatus).toBe('OCCUPIED');
+      expect(data.keycardEncoded).toBe(true);
+      const domainResult = data.domainResult as Record<string, unknown>;
+      const keycard = domainResult.keycardPayload as Record<string, unknown>;
+      expect(keycard.encodingStatus).toBe('ENCODED_SUCCESS');
+      const kbs = domainResult.kbsSubmission as Record<string, unknown>;
+      expect(kbs.xmlPayload).toContain('<TesisKodu>14008921</TesisKodu>');
+      expect(kbs.xmlPayload).toContain('<Adi>ALI</Adi>');
+    });
+
+    it('executes folioBilling handlers returning multi-window balances and 8-step hospitality waterfall', async () => {
+      const postReq: EdgeRpcRequest = {
+        router: 'folioBilling',
+        procedure: 'postFolioCharge',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-folio-wf-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FO_FOLIO_POST',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          folioId: 'FOL-WF-101',
+          windowId: 'WIN-1',
+          sellerVkn: '9990001111',
+          baseContractRate: '10000.00',
+          earlyBirdDiscountPercent: '0.15',
+          kdvRate: '0.10',
+          konaklamaTaxRate: '0.02',
+        },
+      };
+      const postRes = await executeEdgeRpcCall(postReq, { idempotencyStore, auditLedger });
+      expect(postRes.success).toBe(true);
+      const data = postRes.data as Record<string, unknown>;
+      const domainResult = data.domainResult as Record<string, unknown>;
+      const waterfall = domainResult.waterfall as Record<string, unknown>;
+      expect(waterfall.step1BaseRate).toBe('10000.00 TRY');
+      expect(waterfall.step2EarlyBirdDiscount).toBe('1500.00 TRY');
+      expect(waterfall.step5NetAccommodationBase).toBe('8500.00 TRY');
+      expect(waterfall.step6KonaklamaVergisi).toBe('170.00 TRY');
+      expect(waterfall.step7Kdv).toBe('850.00 TRY');
+      expect(waterfall.step8GrossFolioTotal).toBe('9520.00 TRY');
+      expect(domainResult.vukLinesCount).toBe(4);
+    });
+
+    it('executes nightAudit handlers returning 13-stage pipeline rollover with 0.00 TRY residual trial balance', async () => {
+      const auditReq: EdgeRpcRequest = {
+        router: 'nightAudit',
+        procedure: 'executeNightAuditRollover',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-na-rollover-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FIN_AUDIT_VERIFY',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          businessDateToClose: '2026-11-12',
+          nextBusinessDate: '2026-11-13',
+        },
+      };
+      const auditRes = await executeEdgeRpcCall(auditReq, { idempotencyStore, auditLedger });
+      expect(auditRes.success).toBe(true);
+      const data = auditRes.data as Record<string, unknown>;
+      expect(data.trialBalanceProofStatus).toBe('BALANCED_ZERO_RESIDUAL');
+      expect(data.businessDateClosed).toBe('2026-11-12');
+      expect(data.nextBusinessDate).toBe('2026-11-13');
+      expect(data.finalMerkleAnchorHash).toBeDefined();
+      expect(data.isCompletedSuccessfully).toBe(true);
+    });
+
+    it('executes kurFarkiSettlement handlers computing 3-Date FX Split and GL routing', async () => {
+      const kfReq: EdgeRpcRequest = {
+        router: 'kurFarkiSettlement',
+        procedure: 'calculateKurFarkiDrift',
+        callType: 'QUERY',
+        actor: authorizedGmActor,
+        permissionKey: 'FIN_CASHFLOW_READ',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          netAmountFx: '1000.00',
+          fxQuoted: '35.00',
+          fxInvoiced: '36.50',
+          fxSettledOrTcmbMark: '37.20',
+          kdvRate: '0.20',
+        },
+      };
+      const kfRes = await executeEdgeRpcCall(kfReq, { idempotencyStore, auditLedger });
+      expect(kfRes.success).toBe(true);
+      const data = kfRes.data as Record<string, unknown>;
+      expect(data.commercialFxDriftNetTry).toBe('1500.00 TRY');
+      expect(data.accountingKurFarkiGrossTry).toBe('700.00 TRY');
+      expect(data.logoGlAccountCode).toBe('601');
+    });
+
+    it('executes devremulkContractCayma handlers enforcing statutory 14-day cooling-off cancellation', async () => {
+      const caymaReq: EdgeRpcRequest = {
+        router: 'devremulkContractCayma',
+        procedure: 'processContractCaymaNotice',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-cayma-statutory-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'TS_CAYMA_READ',
+        scopeContext: { vknId: '9990004444' },
+        input: {
+          contractId: 'DVR-2026-081',
+        },
+      };
+      const caymaRes = await executeEdgeRpcCall(caymaReq, { idempotencyStore, auditLedger });
+      expect(caymaRes.success).toBe(true);
+      const data = caymaRes.data as Record<string, unknown>;
+      expect(data.penaltyFree).toBe(true);
+      expect(data.voidSenetCount).toBe(24);
+      expect(data.resolvedStatus).toBe('CAYMA_AFTER_UNLOCK_POSTMARKED');
+    });
+
+    it('executes wmsFefoAndButchery handlers allocating carcass yield with 0 residual kuruş', async () => {
+      const yieldReq: EdgeRpcRequest = {
+        router: 'wmsFefoAndButchery',
+        procedure: 'recordButcheryYieldBreakdown',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-butchery-yield-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'WMS_PROPOSE_REQ',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          carcassLotId: 'LOT-BEEF-901',
+          totalCarcassPurchaseCost: '120000.00',
+        },
+      };
+      const yieldRes = await executeEdgeRpcCall(yieldReq, { idempotencyStore, auditLedger });
+      expect(yieldRes.success).toBe(true);
+      const data = yieldRes.data as Record<string, unknown>;
+      expect(data.residualKurus).toBe('0');
+      expect(data.totalAllocatedCostTry).toBe('120000.00 TRY');
+    });
+
+    it('executes ftrClinic13l handlers validating the 8-Point KDVK 13/l Health Tourism 0% KDV exemption gate', async () => {
+      const clinicReq: EdgeRpcRequest = {
+        router: 'ftrClinic13l',
+        procedure: 'approveKdvk13lExemption',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-ftr-13l-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'CLINIC_13L_READ',
+        scopeContext: { vknId: '9990002222' },
+        input: {
+          dossierId: 'DOS-13L-001',
+          invoiceGrossMatrah: '50000.00',
+        },
+      };
+      const clinicRes = await executeEdgeRpcCall(clinicReq, { idempotencyStore, auditLedger });
+      expect(clinicRes.success).toBe(true);
+      const data = clinicRes.data as Record<string, unknown>;
+      expect(data.status).toBe('VERIFIED_EXEMPT_CODE_325');
+      expect(data.isExempt).toBe(true);
+      expect(data.ublTrExemptionReasonCode).toBe('325');
+    });
+
+    it('executes hrDenklestirmeAndSgk handlers computing Tourism 4-Month Denkleştirme and Gross-to-Net Payroll', async () => {
+      const hrReq: EdgeRpcRequest = {
+        router: 'hrDenklestirmeAndSgk',
+        procedure: 'getStaffDenklestirmeBalance',
+        callType: 'QUERY',
+        actor: authorizedGmActor,
+        permissionKey: 'GX_SLA_READ',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          employeeId: 'EMP-101',
+          baseGrossSalaryTry: '35000.00',
+        },
+      };
+      const hrRes = await executeEdgeRpcCall(hrReq, { idempotencyStore, auditLedger });
+      expect(hrRes.success).toBe(true);
+      const data = hrRes.data as Record<string, unknown>;
+      expect(data.employeeId).toBe('EMP-101');
+      expect(data.totalActualHours).toBe('180');
+      expect(data.denklestirmeBankHours).toBe('0');
+      expect(data.overtimeHours).toBe('0');
+      expect(data.netSalaryTry).toBeDefined();
+    });
+
+    it('executes execGovernanceMakerChecker handlers enforcing requestedBy !== reviewerId invariant', async () => {
+      const mcReq: EdgeRpcRequest = {
+        router: 'execGovernanceMakerChecker',
+        procedure: 'approveMakerCheckerProposal',
+        callType: 'MUTATION',
+        idempotencyKey: `idem-mc-approve-${Date.now()}`,
+        actor: authorizedGmActor,
+        permissionKey: 'FIN_AUDIT_VERIFY',
+        scopeContext: { vknId: '9990001111' },
+        input: {
+          proposalId: 'prop_fin_rebate_99',
+          requestedByActorId: 'actor-fo-mgr-01', // Different from authorizedGmActor ('actor-gm-001')
+        },
+      };
+      const mcRes = await executeEdgeRpcCall(mcReq, { idempotencyStore, auditLedger });
+      expect(mcRes.success).toBe(true);
+      const data = mcRes.data as Record<string, unknown>;
+      expect(data.decision).toBe('APPROVED');
+      expect(data.status).toBe('APPROVED_AND_EXECUTED');
+    });
+
+    it('executes step7IntelligenceAndGodView handlers returning Three-Margin Truth with exact 0.00 kuruş residual', async () => {
+      const godViewReq: EdgeRpcRequest = {
+        router: 'step7IntelligenceAndGodView',
+        procedure: 'getOmniscientGodViewFrame',
+        callType: 'QUERY',
+        actor: authorizedGmActor,
+        permissionKey: 'FIN_AUDIT_VERIFY',
+        scopeContext: { vknId: '9990001111' },
+      };
+      const godViewRes = await executeEdgeRpcCall(godViewReq, { idempotencyStore, auditLedger });
+      expect(godViewRes.success).toBe(true);
+      const data = godViewRes.data as Record<string, unknown>;
+      expect(data.widgetsCount).toBe(18);
+      expect(data.wanPartitionActive).toBe(false);
+      expect(data.residualKurus).toBe('0');
     });
   });
 });

@@ -5,6 +5,7 @@ import {
   computeAuditChainHash,
   canonicalizeJson,
 } from '@panoptesh/kernel';
+import { attachDomainRouterHandlers } from './domain-router-handlers.js';
 
 // =============================================================================
 // Canonical 31 Domain Router Keys & Types
@@ -1018,6 +1019,9 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
     },
   },
 };
+
+// Wire and attach domain handlers to all procedures across all 31 canonical routers
+attachDomainRouterHandlers(DOMAIN_ROUTER_REGISTRY);
 
 // =============================================================================
 // Deterministic RPC Dispatcher: executeEdgeRpcCall
