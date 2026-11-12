@@ -1,0 +1,2429 @@
+import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { TouchPosTerminalScreen, CoursePacedKdsScreen } from '@panoptesh/pos-kds-terminal';
+import { DepartmentHubScreens } from './ExecutiveAndDeptScreens.js';
+import {
+  RetailAndConcessionLeasingScreen,
+  MedicalFtrAndHealthTourismScreen,
+} from './MedicalAndRecreationScreens.js';
+
+export { Fragment, type VNode };
+void Fragment;
+
+// ============================================================================
+// Shared Screen Header & Chrome Helpers
+// ============================================================================
+
+interface CanonicalHeaderProps {
+  screenCode: string;
+  screenTitle: string;
+  departmentNumber: number;
+  departmentName: string;
+  competitorBenchmark: string;
+  formFactor: 'WORKSPACE' | 'DRAWER';
+  targetRoles: string;
+  operationalSummary: string;
+}
+
+const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
+  screenCode,
+  screenTitle,
+  departmentNumber,
+  departmentName,
+  competitorBenchmark,
+  formFactor,
+  targetRoles,
+  operationalSummary,
+}) => {
+  return (
+    <header className="screen-header mb-4 pb-3 border-b border-slate-700">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-sm px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-300 font-bold border border-indigo-700/50">
+            {screenCode}
+          </span>
+          <span
+            className={`text-xs px-2 py-0.5 rounded font-semibold ${
+              formFactor === 'DRAWER'
+                ? 'bg-amber-900/50 text-amber-300 border border-amber-700/50'
+                : 'bg-emerald-900/50 text-emerald-300 border border-emerald-700/50'
+            }`}
+          >
+            {formFactor}
+          </span>
+          <span className="text-xs text-slate-400">
+            Dept {departmentNumber}: {departmentName}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+            Benchmark: {competitorBenchmark}
+          </span>
+          <span className="text-xs text-slate-400">
+            Roles: {targetRoles}
+          </span>
+        </div>
+      </div>
+      <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
+      <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+    </header>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 09: Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets
+// 9 Screens: FNB-01, FNB-10, FNB-03, FNB-06, FNB-07, FNB-09, FNB-11, FNB-12, FNB-13
+// ============================================================================
+
+// 1. FNB-01: Multi-Concept Touch Table & Counter POS (WORKSPACE)
+export const Fnb01TouchPosScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-01" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="FNB-01"
+        screenTitle="Multi-Concept Touch Table & Counter POS"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="Oracle *Simphony* / Adisyo / ElektraWeb *POS*"
+        formFactor="WORKSPACE"
+        targetRoles="Captain, Waiter, Bartender, Outlet Cashier"
+        operationalSummary="Interactive floorplan map, touch PLU grid (with live portion countdowns), Course 1/2/3 grouping, Package Allowance drawdown, Policy-Toggled Allergy Guard, split check (by seat/item/1-N), and ÖKC + e-Adisyon settlement."
+      />
+      <TouchPosTerminalScreen
+        terminalId="POS-TERM-MAIN-01"
+        activeTable="Table 14 (Terrace)"
+        coverCount={4}
+        splitMode="SEAT"
+        gmp3FiscalStatus="READY"
+        offlineFloorLimitTry="250.00"
+      />
+    </div>
+  );
+};
+
+// 2. FNB-10: Restaurant Host Reservation, Meal-Plan Check & À-la-Carte Quota Console (WORKSPACE)
+export const Fnb10HostReservationScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-10" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-10"
+        screenTitle="Restaurant Host Reservation, Meal-Plan Check & À-la-Carte Quota Console"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="SevenRooms / ElektraWeb *Restoran Rezervasyon*"
+        formFactor="WORKSPACE"
+        targetRoles="Host / Hostess, Outlet Mgr"
+        operationalSummary="15-minute turn-time pacing grid, wristband tap Meal-Plan (BB/HB/AI) entitlement check, À-la-Carte free-visit quota validator, VIP/Allergy banner from PMS-09, and walk-in waitlist notifier."
+      />
+
+      {/* KPI Overview */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">In-House Guests</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">540 Headcount</div>
+          <div className="text-xs text-slate-400 mt-1">AI: 380 | HB: 110 | BB: 50</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Active Seated Covers</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">214 / 280 (76%)</div>
+          <div className="text-xs text-slate-400 mt-1">Main Terrace & Forest Atrium</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">À-la-Carte Quotas Redeemed</div>
+          <div className="text-2xl font-bold text-purple-400 mt-1">42 / 60 Slots</div>
+          <div className="text-xs text-slate-400 mt-1">Steakhouse & Alesta Fish</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Avg Cover Turn-Time</div>
+          <div className="text-2xl font-bold text-amber-400 mt-1">54 Minutes</div>
+          <div className="text-xs text-slate-400 mt-1">Target Pace: &lt; 65 min</div>
+        </div>
+      </div>
+
+      {/* Entitlement & Allergy Verifier */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            NFC Wristband Turnstile & Meal-Plan Entitlement Verifier
+          </h3>
+          <span className="px-2 py-0.5 rounded text-xs font-mono bg-emerald-900/60 text-emerald-300 border border-emerald-700">
+            NFC READER: ONLINE (STATION-T1)
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-xs text-slate-400">Scanned Guest & Room</span>
+            <div className="font-bold text-slate-200 mt-1">Volkan Demirel (Room 1204)</div>
+            <div className="text-xs text-emerald-400 mt-0.5">Entitlement: ULTRA ALL-INCLUSIVE (AI)</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-xs text-slate-400">À-la-Carte Quota Entitlement</span>
+            <div className="font-bold text-amber-300 mt-1">1 of 2 Complimentary Visits Used</div>
+            <div className="text-xs text-slate-400 mt-0.5">Eligible: Afyon Kocatepe Steakhouse</div>
+          </div>
+          <div className="p-3 bg-purple-950/40 rounded border border-purple-700/60">
+            <span className="text-xs text-purple-300 font-semibold">PMS-09 Severe Allergy Guard</span>
+            <div className="font-bold text-purple-200 mt-1">ANAPHYLAXIS: CRUSTACEANS & SESAME</div>
+            <div className="text-xs text-purple-300 mt-0.5">Kitchen Station Isolation Ticket Auto-Fired</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Tables Layout & Status */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">Live Restaurant Floorplan & Turn-Time Pacing</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Table</th>
+              <th className="py-2">Zone</th>
+              <th className="py-2">Seats</th>
+              <th className="py-2">Status</th>
+              <th className="py-2">Guest / Resv</th>
+              <th className="py-2">Turn Elapsed</th>
+              <th className="py-2">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">Table 01</td>
+              <td className="py-2">Terrace Pergola</td>
+              <td className="py-2">4 Pax</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-bold">SEATED</span></td>
+              <td className="py-2">Klaus Weber (2104)</td>
+              <td className="py-2 font-mono text-amber-300">42 min</td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">View Check</button></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">Table 02</td>
+              <td className="py-2">Terrace Pergola</td>
+              <td className="py-2">2 Pax</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 font-bold">RESERVED (19:30)</span></td>
+              <td className="py-2">Dr. Ahmet Tanır (VIP-1)</td>
+              <td className="py-2 font-mono text-slate-400">Due in 15 min</td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-indigo-700 hover:bg-indigo-600 text-slate-200">Seat Guest</button></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">Table 05</td>
+              <td className="py-2">Main Hall Atrium</td>
+              <td className="py-2">6 Pax</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 font-bold">CLEARING / BUSSING</span></td>
+              <td className="py-2">Departed (Folio #8841)</td>
+              <td className="py-2 font-mono text-slate-400">5 min cleaning</td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-emerald-700 hover:bg-emerald-600 text-slate-200">Mark Ready</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 3. FNB-03: Minimarket, Deli & Weighed-Item Retail POS / Mobile Waiter Pad (WORKSPACE)
+export const Fnb03RetailAndWaiterPadScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-03" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-03"
+        screenTitle="Minimarket, Deli & Weighed-Item Retail POS / Mobile Waiter Pad"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="NCR / Ingenico Retail POS / Logo Perakende"
+        formFactor="WORKSPACE"
+        targetRoles="Minimarket Cashier, Poolside Waiter, Cabana Captain"
+        operationalSummary="High-speed EAN-13 barcode & weighed-item label scanner, wristband room-charge, modifier matrix, course hold/fire, poolside cabana NFC reader, fiscal receipt printer."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Weighed Item & Barcode Scanner Panel */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-4">
+          <h3 className="text-sm font-semibold text-slate-200">EAN-13 Barcode & Scale Weighed Input</h3>
+          <div className="space-y-2">
+            <label className="text-xs text-slate-400">Barcode Scanner Buffer</label>
+            <input
+              type="text"
+              readOnly
+              value="8690504123456"
+              className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 font-mono text-sm text-emerald-400"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Scale Reading:</span>
+              <div className="font-mono font-bold text-sky-400 mt-1">0.420 kg (Tare: 0.045)</div>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Unit Price:</span>
+              <div className="font-mono font-bold text-slate-200 mt-1">780.00 TRY/kg</div>
+            </div>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700">
+            <div className="text-xs text-slate-400">Item: Afyon Manda Sucuğu (Fermente)</div>
+            <div className="text-lg font-bold text-emerald-400 mt-1">327.60 TRY</div>
+          </div>
+          <button className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 font-semibold rounded text-xs text-white">
+            Add Scanned Item to Folio Basket
+          </button>
+        </div>
+
+        {/* Poolside & Cabana Zone Dispatch */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-4">
+          <h3 className="text-sm font-semibold text-slate-200">Poolside & Cabana Mobile Order Pad</h3>
+          <div className="space-y-1">
+            <label className="text-xs text-slate-400">Active Zone & Cabana</label>
+            <div className="p-2.5 bg-slate-900 rounded border border-slate-700 font-bold text-amber-300 text-sm">
+              Thermal VIP Cabana #03 (Olympic Lagoon)
+            </div>
+          </div>
+          <div className="space-y-2">
+            <span className="text-xs text-slate-400">Course & Firing Control</span>
+            <div className="flex gap-2">
+              <button className="flex-1 py-1.5 bg-amber-800 hover:bg-amber-700 text-amber-200 text-xs rounded font-semibold">
+                Hold Course 1
+              </button>
+              <button className="flex-1 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-emerald-200 text-xs rounded font-semibold">
+                Fire Course 2
+              </button>
+            </div>
+          </div>
+          <div className="p-2.5 bg-purple-950/40 rounded border border-purple-800/60 text-xs">
+            <span className="font-semibold text-purple-300">Modifier & Allergy Alert</span>
+            <div className="text-slate-300 mt-1">Fresh Fruit Platter: NO KIWI, NO HONEY (Allergy Flag)</div>
+          </div>
+        </div>
+
+        {/* Basket & Settlement Panel */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-4 flex flex-col justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-200 mb-2">Folio Basket & Settlement</h3>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between py-1 border-b border-slate-700">
+                <span>1x Afyon Manda Sucuğu (420g)</span>
+                <span className="font-mono">327.60 TRY</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-700">
+                <span>2x Fresh Detox Pomegranate Juice</span>
+                <span className="font-mono">240.00 TRY</span>
+              </div>
+              <div className="flex justify-between py-1 font-bold text-slate-100 text-sm">
+                <span>Total Due</span>
+                <span className="font-mono text-emerald-400">567.60 TRY</span>
+              </div>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <button className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 font-semibold rounded text-xs text-white">
+              Wristband NFC Room Charge (Room 1204)
+            </button>
+            <button className="w-full py-2 bg-slate-700 hover:bg-slate-600 font-semibold rounded text-xs text-slate-300">
+              Print ÖKC Fiscal Slip
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 4. FNB-06: Bar Stock, Open-Bottle & Pour Variance Console & GMP-3 ÖKC Settlement (WORKSPACE)
+export const Fnb06BarPourAndSettlementScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-06" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="FNB-06"
+        screenTitle="Bar Stock, Open-Bottle & Pour Variance Console & GMP-3 ÖKC Settlement"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="Sculpture Hospitality / ElektraWeb *Bar Kontrol*"
+        formFactor="WORKSPACE"
+        targetRoles="Bar Mgr, Head Bartender, Cost Controller"
+        operationalSummary="Shift-handover bottle count / weight audit, open-bottle & by-the-glass wine tracker, draft meter log, and bar pour-variance scorecard (comparing actual usage against POS sold recipes)."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 mb-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Shift-Handover Bar Pour-Variance & Draft Meter Scorecard
+          </h3>
+          <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">
+            TAPDK Banderole Audit: 100% Verified
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Draft Beer Flow Meter</span>
+            <div className="font-mono font-bold text-sky-400 mt-0.5">48.2 L Poured / 47.5 L Sold</div>
+            <div className="text-slate-400 mt-0.5">Variance: -1.45% (Within 2% Par)</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Open-Bottle Liquor Scale</span>
+            <div className="font-mono font-bold text-emerald-400 mt-0.5">24 Bottles Weighed</div>
+            <div className="text-slate-400 mt-0.5">Zero Unaccounted Spillage</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">By-The-Glass Wine Coravin</span>
+            <div className="font-mono font-bold text-purple-400 mt-0.5">18 Glasses Poured</div>
+            <div className="text-slate-400 mt-0.5">Argon Capsule: 62% Remaining</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">GMP-3 ÖKC Terminal Sync</span>
+            <div className="font-mono font-bold text-emerald-400 mt-0.5">FISCAL READY</div>
+            <div className="text-slate-400 mt-0.5">Offline Escrow Limit: 500.00 TRY</div>
+          </div>
+        </div>
+      </div>
+
+      <TouchPosTerminalScreen
+        terminalId="POS-TERM-BAR-02"
+        activeTable="Table 08 (Main Bar)"
+        coverCount={2}
+        splitMode="ITEM"
+        gmp3FiscalStatus="READY"
+        offlineFloorLimitTry="500.00"
+      />
+    </div>
+  );
+};
+
+// 5. FNB-07: In-Room Dining (Room Service) Delivery & Forest Villa Buggy Console (WORKSPACE)
+export const Fnb07RoomServiceDeliveryScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-07" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-07"
+        screenTitle="In-Room Dining (Room Service) Delivery & Forest Villa Buggy Console"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="HotSOS *Tray Tracker* / Simphony Room Service"
+        formFactor="WORKSPACE"
+        targetRoles="Room Service Coord, Runner, Buggy Dispatcher"
+        operationalSummary="Order prep-to-delivery timer, thermal hot-box tracker, trolley/tray tracking, guest 'Clear My Tray' app notification receiver, forest villa buggy delivery route, floor corridor sweep alert, tray-pickup QR scan."
+      />
+
+      {/* Active Deliveries Queue */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Live In-Room Dining & Buggy Delivery Radar
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Order #</th>
+              <th className="py-2">Destination</th>
+              <th className="py-2">Hot-Box Temp</th>
+              <th className="py-2">Elapsed / SLA</th>
+              <th className="py-2">Courier / Buggy</th>
+              <th className="py-2">Status</th>
+              <th className="py-2">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">#IRD-401</td>
+              <td className="py-2">Room 1402 (Main Hotel)</td>
+              <td className="py-2 font-mono text-emerald-400">68°C (Heated Box)</td>
+              <td className="py-2 font-mono text-slate-300">18 min / 30 min</td>
+              <td className="py-2">Runner Emre</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-bold">OUT FOR DELIVERY</span></td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-indigo-700 hover:bg-indigo-600 text-slate-200">Mark Delivered</button></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">#IRD-402</td>
+              <td className="py-2">Forest Villa V-06</td>
+              <td className="py-2 font-mono text-emerald-400">72°C (Thermal Chafing)</td>
+              <td className="py-2 font-mono text-amber-300">24 min / 35 min</td>
+              <td className="py-2">Buggy B-02 (Dispatcher Can)</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 font-bold">EN ROUTE TO VILLA</span></td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">Track GPS</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Corridor Sweep & "Clear My Tray" Queue */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-200">Guest App 'Clear My Tray' Alerts</h3>
+            <span className="px-2 py-0.5 rounded text-xs bg-amber-900/60 text-amber-300 font-bold">2 PENDING SWEEPS</span>
+          </div>
+          <div className="space-y-2 text-xs">
+            <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <div className="font-bold text-slate-200">Room 412 (Corridor 4-East)</div>
+                <div className="text-slate-400 text-[11px]">Requested 12 min ago via SuperApp</div>
+              </div>
+              <button className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">
+                Scan Tray QR
+              </button>
+            </div>
+            <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <div className="font-bold text-slate-200">Forest Villa V-02 (Veranda)</div>
+                <div className="text-slate-400 text-[11px]">Requested 5 min ago via SuperApp</div>
+              </div>
+              <button className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold">
+                Dispatch Buggy
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Tray Retrieval QR Verification</h3>
+          <p className="text-xs text-slate-400">
+            Scanning the QR code on the thermal tray seals the retrieval timestamp in HotSOS / PMS logs and clears corridor sweep notifications.
+          </p>
+          <div className="p-3 bg-slate-950 rounded border border-slate-700 font-mono text-xs text-emerald-400">
+            LAST SCANNED: TRAY-QR-401-RM1402 (CLEARED 11:15 TRT BY RUNNER EMRE)
+          </div>
+          <button className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-semibold text-white">
+            Open Optical Scanner Camera
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 6. FNB-09: Kapalı Sokaklar Commercial Arcade & Concessionaire Lease Studio (WORKSPACE)
+export const Fnb09ArcadeConcessionLeasingScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-09" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="FNB-09"
+        screenTitle="Kapalı Sokaklar Commercial Arcade & Concessionaire Lease Studio"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="HotSOS *Tray Tracker* / Standalone Lease Software"
+        formFactor="WORKSPACE"
+        targetRoles="Room Service Coord, Retail Lease Mgr, Concessionaire Coordinator"
+        operationalSummary="Order prep-to-delivery timer, trolley/tray tracking, commercial arcade tenant turnover rents, sub-meter billing, and guest app notifications."
+      />
+      <RetailAndConcessionLeasingScreen />
+    </div>
+  );
+};
+
+// 7. FNB-11: POS Menu, PLU, Modifier, Happy-Hour & KDS Routing Configurator (WORKSPACE)
+export const Fnb11MenuAndFlowMeterScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-11" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-11"
+        screenTitle="POS Menu, PLU, Modifier, Happy-Hour & KDS Routing Configurator"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="Simphony *EMC* / ElektraWeb *POS Tanımları* / Sculpture Hospitality"
+        formFactor="WORKSPACE"
+        targetRoles="F&B Dir, Cost Controller, Bar Mgr, Platform Admin"
+        operationalSummary="Central setup for outlet menus, PLU pricing tiers (Standard, Happy Hour, AI Included, Owner Discount), TAPDK banderole trace, draft flow-meter telemetry, pour cost %, cooking modifiers, printer/KDS station routing, and tax mappings."
+      />
+
+      {/* Outlet & TAPDK Registry */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Active Outlet Profile</h3>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div className="font-bold text-slate-200 text-sm">Sunset Lounge & Vitamin Bar</div>
+            <div className="text-xs text-slate-400 mt-0.5">Outlet Code: OUT-BAR-02</div>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Tax Mapping: Food 10% | Alcohol 20% | Tobacco 20%</div>
+            <div>Currency: TRY (Primary) / EUR (Display)</div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">TAPDK Banderole Registry</h3>
+          <div className="space-y-1.5 text-xs">
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Yeni Rakı Âlâ 70cl:</span>
+              <div className="font-mono text-emerald-400 mt-0.5">TR-2026-TAPDK-991204 (Active)</div>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Chivas Regal 12Y 100cl:</span>
+              <div className="font-mono text-emerald-400 mt-0.5">TR-2026-TAPDK-441829 (Active)</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Draft Flow-Meter Telemetry</h3>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div className="text-xs text-slate-400">Efes Pilsen Keg 50L #04</div>
+            <div className="font-mono font-bold text-sky-400 text-base mt-1">48.2 L Poured / 47.5 L Sold</div>
+            <div className="text-xs text-emerald-400 mt-1">Pour Cost: 18.2% (Target: &lt; 20%)</div>
+          </div>
+        </div>
+      </div>
+
+      {/* PLU Pricing Tiers & Routing Grid */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-3">PLU Pricing Tiers & KDS Station Routing</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">PLU Name</th>
+              <th className="py-2">Category</th>
+              <th className="py-2">Standard</th>
+              <th className="py-2">Happy Hour</th>
+              <th className="py-2">AI Package</th>
+              <th className="py-2">Devremülk (15%)</th>
+              <th className="py-2">Station Routing</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Dana Antrikot Izgara (250g)</td>
+              <td className="py-2">Main Kitchen</td>
+              <td className="py-2 font-mono">680.00 TRY</td>
+              <td className="py-2 font-mono">544.00 TRY</td>
+              <td className="py-2 font-mono text-amber-400">Supplement 250.00 TRY</td>
+              <td className="py-2 font-mono">578.00 TRY</td>
+              <td className="py-2 font-mono text-sky-400">KDS-GRILL-01</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Efes Pilsen Draft 50cl</td>
+              <td className="py-2">Beverage</td>
+              <td className="py-2 font-mono">180.00 TRY</td>
+              <td className="py-2 font-mono">140.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY (Included)</td>
+              <td className="py-2 font-mono">153.00 TRY</td>
+              <td className="py-2 font-mono text-purple-400">PRN-BAR-LOBBY</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Termal Haşhaşlı Tatlı</td>
+              <td className="py-2">Pastry</td>
+              <td className="py-2 font-mono">190.00 TRY</td>
+              <td className="py-2 font-mono">160.00 TRY</td>
+              <td className="py-2 font-mono text-emerald-400">0.00 TRY (Included)</td>
+              <td className="py-2 font-mono">161.50 TRY</td>
+              <td className="py-2 font-mono text-sky-400">KDS-PASTRY-01</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 8. FNB-12: Outlet End-of-Day (Z-Report), Void/Comp & Internal Consumption Console (DRAWER)
+export const Fnb12ZReportChargebackDrawer: FC = () => {
+  return (
+    <div data-testid="screen-FNB-12" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="FNB-12"
+        screenTitle="Outlet End-of-Day (Z-Report), Void/Comp & Internal Consumption Console"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="Simphony / Adisyo *Gün Sonu & İç Tüketim*"
+        formFactor="DRAWER"
+        targetRoles="Outlet Mgr, Income Auditor, F&B Dir"
+        operationalSummary="Reconciles daily outlet sales by payment method, meal-plan allowance, waiter, PLU category, Internal Departmental Consumption / Officer Checks (İç Tüketim / Müdüriyet İkram & OPC Sales Tour Gift chargebacks) (740 / 760 GL cost-center routing), and pre/post-fire voids."
+      />
+
+      {/* Daily Settlement Summary */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 font-semibold uppercase">Total Gross Outlet Sales</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">148500.00 TRY</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">384 Transactions</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 font-semibold uppercase">Package Allowance Drawdown</div>
+          <div className="text-xl font-bold text-sky-400 mt-1">62400.00 TRY</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Meal-Plan AI/HB Billed</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 font-semibold uppercase">EFT-POS & Cash</div>
+          <div className="text-xl font-bold text-indigo-400 mt-1">62000.00 TRY</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Cards: 58200.00 | Cash: 3800.00</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 font-semibold uppercase">Internal Dept Chargeback</div>
+          <div className="text-xl font-bold text-amber-400 mt-1">24100.00 TRY</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">GL 740 / 760 / 770 routed</div>
+        </div>
+      </div>
+
+      {/* Internal Consumption & OPC Chargeback Routing Table */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Internal Consumption (İç Tüketim) & İkram GL Cost-Center Allocation
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Category</th>
+              <th className="py-2">Beneficiary / Order Ref</th>
+              <th className="py-2">GL Cost Center</th>
+              <th className="py-2">Billed Amount</th>
+              <th className="py-2">Approver</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-semibold text-slate-200">İç Tüketim (Duty Meals)</td>
+              <td className="py-2">Kitchen & Stewarding Shift Staff</td>
+              <td className="py-2 font-mono text-sky-400">GL 740.12 (Direct Culinary Expense)</td>
+              <td className="py-2 font-mono">3450.00 TRY</td>
+              <td className="py-2">Exec Sous Chef</td>
+              <td className="py-2 text-emerald-400">POSTED</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-semibold text-slate-200">Müdüriyet İkram (Officer Comp)</td>
+              <td className="py-2">GM Hosted VIP Delegation Table</td>
+              <td className="py-2 font-mono text-purple-400">GL 770.08 (General Administration)</td>
+              <td className="py-2 font-mono">1850.00 TRY</td>
+              <td className="py-2">General Manager</td>
+              <td className="py-2 text-emerald-400">POSTED</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-semibold text-slate-200">OPC Devremülk Sales Tour Gift</td>
+              <td className="py-2">Timeshare Presentation Complimentary Lunch</td>
+              <td className="py-2 font-mono text-amber-400">GL 760.15 (Sales & Marketing OPC)</td>
+              <td className="py-2 font-mono">4200.00 TRY</td>
+              <td className="py-2">Sales Dir Canan K.</td>
+              <td className="py-2 text-emerald-400">POSTED</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pre/Post Fire Voids Audit */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700">
+        <h3 className="text-sm font-semibold text-slate-200 mb-2">Manager Voids & Spoilage Write-Offs</h3>
+        <div className="space-y-2 text-xs">
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-200">Pre-Fire Void (Table 12 - Mistake Entry)</span>
+              <div className="text-slate-400 text-[11px]">2x Dana Antrikot cancelled before kitchen firing | Waiter: Ali K.</div>
+            </div>
+            <div className="text-right font-mono">
+              <span className="text-slate-300">1360.00 TRY</span>
+              <div className="text-[10px] text-emerald-400">Zero Food Waste</div>
+            </div>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-200">Post-Fire Kitchen Spoilage (Table 04 - Overcooked)</span>
+              <div className="text-slate-400 text-[11px]">1x Kuzu İncik remade | Chef Auth: Mehmet Usta</div>
+            </div>
+            <div className="text-right font-mono">
+              <span className="text-rose-400">420.00 TRY</span>
+              <div className="text-[10px] text-amber-400">Logged in WMS-07 Waste</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 9. FNB-13: All-Inclusive (AI) & Buffet Cost-Per-Guest Consumption Monitor / Mini-Market (WORKSPACE)
+export const Fnb13CostPerGuestAndMarketScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-13" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-13"
+        screenTitle="All-Inclusive (AI) & Buffet Cost-Per-Guest Consumption Monitor"
+        departmentNumber={9}
+        departmentName="Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets"
+        competitorBenchmark="Manual cost controller spreadsheets / NCR Retail POS"
+        formFactor="WORKSPACE"
+        targetRoles="F&B Dir, Cost Controller, Exec Chef, Retail Cashier"
+        operationalSummary="Combines buffet/bar zero-priced consumption, kitchen pan issues (FNB-05), and dining headcount to calculate daily food & beverage cost per occupied guest/nationality segment, EAN-13 scanner, Devremülk owner discount."
+      />
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Daily Actual Cost / Cover</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">412.50 TRY</div>
+          <div className="text-xs text-emerald-400 mt-1">-5.2% vs Budget (435.00 TRY)</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Total F&B Cost Today</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">222750.00 TRY</div>
+          <div className="text-xs text-slate-400 mt-1">Food: 172000.00 | Beverage: 50750.00</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Dining Headcount</div>
+          <div className="text-2xl font-bold text-purple-400 mt-1">540 Occupied Guests</div>
+          <div className="text-xs text-slate-400 mt-1">Main Buffet: 440 | A-la-Carte: 100</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Buffet GN 1/1 Pans Issued</div>
+          <div className="text-2xl font-bold text-amber-400 mt-1">64 Full Pans</div>
+          <div className="text-xs text-slate-400 mt-1">Waste Loss: 3.2% (Low)</div>
+        </div>
+      </div>
+
+      {/* Market Segment Cost Matrix */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Daily Cost-Per-Guest Analysis by Guest Nationality & Market Segment
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Market Segment</th>
+              <th className="py-2">Guests</th>
+              <th className="py-2">Buffet Food Cost</th>
+              <th className="py-2">Bar Beverage Cost</th>
+              <th className="py-2">Total Cost / Guest</th>
+              <th className="py-2">Budget Target</th>
+              <th className="py-2">Variance</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">TR Domestic Leisure & Thermal</td>
+              <td className="py-2 font-mono">240</td>
+              <td className="py-2 font-mono">310.00 TRY</td>
+              <td className="py-2 font-mono">85.00 TRY</td>
+              <td className="py-2 font-mono font-bold text-emerald-400">395.00 TRY</td>
+              <td className="py-2 font-mono">420.00 TRY</td>
+              <td className="py-2 text-emerald-400">-5.9%</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">DE / DACH Medical Spa & Cure</td>
+              <td className="py-2 font-mono">150</td>
+              <td className="py-2 font-mono">345.00 TRY</td>
+              <td className="py-2 font-mono">95.00 TRY</td>
+              <td className="py-2 font-mono font-bold text-emerald-400">440.00 TRY</td>
+              <td className="py-2 font-mono">450.00 TRY</td>
+              <td className="py-2 text-emerald-400">-2.2%</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">GCC Health Tourism VIP</td>
+              <td className="py-2 font-mono">60</td>
+              <td className="py-2 font-mono">380.00 TRY</td>
+              <td className="py-2 font-mono">85.00 TRY</td>
+              <td className="py-2 font-mono font-bold text-amber-400">465.00 TRY</td>
+              <td className="py-2 font-mono">480.00 TRY</td>
+              <td className="py-2 text-emerald-400">-3.1%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Campus Mini-Market Local Organic Produce Checkout */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Campus Mini-Market: Local Organic Produce & Souvenir POS
+          </h3>
+          <span className="px-2 py-0.5 rounded text-xs bg-indigo-900/60 text-indigo-300 font-bold">
+            Devremülk (Timeshare) 15% Owner Discount Active
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div className="font-bold text-slate-200">Afyon Hakiki Manda Kaymağı (200g)</div>
+            <div className="text-slate-400 mt-0.5">EAN: 8690504100128</div>
+            <div className="font-mono text-emerald-400 font-bold mt-1">180.00 TRY (Owner: 153.00 TRY)</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div className="font-bold text-slate-200">Geleneksel Afyon Vişne Reçeli (450g)</div>
+            <div className="text-slate-400 mt-0.5">EAN: 8690504200456</div>
+            <div className="font-mono text-emerald-400 font-bold mt-1">120.00 TRY (Owner: 102.00 TRY)</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <div className="font-bold text-slate-200">Şifalı Termal Kükürtlü Sabun (3'lü Paket)</div>
+            <div className="text-slate-400 mt-0.5">EAN: 8690504300789</div>
+            <div className="font-mono text-emerald-400 font-bold mt-1">95.00 TRY (Owner: 80.75 TRY)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 10: Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding
+// 7 Screens: FNB-02, WMS-10, FNB-05, WMS-05, WMS-06, WMS-07, FNB-14
+// ============================================================================
+
+// 10. FNB-02: Multi-Station Kitchen Display (KDS) & Pass Expo (WORKSPACE)
+export const Fnb02KitchenDisplayScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-02" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="FNB-02"
+        screenTitle="Multi-Station Kitchen Display (KDS) & Pass Expo"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Oracle *Simphony KDS* / Toast *KDS*"
+        formFactor="WORKSPACE"
+        targetRoles="Outlet Sous Chef, Line Cook, Expo, Pastry Chef"
+        operationalSummary="Station prep cards (Grill, Fish, Cold, Pastry, Expo), course hold/fire timers, recipe photo pop-up, and flashing red ALLERGY CLEAN-STATION protocol tickets."
+      />
+      <CoursePacedKdsScreen
+        stationCode="KDS-EXPO-PASS"
+        turnstileHeadcount={280}
+      />
+    </div>
+  );
+};
+
+// 11. WMS-10: Forecast-Driven Kitchen Production & Daily Prep-List Planner (WORKSPACE)
+export const Wms10KitchenPrepPlannerScreen: FC = () => {
+  return (
+    <div data-testid="screen-WMS-10" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="WMS-10"
+        screenTitle="Forecast-Driven Kitchen Production & Daily Prep-List Planner"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="CrunchTime / Apicbase *Production*"
+        formFactor="WORKSPACE"
+        targetRoles="Exec Chef, Exec Sous Chef, Commissary Chef, Cost Controller"
+        operationalSummary="Translates tomorrow's PMS occupancy, meal-plan mix (BB/HB/AI), and confirmed Banquet BEO covers into station-by-station prep quantities and warehouse pull requisitions. Standard vs Actual portion cost, 14-allergen matrix."
+      />
+
+      {/* Demand Forecast Inputs */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Tomorrow Breakfast</div>
+          <div className="text-2xl font-bold text-sky-400 mt-1">620 Covers</div>
+          <div className="text-xs text-slate-400 mt-1">92% AI / HB Buffet</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Tomorrow Lunch</div>
+          <div className="text-2xl font-bold text-emerald-400 mt-1">310 Covers</div>
+          <div className="text-xs text-slate-400 mt-1">Snack & A-la-Carte</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Tomorrow Dinner</div>
+          <div className="text-2xl font-bold text-indigo-400 mt-1">740 Covers</div>
+          <div className="text-xs text-slate-400 mt-1">450 Buffet + 290 A-la-Carte</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Banquet / BEO Covers</div>
+          <div className="text-2xl font-bold text-purple-400 mt-1">250 Covers</div>
+          <div className="text-xs text-slate-400 mt-1">Cardiology Summit Gala</div>
+        </div>
+      </div>
+
+      {/* Station Pull Requisitions */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Automated Warehouse Pull Requisitions by Kitchen Station
+          </h3>
+          <button className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-semibold text-white">
+            Dispatch Pull Requisitions to Main Warehouse
+          </button>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Station</th>
+              <th className="py-2">Item Description</th>
+              <th className="py-2">Forecast Usage</th>
+              <th className="py-2">Standard Yield %</th>
+              <th className="py-2">Requisition Batch</th>
+              <th className="py-2">Std Portion Cost</th>
+              <th className="py-2">Allergens Flag</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono text-sky-400">Hot Main Line</td>
+              <td className="py-2 font-bold text-slate-200">Kuzu Gerdan & İncik (Fresh Halal)</td>
+              <td className="py-2 font-mono">180 kg</td>
+              <td className="py-2 font-mono">78% (Bone loss 22%)</td>
+              <td className="py-2 font-mono font-bold text-emerald-400">230.8 kg Pull</td>
+              <td className="py-2 font-mono">142.50 TRY</td>
+              <td className="py-2 text-slate-400">None</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono text-emerald-400">Cold Larder</td>
+              <td className="py-2 font-bold text-slate-200">Ezine Peyniri & Organik Yeşillik</td>
+              <td className="py-2 font-mono">65 kg</td>
+              <td className="py-2 font-mono">94%</td>
+              <td className="py-2 font-mono font-bold text-emerald-400">69.1 kg Pull</td>
+              <td className="py-2 font-mono">48.20 TRY</td>
+              <td className="py-2 text-amber-300 font-semibold">Milk (Lactose)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono text-purple-400">Pastry & Bakery</td>
+              <td className="py-2 font-bold text-slate-200">Afyon Haşhaş Ezmesi & Un</td>
+              <td className="py-2 font-mono">45 kg</td>
+              <td className="py-2 font-mono">98%</td>
+              <td className="py-2 font-mono font-bold text-emerald-400">46.0 kg Pull</td>
+              <td className="py-2 font-mono">32.00 TRY</td>
+              <td className="py-2 text-purple-300 font-semibold">Gluten, Sesame</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 12. FNB-05: Buffet Replenishment, Pan Counter & Severe Allergy Clean-Station Console (WORKSPACE)
+export const Fnb05BuffetAllergyMonitorScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-05" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-05"
+        screenTitle="Buffet Replenishment, Pan Counter & Severe Allergy Clean-Station Console"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Manual kitchen runners / CrunchTime"
+        formFactor="WORKSPACE"
+        targetRoles="Buffet Chef, Buffet Runner, Allergen Station Lead"
+        operationalSummary="Live restaurant headcount (from FNB-10 entrance checks), arrival wave forecast, 1-tap GN 1/1 pan refill requests, post-service buffet waste/leftover log, anaphylaxis purple-ticket isolation protocol, sous-chef allergy station sign-off."
+      />
+
+      {/* Severe Allergy Clean-Station Anaphylaxis Ticket */}
+      <div className="p-4 bg-purple-950/40 rounded border border-purple-700/60 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-purple-400 animate-pulse" />
+            <h3 className="text-sm font-bold text-purple-200 uppercase tracking-wide">
+              Anaphylaxis Purple-Ticket Isolation Console
+            </h3>
+          </div>
+          <span className="px-2.5 py-1 rounded text-xs font-mono font-bold bg-purple-900 text-purple-200 border border-purple-500">
+            ISOLATION PROTOCOL ACTIVE
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-2.5 bg-slate-900/80 rounded border border-purple-800/40">
+            <span className="text-slate-400">Guest & Location:</span>
+            <div className="font-bold text-slate-100 mt-0.5">Elena Rostova (Room 2208, Table 18)</div>
+            <div className="text-purple-300 font-semibold mt-0.5">Severe Peanut & Sesame Anaphylaxis</div>
+          </div>
+          <div className="p-2.5 bg-slate-900/80 rounded border border-purple-800/40">
+            <span className="text-slate-400">Station Sterilization Status:</span>
+            <div className="font-bold text-emerald-400 mt-0.5">PURPLE SANITIZED CUTTING BOARD #3</div>
+            <div className="text-slate-300 mt-0.5">Dedicated virgin fryer oil verified</div>
+          </div>
+          <div className="p-2.5 bg-slate-900/80 rounded border border-purple-800/40 flex flex-col justify-between">
+            <span className="text-slate-400">Sous-Chef Sign-off:</span>
+            <div className="font-bold text-emerald-300 mt-0.5">APPROVED: İBRAHİM KAYA (11:22 TRT)</div>
+            <button className="mt-1 py-1 px-2 bg-purple-800 hover:bg-purple-700 rounded text-[11px] font-semibold text-white">
+              Print Purple Isolation Pass Ticket
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Buffet Pan Counter & 1-Tap Refills */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Live Open-Buffet Chafing Dish Pan Telemetry (GN 1/1)
+          </h3>
+          <span className="text-xs text-slate-400 font-mono">Headcount Influx: +42 covers last 15 min</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="font-bold text-slate-200">Pan #01: Kuzu Gerdan Güveç</span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">70% FULL</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[70%]" />
+            </div>
+            <div className="text-slate-400 text-[11px]">Core Chafing Temp: 74.5°C | Pan Age: 25 min</div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-amber-700/60 space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="font-bold text-slate-200">Pan #02: Levrek Buğulama</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300 font-mono">18% CRITICAL</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-amber-500 h-full w-[18%]" />
+            </div>
+            <button className="w-full py-1.5 bg-amber-600 hover:bg-amber-500 rounded text-slate-900 font-bold text-xs">
+              1-Tap Request Kitchen Refill (GN 1/1)
+            </button>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="flex justify-between items-center">
+              <span className="font-bold text-slate-200">Pan #03: Kıymalı Su Böreği</span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">60% FULL</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[60%]" />
+            </div>
+            <div className="text-slate-400 text-[11px]">Core Chafing Temp: 68.2°C | Pan Age: 15 min</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 13. WMS-05: Nested Recipe BOM, Allergen Matrix & Central Production Studio (WORKSPACE)
+export const Wms05RecipeBomMenuEngScreen: FC = () => {
+  return (
+    <div data-testid="screen-WMS-05" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="WMS-05"
+        screenTitle="Nested Recipe BOM, Allergen Matrix & Central Production Studio"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Materials Control *Recipe* / ElektraWeb *Reçete*"
+        formFactor="WORKSPACE"
+        targetRoles="Exec Chef, Cost Controller, Dietitian, Production Chef"
+        operationalSummary="Multi-level recipe tree (Sub-recipes -> Finished dishes), yield loss %, 14-allergen matrix, central kitchen production batch orders, outlet internal transfer requisitions, BCG Menu Engineering matrix."
+      />
+
+      {/* Multi-Level Recipe BOM Explorer */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Multi-Tier Recipe BOM Tree: Dana Bonfile Trüflü Patates Püresi ile
+          </h3>
+          <span className="font-mono text-xs px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300">
+            Portion Cost: 185.40 TRY | Menu Price: 650.00 TRY | Cost %: 28.52%
+          </span>
+        </div>
+        <div className="space-y-2 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 flex justify-between items-center">
+            <div>
+              <span className="font-bold text-slate-200">Level 0 (Finished Dish): Dana Bonfile (220g)</span>
+              <div className="text-slate-400 text-[11px]">Cooked to order (Grill Station) | 14-Allergens: Milk (in purée)</div>
+            </div>
+            <span className="font-mono text-slate-300">Total BOM Cost: 185.40 TRY</span>
+          </div>
+
+          <div className="pl-6 space-y-2 border-l-2 border-indigo-500/50">
+            <div className="p-2 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <span className="font-semibold text-slate-200">Level 1 Sub-Recipe: Dana Demi-Glace Sos (50 ml)</span>
+                <div className="text-slate-400 text-[11px]">Central Kitchen 24h bone simmer | Yield: 68%</div>
+              </div>
+              <span className="font-mono text-slate-300">Sub-BOM: 28.40 TRY</span>
+            </div>
+            <div className="p-2 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <span className="font-semibold text-slate-200">Level 1 Sub-Recipe: Trüflü Patates Püresi (120 g)</span>
+                <div className="text-slate-400 text-[11px]">Agria potato, butter, cream, truffle oil | Yield: 85%</div>
+              </div>
+              <span className="font-mono text-slate-300">Sub-BOM: 34.00 TRY</span>
+            </div>
+            <div className="p-2 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
+              <div>
+                <span className="font-semibold text-slate-200">Level 1 Raw Cut: Prime Dana Tenderloin Cleaned (220 g)</span>
+                <div className="text-slate-400 text-[11px]">Fabricated from carcass (WMS-06) | Butchery Yield: 72%</div>
+              </div>
+              <span className="font-mono text-slate-300">Cut Cost: 123.00 TRY</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* BCG Menu Engineering & Central Production Dispatch */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">BCG Menu Engineering Matrix</h3>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="p-2.5 bg-emerald-950/40 rounded border border-emerald-700/50">
+              <div className="font-bold text-emerald-300">STARS (High Pop / High Margin)</div>
+              <div className="text-slate-300 mt-1">Dana Bonfile, Kuzu İncik, Afyon Sucuk Izgara</div>
+            </div>
+            <div className="p-2.5 bg-sky-950/40 rounded border border-sky-700/50">
+              <div className="font-bold text-sky-300">PLOWHORSES (High Pop / Low Margin)</div>
+              <div className="text-slate-300 mt-1">Açık Büfe Köfte, Tavuk Şiş, Karışık Pide</div>
+            </div>
+            <div className="p-2.5 bg-amber-950/40 rounded border border-amber-700/50">
+              <div className="font-bold text-amber-300">PUZZLES (Low Pop / High Margin)</div>
+              <div className="text-slate-300 mt-1">Ördek Konfi, Deniz Mahsulleri Güveç</div>
+            </div>
+            <div className="p-2.5 bg-rose-950/40 rounded border border-rose-700/50">
+              <div className="font-bold text-rose-300">DOGS (Low Pop / Low Margin)</div>
+              <div className="text-slate-300 mt-1">Revani Mini Cup (Marked for redesign)</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Central Kitchen Requisition Dispatch</h3>
+          <p className="text-xs text-slate-400">
+            Dispatch central batch production orders (Merkez Mutfak) directly to outlet satellite kitchens.
+          </p>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 text-xs space-y-1">
+            <div className="flex justify-between font-bold text-slate-200">
+              <span>Batch #CK-2026-88: 50L Demi-Glace</span>
+              <span className="text-emerald-400">READY TO DISPATCH</span>
+            </div>
+            <div className="text-slate-400 text-[11px]">Destinations: Steakhouse (30L), Room Service (20L)</div>
+          </div>
+          <button className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-semibold text-white">
+            Dispatch Batch to Outlets
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 14. WMS-06: Butchery Carcass Yield & Sub-Cut Cost Allocation Console (WORKSPACE)
+export const Wms06ButcheryYieldCostingScreen: FC = () => {
+  return (
+    <div data-testid="screen-WMS-06" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="WMS-06"
+        screenTitle="Butchery Carcass Yield & Sub-Cut Cost Allocation Console"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Custom ERP spreadsheets / Standalone Butchery ERP"
+        formFactor="WORKSPACE"
+        targetRoles="Master Butcher, Cost Controller"
+        operationalSummary="Carcass/primal lot selector, sub-cut weight entry (scale or manual), relative market-value unit cost allocator, portion barcode label printer, and sub-cut breakdown costing."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 mb-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Live Carcass Fabrication Breakdown: Afyon Dana Karkas #LOT-2026-992
+          </h3>
+          <span className="font-mono text-xs px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-300">
+            Hanging Gross Weight: 284.5 kg | Fabricated Yield: 74.2%
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Prime Cuts (Bonfile/Antrikot/Kontrfile)</span>
+            <div className="font-mono font-bold text-emerald-400 mt-1">42.8 kg (15.0%)</div>
+            <div className="text-slate-400 mt-0.5">Allocated Unit Cost: 580.00 TRY/kg</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Roasting & Braising (Gerdan/Kol/Tranç)</span>
+            <div className="font-mono font-bold text-sky-400 mt-1">98.5 kg (34.6%)</div>
+            <div className="text-slate-400 mt-0.5">Allocated Unit Cost: 380.00 TRY/kg</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Ground Meat & Trimmings (Kıyma)</span>
+            <div className="font-mono font-bold text-amber-400 mt-1">69.7 kg (24.5%)</div>
+            <div className="text-slate-400 mt-0.5">Allocated Unit Cost: 310.00 TRY/kg</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Soup Bones & Tallow Fat (By-Products)</span>
+            <div className="font-mono font-bold text-purple-400 mt-1">73.5 kg (25.8%)</div>
+            <div className="text-slate-400 mt-0.5">Transferred to Stock Simmer</div>
+          </div>
+        </div>
+      </div>
+
+      <DepartmentHubScreens />
+    </div>
+  );
+};
+
+// 15. WMS-07: Daily Food Safety (HACCP), Cold-Room & 72h Witness Sample Suite (WORKSPACE)
+export const Wms07FoodSafetyHaccpScreen: FC = () => {
+  return (
+    <div data-testid="screen-WMS-07" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="WMS-07"
+        screenTitle="Daily Food Safety (HACCP), Cold-Room & 72h Witness Sample Suite"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Testo *Saveris* / Winnow / Leanpath / Paper HACCP binders"
+        formFactor="WORKSPACE"
+        targetRoles="Dietitian / Food Safety Officer, Exec Sous Chef, Sustainability Lead"
+        operationalSummary="Daily fridge/freezer temperature checklists, cooking/reheating & frying-oil logs, blast-chiller curves, sanitation schedules, mandatory 72h Şahit Numune QR jar registry, food waste weight log (preparation waste, spoilage, guest plate waste in kg/cover)."
+      />
+
+      {/* 72h Witness Sample Registry */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Statutory 72-Hour Witness Sample (Şahit Numune) QR Registry
+          </h3>
+          <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">
+            Ministry Audit Ready: 100% Jar Seals Valid
+          </span>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Jar QR</th>
+              <th className="py-2">Dish Sampled</th>
+              <th className="py-2">Meal Period</th>
+              <th className="py-2">Core Sampling Temp</th>
+              <th className="py-2">Sampled By</th>
+              <th className="py-2">Retention Expiry</th>
+              <th className="py-2">Locker Slot</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-sky-400">SN-2026-1112-01</td>
+              <td className="py-2 font-bold text-slate-200">Kuzu Gerdan Güveç</td>
+              <td className="py-2">Lunch Buffet</td>
+              <td className="py-2 font-mono text-emerald-400">74.2°C</td>
+              <td className="py-2">Dyt. Selin Vural</td>
+              <td className="py-2 font-mono text-slate-300">2026-11-15 12:45 TRT</td>
+              <td className="py-2 font-mono">Box A - Slot 04</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-sky-400">SN-2026-1112-02</td>
+              <td className="py-2 font-bold text-slate-200">Tavuk Külbastı</td>
+              <td className="py-2">Lunch Buffet</td>
+              <td className="py-2 font-mono text-emerald-400">76.5°C</td>
+              <td className="py-2">Dyt. Selin Vural</td>
+              <td className="py-2 font-mono text-slate-300">2026-11-15 12:50 TRT</td>
+              <td className="py-2 font-mono">Box A - Slot 05</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* Cold-Room HACCP Telemetry & Sustainability Waste Log */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">HACCP Cold-Room IoT Telemetry</h3>
+          <div className="space-y-2 text-xs">
+            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+              <span>Walk-In Meat Chiller #01</span>
+              <span className="font-mono text-emerald-400 font-bold">+2.1°C (Par: 0..+4°C)</span>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+              <span>Walk-In Fish Chiller #02</span>
+              <span className="font-mono text-emerald-400 font-bold">+1.4°C (Par: 0..+2°C)</span>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+              <span>Main Deep Freezer #01</span>
+              <span className="font-mono text-emerald-400 font-bold">-21.5°C (Par: &lt; -18°C)</span>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+              <span>Blast Chiller Rapid Cycle</span>
+              <span className="font-mono text-emerald-400 font-bold">+65°C to +3°C in 88 min (PASSED)</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Daily Food Waste Weight & Sustainability KPI</h3>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Prep Waste:</span>
+              <div className="font-mono font-bold text-slate-200 mt-1">18.6 kg</div>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Buffet Residual:</span>
+              <div className="font-mono font-bold text-amber-400 mt-1">32.4 kg</div>
+            </div>
+            <div className="p-2 bg-slate-900 rounded border border-slate-700">
+              <span className="text-slate-400">Plate Scrapings:</span>
+              <div className="font-mono font-bold text-rose-400 mt-1">24.1 kg</div>
+            </div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 text-xs">
+            <div className="flex justify-between items-center font-bold">
+              <span>Waste Metric: 0.139 kg / Cover</span>
+              <span className="text-emerald-400">13.1% BELOW BENCHMARK</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 16. FNB-14: Stewarding Operating-Equipment (OE) Par, Breakage & Chemical Log (WORKSPACE)
+export const Fnb14StewardingOeAndRinseScreen: FC = () => {
+  return (
+    <div data-testid="screen-FNB-14" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="FNB-14"
+        screenTitle="Stewarding Operating-Equipment (OE) Par, Breakage & Chemical Log"
+        departmentNumber={10}
+        departmentName="Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding"
+        competitorBenchmark="Materials Control *OE* / Ecolab Dishwasher telemetry / Paper logs"
+        formFactor="WORKSPACE"
+        targetRoles="Chief Steward, Food Safety Officer, Cost Controller"
+        operationalSummary="Tracks porcelain, glassware, silverware, and chafing-dish par counts across outlets, logs shift breakage/loss, and records dishwasher temperature & chemical dosing checks (82°C sanitization check)."
+      />
+
+      {/* Commercial Dishwasher 82°C Sanitization Telemetry */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Commercial Flight Dishwasher 82°C Thermal Sanitization Gate
+          </h3>
+          <span className="px-2.5 py-0.5 rounded text-xs font-mono font-bold bg-emerald-900/60 text-emerald-300 border border-emerald-600">
+            STATUTORY 82°C SANITIZATION VERIFIED
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Flight Machine 01 (Main Culinary)</span>
+            <div className="font-mono font-bold text-emerald-400 text-base mt-1">Wash: 66°C | Rinse: 84.8°C</div>
+            <div className="text-slate-400 text-[11px] mt-0.5">Ecolab Solid Power XL Dosing: 2.4 ml/rack</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Undercounter Glasswasher 02 (Bar)</span>
+            <div className="font-mono font-bold text-emerald-400 text-base mt-1">Wash: 62°C | Rinse: 83.2°C</div>
+            <div className="text-slate-400 text-[11px] mt-0.5">Rinse-Aid Neutralizer: 1.1 ml/rack</div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Pot & Pan Washer 03 (Butchery)</span>
+            <div className="font-mono font-bold text-emerald-400 text-base mt-1">Wash: 71°C | Rinse: 86.0°C</div>
+            <div className="text-slate-400 text-[11px] mt-0.5">Heavy-Duty Degreaser Dosing: Active</div>
+          </div>
+        </div>
+      </div>
+
+      {/* OE Inventory Par & Shift Breakage Table */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Operating Equipment (OE) Shift Breakage & Outlet Par Ledger
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Equipment Category</th>
+              <th className="py-2">Item Name</th>
+              <th className="py-2">Circulation Par</th>
+              <th className="py-2">On-Hand Clean</th>
+              <th className="py-2">Broken Today</th>
+              <th className="py-2">Unit Replacement</th>
+              <th className="py-2">Breakage Cost Center</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Glassware</td>
+              <td className="py-2">Bormioli Rocco Wine Goblet (45cl)</td>
+              <td className="py-2 font-mono">1200 pcs</td>
+              <td className="py-2 font-mono text-emerald-400">1142 pcs</td>
+              <td className="py-2 font-mono text-rose-400 font-bold">14 pcs</td>
+              <td className="py-2 font-mono">85.00 TRY</td>
+              <td className="py-2 font-mono text-sky-400">GL 740.18 (Main F&B)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Porcelain</td>
+              <td className="py-2">Bonna Gourmet Flat Plate (27cm)</td>
+              <td className="py-2 font-mono">2400 pcs</td>
+              <td className="py-2 font-mono text-emerald-400">2384 pcs</td>
+              <td className="py-2 font-mono text-rose-400 font-bold">6 pcs</td>
+              <td className="py-2 font-mono">145.00 TRY</td>
+              <td className="py-2 font-mono text-sky-400">GL 740.18 (Buffet)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Silverware</td>
+              <td className="py-2">Hisar Elegant Table Fork 18/10</td>
+              <td className="py-2 font-mono">3500 pcs</td>
+              <td className="py-2 font-mono text-emerald-400">3488 pcs</td>
+              <td className="py-2 font-mono text-amber-400 font-bold">12 missing</td>
+              <td className="py-2 font-mono">75.00 TRY</td>
+              <td className="py-2 font-mono text-sky-400">GL 740.18 (Banquet)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 11: Wellness, Thermal Spa, Hammam & Private Family Bath Suites
+// 11 Screens: SPA-01, SPA-05, SPA-06, SPA-07, SPA-08, SPA-09, SPA-10, SPA-11, SPA-12, SPA-13, GX-04
+// ============================================================================
+
+// 17. SPA-01: 4D Multi-Venue Spa & Treatment Scheduling Gantt (WORKSPACE)
+export const Spa01ThermalGanttScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-01" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="SPA-01"
+        screenTitle="4D Multi-Venue Spa & Treatment Scheduling Gantt"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Book4Time / TAC / ElektraWeb *Spa*"
+        formFactor="WORKSPACE"
+        targetRoles="Spa Receptionist, Spa Dir, Concierge"
+        operationalSummary="Pivotable Gantt (by Cabin, Therapist, or Equipment), shaded turnaround buffer tails, Couples / Multi-Therapist booking, Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund, and Package Allowance drawdown."
+      />
+      <DepartmentHubScreens />
+    </div>
+  );
+};
+
+// 18. SPA-05: Private Family Bath Suites (Aile Banyoları) Turnaround Board (WORKSPACE)
+export const Spa05FamilyBathTurnaroundScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-05" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SPA-05"
+        screenTitle="Private Family Bath Suites (Aile Banyoları) Turnaround Board"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Manual timers / walkie-talkies"
+        formFactor="WORKSPACE"
+        targetRoles="Spa Receptionist, Suite Attendant, Spa Sup"
+        operationalSummary="Live card grid for private thermal suites with session countdowns, policy-toggled walk-in guest ID / KBS check, drain/clean/refill state progression (Fill -> Occupied -> Drain -> UV/Ozone Sanitize -> Ready), attendant cleaning checklist, and supervisor override."
+      />
+
+      {/* 6 Private Thermal Bath Suites Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Suite 1 */}
+        <div className="p-4 bg-slate-800 rounded border border-emerald-600/60 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-01 (Sultan Termal)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-emerald-900/60 text-emerald-300 font-bold">OCCUPIED</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Guests: Dr. Klaus Weber + Family (Room 2104)</div>
+            <div>Session: 10:00 - 11:30 | Remaining: 24 min</div>
+            <div className="font-mono text-emerald-400">Natural Spring Basin Temp: 41.2°C</div>
+          </div>
+          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+            Session Details & Extension
+          </button>
+        </div>
+
+        {/* Suite 2 */}
+        <div className="p-4 bg-slate-800 rounded border border-amber-600/60 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-02 (Hürrem Hamam)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-amber-900/60 text-amber-300 font-bold">DRAIN & CLEAN</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Attendant: Fatma K. | Started: 11:05 TRT</div>
+            <div className="text-amber-300 font-semibold">UV / Ozone Automated Sanitization Active</div>
+            <div className="font-mono text-slate-400">Drain ETA: 8 min remaining</div>
+          </div>
+          <button className="w-full py-1.5 bg-amber-700 hover:bg-amber-600 rounded text-xs text-white font-semibold">
+            Advance State: Refill Spring
+          </button>
+        </div>
+
+        {/* Suite 3 */}
+        <div className="p-4 bg-slate-800 rounded border border-sky-600/60 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-03 (Şifa Termal)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-sky-900/60 text-sky-300 font-bold">REFILLING</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Filling Natural 42°C Mineral Water (85%)</div>
+            <div>Automated Level Sensor: 8 min to full</div>
+            <div className="font-mono text-sky-400">Next Guest: Room 1308 (12:00)</div>
+          </div>
+          <button className="w-full py-1.5 bg-sky-700 hover:bg-sky-600 rounded text-xs text-white font-semibold">
+            Mark Ready for Inspection
+          </button>
+        </div>
+
+        {/* Suite 4 */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-04 (Frigya Mermer)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-emerald-950 text-emerald-400 font-bold border border-emerald-700">READY</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Inspected & Sealed by Supervisor Leyla</div>
+            <div>Water Temp: 41.5°C | Ozone Certified</div>
+            <div className="text-emerald-400 font-semibold">Available for Walk-In / Booking</div>
+          </div>
+          <button className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded text-xs text-white font-semibold">
+            Assign Walk-In Guest (KBS Check)
+          </button>
+        </div>
+
+        {/* Suite 5 */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-05 (Afyon Konak)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-purple-900/60 text-purple-300 font-bold">RESERVED</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Reserved for Dr. Ahmet Tanır (12:30 TRT)</div>
+            <div>KBS Identity Verified: TCKK Optical Scan</div>
+            <div className="text-slate-400">Rate: 1850.00 TRY / 90 min</div>
+          </div>
+          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+            View Reservation Folio
+          </button>
+        </div>
+
+        {/* Suite 6 */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-100">Suite AB-06 (Kocatepe VIP)</span>
+            <span className="px-2 py-0.5 rounded text-xs bg-slate-700 text-slate-300 font-bold">MAINTENANCE</span>
+          </div>
+          <div className="text-xs space-y-1 text-slate-300">
+            <div>Scheduled Descaling & Filter Backwash</div>
+            <div>Work Order: WO-CMMS-9941</div>
+            <div className="text-slate-400">Estimated Return: 15:00 TRT</div>
+          </div>
+          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+            View CMMS Work Order
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 19. SPA-06: Spa Retail Upsell, Home-Care & Therapist Commission Console (WORKSPACE)
+export const Spa06RetailTurnstileControllerScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-06" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SPA-06"
+        screenTitle="Spa Retail Upsell, Home-Care & Therapist Commission Console"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Book4Time *POS* / Zenoti"
+        formFactor="WORKSPACE"
+        targetRoles="Spa Receptionist, Retail Consultant, Spa Dir"
+        operationalSummary="Therapist post-session product recommendation queue, barcode retail checkout (depleting Spa WMS Depot), tiered treatment/Couples split commission calculator, and retail bonus ledger (feeds HR-07), RFID locker controller & gender zone interlock."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Post-Session Product Recommendations */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Therapist Post-Treatment Product Recommendations
+          </h3>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2 text-xs">
+            <div className="flex justify-between">
+              <span className="font-bold text-slate-200">Guest: Sara Jenkins (Room 1502)</span>
+              <span className="text-slate-400 font-mono">Therapist: Leyla K.</span>
+            </div>
+            <div className="text-slate-300">
+              Recommended: Afyon Natural Peloid Mud Tub (500g) + Organic Rose Hydrosol (200ml)
+            </div>
+            <div className="flex justify-between items-center pt-2 border-t border-slate-800">
+              <span className="font-mono text-emerald-400 font-bold">Total: 730.00 TRY</span>
+              <button className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 rounded text-white font-semibold">
+                Charge to Room Folio
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Therapist Commission Scoreboard */}
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Therapist Tiered Commission Scoreboard (Feeds HR-07)
+          </h3>
+          <table className="w-full text-left text-xs text-slate-300">
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-400">
+                <th className="py-1.5">Therapist</th>
+                <th className="py-1.5">Treatments</th>
+                <th className="py-1.5">Retail Upsell</th>
+                <th className="py-1.5">Accrued Commission</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-700/50">
+              <tr>
+                <td className="py-1.5 font-bold text-slate-200">Leyla Kaya (Balneologist)</td>
+                <td className="py-1.5">14 sessions</td>
+                <td className="py-1.5 font-mono text-emerald-400">3 items (8% fee)</td>
+                <td className="py-1.5 font-mono font-bold text-emerald-400">1420.00 TRY</td>
+              </tr>
+              <tr>
+                <td className="py-1.5 font-bold text-slate-200">Mehmet Demir (Master Tellak)</td>
+                <td className="py-1.5">18 sessions</td>
+                <td className="py-1.5 font-mono text-emerald-400">5 items (8% fee)</td>
+                <td className="py-1.5 font-mono font-bold text-emerald-400">1680.00 TRY</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 20. SPA-07: Locker, Towel & Bathrobe Custody Console (WORKSPACE)
+export const Spa07LockerTowelFatigueRosterScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-07" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SPA-07"
+        screenTitle="Locker, Towel & Bathrobe Custody Console"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Gantner / Polytex Towel Manager / Zenoti"
+        formFactor="WORKSPACE"
+        targetRoles="Locker/Towel Attendant, Spa Receptionist"
+        operationalSummary="Wristband tap locker assignment, towel/bathrobe issue & return counter, RFID linen gate telemetry, policy-toggled unreturned robe notification at hotel checkout, therapist fatigue guard and skill matrix."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Active Locker Allocation</div>
+          <div className="text-2xl font-bold text-sky-400">198 / 300</div>
+          <div className="text-xs text-slate-400">Men: 94 / 150 | Women: 104 / 150</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Bathrobes Issued Today</div>
+          <div className="text-2xl font-bold text-emerald-400">342 Issued</div>
+          <div className="text-xs text-slate-400">318 Returned | 24 Active in Cabins</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
+          <div className="text-xs text-slate-400 uppercase font-semibold">Unreturned Robe Checkout Lock</div>
+          <div className="text-2xl font-bold text-amber-400">750.00 TRY</div>
+          <div className="text-xs text-slate-400">Auto-Billed to Folio if Not Returned</div>
+        </div>
+      </div>
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          UHF-RFID Linen Gate Telemetry & Wristband Interlock
+        </h3>
+        <div className="p-3 bg-slate-950 rounded border border-slate-700 font-mono text-xs text-emerald-400">
+          GATE-02 (SPA MAIN EXIT): DETECTED ROBE #ROBE-TR-9941 (GUEST: ROOM 1204). TOWEL RETURN STATION CONFIRMED.
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 21. SPA-08: Pool & Thermal Basin Water Quality (pH / Cl) & Lifeguard Log (DRAWER)
+export const Spa08PoolWaterQualityHammamDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-08" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-08"
+        screenTitle="Pool & Thermal Basin Water Quality (pH / Cl) & Lifeguard Log"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Paper pool logs / ElektraWeb Hammam"
+        formFactor="DRAWER"
+        targetRoles="Lifeguard, Pool Operator, Hammam Lead, Spa Sup"
+        operationalSummary="Statutory 4-hour manual photometer water test entry form (Temp, Free Cl, pH), optional sensor feed view, Turkish Hammam Kese-Köpük schedule, Navel-Stone (Göbek Taşı) heated slab capacity slots, and lifeguard rotation/incident log."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Statutory 4-Hour Photometer Water Quality Verification
+          </h3>
+          <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">
+            Ministry of Health Compliant
+          </span>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Basin</th>
+              <th className="py-2">Water Temp</th>
+              <th className="py-2">Free Chlorine</th>
+              <th className="py-2">pH Level</th>
+              <th className="py-2">Tested At</th>
+              <th className="py-2">Operator Stamp</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Thermal Main Spring (Basin 1)</td>
+              <td className="py-2 font-mono text-emerald-400">39.5°C</td>
+              <td className="py-2 font-mono">1.2 mg/L</td>
+              <td className="py-2 font-mono">7.35</td>
+              <td className="py-2 font-mono">10:00 TRT</td>
+              <td className="py-2 text-emerald-400">SIGNED (Serdar T.)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Semi-Olympic Indoor Aqua</td>
+              <td className="py-2 font-mono text-emerald-400">27.8°C</td>
+              <td className="py-2 font-mono">1.8 mg/L</td>
+              <td className="py-2 font-mono">7.20</td>
+              <td className="py-2 font-mono">10:05 TRT</td>
+              <td className="py-2 text-emerald-400">SIGNED (Serdar T.)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Turkish Hammam Göbek Taşı (Navel-Stone) Heated Slab Capacity
+        </h3>
+        <div className="grid grid-cols-4 gap-2 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-emerald-600/60 text-center">
+            <span className="font-bold text-slate-200">Slab 01 (Men)</span>
+            <div className="text-emerald-400 mt-1 font-semibold">Kese-Köpük in progress</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-emerald-600/60 text-center">
+            <span className="font-bold text-slate-200">Slab 02 (Men)</span>
+            <div className="text-emerald-400 mt-1 font-semibold">Kese-Köpük in progress</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 text-center">
+            <span className="font-bold text-slate-200">Slab 03 (Men)</span>
+            <div className="text-slate-400 mt-1">Available (Ready)</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700 text-center">
+            <span className="font-bold text-slate-200">Slab 04 (Men)</span>
+            <div className="text-slate-400 mt-1">Available (Ready)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 22. SPA-09: Multi-Day Wellness & Cure Package Progress Tracker (DRAWER)
+export const Spa09WellnessPackageRedemptionDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-09" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-09"
+        screenTitle="Multi-Day Wellness & Cure Package Progress Tracker"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="TAC *Package Series Tracker* / Mindbody"
+        formFactor="DRAWER"
+        targetRoles="Spa Receptionist, Guest Relations, Cure Doctor"
+        operationalSummary="Lists in-house package guests, tracks completed vs. remaining unbooked sessions (so reception can schedule remaining slots before departure), monitors allowance utilization, multi-visit cure card redemption."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          In-House Cure Guest Package Burn-Down & Unbooked Slots
+        </h3>
+        <div className="space-y-3 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="flex justify-between items-center">
+              <div>
+                <span className="font-bold text-slate-100 text-sm">Dr. Klaus Weber (Room 2104)</span>
+                <div className="text-slate-400 text-[11px]">14-Day Afyon Thermal Cure Package | Departs in 3 Days</div>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 font-bold">2 UNBOOKED SLOTS</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[85%]" />
+            </div>
+            <div className="flex justify-between text-slate-400 text-[11px]">
+              <span>12 of 14 sessions completed</span>
+              <button className="text-sky-400 hover:underline font-semibold">Book Remaining Slots</button>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="flex justify-between items-center">
+              <div>
+                <span className="font-bold text-slate-100 text-sm">Ayşe Yılmaz (Room 1108)</span>
+                <div className="text-slate-400 text-[11px]">7-Day Detox & Balneo Pack | Departs in 2 Days</div>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-bold">ON SCHEDULE</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[71%]" />
+            </div>
+            <div className="flex justify-between text-slate-400 text-[11px]">
+              <span>5 of 7 sessions completed (All scheduled)</span>
+              <span>Next: Peloid Mud at 15:00 TRT</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 23. SPA-10: Therapist Skill Matrix, Gender-Rule & Fatigue-Point Roster (WORKSPACE)
+export const Spa10TherapistMatrixRobeCounterScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-10" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SPA-10"
+        screenTitle="Therapist Skill Matrix, Gender-Rule & Fatigue-Point Roster"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Zenoti / Book4Time *Staff Scheduling*"
+        formFactor="WORKSPACE"
+        targetRoles="Spa Director, Head Therapist, Spa Sup"
+        operationalSummary="Therapist certification tags, gender-match rules, daily Fatigue-Point Cap, and weekly shift/break grid synced with HR-01, thermal spa reception retail, robe/towel UHF-RFID issue & return counter."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Therapist Daily Fatigue-Point Cap Roster (Max 240 Mins Massage/Day)
+          </h3>
+          <span className="px-2 py-0.5 rounded text-xs bg-emerald-900/60 text-emerald-300 font-bold">
+            0 Fatigue Cap Breaches
+          </span>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Therapist</th>
+              <th className="py-2">Gender</th>
+              <th className="py-2">Certifications & Skills</th>
+              <th className="py-2">Fatigue Points (Min)</th>
+              <th className="py-2">Shift Timing</th>
+              <th className="py-2">Gender Zone Lock</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Leyla Kaya</td>
+              <td className="py-2">Female</td>
+              <td className="py-2 font-mono text-sky-400">Balneology, Deep Tissue, Lymphatic</td>
+              <td className="py-2 font-mono text-emerald-400">180 / 240 min (OK)</td>
+              <td className="py-2">09:00 - 17:30</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-purple-900/60 text-purple-300">WOMEN ONLY ZONE</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Burak Tan</td>
+              <td className="py-2">Male</td>
+              <td className="py-2 font-mono text-sky-400">Medical FTR, Shiatsu, Sports</td>
+              <td className="py-2 font-mono text-amber-300">210 / 240 min (Near Cap)</td>
+              <td className="py-2">10:00 - 18:30</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300">MEN ONLY / MIXED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 24. SPA-11: Local Health-Club & Thermal Membership Console (DRAWER)
+export const Spa11MembershipCabanaDayPassDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-11" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-11"
+        screenTitle="Local Health-Club & Thermal Membership Console"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Mindbody / Zenoti *Memberships*"
+        formFactor="DRAWER"
+        targetRoles="Retail Consultant, Spa Dir, Cabana Host"
+        operationalSummary="Manages monthly/annual local resident gym & thermal spa memberships, recurring billing, membership freeze rules, turnstile access validity, thermal poolside cabana rentals, vitamin bar tabs, and day-pass (Günübirlik Termal) wristband issuance."
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400">Active Resident Members</div>
+          <div className="text-xl font-bold text-emerald-400 mt-1">184 Members</div>
+          <div className="text-xs text-slate-400 mt-0.5">Monthly Fee: 245000.00 TRY total</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400">Day-Pass (Günübirlik Termal)</div>
+          <div className="text-xl font-bold text-sky-400 mt-1">850.00 TRY / Pax</div>
+          <div className="text-xs text-slate-400 mt-0.5">38 Day-Passes Sold Today</div>
+        </div>
+        <div className="p-3 bg-slate-800 rounded border border-slate-700">
+          <div className="text-xs text-slate-400">Poolside VIP Cabanas</div>
+          <div className="text-xl font-bold text-purple-400 mt-1">1500.00 TRY / Day</div>
+          <div className="text-xs text-slate-400 mt-0.5">7 of 8 Cabanas Occupied</div>
+        </div>
+      </div>
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2">
+        <h3 className="text-sm font-semibold text-slate-200">Günübirlik Termal Wristband Issuance</h3>
+        <p className="text-xs text-slate-400">
+          Encode temporary Day-Pass MIFARE RFID wristband with turnstile and locker access until 22:00 TRT.
+        </p>
+        <button className="py-2 px-4 bg-indigo-600 hover:bg-indigo-500 rounded text-xs font-semibold text-white">
+          Encode Day-Pass Wristband & Open Turnstile
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 25. SPA-12: Digital Spa Health Intake & Contraindication Consent Pad (DRAWER)
+export const Spa12IntakeContraindicationDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-12" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-12"
+        screenTitle="Digital Spa Health Intake & Contraindication Consent Pad"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Book4Time *Digital Intake*"
+        formFactor="DRAWER"
+        targetRoles="Spa Receptionist, Therapist, Guest"
+        operationalSummary="Captures pre-treatment guest health questionnaire (pregnancy, blood pressure, skin allergies, pressure preference) and digital signature before session start. High-blood-pressure / pregnancy thermal contra-indication & waiver."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">Guest Medical Pre-Screening</h3>
+          <span className="px-2 py-0.5 rounded text-xs bg-rose-900/60 text-rose-300 font-bold border border-rose-700">
+            HIGH THERMAL CONTRAINDICATION
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Guest:</span>
+            <div className="font-bold text-slate-200 mt-0.5">Zeynep Demir (Room 1308)</div>
+            <div className="text-rose-400 font-bold mt-1">Blood Pressure: 148 / 92 mmHg (Stage 1)</div>
+          </div>
+          <div className="p-2.5 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Interlock Action:</span>
+            <div className="text-rose-300 font-semibold mt-0.5">42°C Thermal Basin Bath: BLOCKED</div>
+            <div className="text-slate-300 mt-1">Permitted: Gentle Normothermic 34°C Hydro-Jet</div>
+          </div>
+        </div>
+        <div className="p-3 bg-slate-950 rounded border border-slate-700">
+          <span className="text-xs text-slate-400">Digital Touchscreen Signature Canvas</span>
+          <div className="h-16 flex items-center justify-center font-mono text-xs text-emerald-400 border border-dashed border-slate-700 rounded mt-1">
+            [DIGITAL SIGNATURE VERIFIED: ZEYNEP DEMIR 2026-11-12 11:24 TRT]
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 26. SPA-13: Spa Service Menu, Resource Requirement & Buffer Configurator (DRAWER)
+export const Spa13MenuEquipmentMudBOMDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-13" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-13"
+        screenTitle="Spa Service Menu, Resource Requirement & Buffer Configurator"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Book4Time / TAC *Setup*"
+        formFactor="DRAWER"
+        targetRoles="Spa Director, Platform Admin, Spa Warehouse Lead"
+        operationalSummary="Configures treatments, duration tiers, required cabin types, therapist skill/count requirements, mobile equipment locks, cleanup buffers, and back-bar product BOMs (organic mud grams per treatment, essential oil ml per massage)."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Treatment Resource & Back-Bar Stock BOM Specifications
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Treatment Ritual</th>
+              <th className="py-2">Duration</th>
+              <th className="py-2">Required Cabin</th>
+              <th className="py-2">Turnaround Buffer</th>
+              <th className="py-2">Back-Bar Consumption BOM</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Afyon Peloid Mud Body Wrap</td>
+              <td className="py-2 font-mono">50 min</td>
+              <td className="py-2">Wet Hydrotherapy Cabin</td>
+              <td className="py-2 font-mono text-amber-300">20 min flush</td>
+              <td className="py-2 font-mono text-emerald-400">350g Peloid Mud + 20ml Eucalyptus Oil</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Ottoman Royal Hammam Kese-Köpük</td>
+              <td className="py-2 font-mono">60 min</td>
+              <td className="py-2">Turkish Hammam Marble Slab</td>
+              <td className="py-2 font-mono text-amber-300">15 min wash</td>
+              <td className="py-2 font-mono text-emerald-400">100g Olive Oil Soap + 1 Kese Mitt</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Deep Tissue Balneo Massage</td>
+              <td className="py-2 font-mono">50 min</td>
+              <td className="py-2">Dry Massage Cabin</td>
+              <td className="py-2 font-mono text-amber-300">15 min air</td>
+              <td className="py-2 font-mono text-emerald-400">30ml Organic Argan Oil</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 27. GX-04: Gender-Segregated / Mixed Facility Schedule & Turnstile Controller (WORKSPACE)
+export const Gx04GenderScheduleBatherRadarScreen: FC = () => {
+  return (
+    <div data-testid="screen-GX-04" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="GX-04"
+        screenTitle="Gender-Segregated / Mixed Facility Schedule & Turnstile Controller"
+        departmentNumber={11}
+        departmentName="Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)"
+        competitorBenchmark="Manual turnstile switches / IoT capacity radar"
+        formFactor="WORKSPACE"
+        targetRoles="Spa Sup, Locker Attendant, Security, Lifeguard"
+        operationalSummary="Weekly timetable (Women-Only / Transition Sweep / Men-Only / Mixed), automated turnstile access rule push, T-10m alert, live thermal pool, indoor aqua & sauna bather-load capacity radar, and attendant/supervisor [Transition Sweep Completed] sign-off."
+      />
+
+      {/* Timetable & Current Phase */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-purple-700/60 space-y-2">
+          <div className="text-xs text-purple-300 font-semibold uppercase">Zone A: Main Thermal Pool</div>
+          <div className="text-xl font-bold text-purple-200">CURRENT: WOMEN-ONLY</div>
+          <div className="text-xs text-slate-300">08:00 - 12:00 | Turnstile Interlock: Female RFID Only</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-amber-700/60 space-y-2">
+          <div className="text-xs text-amber-300 font-semibold uppercase">Next Transition Sweep</div>
+          <div className="text-xl font-bold text-amber-300">12:00 - 12:30 (In 36 min)</div>
+          <div className="text-xs text-slate-300">T-10 min automated chime & attendant sweep</div>
+        </div>
+        <div className="p-4 bg-slate-800 rounded border border-emerald-700/60 space-y-2">
+          <div className="text-xs text-emerald-300 font-semibold uppercase">Zone B: Aqua & Slide Basin</div>
+          <div className="text-xl font-bold text-emerald-300">MIXED FAMILY ALL DAY</div>
+          <div className="text-xs text-slate-300">Open 08:00 - 22:00 (All welcome)</div>
+        </div>
+      </div>
+
+      {/* IoT Bather-Load Capacity Radar */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Live Thermal Pool, Indoor Aqua & Sauna Bather-Load Capacity Radar
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
+            <div className="flex justify-between font-bold text-slate-200">
+              <span>Main Thermal Basin A</span>
+              <span className="text-emerald-400 font-mono">38 / 50 Bathers (76%)</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[76%]" />
+            </div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-1">
+            <div className="flex justify-between font-bold text-slate-200">
+              <span>Panoramic Finnish Sauna</span>
+              <span className="text-emerald-400 font-mono">9 / 12 Bathers (75%)</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-emerald-500 h-full w-[75%]" />
+            </div>
+          </div>
+          <div className="p-3 bg-slate-900 rounded border border-amber-700/60 space-y-1">
+            <div className="flex justify-between font-bold text-slate-200">
+              <span>Bio-Thermal Steam Room</span>
+              <span className="text-amber-300 font-mono">11 / 12 Bathers (91%)</span>
+            </div>
+            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div className="bg-amber-500 h-full w-[91%]" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// DEPARTMENT 12: Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination
+// 4 Screens: SPA-02, SPA-03, SPA-04, SPA-04B
+// ============================================================================
+
+// 28. SPA-02: Cure Plan Scheduler, Thermal Safety Flag & HBYS Bridge (WORKSPACE)
+export const Spa02CurePlanDoctorMatrixScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-02" className="dept-screen-wrapper">
+      <CanonicalScreenHeader
+        screenCode="SPA-02"
+        screenTitle="Cure Plan Scheduler, Thermal Safety Flag & HBYS Bridge"
+        departmentNumber={12}
+        departmentName="Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination"
+        competitorBenchmark="Hospital *HBYS* (Meddata / Bizmed)"
+        formFactor="WORKSPACE"
+        targetRoles="Physician, Medical Sec, Physiotherapist"
+        operationalSummary="Multi-day recurring FTR/hydrotherapy session generator (pushed to SPA-01), high-temp thermal contraindication flag, two-way patient sync with external certified HBYS, FTR Specialist Doctor Assessment, Diagnosis & Cure Prescription Matrix."
+      />
+      <MedicalFtrAndHealthTourismScreen />
+    </div>
+  );
+};
+
+// 29. SPA-03: Physiotherapy & Hydrotherapy Session Execution Tablet (WORKSPACE)
+export const Spa03PhysioHydroExecutionScreen: FC = () => {
+  return (
+    <div data-testid="screen-SPA-03" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
+      <CanonicalScreenHeader
+        screenCode="SPA-03"
+        screenTitle="Physiotherapy & Hydrotherapy Session Execution Tablet"
+        departmentNumber={12}
+        departmentName="Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination"
+        competitorBenchmark="Standalone clinic tablets"
+        formFactor="WORKSPACE"
+        targetRoles="Physiotherapist, Hydrotherapy Tech, Medical Secretary"
+        operationalSummary="Daily patient queue, pre/post session vital-sign check (BP, HR), session completion sign-off, contraindication check, multi-day recurring session scheduler (Balneotherapy, Peloidotherapy, TENS Electrotherapy), automatic charge routing to the guest's Clinical Folio Window."
+      />
+
+      {/* Today's Clinical Patient Execution Queue */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            Today's Clinical Physical Therapy (FTR) Patient Queue
+          </h3>
+          <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-mono">
+            Clinical Folio Window Routing: Active
+          </span>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Patient Name & Room</th>
+              <th className="py-2">Scheduled Slot</th>
+              <th className="py-2">Prescription Protocol</th>
+              <th className="py-2">Pre-Session Vitals</th>
+              <th className="py-2">Progress</th>
+              <th className="py-2">Status</th>
+              <th className="py-2">Clinical Sign-Off</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Hans Gruber (1402)</td>
+              <td className="py-2 font-mono">10:00 TRT</td>
+              <td className="py-2 font-mono text-sky-400">Peloid Mud 42°C + TENS L4-L5</td>
+              <td className="py-2 font-mono text-emerald-400">BP 122/80 | HR 72</td>
+              <td className="py-2 font-mono">Session 9 of 14</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-bold">READY</span></td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">Sign & Bill</button></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">Svetlana Ivanova (2304)</td>
+              <td className="py-2 font-mono">10:45 TRT</td>
+              <td className="py-2 font-mono text-sky-400">Underwater Traction & Jet</td>
+              <td className="py-2 font-mono text-emerald-400">BP 118/76 | HR 68</td>
+              <td className="py-2 font-mono">Session 4 of 10</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 font-bold">IN PROGRESS</span></td>
+              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">Record Post-BP</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+// 30. SPA-04: International Health Tourism KDV Exemption & Unbundling Gate (DRAWER)
+export const Spa04HealthTourismKdvDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-04" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-04"
+        screenTitle="International Health Tourism KDV Exemption & Unbundling Gate"
+        departmentNumber={12}
+        departmentName="Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination"
+        competitorBenchmark="Manual accounting folders / GİB Mevzuat"
+        formFactor="DRAWER"
+        targetRoles="Health Tourism Coord, Medical Dir, Accountant"
+        operationalSummary="8-point documentary checklist (KDVK Art. 13/l, GİB Code 325), passport/entry-stamp upload, flight ticket validation, Ministry of Health clinic authorization code (325), strict unbundling validator (0% KDV medical treatment vs 10% KDV + 2% KV room accommodation & F&B), approval lock for Logo / Mikro e-Fatura export."
+      />
+
+      {/* 8-Point Statutory Checklist */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            8-Point Statutory Checklist (KDVK Art. 13/l, GİB Code 325)
+          </h3>
+          <span className="px-2 py-0.5 rounded text-xs bg-emerald-900/60 text-emerald-300 font-bold">
+            8 OF 8 DOCUMENTS VERIFIED
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>1. Foreign Passport MRZ & Non-Resident Status</span>
+            <span className="text-emerald-400 font-bold">VERIFIED</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>2. Turkey Border Entry Stamp (&lt; 180 Days)</span>
+            <span className="text-emerald-400 font-bold">VERIFIED</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>3. Ministry of Health Authorization Code #325</span>
+            <span className="text-emerald-400 font-bold">CODE 325 ACTIVE</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>4. Specialist Doctor FTR Prescription & Epicrisis</span>
+            <span className="text-emerald-400 font-bold">SIGNED</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>5. Foreign Currency Bank Wire / Slip (EUR/USD)</span>
+            <span className="text-emerald-400 font-bold">MATCHED</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>6. Clinic Accreditation Certificate Seal</span>
+            <span className="text-emerald-400 font-bold">VALID</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>7. Strict Unbundling Gate (0% Medical vs 10% Hotel)</span>
+            <span className="text-emerald-400 font-bold">LOCKED</span>
+          </div>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700 flex justify-between">
+            <span>8. Sworn CPA (YMM) Certified Export Gate</span>
+            <span className="text-emerald-400 font-bold">APPROVED</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Unbundled Invoice Split Preview */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Strict Unbundled Invoice Preview (Code 325 e-Fatura Gate)
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Folio Window</th>
+              <th className="py-2">Service Description</th>
+              <th className="py-2">Tax Regime</th>
+              <th className="py-2">Invoice Amount</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-sky-400">Window #3 (Medical)</td>
+              <td className="py-2 font-bold text-slate-200">Physiotherapy & Thermal Balneotherapy Package</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">0% KDV (Art. 13/l Code 325)</td>
+              <td className="py-2 font-mono">32000.00 TRY (850.00 EUR)</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-indigo-400">Window #1 (Room)</td>
+              <td className="py-2 font-bold text-slate-200">Forest Villa Accommodation (7 Nights)</td>
+              <td className="py-2 font-mono text-slate-300">10% KDV + 2% Konaklama Vergisi</td>
+              <td className="py-2 font-mono">24000.00 TRY</td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-amber-400">Window #2 (F&B / Extra)</td>
+              <td className="py-2 font-bold text-slate-200">A-la-Carte Steakhouse & Spa Retail</td>
+              <td className="py-2 font-mono text-slate-300">10% KDV</td>
+              <td className="py-2 font-mono">6500.00 TRY</td>
+            </tr>
+          </tbody>
+        </table>
+        <button className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 rounded font-semibold text-xs text-white">
+          Approve Code 325 e-Fatura Lock & Dispatch to GİB Portal
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// 31. SPA-04B: Foreign Patient Insurance, Assistance & Guarantee-of-Payment (GOP) Tracker (DRAWER)
+export const Spa04BForeignPatientGopDrawer: FC = () => {
+  return (
+    <div data-testid="screen-SPA-04B" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6 border-l-2 border-amber-500">
+      <CanonicalScreenHeader
+        screenCode="SPA-04B"
+        screenTitle="Foreign Patient Insurance, Assistance & Guarantee-of-Payment (GOP) Tracker"
+        departmentNumber={12}
+        departmentName="Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination"
+        competitorBenchmark="Manual Excel trackers / Assistance company portals"
+        formFactor="DRAWER"
+        targetRoles="Health Tourism Coord, Medical Sec, AR Spec, Patient Concierge"
+        operationalSummary="Tracks international insurance/assistance company guarantees (GOP from Allianz Worldwide, AXA Assistance, Bupa Global), pre-approvals, co-pay splits, VIP airport ambulance/van transfer coordination, multi-lingual medical interpreter roster, post-discharge tele-health follow-up schedule."
+      />
+
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-200">
+          International Guarantee-of-Payment (GOP) Dossiers
+        </h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">GOP Case #</th>
+              <th className="py-2">Insurance / Assistance Provider</th>
+              <th className="py-2">Patient Name</th>
+              <th className="py-2">Approved Limit</th>
+              <th className="py-2">Co-Pay</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-sky-400">GOP-2026-092</td>
+              <td className="py-2 font-bold text-slate-200">Allianz Partners Global (Ref: ALZ-TR-8812)</td>
+              <td className="py-2">Fatima Al-Mansoor</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">12500.00 EUR</td>
+              <td className="py-2 font-mono">0% (100% Direct)</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-bold">PRE-AUTH ACTIVE</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-mono font-bold text-sky-400">GOP-2026-104</td>
+              <td className="py-2 font-bold text-slate-200">AXA Assistance Deutschland</td>
+              <td className="py-2">Hans Gruber</td>
+              <td className="py-2 font-mono text-emerald-400 font-bold">8000.00 EUR</td>
+              <td className="py-2 font-mono text-amber-300">10% Co-Pay</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300 font-bold">BILLING STAGED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2 text-xs">
+          <h3 className="text-sm font-semibold text-slate-200">VIP Airport Transfer Logistics</h3>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Transfer Vehicle:</span>
+            <div className="font-bold text-slate-200 mt-0.5">Mercedes Sprinter VIP-01 (Zafer Airport)</div>
+            <div className="text-emerald-400 text-[11px] mt-0.5">Hydraulic wheelchair hoist & medical kit equipped</div>
+          </div>
+        </div>
+
+        <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-2 text-xs">
+          <h3 className="text-sm font-semibold text-slate-200">Multi-Lingual Medical Interpreter Roster</h3>
+          <div className="p-2 bg-slate-900 rounded border border-slate-700">
+            <span className="text-slate-400">Assigned Interpreters:</span>
+            <div className="font-bold text-slate-200 mt-0.5">Leyla Demir (Arabic) | Klaus Becker (German)</div>
+            <div className="text-slate-400 text-[11px] mt-0.5">Russian & English on-call 24/7</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// CANONICAL DISPATCHER: renderDept09To12Screen
+// Maps all 31 Canonical Screens in Depts 09..12
+// ============================================================================
+
+export function renderDept09To12Screen(screenCode: string): VNode | null {
+  const norm = (screenCode ?? '').trim().toUpperCase();
+
+  switch (norm) {
+    // Dept 09: Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets (9 screens)
+    case 'FNB-01': return <Fnb01TouchPosScreen />;
+    case 'FNB-10': return <Fnb10HostReservationScreen />;
+    case 'FNB-03': return <Fnb03RetailAndWaiterPadScreen />;
+    case 'FNB-06': return <Fnb06BarPourAndSettlementScreen />;
+    case 'FNB-07': return <Fnb07RoomServiceDeliveryScreen />;
+    case 'FNB-09': return <Fnb09ArcadeConcessionLeasingScreen />;
+    case 'FNB-11': return <Fnb11MenuAndFlowMeterScreen />;
+    case 'FNB-12': return <Fnb12ZReportChargebackDrawer />;
+    case 'FNB-13': return <Fnb13CostPerGuestAndMarketScreen />;
+
+    // Dept 10: Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding (7 screens)
+    case 'FNB-02': return <Fnb02KitchenDisplayScreen />;
+    case 'WMS-10': return <Wms10KitchenPrepPlannerScreen />;
+    case 'FNB-05': return <Fnb05BuffetAllergyMonitorScreen />;
+    case 'WMS-05': return <Wms05RecipeBomMenuEngScreen />;
+    case 'WMS-06': return <Wms06ButcheryYieldCostingScreen />;
+    case 'WMS-07': return <Wms07FoodSafetyHaccpScreen />;
+    case 'FNB-14': return <Fnb14StewardingOeAndRinseScreen />;
+
+    // Dept 11: Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları) (11 screens)
+    case 'SPA-01': return <Spa01ThermalGanttScreen />;
+    case 'SPA-05': return <Spa05FamilyBathTurnaroundScreen />;
+    case 'SPA-06': return <Spa06RetailTurnstileControllerScreen />;
+    case 'SPA-07': return <Spa07LockerTowelFatigueRosterScreen />;
+    case 'SPA-08': return <Spa08PoolWaterQualityHammamDrawer />;
+    case 'SPA-09': return <Spa09WellnessPackageRedemptionDrawer />;
+    case 'SPA-10': return <Spa10TherapistMatrixRobeCounterScreen />;
+    case 'SPA-11': return <Spa11MembershipCabanaDayPassDrawer />;
+    case 'SPA-12': return <Spa12IntakeContraindicationDrawer />;
+    case 'SPA-13': return <Spa13MenuEquipmentMudBOMDrawer />;
+    case 'GX-04': return <Gx04GenderScheduleBatherRadarScreen />;
+
+    // Dept 12: Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination (4 screens)
+    case 'SPA-02': return <Spa02CurePlanDoctorMatrixScreen />;
+    case 'SPA-03': return <Spa03PhysioHydroExecutionScreen />;
+    case 'SPA-04': return <Spa04HealthTourismKdvDrawer />;
+    case 'SPA-04B': return <Spa04BForeignPatientGopDrawer />;
+
+    default:
+      return null;
+  }
+}
