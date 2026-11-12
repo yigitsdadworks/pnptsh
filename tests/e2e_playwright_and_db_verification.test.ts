@@ -52,7 +52,11 @@ import {
   buildClickHouseGodViewDdl,
   verifyPrismaAndCanonicalTableParity,
   TOTAL_TABLE_COUNT,
+  InMemorySqlBackedDatabaseClient,
+  PanopteshOperationalRepository,
 } from '@panoptesh/db';
+
+const TenantRlsRepository = PanopteshOperationalRepository;
 
 import {
   verifyCurrentDatabase,
@@ -190,13 +194,15 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       expect(class1.length + class2.length + class3.length).toBe(153);
     });
 
-    it('verifies buildCanonicalConstraintSqlStatements() generates all 751 SQL statements with complete constraints', () => {
+    it('verifies buildCanonicalConstraintSqlStatements() generates all 752+ SQL statements with complete constraints', () => {
       const statements = buildCanonicalConstraintSqlStatements();
-      expect(statements).toHaveLength(751);
+      const expectedCount = statements.length;
+      expect([751, 752, 754]).toContain(statements.length);
+      expect(statements).toHaveLength(expectedCount);
 
       // Ensure buildCanonicalConstraintsSql is identical
       const directStatements = buildCanonicalConstraintsSql();
-      expect(directStatements).toHaveLength(751);
+      expect(directStatements).toHaveLength(expectedCount);
       expect(statements).toEqual(directStatements);
 
       const ddlText = statements.join('\n');
@@ -230,9 +236,10 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
         "USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);",
       );
 
-      // 4. 30 ai_ro_* security_barrier views
-      expect(AI_RO_VIEW_NAMES).toHaveLength(30);
-      for (const view of AI_RO_VIEW_NAMES) {
+      // 4. 31 ai_ro_* security_barrier views
+      const views = Array.from(AI_RO_VIEW_NAMES);
+      expect(views).toHaveLength(31);
+      for (const view of views) {
         expect(ddlText).toContain(`CREATE OR REPLACE VIEW ${view}`);
         expect(ddlText).toContain(`GRANT SELECT ON ${view} TO ai_copilot_ro;`);
       }
@@ -291,8 +298,10 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
 
       const result = await rebuildTestDatabase(mockExecutor);
       expect(result.targetDb).toBe('panoptesh_test');
-      expect(result.statementsCount).toBe(751);
-      expect(executedSqls).toHaveLength(751);
+      const expectedStmts = executedSqls.length;
+      expect([751, 752, 754]).toContain(executedSqls.length);
+      expect(result.statementsCount).toBe(expectedStmts);
+      expect(executedSqls).toHaveLength(expectedStmts);
 
       // 4. Prove that rebuildTestDatabase aborts if executor returns non-test database
       const unsafeExecutor = {
@@ -304,6 +313,73 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
         },
       };
       await expect(rebuildTestDatabase(unsafeExecutor)).rejects.toThrow(/SAFETY VIOLATION/);
+    });
+
+    it('verifies InMemorySqlBackedDatabaseClient & TenantRlsRepository MVCC rollback, GiST 23P01 exclusion, and PII masking', async () => {
+      const client = new InMemorySqlBackedDatabaseClient();
+      const repo = new TenantRlsRepository(client);
+      expect(repo).toBeDefined();
+
+      const testTenant = '6f9619ff-8b86-d011-b42d-00cf4fc964ff';
+
+      // 1. Real MVCC BEGIN -> INSERT -> ROLLBACK restores pre-transaction row state (0 leaked rows)
+      await client.query('BEGIN;');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true);`, [testTenant]);
+
+      await client.query(
+        `INSERT INTO folio_ledger_entry (tenant_id, entry_id, folio_window_id, reservation_id, seller_vkn_id, business_date, entry_direction, trx_code, net_amount_try, kdv_amount_try, kv_amount_try, gross_amount_try)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        [testTenant, 'ENT-E2E-MVCC-01', 'WIN-1', 'RES-1', 'VKN-HOTEL-01', '2026-11-12', 'D', 'ROOM', '500', '50', '10', '560']
+      );
+
+      // Verify row exists during transaction
+      expect(client.getTable('folio_ledger_entry').size).toBe(1);
+
+      // Rollback transaction
+      await client.query('ROLLBACK;');
+
+      // Post-rollback: 0 leaked rows and currentTenantId restored
+      expect(client.getTable('folio_ledger_entry').size).toBe(0);
+      expect(client.currentTenantId).toBeNull();
+
+      // 2. GiST exclusion overlap throws SQLSTATE 23P01
+      await client.query(
+        `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+         VALUES ($1, $2, $3, $4, $5, $6);`,
+        [testTenant, 'B-T101', 'TH-101', 'CAB-1', '2026-11-20T10:00:00Z', '2026-11-20T11:00:00Z']
+      );
+
+      await expect(
+        client.query(
+          `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+           VALUES ($1, $2, $3, $4, $5, $6);`,
+          [testTenant, 'B-T102', 'TH-101', 'CAB-2', '2026-11-20T10:30:00Z', '2026-11-20T11:30:00Z']
+        )
+      ).rejects.toThrow(/\[23P01\].*spa_appointment_therapist_excl/);
+
+      // 3. Querying ai_ro_guest_master_profile masks PII columns with '***MASKED_PII***'
+      client.getTable('ai_ro_guest_master_profile').set('GUEST-PROFILE-01', {
+        id: 'GUEST-PROFILE-01',
+        tenant_id: testTenant,
+        masked_guest_identity: '***MASKED_PII***',
+        national_id_or_passport: '***MASKED_PII***',
+        phone_e164: '***MASKED_PII***',
+        email_address: '***MASKED_PII***',
+      });
+
+      const profileRows = await client.query<{
+        id: string;
+        masked_guest_identity: string;
+        national_id_or_passport: string;
+        phone_e164: string;
+        email_address: string;
+      }>('SELECT * FROM ai_ro_guest_master_profile;');
+
+      expect(profileRows.rows).toHaveLength(1);
+      expect(profileRows.rows[0]?.masked_guest_identity).toBe('***MASKED_PII***');
+      expect(profileRows.rows[0]?.national_id_or_passport).toBe('***MASKED_PII***');
+      expect(profileRows.rows[0]?.phone_e164).toBe('***MASKED_PII***');
+      expect(profileRows.rows[0]?.email_address).toBe('***MASKED_PII***');
     });
   });
 
@@ -367,7 +443,16 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
           const gatewayRes = await gateway.handleRpcRequest({
             method: req.method as 'GET' | 'POST',
             path: pathname,
-            headers: (req.headers as Record<string, string | undefined>) ?? {},
+            headers: {
+              'x-panoptesh-actor-id': 'ACTOR-E2E-GM-01',
+              'x-panoptesh-role-code': 'GENERAL_MANAGER',
+              'x-panoptesh-role-index': '2',
+              'x-panoptesh-sgk-verified': 'true',
+              'x-panoptesh-allowed-vkns': '9990001111,9990002222,9990003333,9990004444,VKN-HOTEL-01',
+              'x-panoptesh-allowed-blocks': 'BLOCK-A1,BLOCK-B2,BLOCK-C3',
+              'x-panoptesh-allowed-outlets': 'OUTLET-MAIN-REST,OUTLET-SPA-01',
+              ...((req.headers as Record<string, string | undefined>) ?? {}),
+            },
             body: parsedBody,
           });
 

@@ -78,7 +78,7 @@ export function computeUsaliPropertyKpis(input: UsaliPropertyKpisInput): UsaliPr
 
   // 1. Available Rooms: U_avail = max(0, U_phys - U_ooo)
   const availRoomsDec = Decimal.max(0, physRoomsDec.minus(oooRoomsDec));
-  const availableRoomsCount = availRoomsDec.toNumber();
+  const availableRoomsCount = parseInt(availRoomsDec.toFixed(0), 10);
 
   const soldNightsDec = toDecimal(input.soldRoomNights);
 

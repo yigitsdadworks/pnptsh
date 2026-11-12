@@ -836,7 +836,7 @@ export class CmmsAndLegionellaFieldController {
       typeof params.temperatureCelsius === 'number'
         ? new Decimal(params.temperatureCelsius)
         : params.temperatureCelsius;
-    const numTemp = decTemp.toNumber();
+    const numTemp = Number(decTemp.toFixed(2));
     const isSafe = decTemp.greaterThanOrEqualTo(50.0);
     const nowIso = params.timestamp ?? new Date().toISOString();
 

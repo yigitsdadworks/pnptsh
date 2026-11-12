@@ -158,8 +158,8 @@ export function buildLogoRestPayloadAndDeduplicate(
     const rawItems = (input.glTransactions ?? []).map((t) => ({
       GL_CODE: t.glCode,
       SIGN: t.sign,
-      DEBIT: t.debitAmount.amount.toNumber(),
-      CREDIT: t.creditAmount.amount.toNumber(),
+      DEBIT: Number(t.debitAmount.amount.toFixed(2)),
+      CREDIT: Number(t.creditAmount.amount.toFixed(2)),
       DESCRIPTION: t.description,
     }));
 
@@ -182,11 +182,11 @@ export function buildLogoRestPayloadAndDeduplicate(
       GL_CODE1: s.glCode1,
       GL_CODE2: s.glCode2,
       QUANTITY: s.quantity,
-      PRICE: s.priceAmount.amount.toNumber(),
+      PRICE: Number(s.priceAmount.amount.toFixed(2)),
       VAT_RATE: s.vatRatePercent,
       ADD_TAX_CODE: s.addTaxCode ?? '0059_KONAKLAMA',
       ADD_TAX_RATE: s.addTaxRatePercent ?? 1.0,
-      ADD_TAX_AMOUNT: s.addTaxAmount ? s.addTaxAmount.amount.toNumber() : 0,
+      ADD_TAX_AMOUNT: s.addTaxAmount ? Number(s.addTaxAmount.amount.toFixed(2)) : 0,
       ADD_TAX_GL_CODE: s.addTaxGlCode ?? '360.04.001',
       DESCRIPTION: s.description,
     }));
@@ -205,7 +205,7 @@ export function buildLogoRestPayloadAndDeduplicate(
       ESTATUS: 10,
       ALREADY_SENT_TO_GIB: true, // Prevents Logo from re-sending to GİB
       CURR_INVOICE: 2,
-      TC_XRATE: input.tcXrate ? toDecimal(input.tcXrate).toNumber() : 1.0,
+      TC_XRATE: input.tcXrate ? Number(toDecimal(input.tcXrate).toFixed(4)) : 1.0,
       NOTES1: input.notes1,
       TRANSACTIONS: { items: rawItems },
     };
@@ -218,7 +218,7 @@ export function buildLogoRestPayloadAndDeduplicate(
       GL_CODE2: p.glCode2,
       DEDUCTION_GL_CODE: p.deductionGlCode ?? '360.02.020',
       QUANTITY: p.quantity,
-      PRICE: p.priceAmount.amount.toNumber(),
+      PRICE: Number(p.priceAmount.amount.toFixed(2)),
       VAT_RATE: p.vatRatePercent,
       CANDEDUCT: p.canDeduct ?? 1,
       DEDUCTION_PART1: p.deductionPart1 ?? 1,

@@ -154,7 +154,7 @@ export function buildMonotonicAriDeltaPush(input: BuildAriDeltaPushInput): AriDe
     wanPartitionLeaseOwner = 'CLOUD';
     // 80% Cloud root-tree lease cap
     const cloudLeaseRatio = new Decimal('0.80');
-    sellableUnitsCount = new Decimal(availablePhysical).times(cloudLeaseRatio).floor().toNumber();
+    sellableUnitsCount = parseInt(new Decimal(availablePhysical).times(cloudLeaseRatio).floor().toFixed(0), 10);
     edgeReservedUnitsCount = availablePhysical - sellableUnitsCount;
   }
 

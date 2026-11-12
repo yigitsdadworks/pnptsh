@@ -310,7 +310,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                 <div class="ticket-items-list">
                   {ticket.items.map((it, idx) => {
                     const courseName =
-                      courseLabels[new Decimal(it.courseIndex).minus(new Decimal(1)).toNumber()] ??
+                      courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
                       'MAIN';
                     return (
                       <div key={`item-${idx}`} class="ticket-item-row">

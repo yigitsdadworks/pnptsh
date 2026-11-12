@@ -235,7 +235,7 @@ export function evaluateCohortPrivacyAndDominance(
     return { permitted: true };
   }
 
-  const sorted = [...nonNegative].sort((a, b) => b.minus(a).toNumber());
+  const sorted = [...nonNegative].sort((a, b) => b.comparedTo(a));
   const top1 = sorted[0] ?? new Decimal(0);
   const top2 = top1.plus(sorted[1] ?? new Decimal(0));
 
@@ -245,14 +245,14 @@ export function evaluateCohortPrivacyAndDominance(
   if (top1Share.greaterThan(new Decimal('0.35'))) {
     return {
       permitted: false,
-      reason: `Cohort top-1 dominance ${(top1Share.toNumber() * 100).toFixed(1)}% exceeds 35% cap.`,
+      reason: `Cohort top-1 dominance ${top1Share.times(100).toFixed(1)}% exceeds 35% cap.`,
     };
   }
 
   if (top2Share.greaterThan(new Decimal('0.75'))) {
     return {
       permitted: false,
-      reason: `Cohort top-2 dominance ${(top2Share.toNumber() * 100).toFixed(1)}% exceeds 75% cap.`,
+      reason: `Cohort top-2 dominance ${top2Share.times(100).toFixed(1)}% exceeds 75% cap.`,
     };
   }
 

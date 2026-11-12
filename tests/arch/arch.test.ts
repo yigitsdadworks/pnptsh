@@ -27,6 +27,12 @@ import {
   REGISTERED_PII_FIELDS,
 } from '@panoptesh/kernel';
 
+// DB imports
+import {
+  AI_RO_VIEW_NAMES,
+  buildCanonicalConstraintsSql,
+} from '@panoptesh/db';
+
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const PACKAGES_DIR = path.join(ROOT_DIR, 'packages');
 
@@ -668,6 +674,81 @@ describe('Milestone 1 Part D: Static AST & Architecture Gate', () => {
       });
       expect(readOnlyResult.allowed).toBe(true);
       expect(readOnlyResult.reason).toBe('ALLOWED');
+    });
+  });
+
+  // ============================================================================
+  // Arch Rule 6: Carbon Audit Repo-Wide Zero-Float (.toNumber), PCI Vault & 31-View Masking Gates
+  // ============================================================================
+  describe('Arch Rule 6: Carbon Audit Repo-Wide Zero-Float (.toNumber), PCI Vault & 31-View Masking Gates', () => {
+    it('enforces Zero .toNumber() Gate across all non-test source files in packages/, apps/, and tools/', () => {
+      const sourceFiles = [
+        ...findSourceFiles(path.join(ROOT_DIR, 'packages'), { excludeTests: true }),
+        ...findSourceFiles(path.join(ROOT_DIR, 'apps'), { excludeTests: true }),
+        ...findSourceFiles(path.join(ROOT_DIR, 'tools'), { excludeTests: true }),
+      ];
+
+      expect(sourceFiles.length).toBeGreaterThan(50);
+
+      const violations: Array<{ file: string; line: number; match: string }> = [];
+
+      for (const filePath of sourceFiles) {
+        const content = fs.readFileSync(filePath, 'utf-8');
+        if (content.includes('.toNumber(')) {
+          const lines = content.split('\n');
+          lines.forEach((lineText, idx) => {
+            if (lineText.includes('.toNumber(')) {
+              violations.push({
+                file: path.relative(ROOT_DIR, filePath),
+                line: idx + 1,
+                match: lineText.trim(),
+              });
+            }
+          });
+        }
+      }
+
+      expect(
+        violations,
+        `Detected floating-point .toNumber() calls in source files: ${JSON.stringify(violations, null, 2)}`,
+      ).toEqual([]);
+    });
+
+    it('enforces Zero Unsalted SHA-256 PAN Hashing Gate in connector-ota-santsg', () => {
+      const otaIndexPath = path.join(ROOT_DIR, 'packages/connector-ota-santsg/src/index.ts');
+      expect(fs.existsSync(otaIndexPath)).toBe(true);
+
+      const content = fs.readFileSync(otaIndexPath, 'utf-8');
+
+      // 1. Must use aes-256-gcm and createCipheriv
+      expect(content).toContain('aes-256-gcm');
+      expect(content).toContain('createCipheriv');
+
+      // 2. Must use fill(0) DEK zeroization
+      expect(content).toContain('fill(0)');
+
+      // 3. Must NOT use createHash('sha256').update(input.rawPan
+      expect(content).not.toContain("createHash('sha256').update(input.rawPan");
+      expect(content).not.toContain('createHash("sha256").update(input.rawPan');
+    });
+
+    it('enforces 31 Masked AI Views Gate and zero SELECT * views', () => {
+      const allViews = Array.from(AI_RO_VIEW_NAMES);
+      // Asserts 31 views are defined (via length === 31 or Array.from)
+      expect(allViews.length === 31 || (AI_RO_VIEW_NAMES as readonly string[]).length === 31).toBe(true);
+      expect(allViews).toHaveLength(31);
+
+      const ddlStatements = buildCanonicalConstraintsSql();
+      const viewStatements = ddlStatements.filter((stmt) =>
+        stmt.includes('CREATE OR REPLACE VIEW ai_ro_'),
+      );
+
+      expect(viewStatements.length).toBe(31);
+
+      // Asserts zero CREATE OR REPLACE VIEW ai_ro_ statements contain SELECT * FROM
+      for (const stmt of viewStatements) {
+        expect(stmt).not.toContain('SELECT * FROM');
+      }
     });
   });
 });
