@@ -1043,4 +1043,5 @@ export class InStayGuestWalletAndSpaController {
 }
 
 export * from './screens/GuestSuperAppScreens.js';
+export * from './guest-superapp-server.js';
 

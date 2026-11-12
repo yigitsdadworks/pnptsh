@@ -58,6 +58,158 @@ export interface DevremulkRentalPayoutSummary {
   readonly settlementStatus: 'SETTLED' | 'PENDING_AUDIT';
 }
 
+// ============================================================================
+// Live Guest & Devremülk Owner SuperApp State Store
+// ============================================================================
+
+export interface LiveMobileCheckInRecord {
+  readonly reservationId: string;
+  readonly guestName: string;
+  readonly unitNumber: string;
+  readonly bleKeyTokenId: string;
+  readonly status: 'CHECKED_IN_BLE_ISSUED';
+  readonly checkInTimeIso?: string | undefined;
+}
+
+export interface LiveOwnerTapuDeedRecord {
+  readonly deedId: string;
+  readonly ownerId: string;
+  readonly unitNumber: string;
+  readonly annualPeriodNumber: number;
+  readonly periodDurationDays: number; // 15
+  readonly unitShare: string; // '1/24'
+  readonly arsaPayi: string; // '1/10800'
+  rciSpacebankStatus: 'HOME_RESORT' | 'DEPOSITED_RCI';
+  readonly registeredAtIso?: string | undefined;
+}
+
+export interface LiveAidatMahsupStatementRecord {
+  readonly statementId: string;
+  readonly ownerId: string;
+  readonly grossRentalShareTry: string;
+  readonly stopajWithholding20PctTry: string;
+  readonly netAfterTaxTry: string;
+  readonly aidatOffsetTry: string;
+  readonly netPayoutTry: string;
+  readonly giderPusulasiDocNo: string;
+  readonly muhtasarCode: '041';
+  readonly settledAtIso?: string | undefined;
+}
+
+export interface LiveAssemblyBallotRecord {
+  readonly ballotId: string;
+  readonly resolutionId: string;
+  readonly voterOwnerId: string;
+  readonly EffectiveVotesCount: number;
+  readonly cappedAtOneThird: boolean;
+  readonly boardIbraExcluded: boolean;
+  readonly vote?: 'KABUL' | 'RED' | 'CEKIMSER' | undefined;
+  readonly votedAtIso?: string | undefined;
+}
+
+export interface LiveGuestOwnerSuperAppStore {
+  readonly tenantId: string;
+  revision: number;
+  mobileCheckIns: LiveMobileCheckInRecord[];
+  ownerTapuDeeds: LiveOwnerTapuDeedRecord[];
+  aidatMahsupStatements: LiveAidatMahsupStatementRecord[];
+  assemblyBallots: LiveAssemblyBallotRecord[];
+  reset: () => void;
+}
+
+const liveStoresByTenant = new Map<string, LiveGuestOwnerSuperAppStore>();
+
+function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
+  const store: LiveGuestOwnerSuperAppStore = {
+    tenantId,
+    revision: 0,
+    mobileCheckIns: [
+      {
+        reservationId: 'RES-88219-IREM',
+        guestName: 'Prof. Dr. İrem Çelik',
+        unitNumber: 'Thermal Suite 402',
+        bleKeyTokenId: 'BLE-KALE-402-SEED-9A1F',
+        status: 'CHECKED_IN_BLE_ISSUED',
+        checkInTimeIso: '2026-11-12T14:00:00.000Z',
+      },
+    ],
+    ownerTapuDeeds: [
+      {
+        deedId: 'DEED-KMK-AYDIN-303-P10',
+        ownerId: 'OWNER-AYDIN-01',
+        unitNumber: 'VILLA-303',
+        annualPeriodNumber: 10,
+        periodDurationDays: 15,
+        unitShare: '1/24',
+        arsaPayi: '1/10800',
+        rciSpacebankStatus: 'HOME_RESORT',
+        registeredAtIso: '2026-01-15T10:00:00.000Z',
+      },
+      {
+        deedId: 'DEED-KMK-IREM-402-P24',
+        ownerId: 'OWNER-IREM-402',
+        unitNumber: 'Thermal Suite 402',
+        annualPeriodNumber: 24,
+        periodDurationDays: 15,
+        unitShare: '1/24',
+        arsaPayi: '1/10800',
+        rciSpacebankStatus: 'HOME_RESORT',
+        registeredAtIso: '2026-02-01T10:00:00.000Z',
+      },
+    ],
+    aidatMahsupStatements: [
+      {
+        statementId: 'MAHSUP-INIT-001',
+        ownerId: 'OWNER-AYDIN-01',
+        grossRentalShareTry: '70000.00',
+        stopajWithholding20PctTry: '14000.00',
+        netAfterTaxTry: '56000.00',
+        aidatOffsetTry: '25000.00',
+        netPayoutTry: '31000.00',
+        giderPusulasiDocNo: 'GP-MAHSUP-INIT-001',
+        muhtasarCode: '041',
+        settledAtIso: '2026-10-31T18:00:00.000Z',
+      },
+    ],
+    assemblyBallots: [
+      {
+        ballotId: 'BAL-INIT-001',
+        resolutionId: 'AGENDA-2026-BUDGET',
+        voterOwnerId: 'OWNER-AYDIN-01',
+        EffectiveVotesCount: 1,
+        cappedAtOneThird: false,
+        boardIbraExcluded: false,
+        vote: 'KABUL',
+        votedAtIso: '2026-11-01T10:00:00.000Z',
+      },
+    ],
+    reset() {
+      const fresh = createInitialStore(tenantId);
+      store.revision = fresh.revision;
+      store.mobileCheckIns = [...fresh.mobileCheckIns];
+      store.ownerTapuDeeds = fresh.ownerTapuDeeds.map((d) => ({ ...d }));
+      store.aidatMahsupStatements = [...fresh.aidatMahsupStatements];
+      store.assemblyBallots = [...fresh.assemblyBallots];
+    },
+  };
+  return store;
+}
+
+export function getLiveGuestOwnerSuperAppStore(tenantId: string = 'default-tenant'): LiveGuestOwnerSuperAppStore {
+  let store = liveStoresByTenant.get(tenantId);
+  if (!store) {
+    store = createInitialStore(tenantId);
+    liveStoresByTenant.set(tenantId, store);
+  }
+  return store;
+}
+
+export function resetLiveGuestOwnerSuperAppStore(tenantId: string = 'default-tenant'): LiveGuestOwnerSuperAppStore {
+  const store = getLiveGuestOwnerSuperAppStore(tenantId);
+  store.reset();
+  return store;
+}
+
 export interface GuestAndOwnerSuperAppScreenProps {
   readonly guestName?: string;
   readonly roomUnitCode?: string;
@@ -70,6 +222,8 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly aidatLedger?: DevremulkAidatLedger;
   readonly rciExchangeStatus?: string;
   readonly rentalPayout?: DevremulkRentalPayoutSummary;
+  readonly liveState?: unknown | undefined;
+  readonly tenantId?: string | undefined;
   readonly onUnlockKaleKilit?: () => void;
   readonly onBookBathSlot?: (slotId: string) => void;
   readonly onExpressCheckout?: () => void;
@@ -136,11 +290,14 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
     netPayoutTry: '38400.00',
     settlementStatus: 'SETTLED',
   },
+  liveState,
+  tenantId,
   onUnlockKaleKilit,
   onBookBathSlot,
   onExpressCheckout,
 }) => {
   const showAll = activeTab === 'ALL';
+  const store = (liveState as LiveGuestOwnerSuperAppStore | undefined) ?? getLiveGuestOwnerSuperAppStore(tenantId);
 
   return (
     <div class="superapp-container" data-testid="guest-owner-superapp-root">
@@ -354,6 +511,99 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           </div>
         </section>
       )}
+
+      {/* 5. Live Domain Telemetry & Records */}
+      <section data-testid="superapp-live-domain-records" class="superapp-card live-records-card">
+        <div class="card-header">
+          <h3>Live Workstation Telemetry &amp; Records</h3>
+          <span class="revision-badge font-mono" data-testid="superapp-live-revision">
+            Rev #{store.revision}
+          </span>
+        </div>
+
+        <div class="card-body">
+          {/* Mobile Check-Ins & BLE Keys */}
+          <div class="live-subpanel" data-testid="superapp-live-checkins-panel">
+            <h4>Mobile Check-Ins &amp; BLE Key Tokens ({store.mobileCheckIns.length})</h4>
+            <div class="records-list" data-testid="superapp-live-checkins-list">
+              {store.mobileCheckIns.map((ci) => (
+                <div key={ci.reservationId} class="record-row" data-testid={`live-checkin-${ci.reservationId}`}>
+                  <span class="font-bold">{ci.guestName}</span>
+                  <span class="font-mono">Unit: {ci.unitNumber}</span>
+                  <span class="font-mono text-xs">Res: {ci.reservationId}</span>
+                  <span class="font-mono badge-token">BLE: {ci.bleKeyTokenId}</span>
+                  <span class="status-pill status-checked-in">{ci.status}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Owner Tapu Deeds */}
+          <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
+            <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
+            <div class="records-list" data-testid="superapp-live-deeds-list">
+              {store.ownerTapuDeeds.map((deed) => (
+                <div key={deed.deedId} class="record-row" data-testid={`live-deed-${deed.deedId}`}>
+                  <span class="font-bold">{deed.deedId}</span>
+                  <span>Owner: {deed.ownerId}</span>
+                  <span class="font-mono">Unit: {deed.unitNumber}</span>
+                  <span class="font-mono">Period: #{deed.annualPeriodNumber} ({deed.periodDurationDays} days)</span>
+                  <span class="font-mono">Share: {deed.unitShare} | Arsa: {deed.arsaPayi}</span>
+                  <span class={`status-pill status-${deed.rciSpacebankStatus.toLowerCase()}`} data-testid={`deed-rci-status-${deed.deedId}`}>
+                    {deed.rciSpacebankStatus}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Aidat Mahsup Statements */}
+          <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
+            <h4>Law 193 GVK Art. 70 &amp; 94 Aidat Mahsup Statements ({store.aidatMahsupStatements.length})</h4>
+            <div class="records-list" data-testid="superapp-live-mahsup-list">
+              {store.aidatMahsupStatements.map((stmt) => (
+                <div key={stmt.statementId} class="record-row" data-testid={`live-mahsup-${stmt.statementId}`}>
+                  <span class="font-bold">{stmt.statementId}</span>
+                  <span>Owner: {stmt.ownerId}</span>
+                  <span class="font-mono">Gross: {stmt.grossRentalShareTry} TRY</span>
+                  <span class="font-mono text-warning">Stopaj (20%): -{stmt.stopajWithholding20PctTry} TRY [041]</span>
+                  <span class="font-mono">Net After Tax: {stmt.netAfterTaxTry} TRY</span>
+                  <span class="font-mono">Aidat Offset: -{stmt.aidatOffsetTry} TRY</span>
+                  <span class="font-mono font-bold text-success">Net Payout: {stmt.netPayoutTry} TRY</span>
+                  <span class="font-mono text-xs">VUK 234 Doc: {stmt.giderPusulasiDocNo}</span>
+                  <span class="badge font-mono">Muhtasar: {stmt.muhtasarCode}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* General Assembly Ballots */}
+          <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
+            <h4>Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})</h4>
+            <div class="records-list" data-testid="superapp-live-ballots-list">
+              {store.assemblyBallots.map((b) => (
+                <div key={b.ballotId} class="record-row" data-testid={`live-ballot-${b.ballotId}`}>
+                  <span class="font-bold">{b.ballotId}</span>
+                  <span class="font-mono">Resolution: {b.resolutionId}</span>
+                  <span>Voter: {b.voterOwnerId}</span>
+                  <span class="font-mono">EffectiveVotes: {b.EffectiveVotesCount}</span>
+                  {b.vote && <span class="badge">{b.vote}</span>}
+                  {b.cappedAtOneThird && (
+                    <span class="badge badge-warning" data-testid={`ballot-capped-${b.ballotId}`}>
+                      KMK 31/1 1/3 Capped
+                    </span>
+                  )}
+                  {b.boardIbraExcluded && (
+                    <span class="badge badge-danger" data-testid={`ballot-excluded-${b.ballotId}`}>
+                      KMK 31/3 Board İbra Excluded
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

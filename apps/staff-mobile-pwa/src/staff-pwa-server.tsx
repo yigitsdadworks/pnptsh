@@ -1,0 +1,678 @@
+/**
+ * @panoptesh/staff-mobile-pwa — Standalone HTTP/PWA Workstation Server
+ *
+ * Implements:
+ * 1. GET / & GET /hk: Server-rendered MaidRoomTurnoverScreen with live turnovers,
+ *    effort credits, minibar quick-tap logger, interactive RPC forms, and Service Worker.
+ * 2. GET /valet & GET /pool-plant: Server-rendered ValetAndPoolPlantScreen with valet fleet,
+ *    thermal pool sensors, backwash interlock alerts, and retrieval actions.
+ * 3. GET /manifest.webmanifest: Standalone Web App Manifest for mobile staff PWA.
+ * 4. GET /sw.js: Offline cache-first Service Worker with background sync hooks.
+ * 5. GET /api/staff/live-state: Live state snapshot of getLiveStaffMobileStore().
+ * 6. POST /api/staff/hk-room-status, /minibar-post, /pool-telemetry, /valet-dispatch.
+ */
+
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { URL } from 'node:url';
+import { h, Fragment, renderToHtml, type VNode } from '@panoptesh/ui';
+import {
+  MaidRoomTurnoverScreen,
+  ValetAndPoolPlantScreen,
+  getLiveStaffMobileStore,
+  type LiveRoomTurnover,
+  type LiveMinibarPosting,
+  type LivePoolReading,
+  type LiveValetTicket,
+  type StaffHkCondition,
+  type StaffValetStatus,
+} from './screens/StaffMobileScreens.js';
+
+void Fragment;
+
+export type StaffMobilePwaServer = http.Server;
+
+export interface StaffPwaServerOptions {
+  tenantId?: string;
+}
+
+const SW_SCRIPT = `
+const CACHE_NAME = 'panoptesh-staff-mobile-v1';
+const PRECACHE_URLS = [
+  '/hk',
+  '/valet',
+  '/pool-plant',
+  '/manifest.webmanifest',
+  '/api/staff/live-state'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method === 'GET' && (url.pathname === '/hk' || url.pathname === '/valet' || url.pathname === '/pool-plant' || url.pathname.startsWith('/api/staff/live-state'))) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkRes) => {
+          const clone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          return networkRes;
+        })
+        .catch(() => caches.match(event.request).then((res) => res || Promise.reject('offline')))
+    );
+  }
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'staff-outbox-sync') {
+    event.waitUntil(Promise.resolve());
+  }
+});
+`.trim();
+
+const WEB_MANIFEST = {
+  name: 'Panoptesh Staff Mobile PWA',
+  short_name: 'Staff Mobile',
+  display: 'standalone',
+  start_url: '/hk',
+  background_color: '#0f172a',
+  theme_color: '#0d9488',
+  icons: [
+    {
+      src: '/icons/staff-192.png',
+      sizes: '192x192',
+      type: 'image/png',
+    },
+  ],
+};
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function parseRequestBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  if (chunks.length === 0) return {};
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
+  if (!raw) return {};
+
+  const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { raw };
+    }
+  }
+  if (contentType.includes('application/x-www-form-urlencoded')) {
+    const params = new URLSearchParams(raw);
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of params.entries()) {
+      result[key] = val;
+    }
+    return result;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const params = new URLSearchParams(raw);
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of params.entries()) {
+      result[key] = val;
+    }
+    return Object.keys(result).length > 0 ? result : { raw };
+  }
+}
+
+function renderStaffDocumentHtml(
+  title: string,
+  screenVNode: VNode,
+  activeRoute: 'hk' | 'valet',
+  formsHtml: string,
+): string {
+  const renderedContent = renderToHtml(screenVNode);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0d9488" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>${escapeHtml(title)}</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <style>
+    :root {
+      --bg-primary: #042f2e;
+      --bg-surface: #115e59;
+      --bg-card: #0f172a;
+      --text-main: #f8fafc;
+      --text-muted: #99f6e4;
+      --border: #134e4a;
+      --accent: #0d9488;
+      --accent-hover: #0f766e;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0b1120;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .top-nav {
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+      padding: 0.75rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .top-nav .brand {
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: #2dd4bf;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .top-nav .nav-links { display: flex; gap: 0.75rem; }
+    .top-nav .nav-link {
+      color: #94a3b8;
+      text-decoration: none;
+      padding: 0.4rem 0.85rem;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .top-nav .nav-link.active {
+      color: #fff;
+      background: #0d9488;
+    }
+    main { flex: 1; padding: 1.25rem; max-width: 1400px; margin: 0 auto; width: 100%; }
+    .interactive-forms-section {
+      margin-top: 2rem;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 1.25rem;
+    }
+    .forms-header {
+      margin-bottom: 1rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .forms-header h3 { font-size: 1.05rem; color: #2dd4bf; }
+    .forms-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+    .rpc-form-card {
+      background: #042f2e;
+      border: 1px solid #115e59;
+      border-radius: 6px;
+      padding: 1rem;
+    }
+    .rpc-form-card h4 {
+      font-size: 0.95rem;
+      color: #e2e8f0;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid #115e59;
+      padding-bottom: 0.4rem;
+    }
+    .form-group {
+      margin-bottom: 0.6rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .form-group label {
+      font-size: 0.75rem;
+      color: #99f6e4;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .form-group input, .form-group select {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      color: #fff;
+      padding: 0.45rem 0.6rem;
+      border-radius: 4px;
+      font-size: 0.85rem;
+    }
+    .btn-submit {
+      margin-top: 0.5rem;
+      width: 100%;
+      background: #0d9488;
+      color: white;
+      border: none;
+      padding: 0.6rem;
+      border-radius: 4px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-submit:hover { background: #0f766e; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .font-bold { font-weight: 700; }
+  </style>
+</head>
+<body>
+  <nav class="top-nav">
+    <div class="brand">
+      <span>🌿</span> Panoptesh Staff Mobile PWA Workstation
+    </div>
+    <div class="nav-links">
+      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping &amp; Turnover</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Thermal Pool</a>
+    </div>
+  </nav>
+  <main>
+    ${renderedContent}
+    <div class="interactive-forms-section">
+      <div class="forms-header">
+        <h3>Staff Mobile Actions (data-rpc-form)</h3>
+        <span class="badge" style="background:#0d9488;">PWA Outbox Ready</span>
+      </div>
+      <div class="forms-grid">
+        ${formsHtml}
+      </div>
+    </div>
+  </main>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Staff SW registration failed:', err));
+      });
+    }
+    document.querySelectorAll('form[data-rpc-form="true"]').forEach((form) => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const formData = new FormData(form);
+        const payload = {};
+        formData.forEach((val, key) => { payload[key] = val; });
+        try {
+          const res = await fetch(form.action, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            window.location.reload();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            alert('Staff action failed: ' + (err.error || res.statusText));
+          }
+        } catch (err) {
+          alert('Network request error: ' + err.message);
+        }
+      });
+    });
+  </script>
+</body>
+</html>`;
+}
+
+export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): StaffMobilePwaServer {
+  const tenantId = options?.tenantId ?? 'default';
+
+  const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      const pathname = parsedUrl.pathname;
+      const method = (req.method ?? 'GET').toUpperCase();
+
+      // 1. Static Web App Manifest
+      if (pathname === '/manifest.webmanifest') {
+        res.writeHead(200, {
+          'Content-Type': 'application/manifest+json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify(WEB_MANIFEST, null, 2));
+        return;
+      }
+
+      // 2. JavaScript Service Worker
+      if (pathname === '/sw.js') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Service-Worker-Allowed': '/',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(SW_SCRIPT);
+        return;
+      }
+
+      // 3. Live State JSON Telemetry API
+      if (pathname === '/api/staff/live-state' && method === 'GET') {
+        const store = getLiveStaffMobileStore(tenantId);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(JSON.stringify(store));
+        return;
+      }
+
+      // 4. HK Room Status Update API
+      if (pathname === '/api/staff/hk-room-status' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+        const roomNumber = String(body['roomNumber'] || store.roomTurnovers[0]?.roomNumber || 'Room 304 (Deluxe Thermal)');
+        const hkCondition = (String(body['hkCondition'] || 'INSPECTED').toUpperCase()) as StaffHkCondition;
+        const assignedMaidId = body['assignedMaidId'] ? String(body['assignedMaidId']) : undefined;
+        const linenKitScanned = body['linenKitScanned'] !== undefined ? Boolean(body['linenKitScanned']) : undefined;
+
+        const existingIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
+        let room: LiveRoomTurnover;
+        if (existingIdx >= 0) {
+          room = {
+            ...store.roomTurnovers[existingIdx]!,
+            hkCondition,
+            assignedMaidId: assignedMaidId ?? store.roomTurnovers[existingIdx]!.assignedMaidId,
+            linenKitScanned: linenKitScanned ?? store.roomTurnovers[existingIdx]!.linenKitScanned,
+          };
+          store.roomTurnovers[existingIdx] = room;
+        } else {
+          room = {
+            roomNumber,
+            blockCode: String(body['blockCode'] || 'BLOCK-B2'),
+            hkCondition,
+            assignedMaidId: assignedMaidId ?? 'HK-MAID-12',
+            linenKitScanned: linenKitScanned ?? true,
+          };
+          store.roomTurnovers.push(room);
+        }
+
+        store.revision += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, room, revision: store.revision }));
+        return;
+      }
+
+      // 5. Minibar Consumption Posting API
+      if (pathname === '/api/staff/minibar-post' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+        const postingId = String(body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`);
+        const roomNumber = String(body['roomNumber'] || 'Room 304 (Deluxe Thermal)');
+        const itemCode = String(body['itemCode'] || 'MB-WATER');
+        const amountTryFormatted = String(body['amountTryFormatted'] || '45.00 TRY');
+
+        const posting: LiveMinibarPosting = {
+          postingId,
+          roomNumber,
+          itemCode,
+          amountTryFormatted,
+        };
+        store.minibarPostings.push(posting);
+
+        store.revision += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, posting, revision: store.revision }));
+        return;
+      }
+
+      // 6. Pool Plant Telemetry Logging API (Ministry of Health checks)
+      if (pathname === '/api/staff/pool-telemetry' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+        const readingId = String(body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`);
+        const poolId = String(body['poolId'] || 'POOL-THERMAL-MAIN');
+        const freeChlorinePpm = String(body['freeChlorinePpm'] ?? '1.50');
+        const phLevel = String(body['phLevel'] ?? '7.40');
+        const tempCelsius = String(body['tempCelsius'] ?? '38.5');
+
+        // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
+        const phVal = Number(parseFloat(phLevel));
+        const clVal = Number(parseFloat(freeChlorinePpm));
+        const compliant = phVal >= 6.5 && phVal <= 7.8 && clVal >= 1.0 && clVal <= 3.0;
+
+        const reading: LivePoolReading = {
+          readingId,
+          poolId,
+          freeChlorinePpm,
+          phLevel,
+          tempCelsius,
+          compliant,
+        };
+
+        const existingIdx = store.poolReadings.findIndex((p) => p.poolId === poolId);
+        if (existingIdx >= 0) {
+          store.poolReadings[existingIdx] = reading;
+        } else {
+          store.poolReadings.push(reading);
+        }
+
+        store.revision += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, reading, compliant, revision: store.revision }));
+        return;
+      }
+
+      // 7. Valet Dispatch API
+      if (pathname === '/api/staff/valet-dispatch' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+        const ticketId = String(body['ticketId'] || store.valetTickets[0]?.ticketId || 'VALET-101');
+        const plateNumber = body['plateNumber'] ? String(body['plateNumber']) : undefined;
+        const status = (String(body['status'] || 'DELIVERED').toUpperCase()) as StaffValetStatus;
+
+        const existingIdx = store.valetTickets.findIndex((v) => v.ticketId === ticketId);
+        let ticket: LiveValetTicket;
+        if (existingIdx >= 0) {
+          ticket = {
+            ...store.valetTickets[existingIdx]!,
+            status,
+            plateNumber: plateNumber ?? store.valetTickets[existingIdx]!.plateNumber,
+          };
+          store.valetTickets[existingIdx] = ticket;
+        } else {
+          ticket = {
+            ticketId,
+            plateNumber: plateNumber ?? '34 VR 8812',
+            status,
+          };
+          store.valetTickets.push(ticket);
+        }
+
+        store.revision += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ticket, revision: store.revision }));
+        return;
+      }
+
+      // 8. GET /valet and GET /pool-plant — Valet & Thermal Pool Plant screen
+      if ((pathname === '/valet' || pathname === '/pool-plant') && method === 'GET') {
+        const store = getLiveStaffMobileStore(tenantId);
+        const valetVNode = h(ValetAndPoolPlantScreen, {
+          tenantId,
+          liveState: store,
+        });
+
+        const valetFormsHtml = `
+          <div class="rpc-form-card">
+            <h4>Valet Vehicle Dispatch</h4>
+            <form action="/api/staff/valet-dispatch" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="valetTicketId">Valet Ticket ID</label>
+                <select id="valetTicketId" name="ticketId">
+                  ${store.valetTickets
+                    .map(
+                      (v) =>
+                        `<option value="${escapeHtml(v.ticketId)}">${escapeHtml(
+                          v.ticketId,
+                        )} (${escapeHtml(v.plateNumber)} - ${escapeHtml(v.status)})</option>`,
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="valetStatus">Dispatch Status</label>
+                <select id="valetStatus" name="status">
+                  <option value="REQUESTED">REQUESTED (Guest at Curb)</option>
+                  <option value="DELIVERED">DELIVERED (Keys Handed to Guest)</option>
+                  <option value="PARKED">PARKED (In Bay)</option>
+                </select>
+              </div>
+              <button type="submit" class="btn-submit">Dispatch Valet Vehicle</button>
+            </form>
+          </div>
+
+          <div class="rpc-form-card">
+            <h4>Thermal Pool Water Telemetry</h4>
+            <form action="/api/staff/pool-telemetry" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="poolId">Pool ID</label>
+                <input id="poolId" name="poolId" value="POOL-THERMAL-MAIN" />
+              </div>
+              <div class="form-group">
+                <label for="freeChlorinePpm">Free Chlorine (PPM, Safe: 1.0–3.0)</label>
+                <input id="freeChlorinePpm" name="freeChlorinePpm" value="1.85" />
+              </div>
+              <div class="form-group">
+                <label for="phLevel">pH Level (Safe: 6.5–7.8)</label>
+                <input id="phLevel" name="phLevel" value="7.30" />
+              </div>
+              <div class="form-group">
+                <label for="tempCelsius">Temperature (°C)</label>
+                <input id="tempCelsius" name="tempCelsius" value="39.0" />
+              </div>
+              <button type="submit" class="btn-submit" style="background:#0284c7;">Log Sensor Reading</button>
+            </form>
+          </div>
+        `;
+
+        const html = renderStaffDocumentHtml(
+          'Panoptesh Valet & Thermal Pool Workstation',
+          valetVNode,
+          'valet',
+          valetFormsHtml,
+        );
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
+      // 9. GET / and GET /hk — Housekeeping Maid Room Turnover (Default route)
+      if ((pathname === '/' || pathname === '/hk') && method === 'GET') {
+        const store = getLiveStaffMobileStore(tenantId);
+        const hkVNode = h(MaidRoomTurnoverScreen, {
+          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Room 304 (Deluxe Thermal)',
+          status: 'CLEAN_STARTED',
+          tenantId,
+          liveState: store,
+        });
+
+        const hkFormsHtml = `
+          <div class="rpc-form-card">
+            <h4>Update Room HK Turnover</h4>
+            <form action="/api/staff/hk-room-status" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="hkRoomNumber">Room</label>
+                <select id="hkRoomNumber" name="roomNumber">
+                  ${store.roomTurnovers
+                    .map(
+                      (r) =>
+                        `<option value="${escapeHtml(r.roomNumber)}">${escapeHtml(
+                          r.roomNumber,
+                        )} (${escapeHtml(r.hkCondition)})</option>`,
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="hkCondition">Condition</label>
+                <select id="hkCondition" name="hkCondition">
+                  <option value="DIRTY">DIRTY</option>
+                  <option value="CLEANING_IN_PROGRESS">CLEANING_IN_PROGRESS</option>
+                  <option value="CLEAN">CLEAN</option>
+                  <option value="INSPECTED">INSPECTED (Ready for Check-in)</option>
+                </select>
+              </div>
+              <button type="submit" class="btn-submit">✓ Update Room Condition</button>
+            </form>
+          </div>
+
+          <div class="rpc-form-card">
+            <h4>Post Minibar Consumption</h4>
+            <form action="/api/staff/minibar-post" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="mbRoomNumber">Room</label>
+                <input id="mbRoomNumber" name="roomNumber" value="Room 304 (Deluxe Thermal)" />
+              </div>
+              <div class="form-group">
+                <label for="itemCode">Minibar Item</label>
+                <select id="itemCode" name="itemCode">
+                  <option value="MB-WATER">Doğal Kaynak Suyu 0.5L (35 TRY)</option>
+                  <option value="MB-SODA">Kızılay Maden Suyu (45 TRY)</option>
+                  <option value="MB-NUTS">Karışık Kuruyemiş (120 TRY)</option>
+                  <option value="MB-CHOC">Artisan Çikolata (95 TRY)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="amountTryFormatted">Amount (TRY)</label>
+                <input id="amountTryFormatted" name="amountTryFormatted" value="45.00 TRY" />
+              </div>
+              <button type="submit" class="btn-submit" style="background:#059669;">+ Post Minibar Charge</button>
+            </form>
+          </div>
+        `;
+
+        const html = renderStaffDocumentHtml(
+          'Panoptesh Maid Room Turnover Workstation',
+          hkVNode,
+          'hk',
+          hkFormsHtml,
+        );
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
+      // Fallback 404
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Not Found', pathname }));
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Internal Server Error', message }));
+    }
+  });
+
+  return server;
+}

@@ -16,6 +16,161 @@ void Fragment;
 export type PosScreenNode = VNode;
 
 // ============================================================================
+// 0. Live In-Memory POS & KDS State Store
+// ============================================================================
+
+export type PosCheckStatus = 'OPEN' | 'FIRED' | 'SETTLED_ROOM_CHARGE' | 'SETTLED_OKC_FISCAL';
+export type KdsTicketStatus = 'HOLD' | 'FIRED' | 'PLATED' | 'BUMPED';
+
+export interface LivePosCheckItem {
+  readonly lineId: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly unitPriceTry: string;
+  readonly grossTry: string;
+  readonly kdvPercent: number;
+}
+
+export interface LivePosCheck {
+  checkId: string;
+  tableCode: string;
+  outletCode: string;
+  sellerVkn: string;
+  covers: number;
+  status: PosCheckStatus;
+  totalTryFormatted: string;
+  items: LivePosCheckItem[];
+}
+
+export interface LiveKdsTicketItem {
+  readonly itemId: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly courseIndex?: number;
+}
+
+export interface LiveKdsTicket {
+  ticketId: string;
+  checkId: string;
+  tableCode: string;
+  courseNumber: number;
+  station: string;
+  status: KdsTicketStatus;
+  items: LiveKdsTicketItem[];
+}
+
+export interface LivePosKdsStore {
+  openChecks: LivePosCheck[];
+  kdsTickets: LiveKdsTicket[];
+  revision: number;
+}
+
+function createInitialPosKdsStore(): LivePosKdsStore {
+  return {
+    revision: 1,
+    openChecks: [
+      {
+        checkId: 'CHK-101',
+        tableCode: 'Table 14 (Terrace)',
+        outletCode: 'OUTLET_FNB_BAR_01',
+        sellerVkn: 'VKN_HOTEL_OPCO_01',
+        covers: 4,
+        status: 'OPEN',
+        totalTryFormatted: '900.00 TRY',
+        items: [
+          {
+            lineId: 'L-1',
+            name: 'Kıymalı Narven Pidesi',
+            quantity: 1,
+            unitPriceTry: '250.00',
+            grossTry: '250.00 TRY',
+            kdvPercent: 10,
+          },
+          {
+            lineId: 'L-2',
+            name: 'Yeni Rakı 35cl',
+            quantity: 1,
+            unitPriceTry: '650.00',
+            grossTry: '650.00 TRY',
+            kdvPercent: 20,
+          },
+        ],
+      },
+      {
+        checkId: 'CHK-102',
+        tableCode: 'Table 08 (Garden)',
+        outletCode: 'OUTLET_FNB_BAR_01',
+        sellerVkn: 'VKN_HOTEL_OPCO_01',
+        covers: 2,
+        status: 'FIRED',
+        totalTryFormatted: '500.00 TRY',
+        items: [
+          {
+            lineId: 'L-3',
+            name: 'Kıymalı Narven Pidesi',
+            quantity: 2,
+            unitPriceTry: '250.00',
+            grossTry: '500.00 TRY',
+            kdvPercent: 10,
+          },
+        ],
+      },
+    ],
+    kdsTickets: [
+      {
+        ticketId: 'TKT-101',
+        checkId: 'CHK-102',
+        tableCode: 'Table 08 (Garden)',
+        courseNumber: 1,
+        station: 'KDS-HOT-LINE',
+        status: 'FIRED',
+        items: [
+          {
+            itemId: 'ITM-1',
+            name: 'Kıymalı Narven Pidesi',
+            quantity: 2,
+            courseIndex: 1,
+          },
+        ],
+      },
+      {
+        ticketId: 'TKT-102',
+        checkId: 'CHK-101',
+        tableCode: 'Table 14 (Terrace)',
+        courseNumber: 2,
+        station: 'KDS-HOT-LINE',
+        status: 'HOLD',
+        items: [
+          {
+            itemId: 'ITM-2',
+            name: 'Kuzu İncik (Lamb Shank)',
+            quantity: 2,
+            courseIndex: 2,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const posKdsStoresByTenant = new Map<string, LivePosKdsStore>();
+
+export function getLivePosKdsStore(tenantId: string = 'default'): LivePosKdsStore {
+  let store = posKdsStoresByTenant.get(tenantId);
+  if (!store) {
+    store = createInitialPosKdsStore();
+    posKdsStoresByTenant.set(tenantId, store);
+  }
+  return store;
+}
+
+export function resetLivePosKdsStore(tenantId: string = 'default'): LivePosKdsStore {
+  const fresh = createInitialPosKdsStore();
+  posKdsStoresByTenant.set(tenantId, fresh);
+  return fresh;
+}
+
+// ============================================================================
 // 1. TouchPosTerminalScreen (FNB-01 & FNB-06)
 // ============================================================================
 
@@ -35,6 +190,8 @@ export interface TouchPosTerminalScreenProps {
   readonly onSplitByItem?: () => void;
   readonly onPrintFiscalReceipt?: () => void;
   readonly onSendOrder?: () => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
@@ -53,7 +210,10 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   onSplitByItem,
   onPrintFiscalReceipt,
   onSendOrder,
+  liveState,
+  tenantId,
 }) => {
+  const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   let subtotalAccumulator = Money.zero('TRY');
   let taxAccumulator = Money.zero('TRY');
   let grossAccumulator = Money.zero('TRY');
@@ -209,6 +369,42 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Telemetry & Active Checks Section */}
+      <section data-testid="pos-terminal-live-checks" class="pos-live-checks-section">
+        <div class="pos-live-checks-header">
+          <h4>Live Active Checks &amp; Telemetry (Revision: {liveStore.revision})</h4>
+          <span class="badge badge-checks-count font-mono">{liveStore.openChecks.length} checks active</span>
+        </div>
+        <div class="pos-live-checks-grid">
+          {liveStore.openChecks.map((chk) => (
+            <div
+              key={chk.checkId}
+              class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
+              data-testid={`live-check-${chk.checkId}`}
+            >
+              <div class="chk-hdr">
+                <span class="chk-id font-mono font-bold">{chk.checkId}</span>
+                <span class="chk-table">{chk.tableCode}</span>
+                <span class="chk-outlet font-mono">[{chk.outletCode}]</span>
+                <span class={`badge chk-status-badge status-${chk.status.toLowerCase()}`}>{chk.status}</span>
+              </div>
+              <div class="chk-meta">
+                <span class="chk-covers">{chk.covers} Covers</span>
+                <span class="chk-vkn font-mono">VKN: {chk.sellerVkn}</span>
+                <span class="chk-total font-mono font-bold">{chk.totalTryFormatted}</span>
+              </div>
+              <div class="chk-items-preview">
+                {chk.items.map((it) => (
+                  <span key={it.lineId} class="chk-item-pill">
+                    {it.quantity}x {it.name} ({it.grossTry})
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };
@@ -237,6 +433,8 @@ export interface CoursePacedKdsScreenProps {
   readonly buffetPans?: readonly BuffetPanState[];
   readonly turnstileHeadcount?: number;
   readonly onBumpTicket?: (ticketId: string) => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
@@ -249,7 +447,10 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   buffetPans = [],
   turnstileHeadcount = 214,
   onBumpTicket,
+  liveState,
+  tenantId,
 }) => {
+  const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   return (
     <div data-testid="fnb-02-kds-board" class="kds-board-container">
       {/* KDS Header with Station Code & 86'd Item Countdown Bar */}
@@ -338,6 +539,39 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
           })
         )}
       </div>
+
+      {/* Live KDS Expediter Queue & Kitchen Tickets Section */}
+      <section data-testid="kds-screen-live-tickets" class="kds-live-tickets-section">
+        <div class="kds-live-tickets-header">
+          <h4>Live KDS Tickets &amp; Expediter Telemetry (Revision: {liveStore.revision})</h4>
+          <span class="badge badge-tickets-count font-mono">{liveStore.kdsTickets.length} tickets on board</span>
+        </div>
+        <div class="kds-live-tickets-grid">
+          {liveStore.kdsTickets.map((tkt) => (
+            <div
+              key={tkt.ticketId}
+              class={`kds-live-ticket-card status-${tkt.status.toLowerCase()}`}
+              data-testid={`live-ticket-${tkt.ticketId}`}
+            >
+              <div class="tkt-hdr">
+                <span class="tkt-id font-mono font-bold">#{tkt.ticketId}</span>
+                <span class="tkt-chk font-mono">Check: {tkt.checkId}</span>
+                <span class="tkt-tbl">{tkt.tableCode}</span>
+                <span class="tkt-station font-mono">Station: {tkt.station}</span>
+                <span class="badge tkt-course-badge">Course #{tkt.courseNumber}</span>
+                <span class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}>{tkt.status}</span>
+              </div>
+              <div class="tkt-items-preview">
+                {tkt.items.map((it, idx) => (
+                  <span key={it.itemId || `it-${idx}`} class="tkt-item-pill">
+                    {it.quantity}x {it.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Open-Buffet Tray Depletion & Turnstile Headcount Widget (FNB-04) */}
       <footer data-testid="fnb-04-buffet-monitor" class="buffet-monitor-widget">

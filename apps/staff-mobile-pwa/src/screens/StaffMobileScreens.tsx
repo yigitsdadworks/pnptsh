@@ -15,6 +15,120 @@ void Fragment;
 export type StaffMobileNode = VNode;
 
 // ============================================================================
+// 0. Live In-Memory Staff Mobile State Store
+// ============================================================================
+
+export type StaffHkCondition = 'DIRTY' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'INSPECTED';
+export type StaffValetStatus = 'PARKED' | 'REQUESTED' | 'DELIVERED';
+
+export interface LiveRoomTurnover {
+  roomNumber: string;
+  blockCode: string;
+  hkCondition: StaffHkCondition;
+  assignedMaidId: string;
+  linenKitScanned: boolean;
+}
+
+export interface LiveMinibarPosting {
+  postingId: string;
+  roomNumber: string;
+  itemCode: string;
+  amountTryFormatted: string;
+}
+
+export interface LivePoolReading {
+  readingId: string;
+  poolId: string;
+  freeChlorinePpm: string;
+  phLevel: string;
+  tempCelsius: string;
+  compliant: boolean;
+}
+
+export interface LiveValetTicket {
+  ticketId: string;
+  plateNumber: string;
+  status: StaffValetStatus;
+}
+
+export interface LiveStaffMobileStore {
+  roomTurnovers: LiveRoomTurnover[];
+  minibarPostings: LiveMinibarPosting[];
+  poolReadings: LivePoolReading[];
+  valetTickets: LiveValetTicket[];
+  revision: number;
+}
+
+function createInitialStaffMobileStore(): LiveStaffMobileStore {
+  return {
+    revision: 1,
+    roomTurnovers: [
+      {
+        roomNumber: 'Room 304 (Deluxe Thermal)',
+        blockCode: 'BLOCK-B2',
+        hkCondition: 'CLEANING_IN_PROGRESS',
+        assignedMaidId: 'HK-MAID-12',
+        linenKitScanned: true,
+      },
+      {
+        roomNumber: 'Room 305 (Thermal Suite)',
+        blockCode: 'BLOCK-B2',
+        hkCondition: 'DIRTY',
+        assignedMaidId: 'HK-MAID-12',
+        linenKitScanned: false,
+      },
+    ],
+    minibarPostings: [
+      {
+        postingId: 'MB-POST-01',
+        roomNumber: 'Room 304 (Deluxe Thermal)',
+        itemCode: 'MB-WATER',
+        amountTryFormatted: '35.00 TRY',
+      },
+    ],
+    poolReadings: [
+      {
+        readingId: 'POOL-READ-01',
+        poolId: 'POOL-THERMAL-MAIN',
+        freeChlorinePpm: '1.45',
+        phLevel: '7.35',
+        tempCelsius: '38.5',
+        compliant: true,
+      },
+    ],
+    valetTickets: [
+      {
+        ticketId: 'VALET-101',
+        plateNumber: '34 VR 8812',
+        status: 'PARKED',
+      },
+      {
+        ticketId: 'VALET-102',
+        plateNumber: '06 ANK 900',
+        status: 'REQUESTED',
+      },
+    ],
+  };
+}
+
+const staffMobileStoresByTenant = new Map<string, LiveStaffMobileStore>();
+
+export function getLiveStaffMobileStore(tenantId: string = 'default'): LiveStaffMobileStore {
+  let store = staffMobileStoresByTenant.get(tenantId);
+  if (!store) {
+    store = createInitialStaffMobileStore();
+    staffMobileStoresByTenant.set(tenantId, store);
+  }
+  return store;
+}
+
+export function resetLiveStaffMobileStore(tenantId: string = 'default'): LiveStaffMobileStore {
+  const fresh = createInitialStaffMobileStore();
+  staffMobileStoresByTenant.set(tenantId, fresh);
+  return fresh;
+}
+
+// ============================================================================
 // 1. MaidRoomTurnoverScreen (OPS-02, M-HK-01, OPS-03)
 // ============================================================================
 
@@ -36,6 +150,8 @@ export interface MaidRoomTurnoverScreenProps {
   readonly onTransitionStage?: (toStatus: HkTaskCorridorStatus) => void;
   readonly onTapMinibar?: (itemCode: string) => void;
   readonly onReportDemirbas?: () => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
@@ -54,7 +170,10 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   onTransitionStage,
   onTapMinibar,
   onReportDemirbas,
+  liveState,
+  tenantId,
 }) => {
+  const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
   return (
     <div data-testid="ops-02-maid-turnover" class="maid-turnover-container">
       {/* PWA Mobile Header */}
@@ -149,6 +268,50 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
         </div>
       </section>
 
+      {/* Live Telemetry & Active Records Section */}
+      <section data-testid="staff-mobile-live-turnovers" class="staff-mobile-live-section">
+        <div class="live-turnovers-header">
+          <h4>Live Maid Room Turnovers &amp; Minibar Telemetry (Revision: {liveStore.revision})</h4>
+          <span class="badge badge-rooms-count font-mono">{liveStore.roomTurnovers.length} rooms tracked</span>
+        </div>
+        <div class="live-turnover-cards">
+          {liveStore.roomTurnovers.map((room) => (
+            <div
+              key={room.roomNumber}
+              class={`live-room-card condition-${room.hkCondition.toLowerCase()}`}
+              data-testid={`live-turnover-room-${room.roomNumber}`}
+            >
+              <div class="room-hdr">
+                <span class="room-num font-bold">{room.roomNumber}</span>
+                <span class="block-code font-mono">({room.blockCode})</span>
+                <span class={`badge condition-badge condition-${room.hkCondition.toLowerCase()}`}>
+                  {room.hkCondition}
+                </span>
+              </div>
+              <div class="room-meta">
+                <span>Maid: {room.assignedMaidId}</span>
+                <span>Linen Scanned: {room.linenKitScanned ? 'YES' : 'NO'}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div class="live-minibar-postings">
+          <h5>Active Minibar Ledger Postings ({liveStore.minibarPostings.length})</h5>
+          {liveStore.minibarPostings.map((mb) => (
+            <div
+              key={mb.postingId}
+              class="minibar-posting-row font-mono"
+              data-testid={`live-minibar-post-${mb.postingId}`}
+            >
+              <span class="mb-post-id">{mb.postingId}</span>
+              <span class="mb-room">{mb.roomNumber}</span>
+              <span class="mb-item">{mb.itemCode}</span>
+              <span class="mb-amount font-bold">{mb.amountTryFormatted}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* Demirbaş Discrepancy Button */}
       <footer class="pwa-footer-actions">
         <button
@@ -191,6 +354,8 @@ export interface ValetAndPoolPlantScreenProps {
   readonly poolSensors?: PoolSensorTelemetry;
   readonly onRetrieveVehicle?: (ticketId: string) => void;
   readonly onAcknowledgeInterlock?: () => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
@@ -222,7 +387,10 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
   },
   onRetrieveVehicle,
   onAcknowledgeInterlock,
+  liveState,
+  tenantId,
 }) => {
+  const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
   return (
     <div class="valet-pool-combined-screen">
       {/* Top Half: Bellboy & Valet QR Custody & Vehicle Retrieval (PMS-08) */}
@@ -331,6 +499,45 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
             </span>
             <span class="sensor-safe-badge">Thermal (38–40 °C)</span>
           </div>
+        </div>
+      </section>
+
+      {/* Live Telemetry & Active Records Section */}
+      <section data-testid="staff-mobile-live-pool-valet" class="staff-mobile-live-section">
+        <div class="live-pool-valet-header">
+          <h4>Live Pool Plant Telemetry &amp; Valet Retrieval (Revision: {liveStore.revision})</h4>
+        </div>
+        <div class="pool-telemetry-live-list">
+          <h5>Thermal Pool Plant Sensors ({liveStore.poolReadings.length})</h5>
+          {liveStore.poolReadings.map((reading) => (
+            <div
+              key={reading.readingId}
+              class={`pool-reading-card ${reading.compliant ? 'compliant' : 'non-compliant'}`}
+              data-testid={`live-pool-reading-${reading.readingId}`}
+            >
+              <span class="pool-id font-bold">{reading.poolId}</span>
+              <span class="reading-cl font-mono">Free Cl: {reading.freeChlorinePpm} ppm</span>
+              <span class="reading-ph font-mono">pH: {reading.phLevel}</span>
+              <span class="reading-temp font-mono">{reading.tempCelsius} °C</span>
+              <span class={`badge ${reading.compliant ? 'badge-safe' : 'badge-danger'}`}>
+                {reading.compliant ? 'MOH COMPLIANT' : 'BREACH'}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div class="valet-live-list">
+          <h5>Active Valet Fleet Dispatches ({liveStore.valetTickets.length})</h5>
+          {liveStore.valetTickets.map((valet) => (
+            <div
+              key={valet.ticketId}
+              class="valet-ticket-card font-mono"
+              data-testid={`live-valet-ticket-${valet.ticketId}`}
+            >
+              <span class="ticket-id font-bold">{valet.ticketId}</span>
+              <span class="plate-number">{valet.plateNumber}</span>
+              <span class={`badge valet-status-${valet.status.toLowerCase()}`}>{valet.status}</span>
+            </div>
+          ))}
         </div>
       </section>
     </div>

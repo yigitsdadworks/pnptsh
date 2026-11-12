@@ -720,4 +720,5 @@ export class CoursePacedKitchenKdsController {
 }
 
 export * from './screens/PosAndKdsScreens.js';
+export * from './pos-kds-server.js';
 
