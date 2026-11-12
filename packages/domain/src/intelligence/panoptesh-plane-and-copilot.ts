@@ -196,6 +196,113 @@ export function scrubCopilotOutputPii<T>(data: T): T {
 }
 
 /**
+ * Evaluates k >= 5 distinct installations & (p, q) dominance suppression gate for AI Copilot multi-row scans.
+ * Suppresses if values.length < 5, top-1 share > 35%, or top-2 share > 75%.
+ */
+export function evaluateCohortPrivacyAndDominance(
+  values: readonly unknown[],
+): { permitted: boolean; reason?: string } {
+  if (!Array.isArray(values) || values.length < 5) {
+    return {
+      permitted: false,
+      reason: `Cohort size (${Array.isArray(values) ? values.length : 0}) below k >= 5 anonymity threshold.`,
+    };
+  }
+
+  const decimals: Decimal[] = [];
+  for (const v of values) {
+    if (v instanceof Decimal) {
+      decimals.push(v);
+    } else if (v instanceof Money) {
+      decimals.push(v.amount);
+    } else if (v && typeof v === 'object' && 'amount' in v && (v as { amount: unknown }).amount instanceof Decimal) {
+      decimals.push((v as { amount: Decimal }).amount);
+    } else if (typeof v === 'number' || typeof v === 'string' || typeof v === 'bigint') {
+      try {
+        decimals.push(toDecimal(v));
+      } catch {
+        decimals.push(new Decimal(0));
+      }
+    } else {
+      decimals.push(new Decimal(0));
+    }
+  }
+
+  const nonNegative = decimals.map((d) => (d.isNegative() ? new Decimal(0) : d));
+  const total = nonNegative.reduce((acc, d) => acc.plus(d), new Decimal(0));
+
+  if (total.isZero()) {
+    return { permitted: true };
+  }
+
+  const sorted = [...nonNegative].sort((a, b) => b.minus(a).toNumber());
+  const top1 = sorted[0] ?? new Decimal(0);
+  const top2 = top1.plus(sorted[1] ?? new Decimal(0));
+
+  const top1Share = top1.dividedBy(total);
+  const top2Share = top2.dividedBy(total);
+
+  if (top1Share.greaterThan(new Decimal('0.35'))) {
+    return {
+      permitted: false,
+      reason: `Cohort top-1 dominance ${(top1Share.toNumber() * 100).toFixed(1)}% exceeds 35% cap.`,
+    };
+  }
+
+  if (top2Share.greaterThan(new Decimal('0.75'))) {
+    return {
+      permitted: false,
+      reason: `Cohort top-2 dominance ${(top2Share.toNumber() * 100).toFixed(1)}% exceeds 75% cap.`,
+    };
+  }
+
+  return { permitted: true };
+}
+
+/**
+ * Recursively filters array of records containing sellerVknId or vknId
+ * so that any record whose VKN is not in allowedVknIds is stripped out
+ * (unless allowedVknIds includes '*').
+ */
+export function filterOutOfScopeVknRecords<T>(data: T, allowedVknIds: readonly string[]): T {
+  if (data === null || data === undefined || typeof data !== 'object') {
+    return data;
+  }
+
+  if (allowedVknIds.includes('*')) {
+    return data;
+  }
+
+  if (Array.isArray(data)) {
+    const isVknRecordArray = data.some(
+      (item) => item && typeof item === 'object' && ('sellerVknId' in item || 'vknId' in item)
+    );
+
+    let filtered: unknown[] = data;
+    if (isVknRecordArray) {
+      filtered = data.filter((item) => {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          const vkn = (rec.sellerVknId ?? rec.vknId) as string | undefined;
+          if (typeof vkn === 'string') {
+            return allowedVknIds.includes(vkn);
+          }
+        }
+        return true;
+      });
+    }
+
+    return filtered.map((item) => filterOutOfScopeVknRecords(item, allowedVknIds)) as unknown as T;
+  }
+
+  const res: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
+    res[k] = filterOutOfScopeVknRecords(v, allowedVknIds);
+  }
+  return res as unknown as T;
+}
+
+/**
  * Executes a scoped AI Copilot tool with the 4-Gate security pipeline:
  * - Gate A: Role, SGK Verification & Sworn Auditor (YMM) Expiry Check
  * - Gate B: Indirect Prompt Injection Taint Gate (Blocks all 14 PROPOSAL tools when tainted)
@@ -242,8 +349,18 @@ export async function executeScopedCopilotTool<TArgs, TOut>(
     allowedOutletIds: [...ctx.allowedOutletIds],
   };
 
+  const rawArgsRecord =
+    rawArgs && typeof rawArgs === 'object' ? (rawArgs as Record<string, unknown>) : undefined;
+  const targetVknId =
+    rawArgsRecord?.vknId ?? rawArgsRecord?.sellerVknId ?? rawArgsRecord?.targetVknId;
+  const targetBlockId = rawArgsRecord?.blockId ?? rawArgsRecord?.targetBlockId;
+  const targetOutletId = rawArgsRecord?.outletId ?? rawArgsRecord?.targetOutletId;
+
   const permissionResult = can(actorCtx, toolMeta.toolKey, {
     isTaintedByUntrustedFreeText: false,
+    ...(typeof targetVknId === 'string' ? { vknId: targetVknId } : {}),
+    ...(typeof targetBlockId === 'string' ? { blockId: targetBlockId } : {}),
+    ...(typeof targetOutletId === 'string' ? { outletId: targetOutletId } : {}),
   });
 
   // For proposal tools, requiring maker-checker is expected when staging
@@ -265,6 +382,18 @@ export async function executeScopedCopilotTool<TArgs, TOut>(
     }
   }
 
+  // Gate D check on rawArgs (if cohort privacy array is passed in rawArgs on multi-row scans)
+  if (toolMeta.isMultiRowScan && rawArgsRecord) {
+    const rawCohort = rawArgsRecord.cohortEntityRevenuesTry ?? rawArgsRecord.cohortValues;
+    if (Array.isArray(rawCohort)) {
+      const privacy = evaluateCohortPrivacyAndDominance(rawCohort);
+      if (!privacy.permitted) {
+        await padConstantRefusalFloor(startedAt, 50);
+        return BYTE_IDENTICAL_REFUSAL;
+      }
+    }
+  }
+
   // Gate D: Execution & Multi-Row Scan Scoping
   // If tool reads untrusted free text, mark turn as tainted
   if (toolMeta.readsUntrustedText) {
@@ -278,7 +407,47 @@ export async function executeScopedCopilotTool<TArgs, TOut>(
     return BYTE_IDENTICAL_REFUSAL;
   }
 
-  const scrubbed = scrubCopilotOutputPii(readResult.value);
+  let finalValue: unknown = readResult.value;
+
+  if (toolMeta.isMultiRowScan) {
+    const valueRecord =
+      readResult.value && typeof readResult.value === 'object'
+        ? (readResult.value as Record<string, unknown>)
+        : undefined;
+
+    if (valueRecord) {
+      const valueCohort = valueRecord.cohortEntityRevenuesTry ?? valueRecord.cohortValues;
+      if (Array.isArray(valueCohort)) {
+        const privacy = evaluateCohortPrivacyAndDominance(valueCohort);
+        if (!privacy.permitted) {
+          await padConstantRefusalFloor(startedAt, 50);
+          return BYTE_IDENTICAL_REFUSAL;
+        }
+      }
+    }
+
+    // Filter any array of records containing sellerVknId / vknId
+    if (finalValue && typeof finalValue === 'object') {
+      finalValue = filterOutOfScopeVknRecords(finalValue, ctx.allowedVknIds);
+    }
+  }
+
+  let scrubbed = scrubCopilotOutputPii(finalValue as TOut);
+
+  // Attach multiRowScanScopeApplied if readResult.value is an object
+  if (
+    toolMeta.isMultiRowScan &&
+    scrubbed &&
+    typeof scrubbed === 'object' &&
+    !Array.isArray(scrubbed)
+  ) {
+    (scrubbed as Record<string, unknown>).multiRowScanScopeApplied = {
+      tenantId: ctx.tenantId,
+      allowedVknIds: [...ctx.allowedVknIds],
+      allowedBlockIds: [...ctx.allowedBlockIds],
+      allowedOutletIds: [...ctx.allowedOutletIds],
+    };
+  }
 
   return {
     permitted: true,

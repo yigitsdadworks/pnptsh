@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { Decimal, Money } from '@panoptesh/kernel';
 import {
   COPILOT_45_SCOPED_TOOLS_CATALOGUE,
   CANONICAL_30_AI_RO_VIEWS,
@@ -10,6 +11,16 @@ import {
   TurnState,
   BYTE_IDENTICAL_REFUSAL,
   PROMPT_INJECTION_TAINT_REFUSAL,
+  STAGED_AI_ACTION_PROPOSALS_STORE,
+  getStagedAiActionProposal,
+  clearStagedAiActionProposals,
+  registerAiStageWriterCallback,
+  clearAiStageWriterCallback,
+  registerCopilotLiveTelemetryProvider,
+  clearCopilotLiveTelemetryProvider,
+  evaluateCohortPrivacyAndDominance,
+  filterOutOfScopeVknRecords,
+  StagedAiProposalRecord,
 } from '../index.js';
 
 describe('Wave 20A: 45 Scoped AI Layer 1 Copilot Tools & 30 ai_ro_* Views', () => {
@@ -67,7 +78,8 @@ describe('Wave 20A: 45 Scoped AI Layer 1 Copilot Tools & 30 ai_ro_* Views', () =
 
     it('ensures every canonicalReadSql includes tenant_id predicate and targets strictly ai_ro_* views', () => {
       for (const tool of COPILOT_45_SCOPED_TOOLS_CATALOGUE) {
-        expect(tool.canonicalReadSql).toContain("WHERE tenant_id = current_setting('app.current_tenant_id')::uuid");
+        expect(tool.canonicalReadSql).toContain("WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid");
+        expect(tool.canonicalReadSql).toContain('SELECT id, tenant_id, seller_vkn_id, created_at FROM');
         expect(tool.canonicalReadSql).toMatch(/FROM\s+ai_ro_[a-z0-9_]+/);
         expect(CANONICAL_30_AI_RO_VIEWS).toContain(tool.backingAiRoViewName);
       }
@@ -469,6 +481,527 @@ describe('Wave 20A: 45 Scoped AI Layer 1 Copilot Tools & 30 ai_ro_* Views', () =
       );
 
       expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+    });
+  });
+
+  // ===========================================================================
+  // 7. Gate A: Scope Forwarding (VKN / Block / Outlet) & Constant Refusal Floor
+  // ===========================================================================
+  describe('7. Gate A: Scope Forwarding (VKN / Block / Outlet) & Constant Refusal Floor', () => {
+    const scopedActor: StaffSessionContext = {
+      ...authorizedGm,
+      allowedVknIds: ['9990001111'],
+      allowedBlockIds: ['B1', 'B2'],
+      allowedOutletIds: ['OUT-01'],
+    };
+
+    it('blocks with BYTE_IDENTICAL_REFUSAL (>= 45ms) when rawArgs.vknId is not in ctx.allowedVknIds', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-vkn-mismatch' };
+      const started = performance.now();
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { vknId: '9990004444' }, // Not in ['9990001111']
+        turnState,
+        true,
+      );
+      const elapsed = performance.now() - started;
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+      expect(elapsed).toBeGreaterThanOrEqual(45);
+    });
+
+    it('blocks with BYTE_IDENTICAL_REFUSAL when rawArgs.sellerVknId or targetVknId is not in ctx.allowedVknIds', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-seller-vkn' };
+
+      const sellerRes = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { sellerVknId: '9990004444' },
+        turnState,
+        true,
+      );
+      expect(sellerRes).toEqual(BYTE_IDENTICAL_REFUSAL);
+
+      const targetRes = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { targetVknId: '9990004444' },
+        turnState,
+        true,
+      );
+      expect(targetRes).toEqual(BYTE_IDENTICAL_REFUSAL);
+    });
+
+    it('allows tool execution when rawArgs.vknId matches ctx.allowedVknIds', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-vkn-match' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { vknId: '9990001111' },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+    });
+
+    it('allows tool execution when ctx.allowedVknIds contains wildcard *', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-vkn-wildcard' };
+      const wildcardActor: StaffSessionContext = {
+        ...scopedActor,
+        allowedVknIds: ['*'],
+      };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        wildcardActor,
+        { vknId: '9990004444' },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+    });
+
+    it('blocks with BYTE_IDENTICAL_REFUSAL when rawArgs.blockId is not in ctx.allowedBlockIds', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-block-mismatch' };
+      const started = performance.now();
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { blockId: 'C9' }, // Not in ['B1', 'B2']
+        turnState,
+        true,
+      );
+      const elapsed = performance.now() - started;
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+      expect(elapsed).toBeGreaterThanOrEqual(45);
+    });
+
+    it('blocks with BYTE_IDENTICAL_REFUSAL when rawArgs.outletId is not in ctx.allowedOutletIds', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-outlet-mismatch' };
+      const started = performance.now();
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedActor,
+        { outletId: 'OUT-99' }, // Not in ['OUT-01']
+        turnState,
+        true,
+      );
+      const elapsed = performance.now() - started;
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+      expect(elapsed).toBeGreaterThanOrEqual(45);
+    });
+  });
+
+  // ===========================================================================
+  // 8. Gate D: Multi-Row Scan Cohort Privacy & Multi-VKN Scope Filtering
+  // ===========================================================================
+  describe('8. Gate D: isMultiRowScan Cohort Privacy & VKN Record Filtering', () => {
+    it('evaluates evaluateCohortPrivacyAndDominance unit rules directly', () => {
+      // k < 5
+      expect(evaluateCohortPrivacyAndDominance([100, 200, 300]).permitted).toBe(false);
+      expect(evaluateCohortPrivacyAndDominance([100, 200, 300, 400]).permitted).toBe(false);
+
+      // k >= 5, top 1 > 35%
+      expect(evaluateCohortPrivacyAndDominance([600, 100, 100, 100, 100]).permitted).toBe(false);
+
+      // k >= 5, top 1 <= 35% and top 2 <= 75%
+      expect(evaluateCohortPrivacyAndDominance([200, 200, 200, 200, 200]).permitted).toBe(true);
+
+      // Works with Decimal & Money instances
+      const decimalShares = [
+        new Decimal('2000.00'),
+        new Decimal('2000.00'),
+        new Decimal('2000.00'),
+        new Decimal('2000.00'),
+        new Decimal('2000.00'),
+      ];
+      expect(evaluateCohortPrivacyAndDominance(decimalShares).permitted).toBe(true);
+
+      const moneyShares = [
+        Money.from(200, 'TRY'),
+        Money.from(200, 'TRY'),
+        Money.from(200, 'TRY'),
+        Money.from(200, 'TRY'),
+        Money.from(200, 'TRY'),
+      ];
+      expect(evaluateCohortPrivacyAndDominance(moneyShares).permitted).toBe(true);
+    });
+
+    it('blocks isMultiRowScan tools with BYTE_IDENTICAL_REFUSAL (>= 45ms) when cohortValues has k < 5', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-cohort-k-small' };
+      const started = performance.now();
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        { cohortValues: [100, 200, 300] },
+        turnState,
+        true,
+      );
+      const elapsed = performance.now() - started;
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+      expect(elapsed).toBeGreaterThanOrEqual(45);
+    });
+
+    it('blocks isMultiRowScan tools with BYTE_IDENTICAL_REFUSAL (>= 45ms) when top-1 share > 35%', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-cohort-top1' };
+      const started = performance.now();
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        { cohortValues: [600, 100, 100, 100, 100] },
+        turnState,
+        true,
+      );
+      const elapsed = performance.now() - started;
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+      expect(elapsed).toBeGreaterThanOrEqual(45);
+    });
+
+    it('blocks when cohortEntityRevenuesTry is provided and violates k >= 5 or dominance', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-cohort-rev-viol' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        { cohortEntityRevenuesTry: [500, 50] },
+        turnState,
+        true,
+      );
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+    });
+
+    it('succeeds on isMultiRowScan tool when cohortValues satisfies k >= 5 and top-1 <= 35%', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-cohort-pass' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        { cohortValues: [200, 200, 200, 200, 200] },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+    });
+
+    it('attaches multiRowScanScopeApplied and filters out out-of-scope VKN rows on multi-row scans', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-vkn-filtering' };
+      const actorWithSpecificVkn: StaffSessionContext = {
+        ...authorizedGm,
+        allowedVknIds: ['9990001111'],
+      };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        actorWithSpecificVkn,
+        {
+          liveRows: [
+            { id: 'row-1', sellerVknId: '9990001111', guest: 'In-Scope Guest' },
+            { id: 'row-2', sellerVknId: '9990004444', guest: 'Out-of-Scope Guest' },
+          ],
+        },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        const data = result.data as Record<string, unknown>;
+        expect(data.multiRowScanScopeApplied).toEqual({
+          tenantId: actorWithSpecificVkn.tenantId,
+          allowedVknIds: ['9990001111'],
+          allowedBlockIds: actorWithSpecificVkn.allowedBlockIds,
+          allowedOutletIds: actorWithSpecificVkn.allowedOutletIds,
+        });
+
+        const liveRows = data.liveRows as Array<Record<string, unknown>>;
+        expect(liveRows).toBeDefined();
+        expect(liveRows).toHaveLength(1);
+        expect(liveRows[0].sellerVknId).toBe('9990001111');
+        expect(liveRows[0].guest).toBe('In-Scope Guest');
+      }
+    });
+
+    it('preserves all rows when allowedVknIds includes wildcard *', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-vkn-wildcard-rows' };
+      const actorWithWildcardVkn: StaffSessionContext = {
+        ...authorizedGm,
+        allowedVknIds: ['*'],
+      };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        actorWithWildcardVkn,
+        {
+          liveRows: [
+            { id: 'row-1', sellerVknId: '9990001111' },
+            { id: 'row-2', sellerVknId: '9990004444' },
+          ],
+        },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        const data = result.data as Record<string, unknown>;
+        const liveRows = data.liveRows as Array<Record<string, unknown>>;
+        expect(liveRows).toHaveLength(2);
+      }
+    });
+  });
+
+  // ===========================================================================
+  // 9. Live Telemetry Provider & Dynamic Calculation in Read-Only Tools
+  // ===========================================================================
+  describe('9. Live Telemetry Provider & Dynamic Calculations', () => {
+    it('dynamically calculates readyRatePct and pendingInspections on FO_ARRIVAL_READ', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-dyn-arrival' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        { inspectedUnitsCount: 45, totalArrivals: 50 },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.inspectedUnitsCount).toBe(45);
+        expect(result.data.totalArrivals).toBe(50);
+        expect(result.data.readyRatePct).toBe(90.0);
+        expect(result.data.pendingInspections).toBe(5);
+      }
+    });
+
+    it('dynamically calculates varianceTry and variancePct on WMS_AVT_READ', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-dyn-avt' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'WMS_AVT_READ',
+        authorizedGm,
+        { actualCostTry: 130000, theoreticalCostTry: 100000 },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.actualCostTry).toBe(130000);
+        expect(result.data.theoreticalCostTry).toBe(100000);
+        expect(result.data.varianceTry).toBe(30000);
+        expect(result.data.variancePct).toBe(30.0);
+      }
+    });
+
+    it('dynamically calculates reconciliationDiffTry on FIN_POS_RECON_READ', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-dyn-pos' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FIN_POS_RECON_READ',
+        authorizedGm,
+        { ynOkcTotalTry: 300000, bankBatchTotalTry: 290000 },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.ynOkcTotalTry).toBe(300000);
+        expect(result.data.bankBatchTotalTry).toBe(290000);
+        expect(result.data.reconciliationDiffTry).toBe(10000);
+      }
+    });
+
+    it('dynamically calculates conversionRatePct on TS_STATS_READ', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-dyn-stats' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'TS_STATS_READ',
+        authorizedGm,
+        { opcToursToday: 30, tableClosures: 15 },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.conversionRatePct).toBe(50.0);
+      }
+    });
+
+    it('allows liveTelemetryOverride in args to directly override telemetry fields', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-override' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        {
+          liveTelemetryOverride: {
+            readyRatePct: 99.5,
+            inspectedUnitsCount: 199,
+            totalArrivals: 200,
+          },
+        },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.readyRatePct).toBe(99.5);
+        expect(result.data.inspectedUnitsCount).toBe(199);
+      }
+    });
+
+    it('registers live telemetry provider and dynamically alters returned telemetry', async () => {
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-provider' };
+
+      registerCopilotLiveTelemetryProvider((toolKey, viewName, args, ctx) => {
+        if (toolKey === 'FO_ARRIVAL_READ') {
+          return {
+            readyRatePct: 98.0,
+            inspectedUnitsCount: 49,
+            totalArrivals: 50,
+            pendingInspections: 1,
+          };
+        }
+        return undefined;
+      });
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        {},
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        expect(result.data.readyRatePct).toBe(98.0);
+        expect(result.data.inspectedUnitsCount).toBe(49);
+      }
+
+      clearCopilotLiveTelemetryProvider();
+
+      // Reset to defaults
+      const resetResult = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        authorizedGm,
+        {},
+        turnState,
+        true,
+      );
+      expect(resetResult.status).toBe('OK');
+      if (resetResult.status === 'OK') {
+        expect(resetResult.data.readyRatePct).toBe(84.0);
+        expect(resetResult.data.inspectedUnitsCount).toBe(42);
+      }
+    });
+  });
+
+  // ===========================================================================
+  // 10. Staged Proposals Real Persistence Store (STAGED_AI_ACTION_PROPOSALS_STORE)
+  // ===========================================================================
+  describe('10. Staged Proposals Persistence Store & stage_ai_action_proposal Callback', () => {
+    it('persists a real record in STAGED_AI_ACTION_PROPOSALS_STORE with 64-char hash and invokes writer callback', async () => {
+      clearStagedAiActionProposals();
+
+      let callbackInvoked = false;
+      let recordedProposal: StagedAiProposalRecord | undefined;
+
+      registerAiStageWriterCallback((rec) => {
+        callbackInvoked = true;
+        recordedProposal = rec;
+      });
+
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-prop-store' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_PROPOSE_SWAP',
+        authorizedGm,
+        { fromUnit: '101', toUnit: '102', reason: 'UPGRADE' },
+        turnState,
+        true,
+      );
+
+      expect(result.status).toBe('OK');
+      if (result.status === 'OK') {
+        const proposalId = (result.data as any).proposalId;
+        expect(proposalId).toBeDefined();
+
+        // 1. Check STAGED_AI_ACTION_PROPOSALS_STORE Map directly
+        expect(STAGED_AI_ACTION_PROPOSALS_STORE.has(proposalId)).toBe(true);
+
+        // 2. Check getStagedAiActionProposal helper
+        const staged = getStagedAiActionProposal(proposalId);
+        expect(staged).toBeDefined();
+        expect(staged?.proposalId).toBe(proposalId);
+        expect(staged?.toolKey).toBe('FO_PROPOSE_SWAP');
+        expect(staged?.tenantId).toBe(authorizedGm.tenantId);
+        expect(staged?.requestedByUserId).toBe(authorizedGm.id);
+        expect(staged?.status).toBe('PENDING_HUMAN_APPROVAL');
+        expect(staged?.preconditionStateHash).toHaveLength(64);
+        expect(staged?.preconditionStateHash).toMatch(/^[0-9a-f]{64}$/i);
+
+        // 3. Check stage writer callback was executed
+        expect(callbackInvoked).toBe(true);
+        expect(recordedProposal?.proposalId).toBe(proposalId);
+      }
+
+      clearAiStageWriterCallback();
+    });
+
+    it('persists all 14 PROPOSAL tools into STAGED_AI_ACTION_PROPOSALS_STORE with valid 64-char SHA-256 hash', async () => {
+      clearStagedAiActionProposals();
+
+      const proposalTools = COPILOT_45_SCOPED_TOOLS_CATALOGUE.filter((t) => t.mode === 'PROPOSAL');
+      expect(proposalTools).toHaveLength(14);
+
+      for (const tool of proposalTools) {
+        const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: `prop-store-${tool.toolKey}` };
+
+        const result = await invokeRegisteredCopilotTool(
+          tool.toolKey,
+          authorizedGm,
+          { targetCode: 'TEST-123', toolSpecific: tool.toolKey },
+          turnState,
+          true,
+        );
+
+        expect(result.status).toBe('OK');
+        if (result.status === 'OK') {
+          const proposalId = (result.data as any).proposalId;
+          const staged = getStagedAiActionProposal(proposalId);
+
+          expect(staged).toBeDefined();
+          expect(staged?.toolKey).toBe(tool.toolKey);
+          expect(staged?.tenantId).toBe(authorizedGm.tenantId);
+          expect(staged?.preconditionStateHash).toHaveLength(64);
+          expect(staged?.preconditionStateHash).toMatch(/^[0-9a-f]{64}$/i);
+        }
+      }
+
+      expect(STAGED_AI_ACTION_PROPOSALS_STORE.size).toBe(14);
+
+      clearStagedAiActionProposals();
+      expect(STAGED_AI_ACTION_PROPOSALS_STORE.size).toBe(0);
     });
   });
 });

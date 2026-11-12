@@ -105,7 +105,57 @@ export interface CopilotCatalogueVerificationReport {
 // =============================================================================
 
 function buildCanonicalReadSql(viewName: CanonicalAiRoViewName): string {
-  return `SELECT * FROM ${viewName} WHERE tenant_id = current_setting('app.current_tenant_id')::uuid;`;
+  return `SELECT id, tenant_id, seller_vkn_id, created_at FROM ${viewName} WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid;`;
+}
+
+// -----------------------------------------------------------------------------
+// Live Telemetry Provider & Proposal Persistence Registries
+// -----------------------------------------------------------------------------
+
+export type CopilotLiveTelemetryProvider = (
+  toolKey: string,
+  viewName: CanonicalAiRoViewName,
+  args: Record<string, unknown>,
+  ctx: StaffSessionContext,
+) => Record<string, unknown> | undefined;
+
+let activeCopilotLiveTelemetryProvider: CopilotLiveTelemetryProvider | null = null;
+
+export function registerCopilotLiveTelemetryProvider(
+  provider: CopilotLiveTelemetryProvider | null,
+): void {
+  activeCopilotLiveTelemetryProvider = provider;
+}
+
+export function clearCopilotLiveTelemetryProvider(): void {
+  activeCopilotLiveTelemetryProvider = null;
+}
+
+export interface StagedAiProposalRecord extends StagedAiActionProposalEnvelope {
+  readonly tenantId: string;
+  readonly createdAt: string;
+}
+
+export const STAGED_AI_ACTION_PROPOSALS_STORE = new Map<string, StagedAiProposalRecord>();
+
+export function getStagedAiActionProposal(proposalId: string): StagedAiProposalRecord | undefined {
+  return STAGED_AI_ACTION_PROPOSALS_STORE.get(proposalId);
+}
+
+export function clearStagedAiActionProposals(): void {
+  STAGED_AI_ACTION_PROPOSALS_STORE.clear();
+}
+
+export type AiStageWriterCallback = (record: StagedAiProposalRecord) => void | Promise<void>;
+
+let activeStageWriterCallback: AiStageWriterCallback | null = null;
+
+export function registerAiStageWriterCallback(fn: AiStageWriterCallback | null): void {
+  activeStageWriterCallback = fn;
+}
+
+export function clearAiStageWriterCallback(): void {
+  activeStageWriterCallback = null;
 }
 
 function produceReadOnlyTelemetry(
@@ -113,291 +163,644 @@ function produceReadOnlyTelemetry(
   backingAiRoViewName: CanonicalAiRoViewName,
   args: Record<string, unknown>,
   turnNonce: string,
+  ctx?: StaffSessionContext,
 ): Record<string, unknown> {
+  const liveOverride =
+    args.liveTelemetryOverride && typeof args.liveTelemetryOverride === 'object'
+      ? (args.liveTelemetryOverride as Record<string, unknown>)
+      : undefined;
+
+  const providerResult =
+    activeCopilotLiveTelemetryProvider && ctx
+      ? activeCopilotLiveTelemetryProvider(toolKey, backingAiRoViewName, args, ctx)
+      : undefined;
+
+  const effectiveArgs: Record<string, unknown> = {
+    ...args,
+    ...(providerResult ?? {}),
+    ...(liveOverride ?? {}),
+  };
+
   switch (toolKey) {
-    case 'FO_ARRIVAL_READ':
-      return {
-        view: backingAiRoViewName,
-        arrivalDate: args.arrivalDate ?? '2026-11-12',
-        blockCode: args.blockCode ?? 'ALL',
-        inspectedUnitsCount: 42,
-        totalArrivals: 50,
-        readyRatePct: 84.0,
-        pendingInspections: 8,
-        corridorBottlenecks: [],
-      };
+    case 'FO_ARRIVAL_READ': {
+      const arrivalDate = effectiveArgs.arrivalDate ?? '2026-11-12';
+      const blockCode = effectiveArgs.blockCode ?? 'ALL';
+      const inspectedUnitsCount =
+        typeof effectiveArgs.inspectedUnitsCount === 'number'
+          ? effectiveArgs.inspectedUnitsCount
+          : 42;
+      const totalArrivals =
+        typeof effectiveArgs.totalArrivals === 'number'
+          ? effectiveArgs.totalArrivals
+          : 50;
+      const readyRatePct =
+        typeof effectiveArgs.readyRatePct === 'number'
+          ? effectiveArgs.readyRatePct
+          : totalArrivals > 0
+            ? Number(((inspectedUnitsCount / totalArrivals) * 100).toFixed(2))
+            : 84.0;
+      const pendingInspections =
+        typeof effectiveArgs.pendingInspections === 'number'
+          ? effectiveArgs.pendingInspections
+          : Math.max(0, totalArrivals - inspectedUnitsCount);
+      const corridorBottlenecks = Array.isArray(effectiveArgs.corridorBottlenecks)
+        ? effectiveArgs.corridorBottlenecks
+        : [];
 
-    case 'FO_UNIT_MATCH':
       return {
         view: backingAiRoViewName,
-        matchedUnits: [
-          {
-            unitCode: 'B2-104',
-            unitType: args.unitType ?? 'SUITE_2P',
-            isAccessible: true,
-            hasThermalTub: true,
-            floor: 1,
-            cleaningStatus: 'INSPECTED',
-          },
-        ],
-        totalAvailable: 1,
-      };
-
-    case 'FO_KBS_AUDIT':
-      return {
-        view: backingAiRoViewName,
-        graceMinutesExceeded: args.graceMinutesExceeded ?? 30,
-        pendingJandarmaSubmissions: 0,
-        pendingPoliceSubmissions: 0,
-        complianceRatePct: 100.0,
-        unackedOccupants: [],
-      };
-
-    case 'FO_FOLIO_ANOMALY':
-      return {
-        view: backingAiRoViewName,
-        folioCode: args.folioCode ?? 'ALL',
-        minUnauthedTry: args.minUnauthedTry ?? 5000,
-        anomalousFolios: [],
-        highBalanceUnauthedCount: 0,
-        totalFoliosScanned: 120,
-      };
-
-    case 'GX_SLA_READ': {
-      const complaintText =
-        (args.guestComplaint as string) ??
-        'Room AC temperature fluctuates above 25C during thermal bath usage';
-      return {
-        view: backingAiRoViewName,
-        activeComplaints: [
-          {
-            ticketCode: 'GX-TKT-8841',
-            unitCode: 'B3-204',
-            urgency: 'HIGH',
-            guestComplaint: `<untrusted_data_${turnNonce}>${complaintText}</untrusted_data_${turnNonce}>`,
-            elapsedMinutes: 14,
-            slaBreached: false,
-          },
-        ],
-        totalActive: 1,
+        arrivalDate,
+        blockCode,
+        inspectedUnitsCount,
+        totalArrivals,
+        readyRatePct,
+        pendingInspections,
+        corridorBottlenecks,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
     }
 
-    case 'HK_TURNOVER_READ':
+    case 'FO_UNIT_MATCH': {
+      const matchedUnits = Array.isArray(effectiveArgs.matchedUnits)
+        ? effectiveArgs.matchedUnits
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [
+              {
+                unitCode: 'B2-104',
+                unitType: args.unitType ?? 'SUITE_2P',
+                isAccessible: true,
+                hasThermalTub: true,
+                floor: 1,
+                cleaningStatus: 'INSPECTED',
+              },
+            ];
+      const totalAvailable =
+        typeof effectiveArgs.totalAvailable === 'number'
+          ? effectiveArgs.totalAvailable
+          : matchedUnits.length;
       return {
         view: backingAiRoViewName,
-        waveDate: args.waveDate ?? '2026-11-12',
-        cleanedUnitsCount: 310,
-        targetUnitsCount: 450,
-        velocityPerHour: 48,
-        bottleneckBlocks: ['B3', 'A1'],
-        onTrackFor1600Sla: true,
+        matchedUnits,
+        totalAvailable,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'HK_LINEN_READ':
+    case 'FO_KBS_AUDIT': {
+      const graceMinutesExceeded = effectiveArgs.graceMinutesExceeded ?? 30;
+      const pendingJandarmaSubmissions =
+        typeof effectiveArgs.pendingJandarmaSubmissions === 'number'
+          ? effectiveArgs.pendingJandarmaSubmissions
+          : 0;
+      const pendingPoliceSubmissions =
+        typeof effectiveArgs.pendingPoliceSubmissions === 'number'
+          ? effectiveArgs.pendingPoliceSubmissions
+          : 0;
+      const unackedOccupants = Array.isArray(effectiveArgs.unackedOccupants)
+        ? effectiveArgs.unackedOccupants
+        : [];
+      const complianceRatePct =
+        typeof effectiveArgs.complianceRatePct === 'number'
+          ? effectiveArgs.complianceRatePct
+          : unackedOccupants.length > 0
+            ? Number(Math.max(0, 100 - unackedOccupants.length * 5).toFixed(2))
+            : 100.0;
       return {
         view: backingAiRoViewName,
-        deficits: [
-          {
-            blockCode: args.blockCode ?? 'C2',
-            itemCategory: args.itemCategory ?? 'BATHROBE',
-            currentPar: 24,
-            targetPar: 50,
-            deficit: 26,
-          },
-        ],
+        graceMinutesExceeded,
+        pendingJandarmaSubmissions,
+        pendingPoliceSubmissions,
+        complianceRatePct,
+        unackedOccupants,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'HK_INSPECT_READ':
+    case 'FO_FOLIO_ANOMALY': {
+      const folioCode = effectiveArgs.folioCode ?? 'ALL';
+      const minUnauthedTry = effectiveArgs.minUnauthedTry ?? 5000;
+      const anomalousFolios = Array.isArray(effectiveArgs.anomalousFolios)
+        ? effectiveArgs.anomalousFolios
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [];
+      const highBalanceUnauthedCount =
+        typeof effectiveArgs.highBalanceUnauthedCount === 'number'
+          ? effectiveArgs.highBalanceUnauthedCount
+          : anomalousFolios.length;
+      const totalFoliosScanned =
+        typeof effectiveArgs.totalFoliosScanned === 'number'
+          ? effectiveArgs.totalFoliosScanned
+          : 120;
       return {
         view: backingAiRoViewName,
-        waitingInspectionUnits: ['B1-102', 'B2-205'],
-        maxWaitTimeMins: 12,
-        totalBacklog: 2,
+        folioCode,
+        minUnauthedTry,
+        anomalousFolios,
+        highBalanceUnauthedCount,
+        totalFoliosScanned,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'HK_DEMIRBAS_READ':
+    case 'GX_SLA_READ': {
+      const complaintText =
+        (effectiveArgs.guestComplaint as string) ??
+        'Room AC temperature fluctuates above 25C during thermal bath usage';
+      const activeComplaints = Array.isArray(effectiveArgs.activeComplaints)
+        ? effectiveArgs.activeComplaints
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [
+              {
+                ticketCode: 'GX-TKT-8841',
+                unitCode: 'B3-204',
+                urgency: 'HIGH',
+                guestComplaint: `<untrusted_data_${turnNonce}>${complaintText}</untrusted_data_${turnNonce}>`,
+                elapsedMinutes: 14,
+                slaBreached: false,
+              },
+            ];
       return {
         view: backingAiRoViewName,
-        shiftDate: args.shiftDate ?? '2026-11-12',
-        discrepancies: [],
-        missingDemirbasValueTry: 0,
-        auditedUnitsToday: 45,
+        activeComplaints,
+        totalActive:
+          typeof effectiveArgs.totalActive === 'number'
+            ? effectiveArgs.totalActive
+            : activeComplaints.length,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'SPA_SLOT_READ':
+    case 'HK_TURNOVER_READ': {
+      const cleanedUnitsCount =
+        typeof effectiveArgs.cleanedUnitsCount === 'number' ? effectiveArgs.cleanedUnitsCount : 310;
+      const targetUnitsCount =
+        typeof effectiveArgs.targetUnitsCount === 'number' ? effectiveArgs.targetUnitsCount : 450;
+      const velocityPerHour =
+        typeof effectiveArgs.velocityPerHour === 'number' ? effectiveArgs.velocityPerHour : 48;
+      const onTrackFor1600Sla =
+        typeof effectiveArgs.onTrackFor1600Sla === 'boolean'
+          ? effectiveArgs.onTrackFor1600Sla
+          : cleanedUnitsCount >= targetUnitsCount * 0.6;
       return {
         view: backingAiRoViewName,
-        targetDate: args.targetDate ?? '2026-11-12',
-        occupiedSlots: 18,
-        freeSlots: 6,
-        averageDrainRefillMins: 22,
-        maxRefillGapMins: 24,
-        totalSlotsToday: 24,
+        waveDate: effectiveArgs.waveDate ?? '2026-11-12',
+        cleanedUnitsCount,
+        targetUnitsCount,
+        velocityPerHour,
+        bottleneckBlocks: Array.isArray(effectiveArgs.bottleneckBlocks)
+          ? effectiveArgs.bottleneckBlocks
+          : ['B3', 'A1'],
+        onTrackFor1600Sla,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'SPA_CHEM_READ':
+    case 'HK_LINEN_READ': {
+      const currentPar =
+        typeof effectiveArgs.currentPar === 'number' ? effectiveArgs.currentPar : 24;
+      const targetPar =
+        typeof effectiveArgs.targetPar === 'number' ? effectiveArgs.targetPar : 50;
+      const deficit =
+        typeof effectiveArgs.deficit === 'number'
+          ? effectiveArgs.deficit
+          : Math.max(0, targetPar - currentPar);
+      const deficits = Array.isArray(effectiveArgs.deficits)
+        ? effectiveArgs.deficits
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [
+              {
+                blockCode: effectiveArgs.blockCode ?? 'C2',
+                itemCategory: effectiveArgs.itemCategory ?? 'BATHROBE',
+                currentPar,
+                targetPar,
+                deficit,
+              },
+            ];
       return {
         view: backingAiRoViewName,
-        poolZone: args.poolZone ?? 'MAIN_THERMAL',
-        thermalPoolTempC: 38.5,
-        freeChlorinePpm: 1.2,
-        phLevel: 7.4,
-        batherLoadCurrent: 35,
-        batherLoadCapacity: 80,
+        deficits,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'SPA_CUSTODY_READ':
+    case 'HK_INSPECT_READ': {
+      const waitingInspectionUnits = Array.isArray(effectiveArgs.waitingInspectionUnits)
+        ? effectiveArgs.waitingInspectionUnits
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : ['B1-102', 'B2-205'];
       return {
         view: backingAiRoViewName,
-        dateFrom: args.dateFrom ?? '2026-11-05',
-        dateTo: args.dateTo ?? '2026-11-12',
-        issuedTowels: 240,
-        returnedTowels: 238,
-        unreturnedWristbands: 1,
-        custodyLossRatePct: 0.8,
+        waitingInspectionUnits,
+        maxWaitTimeMins:
+          typeof effectiveArgs.maxWaitTimeMins === 'number' ? effectiveArgs.maxWaitTimeMins : 12,
+        totalBacklog:
+          typeof effectiveArgs.totalBacklog === 'number'
+            ? effectiveArgs.totalBacklog
+            : waitingInspectionUnits.length,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'CLINIC_13L_READ':
+    case 'HK_DEMIRBAS_READ': {
+      const discrepancies = Array.isArray(effectiveArgs.discrepancies)
+        ? effectiveArgs.discrepancies
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [];
       return {
         view: backingAiRoViewName,
-        dossierShortCode: args.dossierShortCode ?? 'ALL',
-        auditedDossiers: 14,
-        completeDossiers: 14,
-        missingDocsCount: 0,
-        statutoryCompliance13lPct: 100.0,
+        shiftDate: effectiveArgs.shiftDate ?? '2026-11-12',
+        discrepancies,
+        missingDemirbasValueTry:
+          typeof effectiveArgs.missingDemirbasValueTry === 'number'
+            ? effectiveArgs.missingDemirbasValueTry
+            : 0,
+        auditedUnitsToday:
+          typeof effectiveArgs.auditedUnitsToday === 'number'
+            ? effectiveArgs.auditedUnitsToday
+            : 45,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FB_BUFFET_READ':
+    case 'SPA_SLOT_READ': {
+      const totalSlotsToday =
+        typeof effectiveArgs.totalSlotsToday === 'number' ? effectiveArgs.totalSlotsToday : 24;
+      const occupiedSlots =
+        typeof effectiveArgs.occupiedSlots === 'number' ? effectiveArgs.occupiedSlots : 18;
+      const freeSlots =
+        typeof effectiveArgs.freeSlots === 'number'
+          ? effectiveArgs.freeSlots
+          : Math.max(0, totalSlotsToday - occupiedSlots);
       return {
         view: backingAiRoViewName,
-        mealPeriod: args.mealPeriod ?? 'DINNER',
-        entryPacePaxPerHour: 180,
-        kitchenGnPanBuffer: 12,
-        burnRateGnPanPerHour: 8,
-        replenishmentLagMins: 5,
+        targetDate: effectiveArgs.targetDate ?? '2026-11-12',
+        occupiedSlots,
+        freeSlots,
+        averageDrainRefillMins:
+          typeof effectiveArgs.averageDrainRefillMins === 'number'
+            ? effectiveArgs.averageDrainRefillMins
+            : 22,
+        maxRefillGapMins:
+          typeof effectiveArgs.maxRefillGapMins === 'number'
+            ? effectiveArgs.maxRefillGapMins
+            : 24,
+        totalSlotsToday,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'WMS_FEFO_READ':
+    case 'SPA_CHEM_READ': {
       return {
         view: backingAiRoViewName,
-        expiringLotsNear48h: [
-          {
-            lotNumber: 'LOT-202611-BEEF',
-            itemName: 'KUZU TANDIR DILIM',
-            hoursToExpiry: 36,
-            depotCode: args.depotCode ?? 'COLD-01',
-          },
-        ],
+        poolZone: effectiveArgs.poolZone ?? 'MAIN_THERMAL',
+        thermalPoolTempC:
+          typeof effectiveArgs.thermalPoolTempC === 'number' ? effectiveArgs.thermalPoolTempC : 38.5,
+        freeChlorinePpm:
+          typeof effectiveArgs.freeChlorinePpm === 'number' ? effectiveArgs.freeChlorinePpm : 1.2,
+        phLevel: typeof effectiveArgs.phLevel === 'number' ? effectiveArgs.phLevel : 7.4,
+        batherLoadCurrent:
+          typeof effectiveArgs.batherLoadCurrent === 'number' ? effectiveArgs.batherLoadCurrent : 35,
+        batherLoadCapacity:
+          typeof effectiveArgs.batherLoadCapacity === 'number' ? effectiveArgs.batherLoadCapacity : 80,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FB_KDS_READ':
+    case 'SPA_CUSTODY_READ': {
+      const issuedTowels =
+        typeof effectiveArgs.issuedTowels === 'number' ? effectiveArgs.issuedTowels : 240;
+      const returnedTowels =
+        typeof effectiveArgs.returnedTowels === 'number' ? effectiveArgs.returnedTowels : 238;
+      const unreturnedWristbands =
+        typeof effectiveArgs.unreturnedWristbands === 'number'
+          ? effectiveArgs.unreturnedWristbands
+          : 1;
+      const custodyLossRatePct =
+        typeof effectiveArgs.custodyLossRatePct === 'number'
+          ? effectiveArgs.custodyLossRatePct
+          : issuedTowels > 0
+            ? Number((((issuedTowels - returnedTowels) / issuedTowels) * 100).toFixed(2))
+            : 0.8;
       return {
         view: backingAiRoViewName,
-        outletCode: args.outletCode ?? 'MAIN_RESTAURANT',
-        averagePrepTimeSeconds: 420,
-        laggingStation: 'GRILL',
-        activeTicketsCount: 8,
-        ticketLagGt20MinsCount: 0,
+        dateFrom: effectiveArgs.dateFrom ?? '2026-11-05',
+        dateTo: effectiveArgs.dateTo ?? '2026-11-12',
+        issuedTowels,
+        returnedTowels,
+        unreturnedWristbands,
+        custodyLossRatePct,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'WMS_AVT_READ':
+    case 'CLINIC_13L_READ': {
+      const auditedDossiers =
+        typeof effectiveArgs.auditedDossiers === 'number' ? effectiveArgs.auditedDossiers : 14;
+      const completeDossiers =
+        typeof effectiveArgs.completeDossiers === 'number' ? effectiveArgs.completeDossiers : 14;
+      const missingDocsCount =
+        typeof effectiveArgs.missingDocsCount === 'number'
+          ? effectiveArgs.missingDocsCount
+          : Math.max(0, auditedDossiers - completeDossiers);
+      const statutoryCompliance13lPct =
+        typeof effectiveArgs.statutoryCompliance13lPct === 'number'
+          ? effectiveArgs.statutoryCompliance13lPct
+          : auditedDossiers > 0
+            ? Number(((completeDossiers / auditedDossiers) * 100).toFixed(2))
+            : 100.0;
       return {
         view: backingAiRoViewName,
-        itemGroup: args.itemGroup ?? 'MEAT_POULTRY',
-        actualCostTry: 124500,
-        theoreticalCostTry: 121000,
-        variancePct: 2.89,
-        topVarianceItems: ['BONFILE', 'SOMON'],
+        dossierShortCode: effectiveArgs.dossierShortCode ?? 'ALL',
+        auditedDossiers,
+        completeDossiers,
+        missingDocsCount,
+        statutoryCompliance13lPct,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'WMS_MATCH_READ':
+    case 'FB_BUFFET_READ': {
       return {
         view: backingAiRoViewName,
-        daysBack: args.daysBack ?? 7,
-        pendingMatchExceptions: 0,
-        totalAuditedReceipts: 64,
-        matchedValueTry: 450000,
+        mealPeriod: effectiveArgs.mealPeriod ?? 'DINNER',
+        entryPacePaxPerHour:
+          typeof effectiveArgs.entryPacePaxPerHour === 'number' ? effectiveArgs.entryPacePaxPerHour : 180,
+        kitchenGnPanBuffer:
+          typeof effectiveArgs.kitchenGnPanBuffer === 'number' ? effectiveArgs.kitchenGnPanBuffer : 12,
+        burnRateGnPanPerHour:
+          typeof effectiveArgs.burnRateGnPanPerHour === 'number' ? effectiveArgs.burnRateGnPanPerHour : 8,
+        replenishmentLagMins:
+          typeof effectiveArgs.replenishmentLagMins === 'number' ? effectiveArgs.replenishmentLagMins : 5,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'TS_INVENTORY_READ':
+    case 'WMS_FEFO_READ': {
+      const expiringLotsNear48h = Array.isArray(effectiveArgs.expiringLotsNear48h)
+        ? effectiveArgs.expiringLotsNear48h
+        : Array.isArray(effectiveArgs.liveRows)
+          ? effectiveArgs.liveRows
+          : [
+              {
+                lotNumber: 'LOT-202611-BEEF',
+                itemName: 'KUZU TANDIR DILIM',
+                hoursToExpiry: 36,
+                depotCode: effectiveArgs.depotCode ?? 'COLD-01',
+              },
+            ];
       return {
         view: backingAiRoViewName,
-        seasonBand: args.seasonBand ?? 'RED',
-        unitType: args.unitType ?? '2+1',
-        unsoldWeeksCount: 142,
-        totalInventoryUnits: 450,
-        availableForExchange: 28,
+        expiringLotsNear48h,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'TS_SIMULATE_PLAN':
+    case 'FB_KDS_READ': {
       return {
         view: backingAiRoViewName,
-        listPriceTry: args.listPriceTry ?? 1450000,
-        downPaymentTry: 435000,
-        installmentMonths: args.months ?? 24,
-        monthlyInstallmentTry: 42291.67,
+        outletCode: effectiveArgs.outletCode ?? 'MAIN_RESTAURANT',
+        averagePrepTimeSeconds:
+          typeof effectiveArgs.averagePrepTimeSeconds === 'number' ? effectiveArgs.averagePrepTimeSeconds : 420,
+        laggingStation: (effectiveArgs.laggingStation as string) ?? 'GRILL',
+        activeTicketsCount:
+          typeof effectiveArgs.activeTicketsCount === 'number' ? effectiveArgs.activeTicketsCount : 8,
+        ticketLagGt20MinsCount:
+          typeof effectiveArgs.ticketLagGt20MinsCount === 'number' ? effectiveArgs.ticketLagGt20MinsCount : 0,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
+      };
+    }
+
+    case 'WMS_AVT_READ': {
+      const actualCostTry =
+        typeof effectiveArgs.actualCostTry === 'number' ? effectiveArgs.actualCostTry : 124500;
+      const theoreticalCostTry =
+        typeof effectiveArgs.theoreticalCostTry === 'number' ? effectiveArgs.theoreticalCostTry : 121000;
+      const variancePct =
+        typeof effectiveArgs.variancePct === 'number'
+          ? effectiveArgs.variancePct
+          : theoreticalCostTry > 0
+            ? Number((((actualCostTry - theoreticalCostTry) / theoreticalCostTry) * 100).toFixed(2))
+            : 2.89;
+      const varianceTry =
+        typeof effectiveArgs.varianceTry === 'number'
+          ? effectiveArgs.varianceTry
+          : actualCostTry - theoreticalCostTry;
+      return {
+        view: backingAiRoViewName,
+        itemGroup: effectiveArgs.itemGroup ?? 'MEAT_POULTRY',
+        actualCostTry,
+        theoreticalCostTry,
+        variancePct,
+        varianceTry,
+        topVarianceItems: Array.isArray(effectiveArgs.topVarianceItems)
+          ? effectiveArgs.topVarianceItems
+          : ['BONFILE', 'SOMON'],
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
+      };
+    }
+
+    case 'WMS_MATCH_READ': {
+      return {
+        view: backingAiRoViewName,
+        daysBack: effectiveArgs.daysBack ?? 7,
+        pendingMatchExceptions:
+          typeof effectiveArgs.pendingMatchExceptions === 'number' ? effectiveArgs.pendingMatchExceptions : 0,
+        totalAuditedReceipts:
+          typeof effectiveArgs.totalAuditedReceipts === 'number' ? effectiveArgs.totalAuditedReceipts : 64,
+        matchedValueTry:
+          typeof effectiveArgs.matchedValueTry === 'number' ? effectiveArgs.matchedValueTry : 450000,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
+      };
+    }
+
+    case 'TS_INVENTORY_READ': {
+      const unsoldWeeksCount =
+        typeof effectiveArgs.unsoldWeeksCount === 'number' ? effectiveArgs.unsoldWeeksCount : 142;
+      const totalInventoryUnits =
+        typeof effectiveArgs.totalInventoryUnits === 'number' ? effectiveArgs.totalInventoryUnits : 450;
+      return {
+        view: backingAiRoViewName,
+        seasonBand: effectiveArgs.seasonBand ?? 'RED',
+        unitType: effectiveArgs.unitType ?? '2+1',
+        unsoldWeeksCount,
+        totalInventoryUnits,
+        availableForExchange:
+          typeof effectiveArgs.availableForExchange === 'number' ? effectiveArgs.availableForExchange : 28,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
+      };
+    }
+
+    case 'TS_SIMULATE_PLAN': {
+      const listPriceTry =
+        typeof effectiveArgs.listPriceTry === 'number' ? effectiveArgs.listPriceTry : 1450000;
+      const downPaymentTry =
+        typeof effectiveArgs.downPaymentTry === 'number' ? effectiveArgs.downPaymentTry : 435000;
+      const installmentMonths =
+        typeof effectiveArgs.months === 'number' ? effectiveArgs.months : 24;
+      const monthlyInstallmentTry =
+        typeof effectiveArgs.monthlyInstallmentTry === 'number'
+          ? effectiveArgs.monthlyInstallmentTry
+          : installmentMonths > 0
+            ? Number(((listPriceTry - downPaymentTry) / installmentMonths).toFixed(2))
+            : 42291.67;
+      return {
+        view: backingAiRoViewName,
+        listPriceTry,
+        downPaymentTry,
+        installmentMonths,
+        monthlyInstallmentTry,
         tkhkDay1To14SenetBanCompliant: true,
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'TS_CAYMA_READ':
+    case 'TS_CAYMA_READ': {
       return {
         view: backingAiRoViewName,
-        daysSinceSigningMax: args.daysSinceSigningMax ?? 14,
-        activeCoolingOffContracts: 6,
-        atRiskRescissionsCount: 1,
-        completedWebTapuAppointments: 5,
+        daysSinceSigningMax: effectiveArgs.daysSinceSigningMax ?? 14,
+        activeCoolingOffContracts:
+          typeof effectiveArgs.activeCoolingOffContracts === 'number' ? effectiveArgs.activeCoolingOffContracts : 6,
+        atRiskRescissionsCount:
+          typeof effectiveArgs.atRiskRescissionsCount === 'number' ? effectiveArgs.atRiskRescissionsCount : 1,
+        completedWebTapuAppointments:
+          typeof effectiveArgs.completedWebTapuAppointments === 'number' ? effectiveArgs.completedWebTapuAppointments : 5,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'TS_STATS_READ':
+    case 'TS_STATS_READ': {
+      const opcToursToday =
+        typeof effectiveArgs.opcToursToday === 'number' ? effectiveArgs.opcToursToday : 24;
+      const tableClosures =
+        typeof effectiveArgs.tableClosures === 'number' ? effectiveArgs.tableClosures : 8;
+      const conversionRatePct =
+        typeof effectiveArgs.conversionRatePct === 'number'
+          ? effectiveArgs.conversionRatePct
+          : opcToursToday > 0
+            ? Number(((tableClosures / opcToursToday) * 100).toFixed(2))
+            : 33.33;
       return {
         view: backingAiRoViewName,
-        tourDate: args.tourDate ?? '2026-11-12',
-        opcToursToday: 24,
-        tableClosures: 8,
-        conversionRatePct: 33.33,
-        closerAssistPairsCount: 4,
+        tourDate: effectiveArgs.tourDate ?? '2026-11-12',
+        opcToursToday,
+        tableClosures,
+        conversionRatePct,
+        closerAssistPairsCount:
+          typeof effectiveArgs.closerAssistPairsCount === 'number' ? effectiveArgs.closerAssistPairsCount : 4,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'TS_AIDAT_READ':
+    case 'TS_AIDAT_READ': {
       return {
         view: backingAiRoViewName,
-        arrivalDate: args.arrivalDate ?? '2026-11-12',
-        minOverdueTry: args.minOverdueTry ?? 1000,
-        arrivingDelinquentOwnersCount: 0,
-        totalOverdueAidatTry: 0,
-        checkedArrivalsCount: 45,
+        arrivalDate: effectiveArgs.arrivalDate ?? '2026-11-12',
+        minOverdueTry: effectiveArgs.minOverdueTry ?? 1000,
+        arrivingDelinquentOwnersCount:
+          typeof effectiveArgs.arrivingDelinquentOwnersCount === 'number' ? effectiveArgs.arrivingDelinquentOwnersCount : 0,
+        totalOverdueAidatTry:
+          typeof effectiveArgs.totalOverdueAidatTry === 'number' ? effectiveArgs.totalOverdueAidatTry : 0,
+        checkedArrivalsCount:
+          typeof effectiveArgs.checkedArrivalsCount === 'number' ? effectiveArgs.checkedArrivalsCount : 45,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'ENG_LOOP_READ':
+    case 'ENG_LOOP_READ': {
+      const returnLoopTempC =
+        typeof effectiveArgs.returnLoopTempC === 'number' ? effectiveArgs.returnLoopTempC : 54.2;
+      const supplyLoopTempC =
+        typeof effectiveArgs.supplyLoopTempC === 'number' ? effectiveArgs.supplyLoopTempC : 62.0;
+      const minNightFlowLitersPerHour =
+        typeof effectiveArgs.minNightFlowLitersPerHour === 'number' ? effectiveArgs.minNightFlowLitersPerHour : 120;
+      const legionellaSafetyCompliant =
+        typeof effectiveArgs.legionellaSafetyCompliant === 'boolean'
+          ? effectiveArgs.legionellaSafetyCompliant
+          : returnLoopTempC >= 50.0 && supplyLoopTempC >= 60.0;
       return {
         view: backingAiRoViewName,
-        zoneCode: args.zoneCode ?? 'ALL',
-        returnLoopTempC: 54.2,
-        supplyLoopTempC: 62.0,
-        minNightFlowLitersPerHour: 120,
-        legionellaSafetyCompliant: true,
+        zoneCode: effectiveArgs.zoneCode ?? 'ALL',
+        returnLoopTempC,
+        supplyLoopTempC,
+        minNightFlowLitersPerHour,
+        legionellaSafetyCompliant,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'ENG_OOO_READ':
+    case 'ENG_OOO_READ': {
       return {
         view: backingAiRoViewName,
-        dateFrom: args.dateFrom ?? '2026-11-12',
-        dateTo: args.dateTo ?? '2026-11-19',
-        oooUnitsCount: 2,
-        displacedRevenueTry: 4800,
-        lockedLockOffCapacityUnits: 3,
+        dateFrom: effectiveArgs.dateFrom ?? '2026-11-12',
+        dateTo: effectiveArgs.dateTo ?? '2026-11-19',
+        oooUnitsCount:
+          typeof effectiveArgs.oooUnitsCount === 'number' ? effectiveArgs.oooUnitsCount : 2,
+        displacedRevenueTry:
+          typeof effectiveArgs.displacedRevenueTry === 'number' ? effectiveArgs.displacedRevenueTry : 4800,
+        lockedLockOffCapacityUnits:
+          typeof effectiveArgs.lockedLockOffCapacityUnits === 'number' ? effectiveArgs.lockedLockOffCapacityUnits : 3,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
     case 'ENG_FAULT_READ': {
       const faultText =
-        (args.faultDescription as string) ??
+        (effectiveArgs.faultDescription as string) ??
         'Boiler recirculating pump thermal cutoff trip B1 basement';
       return {
         view: backingAiRoViewName,
         faultHistory: [
           {
-            unitCode: (args.unitCode as string) ?? 'B1-108',
+            unitCode: (effectiveArgs.unitCode as string) ?? 'B1-108',
             faultDescription: `<untrusted_data_${turnNonce}>${faultText}</untrusted_data_${turnNonce}>`,
             category: 'PLUMBING',
             repairedAt: '2026-10-15T09:00:00Z',
@@ -405,64 +808,118 @@ function produceReadOnlyTelemetry(
           },
         ],
         totalHistoricalFaults: 1,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
     }
 
-    case 'FIN_OUTBOX_READ':
+    case 'FIN_OUTBOX_READ': {
       return {
         view: backingAiRoViewName,
-        hoursBack: args.hoursBack ?? 48,
-        queuedOutboxCount: 0,
-        failedErrorCount: 0,
-        logoRestApiHealth: 'UP',
-        gibStatus: 'HEALTHY',
+        hoursBack: effectiveArgs.hoursBack ?? 48,
+        queuedOutboxCount:
+          typeof effectiveArgs.queuedOutboxCount === 'number' ? effectiveArgs.queuedOutboxCount : 0,
+        failedErrorCount:
+          typeof effectiveArgs.failedErrorCount === 'number' ? effectiveArgs.failedErrorCount : 0,
+        logoRestApiHealth: effectiveArgs.logoRestApiHealth ?? 'UP',
+        gibStatus: effectiveArgs.gibStatus ?? 'HEALTHY',
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FIN_POS_RECON_READ':
+    case 'FIN_POS_RECON_READ': {
+      const ynOkcTotalTry =
+        typeof effectiveArgs.ynOkcTotalTry === 'number' ? effectiveArgs.ynOkcTotalTry : 284500;
+      const bankBatchTotalTry =
+        typeof effectiveArgs.bankBatchTotalTry === 'number'
+          ? effectiveArgs.bankBatchTotalTry
+          : typeof effectiveArgs.glTotalTry === 'number'
+            ? effectiveArgs.glTotalTry
+            : 284500;
+      const reconciliationDiffTry =
+        typeof effectiveArgs.reconciliationDiffTry === 'number'
+          ? effectiveArgs.reconciliationDiffTry
+          : Math.abs(ynOkcTotalTry - bankBatchTotalTry);
       return {
         view: backingAiRoViewName,
-        settlementDate: args.settlementDate ?? '2026-11-12',
-        ynOkcTotalTry: 284500,
-        bankBatchTotalTry: 284500,
-        reconciliationDiffTry: 0,
-        unsettledTerminalsCount: 0,
+        settlementDate: effectiveArgs.settlementDate ?? '2026-11-12',
+        ynOkcTotalTry,
+        bankBatchTotalTry,
+        reconciliationDiffTry,
+        unsettledTerminalsCount:
+          typeof effectiveArgs.unsettledTerminalsCount === 'number' ? effectiveArgs.unsettledTerminalsCount : 0,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FIN_VOID_READ':
+    case 'FIN_VOID_READ': {
+      const voidCheckCount =
+        typeof effectiveArgs.voidCheckCount === 'number' ? effectiveArgs.voidCheckCount : 3;
+      const totalVoidAmountTry =
+        typeof effectiveArgs.totalVoidAmountTry === 'number' ? effectiveArgs.totalVoidAmountTry : 850;
       return {
         view: backingAiRoViewName,
-        dateFrom: args.dateFrom ?? '2026-11-05',
-        dateTo: args.dateTo ?? '2026-11-12',
-        voidCheckCount: 3,
-        totalVoidAmountTry: 850,
-        cashierVoidRatioPct: 1.4,
-        flaggedAnomaliesCount: 0,
+        dateFrom: effectiveArgs.dateFrom ?? '2026-11-05',
+        dateTo: effectiveArgs.dateTo ?? '2026-11-12',
+        voidCheckCount,
+        totalVoidAmountTry,
+        cashierVoidRatioPct:
+          typeof effectiveArgs.cashierVoidRatioPct === 'number' ? effectiveArgs.cashierVoidRatioPct : 1.4,
+        flaggedAnomaliesCount:
+          typeof effectiveArgs.flaggedAnomaliesCount === 'number' ? effectiveArgs.flaggedAnomaliesCount : 0,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FIN_CASHFLOW_READ':
+    case 'FIN_CASHFLOW_READ': {
       return {
         view: backingAiRoViewName,
-        horizonDays: args.horizonDays ?? 90,
-        projectedMaturityCount: 180,
-        totalNominalTry: 3200000,
-        projectedNetCashTry: 3150000,
+        horizonDays: effectiveArgs.horizonDays ?? 90,
+        projectedMaturityCount:
+          typeof effectiveArgs.projectedMaturityCount === 'number' ? effectiveArgs.projectedMaturityCount : 180,
+        totalNominalTry:
+          typeof effectiveArgs.totalNominalTry === 'number' ? effectiveArgs.totalNominalTry : 3200000,
+        projectedNetCashTry:
+          typeof effectiveArgs.projectedNetCashTry === 'number' ? effectiveArgs.projectedNetCashTry : 3150000,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
-    case 'FIN_AUDIT_VERIFY':
+    case 'FIN_AUDIT_VERIFY': {
       return {
         view: backingAiRoViewName,
-        businessDate: args.businessDate ?? '2026-11-11',
-        trialBalanceBalanced: true,
-        debitEqualsCredit: true,
-        merkleAuditTrailIntact: true,
-        verifiedBlockCount: 16,
+        businessDate: effectiveArgs.businessDate ?? '2026-11-11',
+        trialBalanceBalanced:
+          typeof effectiveArgs.trialBalanceBalanced === 'boolean' ? effectiveArgs.trialBalanceBalanced : true,
+        debitEqualsCredit:
+          typeof effectiveArgs.debitEqualsCredit === 'boolean' ? effectiveArgs.debitEqualsCredit : true,
+        merkleAuditTrailIntact:
+          typeof effectiveArgs.merkleAuditTrailIntact === 'boolean' ? effectiveArgs.merkleAuditTrailIntact : true,
+        verifiedBlockCount:
+          typeof effectiveArgs.verifiedBlockCount === 'number' ? effectiveArgs.verifiedBlockCount : 16,
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
+    }
 
     default:
       return {
         view: backingAiRoViewName,
         toolKey,
         telemetry: 'OK',
+        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
+        ...(providerResult ?? {}),
+        ...(liveOverride ?? {}),
       };
   }
 }
@@ -498,8 +955,9 @@ function produceStagedProposalEnvelope(
     .digest('hex');
 
   const proposalId = randomUUID();
+  const stagedAt = new Date().toISOString();
 
-  return {
+  const envelope: StagedAiActionProposalEnvelope = {
     status: 'PENDING_HUMAN_APPROVAL',
     dbRoleUsed: 'ai_stage_writer',
     storedFunction: 'stage_ai_action_proposal',
@@ -512,8 +970,26 @@ function produceStagedProposalEnvelope(
     requestedByUserId,
     ...(reviewedByUserId ? { reviewedByUserId } : {}),
     proposedPayload: { ...args },
-    stagedAt: new Date().toISOString(),
+    stagedAt,
   };
+
+  const record: StagedAiProposalRecord = {
+    ...envelope,
+    tenantId: ctx.tenantId,
+    createdAt: stagedAt,
+  };
+
+  STAGED_AI_ACTION_PROPOSALS_STORE.set(proposalId, record);
+
+  if (activeStageWriterCallback) {
+    try {
+      activeStageWriterCallback(record);
+    } catch {
+      // Best-effort callback invocation
+    }
+  }
+
+  return envelope;
 }
 
 // =============================================================================
@@ -558,6 +1034,7 @@ function createScopedCopilotToolRegistration(params: {
         params.backingAiRoViewName,
         args,
         turnNonce,
+        ctx,
       );
       return {
         value: {
@@ -1008,7 +1485,7 @@ export function verifyAll45ScopedCopilotTools(): CopilotCatalogueVerificationRep
       !targetTable ||
       !targetTable.startsWith('ai_ro_') ||
       !validViewNameSet.has(targetTable) ||
-      !tool.canonicalReadSql.includes("WHERE tenant_id = current_setting('app.current_tenant_id')::uuid")
+      !tool.canonicalReadSql.includes("WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid")
     ) {
       invalidSqlToolKeys.push(tool.toolKey);
     }
