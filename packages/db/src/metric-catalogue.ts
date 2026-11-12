@@ -7,6 +7,26 @@
  * - Semantic AST-verified SELECT-only SQL execution gate for metric_eval_ro
  */
 
+import { Decimal } from 'decimal.js';
+
+// Configure global Decimal precision per @panoptesh/kernel specifications:
+// precision: 40, rounding: Decimal.ROUND_HALF_EVEN
+Decimal.set({
+  precision: 40,
+  rounding: Decimal.ROUND_HALF_EVEN,
+  toExpNeg: -20,
+  toExpPos: 40,
+});
+
+export { Decimal };
+
+export function toDecimal(value: string | number | bigint | Decimal): Decimal {
+  if (typeof value === 'bigint') {
+    return new Decimal(value.toString());
+  }
+  return new Decimal(value);
+}
+
 export type MetricUnitCode =
   | 'TRY'
   | 'PCT'
@@ -117,7 +137,7 @@ export const HOSPITALITY_METRIC_CATALOGUE: readonly HospitalityMetricEntry[] = [
     requiredPermissionKey: 'RMS_RATE_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.amount_net_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS revpar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.unit_id = pu.unit_id AND le.business_date = :business_date
@@ -138,7 +158,7 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'RMS_RATE_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.amount_net_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
     NULLIF(COUNT(DISTINCT rso.stay_id) FILTER (WHERE rso.occupant_status = 'IN_HOUSE'), 0) AS adr_try
 FROM reservation_stay_occupant rso
 LEFT JOIN folio_ledger_entry le ON le.stay_id = rso.stay_id AND le.business_date = :business_date
@@ -159,8 +179,8 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'FIN_REPORT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    (COALESCE(SUM(le.amount_net_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) -
-     COALESCE(SUM(le.amount_net_try) FILTER (WHERE le.is_operating_expense = TRUE), 0.00)) /
+    (COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) -
+     COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_operating_expense = TRUE), 0.00)) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS goppar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.tenant_id = pu.tenant_id AND le.business_date = :business_date
@@ -399,7 +419,7 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'FIN_REPORT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.amount_net_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS trevpar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.tenant_id = pu.tenant_id AND le.business_date = :business_date
@@ -629,4 +649,357 @@ export const TOTAL_METRIC_COUNT = HOSPITALITY_METRIC_CATALOGUE.length;
 
 export function getMetricByKey(key: string): HospitalityMetricEntry | undefined {
   return HOSPITALITY_METRIC_CATALOGUE.find((m) => m.metricKey === key);
+}
+
+// ==============================================================================
+// Live Metric Evaluator (Zero-Float, Exact Decimal Banker's Rounding)
+// ==============================================================================
+
+export interface LiveMetricEvaluationInput {
+  totalPhysicalUnits: number;
+  oooUnitsCount: number;
+  occupiedUnitsCount: number;
+  roomRevenueNetKurus: bigint;
+  totalRevenueNetKurus: bigint;
+  operatingExpenseNetKurus: bigint;
+  quotedMarginKurus: bigint;
+  currentMarginKurus: bigint;
+  realisedMarginOpsKurus: bigint;
+  turnoverDurationsMinutes: readonly number[];
+  bellDeliveryDurationsMinutes: readonly number[];
+  kdsPrepDurationsMinutes: readonly number[];
+  actualConsumptionQty: string;
+  theoreticalRecipeQty: string;
+  heatTransferActual: string;
+  heatTransferDesign: string;
+  totalElectricityKwh: string;
+  soldToursCount: number;
+  completedToursCount: number;
+  rescindedContractsCount: number;
+  totalSignedContractsCount: number;
+  posChecksCount: number;
+  distinctTablesCount: number;
+  leftoverWeightKg: string;
+  preparedWeightKg: string;
+  spaBilledMinutes: number;
+  spaOperatingMinutes: number;
+  aileBanyosuTurnaroundMinutes: readonly number[];
+  hkWaitingInspectionCount: number;
+  cmmsOverdueOrdersCount: number;
+  totalDebitKurus: bigint;
+  totalCreditKurus: bigint;
+  overdueArGt60dKurus: bigint;
+  overtimeHoursYtd: string;
+  csatScores: readonly number[];
+}
+
+export interface LiveMetricEvaluationResult {
+  metricKey: string;
+  unitCode: MetricUnitCode;
+  formattedValue: string;
+  decimalValue: Decimal;
+}
+
+const ZERO = new Decimal(0);
+const HUNDRED = new Decimal(100);
+
+function averageNumbers(nums: readonly number[], decimalPlaces: number = 2): Decimal {
+  if (nums.length === 0) return ZERO;
+  const sum = nums.reduce<Decimal>(
+    (acc, val) => acc.plus(new Decimal(val.toString())),
+    ZERO
+  );
+  return sum.dividedBy(nums.length).toDecimalPlaces(decimalPlaces, Decimal.ROUND_HALF_EVEN);
+}
+
+export function evaluateAll24HospitalityMetrics(
+  input: LiveMetricEvaluationInput
+): Record<string, LiveMetricEvaluationResult> {
+  const availableUnitsInt = Math.max(0, input.totalPhysicalUnits - input.oooUnitsCount);
+  const availableUnitsDec = new Decimal(availableUnitsInt.toString());
+  const occupiedUnitsDec = new Decimal(Math.max(0, input.occupiedUnitsCount).toString());
+
+  const roomRevTry = new Decimal(input.roomRevenueNetKurus.toString()).dividedBy(HUNDRED);
+  const totalRevTry = new Decimal(input.totalRevenueNetKurus.toString()).dividedBy(HUNDRED);
+  const opexTry = new Decimal(input.operatingExpenseNetKurus.toString()).dividedBy(HUNDRED);
+  const gopTry = totalRevTry.minus(opexTry);
+
+  // 1. RevPAR
+  const revpar = availableUnitsDec.greaterThan(0)
+    ? roomRevTry.dividedBy(availableUnitsDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 2. ADR
+  const adr = occupiedUnitsDec.greaterThan(0)
+    ? roomRevTry.dividedBy(occupiedUnitsDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 3. GOPPAR
+  const goppar = availableUnitsDec.greaterThan(0)
+    ? gopTry.dividedBy(availableUnitsDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 4. ThreeMargins
+  const quotedMarginTry = new Decimal(input.quotedMarginKurus.toString()).dividedBy(HUNDRED);
+  const realisedMarginOpsTry = new Decimal(input.realisedMarginOpsKurus.toString()).dividedBy(HUNDRED);
+  const marginVarianceTry = quotedMarginTry.minus(realisedMarginOpsTry).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+  // 5. Turnover Velocity
+  const avgTurnoverMinutes = averageNumbers(input.turnoverDurationsMinutes, 2);
+
+  // 6. Bellboy Delivery
+  const avgBellMinutes = averageNumbers(input.bellDeliveryDurationsMinutes, 2);
+
+  // 7. KDS Prep Lag
+  const avgKdsMinutes = averageNumbers(input.kdsPrepDurationsMinutes, 2);
+
+  // 8. WMS AvT Variance
+  const actualQty = toDecimal(input.actualConsumptionQty);
+  const theoreticalQty = toDecimal(input.theoreticalRecipeQty);
+  const avtVariancePct = theoreticalQty.greaterThan(0)
+    ? actualQty.minus(theoreticalQty).dividedBy(theoreticalQty).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 9. Fouling Ratio
+  const htActual = toDecimal(input.heatTransferActual);
+  const htDesign = toDecimal(input.heatTransferDesign);
+  const foulingRatio = htDesign.greaterThan(0)
+    ? htActual.dividedBy(htDesign).toDecimalPlaces(4, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 10. POR Utility Intensity
+  const totalElec = toDecimal(input.totalElectricityKwh);
+  const electricityPor = occupiedUnitsDec.greaterThan(0)
+    ? totalElec.dividedBy(occupiedUnitsDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 11. Devremülk Çark Conversion
+  const soldTours = new Decimal(input.soldToursCount.toString());
+  const completedTours = new Decimal(input.completedToursCount.toString());
+  const carkPct = completedTours.greaterThan(0)
+    ? soldTours.dividedBy(completedTours).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 12. Cayma Rate
+  const rescinded = new Decimal(input.rescindedContractsCount.toString());
+  const totalContracts = new Decimal(input.totalSignedContractsCount.toString());
+  const caymaPct = totalContracts.greaterThan(0)
+    ? rescinded.dividedBy(totalContracts).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 13. Room Occupancy
+  const occupancyPct = availableUnitsDec.greaterThan(0)
+    ? occupiedUnitsDec.dividedBy(availableUnitsDec).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 14. TRevPAR
+  const trevpar = availableUnitsDec.greaterThan(0)
+    ? totalRevTry.dividedBy(availableUnitsDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 15. Table Turns
+  const checksCount = new Decimal(input.posChecksCount.toString());
+  const tablesCount = new Decimal(input.distinctTablesCount.toString());
+  const turnsRatio = tablesCount.greaterThan(0)
+    ? checksCount.dividedBy(tablesCount).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 16. Buffet Food Waste
+  const leftoverKg = toDecimal(input.leftoverWeightKg);
+  const preparedKg = toDecimal(input.preparedWeightKg);
+  const wastePct = preparedKg.greaterThan(0)
+    ? leftoverKg.dividedBy(preparedKg).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 17. Spa Cabin Utilization
+  const billedMin = new Decimal(input.spaBilledMinutes.toString());
+  const operMin = input.spaOperatingMinutes > 0 ? new Decimal(input.spaOperatingMinutes.toString()) : ZERO;
+  const cabinUtilPct = operMin.greaterThan(0)
+    ? billedMin.dividedBy(operMin).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+    : ZERO;
+
+  // 18. Aile Banyosu Refill / Turnaround
+  const avgRefillMinutes = averageNumbers(input.aileBanyosuTurnaroundMinutes, 2);
+
+  // 19. HK Waiting Inspection Deficit
+  const hkInspectDeficit = new Decimal(input.hkWaitingInspectionCount.toString()).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+
+  // 20. CMMS Overdue Orders Backlog
+  const cmmsBacklog = new Decimal(input.cmmsOverdueOrdersCount.toString()).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+
+  // 21. Night Audit Balance Variance
+  const debitMinusCredit = input.totalDebitKurus >= input.totalCreditKurus
+    ? input.totalDebitKurus - input.totalCreditKurus
+    : input.totalCreditKurus - input.totalDebitKurus;
+  const trialBalanceVarTry = new Decimal(debitMinusCredit.toString()).dividedBy(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+  // 22. AR Aging > 60d
+  const arAgingTry = new Decimal(input.overdueArGt60dKurus.toString()).dividedBy(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+  // 23. Overtime Cap Utilization
+  const otHours = toDecimal(input.overtimeHoursYtd);
+  const statutoryCap = new Decimal(270);
+  const overtimeCapPct = otHours.dividedBy(statutoryCap).times(HUNDRED).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+
+  // 24. CSAT Pulse
+  const avgCsat = averageNumbers(input.csatScores, 2);
+
+  return {
+    'M-REV-REVPAR': {
+      metricKey: 'M-REV-REVPAR',
+      unitCode: 'TRY',
+      decimalValue: revpar,
+      formattedValue: `${revpar.toFixed(2)} TRY`,
+    },
+    'M-REV-ADR': {
+      metricKey: 'M-REV-ADR',
+      unitCode: 'TRY',
+      decimalValue: adr,
+      formattedValue: `${adr.toFixed(2)} TRY`,
+    },
+    'M-FIN-GOPPAR': {
+      metricKey: 'M-FIN-GOPPAR',
+      unitCode: 'TRY',
+      decimalValue: goppar,
+      formattedValue: `${goppar.toFixed(2)} TRY`,
+    },
+    'M-FIN-MARGIN': {
+      metricKey: 'M-FIN-MARGIN',
+      unitCode: 'TRY',
+      decimalValue: marginVarianceTry,
+      formattedValue: `${marginVarianceTry.toFixed(2)} TRY`,
+    },
+    'M-OPS-TURNOVER': {
+      metricKey: 'M-OPS-TURNOVER',
+      unitCode: 'MINUTES',
+      decimalValue: avgTurnoverMinutes,
+      formattedValue: `${avgTurnoverMinutes.toFixed(2)} min`,
+    },
+    'M-OPS-BELL': {
+      metricKey: 'M-OPS-BELL',
+      unitCode: 'MINUTES',
+      decimalValue: avgBellMinutes,
+      formattedValue: `${avgBellMinutes.toFixed(2)} min`,
+    },
+    'M-FNB-KDS': {
+      metricKey: 'M-FNB-KDS',
+      unitCode: 'MINUTES',
+      decimalValue: avgKdsMinutes,
+      formattedValue: `${avgKdsMinutes.toFixed(2)} min`,
+    },
+    'M-WMS-AVT': {
+      metricKey: 'M-WMS-AVT',
+      unitCode: 'PCT',
+      decimalValue: avtVariancePct,
+      formattedValue: `${avtVariancePct.toFixed(2)}%`,
+    },
+    'M-ENG-FOULING': {
+      metricKey: 'M-ENG-FOULING',
+      unitCode: 'RATIO',
+      decimalValue: foulingRatio,
+      formattedValue: `${foulingRatio.toFixed(4)}`,
+    },
+    'M-ENG-POR': {
+      metricKey: 'M-ENG-POR',
+      unitCode: 'KWH_PER_POR',
+      decimalValue: electricityPor,
+      formattedValue: `${electricityPor.toFixed(2)} kWh/POR`,
+    },
+    'M-TS-CARK': {
+      metricKey: 'M-TS-CARK',
+      unitCode: 'PCT',
+      decimalValue: carkPct,
+      formattedValue: `${carkPct.toFixed(2)}%`,
+    },
+    'M-TS-CAYMA': {
+      metricKey: 'M-TS-CAYMA',
+      unitCode: 'PCT',
+      decimalValue: caymaPct,
+      formattedValue: `${caymaPct.toFixed(2)}%`,
+    },
+    'M-REV-OCCUPANCY': {
+      metricKey: 'M-REV-OCCUPANCY',
+      unitCode: 'PCT',
+      decimalValue: occupancyPct,
+      formattedValue: `${occupancyPct.toFixed(2)}%`,
+    },
+    'M-REV-TREVPAR': {
+      metricKey: 'M-REV-TREVPAR',
+      unitCode: 'TRY',
+      decimalValue: trevpar,
+      formattedValue: `${trevpar.toFixed(2)} TRY`,
+    },
+    'M-FNB-TABLE-TURNS': {
+      metricKey: 'M-FNB-TABLE-TURNS',
+      unitCode: 'RATIO',
+      decimalValue: turnsRatio,
+      formattedValue: `${turnsRatio.toFixed(2)}`,
+    },
+    'M-FNB-BUFFET-WASTE': {
+      metricKey: 'M-FNB-BUFFET-WASTE',
+      unitCode: 'PCT',
+      decimalValue: wastePct,
+      formattedValue: `${wastePct.toFixed(2)}%`,
+    },
+    'M-SPA-CABIN-UTIL': {
+      metricKey: 'M-SPA-CABIN-UTIL',
+      unitCode: 'PCT',
+      decimalValue: cabinUtilPct,
+      formattedValue: `${cabinUtilPct.toFixed(2)}%`,
+    },
+    'M-SPA-REFILL-TIME': {
+      metricKey: 'M-SPA-REFILL-TIME',
+      unitCode: 'MINUTES',
+      decimalValue: avgRefillMinutes,
+      formattedValue: `${avgRefillMinutes.toFixed(2)} min`,
+    },
+    'M-OPS-HK-INSPECT': {
+      metricKey: 'M-OPS-HK-INSPECT',
+      unitCode: 'COUNT',
+      decimalValue: hkInspectDeficit,
+      formattedValue: `${hkInspectDeficit.toFixed(0)}`,
+    },
+    'M-ENG-CMMS-BACKLOG': {
+      metricKey: 'M-ENG-CMMS-BACKLOG',
+      unitCode: 'COUNT',
+      decimalValue: cmmsBacklog,
+      formattedValue: `${cmmsBacklog.toFixed(0)}`,
+    },
+    'M-FIN-NIGHT-AUDIT-VAR': {
+      metricKey: 'M-FIN-NIGHT-AUDIT-VAR',
+      unitCode: 'TRY',
+      decimalValue: trialBalanceVarTry,
+      formattedValue: `${trialBalanceVarTry.toFixed(2)} TRY`,
+    },
+    'M-FIN-AR-AGING': {
+      metricKey: 'M-FIN-AR-AGING',
+      unitCode: 'TRY',
+      decimalValue: arAgingTry,
+      formattedValue: `${arAgingTry.toFixed(2)} TRY`,
+    },
+    'M-HR-OVERTIME': {
+      metricKey: 'M-HR-OVERTIME',
+      unitCode: 'PCT',
+      decimalValue: overtimeCapPct,
+      formattedValue: `${overtimeCapPct.toFixed(2)}%`,
+    },
+    'M-GX-CSAT': {
+      metricKey: 'M-GX-CSAT',
+      unitCode: 'RATIO',
+      decimalValue: avgCsat,
+      formattedValue: `${avgCsat.toFixed(2)}`,
+    },
+  };
+}
+
+export function evaluateHospitalityMetricFromSnapshot(
+  metricKey: string,
+  input: LiveMetricEvaluationInput
+): LiveMetricEvaluationResult {
+  const all = evaluateAll24HospitalityMetrics(input);
+  const result = all[metricKey];
+  if (!result) {
+    throw new Error(`Unknown hospitality metric key: '${metricKey}'`);
+  }
+  return result;
 }

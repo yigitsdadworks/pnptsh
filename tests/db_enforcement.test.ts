@@ -24,6 +24,11 @@ import {
   ReadReplicaMutationForbiddenError,
   BaseTableAccessForbiddenError,
   PreconditionStateHashInvalidError,
+  InMemorySqlBackedDatabaseClient,
+  withTenantTransaction,
+  withTenantRlsTransaction,
+  GistExclusionConflictError,
+  RlsInvalidTenantContextError,
 } from '@panoptesh/db';
 
 describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcement.test.ts`)', () => {
@@ -280,6 +285,122 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       expect(ddlFullText).toContain('unit_id WITH =,');
       expect(ddlFullText).toContain('daterange(check_in_date, check_out_date) WITH &&');
     });
+
+    it('proves all 6 canonical GiST exclusion constraints enforce non-overlapping ranges with SQLSTATE 23P01', async () => {
+      const client = new InMemorySqlBackedDatabaseClient();
+      const tenantId = '6f9619ff-8b86-d011-b42d-00cf4fc964ff';
+
+      // 1. spa_appointment_booking: therapist overlap
+      await client.query(
+        `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+         VALUES ($1, $2, $3, $4, $5, $6);`,
+        [tenantId, 'B-T1', 'TH-101', 'CAB-1', '2026-11-20T10:00:00Z', '2026-11-20T11:00:00Z']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+           VALUES ($1, $2, $3, $4, $5, $6);`,
+          [tenantId, 'B-T2', 'TH-101', 'CAB-2', '2026-11-20T10:30:00Z', '2026-11-20T11:30:00Z']
+        )
+      ).rejects.toThrow(/\[23P01\].*spa_appointment_therapist_excl/);
+
+      // Adjacent interval is allowed
+      await expect(
+        client.query(
+          `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+           VALUES ($1, $2, $3, $4, $5, $6);`,
+          [tenantId, 'B-T3', 'TH-101', 'CAB-2', '2026-11-20T11:00:00Z', '2026-11-20T12:00:00Z']
+        )
+      ).resolves.toBeDefined();
+
+      // 2. spa_appointment_booking: cabin overlap
+      await client.query(
+        `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+         VALUES ($1, $2, $3, $4, $5, $6);`,
+        [tenantId, 'B-C1', 'TH-201', 'CAB-POOL', '2026-11-20T14:00:00Z', '2026-11-20T15:00:00Z']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO spa_appointment_booking (tenant_id, booking_id, therapist_user_id, cabin_id, appointment_start_ts, appointment_end_ts)
+           VALUES ($1, $2, $3, $4, $5, $6);`,
+          [tenantId, 'B-C2', 'TH-202', 'CAB-POOL', '2026-11-20T14:15:00Z', '2026-11-20T14:45:00Z']
+        )
+      ).rejects.toThrow(/\[23P01\].*spa_appointment_cabin_excl/);
+
+      // 3. spa_booking_therapist_lock
+      await client.query(
+        `INSERT INTO spa_booking_therapist_lock (tenant_id, lock_id, therapist_user_id, locked_start_ts, locked_end_ts)
+         VALUES ($1, $2, $3, $4, $5);`,
+        [tenantId, 'TL-1', 'TH-301', '2026-11-20T08:00:00Z', '2026-11-20T09:00:00Z']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO spa_booking_therapist_lock (tenant_id, lock_id, therapist_user_id, locked_start_ts, locked_end_ts)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'TL-2', 'TH-301', '2026-11-20T08:30:00Z', '2026-11-20T09:30:00Z']
+        )
+      ).rejects.toThrow(/\[23P01\].*spa_therapist_lock_excl/);
+
+      // 4. spa_booking_equipment_lock
+      await client.query(
+        `INSERT INTO spa_booking_equipment_lock (tenant_id, lock_id, equipment_asset_id, locked_start_ts, locked_end_ts)
+         VALUES ($1, $2, $3, $4, $5);`,
+        [tenantId, 'EL-1', 'EQ-LASER-1', '2026-11-20T16:00:00Z', '2026-11-20T17:00:00Z']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO spa_booking_equipment_lock (tenant_id, lock_id, equipment_asset_id, locked_start_ts, locked_end_ts)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'EL-2', 'EQ-LASER-1', '2026-11-20T16:15:00Z', '2026-11-20T16:45:00Z']
+        )
+      ).rejects.toThrow(/\[23P01\].*spa_equipment_lock_excl/);
+
+      // 5. reservation_stay_occupant
+      await client.query(
+        `INSERT INTO reservation_stay_occupant (tenant_id, stay_id, unit_id, arrival_date, departure_date)
+         VALUES ($1, $2, $3, $4, $5);`,
+        [tenantId, 'STAY-1', 'UNIT-101', '2026-12-01', '2026-12-05']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO reservation_stay_occupant (tenant_id, stay_id, unit_id, arrival_date, departure_date)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'STAY-2', 'UNIT-101', '2026-12-04', '2026-12-08']
+        )
+      ).rejects.toThrow(/\[23P01\].*unit_stay_occupant_excl/);
+
+      // Adjacent stay is allowed
+      await expect(
+        client.query(
+          `INSERT INTO reservation_stay_occupant (tenant_id, stay_id, unit_id, arrival_date, departure_date)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'STAY-3', 'UNIT-101', '2026-12-05', '2026-12-10']
+        )
+      ).resolves.toBeDefined();
+
+      // 6. ts_election_stay_allocation
+      await client.query(
+        `INSERT INTO ts_election_stay_allocation (tenant_id, allocation_id, unit_id, check_in_date, check_out_date)
+         VALUES ($1, $2, $3, $4, $5);`,
+        [tenantId, 'ALLOC-1', 'UNIT-201', '2026-12-10', '2026-12-17']
+      );
+      await expect(
+        client.query(
+          `INSERT INTO ts_election_stay_allocation (tenant_id, allocation_id, unit_id, check_in_date, check_out_date)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'ALLOC-2', 'UNIT-201', '2026-12-14', '2026-12-21']
+        )
+      ).rejects.toThrow(/\[23P01\].*ts_election_stay_excl/);
+
+      // Adjacent allocation is allowed
+      await expect(
+        client.query(
+          `INSERT INTO ts_election_stay_allocation (tenant_id, allocation_id, unit_id, check_in_date, check_out_date)
+           VALUES ($1, $2, $3, $4, $5);`,
+          [tenantId, 'ALLOC-3', 'UNIT-201', '2026-12-17', '2026-12-24']
+        )
+      ).resolves.toBeDefined();
+    });
   });
 
   // ===========================================================================
@@ -330,6 +451,75 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
 
       // 4. Null / unset setting: BLOCKED (fail-closed)
       expect(simulatePredicate(testTenant, null)).toBe(false);
+    });
+
+    it('proves multi-statement MVCC transaction rollback restores table state and session variables', async () => {
+      const client = new InMemorySqlBackedDatabaseClient();
+      const testTenant = '6f9619ff-8b86-d011-b42d-00cf4fc964ff';
+
+      await client.query('BEGIN;');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true);`, [testTenant]);
+
+      await client.query(
+        `INSERT INTO folio_ledger_entry (tenant_id, entry_id, folio_window_id, reservation_id, seller_vkn_id, business_date, entry_direction, trx_code, net_amount_try, kdv_amount_try, kv_amount_try, gross_amount_try)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        [testTenant, 'ENT-ENF-1', 'WIN-1', 'RES-1', 'VKN-1', '2026-11-12', 'D', 'ROOM', '500', '50', '10', '560']
+      );
+
+      // Verify row exists in uncommitted state
+      expect(client.getTable('folio_ledger_entry').size).toBe(1);
+
+      // Simulated failure -> ROLLBACK
+      await client.query('ROLLBACK;');
+
+      // Post-rollback: 0 rows and session variable restored
+      expect(client.getTable('folio_ledger_entry').size).toBe(0);
+      expect(client.currentTenantId).toBeNull();
+    });
+
+    it('proves nested SAVEPOINT and ROLLBACK TO SAVEPOINT selectively discard mutations', async () => {
+      const client = new InMemorySqlBackedDatabaseClient();
+      const testTenant = '6f9619ff-8b86-d011-b42d-00cf4fc964ff';
+
+      await client.query('BEGIN;');
+      await client.query(
+        `INSERT INTO reservation_master (tenant_id, reservation_id, status) VALUES ($1, $2, $3);`,
+        [testTenant, 'RES-ENF-1', 'INITIAL']
+      );
+
+      await client.query('SAVEPOINT sp1;');
+
+      await client.query(
+        `INSERT INTO reservation_master (tenant_id, reservation_id, status) VALUES ($1, $2, $3);`,
+        [testTenant, 'RES-ENF-2', 'TENTATIVE']
+      );
+
+      await client.query('ROLLBACK TO SAVEPOINT sp1;');
+
+      // RES-ENF-2 discarded, RES-ENF-1 retained
+      expect(client.getTable('reservation_master').has('RES-ENF-2')).toBe(false);
+      expect(client.getTable('reservation_master').has('RES-ENF-1')).toBe(true);
+
+      await client.query('COMMIT;');
+      expect(client.getTable('reservation_master').size).toBe(1);
+    });
+
+    it('proves SQL injection in tenantId is immediately rejected with RLS_INVALID_TENANT_CONTEXT', async () => {
+      const client = new InMemorySqlBackedDatabaseClient();
+      const maliciousContext = {
+        tenantId: "' OR '1'='1",
+        actorId: 'valid-actor',
+        roleCode: 'GENERAL_MANAGER',
+        allowedVknIds: ['vkn-1'],
+      };
+
+      await expect(
+        withTenantTransaction(client, maliciousContext, async () => 'ok')
+      ).rejects.toThrow(RlsInvalidTenantContextError);
+
+      await expect(
+        withTenantRlsTransaction(client, maliciousContext, async () => 'ok')
+      ).rejects.toThrow(RlsInvalidTenantContextError);
     });
   });
 

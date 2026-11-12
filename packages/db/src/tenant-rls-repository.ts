@@ -173,7 +173,19 @@ export class AppendOnlyLedgerMutationForbiddenError extends Error {
   }
 }
 
+export class RlsInvalidTenantContextError extends Error {
+  readonly code = 'RLS_INVALID_TENANT_CONTEXT';
+  readonly sqlstate = '42000';
+
+  constructor(message: string) {
+    super(`[RLS_INVALID_TENANT_CONTEXT] ${message}`);
+    this.name = 'RlsInvalidTenantContextError';
+  }
+}
+
 export class GistExclusionConflictError extends Error {
+  readonly code = '23P01';
+  readonly sqlstate = '23P01';
   readonly tableName?: string | undefined;
   readonly conflictDetails?: Record<string, unknown> | undefined;
 
@@ -208,6 +220,68 @@ export const APPEND_ONLY_TABLES: ReadonlySet<string> = new Set([
   'system_audit_merkle_log',
   'pos_fiscal_receipt_log',
 ]);
+
+/**
+ * Strict validator for tenant context.
+ * Prevents SQL injection tokens (single quotes, semicolons, comments)
+ * and enforces valid UUID structure.
+ */
+export function validateTenantContext(context: TenantRlsTransactionContext): void {
+  if (!context.tenantId || typeof context.tenantId !== 'string' || context.tenantId.trim() === '') {
+    throw new Error('TenantRlsTransactionContext requires a non-empty tenantId');
+  }
+
+  // Check for single quotes, semicolons, comments, or SQL injection payload
+  const hasSqlInjection =
+    context.tenantId.includes("'") ||
+    context.tenantId.includes('"') ||
+    context.tenantId.includes(';') ||
+    context.tenantId.includes('--') ||
+    context.tenantId.includes('/*') ||
+    context.tenantId.includes('*/');
+
+  const isValidUuid =
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(
+      context.tenantId
+    );
+
+  if (hasSqlInjection || !isValidUuid) {
+    throw new RlsInvalidTenantContextError(
+      `Invalid tenantId '${context.tenantId}': must be a valid UUID without SQL injection characters or single quotes.`
+    );
+  }
+
+  if (!context.actorId || typeof context.actorId !== 'string' || context.actorId.trim() === '') {
+    throw new Error('TenantRlsTransactionContext requires a non-empty actorId');
+  }
+
+  if (
+    context.actorId.includes("'") ||
+    context.actorId.includes('"') ||
+    context.actorId.includes(';') ||
+    context.actorId.includes('--')
+  ) {
+    throw new RlsInvalidTenantContextError(
+      `Invalid actorId '${context.actorId}': contains SQL injection tokens.`
+    );
+  }
+
+  if (Array.isArray(context.allowedVknIds)) {
+    for (const vkn of context.allowedVknIds) {
+      if (
+        typeof vkn !== 'string' ||
+        vkn.includes("'") ||
+        vkn.includes('"') ||
+        vkn.includes(';') ||
+        vkn.includes('--')
+      ) {
+        throw new RlsInvalidTenantContextError(
+          `Invalid allowedVknId '${vkn}': contains SQL injection tokens.`
+        );
+      }
+    }
+  }
+}
 
 /**
  * Validates statements executed under app_user transaction context.
@@ -262,7 +336,7 @@ export function validateAppUserStatement(sql: string): void {
 }
 
 // ============================================================================
-// withTenantRlsTransaction
+// withTenantRlsTransaction & withTenantTransaction
 // ============================================================================
 
 /**
@@ -275,13 +349,7 @@ export async function withTenantRlsTransaction<T>(
   context: TenantRlsTransactionContext,
   callback: (scopedClient: DatabaseQueryClient) => Promise<T>
 ): Promise<T> {
-  if (!context.tenantId || typeof context.tenantId !== 'string' || context.tenantId.trim() === '') {
-    throw new Error('TenantRlsTransactionContext requires a non-empty tenantId');
-  }
-
-  if (!context.actorId || typeof context.actorId !== 'string' || context.actorId.trim() === '') {
-    throw new Error('TenantRlsTransactionContext requires a non-empty actorId');
-  }
+  validateTenantContext(context);
 
   await client.query('BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;');
 
@@ -290,6 +358,41 @@ export async function withTenantRlsTransaction<T>(
     await client.query(`SET LOCAL app.current_tenant_id = '${context.tenantId}';`);
     await client.query(`SET LOCAL app.current_actor_id = '${context.actorId}';`);
     await client.query(`SET LOCAL app.allowed_vkn_ids = '${context.allowedVknIds.join(',')}';`);
+
+    const scopedClient: DatabaseQueryClient = {
+      query: async <R = unknown>(sql: string, params?: unknown[]): Promise<{ rows: R[] }> => {
+        validateAppUserStatement(sql);
+        return client.query<R>(sql, params);
+      },
+    };
+
+    const result = await callback(scopedClient);
+    await client.query('COMMIT;');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK;').catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Parameterized variant of withTenantRlsTransaction using SELECT set_config($1, $2, true).
+ * Strictly validates tenant UUID and VKN contexts to prevent SQL injection.
+ */
+export async function withTenantTransaction<T>(
+  client: DatabaseQueryClient,
+  context: TenantRlsTransactionContext,
+  callback: (scopedClient: DatabaseQueryClient) => Promise<T>
+): Promise<T> {
+  validateTenantContext(context);
+
+  await client.query('BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;');
+
+  try {
+    await client.query('SET LOCAL ROLE app_user;');
+    await client.query(`SELECT set_config('app.current_tenant_id', $1, true);`, [context.tenantId]);
+    await client.query(`SELECT set_config('app.current_actor_id', $1, true);`, [context.actorId]);
+    await client.query(`SELECT set_config('app.allowed_vkn_ids', $1, true);`, [context.allowedVknIds.join(',')]);
 
     const scopedClient: DatabaseQueryClient = {
       query: async <R = unknown>(sql: string, params?: unknown[]): Promise<{ rows: R[] }> => {
@@ -420,6 +523,22 @@ function evaluateWhereClause(
  *   a) unit_inventory_day_lock: (tenant_id, physical_unit_id, stay_date)
  *   b) spa_appointment_slot: 5D resource collision across overlapping [startAt, endAt) intervals
  */
+interface TxSnapshotFrame {
+  tablesSnapshot: Map<string, Map<string, Record<string, unknown>>>;
+  role: string | null;
+  tenantId: string | null;
+  actorId: string | null;
+  allowedVknIds: string[];
+  savepoints: Array<{
+    name: string;
+    tablesSnapshot: Map<string, Map<string, Record<string, unknown>>>;
+    role: string | null;
+    tenantId: string | null;
+    actorId: string | null;
+    allowedVknIds: string[];
+  }>;
+}
+
 export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
   public executedQueries: Array<{ sql: string; params?: unknown[] | undefined }> = [];
   public tables: Map<string, Map<string, Record<string, unknown>>> = new Map();
@@ -429,7 +548,36 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
   public currentActorId: string | null = null;
   public allowedVknIds: string[] = [];
 
+  private txStack: TxSnapshotFrame[] = [];
+
   constructor() {}
+
+  private cloneTables(
+    tables: Map<string, Map<string, Record<string, unknown>>>
+  ): Map<string, Map<string, Record<string, unknown>>> {
+    const cloned = new Map<string, Map<string, Record<string, unknown>>>();
+    for (const [tableName, rowMap] of tables.entries()) {
+      const clonedRowMap = new Map<string, Record<string, unknown>>();
+      for (const [rowKey, rowData] of rowMap.entries()) {
+        clonedRowMap.set(rowKey, structuredClone(rowData));
+      }
+      cloned.set(tableName, clonedRowMap);
+    }
+    return cloned;
+  }
+
+  private restoreTables(
+    snapshotTables: Map<string, Map<string, Record<string, unknown>>>
+  ): void {
+    this.tables.clear();
+    for (const [tableName, rowMap] of snapshotTables.entries()) {
+      const clonedRowMap = new Map<string, Record<string, unknown>>();
+      for (const [rowKey, rowData] of rowMap.entries()) {
+        clonedRowMap.set(rowKey, structuredClone(rowData));
+      }
+      this.tables.set(tableName, clonedRowMap);
+    }
+  }
 
   public getTable(tableName: string): Map<string, Record<string, unknown>> {
     const normalized = normalizeTableName(tableName);
@@ -444,6 +592,7 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
   public reset(): void {
     this.executedQueries = [];
     this.tables.clear();
+    this.txStack = [];
     this.currentRole = null;
     this.currentTenantId = null;
     this.currentActorId = null;
@@ -463,38 +612,184 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
     }
 
     // 1. Session & Transaction Control Statements
-    if (/^BEGIN/i.test(cleanSql)) {
-      return { rows: [] };
-    }
-    if (/^COMMIT/i.test(cleanSql)) {
-      return { rows: [] };
-    }
-    if (/^ROLLBACK/i.test(cleanSql)) {
+    if (/^BEGIN\b/i.test(cleanSql)) {
+      this.txStack.push({
+        tablesSnapshot: this.cloneTables(this.tables),
+        role: this.currentRole,
+        tenantId: this.currentTenantId,
+        actorId: this.currentActorId,
+        allowedVknIds: [...this.allowedVknIds],
+        savepoints: [],
+      });
       return { rows: [] };
     }
 
-    // 2. SET LOCAL Session Variables
+    if (/^(?:COMMIT|END)\b/i.test(cleanSql)) {
+      if (this.txStack.length > 0) {
+        const frame = this.txStack.pop()!;
+        this.currentRole = frame.role;
+        this.currentTenantId = frame.tenantId;
+        this.currentActorId = frame.actorId;
+        this.allowedVknIds = [...frame.allowedVknIds];
+      }
+      return { rows: [] };
+    }
+
+    if (/^ROLLBACK\b/i.test(cleanSql)) {
+      const rollbackToMatch = cleanSql.match(
+        /^ROLLBACK(?:\s+TRANSACTION)?\s+TO(?:\s+SAVEPOINT)?\s+([a-zA-Z0-9_"]+)/i
+      );
+      if (rollbackToMatch) {
+        const spName = rollbackToMatch[1]!.replace(/"/g, '').toLowerCase();
+        const currentFrame = this.txStack[this.txStack.length - 1];
+        if (!currentFrame) {
+          throw new Error(`[25P01] no transaction in progress for ROLLBACK TO SAVEPOINT ${spName}`);
+        }
+        const spIdx = currentFrame.savepoints.findIndex((s) => s.name === spName);
+        if (spIdx === -1) {
+          throw new Error(`[3B001] savepoint "${spName}" does not exist`);
+        }
+        const targetSp = currentFrame.savepoints[spIdx]!;
+        this.restoreTables(targetSp.tablesSnapshot);
+        this.currentRole = targetSp.role;
+        this.currentTenantId = targetSp.tenantId;
+        this.currentActorId = targetSp.actorId;
+        this.allowedVknIds = [...targetSp.allowedVknIds];
+        currentFrame.savepoints = currentFrame.savepoints.slice(0, spIdx + 1);
+        return { rows: [] };
+      }
+
+      if (this.txStack.length > 0) {
+        const frame = this.txStack.pop()!;
+        this.restoreTables(frame.tablesSnapshot);
+        this.currentRole = frame.role;
+        this.currentTenantId = frame.tenantId;
+        this.currentActorId = frame.actorId;
+        this.allowedVknIds = [...frame.allowedVknIds];
+      }
+      return { rows: [] };
+    }
+
+    const savepointMatch = cleanSql.match(/^SAVEPOINT\s+([a-zA-Z0-9_"]+)/i);
+    if (savepointMatch) {
+      const spName = savepointMatch[1]!.replace(/"/g, '').toLowerCase();
+      const currentFrame = this.txStack[this.txStack.length - 1];
+      if (!currentFrame) {
+        throw new Error(`[25001] SAVEPOINT can only be used in transaction blocks`);
+      }
+      const existingIdx = currentFrame.savepoints.findIndex((s) => s.name === spName);
+      if (existingIdx !== -1) {
+        currentFrame.savepoints.splice(existingIdx, 1);
+      }
+      currentFrame.savepoints.push({
+        name: spName,
+        tablesSnapshot: this.cloneTables(this.tables),
+        role: this.currentRole,
+        tenantId: this.currentTenantId,
+        actorId: this.currentActorId,
+        allowedVknIds: [...this.allowedVknIds],
+      });
+      return { rows: [] };
+    }
+
+    const releaseMatch = cleanSql.match(/^RELEASE(?:\s+SAVEPOINT)?\s+([a-zA-Z0-9_"]+)/i);
+    if (releaseMatch) {
+      const spName = releaseMatch[1]!.replace(/"/g, '').toLowerCase();
+      const currentFrame = this.txStack[this.txStack.length - 1];
+      if (!currentFrame) {
+        throw new Error(`[25001] RELEASE SAVEPOINT can only be used in transaction blocks`);
+      }
+      const spIdx = currentFrame.savepoints.findIndex((s) => s.name === spName);
+      if (spIdx === -1) {
+        throw new Error(`[3B001] savepoint "${spName}" does not exist`);
+      }
+      currentFrame.savepoints = currentFrame.savepoints.slice(0, spIdx);
+      return { rows: [] };
+    }
+
+    // 2. Parameterized or literal SELECT set_config(...)
+    const setConfigMatch = cleanSql.match(
+      /^SELECT\s+set_config\s*\(\s*['"]([^'"]+)['"]\s*,\s*(\$\d+|'[^']*'|"[^"]*"|[^,\)]+)\s*,\s*(true|false)\s*\)/i
+    );
+    if (setConfigMatch) {
+      const settingName = setConfigMatch[1]!.toLowerCase();
+      const rawVal = setConfigMatch[2]!.trim();
+      let resolvedVal: string;
+      if (/^\$(\d+)$/.test(rawVal)) {
+        const pIdx = parseInt(rawVal.slice(1), 10) - 1;
+        resolvedVal = params && params[pIdx] !== undefined && params[pIdx] !== null ? String(params[pIdx]) : '';
+      } else if (
+        (rawVal.startsWith("'") && rawVal.endsWith("'")) ||
+        (rawVal.startsWith('"') && rawVal.endsWith('"'))
+      ) {
+        resolvedVal = rawVal.slice(1, -1).replace(/''/g, "'");
+      } else {
+        resolvedVal = rawVal;
+      }
+
+      if (settingName === 'app.current_tenant_id') {
+        this.currentTenantId = resolvedVal;
+      } else if (settingName === 'app.current_actor_id') {
+        this.currentActorId = resolvedVal;
+      } else if (settingName === 'app.allowed_vkn_ids') {
+        this.allowedVknIds = resolvedVal ? resolvedVal.split(',').filter(Boolean) : [];
+      } else if (settingName === 'role' || settingName === 'app.current_role') {
+        this.currentRole = resolvedVal;
+      }
+      return { rows: [{ set_config: resolvedVal }] as T[] };
+    }
+
+    // SELECT current_setting(...)
+    const currentSettingMatch = cleanSql.match(
+      /^SELECT\s+current_setting\s*\(\s*['"]([^'"]+)['"]\s*(?:,\s*(true|false))?\s*\)/i
+    );
+    if (currentSettingMatch) {
+      const settingName = currentSettingMatch[1]!.toLowerCase();
+      let val: string | null = null;
+      if (settingName === 'app.current_tenant_id') val = this.currentTenantId;
+      else if (settingName === 'app.current_actor_id') val = this.currentActorId;
+      else if (settingName === 'app.allowed_vkn_ids') val = this.allowedVknIds.join(',');
+      else if (settingName === 'role' || settingName === 'app.current_role') val = this.currentRole;
+      return { rows: [{ current_setting: val }] as T[] };
+    }
+
+    // 3. SET LOCAL Session Variables
     const setRoleMatch = cleanSql.match(/SET\s+LOCAL\s+ROLE\s+([a-zA-Z0-9_]+)/i);
     if (setRoleMatch) {
       this.currentRole = setRoleMatch[1]!;
       return { rows: [] };
     }
 
-    const setTenantMatch = cleanSql.match(/SET\s+LOCAL\s+app\.current_tenant_id\s*=\s*'([^']*)'/i);
+    const setTenantMatch = cleanSql.match(/SET\s+LOCAL\s+app\.current_tenant_id\s*=\s*(?:'([^']*)'|\$(\d+))/i);
     if (setTenantMatch) {
-      this.currentTenantId = setTenantMatch[1]!;
+      if (setTenantMatch[2]) {
+        const pIdx = parseInt(setTenantMatch[2], 10) - 1;
+        this.currentTenantId = params && params[pIdx] !== undefined ? String(params[pIdx]) : null;
+      } else {
+        this.currentTenantId = setTenantMatch[1]!;
+      }
       return { rows: [] };
     }
 
-    const setActorMatch = cleanSql.match(/SET\s+LOCAL\s+app\.current_actor_id\s*=\s*'([^']*)'/i);
+    const setActorMatch = cleanSql.match(/SET\s+LOCAL\s+app\.current_actor_id\s*=\s*(?:'([^']*)'|\$(\d+))/i);
     if (setActorMatch) {
-      this.currentActorId = setActorMatch[1]!;
+      if (setActorMatch[2]) {
+        const pIdx = parseInt(setActorMatch[2], 10) - 1;
+        this.currentActorId = params && params[pIdx] !== undefined ? String(params[pIdx]) : null;
+      } else {
+        this.currentActorId = setActorMatch[1]!;
+      }
       return { rows: [] };
     }
 
-    const setVknMatch = cleanSql.match(/SET\s+LOCAL\s+app\.allowed_vkn_ids\s*=\s*'([^']*)'/i);
+    const setVknMatch = cleanSql.match(/SET\s+LOCAL\s+app\.allowed_vkn_ids\s*=\s*(?:'([^']*)'|\$(\d+))/i);
     if (setVknMatch) {
-      this.allowedVknIds = setVknMatch[1]!.split(',').filter(Boolean);
+      const raw = setVknMatch[2]
+        ? (params && params[parseInt(setVknMatch[2], 10) - 1] !== undefined
+            ? String(params[parseInt(setVknMatch[2], 10) - 1])
+            : '')
+        : setVknMatch[1]!;
+      this.allowedVknIds = raw.split(',').filter(Boolean);
       return { rows: [] };
     }
 
@@ -557,8 +852,16 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
         rowKey = String(row.reservation_id);
       } else if (tableName === 'unit_inventory_day_lock') {
         rowKey = String(row.lock_id ?? `${String(row.physical_unit_id)}_${String(row.stay_date)}`);
-      } else if (tableName === 'reservation_stay_occupant' && row.stay_id) {
-        rowKey = String(row.stay_id);
+      } else if (tableName === 'reservation_stay_occupant') {
+        rowKey = String(row.stay_id ?? row.id ?? `${String(row.reservation_id ?? '')}_${String(row.unit_id ?? row.physical_unit_id ?? '')}_${String(row.arrival_date ?? '')}`);
+      } else if (tableName === 'spa_appointment_booking') {
+        rowKey = String(row.booking_id ?? row.appointment_id ?? row.id ?? `${String(row.therapist_user_id ?? '')}_${String(row.appointment_start_ts ?? '')}`);
+      } else if (tableName === 'spa_booking_therapist_lock') {
+        rowKey = String(row.lock_id ?? row.id ?? `${String(row.therapist_user_id ?? '')}_${String(row.locked_start_ts ?? '')}`);
+      } else if (tableName === 'spa_booking_equipment_lock') {
+        rowKey = String(row.lock_id ?? row.id ?? `${String(row.equipment_asset_id ?? '')}_${String(row.locked_start_ts ?? '')}`);
+      } else if (tableName === 'ts_election_stay_allocation') {
+        rowKey = String(row.allocation_id ?? row.id ?? `${String(row.unit_id ?? '')}_${String(row.check_in_date ?? '')}`);
       } else if (tableName === 'night_audit_run_log' && row.audit_run_id) {
         rowKey = String(row.audit_run_id);
       } else if (tableName === 'pos_check_header' && row.check_id) {
@@ -723,21 +1026,28 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
   /**
    * Enforces PostgreSQL GiST exclusion checks in memory:
    * 1. unit_inventory_day_lock: EXCLUDE USING gist (tenant_id =, physical_unit_id =, stay_date =)
-   * 2. spa_appointment_slot: 5D resource collision across overlapping [startAt, endAt)
+   * 2. spa_appointment_booking (spa_appointment_therapist_excl): (therapist_user_id WITH =, tstzrange WITH &&)
+   * 3. spa_appointment_booking (spa_appointment_cabin_excl): (cabin_id WITH =, tstzrange WITH &&)
+   * 4. spa_booking_therapist_lock (spa_therapist_lock_excl): (therapist_user_id WITH =, tstzrange WITH &&)
+   * 5. spa_booking_equipment_lock (spa_equipment_lock_excl): (equipment_asset_id WITH =, tstzrange WITH &&)
+   * 6. reservation_stay_occupant (unit_stay_occupant_excl): (unit_id WITH =, daterange WITH &&)
+   * 7. ts_election_stay_allocation (ts_election_stay_excl): (unit_id WITH =, daterange WITH &&)
+   * 8. spa_appointment_slot: 5D resource collision across overlapping [startAt, endAt)
    */
   private enforceGistExclusions(
     tableName: string,
     newRow: Record<string, unknown>,
     currentKey?: string
   ): void {
+    const tableMap = this.getTable(tableName);
+    const tenantId = String(newRow.tenant_id ?? newRow.tenantId ?? this.currentTenantId ?? '');
+
     // Check 1: unit_inventory_day_lock
     if (tableName === 'unit_inventory_day_lock') {
-      const lockMap = this.getTable('unit_inventory_day_lock');
-      const tenantId = String(newRow.tenant_id ?? newRow.tenantId ?? this.currentTenantId ?? '');
       const unitId = String(newRow.physical_unit_id ?? newRow.physicalUnitId ?? '');
       const stayDate = String(newRow.stay_date ?? newRow.stayDate ?? '');
 
-      for (const [key, existing] of lockMap.entries()) {
+      for (const [key, existing] of tableMap.entries()) {
         if (currentKey && key === currentKey) continue;
 
         const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
@@ -746,7 +1056,7 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
 
         if (existTenant === tenantId && existUnit === unitId && existDate === stayDate) {
           throw new GistExclusionConflictError(
-            `GiST exclusion conflict on unit_inventory_day_lock: physical unit '${unitId}' is already locked for stay date '${stayDate}' (tenant '${tenantId}'). Double-booking prohibited.`,
+            `[23P01] GiST exclusion conflict on unit_inventory_day_lock: physical unit '${unitId}' is already locked for stay date '${stayDate}' (tenant '${tenantId}'). Double-booking prohibited.`,
             'unit_inventory_day_lock',
             { tenantId, physicalUnitId: unitId, stayDate }
           );
@@ -754,14 +1064,234 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
       }
     }
 
-    // Check 2: spa_appointment_slot & spa_appointment_booking
-    if (tableName === 'spa_appointment_slot' || tableName === 'spa_appointment_booking') {
-      const spaMap = this.getTable(tableName);
-      const tenantId = String(newRow.tenant_id ?? newRow.tenantId ?? this.currentTenantId ?? '');
-      const appointmentId = String(newRow.appointment_id ?? newRow.appointmentId ?? '');
+    // Check 2: Canonical Constraint 1 & 2: spa_appointment_booking
+    if (tableName === 'spa_appointment_booking') {
+      const bookingId = String(newRow.booking_id ?? newRow.appointment_id ?? newRow.id ?? '');
+      const startRaw = String(newRow.appointment_start_ts ?? newRow.appointmentStartTs ?? newRow.start_at_iso ?? newRow.start_at ?? '');
+      const endRaw = String(newRow.appointment_end_ts ?? newRow.appointmentEndTs ?? newRow.end_at_iso ?? newRow.end_at ?? '');
+      const newStart = Date.parse(startRaw);
+      const newEnd = Date.parse(endRaw);
 
-      const startRaw = String(newRow.start_at_iso ?? newRow.startAtIso ?? newRow.start_at ?? newRow.appointment_start_ts ?? '');
-      const endRaw = String(newRow.end_at_iso ?? newRow.endAtIso ?? newRow.end_at ?? newRow.appointment_end_ts ?? '');
+      if (!Number.isNaN(newStart) && !Number.isNaN(newEnd)) {
+        const newTherapist = String(newRow.therapist_user_id ?? newRow.therapistUserId ?? newRow.therapist_id ?? newRow.therapistId ?? '');
+        const newCabin = String(newRow.cabin_id ?? newRow.cabinId ?? newRow.room_id ?? newRow.roomId ?? '');
+
+        for (const [key, existing] of tableMap.entries()) {
+          if (currentKey && key === currentKey) continue;
+          const existBookingId = String(existing.booking_id ?? existing.appointment_id ?? existing.id ?? '');
+          if (bookingId && existBookingId && bookingId === existBookingId) continue;
+
+          const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
+          if (existTenant && tenantId && existTenant !== tenantId) continue;
+
+          const existStartRaw = String(existing.appointment_start_ts ?? existing.appointmentStartTs ?? existing.start_at_iso ?? existing.start_at ?? '');
+          const existEndRaw = String(existing.appointment_end_ts ?? existing.appointmentEndTs ?? existing.end_at_iso ?? existing.end_at ?? '');
+          const existStart = Date.parse(existStartRaw);
+          const existEnd = Date.parse(existEndRaw);
+          if (Number.isNaN(existStart) || Number.isNaN(existEnd)) continue;
+
+          // Half-open interval overlap check: [startA, endA) and [startB, endB) overlap if startA < endB && startB < endA
+          const overlaps = newStart < existEnd && existStart < newEnd;
+          if (!overlaps) continue;
+
+          // 1. Therapist overlap -> spa_appointment_therapist_excl
+          const existTherapist = String(existing.therapist_user_id ?? existing.therapistUserId ?? existing.therapist_id ?? existing.therapistId ?? '');
+          if (newTherapist && existTherapist && newTherapist === existTherapist) {
+            throw new GistExclusionConflictError(
+              `[23P01] GiST exclusion constraint violation: spa_appointment_therapist_excl on table spa_appointment_booking for therapist '${newTherapist}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+              'spa_appointment_booking',
+              { constraint: 'spa_appointment_therapist_excl', therapistUserId: newTherapist, overlappingInterval: [startRaw, endRaw] }
+            );
+          }
+
+          // 2. Cabin overlap -> spa_appointment_cabin_excl
+          const existCabin = String(existing.cabin_id ?? existing.cabinId ?? existing.room_id ?? existing.roomId ?? '');
+          if (newCabin && existCabin && newCabin === existCabin) {
+            throw new GistExclusionConflictError(
+              `[23P01] GiST exclusion constraint violation: spa_appointment_cabin_excl on table spa_appointment_booking for cabin '${newCabin}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+              'spa_appointment_booking',
+              { constraint: 'spa_appointment_cabin_excl', cabinId: newCabin, overlappingInterval: [startRaw, endRaw] }
+            );
+          }
+        }
+      }
+    }
+
+    // Check 3: Canonical Constraint 3: spa_booking_therapist_lock
+    if (tableName === 'spa_booking_therapist_lock') {
+      const lockId = String(newRow.lock_id ?? newRow.id ?? '');
+      const startRaw = String(newRow.locked_start_ts ?? newRow.lockedStartTs ?? newRow.start_at_iso ?? newRow.start_ts ?? '');
+      const endRaw = String(newRow.locked_end_ts ?? newRow.lockedEndTs ?? newRow.end_at_iso ?? newRow.end_ts ?? '');
+      const newStart = Date.parse(startRaw);
+      const newEnd = Date.parse(endRaw);
+
+      if (!Number.isNaN(newStart) && !Number.isNaN(newEnd)) {
+        const newTherapist = String(newRow.therapist_user_id ?? newRow.therapistUserId ?? newRow.therapist_id ?? newRow.therapistId ?? '');
+
+        for (const [key, existing] of tableMap.entries()) {
+          if (currentKey && key === currentKey) continue;
+          const existLockId = String(existing.lock_id ?? existing.id ?? '');
+          if (lockId && existLockId && lockId === existLockId) continue;
+
+          const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
+          if (existTenant && tenantId && existTenant !== tenantId) continue;
+
+          const existStartRaw = String(existing.locked_start_ts ?? existing.lockedStartTs ?? existing.start_at_iso ?? existing.start_ts ?? '');
+          const existEndRaw = String(existing.locked_end_ts ?? existing.lockedEndTs ?? existing.end_at_iso ?? existing.end_ts ?? '');
+          const existStart = Date.parse(existStartRaw);
+          const existEnd = Date.parse(existEndRaw);
+          if (Number.isNaN(existStart) || Number.isNaN(existEnd)) continue;
+
+          const overlaps = newStart < existEnd && existStart < newEnd;
+          if (!overlaps) continue;
+
+          const existTherapist = String(existing.therapist_user_id ?? existing.therapistUserId ?? existing.therapist_id ?? existing.therapistId ?? '');
+          if (newTherapist && existTherapist && newTherapist === existTherapist) {
+            throw new GistExclusionConflictError(
+              `[23P01] GiST exclusion constraint violation: spa_therapist_lock_excl on table spa_booking_therapist_lock for therapist '${newTherapist}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+              'spa_booking_therapist_lock',
+              { constraint: 'spa_therapist_lock_excl', therapistUserId: newTherapist, overlappingInterval: [startRaw, endRaw] }
+            );
+          }
+        }
+      }
+    }
+
+    // Check 4: Canonical Constraint 4: spa_booking_equipment_lock
+    if (tableName === 'spa_booking_equipment_lock') {
+      const lockId = String(newRow.lock_id ?? newRow.id ?? '');
+      const startRaw = String(newRow.locked_start_ts ?? newRow.lockedStartTs ?? newRow.start_at_iso ?? newRow.start_ts ?? '');
+      const endRaw = String(newRow.locked_end_ts ?? newRow.lockedEndTs ?? newRow.end_at_iso ?? newRow.end_ts ?? '');
+      const newStart = Date.parse(startRaw);
+      const newEnd = Date.parse(endRaw);
+
+      if (!Number.isNaN(newStart) && !Number.isNaN(newEnd)) {
+        const newEquipment = String(newRow.equipment_asset_id ?? newRow.equipmentAssetId ?? newRow.equipment_id ?? newRow.equipmentId ?? '');
+
+        for (const [key, existing] of tableMap.entries()) {
+          if (currentKey && key === currentKey) continue;
+          const existLockId = String(existing.lock_id ?? existing.id ?? '');
+          if (lockId && existLockId && lockId === existLockId) continue;
+
+          const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
+          if (existTenant && tenantId && existTenant !== tenantId) continue;
+
+          const existStartRaw = String(existing.locked_start_ts ?? existing.lockedStartTs ?? existing.start_at_iso ?? existing.start_ts ?? '');
+          const existEndRaw = String(existing.locked_end_ts ?? existing.lockedEndTs ?? existing.end_at_iso ?? existing.end_ts ?? '');
+          const existStart = Date.parse(existStartRaw);
+          const existEnd = Date.parse(existEndRaw);
+          if (Number.isNaN(existStart) || Number.isNaN(existEnd)) continue;
+
+          const overlaps = newStart < existEnd && existStart < newEnd;
+          if (!overlaps) continue;
+
+          const existEquipment = String(existing.equipment_asset_id ?? existing.equipmentAssetId ?? existing.equipment_id ?? existing.equipmentId ?? '');
+          if (newEquipment && existEquipment && newEquipment === existEquipment) {
+            throw new GistExclusionConflictError(
+              `[23P01] GiST exclusion constraint violation: spa_equipment_lock_excl on table spa_booking_equipment_lock for equipment '${newEquipment}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+              'spa_booking_equipment_lock',
+              { constraint: 'spa_equipment_lock_excl', equipmentAssetId: newEquipment, overlappingInterval: [startRaw, endRaw] }
+            );
+          }
+        }
+      }
+    }
+
+    // Check 5: Canonical Constraint 5: reservation_stay_occupant (unit_stay_occupant_excl)
+    if (tableName === 'reservation_stay_occupant') {
+      const stayId = String(newRow.stay_id ?? newRow.id ?? '');
+      const arrivalRaw = String(newRow.arrival_date ?? newRow.arrivalDate ?? newRow.check_in_date ?? newRow.checkInDate ?? '');
+      const departureRaw = String(newRow.departure_date ?? newRow.departureDate ?? newRow.check_out_date ?? newRow.checkOutDate ?? '');
+
+      if (arrivalRaw && departureRaw) {
+        const newArrival = Date.parse(arrivalRaw);
+        const newDeparture = Date.parse(departureRaw);
+
+        if (!Number.isNaN(newArrival) && !Number.isNaN(newDeparture)) {
+          const newUnit = String(newRow.unit_id ?? newRow.unitId ?? newRow.physical_unit_id ?? newRow.physicalUnitId ?? '');
+
+          for (const [key, existing] of tableMap.entries()) {
+            if (currentKey && key === currentKey) continue;
+            const existStayId = String(existing.stay_id ?? existing.id ?? '');
+            if (stayId && existStayId && stayId === existStayId) continue;
+
+            const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
+            if (existTenant && tenantId && existTenant !== tenantId) continue;
+
+            const existArrivalRaw = String(existing.arrival_date ?? existing.arrivalDate ?? existing.check_in_date ?? existing.checkInDate ?? '');
+            const existDepartureRaw = String(existing.departure_date ?? existing.departureDate ?? existing.check_out_date ?? existing.checkOutDate ?? '');
+            if (!existArrivalRaw || !existDepartureRaw) continue;
+
+            const existArrival = Date.parse(existArrivalRaw);
+            const existDeparture = Date.parse(existDepartureRaw);
+            if (Number.isNaN(existArrival) || Number.isNaN(existDeparture)) continue;
+
+            const overlaps = newArrival < existDeparture && existArrival < newDeparture;
+            if (!overlaps) continue;
+
+            const existUnit = String(existing.unit_id ?? existing.unitId ?? existing.physical_unit_id ?? existing.physicalUnitId ?? '');
+            if (newUnit && existUnit && newUnit === existUnit) {
+              throw new GistExclusionConflictError(
+                `[23P01] GiST exclusion constraint violation: unit_stay_occupant_excl on table reservation_stay_occupant for unit '${newUnit}' during overlapping dates [${arrivalRaw}, ${departureRaw}) vs existing [${existArrivalRaw}, ${existDepartureRaw}).`,
+                'reservation_stay_occupant',
+                { constraint: 'unit_stay_occupant_excl', unitId: newUnit, overlappingInterval: [arrivalRaw, departureRaw] }
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // Check 6: Canonical Constraint 6: ts_election_stay_allocation (ts_election_stay_excl)
+    if (tableName === 'ts_election_stay_allocation') {
+      const allocId = String(newRow.allocation_id ?? newRow.id ?? '');
+      const checkInRaw = String(newRow.check_in_date ?? newRow.checkInDate ?? newRow.arrival_date ?? newRow.arrivalDate ?? '');
+      const checkOutRaw = String(newRow.check_out_date ?? newRow.checkOutDate ?? newRow.departure_date ?? newRow.departureDate ?? '');
+
+      if (checkInRaw && checkOutRaw) {
+        const newCheckIn = Date.parse(checkInRaw);
+        const newCheckOut = Date.parse(checkOutRaw);
+
+        if (!Number.isNaN(newCheckIn) && !Number.isNaN(newCheckOut)) {
+          const newUnit = String(newRow.unit_id ?? newRow.unitId ?? newRow.physical_unit_id ?? newRow.physicalUnitId ?? '');
+
+          for (const [key, existing] of tableMap.entries()) {
+            if (currentKey && key === currentKey) continue;
+            const existAllocId = String(existing.allocation_id ?? existing.id ?? '');
+            if (allocId && existAllocId && allocId === existAllocId) continue;
+
+            const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
+            if (existTenant && tenantId && existTenant !== tenantId) continue;
+
+            const existCheckInRaw = String(existing.check_in_date ?? existing.checkInDate ?? existing.arrival_date ?? existing.arrivalDate ?? '');
+            const existCheckOutRaw = String(existing.check_out_date ?? existing.checkOutDate ?? existing.departure_date ?? existing.departureDate ?? '');
+            if (!existCheckInRaw || !existCheckOutRaw) continue;
+
+            const existCheckIn = Date.parse(existCheckInRaw);
+            const existCheckOut = Date.parse(existCheckOutRaw);
+            if (Number.isNaN(existCheckIn) || Number.isNaN(existCheckOut)) continue;
+
+            const overlaps = newCheckIn < existCheckOut && existCheckIn < newCheckOut;
+            if (!overlaps) continue;
+
+            const existUnit = String(existing.unit_id ?? existing.unitId ?? existing.physical_unit_id ?? existing.physicalUnitId ?? '');
+            if (newUnit && existUnit && newUnit === existUnit) {
+              throw new GistExclusionConflictError(
+                `[23P01] GiST exclusion constraint violation: ts_election_stay_excl on table ts_election_stay_allocation for unit '${newUnit}' during overlapping dates [${checkInRaw}, ${checkOutRaw}) vs existing [${existCheckInRaw}, ${existCheckOutRaw}).`,
+                'ts_election_stay_allocation',
+                { constraint: 'ts_election_stay_excl', unitId: newUnit, overlappingInterval: [checkInRaw, checkOutRaw] }
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // Check 7: 5D resource collision on spa_appointment_slot
+    if (tableName === 'spa_appointment_slot') {
+      const appointmentId = String(newRow.appointment_id ?? newRow.appointmentId ?? '');
+      const startRaw = String(newRow.start_at_iso ?? newRow.startAtIso ?? newRow.start_at ?? '');
+      const endRaw = String(newRow.end_at_iso ?? newRow.endAtIso ?? newRow.end_at ?? '');
       const newStart = Date.parse(startRaw);
       const newEnd = Date.parse(endRaw);
 
@@ -774,7 +1304,7 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
       const newEquipment = (newRow.equipment_id ?? newRow.equipmentId ?? newRow.equipment_asset_id ?? '') as string;
       const newFamilyBath = (newRow.family_bath_unit_id ?? newRow.familyBathUnitId ?? '') as string;
 
-      for (const [key, existing] of spaMap.entries()) {
+      for (const [key, existing] of tableMap.entries()) {
         if (currentKey && key === currentKey) continue;
         const existApptId = String(existing.appointment_id ?? existing.appointmentId ?? '');
         if (appointmentId && existApptId && appointmentId === existApptId) continue;
@@ -782,12 +1312,8 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
         const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
         if (existTenant !== tenantId) continue;
 
-        const existStartRaw = String(
-          existing.start_at_iso ?? existing.startAtIso ?? existing.start_at ?? existing.appointment_start_ts ?? ''
-        );
-        const existEndRaw = String(
-          existing.end_at_iso ?? existing.endAtIso ?? existing.end_at ?? existing.appointment_end_ts ?? ''
-        );
+        const existStartRaw = String(existing.start_at_iso ?? existing.startAtIso ?? existing.start_at ?? '');
+        const existEndRaw = String(existing.end_at_iso ?? existing.endAtIso ?? existing.end_at ?? '');
         const existStart = Date.parse(existStartRaw);
         const existEnd = Date.parse(existEndRaw);
 

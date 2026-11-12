@@ -1101,6 +1101,8 @@ model reservation_stay_occupant {
   kbs_arrival_status       String   @default("PENDING") @db.VarChar(24)
   kbs_departure_status     String   @default("NOT_DEPARTED") @db.VarChar(24)
   kbs_reference_uuid       String?  @db.Uuid
+  occupant_status          String   @default("IN_HOUSE") @db.VarChar(24)
+  business_date            DateTime? @db.Date
 
   reservation              reservation_master @relation(fields: [reservation_id], references: [reservation_id], onDelete: Cascade)
   profile                  golden_profile     @relation(fields: [profile_id], references: [profile_id], onDelete: Cascade)
@@ -1212,6 +1214,13 @@ model folio_ledger_entry {
   tcmb_fx_rate               Decimal  @default("1.000000") @db.Decimal(18, 6)
   reverses_entry_id          String?  @db.Uuid
   prior_okc_receipt_ref      String?  @db.VarChar(64)
+  unit_id                    String?  @db.Uuid
+  transaction_group          String?  @default("ROOM_REVENUE") @db.VarChar(32)
+  is_revenue                 Boolean  @default(true)
+  is_operating_expense       Boolean  @default(false)
+  debit_amount_try           Decimal? @default("0.00") @db.Decimal(18, 2)
+  credit_amount_try          Decimal? @default("0.00") @db.Decimal(18, 2)
+  amount_net_try             Decimal? @default("0.00") @db.Decimal(18, 2)
 
   folio_window               folio_window @relation(fields: [folio_window_id], references: [folio_window_id], onDelete: Cascade)
 
@@ -1299,6 +1308,8 @@ model guest_concierge_request {
   linked_cmms_wo_id  String?  @db.Uuid
   sla_due_at         DateTime @db.Timestamptz(6)
   request_status     String   @default("OPEN") @db.VarChar(24)
+  pulse_score_1to5   Decimal? @db.Decimal(3, 2)
+  business_date      DateTime? @db.Date
   @@index([tenant_id])
   @@map("guest_concierge_request")
 }
@@ -1332,6 +1343,8 @@ model bell_luggage_custody_tag {
   in_transit_at          DateTime? @db.Timestamptz(6)
   room_delivered_at      DateTime? @db.Timestamptz(6)
   delivered_photo_uri    String?   @db.Text
+  delivered_at           DateTime? @db.Timestamptz(6)
+  business_date          DateTime? @db.Date
   is_experiment          Boolean   @default(false)
   is_reconstructed       Boolean   @default(false)
   @@index([tenant_id])
@@ -1429,6 +1442,9 @@ model city_ledger_ar_settlement {
   konaklama_vergisi_excluded_try  Decimal @default("0.00") @db.Decimal(18, 2)
   kur_farki_settlement_mode       String  @default("OUTBOUND_LEHTE_EFATURA") @db.VarChar(40)
   kur_farki_invoice_id            String? @db.Uuid
+  open_balance_try                Decimal? @default("0.00") @db.Decimal(18, 2)
+  settlement_status               String?  @default("OPEN_RECEIVABLE") @db.VarChar(24)
+  invoice_date                    DateTime? @db.Date
   @@index([tenant_id])
   @@map("city_ledger_ar_settlement")
 }
@@ -1548,6 +1564,7 @@ model ts_opc_lead_tour {
   gift_voucher_barcode       String?          @unique @db.VarChar(32)
   gift_ikram_cost_try        Decimal          @default(0.00) @db.Decimal(18, 2)
   soft_hold_expires_at       DateTime?        @db.Timestamptz(6)
+  business_date              DateTime?        @db.Date
   created_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
   @@index([tenant_id])
@@ -1597,6 +1614,8 @@ model timeshare_deed_contract {
   cooling_off_ends_at        DateTime         @db.Timestamptz(6)
   estate_escrow_hold         Boolean          @default(false)
   contract_status            String           @default("COOLING_OFF_LOCKED") @db.VarChar(32)
+  contract_id                String?          @db.Uuid
+  signing_date               DateTime?        @db.Date
 
   @@unique([tenant_id, contract_no])
   @@index([tenant_id])
@@ -1996,6 +2015,8 @@ model pos_check_header {
   settlement_tender          String?          @db.VarChar(32)
   ikram_target_dept_no       Int?             @db.SmallInt
   voluntary_tip_amt_try      Decimal          @default(0.00) @db.Decimal(18, 2)
+  check_id                   String?          @db.Uuid
+  outlet_id                  String?          @db.Uuid
 
 
   check_lines                pos_check_line[]
@@ -2041,6 +2062,7 @@ model pos_kds_ticket_state {
   kds_station_code           String           @db.VarChar(24)
   kds_status                 String           @default("HOLD_SYNC") @db.VarChar(24)
   fired_at                   DateTime?        @db.Timestamptz(6)
+  bumped_at                  DateTime?        @db.Timestamptz(6)
   bumped_ready_at            DateTime?        @db.Timestamptz(6)
   expo_ready_at              DateTime?        @db.Timestamptz(6)
   table_delivered_at         DateTime?        @db.Timestamptz(6)
@@ -2066,6 +2088,8 @@ model buffet_pan_replenishment_log {
   issued_weight_kg           Decimal          @db.Decimal(10, 3)
   usable_chiller_return_kg   Decimal          @default(0.000) @db.Decimal(10, 3)
   discarded_waste_kg         Decimal          @default(0.000) @db.Decimal(10, 3)
+  leftover_weight_kg         Decimal?         @default(0.000) @db.Decimal(10, 3)
+  prepared_weight_kg         Decimal?         @default(0.000) @db.Decimal(10, 3)
 
   @@index([tenant_id])
   @@map("buffet_pan_replenishment_log")
@@ -2175,6 +2199,10 @@ model wms_stock_movement_ledger {
   movement_type              String           @db.VarChar(24)
   qty_delta_stock_uom        Decimal          @db.Decimal(18, 4)
   weighted_avg_unit_cost     Decimal          @db.Decimal(18, 4)
+  item_id                    String?          @db.Uuid
+  actual_consumption_qty     Decimal?         @default("0.0000") @db.Decimal(18, 4)
+  theoretical_recipe_qty     Decimal?         @default("0.0000") @db.Decimal(18, 4)
+  business_date              DateTime?        @db.Date
   occurred_at                DateTime         @default(now()) @db.Timestamptz(6)
 
   @@index([tenant_id])
@@ -2212,6 +2240,10 @@ model spa_cabin_resource {
   capability_tags            String[]        
   aile_banyosu_state         String           @default("READY_INSPECTED") @db.VarChar(32)
   pull_cord_tested_ok        Boolean          @default(true)
+  suite_id                   String?          @db.Uuid
+  refill_completed_at        DateTime?        @db.Timestamptz(6)
+  drain_started_at           DateTime?        @db.Timestamptz(6)
+  recorded_date              DateTime?        @db.Date
 
 
   spa_appointments           spa_appointment_booking[]
@@ -2290,6 +2322,8 @@ model spa_appointment_booking {
   fatigue_points_score       Decimal          @default(2.00) @db.Decimal(4, 2)
   health_intake_signed       Boolean          @default(false)
   booking_status             String           @default("BOOKED") @db.VarChar(24)
+  service_duration_minutes   Int?             @db.Integer
+  appointment_date           DateTime?        @db.Date
   is_experiment              Boolean          @default(false)
   is_reconstructed           Boolean          @default(false)
 
@@ -2518,6 +2552,8 @@ model hk_room_cleaning_task {
   sleep_skip_discrepancy     String           @default("NONE") @db.VarChar(16)
   dnd_door_photo_uri         String?          @db.Text
   task_status                String           @default("QUEUED") @db.VarChar(24)
+  task_id                    String?          @db.Uuid
+  task_kind                  String?          @db.VarChar(32)
   queued_at                  DateTime         @default(now()) @db.Timestamptz(6)
   strip_done_at              DateTime?        @db.Timestamptz(6)
   clean_started_at           DateTime?        @db.Timestamptz(6)
@@ -2578,6 +2614,9 @@ model cmms_engineering_work_order {
   assigned_tech_user_id      String?          @db.Uuid
   wo_status                  String           @default("OPEN") @db.VarChar(24)
   spawned_post_repair_hk     String?          @db.Uuid
+  order_id                   String?          @db.Uuid
+  order_status               String?          @db.VarChar(24)
+  target_sla_at              DateTime?        @db.Timestamptz(6)
 
   @@index([tenant_id])
   @@map("cmms_engineering_work_order")
@@ -2596,6 +2635,10 @@ model engineering_legionella_and_energy_log {
   electricity_kwh            Decimal?         @db.Decimal(14, 2)
   geothermal_intake_m3       Decimal?         @db.Decimal(14, 2)
   sorted_waste_kg            Decimal?         @db.Decimal(12, 2)
+  loop_code                  String?          @db.VarChar(32)
+  heat_transfer_coefficient_actual Decimal?   @db.Decimal(10, 4)
+  heat_transfer_coefficient_design Decimal?   @db.Decimal(10, 4)
+  recorded_at                DateTime?        @db.Timestamptz(6)
 
   @@index([tenant_id])
   @@map("engineering_legionella_and_energy_log")
@@ -2615,6 +2658,8 @@ model utility_sub_meter_reading {
   checkout_photo_uri         String?          @db.Text
   distributor_unit_cost      Decimal          @db.Decimal(12, 4)
   routed_folio_window_id     String?          @db.Uuid
+  delta_kwh_consumed         Decimal?         @default("0.00") @db.Decimal(14, 2)
+  business_date              DateTime?        @db.Date
 
   @@index([tenant_id])
   @@map("utility_sub_meter_reading")
@@ -2784,6 +2829,8 @@ model hr_pdks_attendance_punch {
   clock_out_ts               DateTime?        @db.Timestamptz(6)
   overtime_disposition       String?          @default("NONE") @db.VarChar(24)
   sgk_e_rapor_leave_ref      String?          @db.VarChar(32)
+  overtime_hours_ytd         Decimal?         @default("0.00") @db.Decimal(8, 2)
+  attendance_year            Int?             @db.SmallInt
 
   @@index([tenant_id])
   @@map("hr_pdks_attendance_punch")
