@@ -1,4 +1,8 @@
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import {
+  getRouterStateSynchronizer,
+  getDefaultStatefulResortDb,
+} from '@panoptesh/edge-api-server';
 import { GuestAndOwnerSuperAppScreen } from '@panoptesh/guest-owner-superapp';
 import { HrPdksAndKvkkScreen } from './CommercialAndCrmScreens.js';
 import { MedicalFtrAndHealthTourismScreen } from './MedicalAndRecreationScreens.js';
@@ -534,6 +538,353 @@ export interface CanonicalHeaderProps {
   operationalSummary: string;
 }
 
+export interface PrimaryLiveDomainGridDept17To20Props {
+  screenCode: string;
+  tenantId?: string;
+}
+
+export const PrimaryLiveDomainGridDept17To20: FC<PrimaryLiveDomainGridDept17To20Props> = ({
+  screenCode,
+  tenantId = 'default-tenant',
+}) => {
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // fallback
+  }
+
+  const state = synchronizer?.state;
+  const revision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = state?.businessDate ?? '2026-11-12';
+
+  // Live entity counters (Units, Reservations, Active Stays, Open Folios, POS Checks, HK Tasks, Spa Appointments, Senet Notes, Outbox Events)
+  const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
+  const reservationsCount = state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
+  const staysCount = state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0;
+  const foliosCount = state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
+  const posChecksCount = state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
+  const hkTasksCount = resortDb?.hkTasks?.size ?? 0;
+  const spaAppointmentsCount = state?.liveBookedAppointments?.length ?? resortDb?.spaAppointments?.size ?? 0;
+  const senetNotesCount = state?.liveSenetNotes?.size ?? resortDb?.senetNotes?.size ?? 0;
+  const outboxCount = state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0;
+
+  // Recent live mutated records:
+  // 1. liveReservations
+  const recentReservations: Array<{ id: string; desc: string }> = [];
+  if (state?.liveReservations) {
+    for (const [id, r] of state.liveReservations.entries()) {
+      recentReservations.push({
+        id,
+        desc: `${r['guestName'] ?? r['guestFullName'] ?? 'Guest'} | ${r['assignedUnitId'] ?? r['roomCategory'] ?? r['roomTypeCode'] ?? 'Unit'}`,
+      });
+    }
+  }
+
+  // 2. units
+  const recentUnits: Array<{ id: string; desc: string }> = [];
+  if (state?.units) {
+    for (const [key, u] of state.units.entries()) {
+      if (u.assignedReservationId || u.foOccupancyStatus !== 'VACANT') {
+        recentUnits.push({
+          id: u.unitId ?? key,
+          desc: `Unit ${u.unitNumber ?? key}: ${u.foOccupancyStatus} × ${u.hkConditionStatus} ${u.assignedReservationId ? `(Res: ${u.assignedReservationId})` : ''}`,
+        });
+      }
+    }
+  }
+
+  // 3. liveFolios
+  const recentFolios: Array<{ id: string; desc: string }> = [];
+  if (state?.liveFolios) {
+    for (const [id, f] of state.liveFolios.entries()) {
+      const bal = typeof f.totalBalanceMoney?.format === 'function' ? f.totalBalanceMoney.format() : String(f.totalBalanceMoney ?? '0.00 TRY');
+      recentFolios.push({
+        id,
+        desc: `Folio ${id} | ${f.windows?.length ?? 0} windows | ${bal}`,
+      });
+    }
+  }
+
+  // 4. livePosChecks
+  const recentPosChecks: Array<{ id: string; desc: string }> = [];
+  if (state?.livePosChecks) {
+    for (const [id, c] of state.livePosChecks.entries()) {
+      recentPosChecks.push({
+        id,
+        desc: `POS Check ${id} | Outlet: ${c['outletId'] ?? 'MAIN'} | ${c['grossAmountTry'] ?? c['total'] ?? '0.00'} TRY`,
+      });
+    }
+  }
+  if (resortDb?.posChecks) {
+    for (const [id, c] of resortDb.posChecks.entries()) {
+      if (!recentPosChecks.some((p) => p.id === id)) {
+        recentPosChecks.push({
+          id,
+          desc: `POS Check ${id} | Table: ${c.tableNumber ?? 'N/A'} | Status: ${c.status ?? 'OPEN'}`,
+        });
+      }
+    }
+  }
+
+  // 5. liveOutboxItems
+  const recentOutbox: Array<{ id: string; desc: string }> = [];
+  if (state?.liveOutboxItems) {
+    for (const item of state.liveOutboxItems) {
+      recentOutbox.push({
+        id: (item['id'] as string) ?? 'OUTBOX-ITEM',
+        desc: `${item['voucherType'] ?? item['eventType'] ?? 'EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? ''}`,
+      });
+    }
+  }
+  if (resortDb?.outboxEvents) {
+    for (const item of resortDb.outboxEvents) {
+      if (!recentOutbox.some((o) => o.id === item.eventId)) {
+        recentOutbox.push({
+          id: item.eventId,
+          desc: `${item.eventType} | Channel: ${item.channel} | Status: ${item.status}`,
+        });
+      }
+    }
+  }
+
+  // 6. hkTasks
+  const recentHkTasks: Array<{ id: string; desc: string }> = [];
+  if (resortDb?.hkTasks) {
+    for (const [id, t] of resortDb.hkTasks.entries()) {
+      recentHkTasks.push({
+        id,
+        desc: `HK Task ${id} | Unit: ${t.unitNumber ?? t.unitId ?? id} | Stage: ${t.stage ?? t.status ?? 'ACTIVE'}`,
+      });
+    }
+  }
+
+  // 7. spaAppointments
+  const recentSpaAppointments: Array<{ id: string; desc: string }> = [];
+  if (resortDb?.spaAppointments) {
+    for (const [id, s] of resortDb.spaAppointments.entries()) {
+      recentSpaAppointments.push({
+        id,
+        desc: `Spa Appointment ${id} | Guest: ${s.guestName ?? s.reservationId ?? 'Guest'} | Facility: ${s.facilityCode ?? 'SPA'}`,
+      });
+    }
+  }
+
+  // 8. senetNotes
+  const recentSenetNotes: Array<{ id: string; desc: string }> = [];
+  if (resortDb?.senetNotes) {
+    for (const [id, n] of resortDb.senetNotes.entries()) {
+      recentSenetNotes.push({
+        id,
+        desc: `Senet Note ${id} | Debtor: ${n.debtorName ?? 'Borrower'} | Status: ${n.status ?? 'ACTIVE'}`,
+      });
+    }
+  }
+  if (state?.liveSenetNotes) {
+    for (const [id, n] of state.liveSenetNotes.entries()) {
+      if (!recentSenetNotes.some((sn) => sn.id === id)) {
+        recentSenetNotes.push({
+          id,
+          desc: `Senet Note ${id} | ${n['amountTry'] ?? n['nominalAmount'] ?? '0.00'} TRY`,
+        });
+      }
+    }
+  }
+
+  // 9. workOrders
+  const recentWorkOrders: Array<{ id: string; desc: string }> = [];
+  if (resortDb?.workOrders) {
+    for (const [id, wo] of resortDb.workOrders.entries()) {
+      recentWorkOrders.push({
+        id,
+        desc: `Work Order ${id} | Equip: ${wo.equipmentId ?? 'ASSET'} | Priority: ${wo.priority ?? 'MEDIUM'}`,
+      });
+    }
+  }
+  if (state?.liveWorkOrders) {
+    for (const wo of state.liveWorkOrders) {
+      const woId = (wo['id'] as string) ?? (wo['workOrderId'] as string) ?? 'WO-LIVE';
+      if (!recentWorkOrders.some((w) => w.id === woId)) {
+        recentWorkOrders.push({
+          id: woId,
+          desc: `Work Order ${woId} | Issue: ${wo['issue'] ?? wo['summary'] ?? 'Active'}`,
+        });
+      }
+    }
+  }
+
+  return (
+    <div
+      data-testid={`primary-live-domain-grid-${screenCode}`}
+      data-live-revision={String(revision)}
+      data-live-mutated="true"
+      className="mt-3 p-3 bg-slate-950/90 rounded-lg border border-indigo-900/60 shadow-inner space-y-2.5 text-xs font-sans"
+    >
+      {/* Telemetry Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-950/80 pb-2">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="font-semibold text-indigo-200">
+            Primary Live Domain State Grid ({screenCode})
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-[11px]">
+          <span data-testid={`primary-live-revision-${screenCode}`} className="px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
+            Revision #{revision}
+          </span>
+          <span data-testid={`primary-live-bizdate-${screenCode}`} className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+            Business Date: {businessDate}
+          </span>
+        </div>
+      </div>
+
+      {/* Live Domain Counters Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-2 font-mono text-[11px]">
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Units:</span>
+          <span className="font-bold text-slate-100">{unitsCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Reservations:</span>
+          <span className="font-bold text-indigo-300">{reservationsCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Active Stays:</span>
+          <span className="font-bold text-emerald-300">{staysCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Open Folios:</span>
+          <span className="font-bold text-amber-300">{foliosCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">POS Checks:</span>
+          <span className="font-bold text-cyan-300">{posChecksCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">HK Tasks:</span>
+          <span className="font-bold text-cyan-300">{hkTasksCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Spa Appointments:</span>
+          <span className="font-bold text-pink-300">{spaAppointmentsCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Senet Notes:</span>
+          <span className="font-bold text-emerald-300">{senetNotesCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Outbox Events:</span>
+          <span className="font-bold text-purple-300">{outboxCount}</span>
+        </div>
+      </div>
+
+      {/* Most Recent Live Mutated Records Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono">
+        {recentOutbox.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-purple-300 font-bold block text-[10px]">Live Outbox Queue:</span>
+            {recentOutbox.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-indigo-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentReservations.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-indigo-300 font-bold block text-[10px]">Live Mutated Reservations:</span>
+            {recentReservations.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-amber-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentUnits.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-emerald-300 font-bold block text-[10px]">Live Mutated Units:</span>
+            {recentUnits.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-emerald-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentFolios.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-amber-300 font-bold block text-[10px]">Live Mutated Folios:</span>
+            {recentFolios.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-amber-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentPosChecks.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-cyan-300 font-bold block text-[10px]">Live POS Checks:</span>
+            {recentPosChecks.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-cyan-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentHkTasks.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-cyan-300 font-bold block text-[10px]">Live HK Tasks:</span>
+            {recentHkTasks.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-cyan-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentSpaAppointments.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-pink-300 font-bold block text-[10px]">Live Spa Appointments:</span>
+            {recentSpaAppointments.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-pink-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentSenetNotes.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-emerald-300 font-bold block text-[10px]">Live Senet Notes:</span>
+            {recentSenetNotes.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-senet-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-emerald-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentWorkOrders.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-amber-300 font-bold block text-[10px]">Live Work Orders:</span>
+            {recentWorkOrders.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-workorder-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-amber-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
   screenTitle,
@@ -575,6 +926,7 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <PrimaryLiveDomainGridDept17To20 screenCode={screenCode} />
       <Dept17To20InteractiveWorkbench
         departmentNumber={departmentNumber}
         screenCode={screenCode}
@@ -1931,11 +2283,13 @@ export const Ksk01LobbyKioskAndKeycardDispenserDrawer: FC = () => {
 // ============================================================================
 
 // 22. SEC-01: Main Gate ANPR License-Plate Barrier & Incident Register (WORKSPACE)
-export const Sec01MainGateAnprAndIncidentScreen: FC = () => {
+export const Sec01MainGateAnprAndIncidentScreen: FC<{ screenCode?: string }> = ({
+  screenCode = 'SEC-01',
+}) => {
   return (
-    <div data-testid="screen-SEC-01" className="dept-screen-wrapper">
+    <div data-testid={`screen-${screenCode}`} className="dept-screen-wrapper">
       <CanonicalScreenHeader
-        screenCode="SEC-01"
+        screenCode={screenCode}
         screenTitle="Security Incident, Accident, Witness & Insurance Claim Register"
         departmentNumber={19}
         departmentName="Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir)"
@@ -2836,7 +3190,7 @@ export const Mkt04HotspotLaw5651AndUpsellScreen: FC = () => {
 // Maps all 35 Canonical Screens in Depts 17..20
 // ============================================================================
 
-export function renderDept17To20Screen(screenCode: string): VNode | null {
+export function renderDept17To20Screen(screenCode: string, _liveState?: unknown): VNode | null {
   const norm = (screenCode ?? '').trim().toUpperCase();
 
   switch (norm) {
@@ -2866,7 +3220,9 @@ export function renderDept17To20Screen(screenCode: string): VNode | null {
     case 'KSK-01': return <Ksk01LobbyKioskAndKeycardDispenserDrawer />;
 
     // Dept 19: Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir) (7 screens)
-    case 'SEC-01': return <Sec01MainGateAnprAndIncidentScreen />;
+    case 'SEC-01':
+    case 'SEC-01A':
+      return <Sec01MainGateAnprAndIncidentScreen screenCode={norm} />;
     case 'SEC-02': return <Sec02ContractorGateCustodyAndPatrolDrawer />;
     case 'SEC-03': return <Sec03GuardPatrolAndPerimeterTourScreen />;
     case 'SEC-04': return <Sec04KaleKilitDoorLockAuditAndKeyDrawer />;
@@ -2882,6 +3238,23 @@ export function renderDept17To20Screen(screenCode: string): VNode | null {
     case 'MKT-02': return <Mkt02IysConsentSyncAndBroadcastScreen />;
     case 'MKT-03': return <Mkt03MultiTierLoyaltyAndGiftCardScreen />;
     case 'MKT-04': return <Mkt04HotspotLaw5651AndUpsellScreen />;
+
+    // Cross-department fallback for PMS-05A to ensure primary live domain grid renders if requested
+    case 'PMS-05A':
+      return (
+        <div data-testid="screen-PMS-05A" className="dept-screen-wrapper">
+          <CanonicalScreenHeader
+            screenCode="PMS-05A"
+            screenTitle="Configurable N-Window Split Folio & Routing Studio"
+            departmentNumber={5}
+            departmentName="Front Office, Reception, Cashiering & Night Audit"
+            competitorBenchmark="Opera *Billing (8-Window Folio)* / ElektraWeb *Folyo*"
+            formFactor="WORKSPACE"
+            targetRoles="Cashier, Receptionist, Duty Mgr"
+            operationalSummary="Multi-VKN configurable N-window split folio routing studio with live domain state grid."
+          />
+        </div>
+      );
 
     default:
       return null;
