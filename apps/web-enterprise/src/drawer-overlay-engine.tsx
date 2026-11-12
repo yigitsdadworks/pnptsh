@@ -1,0 +1,581 @@
+/**
+ * @panoptesh/web-enterprise — Slide-Over Contextual Drawer Overlay Engine & 63-Drawer Parent Workspace Mapping
+ *
+ * Provides:
+ * 1. DRAWER_TO_PARENT_WORKSPACE_MAP:
+ *    - Deterministic mapping of all 63 DRAWER screens in SCREEN_CATALOGUE to their canonical
+ *      parent PAGE (WORKSPACE) screen in the same department.
+ *    - Domain overrides for fast-switch sub-drawer aliases (PMS-02-RES -> PMS-01, PMS-05-SPL -> PMS-05, FNB-01-PAY -> FNB-01).
+ * 2. verifyAll63DrawersMappedToParentWorkspaces:
+ *    - Static verification asserting that every one of the 63 DRAWER screens in SCREEN_CATALOGUE
+ *      resolves to a valid full-page WORKSPACE in the identical department.
+ * 3. resolveWorkspaceAndDrawerContext:
+ *    - Resolves requested screen, parent workspace, active slide-over drawer, entity ID,
+ *      and available contextual child drawers from incoming query/route parameters.
+ * 4. WorkspaceQuickDrawersStrip:
+ *    - Quick slide-over launcher bar embedded inside enterprise workspaces.
+ * 5. ContextualDrawerSlideOverOverlay:
+ *    - Rich slide-over right-hand overlay backdrop, panel, header badges, interactive RPC mutation form,
+ *      and child drawer viewport.
+ */
+
+import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { SCREEN_CATALOGUE, type ScreenDefinition } from '@panoptesh/contracts';
+
+// Ensure JSX Fragment is actively utilized
+void Fragment;
+
+// ============================================================================
+// 1. Canonical 63 Drawer -> Parent Workspace Mapping
+// ============================================================================
+
+/**
+ * Deterministic mapping of all 63 DRAWER screens in SCREEN_CATALOGUE to their
+ * canonical parent PAGE (WORKSPACE) screen in the exact same department.
+ */
+const CANONICAL_63_DRAWER_MAP: Record<string, string> = {
+  // Dept 1: Executive Management, Platform Administration & Governance
+  'EXEC-06B': 'EXEC-06A',
+  'EXEC-13': 'EXEC-03',
+
+  // Dept 2: Revenue Management (RMS), Pricing & Distribution Strategy
+  'PMS-12-RTE': 'PMS-12',
+  'PMS-12-POL': 'PMS-12',
+  'PMS-12-CAL': 'PMS-12',
+  'PMS-12-GRP': 'PMS-12',
+  'PMS-12-AGE': 'PMS-12',
+
+  // Dept 3: Central Reservations (CRS), Tour Operator Voucher Ops & Call Center (CRO)
+  'PMS-02-DEP': 'PMS-02',
+  'PMS-02-WL': 'PMS-02',
+
+  // Dept 4: Corporate Sales, B2B Tour Operators, Groups & MICE / Banquets
+  'PMS-14B': 'PMS-14A',
+  'PMS-14C': 'PMS-14A',
+  'PMS-14-SPO': 'PMS-14A',
+  'PMS-14-CORP': 'SLS-01',
+  'SLS-02': 'PMS-13B',
+
+  // Dept 5: Front Office, Reception, Cashiering & Night Audit
+  'PMS-04': 'PMS-01',
+  'PMS-05-HIST': 'PMS-05',
+  'PMS-06': 'PMS-05',
+  'PMS-16': 'PMS-03',
+
+  // Dept 6: Concierge, Guest Relations (CRM), Bell Desk, Valet & Transport
+  'GX-12': 'GX-01',
+  'GX-13': 'GX-01',
+
+  // Dept 7: Housekeeping (HK), Room Inventory (Demirbaş), Public Areas & Industrial Laundry
+  'OPS-06': 'OPS-04',
+  'OPS-07': 'OPS-01',
+  'OPS-08': 'OPS-01',
+  'OPS-09': 'OPS-01',
+
+  // Dept 8: Technical Services (CMMS), Engineering, Utilities & Grounds
+  'OPS-05-LEG': 'OPS-05-PM',
+  'OPS-05-PTW': 'OPS-05',
+  'OPS-05-FLT': 'OPS-05',
+  'OPS-05-GRD': 'OPS-05-PM',
+
+  // Dept 9: Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets
+  'FNB-12': 'FNB-01',
+
+  // Dept 11: Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları)
+  'SPA-08': 'SPA-01',
+  'SPA-09': 'SPA-01',
+  'SPA-11': 'SPA-01',
+  'SPA-12': 'SPA-01',
+  'SPA-13': 'SPA-01',
+
+  // Dept 12: Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination
+  'SPA-04': 'SPA-02',
+  'SPA-04B': 'SPA-02',
+
+  // Dept 13: Recreation, Kids Club, Adventure Park, Sports, Rentals & Entertainment
+  'GX-15': 'GX-05',
+  'GX-16': 'GX-02',
+
+  // Dept 14: Procurement, Central Warehouse (WMS), Receiving & Cost Control
+  'WMS-09A': 'WMS-04',
+  'WMS-09B': 'WMS-02',
+  'WMS-12': 'WMS-04',
+  'WMS-13': 'WMS-01B',
+
+  // Dept 15: Deeded Timeshare (Devremülk), Vacation Club Sales & Condominium / HOA (Site Yönetimi)
+  'TS-13': 'TS-02',
+  'TS-14': 'TS-03',
+  'TS-07': 'TS-06',
+  'TS-11': 'TS-01',
+  'TS-12': 'TS-08A',
+
+  // Dept 16: Operational Finance, City Ledger (AR), Cost Allocation & Logo / Mikro Accounting Bridge
+  'FIN-13': 'FIN-01',
+  'FIN-15': 'FIN-12',
+  'FIN-16': 'FIN-01',
+  'FIN-03': 'FIN-01',
+
+  // Dept 17: Human Resources (HR), Workforce Planning, Timekeeping (Puantaj) & Staff Housing (Lojman)
+  'HR-03B': 'HR-01',
+  'HR-10': 'HR-09',
+  'HR-11': 'HR-01',
+  'HR-12': 'HR-01',
+  'HR-08': 'HR-09',
+
+  // Dept 18: Guest, Member & Property Owner Self-Service Digital Channels
+  'APP-08': 'APP-03',
+  'KSK-01': 'APP-01',
+
+  // Dept 19: Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir)
+  'SEC-02': 'SEC-01',
+  'SEC-04': 'SEC-01',
+  'SEC-06': 'SEC-01',
+
+  // Dept 20: Commercial Marketing, Loyalty, Direct Digital Commerce & Property IT Operations
+  'WEB-02': 'WEB-01',
+  'WEB-03': 'WEB-01',
+};
+
+/**
+ * Domain overrides and sub-drawer aliases mapping sub-screens to their parent workspaces.
+ */
+const DOMAIN_SUBDRAWER_OVERRIDES: Record<string, string> = {
+  'PMS-02-RES': 'PMS-01',
+  'PMS-05-SPL': 'PMS-05',
+  'FNB-01-PAY': 'FNB-01',
+};
+
+/**
+ * Master mapping of all 63 drawer screens and domain overrides to their canonical parent PAGE workspace.
+ */
+export const DRAWER_TO_PARENT_WORKSPACE_MAP: Readonly<Record<string, string>> = Object.freeze({
+  ...CANONICAL_63_DRAWER_MAP,
+  ...DOMAIN_SUBDRAWER_OVERRIDES,
+});
+
+/**
+ * Validates that all 63 DRAWER screens in SCREEN_CATALOGUE map to valid PAGE parent workspaces
+ * in the same department.
+ */
+export function verifyAll63DrawersMappedToParentWorkspaces(): {
+  readonly totalDrawers: number;
+  readonly mappedDrawers: number;
+  readonly allMappedToValidPages: boolean;
+  readonly unmapped: string[];
+} {
+  const drawerScreens = SCREEN_CATALOGUE.filter((screen) => screen.type === 'DRAWER');
+  const totalDrawers = drawerScreens.length;
+  const unmapped: string[] = [];
+  let mappedDrawers = 0;
+
+  const workspaceMap = new Map<string, ScreenDefinition>(
+    SCREEN_CATALOGUE.filter((screen) => screen.type === 'WORKSPACE').map((screen) => [
+      screen.code.toUpperCase(),
+      screen,
+    ]),
+  );
+
+  for (const drawer of drawerScreens) {
+    const parentCode = DRAWER_TO_PARENT_WORKSPACE_MAP[drawer.code.toUpperCase()];
+    if (!parentCode) {
+      unmapped.push(`${drawer.code} (unmapped)`);
+      continue;
+    }
+
+    const parentScreen = workspaceMap.get(parentCode.toUpperCase());
+    if (!parentScreen) {
+      unmapped.push(`${drawer.code} -> parent ${parentCode} does not exist in workspace catalog`);
+      continue;
+    }
+
+    if (parentScreen.departmentNo !== drawer.departmentNo) {
+      unmapped.push(
+        `${drawer.code} (dept ${drawer.departmentNo}) -> parent ${parentCode} is in department ${parentScreen.departmentNo}`,
+      );
+      continue;
+    }
+
+    mappedDrawers += 1;
+  }
+
+  const allMappedToValidPages = unmapped.length === 0 && mappedDrawers === totalDrawers;
+
+  return {
+    totalDrawers,
+    mappedDrawers,
+    allMappedToValidPages,
+    unmapped,
+  };
+}
+
+// ============================================================================
+// 2. Child Drawer Discovery & Context Resolution
+// ============================================================================
+
+/**
+ * Retrieves all child DRAWER screens associated with a given workspace screen ID.
+ * Returns direct children if mapped, or falls back to all drawers within the same department.
+ */
+export function getDrawersForWorkspace(workspaceScreenId: string): readonly ScreenDefinition[] {
+  if (!workspaceScreenId) {
+    return [];
+  }
+
+  const normalizedWorkspace = workspaceScreenId.trim().toUpperCase();
+
+  // 1. Direct children mapped to this workspace code
+  const directChildren = SCREEN_CATALOGUE.filter(
+    (screen) =>
+      screen.type === 'DRAWER' &&
+      DRAWER_TO_PARENT_WORKSPACE_MAP[screen.code.toUpperCase()] === normalizedWorkspace,
+  );
+
+  if (directChildren.length > 0) {
+    return directChildren;
+  }
+
+  // 2. Fallback: all drawers within the same department as this workspace
+  const workspaceDef = SCREEN_CATALOGUE.find(
+    (screen) => screen.code.toUpperCase() === normalizedWorkspace,
+  );
+
+  if (workspaceDef) {
+    return SCREEN_CATALOGUE.filter(
+      (screen) => screen.type === 'DRAWER' && screen.departmentNo === workspaceDef.departmentNo,
+    );
+  }
+
+  return [];
+}
+
+/**
+ * Unified context representing the active parent workspace and contextual slide-over drawer overlay.
+ */
+export interface WorkspaceAndDrawerContext {
+  readonly requestedScreenId: string;
+  readonly workspaceScreenId: string;
+  readonly workspaceScreenDef: ScreenDefinition | undefined;
+  readonly activeDrawerId: string | undefined;
+  readonly activeDrawerDef: ScreenDefinition | undefined;
+  readonly entityId: string | undefined;
+  readonly isDrawerOverlayActive: boolean;
+  readonly availableChildDrawers: readonly ScreenDefinition[];
+}
+
+/**
+ * Helper to determine whether a given screen code corresponds to a drawer.
+ */
+function isDrawerIdentifier(code: string): boolean {
+  const upper = code.trim().toUpperCase();
+  const foundInCatalogue = SCREEN_CATALOGUE.some(
+    (screen) => screen.code.toUpperCase() === upper && screen.type === 'DRAWER',
+  );
+  if (foundInCatalogue) {
+    return true;
+  }
+  return Boolean(DRAWER_TO_PARENT_WORKSPACE_MAP[upper]);
+}
+
+/**
+ * Resolves the active workspace and drawer context from navigation/query parameters.
+ * Supports:
+ * - Direct drawer navigation: { screenId: 'PMS-04' } or { screenId: 'PMS-02-RES' }
+ * - Workspace with explicit drawer overlay: { screenId: 'PMS-01', drawerId: 'PMS-04', entityId: 'RES-101' }
+ * - Standard workspace navigation: { screenId: 'PMS-01' }
+ */
+export function resolveWorkspaceAndDrawerContext(params: {
+  readonly screenId?: string | undefined;
+  readonly drawerId?: string | undefined;
+  readonly entityId?: string | undefined;
+} = {}): WorkspaceAndDrawerContext {
+  const rawScreen = params.screenId?.trim();
+  const rawDrawer = params.drawerId?.trim();
+  const entityId = params.entityId?.trim() || undefined;
+
+  let workspaceScreenId = 'PMS-01';
+  let activeDrawerId: string | undefined = undefined;
+  let isDrawerOverlayActive = false;
+  const requestedScreenId = (rawScreen || rawDrawer || 'PMS-01').toUpperCase();
+
+  if (rawDrawer) {
+    // Explicit drawer parameter provided (?screen=PMS-01&drawer=PMS-04)
+    activeDrawerId = rawDrawer.toUpperCase();
+    isDrawerOverlayActive = true;
+
+    if (rawScreen) {
+      const upperScreen = rawScreen.toUpperCase();
+      if (isDrawerIdentifier(upperScreen)) {
+        // If screenId itself was a drawer, resolve to the parent workspace
+        workspaceScreenId = DRAWER_TO_PARENT_WORKSPACE_MAP[upperScreen] || 'PMS-01';
+      } else {
+        workspaceScreenId = upperScreen;
+      }
+    } else {
+      // If screenId was omitted, use the drawer's parent workspace
+      workspaceScreenId = DRAWER_TO_PARENT_WORKSPACE_MAP[activeDrawerId] || 'PMS-01';
+    }
+  } else if (rawScreen) {
+    const upperScreen = rawScreen.toUpperCase();
+    if (isDrawerIdentifier(upperScreen)) {
+      // Direct drawer navigation (?screen=PMS-04 or ?screen=PMS-02-RES)
+      isDrawerOverlayActive = true;
+      activeDrawerId = upperScreen;
+      workspaceScreenId = DRAWER_TO_PARENT_WORKSPACE_MAP[activeDrawerId] || 'PMS-01';
+    } else {
+      // Standard page workspace navigation (?screen=PMS-01)
+      isDrawerOverlayActive = false;
+      activeDrawerId = undefined;
+      workspaceScreenId = upperScreen;
+    }
+  } else {
+    // Default fallback to PMS-01 Tape Chart
+    isDrawerOverlayActive = false;
+    activeDrawerId = undefined;
+    workspaceScreenId = 'PMS-01';
+  }
+
+  const workspaceScreenDef = SCREEN_CATALOGUE.find(
+    (screen) => screen.code.toUpperCase() === workspaceScreenId.toUpperCase(),
+  );
+
+  const activeDrawerDef = activeDrawerId
+    ? SCREEN_CATALOGUE.find((screen) => screen.code.toUpperCase() === activeDrawerId.toUpperCase())
+    : undefined;
+
+  const availableChildDrawers = getDrawersForWorkspace(workspaceScreenId);
+
+  return {
+    requestedScreenId,
+    workspaceScreenId,
+    workspaceScreenDef,
+    activeDrawerId,
+    activeDrawerDef,
+    entityId,
+    isDrawerOverlayActive,
+    availableChildDrawers,
+  };
+}
+
+// ============================================================================
+// 3. UI Component: WorkspaceQuickDrawersStrip
+// ============================================================================
+
+export interface WorkspaceQuickDrawersStripProps {
+  readonly workspaceScreenId: string;
+  readonly activeDrawerId?: string | undefined;
+  readonly appSuite?: string | undefined;
+  readonly entityId?: string | undefined;
+}
+
+/**
+ * Slide-over drawer quick launchers strip embedded at the top of full-page workspaces.
+ * Shows clickable drawer pill links for all contextual slide-overs in the active workspace/department.
+ */
+export const WorkspaceQuickDrawersStrip: FC<WorkspaceQuickDrawersStripProps> = ({
+  workspaceScreenId,
+  activeDrawerId,
+  appSuite,
+  entityId,
+}) => {
+  const suite = appSuite || 'web-enterprise';
+  const childDrawers = getDrawersForWorkspace(workspaceScreenId);
+  const targetEntity = entityId || 'ENT-101';
+
+  return (
+    <div data-testid="portal-workspace-drawer-launchers" class="workspace-drawer-launch-strip">
+      <div class="workspace-drawer-strip-label">
+        <span class="drawer-strip-badge">⚡ CONTEXTUAL DRAWERS:</span>
+      </div>
+      <div class="workspace-drawer-strip-links">
+        {childDrawers.map((drawer) => {
+          const isSelected = activeDrawerId?.toUpperCase() === drawer.code.toUpperCase();
+          const href = `/?app=${encodeURIComponent(suite)}&screen=${encodeURIComponent(
+            workspaceScreenId,
+          )}&drawer=${encodeURIComponent(drawer.code)}&entityId=${encodeURIComponent(targetEntity)}`;
+
+          return (
+            <a
+              key={drawer.code}
+              href={href}
+              data-drawer-code={drawer.code}
+              data-testid={`launch-drawer-${drawer.code}`}
+              class={`workspace-drawer-launch-btn ${isSelected ? 'active' : ''}`}
+              title={`${drawer.code}: ${drawer.name}`}
+            >
+              <span class="drawer-code-tag">{drawer.code}</span>
+              <span class="drawer-name-tag">{drawer.name}</span>
+            </a>
+          );
+        })}
+        {childDrawers.length === 0 && (
+          <span class="drawer-strip-empty-text" data-testid="workspace-drawer-strip-empty">
+            No contextual drawers configured for {workspaceScreenId}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 4. UI Component: ContextualDrawerSlideOverOverlay
+// ============================================================================
+
+export interface ContextualDrawerSlideOverOverlayProps {
+  readonly context: WorkspaceAndDrawerContext;
+  readonly appSuite?: string | undefined;
+  readonly drawerContentVNode: VNode;
+}
+
+/**
+ * Rich slide-over right-hand drawer overlay backdrop and panel.
+ * When isDrawerOverlayActive is true:
+ * - Renders backdrop and slide-over panel
+ * - Displays active drawer code, parent workspace badge, and entity context badge
+ * - Provides Esc/click close link returning to the parent workspace
+ * - Houses interactive quick-mutation form syncing parent workspace state
+ * - Mounts child drawer VNode body
+ */
+export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverlayProps> = ({
+  context,
+  appSuite,
+  drawerContentVNode,
+}) => {
+  if (!context.isDrawerOverlayActive) {
+    return null;
+  }
+
+  const suite = appSuite || 'web-enterprise';
+  const closeHref = `/?app=${encodeURIComponent(suite)}&screen=${encodeURIComponent(
+    context.workspaceScreenId,
+  )}`;
+  const displayEntityId = context.entityId || 'LIVE-CTX-01';
+
+  return (
+    <aside
+      data-testid="portal-contextual-drawer-overlay"
+      data-drawer-code={context.activeDrawerId}
+      data-parent-workspace={context.workspaceScreenId}
+      class="portal-contextual-drawer-overlay"
+    >
+      <a
+        href={closeHref}
+        class="portal-drawer-scrim-backdrop"
+        data-testid="portal-drawer-backdrop"
+        aria-label="Close Drawer Overlay"
+      />
+      <div class="portal-drawer-sliding-panel" data-testid="portal-drawer-panel">
+        <header class="portal-drawer-panel-header" data-testid="portal-drawer-header">
+          <div class="portal-drawer-header-meta">
+            <span class="badge-drawer-kind" data-testid="drawer-kind-badge">
+              SLIDE-OVER CONTEXTUAL DRAWER
+            </span>
+            <span class="badge-parent-workspace" data-testid="drawer-parent-workspace-badge">
+              Parent Workspace: {context.workspaceScreenId}
+            </span>
+            <span class="badge-entity-context" data-testid="drawer-entity-id-badge">
+              {displayEntityId}
+            </span>
+          </div>
+
+          <div class="portal-drawer-header-title-bar">
+            <div class="drawer-title-details">
+              <span class="drawer-code-title" data-testid="drawer-code-title">
+                {context.activeDrawerId}
+              </span>
+              {context.activeDrawerDef?.name && (
+                <span class="drawer-name-title" data-testid="drawer-name-title">
+                  {' — '}
+                  {context.activeDrawerDef.name}
+                </span>
+              )}
+            </div>
+            <a
+              href={closeHref}
+              data-testid="portal-close-drawer-btn"
+              class="close-drawer-btn"
+              title="Close Drawer (Esc)"
+            >
+              ✕ Close Drawer (Esc)
+            </a>
+          </div>
+        </header>
+
+        <section class="portal-drawer-quick-mutation" data-testid="portal-drawer-mutation-section">
+          <form
+            data-rpc-form="true"
+            data-testid="drawer-interactive-rpc-form"
+            data-screen-code={context.activeDrawerId}
+            method="POST"
+            action="/api/screen-action"
+            class="drawer-mutation-form"
+          >
+            <input type="hidden" name="screenCode" value={context.activeDrawerId || ''} />
+            <input type="hidden" name="parentWorkspace" value={context.workspaceScreenId} />
+            <div class="drawer-mutation-fields">
+              <div class="drawer-field-group">
+                <label for="drawer-entity-input">Target Entity:</label>
+                <input
+                  id="drawer-entity-input"
+                  type="text"
+                  name="entityId"
+                  data-testid="drawer-entity-input"
+                  value={displayEntityId}
+                  class="drawer-input-control"
+                />
+              </div>
+              <div class="drawer-field-group">
+                <label for="drawer-note-input">Operational Remarks / Note:</label>
+                <input
+                  id="drawer-note-input"
+                  type="text"
+                  name="operationalNote"
+                  data-testid="drawer-note-input"
+                  placeholder="Operational remark, override note, or dispatch ticket..."
+                  class="drawer-input-control"
+                />
+              </div>
+              <div class="drawer-field-group">
+                <label for="drawer-amount-input">Adjustment / Amount:</label>
+                <input
+                  id="drawer-amount-input"
+                  type="text"
+                  name="operationalAmount"
+                  data-testid="drawer-amount-input"
+                  placeholder="0.00 TRY / units"
+                  class="drawer-input-control"
+                />
+              </div>
+              <div class="drawer-field-group">
+                <label for="drawer-status-select">Status:</label>
+                <select
+                  id="drawer-status-select"
+                  name="operationalStatus"
+                  data-testid="drawer-status-select"
+                  class="drawer-select-control"
+                >
+                  <option value="CONFIRMED" selected>CONFIRMED</option>
+                  <option value="APPLIED">APPLIED</option>
+                  <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                data-rpc-action="true"
+                data-screen-code={context.activeDrawerId}
+                data-testid="drawer-submit-mutation-btn"
+                class="drawer-mutation-action-btn"
+              >
+                ⚡ Apply Drawer Mutation &amp; Sync Parent Workspace
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <div data-testid="portal-drawer-content-body" class="drawer-content-body">
+          {drawerContentVNode}
+        </div>
+      </div>
+    </aside>
+  );
+};

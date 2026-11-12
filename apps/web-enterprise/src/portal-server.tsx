@@ -39,8 +39,20 @@ import {
 import {
   EdgeHttpRpcGateway,
   DOMAIN_ROUTER_REGISTRY,
+  getDefaultStatefulResortDb,
+  getRouterStateSynchronizer,
   type CanonicalDomainRouterKey,
 } from '@panoptesh/edge-api-server';
+export {
+  LiveStatefulScreenWorkbench,
+  queryLiveScreenStateSnapshot,
+  type LiveScreenStateSnapshot,
+  type LiveDepartmentSummary,
+  type InteractiveFormField,
+} from './live-workbench-hydrator.js';
+import {
+  LiveStatefulScreenWorkbench,
+} from './live-workbench-hydrator.js';
 
 // Dedicated screens from @panoptesh/web-enterprise
 import {
@@ -81,6 +93,10 @@ import { renderDept05To08Screen } from './screens/Depts05To08CompleteScreens.js'
 import { renderDept09To12Screen } from './screens/Depts09To12CompleteScreens.js';
 import { renderDept13To16Screen } from './screens/Depts13To16CompleteScreens.js';
 import { renderDept17To20Screen } from './screens/Depts17To20CompleteScreens.js';
+import {
+  DRAWER_TO_PARENT_WORKSPACE_MAP,
+  WorkspaceQuickDrawersStrip,
+} from './drawer-overlay-engine.js';
 
 // Dedicated screens from sister apps
 import {
@@ -575,6 +591,8 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly searchQuery?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly drawerId?: string | undefined;
+  readonly entityId?: string | undefined;
 }
 
 export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
@@ -583,10 +601,19 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   searchQuery,
   actor = DEFAULT_PORTAL_ACTOR,
   isWanPartitioned = false,
+  drawerId,
+  entityId,
 }) => {
   const activeSuite = (currentAppSuite || 'web-enterprise').toLowerCase();
   const activeScreenId = (currentScreenId || (activeSuite === 'web-enterprise' ? 'PMS-01' : '')).trim().toUpperCase();
   const query = (searchQuery || '').trim().toLowerCase();
+
+  const screenDef = SCREEN_CATALOGUE.find((s) => s.code === activeScreenId);
+  const isDrawerScreen = screenDef?.type === 'DRAWER' || Boolean(drawerId);
+  const effectiveDrawerCode = (drawerId || activeScreenId).toUpperCase();
+  const parentWorkspaceId =
+    (isDrawerScreen ? DRAWER_TO_PARENT_WORKSPACE_MAP[effectiveDrawerCode] : undefined) ??
+    (activeScreenId || 'PMS-01');
 
   // Group screens by department (Depts 01..20)
   const departmentsMap = new Map<number, { departmentName: string; screens: ScreenDefinition[] }>();
@@ -847,9 +874,63 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             </div>
           </div>
 
+          {/* Quick Contextual Drawers Launcher Bar */}
+          <WorkspaceQuickDrawersStrip
+            workspaceScreenId={parentWorkspaceId}
+            activeDrawerId={isDrawerScreen ? effectiveDrawerCode : undefined}
+            appSuite={activeSuite}
+            entityId={entityId}
+          />
+
+          {/* Live Stateful Screen Workbench */}
+          <LiveStatefulScreenWorkbench
+            screenCode={activeScreenId || 'PMS-01'}
+            router={screenRpc.router}
+            queryProcedure={resolveScreenToRpc(activeScreenId || 'PMS-01', 'QUERY').procedure}
+            mutationProcedure={screenRpc.procedure}
+            actor={actor}
+          />
+
           <div class="viewport-canvas">
             {activeVNode}
           </div>
+
+          {/* Contextual Slide-Over Drawer Overlay */}
+          {isDrawerScreen && (
+            <aside
+              data-testid="portal-contextual-drawer-overlay"
+              data-drawer-code={effectiveDrawerCode}
+              data-parent-workspace={parentWorkspaceId}
+              data-entity-id={entityId ?? ''}
+              class="portal-contextual-drawer-overlay"
+            >
+              <div class="drawer-header-strip">
+                <div class="drawer-meta-title">
+                  <span class="drawer-type-pill">DRAWER</span>
+                  <span class="drawer-code-title">{effectiveDrawerCode}</span>
+                  <span class="drawer-parent-pill">Parent: {parentWorkspaceId}</span>
+                  {entityId && (
+                    <span data-testid="drawer-entity-context" class="drawer-entity-pill">
+                      Entity: {entityId}
+                    </span>
+                  )}
+                </div>
+                <a
+                  href={`/?app=${activeSuite}&screen=${parentWorkspaceId}`}
+                  data-testid="portal-close-drawer-btn"
+                  class="drawer-close-link"
+                  title="Close Drawer"
+                >
+                  &times; Close
+                </a>
+              </div>
+              <div class="drawer-body-viewport">
+                {drawerId
+                  ? resolveDedicatedScreenVNode(drawerId, activeSuite, actor)
+                  : activeVNode}
+              </div>
+            </aside>
+          )}
         </main>
       </div>
     </div>
@@ -866,6 +947,8 @@ export interface RenderPortalDocumentOptions {
   readonly query?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly drawerId?: string | undefined;
+  readonly entityId?: string | undefined;
 }
 
 export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = {}): string {
@@ -879,6 +962,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       searchQuery={options.query}
       actor={options.actor}
       isWanPartitioned={options.isWanPartitioned}
+      drawerId={options.drawerId}
+      entityId={options.entityId}
     />
   );
 
@@ -1364,6 +1449,318 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 16px;
       color: #f1f5f9;
     }
+
+    /* Live Stateful Screen Workbench */
+    .live-stateful-workbench {
+      background: #0d1526;
+      border-bottom: 1px solid #1e293b;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .live-telemetry-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .telemetry-badges-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge-revision {
+      background: linear-gradient(135deg, #065f46, #047857);
+      color: #a7f3d0;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid #10b981;
+    }
+    .badge-bizdate {
+      background: #1e293b;
+      color: #38bdf8;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-weight: 600;
+    }
+    .badge-router-proc {
+      background: #111827;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid #1e293b;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .badge-router-proc code {
+      color: #f59e0b;
+      font-family: monospace;
+    }
+    .live-counters-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .counter-badge {
+      background: #111827;
+      border: 1px solid #1e293b;
+      color: #cbd5e1;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: monospace;
+    }
+    .counter-occupied { color: #f43f5e; border-color: #881337; }
+    .counter-stays { color: #38bdf8; border-color: #0369a1; }
+    .counter-folios { color: #a855f7; border-color: #6b21a8; }
+    .counter-outbox { color: #10b981; border-color: #065f46; }
+
+    /* Interactive RPC Mutation Form */
+    .live-mutation-form-panel {
+      background: #090e1a;
+      border: 1px solid #1f293d;
+      border-radius: 6px;
+      padding: 10px 14px;
+    }
+    .interactive-rpc-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .form-fields-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 8px 12px;
+    }
+    .field-control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .field-label {
+      font-size: 10px;
+      font-weight: 600;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .form-input-control, .form-select-control {
+      background: #111827;
+      border: 1px solid #1e293b;
+      color: #f1f5f9;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: monospace;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .form-input-control:focus, .form-select-control:focus {
+      border-color: #38bdf8;
+    }
+    .form-actions-row {
+      display: flex;
+      justify-content: flex-end;
+      padding-top: 4px;
+    }
+    .submit-rpc-btn {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      color: #ffffff;
+      border: 1px solid #38bdf8;
+      border-radius: 4px;
+      padding: 5px 14px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .submit-rpc-btn:hover {
+      background: linear-gradient(135deg, #0369a1, #075985);
+      border-color: #7dd3fc;
+    }
+
+    /* Live Router State Table */
+    .live-router-state-table {
+      background: #090e1a;
+      border: 1px solid #1f293d;
+      border-radius: 6px;
+      padding: 8px 12px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .table-meta-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #1a2333;
+    }
+    .table-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #38bdf8;
+    }
+    .table-subtitle {
+      font-size: 10px;
+      color: #64748b;
+    }
+    .table-subtitle code {
+      color: #a7f3d0;
+      font-family: monospace;
+    }
+    .section-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .live-data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+      font-family: monospace;
+    }
+    .live-data-table th {
+      background: #111827;
+      color: #94a3b8;
+      text-align: left;
+      padding: 4px 8px;
+      border: 1px solid #1e293b;
+      font-weight: 600;
+    }
+    .live-data-table td {
+      padding: 3px 8px;
+      border: 1px solid #151f30;
+      color: #cbd5e1;
+    }
+    .live-data-table tr:hover td {
+      background: #131c2e;
+    }
+    .cell-res-id, .cell-unit-id, .cell-id {
+      color: #38bdf8;
+      font-weight: 600;
+    }
+    .status-pill {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 600;
+    }
+    .pill-occupied { background: #4c0519; color: #fb7185; }
+    .pill-reserved { background: #451a03; color: #fbbf24; }
+    .pill-vacant { background: #064e3b; color: #34d399; }
+    .pill-outbox { background: #1e1b4b; color: #818cf8; }
+    .sub-allocations-block {
+      margin-top: 6px;
+      padding-top: 4px;
+      border-top: 1px solid #1e293b;
+    }
+    .sub-title {
+      font-size: 9px;
+      font-weight: 700;
+      color: #94a3b8;
+      margin-bottom: 3px;
+      text-transform: uppercase;
+    }
+    .allocations-list {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .alloc-item {
+      background: #111827;
+      border: 1px solid #1e293b;
+      border-radius: 3px;
+      padding: 2px 6px;
+      font-size: 9px;
+    }
+    .alloc-res-code { color: #38bdf8; font-weight: 600; }
+    .alloc-unit-code { color: #34d399; font-weight: 600; }
+
+    /* Contextual Drawer Overlay */
+    .portal-contextual-drawer-overlay {
+      position: fixed;
+      top: 48px;
+      right: 0;
+      width: 480px;
+      height: calc(100vh - 48px);
+      background: #090e1a;
+      border-left: 2px solid #38bdf8;
+      box-shadow: -8px 0 24px rgba(0,0,0,0.6);
+      display: flex;
+      flex-direction: column;
+      z-index: 1000;
+      overflow: hidden;
+    }
+    .drawer-header-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+    }
+    .drawer-meta-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .drawer-type-pill {
+      background: #0284c7;
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+    .drawer-code-title {
+      font-weight: 700;
+      font-size: 12px;
+      color: #f1f5f9;
+      font-family: monospace;
+    }
+    .drawer-entity-pill {
+      background: #1e293b;
+      color: #a7f3d0;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-family: monospace;
+    }
+    .drawer-close-link {
+      color: #94a3b8;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: #111827;
+      border: 1px solid #1e293b;
+      transition: all 0.15s ease;
+    }
+    .drawer-close-link:hover {
+      color: #f8fafc;
+      background: #dc2626;
+      border-color: #ef4444;
+    }
+    .drawer-body-viewport {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+    }
   </style>
 </head>
 <body>
@@ -1410,6 +1807,41 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           body: JSON.stringify({ screenCode: screenCode, actionType: 'MUTATION' })
         }).then(function(r) { return r.json(); }).then(function(data) {
           alert('Screen Action ' + screenCode + ' dispatched: ' + (data.ok ? 'SUCCESS' : 'FAILED'));
+        });
+      }
+    });
+
+    // Client-side RPC Mutation Form Submit Handler & Button Binding
+    document.addEventListener('submit', function(e) {
+      var form = e.target && e.target.closest('form[data-rpc-form]');
+      if (form) {
+        e.preventDefault();
+        var screenCode = form.getAttribute('data-screen-code') || 'PMS-01';
+        var inputs = form.querySelectorAll('input, select');
+        var payload = {};
+        for (var i = 0; i < inputs.length; i++) {
+          var inp = inputs[i];
+          var name = inp.getAttribute('name');
+          if (name && name !== 'screenCode' && name !== 'router' && name !== 'procedure') {
+            payload[name] = inp.value;
+          }
+        }
+        fetch('/api/screen-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            screenCode: screenCode,
+            actionType: 'MUTATION',
+            payload: payload
+          })
+        }).then(function(r) { return r.json(); }).then(function(data) {
+          if (data.ok) {
+            window.location.reload();
+          } else {
+            alert('RPC Mutation Error: ' + (data.error || 'Failed'));
+          }
+        }).catch(function(err) {
+          console.error('Mutation dispatch error:', err);
         });
       }
     });
@@ -1519,6 +1951,32 @@ export function createPanopteshPortalServer(
             totalReportFamilies: REPORT_CATALOGUE.length,
             screens: SCREEN_CATALOGUE,
             reports: REPORT_CATALOGUE,
+          }),
+        );
+        return;
+      }
+
+      // 3B. Live State Snapshot Telemetry (/api/live-state)
+      if (pathname === '/api/live-state' && req.method === 'GET') {
+        const tenantId = searchParams.get('tenantId') || 'default-tenant';
+        const synchronizer = getRouterStateSynchronizer(tenantId);
+        const resortDb = getDefaultStatefulResortDb(tenantId);
+        const routerState =
+          typeof (synchronizer as unknown as { getStateSnapshot?: () => unknown }).getStateSnapshot === 'function'
+            ? (synchronizer as unknown as { getStateSnapshot: () => unknown }).getStateSnapshot()
+            : {
+                businessDate: synchronizer.state.businessDate,
+                liveStateRevision: synchronizer.liveStateRevision,
+              };
+        const resortDbSummary = resortDb?.getDepartmentSnapshotSummary();
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            liveStateRevision: synchronizer.liveStateRevision,
+            businessDate: synchronizer.state.businessDate,
+            routerState,
+            resortDbSummary,
           }),
         );
         return;
@@ -1827,12 +2285,16 @@ export function createPanopteshPortalServer(
         const screenParam = searchParams.get('screen') ?? undefined;
         const appParam = searchParams.get('app') ?? undefined;
         const queryParam = searchParams.get('q') ?? undefined;
+        const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
+        const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,
           appSuite: appParam,
           query: queryParam,
           actor: currentActor,
+          drawerId: drawerParam,
+          entityId: entityIdParam,
         });
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
