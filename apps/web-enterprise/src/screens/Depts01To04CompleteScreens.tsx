@@ -21,6 +21,489 @@ interface CanonicalHeaderProps {
   operationalSummary: string;
 }
 
+// ============================================================================
+// Interactive Control Bar & Form Component (Depts 01–04)
+// ============================================================================
+
+export interface Dept01To04InteractiveWorkbenchProps {
+  departmentNumber: number;
+  screenCode: string;
+}
+
+export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchProps> = ({
+  departmentNumber,
+  screenCode,
+}) => {
+  if (departmentNumber === 1) {
+    return (
+      <div className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-indigo-900/40 shadow-inner space-y-3">
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-indigo-400 animate-pulse" />
+              <span className="text-xs font-semibold text-indigo-200">
+                Dept 01 Governance, Maker-Checker &amp; Executive Command Bar
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">Target RPC Scope: {screenCode}</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Proposal ID / Identifier</label>
+              <input
+                type="text"
+                name="proposalId"
+                defaultValue="MC-PROP-01"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Governance Decision</label>
+              <select
+                name="governanceDecision"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-indigo-500"
+              >
+                <option value="APPROVE_2FA">Approve (Maker !== Checker)</option>
+                <option value="REJECT_PROPOSAL">Reject Proposal</option>
+                <option value="STAGE_AI_PROPOSAL">Stage Copilot Proposal</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Policy Key</label>
+              <input
+                type="text"
+                name="policyKey"
+                defaultValue="CHILD_AGE_COMPLETED_MONTHS_MAX"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Cryptographic precondition SHA-256 hash verified • Segregation of Duties active
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Execute Dept 01 Governance RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=EXEC-06B&entityId=DEV-GMP3-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ EXEC-06B Peripheral Monitor
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=EXEC-13&entityId=ALERT-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ EXEC-13 Alert Routing
+          </a>
+          <a
+            href="/?screen=EXEC-06A&drawer=EXEC-06B&entityId=DEV-GMP3-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global EXEC-06B
+          </a>
+          <a
+            href="/?screen=EXEC-01B&drawer=EXEC-13&entityId=ALERT-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global EXEC-13
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (departmentNumber === 2) {
+    return (
+      <div className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-sky-900/40 shadow-inner space-y-3">
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+              <span className="text-xs font-semibold text-sky-200">
+                Dept 02 RMS Rate, Hurdle &amp; Child-Age Workbench
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">Target RPC Scope: {screenCode}</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Room Category</label>
+              <select
+                name="roomCategory"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-sky-500"
+              >
+                <option value="SUITE_2BR_LOCKOFF">SUITE_2BR_LOCKOFF (Parent 100)</option>
+                <option value="STD_ROOM_A">STD_ROOM_A (Child 100A)</option>
+                <option value="VILLA_THERMAL">VILLA_THERMAL</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Stay Date</label>
+              <input
+                type="text"
+                name="stayDate"
+                defaultValue="2026-07-15"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">BAR Rate (TRY)</label>
+              <input
+                type="text"
+                name="barRateTry"
+                defaultValue="5400.00"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Hurdle Rate (TRY)</label>
+              <input
+                type="text"
+                name="hurdleRateTry"
+                defaultValue="4850.00"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Child Birth Date</label>
+              <input
+                type="text"
+                name="childBirthDate"
+                defaultValue="2019-03-10"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Restriction</label>
+              <select
+                name="restrictionToggle"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-sky-500"
+              >
+                <option value="OPEN">OPEN SELL</option>
+                <option value="STOP_SALE">STOP SALE</option>
+                <option value="CTA">CLOSED TO ARRIVAL (CTA)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Completed-Month Child Age 0..215m calculator input ready • Lock-Off cascade live
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Publish RMS Rate &amp; Hurdle Update ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-12-RTE`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-12-RTE Rate Plan Config
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-12-POL`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-12-POL Policy Studio
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-12-CAL`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-12-CAL Calendar
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-12-GRP`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-12-GRP Displacement
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-12-AGE`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-12-AGE Child Age
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (departmentNumber === 3) {
+    return (
+      <div className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-teal-900/40 shadow-inner space-y-3">
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-teal-400 animate-pulse" />
+              <span className="text-xs font-semibold text-teal-200">
+                Dept 03 Central Reservations Office (CRO) Fast-Quote &amp; Inventory Lock Bar
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">Target RPC Scope: {screenCode}</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Reservation ID</label>
+              <input
+                type="text"
+                name="reservationId"
+                defaultValue="RES-CRS-2026"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Guest Name</label>
+              <input
+                type="text"
+                name="guestName"
+                defaultValue="Prof. Dr. Kerem Aydın"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Room Category</label>
+              <select
+                name="roomCategory"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-teal-500"
+              >
+                <option value="SUITE_2BR_LOCKOFF">SUITE_2BR_LOCKOFF</option>
+                <option value="STD_ROOM_A">STD_ROOM_A</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Check-In</label>
+              <input
+                type="text"
+                name="checkInDate"
+                defaultValue="2026-07-15"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Check-Out</label>
+              <input
+                type="text"
+                name="checkOutDate"
+                defaultValue="2026-07-20"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Adults</label>
+              <input
+                type="text"
+                name="adultsCount"
+                defaultValue="2"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Child Ages (Months)</label>
+              <input
+                type="text"
+                name="childAgesMonths"
+                defaultValue="84,156"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Immediate inventory lock across Bodrum &amp; Bursa properties • 3D-Secure 2.2 ready
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Create Guaranteed CRS Reservation &amp; Lock Inventory ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-02-RES`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-02-RES Master Reservation
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-02-DEP`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-02-DEP Deposit Ledger
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=PMS-02-WL`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ PMS-02-WL Waitlist Priority
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // Dept 04
+  return (
+    <div className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-purple-900/40 shadow-inner space-y-3">
+      <form
+        data-rpc-form="true"
+        data-screen-code={screenCode}
+        data-testid={`interactive-form-${screenCode}`}
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-purple-400 animate-pulse" />
+            <span className="text-xs font-semibold text-purple-200">
+              Dept 04 Sales, B2B Tour Operator Allotment &amp; MICE BEO Action Bar
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">Target RPC Scope: {screenCode}</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Agency Code</label>
+            <input
+              type="text"
+              name="agencyCode"
+              defaultValue="AGN-ETS-01"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-purple-500"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Contract Code</label>
+            <input
+              type="text"
+              name="contractCode"
+              defaultValue="CNT-SUMMER-2026"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-purple-500"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">SPO Combinability Rule</label>
+            <select
+              name="spoCombinabilityRule"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-purple-500"
+            >
+              <option value="STACKABLE_EB_LONGSTAY">Stackable (EB + Long-Stay)</option>
+              <option value="EXCLUSIVE_MAX_DISCOUNT">Exclusive Max Discount Guard</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Guaranteed Pax</label>
+            <input
+              type="text"
+              name="guaranteedPax"
+              defaultValue="180"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-purple-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-400">
+            Allotment release period (T-14) &amp; wash factor calculation active • GİB VKN verified
+          </span>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-testid={`submit-action-${screenCode}`}
+            className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded font-medium text-xs shadow transition-colors"
+          >
+            ⚡ Commit B2B Allotment / MICE BEO Action ({screenCode})
+          </button>
+        </div>
+      </form>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+        <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+        <a
+          href={`/?screen=${screenCode}&drawer=PMS-14B`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ PMS-14B Allotment Monitor
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=PMS-14C`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ PMS-14C EB Advance Ledger
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=PMS-14-SPO`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-pink-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ PMS-14-SPO Tour Operator Audit
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=PMS-14-CORP`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ PMS-14-CORP Corporate Negotiated
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=SLS-02`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ SLS-02 Banquet Ops Drawer
+        </a>
+      </div>
+    </div>
+  );
+};
+
 const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
   screenTitle,
@@ -58,6 +541,7 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <Dept01To04InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     </header>
   );
 };
@@ -153,6 +637,128 @@ export const Exec01AMorningFlashScreen: FC = () => {
             </tr>
           </tbody>
         </table>
+      </div>
+
+      {/* Wave 23: Interactive Manager Flash & USALI Flow-Through Workstation */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Interactive Manager Flash Scenario Modeler &amp; Flow-Through Calculator
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">USALI 11th Edition Standardized</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Target Date</label>
+            <input
+              type="text"
+              name="flashDate"
+              defaultValue="2026-11-11"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Target Resort</label>
+            <select
+              name="propertySelect"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas (500 Units)</option>
+              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness Resort (320 Units)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Occupancy Sensitivity</label>
+            <select
+              name="occSensitivity"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="BUDGET">Base Budget Target (82.0% Occ)</option>
+              <option value="ACTUAL">Yesterday Actual Close (84.2% Occ)</option>
+              <option value="STRETCH">High Demand Stretch (+5.0% Occ)</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium text-xs"
+            >
+              Recalculate Flow-Through
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. USALI Flow-Through &amp; Margins</span>
+            <div className="space-y-1 text-slate-400">
+              <div className="flex justify-between">
+                <span>Rooms Flow-Through:</span>
+                <span className="font-mono text-emerald-400 font-semibold">84.5%</span>
+              </div>
+              <div className="flex justify-between">
+                <span>F&amp;B Prime Cost Margin:</span>
+                <span className="font-mono text-sky-400 font-semibold">42.1%</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Thermal Spa Margin:</span>
+                <span className="font-mono text-indigo-400 font-semibold">58.0%</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Energy Cost / Occ Room:</span>
+                <span className="font-mono text-slate-200">185.00 TRY</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Automated Broadcast Status</span>
+            <div className="space-y-1 text-slate-400">
+              <div className="flex justify-between">
+                <span>GM WhatsApp Broadcast:</span>
+                <span className="text-emerald-400 font-medium">Delivered (06:45 TRT)</span>
+              </div>
+              <div className="flex justify-between">
+                <span>CFO Automated Flash:</span>
+                <span className="text-emerald-400 font-medium">Synced (06:46 TRT)</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Board Portal Enclave:</span>
+                <span className="text-emerald-400 font-medium">Signed &amp; Sealed</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Distribution Audit:</span>
+                <span className="font-mono text-slate-200">HASH-WA-0914</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. Night Audit Cross-Checks</span>
+            <div className="space-y-1 text-slate-400">
+              <div className="flex justify-between">
+                <span>18 Cashier Shifts:</span>
+                <span className="text-emerald-400 font-semibold">0.00 TRY Variance</span>
+              </div>
+              <div className="flex justify-between">
+                <span>GİB E-Fatura Inbound:</span>
+                <span className="text-emerald-400 font-semibold">412 Invoices Reconciled</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Police/Jandarma KBS:</span>
+                <span className="text-emerald-400 font-semibold">Dual Handshake Verified</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Audit Lock State:</span>
+                <span className="font-mono text-slate-200">SEALED_OK</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="flex items-center justify-end gap-3 pt-2">
@@ -301,6 +907,88 @@ export const Exec03MakerCheckerScreen: FC = () => {
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Wave 23: Dedicated Maker-Checker Interactive Dual-Control Workstation */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-amber-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Dual-Control Maker-Checker Cryptographic Auditor
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">Precondition State SHA-256 Hash Enforced</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Proposal Reference</label>
+            <input
+              type="text"
+              name="activeProposalId"
+              defaultValue="PROP-202611-091"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Action Classification</label>
+            <select
+              name="actionClass"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="FOLIO_REBATE">Folio Rebate Override (&gt;1000 TRY)</option>
+              <option value="RATE_OVERRIDE">Below-Hurdle Rate Override</option>
+              <option value="CREDIT_EXPANSION">Corporate Credit Limit Expansion</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Checker 2FA Token (TOTP)</label>
+            <input
+              type="text"
+              name="totpToken"
+              defaultValue="782941"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded font-medium text-xs"
+            >
+              Verify Dual-Signatory Proof
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. Cryptographic Precondition State</span>
+            <div className="space-y-1 text-slate-400 font-mono text-[11px]">
+              <div>Entity: FOLIO-WIN-102-A</div>
+              <div>Hash: e3b0c44298fc1c149afbf4c8996f...</div>
+              <div className="text-emerald-400">Precondition matched against live ledger</div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Segregation of Duties (SoD) Assertion</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Maker: <span className="font-mono text-slate-300">usr_fo_supervisor_41</span></div>
+              <div>Checker: <span className="font-mono text-slate-300">usr_gm_executive_01</span></div>
+              <div className="text-emerald-400 font-semibold">Strict Separation Confirmed (Maker !== Checker)</div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. Merkle Audit Shard Dispatch</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Target Shard: <span className="font-mono text-slate-300">shard_07_governance</span></div>
+              <div>Next Sequence: <span className="font-mono text-slate-300">#194,821</span></div>
+              <div className="text-sky-400">Append-only Merkle tree ready for commit</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -930,14 +1618,14 @@ export const Exec12ChainTemplateStudioScreen: FC = () => {
           <div className="pl-6 space-y-2">
             <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
               <div>
-                <span className="font-semibold text-slate-200">Panoptes Bodrum Luxury Resort &amp; Villas (500 Units)</span>
+                <span className="font-semibold text-slate-200">Panoptesh Bodrum Luxury Resort &amp; Villas (500 Units)</span>
                 <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
               </div>
               <span className="px-2 py-0.5 rounded bg-sky-900/60 text-sky-300">SYNCED</span>
             </div>
             <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex justify-between items-center">
               <div>
-                <span className="font-semibold text-slate-200">Panoptes Bursa Thermal Spa &amp; Wellness Resort (320 Units)</span>
+                <span className="font-semibold text-slate-200">Panoptesh Bursa Thermal Spa &amp; Wellness Resort (320 Units)</span>
                 <p className="text-[11px] text-slate-400">Inheritance: LOCKED_BY_HQ • 0 Divergences</p>
               </div>
               <span className="px-2 py-0.5 rounded bg-sky-900/60 text-sky-300">SYNCED</span>
@@ -1180,6 +1868,89 @@ export const Pms01CfgTopologyBuilderScreen: FC = () => {
         </div>
       </div>
 
+      {/* Wave 23: Interactive Lock-Off DAG Node Studio & Housekeeping Credit Allocator */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-indigo-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Interactive Lock-Off DAG Node Studio &amp; Housekeeping Credit Allocator
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">Topology Graph: G=(V,E) Acyclic</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Parent Suite Node</label>
+            <select
+              name="parentSuiteSelect"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="101">Unit 101 - Master Suite (Parent 4+2)</option>
+              <option value="201">Unit 201 - Presidential Villa (Parent 6+2)</option>
+              <option value="301">Unit 301 - Thermal Penthouse (Parent 4+0)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Child Component Node</label>
+            <input
+              type="text"
+              name="childNodeInput"
+              defaultValue="101A (Deluxe King) + 101B (Twin Studio)"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Connecting Door Hardware</label>
+            <select
+              name="doorHardware"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="VINGCARD_DOUBLE">VingCard RFID Double-Deadbolt Acoustic</option>
+              <option value="KALE_INTELLIGENT">Kale Kilit Smart Connecting Slider</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium text-xs"
+            >
+              Recompute Topology DAG
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. Inventory Mutex Locking Rules</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>• Selling 101 auto-locks 101A &amp; 101B (<span className="text-rose-400">UNAVAILABLE</span>)</div>
+              <div>• Selling 101A auto-locks 101 (<span className="text-rose-400">PARENT_BLOCKED</span>)</div>
+              <div>• 101B remains standalone sellable (<span className="text-emerald-400">OPEN</span>)</div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Housekeeping Credit Allocation</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Departure Clean: <span className="font-mono text-slate-200">45 HK Credits (50 min)</span></div>
+              <div>Stayover Clean: <span className="font-mono text-slate-200">20 HK Credits (25 min)</span></div>
+              <div>Turnaround SLA: <span className="font-semibold text-emerald-400">Standard &lt;45 min</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. Demirbaş Fixed-Asset Inventory</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Smart TV: <span className="font-mono text-slate-200">Samsung 65" QLED 4K</span></div>
+              <div>Digital Safe: <span className="font-mono text-slate-200">Elsafe Sentinel II</span></div>
+              <div>Asset Barcode: <span className="font-mono text-sky-400">DMB-TR-BOD-0101-A</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="flex justify-end gap-3">
         <button type="button" className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-600 text-white rounded font-medium">
           Validate Lock-Off DAG Topology
@@ -1248,6 +2019,91 @@ export const Pms12RateMatrixScreen: FC = () => {
             </tr>
           </tbody>
         </table>
+      </div>
+
+      {/* Wave 23: Interactive RMS Rate & Hurdle Matrix Control Console */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-sky-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Interactive 365-Day RMS Pricing, Hurdle &amp; Restriction Grid Controller
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">Dynamic Yield Algorithm Active</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Target Date Range</label>
+            <input
+              type="text"
+              name="matrixDateRange"
+              defaultValue="2026-07-15 to 2026-07-22"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Room Category</label>
+            <select
+              name="matrixRoomCategory"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="SUITE_2BR_LOCKOFF">SUITE_2BR_LOCKOFF (Parent 100)</option>
+              <option value="STD_ROOM_A">STD_ROOM_A (Child 100A)</option>
+              <option value="VILLA_THERMAL">VILLA_THERMAL</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Bulk Action</label>
+            <select
+              name="bulkMatrixAction"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="SET_BAR">Adjust BAR Rate</option>
+              <option value="SET_HURDLE">Update Hurdle Rate</option>
+              <option value="TOGGLE_CTA">Closed to Arrival (CTA)</option>
+              <option value="MIN_LOS">Enforce MinLOS = 3 Nights</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-sky-700 hover:bg-sky-600 text-white rounded font-medium text-xs"
+            >
+              Apply Matrix Mutation
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. Dynamic Hurdle &amp; Opportunity Cost</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Forecast Occ: <span className="font-semibold text-emerald-400">94.2% (Peak Summer)</span></div>
+              <div>Calculated Hurdle: <span className="font-mono text-sky-400 font-bold">4850.00 TRY</span></div>
+              <div className="text-slate-400">Quotes below hurdle automatically fail closed</div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Lock-Off Dynamic Inventory Balancing</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Parent 2BR Suites: <span className="font-mono text-slate-200">12 Keys Available</span></div>
+              <div>Child 101A (King): <span className="font-mono text-slate-200">8 Keys Standalone</span></div>
+              <div>Child 101B (Twin): <span className="font-mono text-slate-200">14 Keys Standalone</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. Multi-Channel Rate Parity Guardian</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Direct Web: <span className="font-mono text-emerald-400">5130.00 TRY (5% Member)</span></div>
+              <div>Booking.com: <span className="font-mono text-slate-200">5400.00 TRY</span></div>
+              <div>Expedia: <span className="font-mono text-slate-200">5400.00 TRY</span></div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -1591,8 +2447,8 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
           <div>
             <label className="text-slate-400 block mb-1">Property</label>
             <select className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200">
-              <option>Panoptes Bodrum Luxury Resort &amp; Villas</option>
-              <option>Panoptes Bursa Thermal Spa &amp; Wellness</option>
+              <option>Panoptesh Bodrum Luxury Resort &amp; Villas</option>
+              <option>Panoptesh Bursa Thermal Spa &amp; Wellness</option>
             </select>
           </div>
           <div>
@@ -1619,6 +2475,87 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
             <div className="text-right">
               <span className="font-mono text-base font-bold text-emerald-400">18400.00 TRY</span>
               <p className="text-[10px] text-slate-400">Total 4 Nights (Taxes Included)</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Wave 23: Dedicated Fast-Quote Multi-Property Workstation & Child-Age Calculator */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-teal-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Multi-Property Fast-Quote &amp; Completed-Month Child Age Calculator
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">Zero Gaps / Zero Overlaps (0..215m)</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Resort Property</label>
+            <select
+              name="fastQuoteProperty"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="BODRUM">Panoptesh Bodrum Luxury Resort &amp; Villas</option>
+              <option value="BURSA">Panoptesh Bursa Thermal Spa &amp; Wellness</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Child 1 Completed Months</label>
+            <input
+              type="text"
+              name="child1Months"
+              defaultValue="48"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Child 2 Completed Months</label>
+            <input
+              type="text"
+              name="child2Months"
+              defaultValue="120"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-teal-700 hover:bg-teal-600 text-white rounded font-medium text-xs"
+            >
+              Compute Contiguous Child Rate
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. Completed-Month Child Tier</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Child 1 (48m): <span className="text-emerald-400 font-semibold">Tier 24..71m (100% Free)</span></div>
+              <div>Child 2 (120m): <span className="text-sky-400 font-semibold">Tier 72..143m (50% Adult)</span></div>
+              <div className="text-slate-400">Zero overlap in completed months calculation</div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Ancillary &amp; Spa Add-Ons</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Thermal Spa Cure Pass: <span className="font-mono text-slate-200">Included (Bursa)</span></div>
+              <div>VIP Helipad Transfer: <span className="font-mono text-slate-200">Optional 4500.00 TRY</span></div>
+              <div>Late Checkout (16:00): <span className="font-mono text-slate-200">1200.00 TRY</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. 3D-Secure 2.2 Pay-by-Link Dispatch</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>PBL Token: <span className="font-mono text-teal-300">PBL-3DS-2026-9901</span></div>
+              <div>Status: <span className="text-emerald-400 font-semibold">Ready for SMS/Email Dispatch</span></div>
+              <div>Soft Lock: <span className="text-amber-300 font-mono">15:00 min remaining</span></div>
             </div>
           </div>
         </div>
@@ -1900,6 +2837,88 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
           </tbody>
         </table>
       </div>
+
+      {/* Wave 23: Interactive B2B Corporate CRM & Allotment Materialization Workstation */}
+      <div className="p-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-purple-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Interactive B2B Corporate CRM &amp; Allotment Materialization Workstation
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">GİB VKN Real-Time Verification Active</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Corporate Tax ID (VKN)</label>
+            <input
+              type="text"
+              name="vknSearchInput"
+              defaultValue="5720019284"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Account Relationship</label>
+            <select
+              name="accountTypeSelect"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="TOUR_OPERATOR">Tour Operator (Charter Allotment)</option>
+              <option value="CORPORATE_LRA">Corporate Negotiated (LRA)</option>
+              <option value="MICE_AGENCY">MICE Event Organizer</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Credit Limit (TRY)</label>
+            <input
+              type="text"
+              name="creditLimitInput"
+              defaultValue="500000.00"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-purple-700 hover:bg-purple-600 text-white rounded font-medium text-xs"
+            >
+              Audit GİB VKN &amp; Credit
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. GİB Tax Verification &amp; E-Invoice</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Entity: <span className="font-semibold text-slate-200">Koç Holding A.Ş.</span></div>
+              <div>Tax Office: <span className="text-slate-300">Boğaziçi Kurumlar VD</span></div>
+              <div>Status: <span className="text-emerald-400 font-semibold">Active E-Fatura Taxpayer</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Season Allotment Burn-Down</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Season Target: <span className="font-mono text-slate-200">2,000 Room Nights</span></div>
+              <div>Materialized: <span className="font-mono text-emerald-400">1,840 R/N (92.0%)</span></div>
+              <div>Release Rule: <span className="text-slate-300">T-14 Days Unsold Auto-Release</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. SPO Audit &amp; Escrow Account</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Early Booking Escrow: <span className="font-mono text-purple-300">550000.00 TRY</span></div>
+              <div>Combinability: <span className="text-emerald-400 font-semibold">EB + Long-Stay Allowed</span></div>
+              <div>Audit Status: <span className="text-emerald-400 font-semibold">100% Reconciled</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -2171,6 +3190,89 @@ export const Pms13BBanquetOrderScreen: FC = () => {
         targetRoles="Banquet Operations Mgr, Executive Chef, F&B Director"
         operationalSummary="Detailed BEO composer (seating, timed courses, AV specs) that broadcasts post-publication Redline Diffs on Kitchen and Banquet tablets."
       />
+
+      {/* Wave 23: Interactive BEO Floor Operations, Redline Diffs & Split-Folio Panel */}
+      <div className="p-4 mx-6 mb-4 bg-slate-800/90 rounded border border-slate-700 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-purple-400" />
+            <h3 className="text-sm font-semibold text-slate-200">
+              Interactive BEO Floor Operations, Kitchen Redline Broadcast &amp; Split-Folio Panel
+            </h3>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">BEO #BEO-2026-GALA-01 • Version 3 (Signed)</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1">Function Space</label>
+            <select
+              name="beoSpaceSelect"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+            >
+              <option value="BALLROOM_ABC">Grand Mediterranean Ballroom (Combined A+B+C)</option>
+              <option value="BALLROOM_A">Ballroom Section A (450 Pax Seated)</option>
+              <option value="TERRACE">Olive Grove Sunset Terrace</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Guaranteed Covers</label>
+            <input
+              type="text"
+              name="beoGuaranteedCovers"
+              defaultValue="450 Pax"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Overset Margin</label>
+            <input
+              type="text"
+              name="beoOversetMargin"
+              defaultValue="+5% (472 Pax Buffer)"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="button"
+              className="w-full py-2 bg-purple-700 hover:bg-purple-600 text-white rounded font-medium text-xs"
+            >
+              Broadcast Redline Kitchen Diffs
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 text-xs">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">1. Service Timeline &amp; Courses</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>18:30: <span className="text-slate-300">Welcome Cocktail (Foyer A)</span></div>
+              <div>20:15: <span className="text-slate-300">1st Course (Aegean Burrata)</span></div>
+              <div>21:00: <span className="text-slate-300">Main Course (Slow-Braised Lamb)</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">2. Kitchen Tablet Redline Sync</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Dietary / Allergies: <span className="text-amber-300">8 Gluten-Free, 4 Vegan</span></div>
+              <div>Chef Display: <span className="text-emerald-400 font-semibold">6 Passes Acknowledged</span></div>
+              <div>Revision: <span className="font-mono text-purple-300">Rev 3 Broadcasted Live</span></div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700/80 space-y-2">
+            <span className="font-semibold text-slate-300 block">3. Split-Folio Billing Routing</span>
+            <div className="space-y-1 text-slate-400 text-[11px]">
+              <div>Master Folio: <span className="text-emerald-400 font-semibold">100% F&amp;B to Koç Holding</span></div>
+              <div>Extras / Incidentals: <span className="text-slate-300">Individual Guest Folios</span></div>
+              <div>Folio Lock: <span className="font-mono text-sky-400">FOLIO-BEO-90101 Active</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <BanquetAndMiceScreen />
     </div>
   );

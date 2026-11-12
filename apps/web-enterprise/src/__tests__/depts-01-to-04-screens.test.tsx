@@ -317,8 +317,8 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
       const html = renderToHtml(vnode);
       expect(html).toContain('data-testid="screen-EXEC-12"');
       expect(html).toContain('HQ Group Master Template');
-      expect(html).toContain('Panoptes Bodrum');
-      expect(html).toContain('Panoptes Bursa');
+      expect(html).toContain('Panoptesh Bodrum');
+      expect(html).toContain('Panoptesh Bursa');
     });
 
     it('renders EXEC-13 Alert Routing & Night Delegation Matrix Drawer', () => {
@@ -443,7 +443,7 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
       const vnode = <Pms02UnifiedQuoteScreen />;
       const html = renderToHtml(vnode);
       expect(html).toContain('data-testid="screen-PMS-02"');
-      expect(html).toContain('Panoptes Bodrum');
+      expect(html).toContain('Panoptesh Bodrum');
       expect(html).toContain('Search Live Inventory');
       expect(html).toContain('18400.00 TRY');
     });
@@ -578,6 +578,69 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
       expect(html).toContain('Guaranteed Covers: 450');
       expect(html).toContain('Actual Covers Served: 462');
       expect(html).toContain('SIGNED BY DR. ÖZTÜRK');
+    });
+  });
+
+  describe('Wave 23: Competitor-Grade Interactive Workstation Controls (All 45 Screens)', () => {
+    for (const code of ALL_45_CODES) {
+      it(`renders interactive RPC form, controls, action button, and contextual drawer launch links for screen ${code}`, () => {
+        const vnode = renderDept01To04Screen(code);
+        expect(vnode, `VNode must not be null for ${code}`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+
+        // 1. data-rpc-form="true" and data-testid="interactive-form-${code}"
+        expect(html).toContain('data-rpc-form="true"');
+        expect(html).toContain(`data-testid="interactive-form-${code}"`);
+
+        // 2. <input and <select form controls
+        expect(html).toContain('<input');
+        expect(html).toContain('<select');
+
+        // 3. data-rpc-action="true" and data-testid="submit-action-${code}"
+        expect(html).toContain('data-rpc-action="true"');
+        expect(html).toContain(`data-testid="submit-action-${code}"`);
+
+        // 4. Contextual slide-over drawer launch links (?screen=...&drawer=...)
+        expect(html).toContain(`?screen=${code}`);
+        expect(html).toContain('drawer=');
+      });
+    }
+
+    it('validates dedicated interactive operational panels in all 7 flagship screens', () => {
+      // 1. Exec01AMorningFlashScreen
+      const flashHtml = renderToHtml(<Exec01AMorningFlashScreen />);
+      expect(flashHtml).toContain('Interactive Manager Flash Scenario Modeler');
+      expect(flashHtml).toContain('USALI Flow-Through &amp; Margins');
+
+      // 2. Exec03MakerCheckerScreen
+      const mcHtml = renderToHtml(<Exec03MakerCheckerScreen />);
+      expect(mcHtml).toContain('Dual-Control Maker-Checker Cryptographic Auditor');
+      expect(mcHtml).toContain('Segregation of Duties (SoD) Assertion');
+
+      // 3. Pms01CfgTopologyBuilderScreen
+      const topoHtml = renderToHtml(<Pms01CfgTopologyBuilderScreen />);
+      expect(topoHtml).toContain('Interactive Lock-Off DAG Node Studio');
+      expect(topoHtml).toContain('Inventory Mutex Locking Rules');
+
+      // 4. Pms12RateMatrixScreen
+      const rateHtml = renderToHtml(<Pms12RateMatrixScreen />);
+      expect(rateHtml).toContain('Interactive 365-Day RMS Pricing, Hurdle &amp; Restriction Grid Controller');
+      expect(rateHtml).toContain('Multi-Channel Rate Parity Guardian');
+
+      // 5. Pms02UnifiedQuoteScreen
+      const quoteHtml = renderToHtml(<Pms02UnifiedQuoteScreen />);
+      expect(quoteHtml).toContain('Multi-Property Fast-Quote &amp; Completed-Month Child Age Calculator');
+      expect(quoteHtml).toContain('Zero Gaps / Zero Overlaps (0..215m)');
+
+      // 6. Sls01B2bCrmPipelineScreen
+      const b2bHtml = renderToHtml(<Sls01B2bCrmPipelineScreen />);
+      expect(b2bHtml).toContain('Interactive B2B Corporate CRM &amp; Allotment Materialization Workstation');
+      expect(b2bHtml).toContain('Season Allotment Burn-Down');
+
+      // 7. Pms13BBanquetOrderScreen
+      const beoHtml = renderToHtml(<Pms13BBanquetOrderScreen />);
+      expect(beoHtml).toContain('Interactive BEO Floor Operations, Kitchen Redline Broadcast &amp; Split-Folio Panel');
+      expect(beoHtml).toContain('Service Timeline &amp; Courses');
     });
   });
 });

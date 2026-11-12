@@ -45,6 +45,7 @@ import {
   Ops05FltFleetMaintenanceDrawer,
   Ops05GrdGroundsForestDrawer,
   Ts09UtilitySubMeterScreen,
+  Dept05To08InteractiveWorkbench,
 } from '../screens/Depts05To08CompleteScreens.js';
 
 // Ensure JSX Fragment and types are actively utilized
@@ -499,6 +500,130 @@ describe('Depts 05 to 08 Complete Screen Suite (36 Canonical Screens)', () => {
       expect(html).toContain('142.00 kWh');
       expect(html).toContain('18.50 m³');
       expect(html).toContain('850.00 TRY');
+    });
+  });
+
+  describe('Wave 23: Interactive Workstations for Depts 05–08 (All 36 Screens)', () => {
+    it('verifies that EVERY single one of the 36 screens renders data-rpc-form="true", controls, actions, and drawer links', () => {
+      expect(ALL_36_CODES.length).toBe(36);
+
+      for (const code of ALL_36_CODES) {
+        const vnode = renderDept05To08Screen(code);
+        expect(vnode, `VNode for ${code} should not be null`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+
+        // 1. data-rpc-form="true" and data-testid="interactive-form-${code}"
+        expect(html, `${code} missing data-rpc-form="true"`).toContain('data-rpc-form="true"');
+        expect(html, `${code} missing data-testid="interactive-form-${code}"`).toContain(
+          `data-testid="interactive-form-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `interactive-form-${code}`)).toBeDefined();
+
+        // 2. <input and <select form controls
+        expect(html, `${code} missing <input form controls`).toContain('<input');
+        expect(html, `${code} missing <select form controls`).toContain('<select');
+
+        // 3. data-rpc-action="true" and data-testid="submit-action-${code}"
+        expect(html, `${code} missing data-rpc-action="true"`).toContain('data-rpc-action="true"');
+        expect(html, `${code} missing data-testid="submit-action-${code}"`).toContain(
+          `data-testid="submit-action-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `submit-action-${code}`)).toBeDefined();
+
+        // 4. Contextual slide-over drawer launch links (?screen=...&drawer=...)
+        expect(html, `${code} missing contextual drawer ?screen= link`).toContain('?screen=');
+        expect(html, `${code} missing contextual drawer &drawer= link`).toContain('drawer=');
+      }
+    });
+
+    describe('Dept 05 Front Office & Night Audit Form Controls & Drawers', () => {
+      for (const code of DEPT_05_CODES) {
+        it(`renders Dept 05 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept05To08Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="reservationId"');
+          expect(html).toContain('name="targetUnitId"');
+          expect(html).toContain('name="folioWindowNo"');
+          expect(html).toContain('name="grossAmountTry"');
+          expect(html).toContain('name="kbsJurisdiction"');
+          expect(html).toContain(`⚡ Commit Front Office / Folio / Audit RPC (${code})`);
+          expect(html).toContain('drawer=PMS-04');
+          expect(html).toContain('drawer=PMS-05-HIST');
+          expect(html).toContain('drawer=PMS-06');
+          expect(html).toContain('drawer=PMS-16');
+        });
+      }
+    });
+
+    describe('Dept 06 Concierge, CRM & Valet Form Controls & Drawers', () => {
+      for (const code of DEPT_06_CODES) {
+        it(`renders Dept 06 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept05To08Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="guestProfileId"');
+          expect(html).toContain('name="vipTier"');
+          expect(html).toContain('name="valetTicketNo"');
+          expect(html).toContain('name="vehiclePlate"');
+          expect(html).toContain(`⚡ Dispatch Guest Relations / Valet Action (${code})`);
+          expect(html).toContain('drawer=CRM-01-360');
+          expect(html).toContain('drawer=CRM-02-CMP');
+          expect(html).toContain('drawer=OPS-09-LUG');
+          expect(html).toContain('drawer=OPS-09-TRN');
+        });
+      }
+    });
+
+    describe('Dept 07 Housekeeping & Laundry Form Controls & Drawers', () => {
+      for (const code of DEPT_07_CODES) {
+        it(`renders Dept 07 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept05To08Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="roomNumber"');
+          expect(html).toContain('name="newStatus"');
+          expect(html).toContain('name="attendantId"');
+          expect(html).toContain('name="effortCredits"');
+          expect(html).toContain(`⚡ Transition Room HK Stage &amp; Ripple Queue (${code})`);
+          expect(html).toContain('drawer=OPS-01-INSP');
+          expect(html).toContain('drawer=OPS-03-MB');
+          expect(html).toContain('drawer=OPS-03-LF');
+        });
+      }
+    });
+
+    describe('Dept 08 Technical Services (CMMS) Form Controls & Drawers', () => {
+      for (const code of DEPT_08_CODES) {
+        it(`renders Dept 08 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept05To08Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="workOrderId"');
+          expect(html).toContain('name="targetUnitId"');
+          expect(html).toContain('name="maintenanceAction"');
+          expect(html).toContain('name="returnTempCelsius"');
+          expect(html).toContain(`⚡ Execute CMMS / Legionella / Sub-Meter RPC (${code})`);
+          expect(html).toContain('drawer=OPS-05-WO');
+          expect(html).toContain('drawer=OPS-05-OOO');
+          expect(html).toContain('drawer=OPS-05-PM');
+        });
+      }
+    });
+
+    it('renders Dept05To08InteractiveWorkbench directly with custom props', () => {
+      const vnode5 = <Dept05To08InteractiveWorkbench departmentNumber={5} screenCode="PMS-TEST-01" />;
+      const html5 = renderToHtml(vnode5);
+      expect(html5).toContain('data-testid="interactive-form-PMS-TEST-01"');
+      expect(html5).toContain('data-testid="submit-action-PMS-TEST-01"');
+
+      const vnode6 = <Dept05To08InteractiveWorkbench departmentNumber={6} screenCode="GX-TEST-01" />;
+      const html6 = renderToHtml(vnode6);
+      expect(html6).toContain('data-testid="interactive-form-GX-TEST-01"');
+
+      const vnode7 = <Dept05To08InteractiveWorkbench departmentNumber={7} screenCode="OPS-TEST-01" />;
+      const html7 = renderToHtml(vnode7);
+      expect(html7).toContain('data-testid="interactive-form-OPS-TEST-01"');
+
+      const vnode8 = <Dept05To08InteractiveWorkbench departmentNumber={8} screenCode="ENG-TEST-01" />;
+      const html8 = renderToHtml(vnode8);
+      expect(html8).toContain('data-testid="interactive-form-ENG-TEST-01"');
     });
   });
 });

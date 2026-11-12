@@ -19,6 +19,442 @@ void Fragment;
 // Shared Screen Header & Chrome Helpers
 // ============================================================================
 
+export interface Dept05To08InteractiveWorkbenchProps {
+  departmentNumber: number;
+  screenCode: string;
+}
+
+export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchProps> = ({
+  departmentNumber,
+  screenCode,
+}) => {
+  return (
+    <div
+      data-testid={`interactive-workbench-${screenCode}`}
+      className="mt-3 p-3.5 bg-slate-800/90 rounded border border-slate-700 text-xs text-slate-200 space-y-3"
+    >
+      <div className="flex items-center justify-between pb-2 border-b border-slate-700/60">
+        <span className="font-semibold text-slate-200 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          ⚡ Interactive Workstation &amp; Live RPC Action Console ({screenCode})
+        </span>
+        <span className="text-[11px] font-mono text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-800/50">
+          Dept {departmentNumber} · Connected
+        </span>
+      </div>
+
+      {departmentNumber === 5 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Reservation ID
+              </label>
+              <input
+                type="text"
+                name="reservationId"
+                defaultValue="RES-1001"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Target Room / Unit
+              </label>
+              <select
+                name="targetUnitId"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="UNIT-STD-101">Room 101 (STD_ROOM_A)</option>
+                <option value="UNIT-CH-100A">Room 100A (Child Leaf)</option>
+                <option value="UNIT-PAR-100">Suite 100 (Parent Lock-Off)</option>
+                <option value="UNIT-VILLA-201">Thermal Villa 201</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Folio Window
+              </label>
+              <select
+                name="folioWindowNo"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="1">Window 1 — B2B Agency / Room &amp; Tax</option>
+                <option value="2">Window 2 — Guest Personal Extras</option>
+                <option value="3">Window 3 — Thermal FTR KDVK 13/l</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Gross Amount (TRY)
+              </label>
+              <input
+                type="text"
+                name="grossAmountTry"
+                defaultValue="3500.00"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                KBS Jurisdiction
+              </label>
+              <select
+                name="kbsJurisdiction"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="EGM_POLIS">EGM Polis KBS</option>
+                <option value="JANDARMA">Jandarma KBS</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Commit Front Office / Folio / Audit RPC ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href="/?screen=PMS-03&drawer=PMS-04&entityId=WB-MIFARE-01"
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                PMS-04 Wristband
+              </a>
+              <a
+                href="/?screen=PMS-05&drawer=PMS-05-HIST&entityId=FOLIO-1001"
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                PMS-05-HIST Folio History
+              </a>
+              <a
+                href="/?screen=PMS-05&drawer=PMS-06&entityId=GMP3-01"
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                PMS-06 Fiscal Cashier
+              </a>
+              <a
+                href="/?screen=PMS-03&drawer=PMS-16&entityId=REG-1001"
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                PMS-16 Reg Card
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 6 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Guest Profile ID
+              </label>
+              <input
+                type="text"
+                name="guestProfileId"
+                defaultValue="GUEST-VIP-101"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                VIP Tier Status
+              </label>
+              <select
+                name="vipTier"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="VIP1_PRESIDENTIAL">VIP-1 Presidential</option>
+                <option value="VIP2_REPEAT_OWNER">VIP-2 Repeat Devremülk Owner</option>
+                <option value="HONEYMOON">Honeymoon Setup</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Valet Ticket No
+              </label>
+              <input
+                type="text"
+                name="valetTicketNo"
+                defaultValue="VLT-2026-088"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Vehicle Plate
+              </label>
+              <input
+                type="text"
+                name="vehiclePlate"
+                defaultValue="34 PNH 2026"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Dispatch Guest Relations / Valet Action ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=CRM-01-360&entityId=GUEST-VIP-101`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                CRM-01-360 Golden Profile
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=CRM-02-CMP&entityId=GUEST-VIP-101`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                CRM-02-CMP Guest Relations
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-09-LUG&entityId=VLT-2026-088`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-09-LUG Luggage Transfer
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-09-TRN&entityId=VLT-2026-088`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-09-TRN Chauffeur &amp; Transfer
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 7 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Room Number
+              </label>
+              <select
+                name="roomNumber"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="101">Room 101 (Queued Arrival P1)</option>
+                <option value="100A">Room 100A (Lock-Off Child)</option>
+                <option value="102">Room 102 (Stayover)</option>
+                <option value="201">Villa 201 (Deep Clean)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                New HK Status
+              </label>
+              <select
+                name="newStatus"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="INSPECTED">INSPECTED (Auto-Activate Queue Keycard)</option>
+                <option value="CLEAN">CLEAN (Awaiting Supervisor)</option>
+                <option value="IN_PROGRESS">IN_PROGRESS (Maid In Room)</option>
+                <option value="DIRTY">DIRTY</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Attendant ID
+              </label>
+              <input
+                type="text"
+                name="attendantId"
+                defaultValue="HK-ATT-AYSE"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Effort Credits
+              </label>
+              <input
+                type="text"
+                name="effortCredits"
+                defaultValue="2.5"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Transition Room HK Stage &amp; Ripple Queue ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-01-INSP&entityId=UNIT-101`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-01-INSP Room Inspection
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-03-MB&entityId=UNIT-101`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-03-MB Minibar Replenishment
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-03-LF&entityId=UNIT-101`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-03-LF Linen &amp; Laundry
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 8 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Work Order ID
+              </label>
+              <input
+                type="text"
+                name="workOrderId"
+                defaultValue="WO-2026-501"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Target Physical Unit / Asset
+              </label>
+              <select
+                name="targetUnitId"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="UNIT-STD-102">Room 102</option>
+                <option value="THERMAL-LOOP-A">Thermal Loop A (55°C Guard)</option>
+                <option value="VILLA-BLOCK-B">Villa Block B (53rd Week)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Maintenance Action
+              </label>
+              <select
+                name="maintenanceAction"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="THERMAL_PAST_70C_SHOCK">Trigger 70°C Thermal Legionella Flush</option>
+                <option value="PLACE_OOO_HOLD">Place Physical Unit on OOO Hold</option>
+                <option value="POST_SUBMETER_DELTA">Post Utility Sub-Meter Delta to Folio</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Return Temp (°C)
+              </label>
+              <input
+                type="text"
+                name="returnTempCelsius"
+                defaultValue="56.4"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Execute CMMS / Legionella / Sub-Meter RPC ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-05-WO&entityId=WO-2026-501`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-05-WO Work Order
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-05-OOO&entityId=UNIT-STD-102`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-05-OOO Out-Of-Order Hold
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=OPS-05-PM&entityId=THERMAL-LOOP-A`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                OPS-05-PM Preventative Maintenance
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};
+
 interface CanonicalHeaderProps {
   screenCode: string;
   screenTitle: string;
@@ -69,6 +505,10 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <Dept05To08InteractiveWorkbench
+        departmentNumber={departmentNumber}
+        screenCode={screenCode}
+      />
     </header>
   );
 };
