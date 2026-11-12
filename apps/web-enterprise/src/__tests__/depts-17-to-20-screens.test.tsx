@@ -1,0 +1,470 @@
+import { describe, it, expect } from 'vitest';
+import {
+  h,
+  Fragment,
+  type VNode,
+  type FC,
+  renderToHtml,
+  queryByTestId,
+} from '@panoptesh/ui';
+import {
+  renderDept17To20Screen,
+  Hr01ShiftRosterAndSgkScreen,
+  Hr02DenklestirmeHourBankScreen,
+  Hr03APayrollPuantajAndLogoExportScreen,
+  Hr03BSalaryAdvanceAndGarnishmentDrawer,
+  Hr09SeasonalRecruitmentAndAtsScreen,
+  Hr10PersonnelFileZimmetAndShuttleDrawer,
+  Hr11LeaveSickReportAndCafeteriaDrawer,
+  Hr04StaffDormitoryAndBedMatrixScreen,
+  Hr05OccupationalHealthSafetyIsgScreen,
+  Hr07TipPoolAndCommissionStudioScreen,
+  Hr12DisciplinaryTutanakAndClearanceDrawer,
+  Hr08LaborProductivityAndClearanceDrawer,
+  App01ResortHomeAndPreArrivalScreen,
+  App02BleRoomKeyAndPreCheckInScreen,
+  App03ThermalSpaAndSlotBookerScreen,
+  App04DevremulkOwnerSelfServiceScreen,
+  App05SubFacilityBookingAndFolioCheckoutScreen,
+  App06InRoomDiningAndOwnerAidatScreen,
+  App08ExpressCheckOutAndConciergeDrawer,
+  Cms01MultilingualGuestAppAndIptvScreen,
+  Ksk01LobbyKioskAndKeycardDispenserDrawer,
+  Sec01MainGateAnprAndIncidentScreen,
+  Sec02ContractorGateCustodyAndPatrolDrawer,
+  Sec03GuardPatrolAndPerimeterTourScreen,
+  Sec04KaleKilitDoorLockAuditAndKeyDrawer,
+  Sec05EmergencyEvacuationAndMusterScreen,
+  Sec06IncidentReportCctvAndTutanakDrawer,
+  Med01InfirmaryTriageAndNarcoticsSafeScreen,
+  Web01DirectBookingEngineAndCheckoutScreen,
+  Web02PromoCodeAndB2BExtranetDrawer,
+  Web03AbandonedCartAndPayByLinkDrawer,
+  Mkt01CdpSegmentationAndRfmCampaignScreen,
+  Mkt02IysConsentSyncAndBroadcastScreen,
+  Mkt03MultiTierLoyaltyAndGiftCardScreen,
+  Mkt04HotspotLaw5651AndUpsellScreen,
+} from '../screens/Depts17To20CompleteScreens.js';
+
+// Ensure JSX Fragment and types are actively utilized
+void Fragment;
+const _nodeRef: VNode | null = null;
+const _fcRef: FC | null = null;
+void _nodeRef;
+void _fcRef;
+
+describe('Depts 17 to 20 Complete Screen Suite (35 Canonical Screens)', () => {
+  const DEPT_17_SCREEN_CODES = [
+    'HR-01',
+    'HR-02',
+    'HR-03A',
+    'HR-03B',
+    'HR-09',
+    'HR-10',
+    'HR-11',
+    'HR-04',
+    'HR-05',
+    'HR-07',
+    'HR-12',
+    'HR-08',
+  ] as const;
+
+  const DEPT_18_SCREEN_CODES = [
+    'APP-01',
+    'APP-02',
+    'APP-03',
+    'APP-04',
+    'APP-05',
+    'APP-06',
+    'APP-08',
+    'CMS-01',
+    'KSK-01',
+  ] as const;
+
+  const DEPT_19_SCREEN_CODES = [
+    'SEC-01',
+    'SEC-02',
+    'SEC-03',
+    'SEC-04',
+    'SEC-05',
+    'SEC-06',
+    'MED-01',
+  ] as const;
+
+  const DEPT_20_SCREEN_CODES = [
+    'WEB-01',
+    'WEB-02',
+    'WEB-03',
+    'MKT-01',
+    'MKT-02',
+    'MKT-03',
+    'MKT-04',
+  ] as const;
+
+  const ALL_35_CODES = [
+    ...DEPT_17_SCREEN_CODES,
+    ...DEPT_18_SCREEN_CODES,
+    ...DEPT_19_SCREEN_CODES,
+    ...DEPT_20_SCREEN_CODES,
+  ] as const;
+
+  it('contains exactly 35 canonical screen codes across Depts 17 to 20', () => {
+    expect(DEPT_17_SCREEN_CODES.length).toBe(12);
+    expect(DEPT_18_SCREEN_CODES.length).toBe(9);
+    expect(DEPT_19_SCREEN_CODES.length).toBe(7);
+    expect(DEPT_20_SCREEN_CODES.length).toBe(7);
+    expect(ALL_35_CODES.length).toBe(35);
+    const unique = new Set(ALL_35_CODES);
+    expect(unique.size).toBe(35);
+  });
+
+  describe('Dispatcher: renderDept17To20Screen', () => {
+    it('returns null for unregistered or empty codes', () => {
+      expect(renderDept17To20Screen('')).toBeNull();
+      expect(renderDept17To20Screen('UNKNOWN-CODE')).toBeNull();
+      expect(renderDept17To20Screen('EXEC-01A')).toBeNull(); // Dept 01
+      expect(renderDept17To20Screen('PMS-01')).toBeNull(); // Dept 05
+      expect(renderDept17To20Screen('FIN-01')).toBeNull(); // Dept 06
+      expect(renderDept17To20Screen('FNB-01')).toBeNull(); // Dept 09
+      expect(renderDept17To20Screen('ENG-01')).toBeNull(); // Dept 13
+    });
+
+    it('renders a dedicated non-null VNode containing data-testid="screen-${code}" for EVERY single one of the 35 codes', () => {
+      for (const code of ALL_35_CODES) {
+        const vnode = renderDept17To20Screen(code);
+        expect(vnode, `Expected non-null VNode for screen code ${code}`).not.toBeNull();
+
+        // Check data-testid attribute in rendered HTML
+        const html = renderToHtml(vnode!);
+        const expectedTestId = `data-testid="screen-${code}"`;
+        expect(
+          html.includes(expectedTestId),
+          `Expected rendered HTML for ${code} to contain ${expectedTestId}. Rendered:\n${html.slice(0, 300)}...`,
+        ).toBe(true);
+
+        // Also verify using queryByTestId
+        const found = queryByTestId(vnode!, `screen-${code}`);
+        expect(found, `queryByTestId failed to find screen-${code}`).toBeDefined();
+      }
+    });
+
+    it('renders valid semantic HTML for all 35 screens via renderToHtml', () => {
+      for (const code of ALL_35_CODES) {
+        const vnode = renderDept17To20Screen(code);
+        const html = renderToHtml(vnode!);
+        expect(html.length).toBeGreaterThan(100);
+        expect(html).toContain('screen-header');
+        expect(html).toContain(code);
+      }
+    });
+  });
+
+  describe('Department 17 (12 Screens: HR-01, HR-02, HR-03A, HR-03B, HR-09, HR-10, HR-11, HR-04, HR-05, HR-07, HR-12, HR-08)', () => {
+    it('renders HR-01 delegating to HrPdksAndKvkkScreen', () => {
+      const vnode = <Hr01ShiftRosterAndSgkScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-01"');
+      expect(html).toContain('Demand-Driven Shift Roster, Biometric PDKS Turnstile');
+      expect(html).toContain('HR-01');
+    });
+
+    it('renders HR-02 Denkleştirme Hour Bank delegating to HrPdksAndKvkkScreen', () => {
+      const vnode = <Hr02DenklestirmeHourBankScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-02"');
+      expect(html).toContain('Law 4857 Art. 63 Tourism 4-Month Denkleştirme');
+      expect(html).toContain('HR-02');
+    });
+
+    it('renders HR-03A Payroll Puantaj & Logo Bordro Export Studio', () => {
+      const vnode = <Hr03APayrollPuantajAndLogoExportScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-03A"');
+      expect(html).toContain('November 2026');
+      expect(html).toContain('14,720 h / 186 h');
+      expect(html).toContain('Export to Logo Bordro Plus (XML)');
+      expect(html).toContain('Mehmet Can Demir');
+      expect(html).toContain('28,450.00 TRY');
+    });
+
+    it('renders HR-03B Salary Advance, Garnishment & USALI Schedule 15 FTE Drawer', () => {
+      const vnode = <Hr03BSalaryAdvanceAndGarnishmentDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-03B"');
+      expect(html).toContain('148.4 FTE');
+      expect(html).toContain('184.50 TRY');
+      expect(html).toContain('Afyonkarahisar 2. İcra Dairesi');
+      expect(html).toContain('Ayşe Gökçe Yılmaz');
+    });
+
+    it('renders HR-09 Seasonal Recruitment & Pre-Day-1 Onboarding Console', () => {
+      const vnode = <Hr09SeasonalRecruitmentAndAtsScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-09"');
+      expect(html).toContain('84 Candidates');
+      expect(html).toContain('Cemre Korkmaz');
+      expect(html).toContain('Dispatch SGK İşe Giriş Batch');
+    });
+
+    it('renders HR-10 Personnel File, Uniform Zimmet & Staff Shuttle Drawer', () => {
+      const vnode = <Hr10PersonnelFileZimmetAndShuttleDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-10"');
+      expect(html).toContain('Ni Made Sukreni');
+      expect(html).toContain('Route 1: Afyon Merkez - Zafer Square');
+      expect(html).toContain('245,000.00 TRY');
+    });
+
+    it('renders HR-11 Annual Leave, Sick Leave & Cafeteria Cost Allocation Drawer', () => {
+      const vnode = <Hr11LeaveSickReportAndCafeteriaDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-11"');
+      expect(html).toContain('1,420 Days');
+      expect(html).toContain('384 Meals Served');
+      expect(html).toContain('GL 740.01.004');
+      expect(html).toContain('17,280.00 TRY');
+    });
+
+    it('renders HR-04 Staff Dormitory Bed Matrix & Room Inspection Studio', () => {
+      const vnode = <Hr04StaffDormitoryAndBedMatrixScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-04"');
+      expect(html).toContain('160 Beds / 40 Rooms');
+      expect(html).toContain('0 Clashes Active');
+      expect(html).toContain('Room A-101 (Male)');
+    });
+
+    it('renders HR-05 Mandatory Occupational Health & Safety (İSG 6331) Matrix Studio', () => {
+      const vnode = <Hr05OccupationalHealthSafetyIsgScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-05"');
+      expect(html).toContain('482 Days');
+      expect(html).toContain('MEB Gıda Hijyen Eğitimi');
+      expect(html).toContain('TSSF Gümüş Bröve Cankurtaran');
+    });
+
+    it('renders HR-07 Tip-Pool, Upsell Incentive & Spa Commission Distribution Console', () => {
+      const vnode = <Hr07TipPoolAndCommissionStudioScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-07"');
+      expect(html).toContain('164,200.00 TRY');
+      expect(html).toContain('24,800.00 TRY');
+      expect(html).toContain('38,500.00 TRY');
+      expect(html).toContain('NET_TO_GROSS');
+    });
+
+    it('renders HR-12 Employee Self-Service, Disciplinary Tutanak & Clearance Drawer', () => {
+      const vnode = <Hr12DisciplinaryTutanakAndClearanceDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-12"');
+      expect(html).toContain('3 Tutanak Open');
+      expect(html).toContain('Ali Vural');
+      expect(html).toContain('CLEARANCE_IN_PROGRESS');
+    });
+
+    it('renders HR-08 Labor-Productivity & Labor Cost vs Budget Analyzer', () => {
+      const vnode = <Hr08LaborProductivityAndClearanceDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-HR-08"');
+      expect(html).toContain('0.82 h / Room');
+      expect(html).toContain('18.4 min / Cover');
+      expect(html).toContain('GRADE A (EXCEEDING)');
+    });
+  });
+
+  describe('Department 18 (9 Screens: APP-01, APP-02, APP-03, APP-04, APP-05, APP-06, APP-08, CMS-01, KSK-01)', () => {
+    it('renders APP-01 SuperApp Home delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App01ResortHomeAndPreArrivalScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-01"');
+      expect(html).toContain('White-Label Resort Home, Interactive Campus Map');
+    });
+
+    it('renders APP-02 BLE Mobile Room Key delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App02BleRoomKeyAndPreCheckInScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-02"');
+      expect(html).toContain('Mobile Express Pre-Check-In, ID Scan');
+    });
+
+    it('renders APP-03 Thermal Spa Booker delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App03ThermalSpaAndSlotBookerScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-03"');
+      expect(html).toContain('Digital Key, Live Multi-Window Folio');
+    });
+
+    it('renders APP-04 Devremülk Owner Portal delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App04DevremulkOwnerSelfServiceScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-04"');
+      expect(html).toContain('Timeshare (Devremülk) &amp; Residence Owner Self-Service Portal');
+    });
+
+    it('renders APP-05 Sub-Facility Slot Booking delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App05SubFacilityBookingAndFolioCheckoutScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-05"');
+      expect(html).toContain('Sub-Facility Slot Booking (Spa, Private Baths');
+    });
+
+    it('renders APP-06 In-Room Dining & Aidat delegating to GuestAndOwnerSuperAppScreen', () => {
+      const vnode = <App06InRoomDiningAndOwnerAidatScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-06"');
+      expect(html).toContain('In-Room Dining, Cabana QR Ordering');
+    });
+
+    it('renders APP-08 Express Check-Out & WhatsApp Concierge Drawer', () => {
+      const vnode = <App08ExpressCheckOutAndConciergeDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-APP-08"');
+      expect(html).toContain('34 Settled');
+      expect(html).toContain('Prof. Dr. İrem Çelik (Room 402)');
+      expect(html).toContain('BUGGY #3 (ETA 3m)');
+    });
+
+    it('renders CMS-01 Multilingual Guest App, Smart IPTV & Signage Studio', () => {
+      const vnode = <Cms01MultilingualGuestAppAndIptvScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-CMS-01"');
+      expect(html).toContain('240 TV Units');
+      expect(html).toContain('TR / EN / DE / RU / AR (RTL)');
+      expect(html).toContain('Hoş Geldiniz Sayın Prof. Dr. İrem Çelik');
+    });
+
+    it('renders KSK-01 Lobby Self-Service Check-In Kiosk Drawer', () => {
+      const vnode = <Ksk01LobbyKioskAndKeycardDispenserDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-KSK-01"');
+      expect(html).toContain('KSK-LOBBY-01 &amp; 02');
+      expect(html).toContain('184 / 200 Cards');
+      expect(html).toContain('Elena Petrova');
+    });
+  });
+
+  describe('Department 19 (7 Screens: SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, SEC-06, MED-01)', () => {
+    it('renders SEC-01 Main Gate ANPR delegating to SecurityAnprAndMusterScreen', () => {
+      const vnode = <Sec01MainGateAnprAndIncidentScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-01"');
+      expect(html).toContain('Security Incident, Accident, Witness');
+    });
+
+    it('renders SEC-02 Contractor, Delivery Truck & Gate Custody Drawer', () => {
+      const vnode = <Sec02ContractorGateCustodyAndPatrolDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-02"');
+      expect(html).toContain('18 On-Site');
+      expect(html).toContain('Termal Tesisat Ltd. Şti.');
+      expect(html).toContain('Pınar Süt &amp; Et A.Ş.');
+    });
+
+    it('renders SEC-03 Guard Patrol Forest Perimeter Tour & Dispatch Console', () => {
+      const vnode = <Sec03GuardPatrolAndPerimeterTourScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-03"');
+      expect(html).toContain('6 Guards Active');
+      expect(html).toContain('24 BLE / NFC Tags');
+      expect(html).toContain('Tour 1: North Forest &amp; Fence');
+    });
+
+    it('renders SEC-04 Kale Kilit Door Lock Audit & Master Key Drawer', () => {
+      const vnode = <Sec04KaleKilitDoorLockAuditAndKeyDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-04"');
+      expect(html).toContain('Presidential Villa 1601');
+      expect(html).toContain('UID-4491-HK');
+      expect(html).toContain('14 Doors Read');
+    });
+
+    it('renders SEC-05 Emergency Evacuation & Muster Board delegating to SecurityAnprAndMusterScreen', () => {
+      const vnode = <Sec05EmergencyEvacuationAndMusterScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-05"');
+      expect(html).toContain('Emergency Building Evacuation &amp; Accessibility Muster Roster');
+    });
+
+    it('renders SEC-06 Incident Report, CCTV Bookmark & Tutanak Drawer', () => {
+      const vnode = <Sec06IncidentReportCctvAndTutanakDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-SEC-06"');
+      expect(html).toContain('INC-2026-042');
+      expect(html).toContain('Gazlıgöl Jandarma Karakolu');
+      expect(html).toContain('sha256-e3b0c442');
+    });
+
+    it('renders MED-01 Resort Infirmary Triage delegating to MedicalFtrAndHealthTourismScreen', () => {
+      const vnode = <Med01InfirmaryTriageAndNarcoticsSafeScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-MED-01"');
+      expect(html).toContain('Resort Infirmary (Revir) First-Aid');
+    });
+  });
+
+  describe('Department 20 (7 Screens: WEB-01, WEB-02, WEB-03, MKT-01, MKT-02, MKT-03, MKT-04)', () => {
+    it('renders WEB-01 Direct Booking Engine & Checkout Studio', () => {
+      const vnode = <Web01DirectBookingEngineAndCheckoutScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-WEB-01"');
+      expect(html).toContain('48.5% Direct');
+      expect(html).toContain('1,845,000.00 TRY');
+      expect(html).toContain('Thermal Cure &amp; Half-Board Package');
+    });
+
+    it('renders WEB-02 Promo Code & B2B Travel Agency Extranet Drawer', () => {
+      const vnode = <Web02PromoCodeAndB2BExtranetDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-WEB-02"');
+      expect(html).toContain('TERMAL-SEMA-2026');
+      expect(html).toContain('284,000.00 TRY');
+      expect(html).toContain('KOCATEPE-CORP');
+    });
+
+    it('renders WEB-03 Abandoned Cart Recovery & Pay-by-Link Drawer', () => {
+      const vnode = <Web03AbandonedCartAndPayByLinkDrawer />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-WEB-03"');
+      expect(html).toContain('64 Carts');
+      expect(html).toContain('18,500.00 TRY');
+      expect(html).toContain('National Orthopedic &amp; Balneology Congress 2026');
+    });
+
+    it('renders MKT-01 Hospitality CDP Segmentation & RFM Campaign Studio', () => {
+      const vnode = <Mkt01CdpSegmentationAndRfmCampaignScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-MKT-01"');
+      expect(html).toContain('28,450 Profiles');
+      expect(html).toContain('Thermal Balneotherapy Regulars');
+      expect(html).toContain('640,000.00 TRY');
+    });
+
+    it('renders MKT-02 İYS Commercial Consent Sync & Broadcast Studio', () => {
+      const vnode = <Mkt02IysConsentSyncAndBroadcastScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-MKT-02"');
+      expect(html).toContain('İYS #884920');
+      expect(html).toContain('24,120 Approvals');
+      expect(html).toContain('0.00 TRY Risk');
+    });
+
+    it('renders MKT-03 Multi-Tier Loyalty & Gift Card Studio', () => {
+      const vnode = <Mkt03MultiTierLoyaltyAndGiftCardScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-MKT-03"');
+      expect(html).toContain('6,840 Members');
+      expect(html).toContain('428,000.00 TRY');
+      expect(html).toContain('GC-2026-081');
+    });
+
+    it('renders MKT-04 Law 5651 Hotspot Authentication & Upsell Screen', () => {
+      const vnode = <Mkt04HotspotLaw5651AndUpsellScreen />;
+      const html = renderToHtml(vnode);
+      expect(html).toContain('data-testid="screen-MKT-04"');
+      expect(html).toContain('584 Devices');
+      expect(html).toContain('TÜBİTAK Signed');
+      expect(html).toContain('Sultan Aile Banyosu Özel Seansı');
+      expect(html).toContain('1,200.00 TRY / Seans');
+    });
+  });
+});

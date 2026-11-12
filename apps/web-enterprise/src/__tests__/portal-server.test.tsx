@@ -174,7 +174,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(queryByTestId(app01, 'guest-owner-superapp-root')).toBeDefined();
     });
 
-    it('falls back to UniversalScreenWorkspace across all 192 screens in SCREEN_CATALOGUE', () => {
+    it('resolves 100% of all 192 screens in SCREEN_CATALOGUE to dedicated .tsx screens (zero generic fallbacks)', () => {
       expect(SCREEN_CATALOGUE.length).toBe(192);
 
       let dedicatedCount = 0;
@@ -195,10 +195,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         }
       }
 
-      // Proves all 192 screens render without crash, with a solid mix of dedicated & universal workspaces
-      expect(dedicatedCount).toBeGreaterThan(20);
-      expect(universalFallbackCount).toBeGreaterThan(50);
-      expect(dedicatedCount + universalFallbackCount).toBe(192);
+      // Proves all 192 canonical screens render dedicated domain .tsx screens with 0 generic fallbacks!
+      expect(dedicatedCount).toBe(192);
+      expect(universalFallbackCount).toBe(0);
     });
   });
 

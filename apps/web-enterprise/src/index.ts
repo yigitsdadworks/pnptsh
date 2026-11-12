@@ -1484,6 +1484,7 @@ export * from './screens/Depts01To04CompleteScreens.js';
 export * from './screens/Depts05To08CompleteScreens.js';
 export * from './screens/Depts09To12CompleteScreens.js';
 export * from './screens/Depts13To16CompleteScreens.js';
+export * from './screens/Depts17To20CompleteScreens.js';
 export * from './portal-server.js';
 
 

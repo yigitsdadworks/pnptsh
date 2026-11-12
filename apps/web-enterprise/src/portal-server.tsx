@@ -71,6 +71,11 @@ import {
   SecurityAnprAndMusterScreen,
   TwoTierPolicyGovernanceScreen,
 } from './screens/EngineeringSecurityAndGovernanceScreens.js';
+import { renderDept01To04Screen } from './screens/Depts01To04CompleteScreens.js';
+import { renderDept05To08Screen } from './screens/Depts05To08CompleteScreens.js';
+import { renderDept09To12Screen } from './screens/Depts09To12CompleteScreens.js';
+import { renderDept13To16Screen } from './screens/Depts13To16CompleteScreens.js';
+import { renderDept17To20Screen } from './screens/Depts17To20CompleteScreens.js';
 
 // Dedicated screens from sister apps
 import {
@@ -281,7 +286,17 @@ export function resolveDedicatedScreenVNode(
       if (!normId) {
         return <TapeChartScreen />;
       }
-      // For any other screenId in SCREEN_CATALOGUE (192 total screens), render UniversalScreenWorkspace
+      // Dispatch to our complete 20-Department (192/192) dedicated .tsx screen suites
+      const deptDedicatedVNode =
+        renderDept01To04Screen(normId) ??
+        renderDept05To08Screen(normId) ??
+        renderDept09To12Screen(normId) ??
+        renderDept13To16Screen(normId) ??
+        renderDept17To20Screen(normId);
+      if (deptDedicatedVNode) {
+        return deptDedicatedVNode;
+      }
+      // Fallback to UniversalScreenWorkspace only for custom/adhoc screen IDs outside the 192 cataloged screens
       return <UniversalScreenWorkspace screenId={normId} actor={actor} />;
   }
 }
