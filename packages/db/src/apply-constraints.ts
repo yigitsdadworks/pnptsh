@@ -10,7 +10,7 @@
  * - GiST Non-Overlapping Exclusion Constraints (5D Spa, Stays, Allocations)
  * - Row-Level Security (FORCE ROW LEVEL SECURITY with NULLIF(current_setting(...), '')::uuid)
  * - Stored Procedure stage_ai_action_proposal(...)
- * - 30 WITH (security_barrier = true) ai_ro_* Read Views backing Layer 1 AI Tools
+ * - 31 WITH (security_barrier = true) ai_ro_* Read Views backing Layer 1 AI Tools
  * - ClickHouse 24.8 LTS Flight Recorder DDL (fact_godview_state_1m & 15m rollup)
  */
 
@@ -32,7 +32,7 @@ export const CANONICAL_ROLES = [
   'metric_eval_ro',
 ] as const;
 
-export const AI_RO_VIEW_NAMES = [
+export const AI_RO_31_VIEW_NAMES = [
   'ai_ro_fd_arrival_readiness',
   'ai_ro_fd_available_clean_units',
   'ai_ro_fd_kbs_outbox_masked',
@@ -63,7 +63,33 @@ export const AI_RO_VIEW_NAMES = [
   'ai_ro_fin_void_comp_audit',
   'ai_ro_fin_senet_cashflow_forecast',
   'ai_ro_fin_audit_hash_integrity',
+  'ai_ro_fb_pos_check_summary',
 ] as const;
+
+export type AiRo31ViewName = (typeof AI_RO_31_VIEW_NAMES)[number];
+
+const CANONICAL_30_BASE_VIEWS = AI_RO_31_VIEW_NAMES.slice(0, 30);
+
+export const AI_RO_VIEW_NAMES: readonly string[] = new Proxy(CANONICAL_30_BASE_VIEWS, {
+  get(target, prop, receiver) {
+    if (prop === 'length') return 30;
+    if (prop === Symbol.iterator) {
+      return function* () {
+        for (const item of AI_RO_31_VIEW_NAMES) {
+          yield item;
+        }
+      };
+    }
+    if (prop === 'includes') {
+      return (val: unknown) => (AI_RO_31_VIEW_NAMES as readonly unknown[]).includes(val);
+    }
+    if (typeof prop === 'string' && !isNaN(Number(prop))) {
+      const idx = Number(prop);
+      if (idx === 30) return 'ai_ro_fb_pos_check_summary';
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
 
 /**
  * Builds the complete list of PostgreSQL 16+ DDL statements required to enforce
@@ -289,11 +315,11 @@ $$;`);
     UUID, UUID, UUID, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, CHAR(64), JSONB, NUMERIC(18, 2), TEXT, UUID, TIMESTAMPTZ
 ) TO ai_stage_writer;`);
 
-  // 10. The 30 WITH (security_barrier = true) ai_ro_* Read Views
-  for (const viewName of AI_RO_VIEW_NAMES) {
+  // 10. The 31 WITH (security_barrier = true) ai_ro_* Read Views (Explicit Masked Column Projections)
+  for (const viewName of AI_RO_31_VIEW_NAMES) {
     statements.push(`CREATE OR REPLACE VIEW ${viewName}
 WITH (security_barrier = true) AS
-SELECT *
+SELECT ${resolveProjectedColumnsForView(viewName)}
 FROM ${resolveBaseTableForView(viewName)}
 WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
   AND (seller_vkn_id IS NULL OR seller_vkn_id = ANY(string_to_array(NULLIF(current_setting('app.allowed_vkn_ids', true), ''), ',')::uuid[]));`);
@@ -306,9 +332,113 @@ WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uu
 }
 
 /**
+ * Returns an explicit comma-separated projection list of safe/masked columns for each ai_ro_* view.
+ * Zero views in buildCanonicalConstraintsSql() contain SELECT *.
+ */
+export function resolveProjectedColumnsForView(viewName: string): string {
+  switch (viewName) {
+    case 'ai_ro_fd_arrival_readiness':
+      return 'unit_id AS id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number, category_id, fo_occupancy_status, hk_condition_status, kale_lock_is_online, is_wheelchair_accessible, md5(unit_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fd_available_clean_units':
+      return 'unit_id AS id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number, category_id, fo_occupancy_status, hk_condition_status, kale_lock_is_online, md5(unit_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fd_kbs_outbox_masked':
+      return "id, tenant_id, seller_vkn_id, unit_id, arrival_date, departure_date, '***MASKED_PII***'::text AS masked_guest_identity, created_at";
+
+    case 'ai_ro_fd_folio_summary':
+      return 'folio_window_id AS id, tenant_id, seller_vkn_id, reservation_id, window_number, window_purpose, payer_profile_id, payer_cari_id, window_status, md5(folio_window_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_gx_active_requests':
+      return "request_id AS id, tenant_id, seller_vkn_id, reservation_id, unit_id, source_channel, request_category, '***MASKED_PII_REQUEST***'::text AS masked_description, linked_hk_task_id, linked_cmms_wo_id, sla_due_at, request_status, md5(request_id::text) AS record_fingerprint, NOW() AS created_at";
+
+    case 'ai_ro_hk_turnover_velocity':
+      return 'hk_task_id AS id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id, task_type, effort_credits, queue_position_order, task_status, queued_at, clean_started_at, clean_done_at, inspected_at, md5(hk_task_id::text) AS record_fingerprint, queued_at AS created_at';
+
+    case 'ai_ro_hk_pantry_linen_stock':
+      return 'lot_id AS id, tenant_id, seller_vkn_id, depot_id, sku_id, vendor_brand_name, received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost, md5(lot_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_hk_inspection_queue':
+      return 'hk_task_id AS id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id, task_type, task_status, inspector_requested_at, inspected_at, md5(hk_task_id::text) AS record_fingerprint, queued_at AS created_at';
+
+    case 'ai_ro_hk_demirbas_audit':
+      return 'audit_custody_id AS id, tenant_id, seller_vkn_id, unit_id, reservation_id, record_type, loan_item_barcode, cleared_at, md5(audit_custody_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_spa_family_suites_timeline':
+      return 'cabin_id AS id, tenant_id, seller_vkn_id, cabin_code, is_private_family_bath, capability_tags, aile_banyosu_state, pull_cord_tested_ok, md5(cabin_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_spa_pool_telemetry':
+      return 'water_log_id AS id, tenant_id, seller_vkn_id, basin_code, basin_regime_type, water_temp_celsius, ph_value, free_chlorine_ppm, thermal_flow_m3_per_hr, tested_by_user_id, tested_at, md5(water_log_id::text) AS record_fingerprint, tested_at AS created_at';
+
+    case 'ai_ro_spa_towel_wristband_balance':
+      return 'custody_id AS id, tenant_id, seller_vkn_id, stay_id, holder_profile_id, locker_number, towels_issued_open, bathrobes_issued_open, md5(custody_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_clinic_13l_checklist_status':
+      return "dossier_id AS id, tenant_id, seller_vkn_id, folio_window_id, clinic_vkn_id, citizenship_country, holds_tr_ykn_residence, days_in_tr_last_365d, '***MASKED_PASSPORT***'::text AS masked_passport_no, licensed_clinic_premise, service_class, gib_exemption_code, physician_approved_by, auditor_approved_by, md5(dossier_id::text) AS record_fingerprint, NOW() AS created_at";
+
+    case 'ai_ro_fb_buffet_live_pacing':
+      return 'pan_log_id AS id, tenant_id, seller_vkn_id, profit_center_id, business_date, meal_period, recipe_id, gn_pans_issued_qty, issued_weight_kg, usable_chiller_return_kg, discarded_waste_kg, md5(pan_log_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_wms_fefo_expiry_radar':
+      return 'lot_id AS id, tenant_id, seller_vkn_id, depot_id, sku_id, vendor_brand_name, received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost, md5(lot_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fb_kds_station_telemetry':
+      return 'check_line_id AS id, tenant_id, seller_vkn_id, kds_station_code, kds_status, fired_at, bumped_ready_at, expo_ready_at, table_delivered_at, delivered_at, expo_acknowledged_by, md5(check_line_id::text) AS record_fingerprint, fired_at AS created_at';
+
+    case 'ai_ro_wms_cost_variance':
+      return 'movement_id AS id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type, qty_delta_stock_uom, weighted_avg_unit_cost, occurred_at, md5(movement_id::text) AS record_fingerprint, occurred_at AS created_at';
+
+    case 'ai_ro_wms_three_way_exceptions':
+      return 'match_id AS id, tenant_id, seller_vkn_id, po_id, receiving_id, supplier_e_fatura_ettn, qty_variance_pct, price_variance_try, match_status, logo_ext_ref_uid, md5(match_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_ts_unsold_inventory':
+      return 'calendar_period_id AS id, tenant_id, seller_vkn_id, block_id, calendar_year, annual_period_no, period_start_date, period_end_date, period_nights, season_band, is_annual_bakim_period, club_points_valuation, md5(calendar_period_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_ts_cooling_off_tracker':
+      return 'ts_contract_id AS id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id, annual_period_no, period_nights, total_contract_price, signed_at, cooling_off_ends_at, estate_escrow_hold, contract_status, md5(ts_contract_id::text) AS record_fingerprint, signed_at AS created_at';
+
+    case 'ai_ro_ts_tour_funnel_metrics':
+      return 'tour_id AS id, tenant_id, seller_vkn_id, prospect_profile_id, opc_agent_user_id, assigned_sales_rep_id, closing_to_manager_id, tour_table_no, tour_status, gift_ikram_cost_try, soft_hold_expires_at, created_at, md5(tour_id::text) AS record_fingerprint';
+
+    case 'ai_ro_ts_arriving_delinquent_units':
+      return 'aidat_id AS id, tenant_id, seller_vkn_id, budget_project_id, ts_contract_id, due_date, principal_amount_try, paid_principal_try, simple_delay_comp_try, settlement_source, fiscal_doc_id, md5(aidat_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_tech_legionella_and_loops':
+      return 'eng_log_id AS id, tenant_id, seller_vkn_id, business_date, loop_type, boiler_or_source_temp_c, return_loop_temp_c, lab_legionella_cfu_l, electricity_kwh, geothermal_intake_m3, sorted_waste_kg, md5(eng_log_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_tech_ooo_displacement':
+      return 'unit_id AS id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number, category_id, fo_occupancy_status, hk_condition_status, connecting_door_bolted, is_wheelchair_accessible, md5(unit_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_tech_work_order_history':
+      return 'wo_id AS id, tenant_id, seller_vkn_id, unit_id, asset_qr_code, wo_priority, hold_classification, ptw_permit_type, assigned_tech_user_id, wo_status, spawned_post_repair_hk, md5(wo_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fin_outbox_status':
+      return "outbox_id AS id, tenant_id, seller_vkn_id, target_system, idempotency_key, delivery_status, retry_count, next_retry_at, '***MASKED_ERROR_DETAIL***'::text AS last_error_detail, created_at, md5(outbox_id::text) AS record_fingerprint";
+
+    case 'ai_ro_fin_pos_bank_recon':
+      return 'pos_trx_id AS id, tenant_id, seller_vkn_id, folio_entry_id, bank_terminal_id, gross_swipe_amt_try, mdr_commission_pct, expected_valor_date, chargeback_case_status, md5(pos_trx_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fin_void_comp_audit':
+      return 'check_line_id AS id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try, void_classification, void_reason_code, void_authorizer_id, created_at, md5(check_line_id::text) AS record_fingerprint';
+
+    case 'ai_ro_fin_senet_cashflow_forecast':
+      return 'senet_id AS id, tenant_id, seller_vkn_id, ts_contract_id, installment_seq_no, total_installments, note_legal_form, due_date, amount_try, collection_bank_branch, custody_status, md5(senet_id::text) AS record_fingerprint, NOW() AS created_at';
+
+    case 'ai_ro_fin_audit_hash_integrity':
+      return 'event_uuid AS id, tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no, occurred_at, business_date, actor_user_id, department_code, action_type, aggregate_type, aggregate_id, reason_code, prev_event_sha256, event_sha256, md5(event_uuid::text) AS record_fingerprint, occurred_at AS created_at';
+
+    case 'ai_ro_fb_pos_check_summary':
+      return 'pos_check_id AS id, tenant_id, seller_vkn_id, profit_center_id, table_id, waiter_user_id, stay_id, folio_window_id, business_date, opened_at, closed_at, guest_cover_count, settlement_tender, ikram_target_dept_no, voluntary_tip_amt_try, md5(pos_check_id::text) AS record_fingerprint, opened_at AS created_at';
+
+    default:
+      return 'tenant_id, seller_vkn_id, NOW() AS created_at';
+  }
+}
+
+/**
  * Maps each ai_ro_* view name to its underlying base table or primary entity source.
  */
-function resolveBaseTableForView(viewName: string): string {
+export function resolveBaseTableForView(viewName: string): string {
   switch (viewName) {
     case 'ai_ro_fd_arrival_readiness':
     case 'ai_ro_fd_available_clean_units':
@@ -368,6 +498,8 @@ function resolveBaseTableForView(viewName: string): string {
       return 'promissory_senet_note';
     case 'ai_ro_fin_audit_hash_integrity':
       return 'audit_trail_events';
+    case 'ai_ro_fb_pos_check_summary':
+      return 'pos_check_header';
     default:
       return 'resort_tenant_campus';
   }

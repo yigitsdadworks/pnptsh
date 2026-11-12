@@ -24,6 +24,7 @@ generator client {
 /// 1.01 Multi-Tenant Campus Master & Geographic Facility Root (EXEC-04C)
 model resort_tenant_campus {
   tenant_id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   campus_code              String   @unique @db.VarChar(24)
   campus_name              String   @db.Text
   current_business_date    DateTime @db.Date
@@ -48,6 +49,7 @@ model legal_entity_vkn {
   logo_period_nr          Int      @db.SmallInt
   e_defter_locked_until   DateTime @default(dbgenerated("'2025-12-31'::date")) @db.Date
   created_at              DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("legal_entity_vkn")
 }
 
@@ -64,12 +66,14 @@ model profit_center_facility {
   scheduling_engine_mode  String  @default("NONE") @db.VarChar(16)
   e_adisyon_obligated     Boolean @default(false)
   is_active               Boolean @default(true)
+  @@index([tenant_id])
   @@map("profit_center_facility")
 }
 
 /// 1.04 Gapless 3-Character GİB Fiscal Series Registry (FIN-02)
 model fiscal_series_registry {
   series_id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   vkn_id             String @db.Uuid
   document_type      String @db.VarChar(24)
   emitter_channel    String @db.VarChar(16)
@@ -78,6 +82,7 @@ model fiscal_series_registry {
   last_assigned_seq  BigInt @default(0)
 
   @@unique([vkn_id, document_type, series_prefix, fiscal_year])
+  @@index([tenant_id])
   @@map("fiscal_series_registry")
 }
 
@@ -94,18 +99,21 @@ model admin_policy_toggles {
   updated_at             DateTime @default(now()) @db.Timestamptz(6)
 
   @@id([tenant_id, policy_code])
+  @@index([tenant_id])
   @@map("admin_policy_toggles")
 }
 
 /// 1.06 Effective-Dated Statutory Tax & Parameter Schedule (EXEC-04C)
 model statutory_tax_rate_schedule {
   tax_schedule_id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   tax_type_code            String    @db.VarChar(32)
   rate_percent             Decimal   @db.Decimal(8, 4)
   gib_exemption_code       String?   @db.VarChar(16)
   effective_from           DateTime  @db.Date
   effective_to             DateTime? @db.Date
   presidential_decree_ref  String?   @db.Text
+  @@index([tenant_id])
   @@map("statutory_tax_rate_schedule")
 }
 
@@ -129,12 +137,14 @@ model iam_staff_user {
 
   @@unique([tenant_id, username])
   @@unique([tenant_id, mifare_badge_uid_hex])
+  @@index([tenant_id])
   @@map("iam_staff_user")
 }
 
 /// 1.08 Maker-Checker Dual-Control Approval Queue (EXEC-03 / EXEC-13)
 model maker_checker_approval_request {
   approval_id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   screen_code            String    @db.VarChar(16)
   action_code            String    @db.VarChar(32)
   target_aggregate_type  String    @db.VarChar(32)
@@ -148,26 +158,31 @@ model maker_checker_approval_request {
   approval_status        String    @default("PENDING") @db.VarChar(24)
   decided_at             DateTime? @db.Timestamptz(6)
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("maker_checker_approval_request")
 }
 
 /// 1.09 Master Reason-Code & Transaction-Code Dictionary (EXEC-14)
 model master_reason_code {
   reason_code              String  @id @db.VarChar(32)
+  tenant_id                  String           @db.Uuid
   reason_category          String  @db.VarChar(24)
   description_tr           String  @db.Text
   requires_photo_evidence  Boolean @default(false)
   is_active                Boolean @default(true)
+  @@index([tenant_id])
   @@map("master_reason_code")
 }
 
 /// 1.10 Per-Subject KVKK Envelope Encryption Keys (EXEC-11 Crypto-Shredding)
 model subject_encryption_keys {
   profile_id            String    @id @db.Uuid
+  tenant_id                  String           @db.Uuid
   key_algorithm         String    @default("AES-256-GCM") @db.VarChar(24)
   encrypted_dek         Bytes?    @db.ByteA
   shredded_at           DateTime? @db.Timestamptz(6)
   shred_reason_dsar_id  String?   @db.Uuid
+  @@index([tenant_id])
   @@map("subject_encryption_keys")
 }
 
@@ -175,6 +190,7 @@ model subject_encryption_keys {
 model audit_trail_events {
   event_uuid             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String   @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   origin_node            String   @db.VarChar(16)
   shard_id               Int      @db.SmallInt
   shard_seq_no           BigInt  
@@ -195,6 +211,7 @@ model audit_trail_events {
   event_sha256           String   @db.Char(64)
 
   @@unique([tenant_id, origin_node, shard_id, shard_seq_no])
+  @@index([tenant_id])
   @@map("audit_trail_events")
 }
 
@@ -212,6 +229,7 @@ model registered_shift_terminal {
   is_active               Boolean @default(true)
 
   @@unique([tenant_id, terminal_code])
+  @@index([tenant_id])
   @@map("registered_shift_terminal")
 }
 
@@ -225,6 +243,7 @@ model maker_checker_delegation_rule {
   window_end_time          DateTime @default(dbgenerated("'07:00:00'::time")) @db.Time(6)
   max_delegated_limit_try  Decimal  @default("50000.00") @db.Decimal(18, 2)
   is_active                Boolean  @default(true)
+  @@index([tenant_id])
   @@map("maker_checker_delegation_rule")
 }
 
@@ -241,6 +260,7 @@ model shift_handover_logbook {
   open_incident_refs  String[]  @db.Uuid
   signed_off_at       DateTime? @db.Timestamptz(6)
   created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("shift_handover_logbook")
 }
 
@@ -255,6 +275,7 @@ model internal_domain_events {
   payload_jsonb     Json    
   published_to_ws   Boolean  @default(false)
   created_at        DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("internal_domain_events")
 }
 
@@ -274,12 +295,14 @@ model metric_definition {
   updated_at               DateTime @default(now()) @db.Timestamptz(6)
 
   @@id([tenant_scope_key, metric_key])
+  @@index([tenant_id])
   @@map("metric_definition")
 }
 
 /// 1.17 Append-Only Metric Definition Version History (Class 2: Cloud-Authoritative)
 model metric_definition_version {
-  metric_version_id     String   @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  metric_version_id     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   tenant_scope_key      String   @default("00000000-0000-0000-0000-000000000000") @db.Uuid
   metric_key            String   @db.VarChar(64)
   version_no            Int      @db.Integer
@@ -293,12 +316,13 @@ model metric_definition_version {
   created_at            DateTime @default(now()) @db.Timestamptz(6)
 
   @@unique([tenant_scope_key, metric_key, version_no])
+  @@index([tenant_id])
   @@map("metric_definition_version")
 }
 
 /// 1.18 AI Layer 1 & Layer 2 Human-in-the-Loop Action Proposal Staging (Class 1)
 model ai_action_proposal {
-  proposal_id              String    @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  proposal_id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                String    @db.Uuid
   seller_vkn_id            String?   @db.Uuid
   block_id                 String?   @db.Uuid
@@ -319,12 +343,13 @@ model ai_action_proposal {
   executed_audit_event_id  String?   @db.Uuid
   expires_at               DateTime  @db.Timestamptz(6)
   created_at               DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("ai_action_proposal")
 }
 
 /// 1.19 Quarantined Optimization & Frontier Recommendations (Class 1)
 model ai_recommendation {
-  recommendation_id        String    @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  recommendation_id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                String    @db.Uuid
   seller_vkn_id            String?   @db.Uuid
   execution_origin         String    @db.VarChar(24)
@@ -346,6 +371,7 @@ model ai_recommendation {
   realized_gain_try        Decimal?  @db.Decimal(18, 2)
   valid_until              DateTime  @db.Timestamptz(6)
   created_at               DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("ai_recommendation")
 }
 
@@ -368,6 +394,7 @@ model structural_export_audit_log {
   audit_event_uuid         String?   @db.Uuid
   transmission_status      String    @default("STAGED_FOR_INSPECTION") @db.VarChar(24)
   created_at               DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("structural_export_audit_log")
 }
 
@@ -387,12 +414,13 @@ model external_ingest_source_config {
   updated_at              DateTime @default(now()) @db.Timestamptz(6)
 
   @@id([tenant_id, source_key])
+  @@index([tenant_id])
   @@map("external_ingest_source_config")
 }
 
 /// 1.22 Three-Margin & Six-Component Exact Variance Snapshot (T-440 & T-441, Class 1)
 model commercial_margin_variance_snapshot {
-  margin_snapshot_id            String   @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  margin_snapshot_id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                     String   @db.Uuid
   seller_vkn_id                 String   @db.Uuid
   source_domain                 String   @db.VarChar(24)
@@ -420,12 +448,13 @@ model commercial_margin_variance_snapshot {
   commercial_fx_drift_net_try   Decimal  @default("0.00") @db.Decimal(18, 2)
   accounting_kur_farki_net_try  Decimal  @default("0.00") @db.Decimal(18, 2)
   created_at                    DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("commercial_margin_variance_snapshot")
 }
 
 /// 1.23 Quality DÖF / CAPA Root-Cause Investigation Register (T39, M20, W07, Class 1)
 model quality_dof_capa_case {
-  dof_id                  String   @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  dof_id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id               String   @db.Uuid
   dof_code                String   @db.VarChar(24)
   department_no           Int      @db.SmallInt
@@ -439,12 +468,13 @@ model quality_dof_capa_case {
   created_at              DateTime @default(now()) @db.Timestamptz(6)
 
   @@unique([tenant_id, dof_code])
+  @@index([tenant_id])
   @@map("quality_dof_capa_case")
 }
 
 /// 1.24 Operational Entity @mention & Frozen Flight-Recorder Snapshot Threads (Class 1)
 model entity_collaboration_mention {
-  comment_id             String    @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  comment_id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   entity_type            String    @db.VarChar(32)
   entity_id              String    @db.Uuid
@@ -453,6 +483,7 @@ model entity_collaboration_mention {
   frozen_godview_ts      DateTime? @db.Timestamptz(6)
   message_body_redacted  String    @db.Text
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("entity_collaboration_mention")
 }
 
@@ -471,7 +502,11 @@ model campus_building_block {
   kbs_authority_type      String  @default("JANDARMA") @db.VarChar(20)
   kbs_tesis_kodu          String? @db.VarChar(32)
 
+
+  units                   physical_unit[]
+
   @@unique([tenant_id, block_code])
+  @@index([tenant_id])
   @@map("campus_building_block")
 }
 
@@ -491,7 +526,11 @@ model unit_category {
   overbooking_buffer_qty  Int     @default(0) @db.SmallInt
   edge_offline_lease_pct  Decimal @default("20.00") @db.Decimal(5, 2)
 
+
+  units                     physical_unit[]
+
   @@unique([tenant_id, category_code])
+  @@index([tenant_id])
   @@map("unit_category")
 }
 
@@ -499,6 +538,7 @@ model unit_category {
 model physical_unit {
   unit_id                    String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String  @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   unit_number                String  @db.VarChar(16)
   block_id                   String  @db.Uuid
   floor_number               Int     @db.SmallInt
@@ -514,22 +554,32 @@ model physical_unit {
   wan_partition_lease_owner  String  @default("CLOUD") @db.VarChar(16)
   tapu_ada_parsel_meta       Json?  
 
+
+  building_block             campus_building_block @relation(fields: [block_id], references: [block_id], onDelete: Cascade)
+  category                   unit_category         @relation(fields: [category_id], references: [category_id], onDelete: Cascade)
+  hk_tasks                   hk_room_cleaning_task[]
+  reservations               reservation_master[]
+
   @@unique([tenant_id, unit_number])
+  @@index([tenant_id])
   @@map("physical_unit")
 }
 
 /// 2.04 Lock-Off Directed Acyclic Graph (DAG) Edges (PMS-01-CFG)
 model lock_off_dag_edge {
+  tenant_id                  String           @db.Uuid
   parent_unit_id      String @db.Uuid
   child_unit_id       String @db.Uuid
   connecting_door_id  String @db.VarChar(32)
 
   @@id([parent_unit_id, child_unit_id])
+  @@index([tenant_id])
   @@map("lock_off_dag_edge")
 }
 
 /// 2.05 Atomic Unit x Stay-Date Availability Lock Table (Engine 3)
 model unit_inventory_day_lock {
+  tenant_id                  String           @db.Uuid
   unit_id            String   @db.Uuid
   stay_date          DateTime @db.Date
   origin_node        String   @default("EDGE") @db.VarChar(16)
@@ -539,6 +589,7 @@ model unit_inventory_day_lock {
   inventory_seq_no   BigInt  
 
   @@id([unit_id, stay_date])
+  @@index([tenant_id])
   @@map("unit_inventory_day_lock")
 }
 
@@ -552,22 +603,26 @@ model rms_demand_calendar_day {
   is_changeover_wave_day  Boolean  @default(false)
 
   @@id([tenant_id, calendar_date])
+  @@index([tenant_id])
   @@map("rms_demand_calendar_day")
 }
 
 /// 2.07 Cross-Facility Package Wrappers & Allowance Rules (PMS-12-PKG)
 model package_wrapper {
   package_id                 String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   package_code               String  @unique @db.VarChar(24)
   package_name_tr            String  @db.Text
   allowance_rollover_mode    String  @default("DAILY_USE_OR_LOSE") @db.VarChar(24)
   is_bundled_konaklama_base  Boolean @default(true)
+  @@index([tenant_id])
   @@map("package_wrapper")
 }
 
 /// 2.08 Package Statutory Multi-Rate KDV & USALI Decomposition Lines (PMS-12-PKG)
 model package_allowance_split_line {
   split_line_id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   package_id             String  @db.Uuid
   component_code         String  @db.VarChar(32)
   profit_center_id       String  @db.Uuid
@@ -576,24 +631,28 @@ model package_allowance_split_line {
   kdv_rate_pct           Decimal @db.Decimal(5, 2)
   logo_revenue_gl_code   String  @db.VarChar(32)
   logo_breakage_gl_code  String  @db.VarChar(32)
+  @@index([tenant_id])
   @@map("package_allowance_split_line")
 }
 
 /// 2.09 Cancellation, Deposit & No-Show Policies (PMS-12-POL)
 model cancellation_deposit_policy {
   policy_id                 String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   policy_code               String  @unique @db.VarChar(24)
   deposit_pct_at_booking    Decimal @default("30.00") @db.Decimal(5, 2)
   balance_due_days_before   Int     @default(14) @db.SmallInt
   free_cancel_days_before   Int     @default(7) @db.SmallInt
   late_cancel_penalty_type  String  @db.VarChar(24)
   late_cancel_penalty_val   Decimal @default("100.00") @db.Decimal(18, 2)
+  @@index([tenant_id])
   @@map("cancellation_deposit_policy")
 }
 
 /// 2.10 Rate Plans, Derived Formulas & Day-Use (Günübirlik) Rules (PMS-12-RTE)
 model rms_rate_plan {
   rate_plan_id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   rate_plan_code           String    @unique @db.VarChar(24)
   rate_plan_name_tr        String    @db.Text
   package_id               String    @db.Uuid
@@ -607,12 +666,14 @@ model rms_rate_plan {
   day_use_checkout_cutoff  DateTime? @db.Time(6)
   age_reference_rule       String    @default("ARRIVAL_DATE") @db.VarChar(24)
   child_ordering_rule      String    @default("OLDEST_FIRST") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("rms_rate_plan")
 }
 
 /// 2.11 Contiguous Completed-Month Child-Age Brackets (0..215 Months, PMS-12-AGE)
 model rate_plan_child_age_bracket {
   bracket_id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   rate_plan_id           String   @db.Uuid
   child_ordinal          Int      @db.SmallInt
   min_completed_months   Int      @db.SmallInt
@@ -620,11 +681,13 @@ model rate_plan_child_age_bracket {
   discount_pct           Decimal  @db.Decimal(5, 2)
   fixed_supplement_amt   Decimal? @db.Decimal(18, 2)
   single_adult_override  Boolean  @default(false)
+  @@index([tenant_id])
   @@map("rate_plan_child_age_bracket")
 }
 
 /// 2.12 Daily Rate, Restriction & Hurdle Matrix (PMS-12)
 model rms_daily_rate_restriction_grid {
+  tenant_id                  String           @db.Uuid
   rate_plan_id             String   @db.Uuid
   category_id              String   @db.Uuid
   stay_date                DateTime @db.Date
@@ -640,12 +703,14 @@ model rms_daily_rate_restriction_grid {
   updated_at               DateTime @default(now()) @db.Timestamptz(6)
 
   @@id([rate_plan_id, category_id, stay_date])
+  @@index([tenant_id])
   @@map("rms_daily_rate_restriction_grid")
 }
 
 /// 2.13 Native 2-Way Channel Manager Connections (PMS-11)
 model channel_manager_connection {
   channel_id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   channel_code             String    @unique @db.VarChar(32)
   channel_name             String    @db.Text
   endpoint_url             String    @db.Text
@@ -654,12 +719,14 @@ model channel_manager_connection {
   last_heartbeat_at        DateTime? @db.Timestamptz(6)
   last_pushed_seq_no       BigInt    @default(0)
   is_active                Boolean   @default(true)
+  @@index([tenant_id])
   @@map("channel_manager_connection")
 }
 
 /// 2.14 Channel Room & Rate SKU Mapping Grid (PMS-11)
 model channel_sku_mapping {
   mapping_id           String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   channel_id           String  @db.Uuid
   category_id          String  @db.Uuid
   rate_plan_id         String  @db.Uuid
@@ -668,6 +735,7 @@ model channel_sku_mapping {
   rate_multiplier_pct  Decimal @default("100.00") @db.Decimal(6, 2)
 
   @@unique([channel_id, external_room_code, external_rate_code])
+  @@index([tenant_id])
   @@map("channel_sku_mapping")
 }
 
@@ -677,6 +745,7 @@ model channel_sku_mapping {
 
 /// 3.01 Demand Forecast & STLY Pace Snapshot (PMS-12-FC)
 model rms_pace_forecast_snapshot {
+  tenant_id                  String           @db.Uuid
   snapshot_date         DateTime @db.Date
   target_stay_date      DateTime @db.Date
   segment_code          String   @db.VarChar(24)
@@ -685,6 +754,7 @@ model rms_pace_forecast_snapshot {
   forecast_final_rooms  Int      @db.Integer
 
   @@id([snapshot_date, target_stay_date, segment_code])
+  @@index([tenant_id])
   @@map("rms_pace_forecast_snapshot")
 }
 
@@ -715,12 +785,18 @@ model golden_profile {
   iys_email_opt_in        Boolean   @default(false)
   iys_last_synced_at      DateTime? @db.Timestamptz(6)
   created_at              DateTime  @default(now()) @db.Timestamptz(6)
+
+  reservations           reservation_master[]
+  stay_occupants         reservation_stay_occupant[]
+
+  @@index([tenant_id])
   @@map("golden_profile")
 }
 
 /// 3.03 Profile Identity Document History (Engine 2 — Passport Renewals & KBS Audit)
 model profile_identity_document_history {
   doc_history_id     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profile_id         String    @db.Uuid
   identity_doc_type  String    @db.VarChar(24)
   document_number    String    @db.VarChar(32)
@@ -729,11 +805,13 @@ model profile_identity_document_history {
   expiry_date        DateTime? @db.Date
   mrz_raw_scan_hash  String?   @db.Char(64)
   verified_at        DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("profile_identity_document_history")
 }
 
 /// 3.04 Household & Authorized Kids-Club Guardian Graph (PMS-09 / GX-02)
 model household_guardian_link {
+  tenant_id                  String           @db.Uuid
   child_profile_id        String  @db.Uuid
   guardian_profile_id     String  @db.Uuid
   relationship_type       String  @db.VarChar(24)
@@ -741,23 +819,27 @@ model household_guardian_link {
   court_custody_blocked   Boolean @default(false)
 
   @@id([child_profile_id, guardian_profile_id])
+  @@index([tenant_id])
   @@map("household_guardian_link")
 }
 
 /// 3.05 Profile Severe Allergies & Dietary Flags (PMS-09 -> FNB-01/02/GX-02)
 model profile_allergy_flag {
+  tenant_id                  String           @db.Uuid
   profile_id      String  @db.Uuid
   allergen_code   String  @db.VarChar(24)
   severity_level  String  @db.VarChar(16)
   clinical_notes  String? @db.Text
 
   @@id([profile_id, allergen_code])
+  @@index([tenant_id])
   @@map("profile_allergy_flag")
 }
 
 /// 3.06 B2B Accounts: Tour Operators, Agencies, Corporates & PCOs (SLS-01 / FIN-05)
 model b2b_cari_account {
   cari_id                   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   account_type              String  @db.VarChar(24)
   logo_arp_code             String  @unique @db.VarChar(32)
   vkn_tax_number            String? @db.VarChar(20)
@@ -766,12 +848,14 @@ model b2b_cari_account {
   contract_currency         String  @default("EUR") @db.Char(3)
   city_ledger_credit_limit  Decimal @default("0.00") @db.Decimal(18, 2)
   is_active                 Boolean @default(true)
+  @@index([tenant_id])
   @@map("b2b_cari_account")
 }
 
 /// 3.07 B2B Tour Operator Master Contract (PMS-14A)
 model b2b_tour_operator_contract {
   to_contract_id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   cari_id                   String   @db.Uuid
   contract_code             String   @unique @db.VarChar(32)
   season_year               Int      @db.SmallInt
@@ -782,12 +866,14 @@ model b2b_tour_operator_contract {
   free_driver_guide_rooms   Int      @default(1) @db.SmallInt
   anti_name_swap_after_eb   Boolean  @default(true)
   contract_status           String   @default("APPROVED") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("b2b_tour_operator_contract")
 }
 
 /// 3.08 Tour Operator Early Booking (EB1 / EB2 / EB3) Tiers (PMS-14A)
 model b2b_contract_eb_tier {
   eb_tier_id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   to_contract_id        String   @db.Uuid
   tier_code             String   @db.VarChar(16)
   booking_window_start  DateTime @db.Date
@@ -796,12 +882,14 @@ model b2b_contract_eb_tier {
   stay_window_end       DateTime @db.Date
   discount_pct          Decimal  @db.Decimal(5, 2)
   payment_due_date      DateTime @db.Date
+  @@index([tenant_id])
   @@map("b2b_contract_eb_tier")
 }
 
 /// 3.09 Tour Operator Special Promotion Offers (SPO) & Combinability (PMS-14-SPO)
 model b2b_contract_spo_offer {
   spo_id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   to_contract_id            String   @db.Uuid
   spo_code                  String   @unique @db.VarChar(24)
   sale_date_from            DateTime @db.Date
@@ -812,11 +900,13 @@ model b2b_contract_spo_offer {
   spo_value                 Decimal  @db.Decimal(18, 2)
   combinable_with_eb        Boolean  @default(false)
   combinable_with_longstay  Boolean  @default(true)
+  @@index([tenant_id])
   @@map("b2b_contract_spo_offer")
 }
 
 /// 3.10 Tour Operator Allotment & Release Monitor (PMS-14B)
 model b2b_allotment_daily_block {
+  tenant_id                  String           @db.Uuid
   to_contract_id       String   @db.Uuid
   category_id          String   @db.Uuid
   stay_date            DateTime @db.Date
@@ -826,18 +916,21 @@ model b2b_allotment_daily_block {
   release_days_before  Int      @default(14) @db.SmallInt
 
   @@id([to_contract_id, category_id, stay_date])
+  @@index([tenant_id])
   @@map("b2b_allotment_daily_block")
 }
 
 /// 3.11 Early Booking (EB) Pre-Season Cash Advance Burn-Down Pool (PMS-14C)
 model b2b_eb_advance_cash_pool {
   eb_pool_id              String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   to_contract_id          String  @db.Uuid
   advance_received_amt    Decimal @db.Decimal(18, 2)
   currency_code           String  @db.Char(3)
   per_invoice_deduct_pct  Decimal @default("30.00") @db.Decimal(5, 2)
   utilized_burn_down_amt  Decimal @default("0.00") @db.Decimal(18, 2)
   remaining_pool_amt      Decimal @db.Decimal(18, 2)
+  @@index([tenant_id])
   @@map("b2b_eb_advance_cash_pool")
 }
 
@@ -848,6 +941,7 @@ model b2b_eb_advance_cash_pool {
 /// 4.01 Tour Operator Voucher Inbox & 7-Layer Fiyat Kontrol Queue (PMS-14-INB)
 model to_voucher_price_check_queue {
   voucher_check_id         String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   to_contract_id           String  @db.Uuid
   reservation_id           String? @db.Uuid
   agency_voucher_no        String  @db.VarChar(48)
@@ -856,23 +950,27 @@ model to_voucher_price_check_queue {
   discrepancy_diff         Decimal @db.Decimal(18, 2)
   discrepancy_reason_code  String? @db.VarChar(32)
   audit_status             String  @default("PENDING") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("to_voucher_price_check_queue")
 }
 
 /// 4.02 Corporate Negotiated Rates (LRA / NLRA, PMS-14-CORP)
 model corporate_rate_agreement {
   corp_agreement_id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   cari_id               String  @db.Uuid
   rate_plan_id          String  @db.Uuid
   availability_type     String  @db.VarChar(16)
   discount_off_bar_pct  Decimal @db.Decimal(5, 2)
   annual_rn_target      Int     @default(100) @db.Integer
+  @@index([tenant_id])
   @@map("corporate_rate_agreement")
 }
 
 /// 4.03 Group Block & Congress Master Routing (PMS-08)
 model group_block_master {
   group_id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   group_code              String   @unique @db.VarChar(24)
   group_name              String   @db.Text
   organizer_cari_id       String   @db.Uuid
@@ -881,12 +979,14 @@ model group_block_master {
   block_status            String   @db.VarChar(24)
   routing_template_code   String   @default("SPONSOR_SINGLE_COMPANION_SPLIT") @db.VarChar(32)
   master_pm_folio_win_id  String?  @db.Uuid
+  @@index([tenant_id])
   @@map("group_block_master")
 }
 
 /// 4.04 MICE Function Spaces & Divisible Ballroom DAG (PMS-13A)
 model mice_function_space {
   space_id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   space_code             String  @unique @db.VarChar(24)
   space_name_tr          String  @db.Text
   is_composite_ballroom  Boolean @default(false)
@@ -895,21 +995,25 @@ model mice_function_space {
   max_theater_pax        Int     @db.SmallInt
   default_setup_mins     Int     @default(120) @db.SmallInt
   default_teardown_mins  Int     @default(60) @db.SmallInt
+  @@index([tenant_id])
   @@map("mice_function_space")
 }
 
 /// 4.05 MICE Function Spaces & Divisible Ballroom DAG Edges (PMS-13A)
 model mice_space_dag_edge {
+  tenant_id                  String           @db.Uuid
   parent_space_id  String @db.Uuid
   child_space_id   String @db.Uuid
 
   @@id([parent_space_id, child_space_id])
+  @@index([tenant_id])
   @@map("mice_space_dag_edge")
 }
 
 /// 4.06 Banquet Event Order (BEO) & Guaranteed Cover Studio (PMS-13B / SLS-02)
 model banquet_event_order_beo {
   beo_id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   beo_number           String    @unique @db.VarChar(24)
   group_id             String?   @db.Uuid
   space_id             String    @db.Uuid
@@ -923,12 +1027,14 @@ model banquet_event_order_beo {
   ddr_per_person_rate  Decimal   @default("0.00") @db.Decimal(18, 2)
   version_no           Int       @default(1) @db.SmallInt
   organizer_signed_at  DateTime? @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("banquet_event_order_beo")
 }
 
 /// 4.07 BEO Live Redline Diff Revisions (PMS-13B -> FNB-02 / WMS-10 / SLS-02)
 model beo_redline_revision_alert {
   redline_id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   beo_id                 String   @db.Uuid
   version_no             Int      @db.SmallInt
   changed_field_summary  String   @db.Text
@@ -936,6 +1042,7 @@ model beo_redline_revision_alert {
   kitchen_ack_by         String?  @db.Uuid
   banquet_ack_by         String?  @db.Uuid
   created_at             DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("beo_redline_revision_alert")
 }
 
@@ -962,13 +1069,26 @@ model reservation_master {
   vcc_vault_token        String?   @db.VarChar(64)
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
 
+
+  occupants              reservation_stay_occupant[]
+  folio_windows          folio_window[]
+  primary_profile        golden_profile                @relation(fields: [primary_profile_id], references: [profile_id], onDelete: Cascade)
+  assigned_unit          physical_unit?                @relation(fields: [assigned_unit_id], references: [unit_id], onDelete: SetNull)
+
   @@unique([tenant_id, pnr_code])
+  @@index([tenant_id])
   @@map("reservation_master")
 }
 
 /// 4.09 Staggered Companion/Sharer Sub-Stays & KBS Outbox State (PMS-02-RES / PMS-03)
 model reservation_stay_occupant {
   stay_id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
+  unit_id                  String   @db.Uuid
+  arrival_date             DateTime @db.Date
+  departure_date           DateTime @db.Date
+  id                       String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   reservation_id           String   @db.Uuid
   profile_id               String   @db.Uuid
   sharer_arrival_date      DateTime @db.Date
@@ -981,12 +1101,19 @@ model reservation_stay_occupant {
   kbs_arrival_status       String   @default("PENDING") @db.VarChar(24)
   kbs_departure_status     String   @default("NOT_DEPARTED") @db.VarChar(24)
   kbs_reference_uuid       String?  @db.Uuid
+
+  reservation              reservation_master @relation(fields: [reservation_id], references: [reservation_id], onDelete: Cascade)
+  profile                  golden_profile     @relation(fields: [profile_id], references: [profile_id], onDelete: Cascade)
+
+  created_at               DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("reservation_stay_occupant")
 }
 
 /// 4.10 Multi-Scope Wristband & Kale Kilit Smart Card Credentials (PMS-04 / SPA-01 / SPA-11)
 model credential_media_pass {
   credential_id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   stay_id                        String?   @db.Uuid
   holder_profile_id              String    @db.Uuid
   target_folio_window_id         String?   @db.Uuid
@@ -1001,12 +1128,14 @@ model credential_media_pass {
   scope_4_board_code             String    @db.VarChar(16)
   issued_at                      DateTime  @default(now()) @db.Timestamptz(6)
   revoked_at                     DateTime? @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("credential_media_pass")
 }
 
 /// 4.11 CRO Quote-to-Close & Idempotent 3DS Pay-by-Link Intents (PMS-15 / PMS-02-DEP)
 model pay_by_link_intent {
   payment_intent_id      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id         String   @db.Uuid
   hold_generation_token  String   @db.Uuid
   amount_requested       Decimal  @db.Decimal(18, 2)
@@ -1016,12 +1145,14 @@ model pay_by_link_intent {
   webhook_status         String   @default("LINK_SENT") @db.VarChar(32)
   bank_rrn_auth_code     String?  @db.VarChar(32)
   expires_at             DateTime @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("pay_by_link_intent")
 }
 
 /// 4.12 N-Window Split Folio (Strict 1 Window = 1 Seller VKN Invariant, PMS-05)
 model folio_window {
   folio_window_id   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id    String? @db.Uuid
   window_number     Int     @db.SmallInt
   window_purpose    String  @db.VarChar(32)
@@ -1030,14 +1161,20 @@ model folio_window {
   payer_cari_id     String? @db.Uuid
   window_status     String  @default("OPEN") @db.VarChar(24)
 
+
+  reservation       reservation_master? @relation(fields: [reservation_id], references: [reservation_id], onDelete: Cascade)
+  ledger_entries    folio_ledger_entry[]
+
   @@unique([reservation_id, window_number])
   @@unique([folio_window_id, seller_vkn_id])
+  @@index([tenant_id])
   @@map("folio_window")
 }
 
 /// 4.13 Automated Folio Routing Rules (PMS-05 / PMS-08)
 model folio_routing_rule {
   routing_rule_id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id          String?  @db.Uuid
   group_id                String?  @db.Uuid
   trx_code_pattern        String   @db.VarChar(32)
@@ -1046,12 +1183,14 @@ model folio_routing_rule {
   target_seller_vkn_id    String   @db.Uuid
   split_percentage        Decimal  @default("100.00") @db.Decimal(5, 2)
   daily_cap_try           Decimal? @db.Decimal(18, 2)
+  @@index([tenant_id])
   @@map("folio_routing_rule")
 }
 
 /// 4.14 Double-Entry Folio Ledger Postings (Append-Only, PMS-05 / PMS-06 / PMS-10)
 model folio_ledger_entry {
   entry_id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   folio_window_id            String   @db.Uuid
   seller_vkn_id              String   @db.Uuid
   stay_id                    String?  @db.Uuid
@@ -1073,6 +1212,10 @@ model folio_ledger_entry {
   tcmb_fx_rate               Decimal  @default("1.000000") @db.Decimal(18, 6)
   reverses_entry_id          String?  @db.Uuid
   prior_okc_receipt_ref      String?  @db.VarChar(64)
+
+  folio_window               folio_window @relation(fields: [folio_window_id], references: [folio_window_id], onDelete: Cascade)
+
+  @@index([tenant_id])
   @@map("folio_ledger_entry")
 }
 
@@ -1083,18 +1226,21 @@ model folio_ledger_entry {
 /// 5.01 Package Allowance Accrual, Drawdown & Breakage Sub-Ledger (PMS-12-PKG / PMS-10)
 model package_allowance_ledger {
   allowance_entry_id   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id       String   @db.Uuid
   split_line_id        String   @db.Uuid
   business_date        DateTime @db.Date
   entry_type           String   @db.VarChar(24)
   amount_try           Decimal  @db.Decimal(18, 2)
   source_pos_check_id  String?  @db.Uuid
+  @@index([tenant_id])
   @@map("package_allowance_ledger")
 }
 
 /// 5.02 Cashier Shift Sessions & Blind Cash Drops (PMS-06-CLS / FNB-07 / FIN-12)
 model cashier_shift_session {
   shift_session_id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   cashier_user_id          String   @db.Uuid
   profit_center_id         String   @db.Uuid
   business_date            DateTime @db.Date
@@ -1105,12 +1251,14 @@ model cashier_shift_session {
   over_short_variance_try  Decimal? @db.Decimal(18, 2)
   variance_reason_code     String?  @db.VarChar(32)
   shift_status             String   @default("OPEN") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("cashier_shift_session")
 }
 
 /// 5.03 Zero-Downtime Night Audit & Morning Income Audit Exceptions (PMS-10 / PMS-10-IA)
 model night_audit_run_log {
   audit_run_id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   business_date_closed    DateTime  @unique @db.Date
   cutoff_partition_ts     DateTime  @db.Timestamptz(6)
   guest_ledger_balance    Decimal   @db.Decimal(18, 2)
@@ -1119,24 +1267,29 @@ model night_audit_run_log {
   income_auditor_user_id  String?   @db.Uuid
   income_audit_signed_at  DateTime? @db.Timestamptz(6)
   logo_mahsup_pushed      Boolean   @default(false)
+  @@index([tenant_id])
   @@map("night_audit_run_log")
 }
 
 /// 5.04 Morning Income Audit Exceptions & Discrepancies Task (PMS-10-IA)
 model income_audit_exception_task {
   exception_id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   business_date        DateTime @db.Date
   exception_type       String   @db.VarChar(32)
   reservation_id       String?  @db.Uuid
   pos_check_id         String?  @db.Uuid
   financial_delta_try  Decimal  @db.Decimal(18, 2)
   resolution_status    String   @default("OPEN") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("income_audit_exception_task")
 }
 
 /// 5.05 Omnichannel Concierge Requests, Traces & SLA Escalation (GX-01 / PMS-17)
 model guest_concierge_request {
   request_id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   reservation_id     String?  @db.Uuid
   unit_id            String?  @db.Uuid
   source_channel     String   @db.VarChar(24)
@@ -1146,12 +1299,14 @@ model guest_concierge_request {
   linked_cmms_wo_id  String?  @db.Uuid
   sla_due_at         DateTime @db.Timestamptz(6)
   request_status     String   @default("OPEN") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("guest_concierge_request")
 }
 
 /// 5.06 Lost & Found Chain-of-Custody Register (GX-12)
 model lost_and_found_item {
   found_item_id           String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   found_in_unit_id        String? @db.Uuid
   found_zone_description  String  @db.Text
   found_by_user_id        String  @db.Uuid
@@ -1159,12 +1314,14 @@ model lost_and_found_item {
   storage_bin_barcode     String  @db.VarChar(32)
   matched_profile_id      String? @db.Uuid
   custody_status          String  @default("IN_STORAGE") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("lost_and_found_item")
 }
 
 /// 5.07 Bell Desk Luggage Custody & Queue-Room Auto-Dispatch (OPS-03A)
 model bell_luggage_custody_tag {
-  luggage_tag_id         String    @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  luggage_tag_id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id         String    @db.Uuid
   bag_count              Int       @db.SmallInt
   holding_rack_slot      String?   @db.VarChar(16)
@@ -1177,12 +1334,14 @@ model bell_luggage_custody_tag {
   delivered_photo_uri    String?   @db.Text
   is_experiment          Boolean   @default(false)
   is_reconstructed       Boolean   @default(false)
+  @@index([tenant_id])
   @@map("bell_luggage_custody_tag")
 }
 
 /// 5.08 Valet Parking, Walk-Around Photos & EV Charging (OPS-03B)
 model valet_vehicle_custody {
   valet_ticket_id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   reservation_id          String?  @db.Uuid
   license_plate           String   @db.VarChar(20)
   walk_around_photo_uris  String[]
@@ -1190,12 +1349,14 @@ model valet_vehicle_custody {
   key_safe_hook_no        Int      @db.SmallInt
   ev_kwh_delivered        Decimal  @default("0.00") @db.Decimal(10, 2)
   valet_status            String   @default("PARKED") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("valet_vehicle_custody")
 }
 
 /// 5.09 Airport Transfer & TÜRSAB / U-ETDS Excursion Manifest (GX-11 / GX-07)
 model transport_shuttle_manifest {
   manifest_id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   transport_type          String   @db.VarChar(24)
   flight_number           String?  @db.VarChar(16)
   tursab_agency_license   String?  @db.VarChar(24)
@@ -1204,6 +1365,7 @@ model transport_shuttle_manifest {
   scheduled_departure_ts  DateTime @db.Timestamptz(6)
   kumanya_lunchbox_count  Int      @default(0) @db.SmallInt
   uetds_transmission_ref  String?  @db.VarChar(48)
+  @@index([tenant_id])
   @@map("transport_shuttle_manifest")
 }
 
@@ -1213,6 +1375,7 @@ model transport_shuttle_manifest {
 
 /// 6.01 Transport & Excursion Passenger Seat / Roll-Call Manifest (GX-07 / GX-11)
 model transport_manifest_passenger {
+  tenant_id                  String           @db.Uuid
   manifest_id           String  @db.Uuid
   profile_id            String  @db.Uuid
   stay_id               String? @db.Uuid
@@ -1221,12 +1384,14 @@ model transport_manifest_passenger {
   boarded_return_ack    Boolean @default(false)
 
   @@id([manifest_id, profile_id])
+  @@index([tenant_id])
   @@map("transport_manifest_passenger")
 }
 
 /// 6.02 Formalized E-Document Invoice & Locked GİB ETTN (FIN-02 / PMS-05-HIST)
 model e_document_invoice {
   invoice_id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   folio_window_id         String?   @db.Uuid
   seller_vkn_id           String    @db.Uuid
   buyer_cari_id           String?   @db.Uuid
@@ -1242,12 +1407,14 @@ model e_document_invoice {
   panoptesh_ext_ref_uid   String    @default(dbgenerated("gen_random_uuid()")) @unique @db.Uuid
   logo_sync_status        String    @default("PENDING") @db.VarChar(24)
   logo_logical_ref        Int?      @db.Integer
+  @@index([tenant_id])
   @@map("e_document_invoice")
 }
 
 /// 6.03 City Ledger (AR) Open Items & Gross-Bucket Pro-Rata Kur Farkı Settlement (FIN-05, KDVK Art. 24/c)
 model city_ledger_ar_settlement {
   settlement_id                   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   invoice_id                      String  @db.Uuid
   cari_id                         String  @db.Uuid
   logo_bank_voucher_ref           Int     @db.Integer
@@ -1262,12 +1429,14 @@ model city_ledger_ar_settlement {
   konaklama_vergisi_excluded_try  Decimal @default("0.00") @db.Decimal(18, 2)
   kur_farki_settlement_mode       String  @default("OUTBOUND_LEHTE_EFATURA") @db.VarChar(40)
   kur_farki_invoice_id            String? @db.Uuid
+  @@index([tenant_id])
   @@map("city_ledger_ar_settlement")
 }
 
 /// 6.04 Tour Operator & Foreign-OTA Statement Reconciliation & KDV-2 (FIN-12A)
 model agency_ota_statement_recon {
   recon_id                  String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   cari_id                   String  @db.Uuid
   statement_month           String  @db.Char(7)
   gross_booking_amt_try     Decimal @db.Decimal(18, 2)
@@ -1276,36 +1445,44 @@ model agency_ota_statement_recon {
   domestic_kdv_191_try      Decimal @default("0.00") @db.Decimal(18, 2)
   foreign_ota_kdv2_360_try  Decimal @default("0.00") @db.Decimal(18, 2)
   logo_ext_ref_uid          String  @default(dbgenerated("gen_random_uuid()")) @unique @db.Uuid
+  @@index([tenant_id])
   @@map("agency_ota_statement_recon")
 }
 
 /// 6.05 Bank POS Valör Calendar & KVKK-Safe Chargeback Dossier (FIN-04)
 model bank_pos_valor_settlement {
   pos_trx_id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   folio_entry_id          String?  @db.Uuid
   bank_terminal_id        String   @db.VarChar(24)
   gross_swipe_amt_try     Decimal  @db.Decimal(18, 2)
   mdr_commission_pct      Decimal  @db.Decimal(5, 2)
   expected_valor_date     DateTime @db.Date
   chargeback_case_status  String   @default("NONE") @db.VarChar(24)
+  @@index([tenant_id])
   @@map("bank_pos_valor_settlement")
 }
 
 /// 6.06 Commercial Retail Tenant Leases (Models A, B & C, FIN-17)
 model retail_tenant_lease_contract {
   lease_id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   tenant_cari_id         String  @db.Uuid
   shop_unit_id           String  @db.Uuid
   commercial_model       String  @db.VarChar(16)
   monthly_base_rent_try  Decimal @default("0.00") @db.Decimal(18, 2)
   turnover_rent_pct      Decimal @default("0.00") @db.Decimal(5, 2)
   clearing_fee_pct       Decimal @default("2.50") @db.Decimal(5, 2)
+  @@index([tenant_id])
   @@map("retail_tenant_lease_contract")
 }
 
 /// 6.07 Transactional Integration Outbox & Dead-Letter Queue (EXEC-06A)
 model integration_transactional_outbox {
   outbox_id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   target_system      String   @db.VarChar(24)
   idempotency_key    String   @unique @db.VarChar(128)
   payload_jsonb      Json    
@@ -1314,6 +1491,7 @@ model integration_transactional_outbox {
   next_retry_at      DateTime @default(now()) @db.Timestamptz(6)
   last_error_detail  String?  @db.Text
   created_at         DateTime @default(now()) @db.Timestamptz(6)
+  @@index([tenant_id])
   @@map("integration_transactional_outbox")
 }
 
@@ -1339,6 +1517,8 @@ enum timeshare_legal_regime_enum {
 /// 7.01 Annual Period Calendar (Dönem Takvimi) & Maintenance Weeks (TS-01)
 model ts_period_calendar_master {
   calendar_period_id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   block_id                   String           @db.Uuid
   calendar_year              Int              @db.SmallInt
   annual_period_no           Int              @db.SmallInt
@@ -1350,12 +1530,15 @@ model ts_period_calendar_master {
   club_points_valuation      Int              @default(1000)
 
   @@unique([block_id, calendar_year, annual_period_no])
+  @@index([tenant_id])
   @@map("ts_period_calendar_master")
 }
 
 /// 7.02 OPC Lead Qualification, Tour Invitations & Marketing İkram Vouchers (TS-13 / TS-02)
 model ts_opc_lead_tour {
   tour_id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   prospect_profile_id        String           @db.Uuid
   opc_agent_user_id          String           @db.Uuid
   assigned_sales_rep_id      String?          @db.Uuid
@@ -1367,12 +1550,14 @@ model ts_opc_lead_tour {
   soft_hold_expires_at       DateTime?        @db.Timestamptz(6)
   created_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("ts_opc_lead_tour")
 }
 
 /// 7.03 Fair Sales Rep Rotation Wheel (Çark, TS-02)
 model ts_sales_rep_rotation_wheel {
   rotation_entry_id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   business_date              DateTime         @db.Date
   sales_rep_user_id          String           @db.Uuid
   line_queue_type            String           @db.VarChar(16)
@@ -1380,6 +1565,7 @@ model ts_sales_rep_rotation_wheel {
   override_director_id       String?          @db.Uuid
   override_reason_code       String?          @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("ts_sales_rep_rotation_wheel")
 }
 
@@ -1387,6 +1573,7 @@ model ts_sales_rep_rotation_wheel {
 model timeshare_deed_contract {
   ts_contract_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   contract_no                String           @db.VarChar(24)
   legal_regime               timeshare_legal_regime_enum
   unit_id                    String           @db.Uuid
@@ -1412,12 +1599,14 @@ model timeshare_deed_contract {
   contract_status            String           @default("COOLING_OFF_LOCKED") @db.VarChar(32)
 
   @@unique([tenant_id, contract_no])
+  @@index([tenant_id])
   @@map("timeshare_deed_contract")
 }
 
 /// 7.05 Post-Sale QA Verification Call & Commission Clawback Ledger (TS-14)
 model ts_qa_and_commission_ledger {
   comm_ledger_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   ts_contract_id             String           @db.Uuid
   qa_officer_user_id         String?          @db.Uuid
   qa_10pt_script_passed      Boolean          @default(false)
@@ -1427,12 +1616,15 @@ model ts_qa_and_commission_ledger {
   commission_amount_try      Decimal          @db.Decimal(18, 2)
   commission_state           String           @default("LOCKED_IN_COOLING_OFF") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("ts_qa_and_commission_ledger")
 }
 
 /// 7.06 TKHK Art. 4(5) Nama Yazılı Senet Vault & Art. 19 Default Acceleration (TS-05)
 model promissory_senet_note {
   senet_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   ts_contract_id             String           @db.Uuid
   installment_seq_no         Int              @db.SmallInt
   total_installments         Int              @db.SmallInt
@@ -1444,12 +1636,14 @@ model promissory_senet_note {
   tkhk19_warning_served_at   DateTime?        @db.Date
 
   @@unique([ts_contract_id, installment_seq_no])
+  @@index([tenant_id])
   @@map("promissory_senet_note")
 }
 
 /// 7.07 Owner Annual Usage Elections & Misafir Kullandırım Binding (TS-06 / APP-04)
 model ts_annual_usage_election {
   election_id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   ts_contract_id             String           @db.Uuid
   usage_year                 Int              @db.SmallInt
   election_path              String           @db.VarChar(32)
@@ -1460,30 +1654,38 @@ model ts_annual_usage_election {
   elected_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
   @@unique([ts_contract_id, usage_year])
+  @@index([tenant_id])
   @@map("ts_annual_usage_election")
 }
 
 /// 7.08 Split-Period & Multi-Visit Stay Allocations per Annual Election (TS-06 Split-Week Support)
 model ts_election_stay_allocation {
   allocation_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  unit_id                    String           @db.Uuid
   election_id                String           @db.Uuid
   reservation_id             String           @db.Uuid
+  check_in_date              DateTime         @db.Date
+  check_out_date             DateTime         @db.Date
   allocated_nights           Int              @db.SmallInt
   is_day_use_visit           Boolean          @default(false)
 
   @@unique([election_id, reservation_id])
+  @@index([tenant_id])
   @@map("ts_election_stay_allocation")
 }
 
 /// 7.09 Vacation ClubPoints & External Exchange Ledger (TS-07)
 model ts_club_points_ledger {
   points_entry_id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   owner_profile_id           String           @db.Uuid
   ts_contract_id             String?          @db.Uuid
   points_delta               Int             
   expires_on_date            DateTime         @db.Date
   transaction_type           String           @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("ts_club_points_ledger")
 }
 
@@ -1494,6 +1696,7 @@ model ts_club_points_ledger {
 /// 8.01 634 KMK Art. 20 & Art. 37 HOA Annual Operating Budget (İşletme Projesi, TS-08A)
 model hoa_annual_budget_project {
   budget_project_id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   hoa_vkn_id                 String           @db.Uuid
   fiscal_year                Int              @db.SmallInt
   equal_share_pool_try       Decimal          @db.Decimal(18, 2)
@@ -1502,12 +1705,15 @@ model hoa_annual_budget_project {
   objection_window_ends      DateTime         @db.Date
   project_status             String           @default("NOTIFIED_7D_WAIT") @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("hoa_annual_budget_project")
 }
 
 /// 8.02 HOA Aidat Accruals & Simple 5%/Month Delay Compensation (TS-08B)
 model hoa_aidat_installment_accrual {
   aidat_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   budget_project_id          String           @db.Uuid
   ts_contract_id             String           @db.Uuid
   due_date                   DateTime         @db.Date
@@ -1517,12 +1723,14 @@ model hoa_aidat_installment_accrual {
   settlement_source          String?          @db.VarChar(24)
   fiscal_doc_id              String?          @db.Uuid
 
+  @@index([tenant_id])
   @@map("hoa_aidat_installment_accrual")
 }
 
 /// 8.03 Rental Pool Consignment, Tri-Party Aidat Mahsup & Per-Payee Muhtasar Payout (TS-10)
 model rental_pool_consignment_payout {
   payout_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   ts_contract_id             String           @db.Uuid
   owner_profile_id           String           @db.Uuid
   fiscal_year                Int              @db.SmallInt
@@ -1540,12 +1748,14 @@ model rental_pool_consignment_payout {
   net_bank_payout_try        Decimal          @db.Decimal(18, 2)
   logo_ext_ref_uid           String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
+  @@index([tenant_id])
   @@map("rental_pool_consignment_payout")
 }
 
 /// 8.04 Title Deed Transfer (Tapu Devri) 4-Gate Validator (TS-11)
 model ts_tapu_transfer_dossier {
   transfer_id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   ts_contract_id             String           @db.Uuid
   seller_profile_id          String           @db.Uuid
   buyer_profile_id           String           @db.Uuid
@@ -1556,12 +1766,14 @@ model ts_tapu_transfer_dossier {
   webtapu_application_no     String?          @db.VarChar(32)
   completed_at               DateTime?        @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("ts_tapu_transfer_dossier")
 }
 
 /// 8.05 634 KMK Art. 31 General Assembly Quorum, 1/3 Cap & 5% Proxy Tally (TS-12)
 model hoa_general_assembly_proxy_vote {
   assembly_vote_id           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   assembly_date              DateTime         @db.Date
   owner_profile_id           String           @db.Uuid
   proxy_holder_profile_id    String?          @db.Uuid
@@ -1569,12 +1781,14 @@ model hoa_general_assembly_proxy_vote {
   capped_effective_votes     Decimal          @db.Decimal(10, 4)
   ibra_conflict_excluded     Boolean          @default(false)
 
+  @@index([tenant_id])
   @@map("hoa_general_assembly_proxy_vote")
 }
 
 /// 8.06 Per-Resolution HOA Assembly Ballot Tally & İbra Conflict Exclusion (TS-12, KMK Art. 31/son)
 model hoa_assembly_resolution_vote {
   ballot_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   assembly_vote_id           String           @db.Uuid
   resolution_no              Int              @db.SmallInt
   resolution_title           String           @db.Text
@@ -1583,6 +1797,7 @@ model hoa_assembly_resolution_vote {
   counted_votes              Decimal          @db.Decimal(10, 4)
 
   @@unique([assembly_vote_id, resolution_no])
+  @@index([tenant_id])
   @@map("hoa_assembly_resolution_vote")
 }
 
@@ -1593,17 +1808,20 @@ model hoa_assembly_resolution_vote {
 /// 9.01 Warehouse Depots & Outlet Stores (WMS-04)
 model wms_depot_location {
   depot_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   depot_code                 String           @unique @db.VarChar(24)
   depot_name_tr              String           @db.Text
   profit_center_id           String?          @db.Uuid
   temperature_regime         String           @default("AMBIENT") @db.VarChar(16)
 
+  @@index([tenant_id])
   @@map("wms_depot_location")
 }
 
 /// 9.02 Item Master, 3-Tier UoM & Moving Weighted Average Valuation (WMS-11)
 model wms_sku_master {
   sku_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   sku_code                   String           @unique @db.VarChar(32)
   sku_name_tr                String           @db.Text
   purchasing_uom             String           @db.VarChar(16)
@@ -1616,12 +1834,15 @@ model wms_sku_master {
   logo_inventory_gl_code     String           @db.VarChar(32)
   logo_cogs_gl_code          String           @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("wms_sku_master")
 }
 
 /// 9.03 Physical FEFO Lots & Vendor-Brand Allergen Overrides (WMS-02 / WMS-04)
 model wms_depot_physical_lot {
   lot_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   depot_id                   String           @db.Uuid
   sku_id                     String           @db.Uuid
   vendor_brand_name          String?          @db.Text
@@ -1631,12 +1852,14 @@ model wms_depot_physical_lot {
   qty_on_hand_stock_uom      Decimal          @db.Decimal(18, 4)
   lot_purchase_unit_cost     Decimal          @db.Decimal(18, 4)
 
+  @@index([tenant_id])
   @@map("wms_depot_physical_lot")
 }
 
 /// 9.04 Nested Recipe BOM Header & Yield/Shrinkage Rules (WMS-05)
 model culinary_recipe_bom_header {
   recipe_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   recipe_code                String           @unique @db.VarChar(32)
   recipe_name_tr             String           @db.Text
   is_sub_recipe_prep         Boolean          @default(false)
@@ -1645,24 +1868,28 @@ model culinary_recipe_bom_header {
   rolled_up_allergen_mask    String           @default("00000000000000") @db.VarChar(14)
   calculated_portion_cost    Decimal          @default(0.0000) @db.Decimal(18, 4)
 
+  @@index([tenant_id])
   @@map("culinary_recipe_bom_header")
 }
 
 /// 9.05 Nested Recipe BOM Ingredients (Raw SKU or Sub-Recipe, WMS-05)
 model culinary_recipe_bom_line {
   bom_line_id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   parent_recipe_id           String           @db.Uuid
   component_sku_id           String?          @db.Uuid
   component_sub_recipe_id    String?          @db.Uuid
   gross_qty_recipe_uom       Decimal          @db.Decimal(12, 4)
   trim_yield_pct             Decimal          @default(100.00) @db.Decimal(5, 2)
 
+  @@index([tenant_id])
   @@map("culinary_recipe_bom_line")
 }
 
 /// 9.06 Butchery Carcass Yield & Relative Market-Value Sub-Cut Allocation (WMS-06)
 model butchery_carcass_breakdown {
   breakdown_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   source_carcass_lot_id      String           @db.Uuid
   input_weight_kg            Decimal          @db.Decimal(12, 3)
   total_carcass_cost_try     Decimal          @db.Decimal(18, 2)
@@ -1671,12 +1898,14 @@ model butchery_carcass_breakdown {
   executed_by_user_id        String           @db.Uuid
   executed_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("butchery_carcass_breakdown")
 }
 
 /// 9.07 HACCP Cold-Room & Mandatory 72-Hour Witness Samples (Şahit Numune, WMS-07)
 model haccp_witness_sample_72h {
   sample_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   sample_qr_code             String           @unique @db.VarChar(32)
   recipe_id                  String           @db.Uuid
   meal_period                String           @db.VarChar(16)
@@ -1685,12 +1914,14 @@ model haccp_witness_sample_72h {
   fridge_location_code       String           @db.VarChar(24)
   locked_by_med01_alert      Boolean          @default(false)
 
+  @@index([tenant_id])
   @@map("haccp_witness_sample_72h")
 }
 
 /// 9.08 POS Menu PLU Items, Effective-Dated Tax Category & Law 4250 Alcohol Class (FNB-11 / FNB-03)
 model pos_menu_plu_item {
   plu_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   plu_code                   String           @unique @db.VarChar(24)
   ean13_or_scale_prefix      String?          @db.VarChar(16)
@@ -1706,23 +1937,27 @@ model pos_menu_plu_item {
   ai_package_included        Boolean          @default(false)
   remaining_86_portions      Int?             @db.SmallInt
 
+  @@index([tenant_id])
   @@map("pos_menu_plu_item")
 }
 
 /// 9.09 POS Floor Tables & Active Course State (FNB-01 / FNB-10)
 model pos_dining_table {
   table_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   table_number               String           @db.VarChar(16)
   max_seats                  Int              @db.SmallInt
   table_state                String           @default("VACANT") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("pos_dining_table")
 }
 
 /// 9.10 A-la-Carte Restaurant Table Reservations & AI Free-Visit Quota (FNB-10)
 model restaurant_table_reservation {
   table_res_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   table_id                   String?          @db.Uuid
   reservation_id             String?          @db.Uuid
@@ -1734,6 +1969,7 @@ model restaurant_table_reservation {
   cover_charge_try           Decimal          @default(0.00) @db.Decimal(18, 2)
   booking_status             String           @default("CONFIRMED") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("restaurant_table_reservation")
 }
 
@@ -1744,6 +1980,7 @@ model restaurant_table_reservation {
 /// 10.01 POS Check Header, e-Adisyon ETTN & Settlement Mode (FNB-01 / FNB-12)
 model pos_check_header {
   pos_check_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   seller_vkn_id              String           @db.Uuid
   table_id                   String?          @db.Uuid
@@ -1760,12 +1997,18 @@ model pos_check_header {
   ikram_target_dept_no       Int?             @db.SmallInt
   voluntary_tip_amt_try      Decimal          @default(0.00) @db.Decimal(18, 2)
 
+
+  check_lines                pos_check_line[]
+
+  @@index([tenant_id])
   @@map("pos_check_header")
 }
 
 /// 10.02 POS Check Financial Line Items (Append-Only Ledger, FNB-01 / FNB-02)
 model pos_check_line {
   check_line_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   pos_check_id               String           @db.Uuid
   plu_id                     String           @db.Uuid
   seat_no                    Int              @default(1) @db.SmallInt
@@ -1783,12 +2026,18 @@ model pos_check_line {
   void_authorizer_id         String?          @db.Uuid
   created_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
+
+  pos_check                  pos_check_header @relation(fields: [pos_check_id], references: [pos_check_id], onDelete: Cascade)
+
+  @@index([tenant_id])
   @@map("pos_check_line")
 }
 
 /// 10.03 Mutable Kitchen Display System (KDS) Preparation State (FNB-02 / M-OPS-03 / T-444)
 model pos_kds_ticket_state {
   check_line_id              String           @id @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   kds_station_code           String           @db.VarChar(24)
   kds_status                 String           @default("HOLD_SYNC") @db.VarChar(24)
   fired_at                   DateTime?        @db.Timestamptz(6)
@@ -1800,12 +2049,15 @@ model pos_kds_ticket_state {
   is_experiment              Boolean          @default(false)
   is_reconstructed           Boolean          @default(false)
 
+  @@index([tenant_id])
   @@map("pos_kds_ticket_state")
 }
 
 /// 10.04 Buffet Pan Replenishment, Leftover Return & AI Diner Flow (FNB-05 / FNB-13)
 model buffet_pan_replenishment_log {
   pan_log_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   profit_center_id           String           @db.Uuid
   business_date              DateTime         @db.Date
   meal_period                String           @db.VarChar(16)
@@ -1815,12 +2067,14 @@ model buffet_pan_replenishment_log {
   usable_chiller_return_kg   Decimal          @default(0.000) @db.Decimal(10, 3)
   discarded_waste_kg         Decimal          @default(0.000) @db.Decimal(10, 3)
 
+  @@index([tenant_id])
   @@map("buffet_pan_replenishment_log")
 }
 
 /// 10.05 Bar Shift Open-Bottle Tenths & Pour Variance (FNB-06)
 model bar_shift_bottle_count {
   bar_count_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   depot_id                   String           @db.Uuid
   business_date              DateTime         @db.Date
   sku_id                     String           @db.Uuid
@@ -1829,23 +2083,27 @@ model bar_shift_bottle_count {
   theoretical_pos_cl         Decimal          @db.Decimal(12, 2)
   variance_cl                Decimal          @db.Decimal(12, 2)
 
+  @@index([tenant_id])
   @@map("bar_shift_bottle_count")
 }
 
 /// 10.06 Departmental Requisitions & Store Pull Requests (WMS-01A / WMS-10)
 model wms_requisition_header {
   requisition_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   requesting_dept_no         Int              @db.SmallInt
   request_type               String           @db.VarChar(24)
   target_depot_id            String           @db.Uuid
   req_status                 String           @default("APPROVED") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("wms_requisition_header")
 }
 
 /// 10.07 Purchasing RFQ, Payment-Term NPV 3-Quote Matrix & POs (WMS-01B / WMS-13)
 model wms_rfq_bid_comparison {
   rfq_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   sku_id                     String           @db.Uuid
   vendor_1_cari_id           String           @db.Uuid
   vendor_1_npv_unit_cost     Decimal          @db.Decimal(18, 4)
@@ -1856,24 +2114,28 @@ model wms_rfq_bid_comparison {
   selected_vendor_cari_id    String           @db.Uuid
   sole_source_reason_code    String?          @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("wms_rfq_bid_comparison")
 }
 
 /// 10.08 Purchase Orders & Approved Vendor Commits (WMS-01B / WMS-13)
 model wms_purchase_order {
   po_id                      String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   po_number                  String           @unique @db.VarChar(24)
   vendor_cari_id             String           @db.Uuid
   expected_delivery_date     DateTime         @db.Date
   po_lines_jsonb             Json            
   po_status                  String           @default("OPEN_AWAITING_DOCK") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("wms_purchase_order")
 }
 
 /// 10.09 Blind Receiving Dock Slip, Cold-Chain & e-İrsaliye Yanıtı (WMS-02)
 model wms_blind_receiving_slip {
   receiving_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   po_id                      String           @db.Uuid
   inbound_e_irsaliye_ettn    String?          @db.Uuid
   e_irsaliye_yaniti_ettn     String?          @db.Uuid
@@ -1882,12 +2144,15 @@ model wms_blind_receiving_slip {
   received_by_user_id        String           @db.Uuid
   received_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("wms_blind_receiving_slip")
 }
 
 /// 10.10 Automated 3-Way Match & RTV Return Console (WMS-03 / WMS-09B)
 model wms_three_way_match_voucher {
   match_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   po_id                      String           @db.Uuid
   receiving_id               String           @db.Uuid
   supplier_e_fatura_ettn     String           @unique @db.Uuid
@@ -1896,12 +2161,15 @@ model wms_three_way_match_voucher {
   match_status               String           @db.VarChar(24)
   logo_ext_ref_uid           String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
+  @@index([tenant_id])
   @@map("wms_three_way_match_voucher")
 }
 
 /// 10.11 Stock Movement Sub-Ledger & Monthly AvT Variance (WMS-04 / WMS-08 / WMS-09A)
 model wms_stock_movement_ledger {
   movement_id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   lot_id                     String           @db.Uuid
   sku_id                     String           @db.Uuid
   movement_type              String           @db.VarChar(24)
@@ -1909,12 +2177,14 @@ model wms_stock_movement_ledger {
   weighted_avg_unit_cost     Decimal          @db.Decimal(18, 4)
   occurred_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("wms_stock_movement_ledger")
 }
 
 /// 10.12 Stewarding Operating Equipment (OE) Par, Breakage & Banquet Custody Log (FNB-14)
 model stewarding_oe_breakage_log {
   oe_log_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   sku_id                     String           @db.Uuid
   beo_id                     String?          @db.Uuid
@@ -1924,6 +2194,7 @@ model stewarding_oe_breakage_log {
   recorded_by_user_id        String           @db.Uuid
   recorded_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("stewarding_oe_breakage_log")
 }
 
@@ -1934,18 +2205,25 @@ model stewarding_oe_breakage_log {
 /// 11.01 Spa Cabins & Private Family Bath Suites (Aile Banyoları 6-State Machine, SPA-05)
 model spa_cabin_resource {
   cabin_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   cabin_code                 String           @unique @db.VarChar(24)
   is_private_family_bath     Boolean          @default(false)
   capability_tags            String[]        
   aile_banyosu_state         String           @default("READY_INSPECTED") @db.VarChar(32)
   pull_cord_tested_ok        Boolean          @default(true)
 
+
+  spa_appointments           spa_appointment_booking[]
+
+  @@index([tenant_id])
   @@map("spa_cabin_resource")
 }
 
 /// 11.02 Spa & Wellness Treatment Service Catalog & 5D Requirements (SPA-13)
 model spa_service_menu_item {
   service_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
   service_code               String           @unique @db.VarChar(24)
   service_name_tr            String           @db.Text
@@ -1959,12 +2237,14 @@ model spa_service_menu_item {
   sale_price_try             Decimal          @db.Decimal(18, 2)
   tax_type_code              String           @default("KDV_ALCOHOL_GENERAL") @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("spa_service_menu_item")
 }
 
 /// 11.03 Local Health-Club Memberships & Multi-Session Freeze Rules (SPA-11)
 model spa_local_membership_contract {
   membership_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   member_profile_id          String           @db.Uuid
   membership_tier_code       String           @db.VarChar(24)
   valid_from                 DateTime         @db.Date
@@ -1973,25 +2253,32 @@ model spa_local_membership_contract {
   freeze_days_used           Int              @default(0) @db.SmallInt
   membership_status          String           @default("ACTIVE") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("spa_local_membership_contract")
 }
 
 /// 11.04 Therapist Skill Matrix, Gender Rules & Daily Fatigue Cap (SPA-10)
 model spa_therapist_roster {
   therapist_user_id          String           @id @db.Uuid
+  tenant_id                  String           @db.Uuid
   therapist_gender           String           @db.Char(1)
   certified_modalities       String[]        
   daily_fatigue_cap_pts      Decimal          @default(14.00) @db.Decimal(5, 2)
 
+  @@index([tenant_id])
   @@map("spa_therapist_roster")
 }
 
 /// 11.05 5D Multi-Resource Appointment & Geothermal Refill Capacity Lock (SPA-01 / SPA-05 / M-OPS-04 / T-444)
 model spa_appointment_booking {
-  spa_booking_id             String           @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  spa_booking_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  therapist_user_id          String           @db.Uuid
   guest_profile_id           String           @db.Uuid
   service_id                 String?          @db.Uuid
   cabin_id                   String           @db.Uuid
+  appointment_start_ts       DateTime         @db.Timestamptz(6)
+  appointment_end_ts         DateTime         @db.Timestamptz(6)
   assigned_therapist_ids     String[]         @db.Uuid
   mobile_equipment_ids       String[]         @db.Uuid
   treatment_range            String          
@@ -2006,28 +2293,41 @@ model spa_appointment_booking {
   is_experiment              Boolean          @default(false)
   is_reconstructed           Boolean          @default(false)
 
+
+  cabin                      spa_cabin_resource @relation(fields: [cabin_id], references: [cabin_id], onDelete: Cascade)
+
+  @@index([tenant_id])
   @@map("spa_appointment_booking")
 }
 
 /// 11.06 5D Dimension 2: Atomic Therapist Time-Slot Exclusion Lock (SPA-01 / SPA-10)
 model spa_booking_therapist_lock {
+  tenant_id                  String           @db.Uuid
   spa_booking_id             String           @db.Uuid
   therapist_user_id          String           @db.Uuid
+  locked_start_ts            DateTime         @db.Timestamptz(6)
+  locked_end_ts              DateTime         @db.Timestamptz(6)
   service_date               DateTime         @db.Date
   treatment_range            String          
   fatigue_points_score       Decimal          @db.Decimal(4, 2)
 
   @@id([spa_booking_id, therapist_user_id])
+  @@index([tenant_id])
   @@map("spa_booking_therapist_lock")
 }
 
 /// 11.07 5D Dimension 3: Atomic Shared Mobile Equipment Exclusion Lock (SPA-01 / SPA-02)
 model spa_booking_equipment_lock {
+  tenant_id                  String           @db.Uuid
   spa_booking_id             String           @db.Uuid
+  equipment_asset_id         String           @db.Uuid
   equipment_asset_code       String           @db.VarChar(32)
+  locked_start_ts            DateTime         @db.Timestamptz(6)
+  locked_end_ts              DateTime         @db.Timestamptz(6)
   treatment_range            String          
 
   @@id([spa_booking_id, equipment_asset_code])
+  @@index([tenant_id])
   @@map("spa_booking_equipment_lock")
 }
 
@@ -2038,28 +2338,35 @@ model spa_booking_equipment_lock {
 /// 12.01 5D Dimension 5: Atomic Geothermal Header Concurrent Refill Slot Pool (SPA-05)
 model geothermal_refill_slot_token {
   spa_booking_id             String           @id @db.Uuid
+  tenant_id                  String           @db.Uuid
   header_pool_code           String           @default("MAIN_GEOTHERMAL_HEADER") @db.VarChar(24)
   concurrent_slot_no         Int              @db.SmallInt
   refill_window_range        String          
 
+  @@index([tenant_id])
   @@map("geothermal_refill_slot_token")
 }
 
 /// 12.02 Locker, Towel & Bathrobe Custody Counter (SPA-07)
 model spa_locker_towel_custody {
   custody_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   stay_id                    String?          @db.Uuid
   holder_profile_id          String           @db.Uuid
   locker_number              String?          @db.VarChar(16)
   towels_issued_open         Int              @default(0) @db.SmallInt
   bathrobes_issued_open      Int              @default(0) @db.SmallInt
 
+  @@index([tenant_id])
   @@map("spa_locker_towel_custody")
 }
 
 /// 12.03 Basin-Specific Pool & Natural Geothermal Water Quality Log (SPA-08)
 model pool_thermal_water_quality_log {
   water_log_id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   basin_code                 String           @db.VarChar(24)
   basin_regime_type          String           @db.VarChar(32)
   water_temp_celsius         Decimal          @db.Decimal(5, 2)
@@ -2069,6 +2376,7 @@ model pool_thermal_water_quality_log {
   tested_by_user_id          String           @db.Uuid
   tested_at                  DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("pool_thermal_water_quality_log")
 }
 
@@ -2082,12 +2390,14 @@ model gender_zone_transition_log {
   last_sweep_verified_at     DateTime?        @db.Timestamptz(6)
 
   @@id([tenant_id, zone_code])
+  @@index([tenant_id])
   @@map("gender_zone_transition_log")
 }
 
 /// 12.05 Medical/FTR Cure Prescription & Vital Signs Log (SPA-02 / SPA-03)
 model ftr_clinical_cure_session {
   ftr_session_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   patient_profile_id         String           @db.Uuid
   physician_user_id          String           @db.Uuid
   icd10_diagnosis_code       String           @db.VarChar(16)
@@ -2097,12 +2407,15 @@ model ftr_clinical_cure_session {
   patient_signature_uri      String?          @db.Text
   routed_folio_window_id     String           @db.Uuid
 
+  @@index([tenant_id])
   @@map("ftr_clinical_cure_session")
 }
 
 /// 12.06 8-Point International Health Tourism KDVK Art. 13/l Gate (SPA-04)
 model health_tourism_exemption_dossier {
   dossier_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   folio_window_id            String           @unique @db.Uuid
   patient_profile_id         String           @db.Uuid
   clinic_vkn_id              String           @db.Uuid
@@ -2118,24 +2431,28 @@ model health_tourism_exemption_dossier {
   physician_approved_by      String           @db.Uuid
   auditor_approved_by        String           @db.Uuid
 
+  @@index([tenant_id])
   @@map("health_tourism_exemption_dossier")
 }
 
 /// 12.07 Foreign Patient Insurance & GOP Tracker (SPA-04B)
 model medical_insurance_gop_guarantee {
   gop_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   insurer_cari_id            String           @db.Uuid
   patient_profile_id         String           @db.Uuid
   gop_reference_no           String           @db.VarChar(48)
   approved_limit_eur         Decimal          @db.Decimal(18, 2)
   patient_copay_eur          Decimal          @default(0.00) @db.Decimal(18, 2)
 
+  @@index([tenant_id])
   @@map("medical_insurance_gop_guarantee")
 }
 
 /// 12.08 Kids Club Custody & Babysitting Session Log (GX-02 / GX-16)
 model kids_club_custody_session {
   custody_session_id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   child_profile_id           String           @db.Uuid
   age_zone_code              String           @db.VarChar(24)
   drop_off_guardian_id       String           @db.Uuid
@@ -2144,12 +2461,14 @@ model kids_club_custody_session {
   checked_out_at             DateTime?        @db.Timestamptz(6)
   custody_state              String           @default("IN_CLUB_CUSTODY") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("kids_club_custody_session")
 }
 
 /// 12.09 Adventure Park Risk Waiver (< 216 Months Minor Guardian Gate, GX-03)
 model activity_risk_waiver_log {
   waiver_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   participant_profile_id     String           @db.Uuid
   completed_months_age       Int              @db.SmallInt
   guardian_co_signer_id      String?          @db.Uuid
@@ -2158,12 +2477,14 @@ model activity_risk_waiver_log {
   signed_waiver_uri          String           @db.Text
   signed_at                  DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("activity_risk_waiver_log")
 }
 
 /// 12.10 VIP Cabana & Serialized Bike/ATV Equipment Rentals (GX-06 / GX-09 / GX-15)
 model recreation_rental_and_cabana_booking {
   rental_booking_id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   stay_id                    String?          @db.Uuid
   holder_profile_id          String           @db.Uuid
   resource_type              String           @db.VarChar(24)
@@ -2173,6 +2494,7 @@ model recreation_rental_and_cabana_booking {
   returned_at                DateTime?        @db.Timestamptz(6)
   checkout_hold_active       Boolean          @default(true)
 
+  @@index([tenant_id])
   @@map("recreation_rental_and_cabana_booking")
 }
 
@@ -2182,7 +2504,9 @@ model recreation_rental_and_cabana_booking {
 
 /// 13.01 Route-Stable Effort-Credit HK Tasks & SLEEP/SKIP Discrepancy (OPS-01 / OPS-02 / OPS-07)
 model hk_room_cleaning_task {
-  hk_task_id                 String           @id @default(dbgenerated("pg_uuidv7()")) @db.Uuid
+  hk_task_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   unit_id                    String           @db.Uuid
   business_date              DateTime         @db.Date
   assigned_attendant_id      String?          @db.Uuid
@@ -2203,12 +2527,18 @@ model hk_room_cleaning_task {
   is_experiment              Boolean          @default(false)
   is_reconstructed           Boolean          @default(false)
 
+
+  unit                       physical_unit    @relation(fields: [unit_id], references: [unit_id], onDelete: Cascade)
+
+  @@index([tenant_id])
   @@map("hk_room_cleaning_task")
 }
 
 /// 13.02 Policy-Toggled Residence Demirbaş Audit & Guest Loan Items (OPS-02 / OPS-08)
 model hk_demirbas_and_loan_custody {
   audit_custody_id           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   unit_id                    String           @db.Uuid
   reservation_id             String?          @db.Uuid
   record_type                String           @db.VarChar(24)
@@ -2217,24 +2547,29 @@ model hk_demirbas_and_loan_custody {
   damage_photo_uri           String?          @db.Text
   cleared_at                 DateTime?        @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("hk_demirbas_and_loan_custody")
 }
 
 /// 13.03 Industrial & Guest Laundry Cycle Batches (OPS-04 / OPS-06)
 model laundry_batch_and_valet_order {
   laundry_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   batch_type                 String           @db.VarChar(24)
   soiled_weight_kg           Decimal?         @db.Decimal(10, 2)
   clean_returned_kg          Decimal?         @db.Decimal(10, 2)
   guest_stay_id              String?          @db.Uuid
   express_surcharge_apply    Boolean          @default(false)
 
+  @@index([tenant_id])
   @@map("laundry_batch_and_valet_order")
 }
 
 /// 13.04 CMMS Assets, Work Orders & Occupancy-Preserving Post-Repair Interlock (OPS-05 / OPS-05-PM / PTW / FLT)
 model cmms_engineering_work_order {
   wo_id                      String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   unit_id                    String?          @db.Uuid
   asset_qr_code              String?          @db.VarChar(32)
   wo_priority                String           @db.VarChar(16)
@@ -2244,12 +2579,15 @@ model cmms_engineering_work_order {
   wo_status                  String           @default("OPEN") @db.VarChar(24)
   spawned_post_repair_hk     String?          @db.Uuid
 
+  @@index([tenant_id])
   @@map("cmms_engineering_work_order")
 }
 
 /// 13.05 Loop-Specific Legionella, Geothermal & ESG Energy Telemetry (OPS-05-LEG / OPS-05-NRG)
 model engineering_legionella_and_energy_log {
   eng_log_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
+  seller_vkn_id              String?          @db.Uuid
   business_date              DateTime         @db.Date
   loop_type                  String           @db.VarChar(32)
   boiler_or_source_temp_c    Decimal?         @db.Decimal(5, 2)
@@ -2259,12 +2597,14 @@ model engineering_legionella_and_energy_log {
   geothermal_intake_m3       Decimal?         @db.Decimal(14, 2)
   sorted_waste_kg            Decimal?         @db.Decimal(12, 2)
 
+  @@index([tenant_id])
   @@map("engineering_legionella_and_energy_log")
 }
 
 /// 13.06 EPDK Cost-Reflection Utility Sub-Meter Readings (TS-09 / FIN-17 Model C)
 model utility_sub_meter_reading {
   reading_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   unit_id                    String           @db.Uuid
   reservation_id             String?          @db.Uuid
   lease_id                   String?          @db.Uuid
@@ -2276,12 +2616,14 @@ model utility_sub_meter_reading {
   distributor_unit_cost      Decimal          @db.Decimal(12, 4)
   routed_folio_window_id     String?          @db.Uuid
 
+  @@index([tenant_id])
   @@map("utility_sub_meter_reading")
 }
 
 /// 13.07 Security Incidents, CCTV Bookmarks & NFC Guard Patrols (SEC-01 / SEC-02)
 model security_incident_and_patrol_log {
   sec_record_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   record_type                String           @db.VarChar(24)
   campus_zone_code           String           @db.VarChar(32)
   involved_profile_id        String?          @db.Uuid
@@ -2289,24 +2631,28 @@ model security_incident_and_patrol_log {
   witness_statement_uris     String[]        
   occurred_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("security_incident_and_patrol_log")
 }
 
 /// 13.08 Front-Office Safe-Deposit Box Custody & Checkout Key Hold (SEC-06)
 model safe_deposit_box_custody {
   safe_custody_id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   safe_box_number            String           @db.VarChar(16)
   stay_id                    String           @db.Uuid
   dual_key_issued_at         DateTime         @default(now()) @db.Timestamptz(6)
   key_returned_at            DateTime?        @db.Timestamptz(6)
   checkout_hold_active       Boolean          @default(true)
 
+  @@index([tenant_id])
   @@map("safe_deposit_box_custody")
 }
 
 /// 13.09 Main Gate ANPR, Visitor, Contractor & Delivery Truck Access Log (SEC-03)
 model main_gate_access_log {
   gate_entry_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   lane_category              String           @db.VarChar(24)
   vehicle_plate              String?          @db.VarChar(20)
   matched_reservation_id     String?          @db.Uuid
@@ -2315,12 +2661,14 @@ model main_gate_access_log {
   exited_at                  DateTime?        @db.Timestamptz(6)
   kvkk_purge_after_date      DateTime         @db.Date
 
+  @@index([tenant_id])
   @@map("main_gate_access_log")
 }
 
 /// 13.10 Kale Kilit Master-Key Short-TTL Custody & Floor Cancellation Audit (SEC-04)
 model master_key_custody_audit {
   key_custody_id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   staff_user_id              String           @db.Uuid
   kale_master_card_uid       String           @db.VarChar(32)
   building_floor_scope       String           @db.VarChar(32)
@@ -2329,12 +2677,14 @@ model master_key_custody_audit {
   returned_to_cabinet_at     DateTime?        @db.Timestamptz(6)
   emergency_cancel_card_issued Boolean          @default(false)
 
+  @@index([tenant_id])
   @@map("master_key_custody_audit")
 }
 
 /// 13.11 Emergency Muster Roll-Call & Resort Infirmary Outbreak Log (SEC-05 / MED-01)
 model infirmary_and_muster_log {
   med_muster_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   record_category            String           @db.VarChar(24)
   profile_id                 String?          @db.Uuid
   staff_user_id              String?          @db.Uuid
@@ -2344,24 +2694,28 @@ model infirmary_and_muster_log {
   muster_safe_verified_at    DateTime?        @db.Timestamptz(6)
   recorded_at                DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("infirmary_and_muster_log")
 }
 
 /// 13.12 Monetary Gift Cards & Experience Vouchers (380/340 Liability, MKT-03)
 model gift_card_stored_value_voucher {
   voucher_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   voucher_code_qr            String           @unique @db.VarChar(32)
   seller_vkn_id              String           @db.Uuid
   initial_amount_try         Decimal          @db.Decimal(18, 2)
   remaining_balance_try      Decimal          @db.Decimal(18, 2)
   expires_on_date            DateTime         @db.Date
 
+  @@index([tenant_id])
   @@map("gift_card_stored_value_voucher")
 }
 
 /// 13.13 Unified Outbound İYS (Transactional vs. Commercial) Messaging Log (MKT-01 / MKT-04 / GX-10)
 model outbound_iys_message_dispatch_log {
   message_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   recipient_profile_id       String           @db.Uuid
   origin_screen_code         String           @db.VarChar(16)
   channel_type               String           @db.VarChar(16)
@@ -2369,6 +2723,7 @@ model outbound_iys_message_dispatch_log {
   iys_consent_verified       Boolean         
   dispatched_at              DateTime         @default(now()) @db.Timestamptz(6)
 
+  @@index([tenant_id])
   @@map("outbound_iys_message_dispatch_log")
 }
 
@@ -2399,12 +2754,14 @@ model hr_employee_operational_card {
 
   @@unique([tenant_id, tckn_no])
   @@unique([tenant_id, mifare_pdks_badge_uid])
+  @@index([tenant_id])
   @@map("hr_employee_operational_card")
 }
 
 /// 14.02 Demand-Driven Shift Roster & Law 4857 Labor Guards (HR-01)
 model hr_shift_roster_assignment {
   shift_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   employee_id                String           @db.Uuid
   shift_date                 DateTime         @db.Date
   shift_start_ts             DateTime         @db.Timestamptz(6)
@@ -2413,12 +2770,14 @@ model hr_shift_roster_assignment {
   is_night_shift             Boolean          @default(false)
   shuttle_route_code         String?          @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("hr_shift_roster_assignment")
 }
 
 /// 14.03 MIFARE PDKS Timekeeping Punches & Leave/e-Rapor Log (HR-02 / HR-11)
 model hr_pdks_attendance_punch {
   punch_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   employee_id                String           @db.Uuid
   shift_id                   String?          @db.Uuid
   clock_in_ts                DateTime         @db.Timestamptz(6)
@@ -2426,12 +2785,14 @@ model hr_pdks_attendance_punch {
   overtime_disposition       String?          @default("NONE") @db.VarChar(24)
   sgk_e_rapor_leave_ref      String?          @db.VarChar(32)
 
+  @@index([tenant_id])
   @@map("hr_pdks_attendance_punch")
 }
 
 /// 14.04 Annual Leave (14/20/26-Day Seniority), Excuse & Compensatory Time Ledger (HR-11)
 model hr_leave_accrual_and_request {
   leave_request_id           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   employee_id                String           @db.Uuid
   leave_type                 String           @db.VarChar(32)
   leave_start_date           DateTime         @db.Date
@@ -2439,34 +2800,40 @@ model hr_leave_accrual_and_request {
   days_or_hours_deducted     Decimal          @db.Decimal(6, 2)
   approval_status            String           @default("APPROVED") @db.VarChar(24)
 
+  @@index([tenant_id])
   @@map("hr_leave_accrual_and_request")
 }
 
 /// 14.05 Staff Dormitory (Lojman) Bed Matrix & Day/Night Clash Guard (HR-04)
 model hr_lojman_bed_assignment {
   lojman_bed_id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   building_room_code         String           @db.VarChar(24)
   bed_no                     Int              @db.SmallInt
   occupant_employee_id       String?          @db.Uuid
   dominant_shift_band        String?          @db.VarChar(16)
 
   @@unique([building_room_code, bed_no])
+  @@index([tenant_id])
   @@map("hr_lojman_bed_assignment")
 }
 
 /// 14.06 Occupational Health & Safety (İSG Law 6331) Certificates (HR-05)
 model hr_isg_safety_certificate {
   cert_id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   employee_id                String           @db.Uuid
   cert_type                  String           @db.VarChar(32)
   expires_on_date            DateTime         @db.Date
 
+  @@index([tenant_id])
   @@map("hr_isg_safety_certificate")
 }
 
 /// 14.07 Variable Earning Pool & Earning-Code-Only Logo Bordro Export (HR-07 / HR-03A)
 model hr_variable_earning_export_line {
   earning_line_id            String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String           @db.Uuid
   employee_id                String           @db.Uuid
   payroll_month              String           @db.Char(7)
   earning_source             String           @db.VarChar(32)
@@ -2475,5 +2842,6 @@ model hr_variable_earning_export_line {
   tax_calculation_basis      String           @db.VarChar(16)
   logo_ext_ref_uid           String           @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
+  @@index([tenant_id])
   @@map("hr_variable_earning_export_line")
 }
