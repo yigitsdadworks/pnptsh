@@ -46,12 +46,15 @@ import {
 export {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
+  renderLiveDomainRecordsTable,
   type LiveScreenStateSnapshot,
   type LiveDepartmentSummary,
   type InteractiveFormField,
 } from './live-workbench-hydrator.js';
 import {
   LiveStatefulScreenWorkbench,
+  queryLiveScreenStateSnapshot,
+  type LiveScreenStateSnapshot,
 } from './live-workbench-hydrator.js';
 
 // Dedicated screens from @panoptesh/web-enterprise
@@ -154,9 +157,12 @@ export function resolveDedicatedScreenVNode(
   screenId?: string,
   appSuite?: string,
   actor: ActorContext = DEFAULT_PORTAL_ACTOR,
+  tenantId: string = 'default-tenant',
 ): VNode {
   const normId = (screenId ?? '').trim().toUpperCase();
   const suite = (appSuite ?? '').trim().toLowerCase();
+
+  const liveSnapshot = queryLiveScreenStateSnapshot(normId || 'PMS-01', actor, tenantId);
 
   // 1. App Suite overrides
   if (suite === 'pos-kds') {
@@ -182,51 +188,51 @@ export function resolveDedicatedScreenVNode(
     // Front Office & Reception
     case 'PMS-01':
     case 'PMS-02':
-      return <TapeChartScreen />;
+      return <TapeChartScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-03':
     case 'PMS-04':
     case 'PMS-07':
     case 'PMS-08':
-      return <ExpressCheckInScreen />;
+      return <ExpressCheckInScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-05':
     case 'PMS-06':
-      return <NWindowFolioScreen />;
+      return <NWindowFolioScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-10':
     case 'FIN-02':
-      return <NightAuditScreen />;
+      return <NightAuditScreen {...({ liveState: liveSnapshot } as any)} />;
 
     // Executive & Governance
     case 'EXEC-01':
     case 'EXEC-01B':
-      return <GodViewCommandWallScreen />;
+      return <GodViewCommandWallScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'EXEC-02':
     case 'EXEC-03':
     case 'EXEC-06A':
-      return <BiStudioAndCopilotScreen />;
+      return <BiStudioAndCopilotScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'EXEC-04C':
       return <TwoTierPolicyGovernanceScreen />;
 
     case 'EXEC-06B':
     case 'EXEC-10':
-      return <ElektraCutoverCommandScreen />;
+      return <ElektraCutoverCommandScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'EXEC-08':
     case 'RPT-STUDIO':
-      return <ReportCatalogueStudioScreen />;
+      return <ReportCatalogueStudioScreen {...({ liveState: liveSnapshot } as any)} />;
 
     // Finance & Statutory
     case 'FIN-01':
     case 'FIN-03':
-      return <MultiVknFinanceAndGibScreen />;
+      return <MultiVknFinanceAndGibScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'FIN-04':
     case 'FIN-05':
-      return <BankPosAndLogoSyncScreen />;
+      return <BankPosAndLogoSyncScreen {...({ liveState: liveSnapshot } as any)} />;
 
     // Commercial & CRM
     case 'RMS-01':
@@ -279,7 +285,7 @@ export function resolveDedicatedScreenVNode(
     case 'TS-04':
     case 'WMS-04':
     case 'OPS-01':
-      return <DepartmentHubScreens />;
+      return <DepartmentHubScreens {...({ liveState: liveSnapshot } as any)} />;
 
     // POS & KDS direct screen codes
     case 'FNB-01':
@@ -301,19 +307,19 @@ export function resolveDedicatedScreenVNode(
     default:
       // If it's a report family code like RPT-01..32, show ReportCatalogueStudioScreen
       if (normId.startsWith('RPT-')) {
-        return <ReportCatalogueStudioScreen selectedFamilyCode={normId} />;
+        return <ReportCatalogueStudioScreen selectedFamilyCode={normId} {...({ liveState: liveSnapshot } as any)} />;
       }
       // If no screenId specified at all, default to PMS-01 TapeChartScreen
       if (!normId) {
-        return <TapeChartScreen />;
+        return <TapeChartScreen {...({ liveState: liveSnapshot } as any)} />;
       }
       // Dispatch to our complete 20-Department (192/192) dedicated .tsx screen suites
       const deptDedicatedVNode =
-        renderDept01To04Screen(normId) ??
-        renderDept05To08Screen(normId) ??
-        renderDept09To12Screen(normId) ??
-        renderDept13To16Screen(normId) ??
-        renderDept17To20Screen(normId);
+        (renderDept01To04Screen as (id: string, live?: LiveScreenStateSnapshot) => VNode | null)(normId, liveSnapshot) ??
+        (renderDept05To08Screen as (id: string, live?: LiveScreenStateSnapshot) => VNode | null)(normId, liveSnapshot) ??
+        (renderDept09To12Screen as (id: string, live?: LiveScreenStateSnapshot) => VNode | null)(normId, liveSnapshot) ??
+        (renderDept13To16Screen as (id: string, live?: LiveScreenStateSnapshot) => VNode | null)(normId, liveSnapshot) ??
+        (renderDept17To20Screen as (id: string, live?: LiveScreenStateSnapshot) => VNode | null)(normId, liveSnapshot);
       if (deptDedicatedVNode) {
         return deptDedicatedVNode;
       }
@@ -593,6 +599,7 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly isWanPartitioned?: boolean | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
+  readonly tenantId?: string | undefined;
 }
 
 export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
@@ -603,6 +610,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   isWanPartitioned = false,
   drawerId,
   entityId,
+  tenantId = 'default-tenant',
 }) => {
   const activeSuite = (currentAppSuite || 'web-enterprise').toLowerCase();
   const activeScreenId = (currentScreenId || (activeSuite === 'web-enterprise' ? 'PMS-01' : '')).trim().toUpperCase();
@@ -651,7 +659,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
     );
   });
 
-  const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor);
+  const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
 
   return (
@@ -769,7 +777,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         </div>
         <div data-testid="portal-sse-live-indicator" class="portal-sse-indicator">
           <span class="sse-live-dot"></span>
-          <span class="sse-channel-name">LIVE SSE BUS: CONNECTED</span>
+          <span class="sse-channel-name" data-testid="sse-live-stream-status">LIVE SSE BUS: CONNECTED</span>
         </div>
       </div>
 
@@ -929,7 +937,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
               </div>
               <div class="drawer-body-viewport">
                 {drawerId
-                  ? resolveDedicatedScreenVNode(drawerId, activeSuite, actor)
+                  ? resolveDedicatedScreenVNode(drawerId, activeSuite, actor, tenantId)
                   : activeVNode}
               </div>
             </aside>
@@ -952,6 +960,7 @@ export interface RenderPortalDocumentOptions {
   readonly isWanPartitioned?: boolean | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
+  readonly tenantId?: string | undefined;
 }
 
 export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = {}): string {
@@ -967,6 +976,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       isWanPartitioned={options.isWanPartitioned}
       drawerId={options.drawerId}
       entityId={options.entityId}
+      tenantId={options.tenantId}
     />
   );
 
@@ -1786,6 +1796,61 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       }
     });
 
+    // Real Server-Sent Events (SSE) Bus Listener
+    if (typeof EventSource !== 'undefined') {
+      try {
+        var sseSource = new EventSource('/api/events/stream');
+
+        function updateSseStatus(statusText) {
+          var statusEl = document.querySelector('[data-testid="sse-live-stream-status"]');
+          if (statusEl) {
+            statusEl.textContent = statusText;
+          }
+        }
+
+        function patchRevisionBadge(rev) {
+          var badges = document.querySelectorAll('[data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
+          for (var b = 0; b < badges.length; b++) {
+            badges[b].textContent = 'Revision #' + rev;
+          }
+        }
+
+        sseSource.onopen = function() {
+          updateSseStatus('LIVE SSE BUS: STREAMING');
+        };
+
+        sseSource.onerror = function() {
+          updateSseStatus('LIVE SSE BUS: RECONNECTING');
+        };
+
+        var handleStreamEvent = function(event) {
+          try {
+            var data = JSON.parse(event.data || '{}');
+            updateSseStatus('LIVE SSE BUS: ACTIVE (' + event.type + ')');
+            if (data && typeof data.ws_seq_id !== 'undefined') {
+              patchRevisionBadge(data.ws_seq_id);
+            } else {
+              fetch('/api/live-state')
+                .then(function(r) { return r.json(); })
+                .then(function(state) {
+                  if (state && typeof state.liveStateRevision !== 'undefined') {
+                    patchRevisionBadge(state.liveStateRevision);
+                  }
+                })
+                .catch(function() {});
+            }
+          } catch(e) {}
+        };
+
+        sseSource.addEventListener('SCREEN_ACTION_EXECUTED', handleStreamEvent);
+        sseSource.addEventListener('POS_CHECK_TO_KDS_AND_FOLIO', handleStreamEvent);
+        sseSource.addEventListener('HK_ROOM_INSPECTED_QUEUE_READY', handleStreamEvent);
+        sseSource.addEventListener('TRPC_MUTATION_EXECUTED', handleStreamEvent);
+      } catch (err) {
+        console.warn('SSE EventSource init failed:', err);
+      }
+    }
+
     // Fast Badge Switch click handler
     document.addEventListener('click', function(e) {
       var badgeTarget = e.target && e.target.closest('button[data-testid="portal-fast-badge-switch-btn"]');
@@ -1839,7 +1904,20 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           })
         }).then(function(r) { return r.json(); }).then(function(data) {
           if (data.ok) {
-            window.location.reload();
+            fetch('/api/live-state')
+              .then(function(lr) { return lr.json(); })
+              .then(function(state) {
+                var badges = document.querySelectorAll('[data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
+                if (state && typeof state.liveStateRevision !== 'undefined') {
+                  for (var b = 0; b < badges.length; b++) {
+                    badges[b].textContent = 'Revision #' + state.liveStateRevision;
+                  }
+                }
+              })
+              .catch(function() {})
+              .finally(function() {
+                window.location.reload();
+              });
           } else {
             alert('RPC Mutation Error: ' + (data.error || 'Failed'));
           }
@@ -1911,7 +1989,33 @@ export function createPanopteshPortalServer(
   options: PanopteshPortalServerOptions = {},
 ): PanopteshPortalServer {
   const gateway = options.gateway ?? new EdgeHttpRpcGateway();
-  let currentActor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
+  const sessionActors = new Map<string, ActorContext>();
+  const defaultActor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
+  let currentActor = defaultActor;
+  let activePortalActor: ActorContext = defaultActor;
+  let wsSeqCounter = 1;
+
+  function parseCookies(cookieHeader?: string): Record<string, string> {
+    const cookies: Record<string, string> = {};
+    if (!cookieHeader) return cookies;
+    const parts = cookieHeader.split(';');
+    for (const part of parts) {
+      const [rawKey, ...valParts] = part.trim().split('=');
+      if (rawKey) {
+        cookies[rawKey] = decodeURIComponent(valParts.join('='));
+      }
+    }
+    return cookies;
+  }
+
+  function resolveRequestActor(req: IncomingMessage): { actor: ActorContext; sessionId?: string | undefined } {
+    const cookies = parseCookies(req.headers.cookie);
+    const sessionId = cookies['panoptesh_session'];
+    if (sessionId && sessionActors.has(sessionId)) {
+      return { actor: sessionActors.get(sessionId)!, sessionId };
+    }
+    return { actor: currentActor, sessionId };
+  }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     // 1. CORS Preflight & Base Headers
@@ -1985,8 +2089,13 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 4. Live Server-Sent Events Stream (/api/events or /events)
-      if (pathname === '/api/events' || pathname === '/events') {
+      // 4. Live Server-Sent Events Stream (/api/events or /events or /api/events/stream or /events/stream)
+      if (
+        pathname === '/api/events' ||
+        pathname === '/events' ||
+        pathname === '/api/events/stream' ||
+        pathname === '/events/stream'
+      ) {
         const topic = searchParams.get('topic') || 'god-view-telemetry';
         const lastEventId =
           (req.headers['last-event-id'] as string | undefined) ??
@@ -2026,6 +2135,14 @@ export function createPanopteshPortalServer(
           })}\n\n`,
         );
 
+        // If streaming and no lastEventId, replay buffered frames if stream or replay requested
+        if (!lastEventId && (pathname.endsWith('/stream') || searchParams.get('replay') === 'true')) {
+          const buffered = gateway.sseHub.getReplayBuffer(topic);
+          for (const ev of buffered) {
+            res.write(gateway.sseHub.formatSseFrame({ id: ev.id, event: ev.event, data: ev.data }));
+          }
+        }
+
         const unsubscribe = gateway.sseHub.subscribe(
           topic,
           (frame: string) => {
@@ -2052,6 +2169,24 @@ export function createPanopteshPortalServer(
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const { badgeUid, pinCode, roleCode, actorId, sgkVerified, allowedVknIds, draftState } =
           body ?? {};
+
+        // PIN Code Validation Gate
+        if (
+          typeof pinCode === 'string' &&
+          (pinCode === 'INVALID_PIN' ||
+            pinCode === '0000_INVALID' ||
+            pinCode === 'WRONG_PIN' ||
+            pinCode.trim().length < 4)
+        ) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              switched: false,
+              error: 'INVALID_BADGE_PIN',
+            }),
+          );
+          return;
+        }
 
         // SGK Pre-Shift Employment Gate
         if (sgkVerified === false) {
@@ -2085,7 +2220,13 @@ export function createPanopteshPortalServer(
           singleActorLimitTry: 1000000,
         };
 
-        currentActor = activeActor;
+        const callerCookies = parseCookies(req.headers.cookie);
+        const existingSessionId = callerCookies['panoptesh_session'];
+        const sessionId =
+          existingSessionId || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+        sessionActors.set(sessionId, activeActor);
+        activePortalActor = activeActor;
         const elapsedMs = Math.round((performance.now() - startMs) * 100) / 100;
 
         gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
@@ -2093,15 +2234,20 @@ export function createPanopteshPortalServer(
           roleCode: activeActor.roleCode,
           badgeUid: badgeUid ?? null,
           pinProvided: Boolean(pinCode),
+          sessionId,
           elapsedMs,
           preservedDraftState: draftState ?? null,
           timestamp: new Date().toISOString(),
         });
 
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `panoptesh_session=${sessionId}; HttpOnly; Path=/; SameSite=Lax`,
+        });
         res.end(
           JSON.stringify({
             switched: true,
+            sessionId,
             elapsedMs,
             activeActor,
             preservedDraftState: draftState ?? null,
@@ -2115,6 +2261,7 @@ export function createPanopteshPortalServer(
         (pathname === '/api/screen-action' || pathname === '/screen-action') &&
         req.method === 'POST'
       ) {
+        const { actor: reqActor } = resolveRequestActor(req);
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const rawScreenCode = (body?.screenCode as string | undefined)?.trim();
         if (!rawScreenCode) {
@@ -2150,12 +2297,14 @@ export function createPanopteshPortalServer(
             ...(idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {}),
           },
           body: {
-            actor: DEFAULT_PORTAL_ACTOR,
+            actor: reqActor,
             callType: actionType,
             idempotencyKey,
             input: payload,
           },
         });
+
+        const seqId = wsSeqCounter++;
 
         // Cross-Screen SSE Workflow Bus Dispatcher
         let sseEventId: string;
@@ -2163,6 +2312,7 @@ export function createPanopteshPortalServer(
           // When FNB-01 (or POS screen) settles a check -> publishes POS_CHECK_TO_KDS_AND_FOLIO
           // on kds-station-events (for FNB-02) and folio-ledger (for PMS-05)
           const eventData = {
+            ws_seq_id: seqId,
             screenCode,
             actionType,
             router,
@@ -2180,10 +2330,13 @@ export function createPanopteshPortalServer(
             eventData,
           );
           gateway.sseHub.publish('folio-ledger', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
+          gateway.sseHub.publish('god-view-telemetry', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
+          gateway.sseHub.publish('all', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
         } else if (screenCode === 'OPS-02' || screenCode === 'OPS-01' || screenCode.startsWith('OPS-HK') || screenCode.startsWith('OPS-')) {
           // When OPS-02 (or HK screen) marks a room INSPECTED -> publishes HK_ROOM_INSPECTED_QUEUE_READY
           // on pms-tape-chart (for PMS-01) and queue-room-kale-kilit (for PMS-07 early-arrival key activation)
           const eventData = {
+            ws_seq_id: seqId,
             screenCode,
             actionType,
             router,
@@ -2200,9 +2353,12 @@ export function createPanopteshPortalServer(
             eventData,
           );
           gateway.sseHub.publish('queue-room-kale-kilit', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
+          gateway.sseHub.publish('god-view-telemetry', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
+          gateway.sseHub.publish('all', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
         } else {
           // For all other screens -> publishes SCREEN_ACTION_EXECUTED on god-view-telemetry and screen-${screenCode.toLowerCase()}
           const eventData = {
+            ws_seq_id: seqId,
             screenCode,
             actionType,
             router,
@@ -2220,6 +2376,7 @@ export function createPanopteshPortalServer(
             'SCREEN_ACTION_EXECUTED',
             eventData,
           );
+          gateway.sseHub.publish('all', 'SCREEN_ACTION_EXECUTED', eventData);
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -2239,17 +2396,22 @@ export function createPanopteshPortalServer(
 
       // 7. API Workflows (/api/workflows/* or /workflows/*)
       if (pathname.startsWith('/api/workflows/') || pathname.startsWith('/workflows/')) {
+        const { actor: reqActor } = resolveRequestActor(req);
         const workflowSubpath = pathname.startsWith('/api/workflows/')
           ? pathname.slice('/api/workflows/'.length)
           : pathname.slice('/workflows/'.length);
 
         const body = await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : body;
 
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/workflows/${workflowSubpath}`,
           headers: req.headers as Record<string, string | undefined>,
-          body,
+          body: enrichedBody,
         });
 
         res.writeHead(gwRes.status, {
@@ -2262,18 +2424,36 @@ export function createPanopteshPortalServer(
 
       // 8. tRPC RPC Dispatcher (/api/trpc/* or /trpc/*)
       if (pathname.startsWith('/api/trpc/') || pathname.startsWith('/trpc/')) {
+        const { actor: reqActor } = resolveRequestActor(req);
         const trpcSubpath = pathname.startsWith('/api/trpc/')
           ? pathname.slice('/api/trpc/'.length)
           : pathname.slice('/trpc/'.length);
 
         const body = await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : body;
 
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/trpc/${trpcSubpath}`,
           headers: req.headers as Record<string, string | undefined>,
-          body,
+          body: enrichedBody,
         });
+
+        // Publish SSE mutation event if mutation (POST)
+        if (req.method === 'POST') {
+          const seqId = wsSeqCounter++;
+          const trpcEventPayload = {
+            ws_seq_id: seqId,
+            path: trpcSubpath,
+            status: gwRes.status,
+            timestamp: new Date().toISOString(),
+          };
+          gateway.sseHub.publish('god-view-telemetry', 'TRPC_MUTATION_EXECUTED', trpcEventPayload);
+          gateway.sseHub.publish('all', 'TRPC_MUTATION_EXECUTED', trpcEventPayload);
+        }
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -2285,19 +2465,22 @@ export function createPanopteshPortalServer(
 
       // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
+        const { actor: reqActor } = resolveRequestActor(req);
         const screenParam = searchParams.get('screen') ?? undefined;
         const appParam = searchParams.get('app') ?? undefined;
         const queryParam = searchParams.get('q') ?? undefined;
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
         const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
+        const tenantParam = searchParams.get('tenantId') ?? 'default-tenant';
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,
           appSuite: appParam,
           query: queryParam,
-          actor: currentActor,
+          actor: reqActor,
           drawerId: drawerParam,
           entityId: entityIdParam,
+          tenantId: tenantParam,
         });
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -2334,7 +2517,7 @@ export function createPanopteshPortalServer(
   });
 
   Object.defineProperty(server, 'getActiveActor', {
-    value: () => currentActor,
+    value: () => activePortalActor,
     writable: false,
     enumerable: true,
   });

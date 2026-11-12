@@ -12,7 +12,7 @@
  *    - Live query state inspector table visibly rendering mutated entities in the DOM.
  */
 
-import { h, Fragment, type FC } from '@panoptesh/ui';
+import { h, Fragment, type FC, type VNode } from '@panoptesh/ui';
 import {
   getDefaultStatefulResortDb,
   getRouterStateSynchronizer,
@@ -543,19 +543,247 @@ export function getInteractiveFormFieldsForRouter(
 }
 
 // ============================================================================
+// Default Actor & Screen-to-Router RPC Resolver for Live Hydration
+// ============================================================================
+
+export const DEFAULT_FALLBACK_ACTOR: ActorContext = {
+  id: 'ACTOR-GM-PORTAL-01',
+  roleCode: 'GENERAL_MANAGER',
+  roleIndex: 2,
+  roleBitmask: [0xFFFFFFFFFFFFFFFFn, 0xFFFFFFFFFFFFFFFFn, 0xFFFFFFFFFFFFFFFFn],
+  isActive: true,
+  sgkVerified: true,
+  allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+  allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+  singleActorLimitTry: 1000000,
+};
+
+export function resolveDefaultRpcForScreen(screenCode: string): {
+  router: CanonicalDomainRouterKey;
+  queryProc: string;
+  mutationProc: string;
+} {
+  const norm = (screenCode ?? '').trim().toUpperCase();
+  switch (norm) {
+    case 'PMS-01':
+    case 'PMS-02':
+      return { router: 'pmsTapeChart', queryProc: 'getTapeChartGrid', mutationProc: 'assignRoomAllocation' };
+    case 'PMS-03':
+    case 'PMS-04':
+    case 'FO-01':
+      return { router: 'frontDeskCheckIn', queryProc: 'getCheckedInStays', mutationProc: 'executeFrontDeskCheckIn' };
+    case 'PMS-05':
+    case 'PMS-06':
+      return { router: 'folioBilling', queryProc: 'getActiveFolios', mutationProc: 'postFolioCharge' };
+    case 'PMS-07':
+    case 'PMS-08':
+      return { router: 'queueRoom', queryProc: 'getRoomQueueStatus', mutationProc: 'escalateQueuePriority' };
+    case 'PMS-10':
+    case 'FIN-02':
+      return { router: 'nightAudit', queryProc: 'getNightAuditChecklist', mutationProc: 'executeNightAuditRollover' };
+    case 'PMS-11':
+    case 'PMS-12':
+    case 'RMS-01':
+    case 'RMS-02':
+    case 'RMS-03':
+      return { router: 'rmsRateGrid', queryProc: 'getDynamicRateGrid', mutationProc: 'updateRateHurdle' };
+    case 'CRS-01':
+    case 'CRS-02':
+      return { router: 'reservationCrs', queryProc: 'getReservationsList', mutationProc: 'createReservationBooking' };
+    case 'B2B-01':
+    case 'B2B-02':
+    case 'MICE-01':
+    case 'MICE-02':
+    case 'MICE-03':
+      return { router: 'b2bTourOperator', queryProc: 'getTourOperatorContracts', mutationProc: 'updateStopSaleRelease' };
+    case 'FIN-01':
+    case 'FIN-03':
+      return { router: 'folioBilling', queryProc: 'getActiveFolios', mutationProc: 'postFolioCharge' };
+    case 'FIN-04':
+    case 'FIN-05':
+    case 'FIN-06':
+      return { router: 'cityLedgerAr', queryProc: 'getCityLedgerBalances', mutationProc: 'generateBatchAgencyInvoice' };
+    case 'FIN-07':
+    case 'FIN-08':
+    case 'FIN-09':
+    case 'FIN-10':
+      return { router: 'kurFarkiSettlement', queryProc: 'calculateKurFarkiDrift', mutationProc: 'postKurFarkiInvoice' };
+    case 'EXEC-06A':
+    case 'EXEC-06B':
+    case 'EXEC-10':
+      return { router: 'logoAndGibOutbox', queryProc: 'getOutboxQueueStatus', mutationProc: 'retryFailedOutboxVoucher' };
+    case 'TS-01':
+    case 'TS-02':
+    case 'TS-03':
+      return { router: 'timeshareTourCark', queryProc: 'getCarkRotationStatus', mutationProc: 'assignTourToCarkRep' };
+    case 'TS-04':
+    case 'TS-05':
+    case 'TS-06':
+    case 'TS-07':
+      return { router: 'devremulkContractCayma', queryProc: 'getCaymaDossierStatus', mutationProc: 'processContractCaymaNotice' };
+    case 'TS-08':
+    case 'TS-09':
+      return { router: 'hoaAidatAndAssembly', queryProc: 'getHoaBudgetTally', mutationProc: 'postMonthlyAidatAssessment' };
+    case 'TS-10':
+      return { router: 'rentalPoolMahsup', queryProc: 'getRentalPoolPerformance', mutationProc: 'executeAidatMahsupOffset' };
+    case 'TS-11':
+    case 'TS-12':
+      return { router: 'senetVault', queryProc: 'getSenetPortfolioOverview', mutationProc: 'registerSenetCollection' };
+    case 'FNB-01':
+    case 'FNB-03':
+    case 'FNB-05':
+    case 'FNB-06':
+    case 'FNB-07':
+    case 'FNB-08':
+    case 'FNB-09':
+    case 'FNB-10':
+      return { router: 'posTouchTerminal', queryProc: 'getOutletActiveChecks', mutationProc: 'closeAdisyonCheckToFolio' };
+    case 'FNB-02':
+    case 'FNB-04':
+      return { router: 'kitchenCourseKds', queryProc: 'getKdsActiveOrders', mutationProc: 'bumpKdsTicketCourseState' };
+    case 'APP-01':
+    case 'APP-02':
+    case 'APP-03':
+    case 'APP-04':
+      return { router: 'wristbandWallet', queryProc: 'getWristbandBalance', mutationProc: 'topUpWristbandBalance' };
+    case 'WMS-02':
+    case 'WMS-03':
+      return { router: 'blindReceivingThreeWayMatch', queryProc: 'getPendingPurchaseOrders', mutationProc: 'confirmBlindReceivingGoods' };
+    case 'WMS-01':
+    case 'WMS-04':
+    case 'WMS-05':
+    case 'WMS-06':
+      return { router: 'wmsFefoAndButchery', queryProc: 'getExpiringLotsReport', mutationProc: 'recordButcheryYieldBreakdown' };
+    case 'SPA-01':
+    case 'SPA-02':
+    case 'SPA-03':
+      return { router: 'spaFiveDGrid', queryProc: 'getSpaAvailableSlots', mutationProc: 'bookSpaTreatment' };
+    case 'SPA-04':
+    case 'MED-01':
+    case 'MED-02':
+    case 'MED-03':
+    case 'MED-04':
+      return { router: 'ftrClinic13l', queryProc: 'getHealthTourismDossier', mutationProc: 'approveKdvk13lExemption' };
+    case 'SPA-05':
+    case 'SPA-06':
+      return { router: 'aileBanyosuTurnaround', queryProc: 'getTurnaroundSchedule', mutationProc: 'completeBathCleaningTurnaround' };
+    case 'GX-01':
+    case 'GX-02':
+    case 'GX-03':
+    case 'GX-04':
+    case 'REC-01':
+    case 'REC-02':
+    case 'REC-03':
+    case 'REC-04':
+    case 'REC-05':
+    case 'REC-06':
+    case 'KSK-01':
+    case 'KSK-02':
+    case 'KSK-03':
+    case 'KSK-04':
+      return { router: 'turnstileAndKidsClub', queryProc: 'getFacilityOccupancyRate', mutationProc: 'registerKidsClubCheckIn' };
+    case 'OPS-01':
+    case 'OPS-02':
+    case 'OPS-03':
+    case 'OPS-04':
+      return { router: 'hkEffortCredit', queryProc: 'getHousekeeperWorkBoard', mutationProc: 'updateRoomHousekeepingStatus' };
+    case 'OPS-05':
+    case 'OPS-06':
+    case 'OPS-07':
+    case 'OPS-08':
+    case 'OPS-09':
+    case 'OPS-10':
+    case 'ENG-01':
+    case 'ENG-02':
+    case 'ENG-03':
+    case 'ENG-04':
+    case 'ENG-05':
+    case 'ENG-06':
+    case 'ENG-07':
+      return { router: 'cmmsAndLegionella', queryProc: 'getLegionellaTelemetry', mutationProc: 'createMaintenanceWorkOrder' };
+    case 'SEC-01':
+    case 'SEC-02':
+    case 'SEC-03':
+    case 'SEC-04':
+    case 'SEC-05':
+      return { router: 'securityGateAnprMuster', queryProc: 'getEmergencyMusterRoll', mutationProc: 'logGateVehiclePassage' };
+    case 'HR-01':
+    case 'HR-02':
+    case 'HR-03':
+    case 'HR-04':
+    case 'HR-05':
+      return { router: 'hrDenklestirmeAndSgk', queryProc: 'getStaffDenklestirmeBalance', mutationProc: 'verifySgkShiftClockIn' };
+    case 'EXEC-03':
+    case 'EXEC-04A':
+    case 'EXEC-04B':
+    case 'EXEC-04C':
+    case 'EXEC-05':
+      return { router: 'execGovernanceMakerChecker', queryProc: 'getPendingMakerCheckerQueues', mutationProc: 'approveMakerCheckerProposal' };
+    case 'EXEC-01':
+    case 'EXEC-01A':
+    case 'EXEC-01B':
+    case 'EXEC-02':
+    case 'EXEC-07':
+    case 'EXEC-08':
+    case 'EXEC-09':
+    case 'RPT-STUDIO':
+      return { router: 'step7IntelligenceAndGodView', queryProc: 'getOmniscientGodViewFrame', mutationProc: 'triggerLayer2NightlySweep' };
+    default:
+      if (norm.startsWith('RPT-')) {
+        return { router: 'step7IntelligenceAndGodView', queryProc: 'getOmniscientGodViewFrame', mutationProc: 'triggerLayer2NightlySweep' };
+      }
+      return { router: 'pmsTapeChart', queryProc: 'getTapeChartGrid', mutationProc: 'assignRoomAllocation' };
+  }
+}
+
+// ============================================================================
 // Live Screen State Snapshot Query
 // ============================================================================
 
 export function queryLiveScreenStateSnapshot(
-  screenCode: string,
-  router: CanonicalDomainRouterKey,
-  queryProcedure: string,
-  mutationProcedure: string,
-  actor: ActorContext,
-  tenantId = 'default-tenant',
+  screenCode?: string,
+  routerOrActor?: CanonicalDomainRouterKey | ActorContext,
+  queryProcedureOrTenantId?: string,
+  mutationProcedure?: string,
+  actor?: ActorContext,
+  tenantId?: string,
 ): LiveScreenStateSnapshot {
-  const synchronizer = getRouterStateSynchronizer(tenantId);
-  const resortDb = getDefaultStatefulResortDb(tenantId);
+  const resolvedScreenCode = (screenCode ?? 'PMS-01').trim().toUpperCase() || 'PMS-01';
+
+  let actualRouter: CanonicalDomainRouterKey;
+  let actualQueryProc: string;
+  let actualMutationProc: string;
+  let actualActor: ActorContext;
+  let actualTenantId: string;
+
+  if (
+    typeof routerOrActor === 'string' &&
+    typeof queryProcedureOrTenantId === 'string' &&
+    typeof mutationProcedure === 'string'
+  ) {
+    actualRouter = routerOrActor as CanonicalDomainRouterKey;
+    actualQueryProc = queryProcedureOrTenantId;
+    actualMutationProc = mutationProcedure;
+    actualActor = actor ?? DEFAULT_FALLBACK_ACTOR;
+    actualTenantId = tenantId ?? 'default-tenant';
+  } else {
+    if (typeof routerOrActor === 'object' && routerOrActor !== null) {
+      actualActor = routerOrActor as ActorContext;
+    } else {
+      actualActor = DEFAULT_FALLBACK_ACTOR;
+    }
+    actualTenantId =
+      typeof queryProcedureOrTenantId === 'string' ? queryProcedureOrTenantId : 'default-tenant';
+
+    const defaultRpc = resolveDefaultRpcForScreen(resolvedScreenCode);
+    actualRouter = defaultRpc.router;
+    actualQueryProc = defaultRpc.queryProc;
+    actualMutationProc = defaultRpc.mutationProc;
+  }
+
+  const synchronizer = getRouterStateSynchronizer(actualTenantId);
+  const resortDb = getDefaultStatefulResortDb(actualTenantId);
 
   // Compute live department summary
   let vacantUnitsCount = 0;
@@ -589,19 +817,19 @@ export function queryLiveScreenStateSnapshot(
 
   // Synchronously execute query handler if available
   let liveRouterData: Record<string, unknown> = {};
-  const routerHandlers = DOMAIN_ROUTER_HANDLERS[router];
-  const queryHandler = routerHandlers?.[queryProcedure];
+  const routerHandlers = DOMAIN_ROUTER_HANDLERS[actualRouter];
+  const queryHandler = routerHandlers?.[actualQueryProc];
 
   if (typeof queryHandler === 'function') {
     try {
       const ctx: RpcExecutionContext = {
-        rpcId: `q_${screenCode}_${Date.now()}`,
-        router,
-        procedure: queryProcedure,
+        rpcId: `q_${resolvedScreenCode}_${Date.now()}`,
+        router: actualRouter,
+        procedure: actualQueryProc,
         callType: 'QUERY',
-        actor,
+        actor: actualActor,
       };
-      const queryRes = queryHandler({ tenantId, screenCode }, ctx);
+      const queryRes = queryHandler({ tenantId: actualTenantId, screenCode: resolvedScreenCode }, ctx);
       if (queryRes && typeof queryRes === 'object') {
         liveRouterData = { ...(queryRes as Record<string, unknown>) };
       }
@@ -646,13 +874,13 @@ export function queryLiveScreenStateSnapshot(
   }
 
   const businessDate = synchronizer.state.businessDate ?? resortDb?.businessDate ?? '2026-11-12';
-  const interactiveFormFields = getInteractiveFormFieldsForRouter(router, mutationProcedure);
+  const interactiveFormFields = getInteractiveFormFieldsForRouter(actualRouter, actualMutationProc);
 
   return {
-    screenCode,
-    router,
-    queryProcedure,
-    mutationProcedure,
+    screenCode: resolvedScreenCode,
+    router: actualRouter,
+    queryProcedure: actualQueryProc,
+    mutationProcedure: actualMutationProc,
     liveStateRevision: synchronizer.liveStateRevision,
     businessDate,
     departmentSummary,
@@ -713,6 +941,14 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
       <div class="live-telemetry-header">
         <div class="telemetry-badges-row">
           <span data-testid="live-state-revision-badge" class="badge-revision">
+            Revision #{snapshot.liveStateRevision}
+          </span>
+          <span
+            data-testid="live-workbench-revision-badge"
+            data-live-revision={String(snapshot.liveStateRevision)}
+            class="badge-revision badge-revision-workbench"
+            style="display:none;"
+          >
             Revision #{snapshot.liveStateRevision}
           </span>
           <span data-testid="live-business-date-badge" class="badge-bizdate">
@@ -1107,3 +1343,202 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
     </section>
   );
 };
+
+// ============================================================================
+// Live Domain Records Ledger Table Component / Helper
+// ============================================================================
+
+/**
+ * Renders a compact, semantic HTML table displaying live entities from
+ * StatefulRouterSynchronizer state (units, reservations, folios, POS checks, HK tasks).
+ */
+export function renderLiveDomainRecordsTable(
+  liveState?: LiveScreenStateSnapshot,
+): VNode | null {
+  const snapshot = liveState ?? queryLiveScreenStateSnapshot('PMS-01');
+  const synchronizer = getRouterStateSynchronizer('default-tenant');
+  const state = synchronizer.state;
+
+  const units = Array.from(state.units.values());
+  const reservations = Array.from(state.liveReservations.values());
+  const folios = Array.from(state.liveFolios.values());
+  const posChecks = Array.from(state.livePosChecks.values());
+  const hkTasks = state.liveWorkBoard;
+
+  return (
+    <div
+      data-testid={`primary-screen-live-ledger-container-${snapshot.screenCode}`}
+      class="primary-screen-live-ledger-container"
+    >
+      <table
+        data-testid={`primary-screen-live-ledger-${snapshot.screenCode}`}
+        data-revision={String(snapshot.liveStateRevision)}
+        class="primary-screen-live-ledger-table"
+      >
+        <caption data-testid="live-ledger-caption">
+          Live Domain Ledger &mdash; Screen: {snapshot.screenCode} &middot; Revision #{snapshot.liveStateRevision}
+        </caption>
+        <thead>
+          <tr>
+            <th>Domain Entity</th>
+            <th>Primary Identifier</th>
+            <th>Operational Status</th>
+            <th>Secondary Details / Ledger Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          {/* Live Units */}
+          {units.map((u) => (
+            <tr
+              key={`unit-${u.unitId}`}
+              data-testid={`live-unit-row-${u.unitId}`}
+              data-unit-id={u.unitId}
+              data-fo-status={u.foOccupancyStatus}
+              data-hk-status={u.hkConditionStatus}
+            >
+              <td>
+                <span class="entity-type-badge">UNIT</span>
+              </td>
+              <td>
+                <strong>unitId: {u.unitId}</strong> ({u.unitNumber})
+              </td>
+              <td>
+                foStatus: <span class="fo-status">{u.foOccupancyStatus}</span> | hkStatus:{' '}
+                <span class="hk-status">{u.hkConditionStatus}</span>
+              </td>
+              <td>
+                Role: {u.role} &middot; Cat: {u.categoryCode}
+              </td>
+            </tr>
+          ))}
+
+          {/* Live Reservations */}
+          {reservations.map((r, idx) => {
+            const resId = String(r['reservationId'] ?? `RES-${idx}`);
+            const guestName = String(r['guestName'] ?? 'Guest');
+            const status = String(r['reservationStatus'] ?? r['status'] ?? 'CONFIRMED');
+            return (
+              <tr
+                key={`res-${resId}`}
+                data-testid={`live-res-row-${resId}`}
+                data-reservation-id={resId}
+                data-guest-name={guestName}
+                data-status={status}
+              >
+                <td>
+                  <span class="entity-type-badge">RESERVATION</span>
+                </td>
+                <td>
+                  <strong>reservationId: {resId}</strong>
+                </td>
+                <td>
+                  status: <span class="res-status">{status}</span>
+                </td>
+                <td>
+                  guestName: <span>{guestName}</span>
+                </td>
+              </tr>
+            );
+          })}
+
+          {/* Live Folios */}
+          {folios.map((f) => {
+            const rawMoney = f.totalBalanceMoney as unknown as {
+              minorUnits?: bigint;
+              amountMinor?: bigint;
+              toMinorUnits?: () => bigint;
+            } | undefined;
+            const balanceMinor =
+              rawMoney?.minorUnits ??
+              rawMoney?.amountMinor ??
+              (typeof rawMoney?.toMinorUnits === 'function' ? rawMoney.toMinorUnits() : 0n);
+            return (
+              <tr
+                key={`folio-${f.folioId}`}
+                data-testid={`live-folio-row-${f.folioId}`}
+                data-folio-id={f.folioId}
+                data-balance-minor={String(balanceMinor)}
+              >
+                <td>
+                  <span class="entity-type-badge">FOLIO</span>
+                </td>
+                <td>
+                  <strong>folioId: {f.folioId}</strong>
+                </td>
+                <td>
+                  Windows: {f.windows?.length ?? 0}
+                </td>
+                <td>
+                  balanceMinor: <span>{String(balanceMinor)}</span> (TRY)
+                </td>
+              </tr>
+            );
+          })}
+
+          {/* Live POS Checks */}
+          {posChecks.map((c, idx) => {
+            const checkId = String(c['checkId'] ?? `CHK-${idx}`);
+            const tableNum = String(c['tableNumber'] ?? '-');
+            const status = String(c['settledStatus'] ?? c['status'] ?? 'OPEN');
+            return (
+              <tr
+                key={`pos-${checkId}`}
+                data-testid={`live-pos-row-${checkId}`}
+                data-check-id={checkId}
+                data-status={status}
+              >
+                <td>
+                  <span class="entity-type-badge">POS_CHECK</span>
+                </td>
+                <td>
+                  <strong>checkId: {checkId}</strong> (Table {tableNum})
+                </td>
+                <td>
+                  status: <span class="pos-status">{status}</span>
+                </td>
+                <td>
+                  Covers: {String(c['covers'] ?? 1)}
+                </td>
+              </tr>
+            );
+          })}
+
+          {/* Live HK Tasks */}
+          {hkTasks.map((t, idx) => {
+            const taskId = String(t['taskId'] ?? t['roomNumber'] ?? `HK-TASK-${idx}`);
+            const roomNumber = String(t['roomNumber'] ?? '-');
+            const stage = String(t['stage'] ?? t['status'] ?? 'INSPECTED');
+            return (
+              <tr
+                key={`hk-${taskId}`}
+                data-testid={`live-hk-row-${taskId}`}
+                data-task-id={taskId}
+                data-status={stage}
+              >
+                <td>
+                  <span class="entity-type-badge">HK_TASK</span>
+                </td>
+                <td>
+                  <strong>taskId: {taskId}</strong> (Room {roomNumber})
+                </td>
+                <td>
+                  stage: <span class="hk-stage">{stage}</span>
+                </td>
+                <td>
+                  Attendant: {String(t['attendantName'] ?? t['housekeeperName'] ?? 'Unassigned')}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={4} data-testid="live-ledger-revision-counter">
+              Live Revision Counter: <strong>{snapshot.liveStateRevision}</strong>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}

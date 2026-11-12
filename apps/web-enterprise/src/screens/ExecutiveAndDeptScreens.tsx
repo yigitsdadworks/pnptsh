@@ -5,6 +5,8 @@ import {
 import {
   GODVIEW_WIDGET_CATALOGUE,
   type GodViewWidgetDefinition,
+  getRouterStateSynchronizer,
+  getDefaultStatefulResortDb,
 } from '@panoptesh/edge-api-server';
 
 export { Fragment, type VNode };
@@ -23,9 +25,21 @@ export interface GodViewCommandWallScreenProps {
   onTriggerWorkOrder?: () => void;
   onTriggerCapa?: () => void;
   onCloseActionDrawer?: () => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const widgets = props.widgets ?? GODVIEW_WIDGET_CATALOGUE;
   const isLive = props.timeMachineState?.isLiveMode ?? true;
   const scrubberTime = props.timeMachineState?.scrubberTimestampIso ?? '2026-11-12T14:30:00.000Z';
@@ -39,12 +53,40 @@ export const GodViewCommandWallScreen: FC<GodViewCommandWallScreenProps> = (prop
     payload: {},
   };
 
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+
   return (
     <div data-testid="exec-01b-god-view" className="god-view-container exec-screen">
         <header className="god-view-header">
           <div className="title-row">
             <h1>EXEC-01B: Omniscient Executive Command Wall (18 Telemetry Widgets)</h1>
             <span className="live-pill">{isLive ? '● LIVE FLIGHT RECORDER' : '⏸ HISTORICAL PLAYBACK'}</span>
+          </div>
+
+          {/* Live Telemetry Strip */}
+          <div
+            data-testid="godview-live-telemetry"
+            className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-indigo-300">Live Executive Telemetry Stream</span>
+              <div className="flex items-center gap-3 font-mono text-[11px]">
+                <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                  Revision #{liveRevision}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                  BizDate: {businessDate}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
+                  Open Folios: {synchronizer?.state?.liveFolios?.size ?? 0}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-cyan-900/50 text-cyan-300 border border-cyan-700/50">
+                  Reservations: {synchronizer?.state?.liveReservations?.size ?? 0}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* WAN Partition Amber Banner when offline */}
@@ -172,9 +214,21 @@ export interface BiStudioAndCopilotScreenProps {
   onApproveProposal?: () => void;
   onRejectProposal?: () => void;
   onExecuteCopilotTool?: (toolKey: string) => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const isTrtOpen = props.isTrtWindowOpen ?? true;
   const copilotTool = props.activeCopilotTool ?? 'FIN_AUDIT_VERIFY';
   const proposal = props.stagedProposal ?? {
@@ -192,6 +246,10 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
     isDaytimeApproved: true,
   };
 
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+
   return (
     <div data-testid="bi-studio-and-copilot" className="bi-copilot-container exec-screen">
       <header className="screen-header">
@@ -199,6 +257,27 @@ export const BiStudioAndCopilotScreen: FC<BiStudioAndCopilotScreenProps> = (prop
         <span className="subtitle">
           Three-Margin Truth (T-440), Maker-Checker 2FA Approvals (EXEC-03) & Frontier Structural Plane (EXEC-06A)
         </span>
+
+        {/* Live BI Telemetry Strip */}
+        <div
+          data-testid="bistudio-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live BI Copilot Telemetry Stream</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-purple-900/50 text-purple-300 border border-purple-700/50">
+                Outbox: {synchronizer?.state?.liveOutboxItems?.length ?? 0}
+              </span>
+            </div>
+          </div>
+        </div>
       </header>
 
       {/* EXEC-02: USALI 12th Rev Three-Margin Waterfall BI Studio */}
@@ -385,14 +464,51 @@ export interface DepartmentHubScreensProps {
   onTsCoolingOffWithdraw?: (contractId: string) => void;
   onWmsLotPick?: (lotId: string) => void;
   onHkDispatchRoom?: (roomNumber: string) => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const DepartmentHubScreens: FC<DepartmentHubScreensProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+
   return (
     <div data-testid="department-hub-screens" className="department-hub-container exec-screen">
       <header className="hub-header">
         <h1>Department Hub: Operational Specializations</h1>
         <span className="subtitle">SPA-01 Thermal Spa, TS-02/04 Devremülk, WMS-04 Cold-Chain, OPS-01 Housekeeping</span>
+
+        {/* Live Dept Hub Telemetry Strip */}
+        <div
+          data-testid="depthub-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live Department Specializations Telemetry</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cyan-900/50 text-cyan-300 border border-cyan-700/50">
+                HK Tasks: {resortDb?.hkTasks?.size ?? 0}
+              </span>
+            </div>
+          </div>
+        </div>
       </header>
 
       {/* SPA-01: 5D Thermal Spa & Aile Banyoları Gantt */}

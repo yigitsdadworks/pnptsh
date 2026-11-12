@@ -8,6 +8,10 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
+import {
+  getRouterStateSynchronizer,
+  getDefaultStatefulResortDb,
+} from '@panoptesh/edge-api-server';
 
 export { Fragment, type VNode };
 export type ChildAgeCohort = 'INFANT' | 'TODDLER' | 'JUNIOR' | 'ADULT';
@@ -24,6 +28,8 @@ export interface TapeChartScreenProps {
   isWanPartitioned?: boolean;
   onSelectRoom?: (roomNumber: string) => void;
   onToggleLockOff?: (parentRoom: string, childRoom: string) => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const DEFAULT_TAPE_CHART_ROOMS: readonly TapeChartUnitRow[] = [
@@ -146,7 +152,150 @@ export const DEFAULT_TAPE_CHART_ROOMS: readonly TapeChartUnitRow[] = [
 ];
 
 export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
-  const rooms = props.initialRooms ?? DEFAULT_TAPE_CHART_ROOMS;
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge server fallback
+  }
+
+  const isExplicitInitialRooms = props.initialRooms !== undefined;
+  let rooms: TapeChartUnitRow[] = props.initialRooms ? [...props.initialRooms] : [...DEFAULT_TAPE_CHART_ROOMS];
+
+  if (!isExplicitInitialRooms && (synchronizer?.state || resortDb?.units)) {
+    const liveUnits = synchronizer?.state?.units;
+    const dbUnits = resortDb?.units;
+
+    // Helper: find live unit in synchronizer / resortDb
+    const findLiveUnit = (unitCode: string) => {
+      if (liveUnits) {
+        const found =
+          liveUnits.get(unitCode) ??
+          liveUnits.get(`ROOM-${unitCode}`) ??
+          liveUnits.get(`UNIT-STD-${unitCode}`) ??
+          liveUnits.get(`UNIT-PAR-${unitCode}`) ??
+          liveUnits.get(`UNIT-CH-${unitCode}`) ??
+          Array.from(liveUnits.values()).find(
+            (u: any) => u.unitNumber === unitCode || u.unitId === unitCode
+          );
+        if (found) return found;
+      }
+      if (dbUnits) {
+        const dbFound =
+          dbUnits.get(unitCode) ??
+          Array.from(dbUnits.values()).find(
+            (u: any) => (u as any).unitNumber === unitCode || (u as any).unitId === unitCode
+          );
+        if (dbFound) {
+          return {
+            foOccupancyStatus: (dbFound as any).lifecycleStatus ?? 'VACANT',
+            hkConditionStatus: (dbFound as any).hkCondition ?? 'INSPECTED',
+            assignedReservationId: (dbFound as any).assignedReservationId,
+          };
+        }
+      }
+      return undefined;
+    };
+
+    // Helper: safe cast foStatus & hkCondition
+    const normalizeFoStatus = (val?: string): FrontOfficeOccupancyStatus => {
+      if (!val) return 'VACANT';
+      if (val === 'OCCUPIED') return 'OCCUPIED_STAYOVER';
+      if (val === 'RESERVED') return 'DUE_IN';
+      if (['VACANT', 'OCCUPIED_STAYOVER', 'DUE_OUT', 'CHECKED_OUT', 'DUE_IN'].includes(val)) {
+        return val as FrontOfficeOccupancyStatus;
+      }
+      return 'VACANT';
+    };
+
+    const normalizeHkCondition = (val?: string): HousekeepingCondition => {
+      if (!val) return 'INSPECTED';
+      if (val === 'STRIP_DONE') return 'CLEANING_IN_PROGRESS';
+      if (['DIRTY', 'CLEANING_IN_PROGRESS', 'CLEAN', 'INSPECTED', 'OUT_OF_ORDER', 'OUT_OF_SERVICE'].includes(val)) {
+        return val as HousekeepingCondition;
+      }
+      return 'INSPECTED';
+    };
+
+    // 1. Update existing rooms in DEFAULT_TAPE_CHART_ROOMS with live foStatus / hkCondition
+    rooms = rooms.map((r) => {
+      const live = findLiveUnit(r.unitCode);
+      if (!live) return r;
+
+      const foStatus = normalizeFoStatus(live.foOccupancyStatus);
+      const hkCondition = normalizeHkCondition(live.hkConditionStatus);
+      const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
+
+      const hasChanged = foStatus !== r.foStatus || hkCondition !== r.hkCondition || Boolean(live.assignedReservationId);
+
+      return {
+        ...r,
+        foStatus,
+        hkCondition,
+        badge,
+        liveReservationId: live.assignedReservationId,
+        isLiveMutated: hasChanged,
+      } as any;
+    });
+
+    // 2. Append additional live units or live reservations not yet in rooms
+    const seenCodes = new Set(rooms.map((r) => r.unitCode));
+    if (liveUnits) {
+      for (const [key, liveUnit] of liveUnits.entries()) {
+        const candidateCode = liveUnit.unitNumber || liveUnit.unitId || key;
+        if (!seenCodes.has(candidateCode) && !seenCodes.has(liveUnit.unitNumber) && !seenCodes.has(liveUnit.unitId)) {
+          seenCodes.add(candidateCode);
+          if (liveUnit.unitNumber) seenCodes.add(liveUnit.unitNumber);
+          if (liveUnit.unitId) seenCodes.add(liveUnit.unitId);
+
+          const foStatus = normalizeFoStatus(liveUnit.foOccupancyStatus);
+          const hkCondition = normalizeHkCondition(liveUnit.hkConditionStatus);
+          const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
+
+          rooms.push({
+            unitCode: candidateCode,
+            buildingBlock: 'Live Campus Block',
+            unitType: liveUnit.categoryCode || 'Live Unit',
+            foStatus,
+            hkCondition,
+            badge,
+            leaseStatus: 'LEASE_HOLDER_EDGE',
+            isLiveMutated: true,
+            liveReservationId: liveUnit.assignedReservationId,
+          } as any);
+        }
+      }
+    }
+
+    // Also check liveReservations
+    if (synchronizer.state.liveReservations) {
+      for (const [resId, res] of synchronizer.state.liveReservations.entries()) {
+        const assignedUnit = (res['assignedUnitId'] as string) ?? (res['unitCode'] as string);
+        if (assignedUnit && !seenCodes.has(assignedUnit)) {
+          seenCodes.add(assignedUnit);
+          const foStatus: FrontOfficeOccupancyStatus = 'DUE_IN';
+          const hkCondition: HousekeepingCondition = 'INSPECTED';
+          const badge = TapeChartViewModel.computeOrthogonalBadge(foStatus, hkCondition);
+
+          rooms.push({
+            unitCode: assignedUnit,
+            buildingBlock: 'Live Block',
+            unitType: (res['roomCategory'] as string) ?? 'Live Reserved Suite',
+            foStatus,
+            hkCondition,
+            badge,
+            leaseStatus: 'LEASE_HOLDER_EDGE',
+            isLiveMutated: true,
+            liveReservationId: resId,
+          } as any);
+        }
+      }
+    }
+  }
+
   const leaseStatus = props.leaseStatus ?? 'LEASE_HOLDER_EDGE';
   const isPartitioned = props.isWanPartitioned ?? false;
 
@@ -169,6 +318,18 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             <h1>PMS-01: 500+ Unit Virtualized Lock-Off Tape Chart & Room Rack</h1>
             <span className="subtitle">High-Density Room Matrix with Orthogonal FO x HK State Engine</span>
           </div>
+
+          {/* Live Synchronizer Telemetry */}
+          {synchronizer && (
+            <div data-testid="tape-chart-header-live-telemetry" className="tape-chart-live-telemetry flex items-center gap-3 py-1">
+              <span data-testid="tape-chart-live-revision" className="font-mono text-xs text-indigo-300 px-2 py-0.5 rounded bg-indigo-950 border border-indigo-800">
+                Revision #{synchronizer.liveStateRevision}
+              </span>
+              <span data-testid="tape-chart-business-date" className="font-mono text-xs text-emerald-300 px-2 py-0.5 rounded bg-emerald-950 border border-emerald-800">
+                Business Date: {synchronizer.state.businessDate}
+              </span>
+            </div>
+          )}
 
           {/* WAN Partition Edge-Lease Status Banner */}
           <div
@@ -227,10 +388,13 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           <div className="room-grid">
             {rooms.map((room) => {
               const isSelected = props.selectedRoomNumber === room.unitCode;
+              const isMutated = (room as any).isLiveMutated;
+              const liveResId = (room as any).liveReservationId;
               return (
                 <div
                   key={room.unitCode}
                   data-testid={`room-cell-${room.unitCode}`}
+                  data-live-mutated={isMutated ? 'true' : undefined}
                   className={`room-cell tone-${room.badge.badgeTone} ${isSelected ? 'cell-selected' : ''}`}
                   onClick={() => handleRoomClick(room.unitCode)}
                 >
@@ -247,6 +411,11 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       {room.badge.compositeText}
                     </span>
                   </div>
+                  {liveResId && (
+                    <span data-testid={`live-res-${room.unitCode}`} className="live-res-badge font-mono text-[11px] text-amber-300 block mt-1">
+                      Res: {liveResId}
+                    </span>
+                  )}
                   {room.badge.isReadyForCheckIn && (
                     <span className="checkin-ready-tag">✓ Ready for Check-In</span>
                   )}
@@ -287,9 +456,21 @@ export interface ExpressCheckInScreenProps {
   escrowLimitTry?: string;
   onEncodeKeycard?: () => void;
   onSendQueueRoomSms?: () => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge server fallback
+  }
+
   const pnr = props.pnr ?? 'PNR-2026-88190';
   const stayId = props.stayId ?? 'stay_9941_narven';
   const guestName = props.guestName ?? 'YILMAZ / AHMET';
@@ -306,6 +487,57 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
   const kbsStatus = props.kbsStatus ?? 'STAGED_READY_FOR_TRANSMISSION';
   const wristbandUid = props.wristbandUid ?? '04:A2:3F:8B:90:E1';
   const escrowLimit = props.escrowLimitTry ?? '250.00';
+
+  // Gather live reservations & checked-in stays
+  const liveReservationsList: Array<{
+    id: string;
+    guestName: string;
+    unitId: string;
+    status: string;
+    jurisdiction?: string;
+    source: string;
+  }> = [];
+
+  if (synchronizer?.state) {
+    if (synchronizer.state.liveReservations) {
+      for (const [id, r] of synchronizer.state.liveReservations.entries()) {
+        liveReservationsList.push({
+          id,
+          guestName: (r['guestName'] as string) ?? (r['guestFullName'] as string) ?? 'Registered Guest',
+          unitId: (r['assignedUnitId'] as string) ?? (r['roomCategory'] as string) ?? 'Standard Unit',
+          status: 'RESERVED',
+          jurisdiction: (r['jurisdiction'] as string) ?? 'EGM_POLIS',
+          source: 'Live CRS Reservation',
+        });
+      }
+    }
+    if (synchronizer.state.checkedInStays) {
+      for (const s of synchronizer.state.checkedInStays) {
+        const sid = (s['stayId'] as string) ?? (s['id'] as string) ?? (s['reservationId'] as string) ?? 'STAY-LIVE';
+        liveReservationsList.push({
+          id: sid,
+          guestName: (s['guestFullName'] as string) ?? (s['guestName'] as string) ?? 'Checked-In Guest',
+          unitId: (s['assignedUnitId'] as string) ?? (s['unitNumber'] as string) ?? 'Assigned Unit',
+          status: 'CHECKED_IN',
+          jurisdiction: (s['jurisdiction'] as string) ?? 'EGM_POLIS',
+          source: 'Active Checked-In Stay',
+        });
+      }
+    }
+  }
+  if (resortDb?.stays) {
+    for (const [id, s] of resortDb.stays.entries()) {
+      if (!liveReservationsList.some((item) => item.id === id)) {
+        liveReservationsList.push({
+          id,
+          guestName: s.primaryGuestName ?? 'In-House Guest',
+          unitId: s.assignedUnitId ?? s.stayId,
+          status: s.lifecycleStatus ?? 'CHECKED_IN',
+          source: 'Resort DB Stay',
+        });
+      }
+    }
+  }
 
   return (
     <div data-testid="pms-03-express-checkin" className="express-checkin-container pms-screen">
@@ -414,6 +646,45 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
           </button>
         </div>
       </section>
+
+      {/* Live Arrivals & Active Stays Section */}
+      <section data-testid="express-checkin-live-reservations" className="live-arrivals-section mt-4 p-4 bg-slate-900 border border-slate-700 rounded-lg space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-200">
+            Express Check-In Live Synchronized Arrivals &amp; Active Stays
+          </h3>
+          <span className="text-xs font-mono text-emerald-400">
+            Revision #{synchronizer?.liveStateRevision ?? 1} | BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {/* Baseline arrival row */}
+          <div data-testid="express-checkin-baseline-row" className="p-3 bg-slate-800 rounded border border-slate-700 text-xs space-y-1">
+            <div className="flex justify-between font-bold">
+              <span className="text-slate-100">{guestName}</span>
+              <span className="font-mono text-indigo-300">{pnr}</span>
+            </div>
+            <div className="text-slate-400">Unit: {assignedRoom} ({block}) | Status: {foStatus} × {hkCondition}</div>
+            <div className="text-[11px] font-mono text-slate-500">Document: {documentMasked} | KBS: {kbsStatus}</div>
+          </div>
+          {/* Live rows */}
+          {liveReservationsList.map((item) => (
+            <div
+              key={item.id}
+              data-testid={`live-reservation-row-${item.id}`}
+              data-live-mutated="true"
+              className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-1"
+            >
+              <div className="flex justify-between font-bold">
+                <span className="text-indigo-200">{item.guestName}</span>
+                <span className="font-mono text-amber-300">{item.id}</span>
+              </div>
+              <div className="text-slate-300">Unit: {item.unitId} | Status: {item.status}</div>
+              <div className="text-[11px] font-mono text-slate-500">Source: {item.source} {item.jurisdiction ? `| ${item.jurisdiction}` : ''}</div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };
@@ -437,6 +708,8 @@ export interface NWindowFolioScreenProps {
   taxWaterfall?: FolioTaxWaterfallView;
   onSelectWindow?: (windowId: number) => void;
   onTransferCharge?: (sourceWinId: number, targetWinId: number, itemId: string) => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const DEFAULT_FOLIO_WINDOWS: readonly FolioWindowDefinition[] = [
@@ -476,6 +749,16 @@ export const DEFAULT_TAX_WATERFALL: FolioTaxWaterfallView = {
 };
 
 export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge server fallback
+  }
+
   const windows = props.windows ?? DEFAULT_FOLIO_WINDOWS;
   const activeWinId = props.activeWindowId ?? 1;
   const waterfall = props.taxWaterfall ?? DEFAULT_TAX_WATERFALL;
@@ -485,6 +768,61 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       props.onSelectWindow(winId);
     }
   };
+
+  // Gather live folios and live posted line items
+  const liveFoliosList: Array<{
+    id: string;
+    windows: any[];
+    totalBalance: string;
+    lineItemsCount: number;
+  }> = [];
+
+  if (synchronizer?.state?.liveFolios) {
+    for (const [folioId, f] of synchronizer.state.liveFolios.entries()) {
+      const balanceStr =
+        typeof f.totalBalanceMoney?.format === 'function'
+          ? f.totalBalanceMoney.format()
+          : String(f.totalBalanceMoney ?? '0.00 TRY');
+      liveFoliosList.push({
+        id: folioId,
+        windows: f.windows ?? [],
+        totalBalance: balanceStr,
+        lineItemsCount: f.lineItems?.length ?? 0,
+      });
+    }
+  }
+  if (resortDb?.folioWindows) {
+    for (const [winId, w] of resortDb.folioWindows.entries()) {
+      const fid = w.folioId ?? winId;
+      if (!liveFoliosList.some((f) => f.id === fid)) {
+        const balStr =
+          typeof w.balanceMoney?.format === 'function'
+            ? w.balanceMoney.format()
+            : String(w.balanceMoney ?? '0.00 TRY');
+        liveFoliosList.push({
+          id: fid,
+          windows: [{
+            windowNumber: w.windowNumber,
+            purpose: w.windowCode,
+            sellerVkn: w.sellerVkn,
+            balanceTry: balStr,
+          }],
+          totalBalance: balStr,
+          lineItemsCount: w.lineItems?.length ?? 0,
+        });
+      }
+    }
+  }
+
+  const livePostedItems: Array<Record<string, unknown>> = [];
+  if (synchronizer?.state?.livePostedLineItems) {
+    livePostedItems.push(...synchronizer.state.livePostedLineItems);
+  }
+  if (resortDb?.folioLedgerEntries) {
+    for (const entry of resortDb.folioLedgerEntries) {
+      livePostedItems.push(entry as any);
+    }
+  }
 
   return (
     <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen">
@@ -525,6 +863,77 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             </div>
           );
         })}
+      </section>
+
+      {/* Live Mutated Folios & Posted Charges */}
+      <section data-testid="n-window-folio-live-postings" className="live-folio-postings-section mt-6 p-4 bg-slate-900 border border-slate-700 rounded-lg space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-100">
+            N-Window Folio Live Mutated Postings &amp; Statutory Ledgers
+          </h3>
+          <span className="text-xs font-mono text-emerald-400">
+            Live Revision #{synchronizer?.liveStateRevision ?? 1} | Business Date: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+          </span>
+        </div>
+
+        {/* Live folios cards */}
+        {liveFoliosList.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {liveFoliosList.map((folio) => (
+              <div
+                key={folio.id}
+                data-testid={`live-folio-card-${folio.id}`}
+                data-live-mutated="true"
+                className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-2"
+              >
+                <div className="flex justify-between font-bold">
+                  <span className="font-mono text-indigo-300">{folio.id}</span>
+                  <span className="font-mono text-emerald-400">{folio.totalBalance}</span>
+                </div>
+                <div className="text-slate-400">Sub-Windows: {folio.windows.length} | Items: {folio.lineItemsCount}</div>
+                {folio.windows.length > 0 && (
+                  <div className="space-y-1 text-[11px] font-mono text-slate-400">
+                    {folio.windows.map((w: any, idx: number) => (
+                      <div key={idx} className="flex justify-between border-t border-slate-800 pt-1">
+                        <span>Win #{w.windowNumber} ({w.purpose}):</span>
+                        <span>{w.balanceTry} [{w.sellerVkn}]</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Live posted line items */}
+        {livePostedItems.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold text-slate-300">Live Posted Waterfall Charges:</h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {livePostedItems.map((item, idx) => {
+                const chargeDesc = (item['description'] as string) ?? (item['chargeCode'] as string) ?? (item['itemDesc'] as string) ?? 'Folio Charge';
+                const chargeAmount = (item['amountTry'] as string) ?? (item['amount'] as string) ?? (item['grossAmountTry'] as string) ?? '0.00';
+                const folioId = (item['folioId'] as string) ?? (item['targetFolioId'] as string) ?? 'FOL-DEFAULT';
+                const checkId = (item['checkId'] as string) ?? '';
+                return (
+                  <div
+                    key={idx}
+                    data-testid={`live-posting-item-${idx}`}
+                    data-live-mutated="true"
+                    className="p-2 bg-slate-950 rounded border border-indigo-900/50 text-xs font-mono"
+                  >
+                    <div className="flex justify-between text-indigo-200">
+                      <span>{chargeDesc} {checkId ? `(${checkId})` : ''}</span>
+                      <span className="text-amber-300 font-bold">{chargeAmount} TRY</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">Folio: {folioId} | TransRef: #{idx + 1}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 8-Step Turkish Hospitality Tax Waterfall Breakdown */}
@@ -610,6 +1019,8 @@ export interface NightAuditScreenProps {
   isRunning?: boolean;
   onRunNightAudit?: () => void;
   onSelectStage?: (stageKey: NightAuditStage) => void;
+  liveState?: unknown;
+  tenantId?: string;
 }
 
 export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
@@ -720,7 +1131,19 @@ export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
 ];
 
 export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
-  const businessDate = props.businessDate ?? '2026-11-12';
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge server fallback
+  }
+
+  const businessDate = props.businessDate ?? synchronizer?.state?.businessDate ?? '2026-11-12';
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
   const imbalance = props.trialBalanceImbalance ?? '0.00';
   const stages = props.stages ?? CANONICAL_NIGHT_AUDIT_STAGES;
   const isRunning = props.isRunning ?? false;
@@ -731,6 +1154,24 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         <div className="title-row">
           <h1>PMS-10: 13-Stage Zero-Downtime Night Audit & FIN-02 Trial Balance Console</h1>
           <span className="business-date-badge">Operational Date: {businessDate}</span>
+        </div>
+
+        {/* Live Telemetry Bar */}
+        <div data-testid="night-audit-telemetry-bar" className="night-audit-telemetry-bar flex flex-wrap items-center gap-3 py-1.5 px-3 bg-slate-900 border border-slate-700 rounded text-xs font-mono my-2">
+          <span data-testid="night-audit-live-bizdate" className="text-emerald-400">
+            Business Date: {businessDate}
+          </span>
+          <span data-testid="night-audit-live-revision" className="text-indigo-300">
+            Revision #{liveRevision}
+          </span>
+          <span data-testid="night-audit-open-folios" className="text-amber-300">
+            Open Folios: {openFoliosCount}
+          </span>
+          {synchronizer?.state?.auditCompletedCount !== undefined && (
+            <span className="text-slate-400">
+              Completed Cycles: {synchronizer.state.auditCompletedCount}
+            </span>
+          )}
         </div>
 
         {/* 0.00 TRY Trial Balance Verification Badge */}

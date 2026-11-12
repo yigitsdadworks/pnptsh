@@ -1,5 +1,9 @@
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import { REPORT_CATALOGUE, type ReportFamilyDefinition } from '@panoptesh/contracts';
+import {
+  getRouterStateSynchronizer,
+  getDefaultStatefulResortDb,
+} from '@panoptesh/edge-api-server';
 
 export { Fragment, type VNode };
 
@@ -52,6 +56,8 @@ export interface MultiVknFinanceAndGibScreenProps {
   readonly onSelectEntity?: (vkn: string) => void;
   readonly onRetryGibDocument?: (docId: string) => void;
   readonly onVoidGibDocument?: (docId: string) => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const DEFAULT_MULTI_VKN_ENTITIES: readonly MultiVknEntityLedger[] = [
@@ -166,10 +172,26 @@ export const DEFAULT_GIB_QUEUE_DOCUMENTS: readonly GibQueueDocument[] = [
 ];
 
 export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const entities = props.entities ?? DEFAULT_MULTI_VKN_ENTITIES;
   const eliminations = props.eliminations ?? DEFAULT_INTERCOMPANY_ELIMINATIONS;
   const gibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
   const activeVkn = props.selectedVkn ?? '6290541234';
+
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+  const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
+  const liveOutboxList = synchronizer?.state?.liveOutboxItems ?? [];
 
   return (
     <div data-testid="fin-01-multi-vkn-ledger" className="multi-vkn-container fin-screen">
@@ -177,6 +199,49 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
         <div className="title-row">
           <h1>FIN-01 / FIN-03: Multi-VKN Consolidated Ledger & GİB Statutory Bridge</h1>
           <span className="badge font-mono">Consolidated Group Mode (3 Legal Entities)</span>
+        </div>
+
+        {/* Live Multi-VKN & GİB Statutory Telemetry Strip */}
+        <div
+          data-testid="multi-vkn-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live Multi-VKN Statutory Telemetry</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
+                Open Folios: {openFoliosCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-purple-900/50 text-purple-300 border border-purple-700/50">
+                Outbox Queue: {liveOutboxList.length}
+              </span>
+            </div>
+          </div>
+          {liveOutboxList.length > 0 && (
+            <div className="pt-2 border-t border-slate-800 space-y-1">
+              <span className="text-[11px] font-semibold text-slate-400">Live Outbox / GİB Transmissions:</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 font-mono text-[11px]">
+                {liveOutboxList.slice(-4).map((item: any, idx: number) => (
+                  <div
+                    key={item.id ?? idx}
+                    data-testid={`live-outbox-item-${item.id ?? idx}`}
+                    data-live-mutated="true"
+                    className="p-1.5 rounded bg-slate-900 border border-slate-800 flex justify-between"
+                  >
+                    <span className="text-indigo-300 font-bold">{item.id ?? `OUTBOX-${idx}`}</span>
+                    <span className="text-amber-300">{item.voucherType ?? item.eventType ?? 'EVENT'}</span>
+                    <span className="text-emerald-300">{item.status ?? 'STAGED'}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Inter-Company Due To / Due From Zero-Balance Elimination Badge */}
@@ -395,6 +460,8 @@ export interface BankPosAndLogoSyncScreenProps {
   readonly isLogoDispatched?: boolean;
   readonly onDispatchLogoBatch?: () => void;
   readonly onReconcileBank?: (batchId: string) => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const DEFAULT_BANK_POS_BATCHES: readonly BankPosBatch[] = [
@@ -506,9 +573,24 @@ export const DEFAULT_LOGO_VOUCHER_LINES: readonly LogoVoucherLine[] = [
 ];
 
 export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const batches = props.batches ?? DEFAULT_BANK_POS_BATCHES;
   const voucherLines = props.voucherLines ?? DEFAULT_LOGO_VOUCHER_LINES;
   const isDispatched = props.isLogoDispatched ?? false;
+
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+  const posChecksCount = synchronizer?.state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
 
   return (
     <div data-testid="fin-04-logo-sync" className="bank-pos-logo-container fin-screen">
@@ -527,6 +609,27 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
             <span className="bg-blue-950 text-blue-300 border border-blue-700 text-xs font-mono px-3 py-1 rounded">
               e-Defter Period Lock: 2026-11 Open
             </span>
+          </div>
+        </div>
+
+        {/* Live POS & Logo Telemetry Strip */}
+        <div
+          data-testid="bank-pos-logo-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live POS Settlement &amp; Logo Sync Telemetry</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
+                Active POS Checks: {posChecksCount}
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -662,6 +765,8 @@ export interface ElektraCutoverCommandScreenProps {
   readonly checks?: readonly CutoverReconciliationCheck[];
   readonly isApproved?: boolean;
   readonly onApproveCutover?: () => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const DEFAULT_CUTOVER_CHECKS: readonly CutoverReconciliationCheck[] = [
@@ -708,8 +813,24 @@ export const DEFAULT_CUTOVER_CHECKS: readonly CutoverReconciliationCheck[] = [
 ];
 
 export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const checks = props.checks ?? DEFAULT_CUTOVER_CHECKS;
   const isApproved = props.isApproved ?? false;
+
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
+  const liveReservationsCount = synchronizer?.state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
+  const liveFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
 
   return (
     <div data-testid="exec-06b-elektra-cutover" className="elektra-cutover-container exec-screen">
@@ -726,6 +847,30 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           <span className="font-mono text-xs bg-slate-800 text-slate-300 border border-slate-700 px-3 py-1 rounded">
             Cutover Window: 23:30 - 07:00 TRT
           </span>
+        </div>
+
+        {/* Live Cutover Domain Telemetry Strip */}
+        <div
+          data-testid="elektra-cutover-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live Cutover Reconciliation Telemetry</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cyan-900/50 text-cyan-300 border border-cyan-700/50">
+                Live Reservations: {liveReservationsCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
+                Live Folios: {liveFoliosCount}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* 0.00 TRY Variance Gate Badge */}
@@ -838,9 +983,21 @@ export interface ReportCatalogueStudioScreenProps {
   readonly onSelectFamily?: (code: string) => void;
   readonly onSelectView?: (view: string) => void;
   readonly onExportFormat?: (format: string) => void;
+  readonly liveState?: unknown;
+  readonly tenantId?: string;
 }
 
 export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> = (props) => {
+  const tenantId = props.tenantId ?? 'default-tenant';
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // Edge fallback
+  }
+
   const families = props.families ?? REPORT_CATALOGUE;
   const activeCode = props.selectedFamilyCode ?? 'RPT-01';
   const activeFamily = families.find((f) => f.code === activeCode) ?? families[0];
@@ -848,6 +1005,10 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
   const sha256 =
     props.sha256Signature ??
     'a9f87c6e543210b48c90123456789abcdef0123456789abcdef0123456789abcde';
+
+  const liveRevision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  void resortDb;
 
   return (
     <div data-testid="step6-report-studio" className="report-studio-container rpt-screen">
@@ -870,6 +1031,27 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
             <span className="text-blue-400 font-bold">SHA-256:</span>
             <span className="text-slate-300 truncate max-w-xs">{sha256}</span>
             <span className="text-emerald-400 font-bold">✓ VERIFIED</span>
+          </div>
+        </div>
+
+        {/* Live Report Studio Domain Telemetry Strip */}
+        <div
+          data-testid="report-catalogue-live-telemetry"
+          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-indigo-300">Live Report Telemetry &amp; Operational Horizon</span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Revision #{liveRevision}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+                BizDate: {businessDate}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
+                Active Family: {activeCode}
+              </span>
+            </div>
           </div>
         </div>
 

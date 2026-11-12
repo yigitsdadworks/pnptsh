@@ -11,6 +11,10 @@ import {
   CmmsAndUtilityPlantScreen,
   IndustrialLaundryAndDemirbasScreen,
 } from './EngineeringSecurityAndGovernanceScreens.js';
+import {
+  getRouterStateSynchronizer,
+  getDefaultStatefulResortDb,
+} from '@panoptesh/edge-api-server';
 
 export { Fragment, type VNode };
 void Fragment;
@@ -466,6 +470,211 @@ interface CanonicalHeaderProps {
   operationalSummary: string;
 }
 
+export interface PrimaryLiveDomainGridDept05To08Props {
+  screenCode: string;
+  tenantId?: string;
+}
+
+export const PrimaryLiveDomainGridDept05To08: FC<PrimaryLiveDomainGridDept05To08Props> = ({ screenCode, tenantId = 'default-tenant' }) => {
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // fallback
+  }
+
+  const state = synchronizer?.state;
+  const revision = synchronizer?.liveStateRevision ?? 1;
+  const businessDate = state?.businessDate ?? '2026-11-12';
+
+  // Live counts
+  const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
+  const reservationsCount = state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
+  const staysCount = state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0;
+  const foliosCount = state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
+  const hkTasksCount = resortDb?.hkTasks?.size ?? 0;
+  const outboxCount = state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0;
+
+  // Extract recent live mutated records
+  const recentReservations: Array<{ id: string; desc: string }> = [];
+  if (state?.liveReservations) {
+    for (const [id, r] of state.liveReservations.entries()) {
+      recentReservations.push({
+        id,
+        desc: `${r['guestName'] ?? r['guestFullName'] ?? 'Guest'} | ${r['assignedUnitId'] ?? r['roomCategory'] ?? 'Unit'}`,
+      });
+    }
+  }
+
+  const recentUnits: Array<{ id: string; desc: string }> = [];
+  if (state?.units) {
+    for (const [key, u] of state.units.entries()) {
+      if (u.assignedReservationId || u.foOccupancyStatus !== 'VACANT') {
+        recentUnits.push({
+          id: u.unitId ?? key,
+          desc: `Unit ${u.unitNumber ?? key}: ${u.foOccupancyStatus} × ${u.hkConditionStatus} ${u.assignedReservationId ? `(Res: ${u.assignedReservationId})` : ''}`,
+        });
+      }
+    }
+  }
+
+  const recentFolios: Array<{ id: string; desc: string }> = [];
+  if (state?.liveFolios) {
+    for (const [id, f] of state.liveFolios.entries()) {
+      const bal = typeof f.totalBalanceMoney?.format === 'function' ? f.totalBalanceMoney.format() : String(f.totalBalanceMoney ?? '0.00 TRY');
+      recentFolios.push({
+        id,
+        desc: `Folio ${id} | ${f.windows?.length ?? 0} windows | ${bal}`,
+      });
+    }
+  }
+
+  const recentHkTasks: Array<{ id: string; desc: string }> = [];
+  if (resortDb?.hkTasks) {
+    for (const [id, t] of resortDb.hkTasks.entries()) {
+      recentHkTasks.push({
+        id,
+        desc: `HK Task ${id} | Unit: ${t.unitNumber ?? t.unitId ?? id} | Stage: ${t.stage ?? t.status ?? 'ACTIVE'}`,
+      });
+    }
+  }
+
+  const recentOutbox: Array<{ id: string; desc: string }> = [];
+  if (state?.liveOutboxItems) {
+    for (const item of state.liveOutboxItems) {
+      recentOutbox.push({
+        id: (item['id'] as string) ?? 'OUTBOX-ITEM',
+        desc: `${item['voucherType'] ?? item['eventType'] ?? 'EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? ''}`,
+      });
+    }
+  }
+  if (resortDb?.outboxEvents) {
+    for (const item of resortDb.outboxEvents) {
+      if (!recentOutbox.some((o) => o.id === item.eventId)) {
+        recentOutbox.push({
+          id: item.eventId,
+          desc: `${item.eventType} | Channel: ${item.channel} | Status: ${item.status}`,
+        });
+      }
+    }
+  }
+
+  return (
+    <div
+      data-testid={`primary-live-domain-grid-${screenCode}`}
+      data-live-revision={String(revision)}
+      data-live-mutated="true"
+      className="mt-3 p-3 bg-slate-950/90 rounded-lg border border-indigo-900/60 shadow-inner space-y-2.5 text-xs font-sans"
+    >
+      {/* Telemetry Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-950/80 pb-2">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="font-semibold text-indigo-200">
+            Primary Live Domain State Grid ({screenCode})
+          </span>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-[11px]">
+          <span data-testid={`primary-live-revision-${screenCode}`} className="px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-700/50">
+            Revision #{revision}
+          </span>
+          <span data-testid={`primary-live-bizdate-${screenCode}`} className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
+            Business Date: {businessDate}
+          </span>
+        </div>
+      </div>
+
+      {/* Live Domain Counters Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 font-mono text-[11px]">
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Units:</span>
+          <span className="font-bold text-slate-100">{unitsCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Reservations:</span>
+          <span className="font-bold text-indigo-300">{reservationsCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Active Stays:</span>
+          <span className="font-bold text-emerald-300">{staysCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Open Folios:</span>
+          <span className="font-bold text-amber-300">{foliosCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">HK Tasks:</span>
+          <span className="font-bold text-cyan-300">{hkTasksCount}</span>
+        </div>
+        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+          <span className="text-slate-400 block text-[10px]">Outbox Events:</span>
+          <span className="font-bold text-purple-300">{outboxCount}</span>
+        </div>
+      </div>
+
+      {/* Most Recent Live Mutated Records Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono">
+        {recentOutbox.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-purple-300 font-bold block text-[10px]">Live Outbox Queue:</span>
+            {recentOutbox.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-indigo-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentReservations.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-indigo-300 font-bold block text-[10px]">Live Mutated Reservations:</span>
+            {recentReservations.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-amber-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentUnits.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-emerald-300 font-bold block text-[10px]">Live Mutated Units:</span>
+            {recentUnits.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-emerald-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentFolios.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-amber-300 font-bold block text-[10px]">Live Mutated Folios:</span>
+            {recentFolios.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-amber-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {recentHkTasks.length > 0 && (
+          <div className="p-2 rounded bg-slate-900 border border-indigo-950 space-y-1">
+            <span className="text-cyan-300 font-bold block text-[10px]">Live HK Tasks:</span>
+            {recentHkTasks.slice(-3).map((item) => (
+              <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="text-slate-300 truncate">
+                <span className="text-cyan-300 font-bold">{item.id}</span>: {item.desc}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
   screenTitle,
@@ -505,6 +714,7 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <PrimaryLiveDomainGridDept05To08 screenCode={screenCode} />
       <Dept05To08InteractiveWorkbench
         departmentNumber={departmentNumber}
         screenCode={screenCode}
@@ -2371,7 +2581,7 @@ export const Ts09UtilitySubMeterScreen: FC = () => {
 // Maps all 36 Canonical Screens in Depts 05..08
 // ============================================================================
 
-export function renderDept05To08Screen(screenCode: string): VNode | null {
+export function renderDept05To08Screen(screenCode: string, _liveState?: unknown): VNode | null {
   const norm = (screenCode ?? '').trim().toUpperCase();
 
   switch (norm) {

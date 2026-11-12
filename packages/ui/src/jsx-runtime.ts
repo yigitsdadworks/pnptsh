@@ -174,9 +174,24 @@ export function renderToHtml(node: VNodeChild): string {
       rawKey === 'ref' ||
       rawVal === undefined ||
       rawVal === null ||
-      rawVal === false ||
-      typeof rawVal === 'function'
+      rawVal === false
     ) {
+      continue;
+    }
+
+    if (typeof rawVal === 'function') {
+      if (
+        rawKey === 'onClick' ||
+        rawKey === 'onChange' ||
+        rawKey === 'onSubmit' ||
+        rawKey === 'onKeyDown' ||
+        rawKey === 'onInput'
+      ) {
+        const flagAttr = `data-has-${rawKey.toLowerCase()}`;
+        if (!(flagAttr in node.props)) {
+          attrParts.push(`${flagAttr}="true"`);
+        }
+      }
       continue;
     }
 
