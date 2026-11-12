@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'tools/**/*.test.ts'],
     exclude: [...defaultExclude, 'tests/e2e/**'],
     passWithNoTests: true,
     fileParallelism: false,

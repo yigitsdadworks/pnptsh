@@ -1,0 +1,313 @@
+import { describe, it, expect } from 'vitest';
+import { Money } from '@panoptes/kernel';
+import {
+  importElektraMasterCrosswalk,
+  filterSlaCorridorRecords,
+  runShadowReplayParityDiff,
+  OvernightBetaCutoverRunbookExecutor,
+  LegacyElektraRoom,
+  LegacyElektraTourOperatorContract,
+  LegacyElektraTimeshareLedger,
+  LegacyElektraLogoCrosswalk,
+  ReplayDailyComparisonItem,
+} from '../index.js';
+
+describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => {
+  // ===========================================================================
+  // 1. Phase A.1: Master Crosswalk Importer & is_reconstructed = true Invariant
+  // ===========================================================================
+  describe('Phase A.1: Master Crosswalk Importer & is_reconstructed Invariant', () => {
+    it('imports rooms, builds Lock-Off DAG edges, preserves cooling-off & senet states, and tags is_reconstructed = true', () => {
+      const rooms: LegacyElektraRoom[] = [
+        {
+          roomId: 'room-parent-204',
+          roomNumber: 'RES-B-204-P',
+          categoryCode: 'RES_2PLUS1_PARENT',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: false,
+          doorLockHardwareAddr: 'B-204',
+          currentKeySeqCounter: 3,
+        },
+        {
+          roomId: 'room-child-205',
+          roomNumber: 'RES-B-205-C',
+          categoryCode: 'RES_1PLUS1_CHILD',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: true,
+          parentRoomId: 'room-parent-204',
+          connectingDoorAddr: 'B-204-CONN-205',
+          doorLockHardwareAddr: 'B-205',
+          currentKeySeqCounter: 1,
+        },
+      ];
+
+      const contracts: LegacyElektraTourOperatorContract[] = [
+        {
+          contractId: 'contract-ets-001',
+          agencyCode: 'ETS_TUR',
+          agencyName: 'Etur Turizm A.S.',
+          currency: 'TRY',
+          marketSegment: 'DOMESTIC_B2B_FIT',
+          contractedDailyRate: Money.from('4500.00', 'TRY'),
+          earlyBirdDiscountPct: 0.15,
+          paymentTermsDays: 14,
+          validFrom: '2026-01-01',
+          validUntil: '2026-12-31',
+        },
+      ];
+
+      const timeshares: LegacyElektraTimeshareLedger[] = [
+        {
+          deedContractId: 'ts-deed-0842',
+          ownerFullName: 'Ahmet Yilmaz',
+          ownerTcknOrVkn: '12345678902',
+          unitNumber: 'RES-B-402',
+          annualPeriodNo: 14,
+          contractDate: '2026-11-05',
+          coolingOffLockedUntil: '2026-11-19T23:59:59Z', // Active 14-day lock
+          coolingOffStatus: 'LOCKED',
+          senetNotes: [
+            {
+              senetNumber: 'SNT-2026-0842-01',
+              installmentNo: 1,
+              dueDate: '2026-12-05',
+              nominalAmount: Money.from('18500.00', 'TRY'),
+              protestStatus: 'CLEAN',
+            },
+          ],
+        },
+      ];
+
+      const logoAccounts: LegacyElektraLogoCrosswalk[] = [
+        {
+          elektraAccountCode: '120.ETS',
+          logoGlCode: '120.02.001',
+          logoCariArpCode: '120.02.ETS001',
+          accountDescription: 'ETS Tur Cari Hesabi',
+        },
+      ];
+
+      const now = new Date('2026-11-11T12:00:00Z');
+      const crosswalk = importElektraMasterCrosswalk(
+        { rooms, contracts, timeshares, logoAccounts },
+        now,
+      );
+
+      // Verify Lock-Off DAG edge created
+      expect(crosswalk.lockOffDagEdges).toHaveLength(1);
+      expect(crosswalk.lockOffDagEdges[0]?.parentRoomId).toBe('room-parent-204');
+      expect(crosswalk.lockOffDagEdges[0]?.childRoomId).toBe('room-child-205');
+      expect(crosswalk.lockOffDagEdges[0]?.connectingDoorAddr).toBe('B-204-CONN-205');
+
+      // Verify cooling-off active and Senet notes preserved
+      const ts = crosswalk.timeshares[0]!;
+      expect(ts.isCoolingOffActive).toBe(true);
+      expect(ts.activeSenetCount).toBe(1);
+      expect(ts.totalSenetNominalAmount.format()).toBe('18500.00 TRY');
+
+      // Verify is_reconstructed = true across ALL records
+      for (const r of crosswalk.rooms) {
+        expect(r.metadata.is_reconstructed).toBe(true);
+        expect(r.metadata.legacySourceSystem).toBe('ELEKTRAWEB');
+      }
+      for (const e of crosswalk.lockOffDagEdges) {
+        expect(e.metadata.is_reconstructed).toBe(true);
+      }
+      for (const c of crosswalk.b2bContracts) {
+        expect(c.metadata.is_reconstructed).toBe(true);
+      }
+      for (const t of crosswalk.timeshares) {
+        expect(t.metadata.is_reconstructed).toBe(true);
+      }
+      for (const l of crosswalk.logoMap) {
+        expect(l.metadata.is_reconstructed).toBe(true);
+      }
+    });
+
+    it('proves that filterSlaCorridorRecords excludes all is_reconstructed records from T-451 SLA corridors', () => {
+      const historicalRecords = [
+        { id: 'hist-1', durationMinutes: 45, metadata: { is_reconstructed: true } },
+        { id: 'hist-2', durationMinutes: 50, metadata: { is_reconstructed: true } },
+      ];
+      const liveOperationalRecords = [
+        { id: 'live-1', durationMinutes: 28, metadata: { is_reconstructed: false } },
+        { id: 'live-2', durationMinutes: 32 },
+      ];
+
+      const all = [...historicalRecords, ...liveOperationalRecords];
+      const filtered = filterSlaCorridorRecords(all);
+
+      expect(filtered).toHaveLength(2);
+      expect(filtered.map((r) => r.id)).toEqual(['live-1', 'live-2']);
+    });
+  });
+
+  // ===========================================================================
+  // 2. Phase A.2–A.3: 7-Day Shadow-Replay & Parity Diff Report (0.00 TRY Gate)
+  // ===========================================================================
+  describe('Phase A.2–A.3: 7-Day Shadow-Replay & Parity Diff Report', () => {
+    function createBitExactDay(businessDate: string): ReplayDailyComparisonItem {
+      return {
+        businessDate,
+        legacyRoomRevenue: Money.from('300000.00', 'TRY'),
+        panoptesRoomRevenue: Money.from('300000.00', 'TRY'),
+        legacyChildPricing: Money.from('25000.00', 'TRY'),
+        panoptesChildPricing: Money.from('25000.00', 'TRY'),
+        legacyKdv: Money.from('32500.00', 'TRY'),
+        panoptesKdv: Money.from('32500.00', 'TRY'),
+        legacyKv: Money.from('3250.00', 'TRY'),
+        panoptesKv: Money.from('3250.00', 'TRY'),
+        legacyLogoGlDebit: Money.from('360750.00', 'TRY'),
+        panoptesLogoGlDebit: Money.from('360750.00', 'TRY'),
+        legacyLogoGlCredit: Money.from('360750.00', 'TRY'),
+        panoptesLogoGlCredit: Money.from('360750.00', 'TRY'),
+      };
+    }
+
+    it('unlocks Beta Cutover when 7 consecutive days show 0.00 TRY unexplained variance', () => {
+      const days: ReplayDailyComparisonItem[] = [
+        createBitExactDay('2026-11-04'),
+        createBitExactDay('2026-11-05'),
+        createBitExactDay('2026-11-06'),
+        createBitExactDay('2026-11-07'),
+        createBitExactDay('2026-11-08'),
+        createBitExactDay('2026-11-09'),
+        createBitExactDay('2026-11-10'),
+      ];
+
+      const report = runShadowReplayParityDiff(days);
+
+      expect(report.daysReplayed).toBe(7);
+      expect(report.totalUnexplainedVariance.format()).toBe('0.00 TRY');
+      expect(report.totalUnexplainedVariance.toKurus()).toBe(0n);
+      expect(report.isBetaCutoverUnlocked).toBe(true);
+      expect(report.reportSummaryText).toContain('Beta Cutover Gate UNLOCKED');
+    });
+
+    it('strictly locks Beta Cutover if even 1 kuruş (0.01 TRY) variance exists', () => {
+      const days: ReplayDailyComparisonItem[] = [
+        createBitExactDay('2026-11-04'),
+        createBitExactDay('2026-11-05'),
+        createBitExactDay('2026-11-06'),
+        createBitExactDay('2026-11-07'),
+        createBitExactDay('2026-11-08'),
+        createBitExactDay('2026-11-09'),
+        {
+          ...createBitExactDay('2026-11-10'),
+          // 0.01 TRY (1 kuruş) variance in child pricing
+          panoptesChildPricing: Money.from('25000.01', 'TRY'),
+        },
+      ];
+
+      const report = runShadowReplayParityDiff(days);
+
+      expect(report.totalUnexplainedVariance.toKurus()).toBeGreaterThan(0n);
+      expect(report.isBetaCutoverUnlocked).toBe(false);
+      expect(report.reportSummaryText).toContain('Beta Cutover Gate LOCKED');
+    });
+
+    it('locks Beta Cutover if fewer than 7 days have been replayed', () => {
+      const sixDays = [
+        createBitExactDay('2026-11-04'),
+        createBitExactDay('2026-11-05'),
+        createBitExactDay('2026-11-06'),
+        createBitExactDay('2026-11-07'),
+        createBitExactDay('2026-11-08'),
+        createBitExactDay('2026-11-09'),
+      ];
+
+      const report = runShadowReplayParityDiff(sixDays);
+
+      expect(report.totalUnexplainedVariance.toKurus()).toBe(0n);
+      expect(report.isBetaCutoverUnlocked).toBe(false); // Insufficient days
+      expect(report.reportSummaryText).toContain('insufficient replay days (6/7)');
+    });
+  });
+
+  // ===========================================================================
+  // 3. Phase B: Overnight Beta Cutover Execution Timeline (23:30 -> 07:00)
+  // ===========================================================================
+  describe('Phase B: Overnight Beta Cutover Execution Timeline (23:30 -> 07:00)', () => {
+    it('executes full cutover timeline, quiesces AI schedulers at 00:00, validates 00:50 TB identity, and signs off at 07:00', () => {
+      const executor = new OvernightBetaCutoverRunbookExecutor();
+
+      const result = executor.executeRunbook({
+        trialBalanceProof: {
+          openingDebits: Money.from('12500000.00', 'TRY'),
+          openingCredits: Money.from('12500000.00', 'TRY'),
+          elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
+          panoptesOpeningBalance: Money.from('12500000.00', 'TRY'),
+        },
+        roomCountInHouseAndOtbParity: true,
+        physicalKaleJoinCardTestPass: true,
+        gmp3TestReceiptPass: true,
+        logoKbsHeartbeatPass: true,
+      });
+
+      expect(result.overallStatus).toBe('SUCCESS_GO_LIVE');
+      expect(result.completionSignOffTime).toBe('07:00');
+
+      // Verify AI scheduler quiesced at 00:00
+      expect(result.adminPolicyToggles['AI_LAYER2_NIGHTLY_SWEEP']).toBe('DISABLED');
+      expect(executor.getPolicyToggles()['AI_LAYER2_NIGHTLY_SWEEP']).toBe('DISABLED');
+
+      // Verify VLAN 20 switched to Panoptes Edge and Elektra write disabled
+      expect(executor.isVlan20OnPanoptesEdge()).toBe(true);
+      expect(executor.isElektraWebWriteDisabled()).toBe(true);
+      expect(executor.isHoldQueueActive()).toBe(false); // Drained at 02:00
+
+      // Verify all 5 points in Go/No-Go passed
+      expect(result.goNoGoEvaluation.decision).toBe('GO');
+      expect(result.goNoGoEvaluation.checkpoint1TrialBalanceDiffZero).toBe(true);
+      expect(result.goNoGoEvaluation.checkpoint2RoomParityExact).toBe(true);
+      expect(result.goNoGoEvaluation.checkpoint3KaleJoinCardPass).toBe(true);
+      expect(result.goNoGoEvaluation.checkpoint4Gmp3TestReceiptPass).toBe(true);
+      expect(result.goNoGoEvaluation.checkpoint5LogoKbsHeartbeatPass).toBe(true);
+    });
+
+    it('triggers immediate NO-GO abort and rollback if Trial Balance proof has non-zero diff', () => {
+      const executor = new OvernightBetaCutoverRunbookExecutor();
+
+      const result = executor.executeRunbook({
+        trialBalanceProof: {
+          openingDebits: Money.from('12500000.00', 'TRY'),
+          openingCredits: Money.from('12500000.00', 'TRY'),
+          elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
+          panoptesOpeningBalance: Money.from('12500050.00', 'TRY'), // 50.00 TRY discrepancy!
+        },
+        roomCountInHouseAndOtbParity: true,
+        physicalKaleJoinCardTestPass: true,
+        gmp3TestReceiptPass: true,
+        logoKbsHeartbeatPass: true,
+      });
+
+      expect(result.overallStatus).toBe('ABORTED_ROLLBACK');
+      expect(result.goNoGoEvaluation.decision).toBe('NO_GO_ABORT');
+      expect(result.goNoGoEvaluation.checkpoint1TrialBalanceDiffZero).toBe(false);
+
+      // Terminals NOT switched to Edge
+      expect(executor.isVlan20OnPanoptesEdge()).toBe(false);
+    });
+
+    it('triggers immediate NO-GO abort if physical Kale Kilit join card door test fails', () => {
+      const executor = new OvernightBetaCutoverRunbookExecutor();
+
+      const result = executor.executeRunbook({
+        trialBalanceProof: {
+          openingDebits: Money.from('12500000.00', 'TRY'),
+          openingCredits: Money.from('12500000.00', 'TRY'),
+          elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
+          panoptesOpeningBalance: Money.from('12500000.00', 'TRY'),
+        },
+        roomCountInHouseAndOtbParity: true,
+        physicalKaleJoinCardTestPass: false, // Physical lock failed to accept duplicate key
+        gmp3TestReceiptPass: true,
+        logoKbsHeartbeatPass: true,
+      });
+
+      expect(result.overallStatus).toBe('ABORTED_ROLLBACK');
+      expect(result.goNoGoEvaluation.decision).toBe('NO_GO_ABORT');
+      expect(result.goNoGoEvaluation.checkpoint3KaleJoinCardPass).toBe(false);
+    });
+  });
+});

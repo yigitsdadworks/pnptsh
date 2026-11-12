@@ -39,6 +39,90 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.5)
 
+  packages/connector-logo-rest:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  packages/connector-ota-santsg:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  packages/connector-tr-statutory:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
   packages/contracts:
     dependencies:
       '@panoptes/kernel':
@@ -123,6 +207,59 @@ importers:
       '@types/node':
         specifier: ^22.13.4
         version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  tools/elektra-cutover-cli:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  tools/hil-hardware-simulators:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
       typescript:
         specifier: ^5.7.3
         version: 5.9.3

@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "paths": {
+      "@panoptes/kernel": ["../../packages/kernel/src/index.ts"],
+      "@panoptes/contracts": ["../../packages/contracts/src/index.ts"],
+      "@panoptes/db": ["../../packages/db/src/index.ts"],
+      "@panoptes/domain": ["../../packages/domain/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}

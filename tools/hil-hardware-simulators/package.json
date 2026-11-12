@@ -1,0 +1,23 @@
+{
+  "name": "@panoptes/hil-hardware-simulators",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@panoptes/contracts": "workspace:*",
+    "@panoptes/kernel": "workspace:*",
+    "@panoptes/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "decimal.js": "^10.5.0",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

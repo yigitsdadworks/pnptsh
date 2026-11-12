@@ -1,0 +1,416 @@
+import { describe, it, expect, vi } from 'vitest';
+import { Money, Decimal } from '@panoptes/kernel';
+import {
+  validateTcknChecksum,
+  validatePassport,
+  submitDualKbsNotification,
+  checkKbsPendingEscalations,
+  lookupGibMukellefAlias,
+  lockImmutableEttn,
+  validateHealthTourismCode325Exemption,
+  buildFinalCheckoutInvoice,
+  generateDevremulkCoolingOffGiderPusulasi,
+  IysConsentManager,
+  KbsWanTransmitter,
+  HealthTourismDocuments,
+} from '../index.js';
+
+describe('@panoptes/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
+  // ===========================================================================
+  // 1. Dual KBS Routing, TCKN Checksum & Passport Validation
+  // ===========================================================================
+  describe('1. Dual KBS Jurisdiction Routing & Identity Validation', () => {
+    it('validates Turkish Republic TCKN official checksum algorithm accurately', () => {
+      // Valid algorithmic TCKNs
+      // Let's test standard algorithmic valid TCKNs:
+      // E.g. 10000000146: d1..d9 = 1,0,0,0,0,0,0,0,1. oddSum=2, evenSum=0. d10=((2*7)-0)%10 = 4. sum10=1+0+0+0+0+0+0+0+1+4=6. d11=6.
+      expect(validateTcknChecksum('10000000146')).toBe(true);
+
+      // Invalid TCKNs:
+      expect(validateTcknChecksum('00000000146')).toBe(false); // Starts with 0
+      expect(validateTcknChecksum('10000000147')).toBe(false); // Wrong d11
+      expect(validateTcknChecksum('10000000156')).toBe(false); // Wrong d10
+      expect(validateTcknChecksum('12345')).toBe(false); // Too short
+      expect(validateTcknChecksum('ABCDEFGHIJK')).toBe(false); // Non-digit
+    });
+
+    it('validates foreigner passport and 3-letter nationality code', () => {
+      expect(validatePassport('C12345678', 'DEU')).toBe(true);
+      expect(validatePassport('GB98765432', 'GBR')).toBe(true);
+      expect(validatePassport('123', 'DEU')).toBe(false); // Too short
+      expect(validatePassport('C12345678', 'TUR')).toBe(false); // Turkish citizens cannot use passport in KBS
+      expect(validatePassport('C12345678', 'DE')).toBe(false); // Must be 3-letter ISO
+    });
+
+    it('routes guest notification to EGM Polis with EMNIYET_GENEL_MUDURLUGU tag', async () => {
+      const result = await submitDualKbsNotification({
+        jurisdiction: 'EGM_POLIS',
+        facilityCode: 'FAC-ANTALYA-01',
+        stayId: 'stay-egm-771',
+        roomNumber: '1042',
+        operationType: 'GIRIS',
+        notificationTimestamp: new Date('2026-11-12T14:30:00Z'),
+        guests: [
+          {
+            tcknOrPassport: '10000000146',
+            isTurkishCitizen: true,
+            firstName: 'Ahmet',
+            lastName: 'Yilmaz',
+            birthDate: new Date('1985-05-20'),
+            nationalityCode: 'TUR',
+            gender: 'M',
+          },
+        ],
+      });
+
+      expect(result.jurisdiction).toBe('EGM_POLIS');
+      expect(result.kbsAuthority).toBe('EMNIYET_GENEL_MUDURLUGU');
+      expect(result.xmlPayload).toContain('kbsAuthority="EMNIYET_GENEL_MUDURLUGU"');
+      expect(result.xmlPayload).toContain('<KimlikTuru>TC_KIMLIK_KARTI</KimlikTuru>');
+      expect(result.isCellular4gFallback).toBe(false);
+      expect(result.networkRoute).toBe('PRIMARY_WAN_FIBER');
+    });
+
+    it('routes guest notification to Jandarma with JANDARMA_GENEL_KOMUTANLIGI tag', async () => {
+      const result = await submitDualKbsNotification({
+        jurisdiction: 'JANDARMA',
+        facilityCode: 'FAC-BODRUM-J02',
+        stayId: 'stay-jan-882',
+        roomNumber: 'Villa-7',
+        operationType: 'GIRIS',
+        notificationTimestamp: new Date('2026-11-12T15:00:00Z'),
+        guests: [
+          {
+            tcknOrPassport: 'P98765432',
+            isTurkishCitizen: false,
+            firstName: 'Hans',
+            lastName: 'Mueller',
+            birthDate: new Date('1978-08-14'),
+            nationalityCode: 'DEU',
+            gender: 'M',
+          },
+        ],
+      });
+
+      expect(result.jurisdiction).toBe('JANDARMA');
+      expect(result.kbsAuthority).toBe('JANDARMA_GENEL_KOMUTANLIGI');
+      expect(result.xmlPayload).toContain('kbsAuthority="JANDARMA_GENEL_KOMUTANLIGI"');
+      expect(result.xmlPayload).toContain('<KimlikTuru>YABANCI_PASAPORT</KimlikTuru>');
+    });
+
+    it('enforces accompanied parent/guardian identity registration for minor guests', async () => {
+      await expect(
+        submitDualKbsNotification({
+          jurisdiction: 'EGM_POLIS',
+          facilityCode: 'FAC-01',
+          stayId: 'stay-minor-err',
+          roomNumber: '201',
+          operationType: 'GIRIS',
+          notificationTimestamp: new Date(),
+          guests: [
+            {
+              tcknOrPassport: '10000000146',
+              isTurkishCitizen: true,
+              firstName: 'Can',
+              lastName: 'Yilmaz',
+              birthDate: new Date('2018-06-15'),
+              nationalityCode: 'TUR',
+              gender: 'M',
+              isMinor: true,
+              // Missing parentTcknOrPassport
+            },
+          ],
+        }),
+      ).rejects.toThrow('Minor guest Can Yilmaz must have accompanied parent/guardian identity registered.');
+    });
+  });
+
+  // ===========================================================================
+  // 2. Automatic Secondary 4G Cellular Modem Failover
+  // ===========================================================================
+  describe('2. Automatic 4G Cellular Modem Failover on Primary WAN Timeout', () => {
+    it('automatically switches transmission route to 4G cellular modem on primary timeout', async () => {
+      const mockTransmitter: KbsWanTransmitter = {
+        transmitPrimary: vi.fn().mockRejectedValue(new Error('ETIMEDOUT: Primary Fiber WAN unreachable')),
+        transmitCellular4g: vi.fn().mockResolvedValue({ acknowledged: true, statusCode: 'KBS_4G_ACK_200' }),
+      };
+
+      const result = await submitDualKbsNotification(
+        {
+          jurisdiction: 'JANDARMA',
+          facilityCode: 'FAC-RURAL-03',
+          stayId: 'stay-4g-failover-01',
+          roomNumber: 'Bungalow-3',
+          operationType: 'GIRIS',
+          notificationTimestamp: new Date('2026-11-12T16:00:00Z'),
+          guests: [
+            {
+              tcknOrPassport: '10000000146',
+              isTurkishCitizen: true,
+              firstName: 'Mehmet',
+              lastName: 'Demir',
+              birthDate: new Date('1990-01-01'),
+              nationalityCode: 'TUR',
+              gender: 'M',
+            },
+          ],
+        },
+        mockTransmitter,
+      );
+
+      expect(mockTransmitter.transmitPrimary).toHaveBeenCalledTimes(1);
+      expect(mockTransmitter.transmitCellular4g).toHaveBeenCalledTimes(1);
+      expect(result.isCellular4gFallback).toBe(true);
+      expect(result.networkRoute).toBe('CELLULAR_4G_FAILOVER');
+      expect(result.statusCode).toBe('KBS_4G_ACK_200');
+      expect(result.message).toContain('Successfully failed over to 4G Cellular Modem');
+    });
+  });
+
+  // ===========================================================================
+  // 3. Unacknowledged Rows > 120 Minutes Escalation to P1 Alert (EXEC-01B W06)
+  // ===========================================================================
+  describe('3. KBS Unacknowledged > 120 Minutes Escalation (EXEC-01B W06)', () => {
+    it('escalates unacknowledged rows older than 120 minutes to P1 critical alert under Law 1774', () => {
+      const now = new Date('2026-11-12T18:00:00Z');
+      const pendingRows = [
+        {
+          rowId: 'row-fresh-30m',
+          stayId: 'stay-001',
+          guestName: 'Ali Vural',
+          roomNumber: '101',
+          jurisdiction: 'EGM_POLIS' as const,
+          submittedAt: new Date('2026-11-12T17:30:00Z'), // 30 mins ago
+          acknowledged: false,
+        },
+        {
+          rowId: 'row-stale-135m',
+          stayId: 'stay-002',
+          guestName: 'Serkan Kaya',
+          roomNumber: '202',
+          jurisdiction: 'JANDARMA' as const,
+          submittedAt: new Date('2026-11-12T15:45:00Z'), // 135 mins ago (> 120m)
+          acknowledged: false,
+        },
+        {
+          rowId: 'row-acked-150m',
+          stayId: 'stay-003',
+          guestName: 'Burak Ozturk',
+          roomNumber: '303',
+          jurisdiction: 'EGM_POLIS' as const,
+          submittedAt: new Date('2026-11-12T15:30:00Z'),
+          acknowledged: true, // Acknowledged, no alert
+        },
+      ];
+
+      const alerts = checkKbsPendingEscalations(pendingRows, now);
+
+      expect(alerts).toHaveLength(1);
+      const alert = alerts[0]!;
+      expect(alert.rowId).toBe('row-stale-135m');
+      expect(alert.guestName).toBe('Serkan Kaya');
+      expect(alert.priority).toBe('P1_CRITICAL');
+      expect(alert.statutoryViolationCode).toBe('EXEC-01B_W06_LAW_1774_BREACH');
+      expect(alert.unacknowledgedMinutesDecimal.toNumber()).toBe(135);
+      expect(alert.message).toContain('CRITICAL P1 ALERT');
+      expect(alert.message).toContain('135 minutes');
+    });
+  });
+
+  // ===========================================================================
+  // 4. GİB Mükellef Lookup & Immutable ETTN Locking
+  // ===========================================================================
+  describe('4. GİB Mükellef Alias Resolution & Immutable ETTN Locking', () => {
+    it('resolves corporate VKN to TICARIFATURA and individual TCKN to EARSIVFATURA', () => {
+      const corporate = lookupGibMukellefAlias('3810012345');
+      expect(corporate.isEFaturaRegistered).toBe(true);
+      expect(corporate.documentProfile).toBe('TICARIFATURA');
+      expect(corporate.defaultMailboxAlias).toBe('urn:mail:defaultpk@3810012345.gib.gov.tr');
+
+      const retailGuest = lookupGibMukellefAlias('10000000146');
+      expect(retailGuest.isEFaturaRegistered).toBe(false);
+      expect(retailGuest.documentProfile).toBe('EARSIVFATURA');
+    });
+
+    it('locks immutable ETTN UUIDv4 preserving identical UUID on subsequent calls', () => {
+      const ettn1 = lockImmutableEttn('INV-2026-0001');
+      expect(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ettn1)).toBe(true);
+
+      // Re-invoking with existing ETTN locks and returns identical UUID
+      const ettn2 = lockImmutableEttn('INV-2026-0001', ettn1);
+      expect(ettn2).toBe(ettn1);
+    });
+  });
+
+  // ===========================================================================
+  // 5. Code 325 Health Tourism 8-Document Exemption Gate (KDVK Art. 13/l)
+  // ===========================================================================
+  describe('5. Code 325 (KDVK Art. 13/l) Health Tourism Gate', () => {
+    const valid8Docs: HealthTourismDocuments = {
+      health_tourism_authorization_cert: true,
+      passport_copy: true,
+      inbound_flight_ticket_or_boarding_pass: true,
+      treatment_summary_epicrisis: true,
+      licensed_physician_signature: true,
+      fx_bank_receipt_dab: true,
+      cross_border_payment_proof: true,
+      service_breakdown_detail: true,
+    };
+
+    it('approves Code 325 0% KDV exemption when all 8 statutory documents are present', () => {
+      const result = validateHealthTourismCode325Exemption(valid8Docs);
+      expect(result.isExempt).toBe(true);
+      expect(result.taxExemptionCode).toBe('325');
+      expect(result.statutoryCitation).toContain('3065 sayılı KDVK Madde 13/l');
+      expect(result.missingDocumentKeys).toHaveLength(0);
+    });
+
+    it('blocks Code 325 exemption when even 1 document is missing', () => {
+      const incompleteDocs: HealthTourismDocuments = {
+        ...valid8Docs,
+        fx_bank_receipt_dab: false, // Missing DAB
+      };
+
+      const result = validateHealthTourismCode325Exemption(incompleteDocs);
+      expect(result.isExempt).toBe(false);
+      expect(result.taxExemptionCode).toBeUndefined();
+      expect(result.missingDocumentKeys).toContain('fx_bank_receipt_dab');
+      expect(result.rejectionReason).toContain('Missing 1 statutory health tourism');
+    });
+  });
+
+  // ===========================================================================
+  // 6. Final Checkout Invoice with Prior GMP-3 YN ÖKC Receipt Deduction
+  // ===========================================================================
+  describe('6. Final Checkout Invoice with Prior ÖKC Deduction', () => {
+    it('deducts prior ÖKC cash register receipts on final e-Fatura to eliminate double-taxation', () => {
+      const baseAccommodation = Money.from('20000.00', 'TRY');
+      const priorOkcReceipts = [
+        {
+          receiptNumber: '0042',
+          zNumber: '0189',
+          fiscalDate: new Date('2026-11-10'),
+          receiptMoney: Money.from('3000.00', 'TRY'),
+          kdvMoney: Money.from('300.00', 'TRY'),
+          deviceSerial: 'PAX-A910-001',
+        },
+        {
+          receiptNumber: '0043',
+          zNumber: '0189',
+          fiscalDate: new Date('2026-11-11'),
+          receiptMoney: Money.from('2000.00', 'TRY'),
+          kdvMoney: Money.from('200.00', 'TRY'),
+          deviceSerial: 'PAX-A910-001',
+        },
+      ];
+
+      const invoice = buildFinalCheckoutInvoice({
+        invoiceRef: 'INV-CHECKOUT-7701',
+        guestVknOrTckn: '3810012345',
+        invoiceDate: new Date('2026-11-12'),
+        grossAccommodationBaseMoney: baseAccommodation,
+        statutoryKvRateDecimal: new Decimal('0.02'), // 2% KV
+        statutoryKdvRateDecimal: new Decimal('0.10'), // 10% KDV
+        priorOkcReceipts,
+      });
+
+      // 1. Unadjusted: Base: 20000. KV (2%): 400. KDV (10%): 2000. Total Gross: 22400.
+      expect(invoice.unadjustedGrossMoney.amount.toFixed(2)).toBe('22400.00');
+
+      // 2. Prior ÖKC: 3000 + 2000 = 5000.00 TRY
+      expect(invoice.priorOkcPrepaymentsDeductionMoney.amount.toFixed(2)).toBe('5000.00');
+
+      // 3. Net Payable on final e-Fatura: 22400 - 5000 = 17400.00 TRY
+      expect(invoice.netInvoicePayableMoney.amount.toFixed(2)).toBe('17400.00');
+
+      // 4. Prepayment XML tags generated
+      expect(invoice.ublTrPrepaymentFragments).toHaveLength(2);
+      expect(invoice.ublTrPrepaymentFragments[0]).toContain('<cbc:ID>ÖKC-0042/Z-0189</cbc:ID>');
+      expect(invoice.ublTrPrepaymentFragments[0]).toContain('<cbc:PaidAmount currencyID="TRY">3000.00</cbc:PaidAmount>');
+      expect(invoice.ublTrXmlSummary).toContain('<cbc:PrepaidAmount currencyID="TRY">5000.00</cbc:PrepaidAmount>');
+      expect(invoice.ublTrXmlSummary).toContain('<cbc:PayableAmount currencyID="TRY">17400.00</cbc:PayableAmount>');
+    });
+  });
+
+  // ===========================================================================
+  // 7. Statutory Gider Pusulası for TKHK Art. 50 Devremülk Cooling-Off Refund
+  // ===========================================================================
+  describe('7. Statutory Gider Pusulası for Devremülk Cooling-Off Refund', () => {
+    it('generates statutory Gider Pusulası with 0% withholding for 14-day timeshare withdrawal', () => {
+      const refund = Money.from('75000.00', 'TRY');
+      const gp = generateDevremulkCoolingOffGiderPusulasi({
+        contractNumber: 'DVR-2026-W34-012',
+        contractDate: new Date('2026-11-01'),
+        consumerTckn: '10000000146',
+        consumerName: 'Ahmet Yilmaz',
+        withdrawalNoticeDate: new Date('2026-11-10'), // Day 9 (within 14-day statutory period)
+        refundMoney: refund,
+        returnedPromissoryNotesCount: 12,
+      });
+
+      expect(gp.contractNumber).toBe('DVR-2026-W34-012');
+      expect(gp.refundMoney.amount.toFixed(2)).toBe('75000.00');
+      expect(gp.statutoryWithholdingMoney.amount.toFixed(2)).toBe('0.00');
+      expect(gp.statutoryLegalBasis).toBe('TKHK_ART_50_DEVREMULK_CAYMA_HAKKI');
+      expect(gp.xmlDocument).toContain('6502 sayili TKHK Madde 50 Devremulk Cayma Hakki Iadesi');
+      expect(gp.xmlDocument).toContain('<cbc:PayableAmount currencyID="TRY">75000.00</cbc:PayableAmount>');
+    });
+  });
+
+  // ===========================================================================
+  // 8. Law 6563 İYS (İleti Yönetim Sistemi) Pre-Send Marketing Block
+  // ===========================================================================
+  describe('8. Law 6563 İYS Client & Pre-Send Marketing Block', () => {
+    it('blocks marketing dispatch when recipient has revoked consent (RET) or not found', () => {
+      const iys = new IysConsentManager();
+
+      // Recipient 1 has explicit RET
+      iys.syncConsent({
+        recipientIdentifier: '+905321112233',
+        recipientType: 'BIREYSEL',
+        channel: 'SMS',
+        status: 'RET',
+        consentDate: new Date('2026-11-01'),
+        source: 'RECEPTION',
+      });
+
+      // Recipient 2 has active ONAY
+      iys.syncConsent({
+        recipientIdentifier: '+905329998877',
+        recipientType: 'BIREYSEL',
+        channel: 'SMS',
+        status: 'ONAY',
+        consentDate: new Date('2026-11-05'),
+        source: 'WEB',
+      });
+
+      // Check recipient 1: Must be BLOCKED
+      const query1 = iys.validateMarketingDispatchConsent({
+        recipientIdentifier: '+905321112233',
+        channel: 'SMS',
+        campaignCode: 'BLACK_FRIDAY_EARLY_BIRD',
+      });
+      expect(query1.permitted).toBe(false);
+      expect(query1.status).toBe('RET');
+      expect(query1.restrictionReason).toContain('BLOCKED_BY_IYS_CONSENT');
+
+      // Check recipient 2: Must be PERMITTED
+      const query2 = iys.validateMarketingDispatchConsent({
+        recipientIdentifier: '+905329998877',
+        channel: 'SMS',
+        campaignCode: 'BLACK_FRIDAY_EARLY_BIRD',
+      });
+      expect(query2.permitted).toBe(true);
+      expect(query2.status).toBe('ONAY');
+
+      // Check unverified recipient 3: Must be BLOCKED by default
+      const query3 = iys.validateMarketingDispatchConsent({
+        recipientIdentifier: '+905550001122',
+        channel: 'SMS',
+        campaignCode: 'BLACK_FRIDAY_EARLY_BIRD',
+      });
+      expect(query3.permitted).toBe(false);
+      expect(query3.restrictionReason).toContain('BLOCKED_BY_IYS_CONSENT');
+    });
+  });
+});

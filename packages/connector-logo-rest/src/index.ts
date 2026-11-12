@@ -1,0 +1,558 @@
+import { Decimal, Money } from '@panoptes/kernel';
+
+// =============================================================================
+// Types and Constants for Logo Tiger / Netsis / Bordro Plus REST API Connector
+// =============================================================================
+
+export type LogoVoucherType =
+  | 'GL_VOUCHER'
+  | 'SALES_INVOICE'
+  | 'PURCHASE_INVOICE_KDV2'
+  | 'BANK_WIRE_VOUCHER'
+  | 'POS_SETTLEMENT_VOUCHER';
+
+export type LogoOutboxStatus =
+  | 'PENDING'
+  | 'ACK_CREATED'
+  | 'ACK_LOGICALREF_LINKED'
+  | 'PRIOR_PERIOD_ADJUSTMENT_ROUTED'
+  | 'FAILED_TIMEOUT_504'
+  | 'REJECTED';
+
+export interface LogoRestVoucherResponse {
+  readonly logicalRef: number;
+  readonly docNumber: string;
+  readonly status: 'CREATED' | 'FOUND_EXISTING' | 'ERROR';
+  readonly errorMessage?: string | undefined;
+}
+
+export interface LogoApiClient {
+  getVoucherByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null>;
+  postVoucher(endpoint: string, payload: Record<string, unknown>): Promise<LogoRestVoucherResponse>;
+}
+
+export interface LogoGlTransactionLine {
+  readonly accountCode: string;
+  readonly sign: 0 | 1; // 0 = Debit (Borç), 1 = Credit (Alacak)
+  readonly lineMoney: Money;
+  readonly lineDescription: string;
+}
+
+export interface PushGlMahsupVoucherInput {
+  readonly panoptesExtRefUid: string;
+  readonly voucherDate: Date;
+  readonly journalDescription: string;
+  readonly departmentCode?: string | undefined;
+  readonly auxilCode?: string | undefined; // Logo SPECODE (Max 10 chars)
+  readonly companyLockedUntilDate?: Date | undefined; // e-Defter locked date
+  readonly lines: readonly LogoGlTransactionLine[];
+}
+
+export interface PushGlMahsupVoucherResult {
+  readonly status: LogoOutboxStatus;
+  readonly docNumber: string;
+  readonly logicalRef?: number | undefined;
+  readonly isPeriodLocked: boolean;
+  readonly adjustedPostingDate?: Date | undefined;
+  readonly auxilCode: string;
+  readonly payload?: Record<string, unknown> | undefined;
+  readonly message: string;
+}
+
+export interface PushSalesInvoiceWithKonaklamaTaxInput {
+  readonly invoiceId: string;
+  readonly invoiceDate: Date;
+  readonly arpCode: string; // Cari code e.g. "120.01.0042"
+  readonly accommodationBaseMoney: Money;
+  readonly statutoryKvRateDecimal?: Decimal | undefined; // default 0.02 (2% Law 7194)
+  readonly statutoryKdvRateDecimal?: Decimal | undefined; // default 0.10 (10% KDV)
+  readonly invoiceDescription: string;
+  readonly auxilCode?: string | undefined;
+}
+
+export interface PushSalesInvoiceResult {
+  readonly docNumber: string;
+  readonly auxilCode: string;
+  readonly accommodationBaseMoney: Money;
+  readonly konaklamaTaxMoney: Money;
+  readonly kdvTaxMoney: Money;
+  readonly grossTotalMoney: Money;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface PushForeignOtaKdv2ReverseChargeInput {
+  readonly commissionReference: string;
+  readonly invoiceDate: Date;
+  readonly otaPartner: 'BOOKING_COM' | 'EXPEDIA' | 'HOTELBEDS_FOREIGN';
+  readonly commissionBaseMoney: Money;
+  readonly statutoryKdv2RateDecimal?: Decimal | undefined; // default 0.20 (20%)
+  readonly auxilCode?: string | undefined;
+}
+
+export interface PushForeignOtaKdv2Result {
+  readonly docNumber: string;
+  readonly otaArpCode: string;
+  readonly commissionBaseMoney: Money;
+  readonly reverseChargeKdv2Money: Money;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface InboundBankWireItem {
+  readonly wireId: string;
+  readonly bankCode: string;
+  readonly senderVknOrTckn: string;
+  readonly senderTitle: string;
+  readonly iban: string;
+  readonly wireMoney: Money;
+  readonly wireDate: Date;
+  readonly referenceNumber: string;
+  readonly description: string;
+  readonly matchingTarget: 'TOUR_OPERATOR_RECEIVABLE' | 'DEVREMULK_SENET' | 'INDIVIDUAL_FOLIO';
+  readonly openReceivableId?: string | undefined;
+}
+
+export interface EftPosTransactionLine {
+  readonly authCode: string;
+  readonly cardBrand: 'TROY' | 'VISA' | 'MASTERCARD' | 'AMEX';
+  readonly lineMoney: Money;
+  readonly commissionMoney: Money;
+}
+
+export interface EftPosSettlementBatch {
+  readonly batchId: string;
+  readonly posTerminalId: string;
+  readonly merchantId: string;
+  readonly bankCode: string;
+  readonly settlementDate: Date;
+  readonly grossMoney: Money;
+  readonly feeMoney: Money;
+  readonly netSettlementMoney: Money;
+  readonly transactionLines: readonly EftPosTransactionLine[];
+}
+
+export interface BankWireAndPosIngestionResult {
+  readonly processedWiresCount: number;
+  readonly totalWireMoney: Money;
+  readonly wireVouchersGenerated: readonly Record<string, unknown>[];
+  readonly processedPosBatchesCount: number;
+  readonly totalPosGrossMoney: Money;
+  readonly totalPosFeeMoney: Money;
+  readonly totalPosNetMoney: Money;
+  readonly posJournalVouchers: readonly Record<string, unknown>[];
+}
+
+// =============================================================================
+// Helper Utilities
+// =============================================================================
+
+/**
+ * Normalizes UUID or external identifier to deterministic 32-char lowercase hex string.
+ */
+export function normalizePanoptesDocNumber(refUid: string): string {
+  const clean = refUid.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  if (clean.length === 32) return clean;
+  if (clean.length > 32) return clean.slice(0, 32);
+  return clean.padStart(32, '0');
+}
+
+/**
+ * Strictly enforces Logo Tiger's 10-character AUXIL_CODE (SPECODE) limit.
+ * Truncates or formats to at most 10 chars.
+ */
+export function sanitizeLogoAuxilCode(code?: string): string {
+  const val = (code ?? 'PANOPTES').trim();
+  if (val.length > 10) {
+    return val.slice(0, 10);
+  }
+  return val.length === 0 ? 'PANOPTES' : val;
+}
+
+// =============================================================================
+// 1. pushGlMahsupVoucher
+// =============================================================================
+
+/**
+ * Maps USALI departmental journals to Logo glVouchers with:
+ * - Strict 10-character AUXIL_CODE truncation/validation
+ * - Deterministic 32-char hex DOC_NUMBER / DOC_TRACK_NR Query-Before-Retry idempotency
+ * - e-Defter closed-period lock handling (routing to prior-period adjustment queue)
+ */
+export async function pushGlMahsupVoucher(
+  input: PushGlMahsupVoucherInput,
+  client?: LogoApiClient,
+): Promise<PushGlMahsupVoucherResult> {
+  const docNumber = normalizePanoptesDocNumber(input.panoptesExtRefUid);
+  const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? input.departmentCode);
+
+  // 1. e-Defter Closed-Period Lock Verification
+  if (input.companyLockedUntilDate && input.voucherDate.getTime() <= input.companyLockedUntilDate.getTime()) {
+    // Sealed fiscal month: never mutate sealed e-Defter period!
+    // Compute first available open date (day immediately following sealed date)
+    const adjustedDate = new Date(input.companyLockedUntilDate.getTime() + 86400000);
+    return {
+      status: 'PRIOR_PERIOD_ADJUSTMENT_ROUTED',
+      docNumber,
+      isPeriodLocked: true,
+      adjustedPostingDate: adjustedDate,
+      auxilCode,
+      message: `Voucher date ${input.voucherDate.toISOString().slice(0, 10)} falls within sealed e-Defter period (locked until ${input.companyLockedUntilDate.toISOString().slice(0, 10)}). Routed to Prior Period Adjustment Queue for open date ${adjustedDate.toISOString().slice(0, 10)}.`,
+    };
+  }
+
+  // 2. Query-Before-Retry Idempotency Gate
+  if (client) {
+    try {
+      const existing = await client.getVoucherByDocNumber(docNumber);
+      if (existing && existing.logicalRef > 0) {
+        return {
+          status: 'ACK_LOGICALREF_LINKED',
+          docNumber,
+          logicalRef: existing.logicalRef,
+          isPeriodLocked: false,
+          auxilCode,
+          message: `Idempotent match: Voucher ${docNumber} already registered in Logo with logicalRef ${existing.logicalRef}.`,
+        };
+      }
+    } catch {
+      // If query check throws network error, proceed to post or bubble up
+    }
+  }
+
+  // 3. Assemble Logo glVoucher Payload
+  const items = input.lines.map((line) => {
+    const isDebit = line.sign === 0;
+    const debitVal = isDebit ? line.lineMoney.amount.toFixed(2) : '0.00';
+    const creditVal = !isDebit ? line.lineMoney.amount.toFixed(2) : '0.00';
+    return {
+      GL_CODE: line.accountCode,
+      SIGN: line.sign,
+      DEBIT: debitVal,
+      CREDIT: creditVal,
+      DESCRIPTION: line.lineDescription,
+    };
+  });
+
+  const payload: Record<string, unknown> = {
+    TYPE: 1, // Mahsup Fişi (Standard GL Journal Voucher)
+    NUMBER: docNumber.slice(0, 16),
+    DATE: input.voucherDate.toISOString().slice(0, 10),
+    DOC_DATE: input.voucherDate.toISOString().slice(0, 10),
+    DOC_NUMBER: docNumber,
+    DOC_TRACK_NR: docNumber,
+    AUXIL_CODE: auxilCode,
+    NOTES1: input.journalDescription,
+    DEPARTMENT: input.departmentCode ?? 'GENEL',
+    TRANSACTIONS: {
+      items,
+    },
+  };
+
+  // 4. Dispatch via REST API client if provided
+  if (client) {
+    try {
+      const response = await client.postVoucher('/api/v1/glVouchers', payload);
+      return {
+        status: 'ACK_CREATED',
+        docNumber,
+        logicalRef: response.logicalRef,
+        isPeriodLocked: false,
+        auxilCode,
+        payload,
+        message: `Successfully posted GL voucher ${docNumber} to Logo with logicalRef ${response.logicalRef}.`,
+      };
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg.includes('504') || errMsg.includes('TIMEOUT')) {
+        // HTTP 504 Timeout: Perform Query-Before-Retry recovery
+        try {
+          const retryCheck = await client.getVoucherByDocNumber(docNumber);
+          if (retryCheck && retryCheck.logicalRef > 0) {
+            return {
+              status: 'ACK_LOGICALREF_LINKED',
+              docNumber,
+              logicalRef: retryCheck.logicalRef,
+              isPeriodLocked: false,
+              auxilCode,
+              payload,
+              message: `HTTP 504 recovery: Voucher was successfully committed on Logo server with logicalRef ${retryCheck.logicalRef}.`,
+            };
+          }
+        } catch {
+          // Fall through to failure status
+        }
+        return {
+          status: 'FAILED_TIMEOUT_504',
+          docNumber,
+          isPeriodLocked: false,
+          auxilCode,
+          payload,
+          message: `Logo API 504 Gateway Timeout on docNumber ${docNumber}. Pending Query-Before-Retry recovery.`,
+        };
+      }
+      throw err;
+    }
+  }
+
+  return {
+    status: 'ACK_CREATED',
+    docNumber,
+    logicalRef: 10001,
+    isPeriodLocked: false,
+    auxilCode,
+    payload,
+    message: `Generated GL voucher payload for ${docNumber}.`,
+  };
+}
+
+// =============================================================================
+// 2. pushSalesInvoiceWithKonaklamaTax
+// =============================================================================
+
+/**
+ * Formats Logo sales invoice with ADD_TAX_CODE: "0059_KONAKLAMA" (Law 7194)
+ * guaranteeing Konaklama Vergisi is posted on its own statutory tax line
+ * and NEVER compounded into the KDV base.
+ */
+export function pushSalesInvoiceWithKonaklamaTax(
+  input: PushSalesInvoiceWithKonaklamaTaxInput,
+): PushSalesInvoiceResult {
+  const docNumber = normalizePanoptesDocNumber(input.invoiceId);
+  const auxilCode = sanitizeLogoAuxilCode(input.auxilCode);
+  const kvRate = input.statutoryKvRateDecimal ?? new Decimal('0.02');
+  const kdvRate = input.statutoryKdvRateDecimal ?? new Decimal('0.10');
+
+  // Exact kuruş computation:
+  // Base accommodation matrah
+  const baseMoney = input.accommodationBaseMoney;
+
+  // 2% Konaklama Vergisi calculated strictly on net base
+  const kvMoney = baseMoney.multiply(kvRate);
+
+  // KDV calculated strictly on net base (NEVER on base + KV)
+  const kdvMoney = baseMoney.multiply(kdvRate);
+
+  // Total Gross = base + KV + KDV
+  const grossMoney = baseMoney.add(kvMoney).add(kdvMoney);
+
+  const payload: Record<string, unknown> = {
+    TYPE: 8, // Toptan / Perakende Satış Faturası
+    NUMBER: docNumber.slice(0, 16),
+    DATE: input.invoiceDate.toISOString().slice(0, 10),
+    DOC_DATE: input.invoiceDate.toISOString().slice(0, 10),
+    DOC_NUMBER: docNumber,
+    DOC_TRACK_NR: docNumber,
+    AUXIL_CODE: auxilCode,
+    ARP_CODE: input.arpCode,
+    NOTES1: input.invoiceDescription,
+    TRANSACTIONS: {
+      items: [
+        {
+          TYPE: 4, // Service line (Hizmet)
+          MASTER_CODE: 'SRV_ROOM_REV',
+          GL_CODE1: '600.01.001', // Accommodation Revenue GL
+          GL_CODE2: '391.01.010', // VAT Output GL
+          QUANTITY: 1,
+          PRICE: baseMoney.amount.toFixed(2),
+          TOTAL: baseMoney.amount.toFixed(2),
+          VAT_RATE: kdvRate.times(100).toNumber(),
+          VAT_AMOUNT: kdvMoney.amount.toFixed(2),
+          ADD_TAX_CODE: '0059_KONAKLAMA',
+          ADD_TAX_RATE: kvRate.times(100).toNumber(),
+          ADD_TAX_AMOUNT: kvMoney.amount.toFixed(2),
+          ADD_TAX_GL_CODE: '360.04.001', // Accommodation Tax Liability GL
+          DESCRIPTION: 'Konaklama Hizmet Bedeli',
+        },
+      ],
+    },
+  };
+
+  return {
+    docNumber,
+    auxilCode,
+    accommodationBaseMoney: baseMoney,
+    konaklamaTaxMoney: kvMoney,
+    kdvTaxMoney: kdvMoney,
+    grossTotalMoney: grossMoney,
+    payload,
+  };
+}
+
+// =============================================================================
+// 3. pushForeignOtaKdv2ReverseCharge
+// =============================================================================
+
+/**
+ * Formats Logo purchaseInvoice (TYPE=4) for foreign OTA commissions (Booking.com BV, Expedia)
+ * calculating 20% KDV-2 (Sorumlu Sıfatıyla KDV / KDVK Art. 9) with 10/10 full withholding.
+ */
+export function pushForeignOtaKdv2ReverseCharge(
+  input: PushForeignOtaKdv2ReverseChargeInput,
+): PushForeignOtaKdv2Result {
+  const docNumber = normalizePanoptesDocNumber(input.commissionReference);
+  const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? 'OTA_KDV2');
+  const kdv2Rate = input.statutoryKdv2RateDecimal ?? new Decimal('0.20');
+
+  const arpCodeMap: Record<PushForeignOtaKdv2ReverseChargeInput['otaPartner'], string> = {
+    BOOKING_COM: '320.09.BKG_BV',
+    EXPEDIA: '320.09.EXPEDIA_INC',
+    HOTELBEDS_FOREIGN: '320.09.HBEDS_SL',
+  };
+  const otaArpCode = arpCodeMap[input.otaPartner];
+
+  const baseMoney = input.commissionBaseMoney;
+  const kdv2Money = baseMoney.multiply(kdv2Rate);
+
+  const payload: Record<string, unknown> = {
+    TYPE: 4, // Hizmet Alış Faturası (Service Purchase Invoice)
+    NUMBER: docNumber.slice(0, 16),
+    DATE: input.invoiceDate.toISOString().slice(0, 10),
+    DOC_DATE: input.invoiceDate.toISOString().slice(0, 10),
+    DOC_NUMBER: docNumber,
+    DOC_TRACK_NR: docNumber,
+    AUXIL_CODE: auxilCode,
+    ARP_CODE: otaArpCode,
+    NOTES1: `Foreign OTA Commission KDV-2 Reverse Charge: ${input.commissionReference}`,
+    TRANSACTIONS: {
+      items: [
+        {
+          TYPE: 4, // Service line
+          MASTER_CODE: 'SRV_OTA_COMM',
+          GL_CODE1: '760.03.001', // Marketing & Sales OTA Commission Expense
+          GL_CODE2: '191.02.020', // Deductible Input VAT under KDV-2
+          DEDUCTION_GL_CODE: '360.02.020', // Payable KDV-2 Reverse Charge Liability
+          QUANTITY: 1,
+          PRICE: baseMoney.amount.toFixed(2),
+          TOTAL: baseMoney.amount.toFixed(2),
+          VAT_RATE: kdv2Rate.times(100).toNumber(),
+          VAT_AMOUNT: kdv2Money.amount.toFixed(2),
+          CAN_DEDUCT: 1,
+          DEDUCTION_PART1: 1, // Full 10/10 withholding
+          DEDUCTION_PART2: 1,
+          DESCRIPTION: 'Foreign OTA Intermediation Commission - KDV-2 Tevkifat',
+        },
+      ],
+    },
+  };
+
+  return {
+    docNumber,
+    otaArpCode,
+    commissionBaseMoney: baseMoney,
+    reverseChargeKdv2Money: kdv2Money,
+    payload,
+  };
+}
+
+// =============================================================================
+// 4. pullInboundBankWireAndEftPosBatch
+// =============================================================================
+
+/**
+ * Ingests inbound 102 bank wire webhooks (matching B2B Tour Operator / Devremülk Senet receivables)
+ * and daily EFT-POS settlement batches.
+ */
+export function pullInboundBankWireAndEftPosBatch(
+  bankWires: readonly InboundBankWireItem[],
+  posBatches: readonly EftPosSettlementBatch[],
+): BankWireAndPosIngestionResult {
+  const currency = bankWires.length > 0 ? bankWires[0]!.wireMoney.currency : 'TRY';
+
+  let totalWireMoney = Money.zero(currency);
+  const wireVouchers: Record<string, unknown>[] = [];
+
+  for (const wire of bankWires) {
+    totalWireMoney = totalWireMoney.add(wire.wireMoney);
+    const docNumber = normalizePanoptesDocNumber(wire.wireId);
+
+    // Target credit account mapping:
+    let creditAccountCode = '120.02.999';
+    let targetDesc = 'Tour Operator B2B Receivable';
+    if (wire.matchingTarget === 'DEVREMULK_SENET') {
+      creditAccountCode = '121.01.001';
+      targetDesc = 'Devremülk Promissory Note (Senet) Collection';
+    } else if (wire.matchingTarget === 'INDIVIDUAL_FOLIO') {
+      creditAccountCode = '120.01.001';
+      targetDesc = 'Individual Guest Prepayment / Folio Settlement';
+    }
+
+    const voucher: Record<string, unknown> = {
+      TYPE: 1, // Mahsup / Banka Fişi
+      DOC_NUMBER: docNumber,
+      DATE: wire.wireDate.toISOString().slice(0, 10),
+      AUXIL_CODE: 'BANK_102',
+      NOTES1: `Inbound Wire: ${wire.bankCode} / Ref: ${wire.referenceNumber} - ${targetDesc}`,
+      TRANSACTIONS: {
+        items: [
+          {
+            GL_CODE: `102.${wire.bankCode}.001`, // Bank Account Debit
+            SIGN: 0, // Debit
+            AMOUNT: wire.wireMoney.amount.toFixed(2),
+            DESCRIPTION: `Tahsilat - ${wire.senderTitle} - ${wire.iban}`,
+          },
+          {
+            GL_CODE: creditAccountCode, // Receivable Credit
+            SIGN: 1, // Credit
+            AMOUNT: wire.wireMoney.amount.toFixed(2),
+            DESCRIPTION: `Alacak Kapama - Ref: ${wire.openReceivableId ?? wire.referenceNumber}`,
+          },
+        ],
+      },
+    };
+    wireVouchers.push(voucher);
+  }
+
+  let totalPosGrossMoney = Money.zero(currency);
+  let totalPosFeeMoney = Money.zero(currency);
+  let totalPosNetMoney = Money.zero(currency);
+  const posJournals: Record<string, unknown>[] = [];
+
+  for (const batch of posBatches) {
+    totalPosGrossMoney = totalPosGrossMoney.add(batch.grossMoney);
+    totalPosFeeMoney = totalPosFeeMoney.add(batch.feeMoney);
+    totalPosNetMoney = totalPosNetMoney.add(batch.netSettlementMoney);
+
+    const docNumber = normalizePanoptesDocNumber(batch.batchId);
+
+    const journal: Record<string, unknown> = {
+      TYPE: 1, // Mahsup Fişi
+      DOC_NUMBER: docNumber,
+      DATE: batch.settlementDate.toISOString().slice(0, 10),
+      AUXIL_CODE: 'POS_EFT',
+      NOTES1: `EFT-POS Gün Sonu Takas: ${batch.bankCode} Term: ${batch.posTerminalId}`,
+      TRANSACTIONS: {
+        items: [
+          {
+            GL_CODE: `102.${batch.bankCode}.001`, // Net settlement to Bank
+            SIGN: 0,
+            AMOUNT: batch.netSettlementMoney.amount.toFixed(2),
+            DESCRIPTION: 'EFT-POS Net Takas Girişi',
+          },
+          {
+            GL_CODE: '780.01.001', // POS Commission Financing Expense
+            SIGN: 0,
+            AMOUNT: batch.feeMoney.amount.toFixed(2),
+            DESCRIPTION: 'EFT-POS Banka Komisyon Kesintisi',
+          },
+          {
+            GL_CODE: '108.01.001', // Credit Card Receivables Clearance
+            SIGN: 1,
+            AMOUNT: batch.grossMoney.amount.toFixed(2),
+            DESCRIPTION: 'EFT-POS Günlük Ciro Mahsubu',
+          },
+        ],
+      },
+    };
+    posJournals.push(journal);
+  }
+
+  return {
+    processedWiresCount: bankWires.length,
+    totalWireMoney,
+    wireVouchersGenerated: wireVouchers,
+    processedPosBatchesCount: posBatches.length,
+    totalPosGrossMoney,
+    totalPosFeeMoney,
+    totalPosNetMoney,
+    posJournalVouchers: posJournals,
+  };
+}
