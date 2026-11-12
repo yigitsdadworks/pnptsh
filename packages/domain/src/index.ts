@@ -20,3 +20,5 @@ export * from './operations/spa-timeshare-pos-wms-engine.js';
 export * from './integrations/logo-gib-kbs-bridge.js';
 export * from './intelligence/panoptesh-plane-and-copilot.js';
 export * from './reports/step6-report-formula-engine.js';
+export * from './reports/complete-32-report-families-engine.js';
+export * from './reports/statutory-document-generators.js';
