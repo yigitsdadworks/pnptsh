@@ -2,10 +2,20 @@ import { defineConfig, defaultExclude } from 'vitest/config';
 import path from 'path';
 
 export default defineConfig({
+  esbuild: {
+    jsx: 'transform',
+    jsxFactory: 'h',
+    jsxFragment: 'Fragment',
+  },
   test: {
     globals: true,
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'apps/**/*.test.ts', 'tools/**/*.test.ts'],
+    include: [
+      'tests/**/*.test.{ts,tsx}',
+      'packages/**/*.test.{ts,tsx}',
+      'apps/**/*.test.{ts,tsx}',
+      'tools/**/*.test.{ts,tsx}',
+    ],
     exclude: [...defaultExclude, 'tests/e2e/**'],
     passWithNoTests: true,
     fileParallelism: false,
@@ -25,6 +35,7 @@ export default defineConfig({
       '@panoptesh/web-enterprise': path.resolve(__dirname, './apps/web-enterprise/src'),
       '@panoptesh/pos-kds-terminal': path.resolve(__dirname, './apps/pos-kds-terminal/src'),
       '@panoptesh/staff-mobile-pwa': path.resolve(__dirname, './apps/staff-mobile-pwa/src'),
+      '@panoptesh/guest-owner-superapp': path.resolve(__dirname, './apps/guest-owner-superapp/src'),
       '@panoptesh/elektra-cutover-cli': path.resolve(__dirname, './tools/elektra-cutover-cli/src'),
       '@panoptesh/hil-hardware-simulators': path.resolve(__dirname, './tools/hil-hardware-simulators/src'),
     },

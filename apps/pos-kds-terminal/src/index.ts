@@ -718,3 +718,6 @@ export class CoursePacedKitchenKdsController {
     return recommendations;
   }
 }
+
+export * from './screens/PosAndKdsScreens.js';
+

@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@panoptesh/ui": ["../../packages/ui/src/index.ts"],
       "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
       "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"],
       "@panoptesh/domain": ["../../packages/domain/src/index.ts"],

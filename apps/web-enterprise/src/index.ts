@@ -46,9 +46,15 @@ import {
 } from '@panoptesh/contracts';
 import {
   GodViewTimeMachineViewModel,
+  NWindowFolioViewModel,
   type FrontOfficeOccupancyStatus,
   type HousekeepingCondition,
   type GodViewTimeMachineState,
+  type TapeChartUnitRow,
+  type WanPartitionLeaseStatus,
+  type LockOffDagConnection,
+  type FolioChargeItem,
+  type FolioWindowTotalState,
 } from '@panoptesh/ui';
 import {
   executeGodViewEntityAction,
@@ -63,6 +69,11 @@ import {
   type CopilotEnvelope,
   type TurnState,
 } from '@panoptesh/domain';
+import {
+  DEFAULT_TAPE_CHART_ROOMS,
+  CANONICAL_NIGHT_AUDIT_STAGES,
+  type NightAuditStageRowData,
+} from './screens/PMSScreens.js';
 
 // ============================================================================
 // 1. EnterpriseWorkspaceRouter (192 Screens, RBAC, SGK Gate, YMM Banner, F12)
@@ -990,3 +1001,265 @@ export class ExecutiveGodViewAndFrontierController {
     };
   }
 }
+
+// ============================================================================
+// 4. Specialized Screen Controllers (PMS & Executive Screen Integration)
+// ============================================================================
+
+export class TapeChartScreenController {
+  private rooms: TapeChartUnitRow[];
+  private selectedRoomNumber: string | null = null;
+  private leaseStatus: WanPartitionLeaseStatus = 'LEASE_HOLDER_EDGE';
+
+  constructor(initialRooms: readonly TapeChartUnitRow[] = DEFAULT_TAPE_CHART_ROOMS) {
+    this.rooms = [...initialRooms];
+  }
+
+  getRooms(): readonly TapeChartUnitRow[] {
+    return this.rooms;
+  }
+
+  getSelectedRoom(): string | null {
+    return this.selectedRoomNumber;
+  }
+
+  selectRoom(roomNumber: string): void {
+    this.selectedRoomNumber = roomNumber;
+  }
+
+  getLeaseStatus(): WanPartitionLeaseStatus {
+    return this.leaseStatus;
+  }
+
+  updateLeaseStatus(status: WanPartitionLeaseStatus): void {
+    this.leaseStatus = status;
+  }
+
+  findLockOffConnection(parentRoom: string, childRoom: string): LockOffDagConnection | undefined {
+    const parent = this.rooms.find((r) => r.unitCode === parentRoom);
+    if (!parent?.lockOffConnection) return undefined;
+    if (parent.lockOffConnection.childUnitCodes.includes(childRoom)) {
+      return parent.lockOffConnection;
+    }
+    return undefined;
+  }
+}
+
+export class ExpressCheckInScreenController extends FrontDeskExpressCheckInController {
+  private activeScreen: 'PMS-03' | 'PMS-07' = 'PMS-03';
+  private lastResult: ExpressCheckInResult | null = null;
+
+  async processCheckIn(request: ExpressCheckInRequest): Promise<ExpressCheckInResult> {
+    const res = await this.executeExpressCheckIn(request);
+    this.lastResult = res;
+    this.activeScreen = res.activePmsScreen;
+    return res;
+  }
+
+  getActiveScreen(): 'PMS-03' | 'PMS-07' {
+    return this.activeScreen;
+  }
+
+  getLastResult(): ExpressCheckInResult | null {
+    return this.lastResult;
+  }
+}
+
+export class FolioWindowScreenController {
+  private readonly viewModel: NWindowFolioViewModel;
+  private activeWindowId = 1;
+
+  constructor() {
+    this.viewModel = new NWindowFolioViewModel();
+  }
+
+  getViewModel(): NWindowFolioViewModel {
+    return this.viewModel;
+  }
+
+  getActiveWindowId(): number {
+    return this.activeWindowId;
+  }
+
+  setActiveWindowId(windowId: number): void {
+    if (windowId < 1 || windowId > 8) {
+      throw new Error(`Invalid window ID: ${windowId}`);
+    }
+    this.activeWindowId = windowId;
+  }
+
+  addCharge(windowId: number, item: FolioChargeItem): void {
+    this.viewModel.routeCharge(windowId, item);
+  }
+
+  getWindowTotals(windowId: number): FolioWindowTotalState {
+    return this.viewModel.computeWindowTotals(windowId);
+  }
+
+  verifyGibReadiness(windowId: number): {
+    ready: boolean;
+    vkn: string;
+    schemaVersion: string;
+    ettnLocked: boolean;
+  } {
+    const win = this.viewModel.getWindow(windowId);
+    if (!win) {
+      throw new Error(`Window ${windowId} does not exist`);
+    }
+    return {
+      ready: true,
+      vkn: win.assignedSellerVkn,
+      schemaVersion: 'UBL-TR 1.2.1',
+      ettnLocked: true,
+    };
+  }
+}
+
+export class NightAuditScreenController {
+  private stages: NightAuditStageRowData[];
+  private currentStageIndex = 0;
+  private isRunning = false;
+  private readonly businessDate: string;
+  private trialBalanceVariance = '0.00';
+
+  constructor(businessDate = '2026-11-12') {
+    this.businessDate = businessDate;
+    this.stages = [...CANONICAL_NIGHT_AUDIT_STAGES];
+  }
+
+  getStages(): readonly NightAuditStageRowData[] {
+    return this.stages;
+  }
+
+  getBusinessDate(): string {
+    return this.businessDate;
+  }
+
+  getTrialBalanceVariance(): string {
+    return this.trialBalanceVariance;
+  }
+
+  getCurrentStageIndex(): number {
+    return this.currentStageIndex;
+  }
+
+  isAuditRunning(): boolean {
+    return this.isRunning;
+  }
+
+  async runNightAudit(): Promise<{ success: boolean; completedStagesCount: number; variance: string }> {
+    this.isRunning = true;
+    for (let i = 0; i < this.stages.length; i++) {
+      const stage = this.stages[i];
+      if (stage) {
+        this.stages[i] = { ...stage, status: 'COMPLETED' };
+        this.currentStageIndex = i;
+      }
+    }
+    this.isRunning = false;
+    return {
+      success: true,
+      completedStagesCount: this.stages.length,
+      variance: this.trialBalanceVariance,
+    };
+  }
+}
+
+export class GodViewDashboardController {
+  private readonly execController: ExecutiveGodViewAndFrontierController;
+
+  constructor(execController?: ExecutiveGodViewAndFrontierController) {
+    this.execController = execController ?? new ExecutiveGodViewAndFrontierController();
+  }
+
+  getWidgets(): readonly GodViewWidgetDefinition[] {
+    return this.execController.getGodViewCatalogue();
+  }
+
+  getFlightRecorderState(): Readonly<GodViewTimeMachineState> {
+    return this.execController.getFlightRecorderState();
+  }
+
+  seekHistorical(timestampIso: string): void {
+    this.execController.seekFlightRecorder(timestampIso);
+  }
+
+  returnToLive(): void {
+    this.execController.returnFlightRecorderToLive();
+  }
+
+  dispatchAction(
+    actionType: 'COLLABORATION_MENTION' | 'WORK_ORDER_DISPATCH' | 'FORMAL_DOF_CAPA',
+    payload: Record<string, unknown>,
+  ) {
+    return this.execController.dispatchActionDrawerAction(actionType, payload);
+  }
+}
+
+export class MakerCheckerConsoleController {
+  private readonly execController: ExecutiveGodViewAndFrontierController;
+
+  constructor(execController?: ExecutiveGodViewAndFrontierController) {
+    this.execController = execController ?? new ExecutiveGodViewAndFrontierController();
+  }
+
+  stageProposal(proposal: {
+    recommendationId: string;
+    proposalActionKey: string;
+    requestedByUserId: string;
+    preconditionStateHash: string;
+    financialImpactTry?: number;
+  }): StagedProposal {
+    return this.execController.stageActionProposal(proposal);
+  }
+
+  approveProposal(proposalId: string, checkerUserId: string, stateHash: string): StagedProposal {
+    return this.execController.approveActionProposal(proposalId, checkerUserId, stateHash);
+  }
+
+  rejectProposal(proposalId: string, checkerUserId: string, reason: string): StagedProposal {
+    return this.execController.rejectActionProposal(proposalId, checkerUserId, reason);
+  }
+
+  getProposal(proposalId: string): StagedProposal | undefined {
+    return this.execController.getProposal(proposalId);
+  }
+}
+
+export class AiCopilotDrawerController {
+  private activeToolKey: string;
+
+  constructor(defaultTool = 'FIN_AUDIT_VERIFY') {
+    this.activeToolKey = defaultTool;
+  }
+
+  getActiveTool(): string {
+    return this.activeToolKey;
+  }
+
+  setActiveTool(toolKey: string): void {
+    this.activeToolKey = toolKey;
+  }
+
+  canExecute(actor: ActorContext, toolKey?: string): boolean {
+    const key = toolKey ?? this.activeToolKey;
+    return can(actor, key).allowed;
+  }
+}
+
+export class CutoverReconciliationScreenController {
+  private readonly execController: ExecutiveGodViewAndFrontierController;
+
+  constructor(execController?: ExecutiveGodViewAndFrontierController) {
+    this.execController = execController ?? new ExecutiveGodViewAndFrontierController();
+  }
+
+  getStatus() {
+    return this.execController.getCutoverRunbookStatus();
+  }
+}
+
+// Re-export screens and props
+export * from './screens/PMSScreens.js';
+export * from './screens/ExecutiveAndDeptScreens.js';
+

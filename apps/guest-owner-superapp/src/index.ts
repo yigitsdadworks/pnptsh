@@ -795,3 +795,6 @@ export class InStayGuestWalletAndSpaController {
     return this.iysPreferences.get(guestId) ?? [];
   }
 }
+
+export * from './screens/GuestSuperAppScreens.js';
+

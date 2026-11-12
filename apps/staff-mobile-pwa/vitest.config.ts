@@ -2,6 +2,11 @@ import { defineConfig } from 'vitest/config';
 import path from 'path';
 
 export default defineConfig({
+  esbuild: {
+    jsx: 'transform',
+    jsxFactory: 'h',
+    jsxFragment: 'Fragment',
+  },
   test: {
     globals: true,
     environment: 'node',
@@ -10,6 +15,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      '@panoptesh/ui': path.resolve(__dirname, '../../packages/ui/src/index.ts'),
       '@panoptesh/kernel': path.resolve(__dirname, '../../packages/kernel/src/index.ts'),
       '@panoptesh/contracts': path.resolve(__dirname, '../../packages/contracts/src/index.ts'),
       '@panoptesh/domain': path.resolve(__dirname, '../../packages/domain/src/index.ts'),

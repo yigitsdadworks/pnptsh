@@ -3,10 +3,14 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@panoptesh/ui": ["./src/index.ts"],
       "@panoptesh/kernel": ["../kernel/src/index.ts"],
       "@panoptesh/contracts": ["../contracts/src/index.ts"],
       "@panoptesh/db": ["../db/src/index.ts"],
-      "@panoptesh/domain": ["../domain/src/index.ts"]
+      "@panoptesh/domain": ["../domain/src/index.ts"],
+      "@panoptesh/pos-kds-terminal": ["../../apps/pos-kds-terminal/src/index.ts"],
+      "@panoptesh/staff-mobile-pwa": ["../../apps/staff-mobile-pwa/src/index.ts"],
+      "@panoptesh/guest-owner-superapp": ["../../apps/guest-owner-superapp/src/index.ts"]
     }
   },
   "include": ["src/**/*"]
