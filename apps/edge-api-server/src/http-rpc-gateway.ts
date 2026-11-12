@@ -728,10 +728,11 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 2. /workflows/:workflowName Integrated Workflows
+    // 2. /workflows/:workflowName or /api/workflows/:workflowName Integrated Workflows
     // -------------------------------------------------------------------------
-    if (path.startsWith('/workflows/')) {
-      const workflowName = path.slice('/workflows/'.length);
+    if (path.startsWith('/workflows/') || path.startsWith('/api/workflows/')) {
+      const prefix = path.startsWith('/api/workflows/') ? '/api/workflows/' : '/workflows/';
+      const workflowName = path.slice(prefix.length);
       return this.handleWorkflow(workflowName, req);
     }
 

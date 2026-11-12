@@ -1,0 +1,1081 @@
+/**
+ * @panoptesh/web-enterprise — Unified Browser Portal & HTTP Server
+ *
+ * Provides:
+ * 1. resolveDedicatedScreenVNode:
+ *    - Maps all canonical screenIds and appSuites to rich dedicated .tsx screens.
+ *    - Falls back to UniversalScreenWorkspace for any other screenId in SCREEN_CATALOGUE (192 total screens).
+ * 2. PanopteshUnifiedPortalApp:
+ *    - Complete enterprise shell with top suite switcher, WAN Partition status bar,
+ *      Cmd+K Omnibox jumper, 192-screen department explorer + 32 report families sidebar,
+ *      and active screen viewport.
+ * 3. renderPortalDocumentHtml:
+ *    - Deterministic server-rendered HTML document with high-contrast slate ERP CSS,
+ *      semantic dark theme, and client-side keyboard shortcut (Cmd/Ctrl+K) enhancers.
+ * 4. createPanopteshPortalServer:
+ *    - Zero-dependency node:http portal server handling:
+ *      - GET / and GET /portal (HTML)
+ *      - GET /api/healthz (JSON edge health telemetry)
+ *      - GET /api/screens (JSON 192-screen & 32-report manifest)
+ *      - POST /api/workflows/* and GET /api/workflows/* (forwards to EdgeHttpRpcGateway)
+ *      - POST /api/trpc/* and GET /api/trpc/* (forwards to EdgeHttpRpcGateway)
+ */
+
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { URL } from 'node:url';
+import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import {
+  SCREEN_CATALOGUE,
+  REPORT_CATALOGUE,
+  type ScreenDefinition,
+} from '@panoptesh/contracts';
+import { type ActorContext } from '@panoptesh/kernel';
+import {
+  renderToHtml,
+  UniversalScreenWorkspace,
+  WanPartitionAmberBanner,
+} from '@panoptesh/ui';
+import { EdgeHttpRpcGateway } from '@panoptesh/edge-api-server';
+
+// Dedicated screens from @panoptesh/web-enterprise
+import {
+  TapeChartScreen,
+  ExpressCheckInScreen,
+  NWindowFolioScreen,
+  NightAuditScreen,
+} from './screens/PMSScreens.js';
+import {
+  GodViewCommandWallScreen,
+  BiStudioAndCopilotScreen,
+  DepartmentHubScreens,
+} from './screens/ExecutiveAndDeptScreens.js';
+import {
+  MultiVknFinanceAndGibScreen,
+  BankPosAndLogoSyncScreen,
+  ElektraCutoverCommandScreen,
+  ReportCatalogueStudioScreen,
+} from './screens/FinanceAndStatutoryScreens.js';
+import {
+  ChannelAndRmsScreen,
+  BanquetAndMiceScreen,
+  HrPdksAndKvkkScreen,
+} from './screens/CommercialAndCrmScreens.js';
+import {
+  MedicalFtrAndHealthTourismScreen,
+  KidsClubAndRecreationScreen,
+  RetailAndConcessionLeasingScreen,
+} from './screens/MedicalAndRecreationScreens.js';
+import {
+  CmmsAndUtilityPlantScreen,
+  IndustrialLaundryAndDemirbasScreen,
+  SecurityAnprAndMusterScreen,
+  TwoTierPolicyGovernanceScreen,
+} from './screens/EngineeringSecurityAndGovernanceScreens.js';
+
+// Dedicated screens from sister apps
+import {
+  TouchPosTerminalScreen,
+  CoursePacedKdsScreen,
+} from '@panoptesh/pos-kds-terminal';
+import {
+  MaidRoomTurnoverScreen,
+  ValetAndPoolPlantScreen,
+} from '@panoptesh/staff-mobile-pwa';
+import {
+  GuestAndOwnerSuperAppScreen,
+} from '@panoptesh/guest-owner-superapp';
+
+// Ensure JSX Fragment is actively utilized
+void Fragment;
+
+// ============================================================================
+// 1. Default Portal Actor Context (GM SuperAdmin clearance across all 192 screens)
+// ============================================================================
+
+export const DEFAULT_PORTAL_ACTOR: ActorContext = {
+  id: 'ACTOR-GM-PORTAL-01',
+  roleCode: 'GENERAL_MANAGER',
+  roleIndex: 2,
+  roleBitmask: [
+    0xFFFFFFFFFFFFFFFFn,
+    0xFFFFFFFFFFFFFFFFn,
+    0xFFFFFFFFFFFFFFFFn,
+  ],
+  isActive: true,
+  sgkVerified: true,
+  allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+  allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+  singleActorLimitTry: 1000000,
+};
+
+// ============================================================================
+// 2. Dedicated Screen Resolver
+// ============================================================================
+
+export type PanopteshAppSuite =
+  | 'web-enterprise'
+  | 'pos-kds'
+  | 'staff-mobile'
+  | 'guest-superapp';
+
+/**
+ * Resolves canonical screenIds and appSuites to dedicated .tsx screens.
+ * For any unmapped screen in SCREEN_CATALOGUE (192 total screens),
+ * cleanly falls back to UniversalScreenWorkspace.
+ */
+export function resolveDedicatedScreenVNode(
+  screenId?: string,
+  appSuite?: string,
+  actor: ActorContext = DEFAULT_PORTAL_ACTOR,
+): VNode {
+  const normId = (screenId ?? '').trim().toUpperCase();
+  const suite = (appSuite ?? '').trim().toLowerCase();
+
+  // 1. App Suite overrides
+  if (suite === 'pos-kds') {
+    if (normId === 'FNB-02' || normId === 'FNB-04') {
+      return <CoursePacedKdsScreen />;
+    }
+    return <TouchPosTerminalScreen />;
+  }
+
+  if (suite === 'staff-mobile') {
+    if (normId === 'OPS-05') {
+      return <ValetAndPoolPlantScreen />;
+    }
+    return <MaidRoomTurnoverScreen />;
+  }
+
+  if (suite === 'guest-superapp' || normId.startsWith('APP-')) {
+    return <GuestAndOwnerSuperAppScreen />;
+  }
+
+  // 2. Canonical Screen ID mappings
+  switch (normId) {
+    // Front Office & Reception
+    case 'PMS-01':
+    case 'PMS-02':
+      return <TapeChartScreen />;
+
+    case 'PMS-03':
+    case 'PMS-04':
+    case 'PMS-07':
+    case 'PMS-08':
+      return <ExpressCheckInScreen />;
+
+    case 'PMS-05':
+    case 'PMS-06':
+      return <NWindowFolioScreen />;
+
+    case 'PMS-10':
+    case 'FIN-02':
+      return <NightAuditScreen />;
+
+    // Executive & Governance
+    case 'EXEC-01':
+    case 'EXEC-01B':
+      return <GodViewCommandWallScreen />;
+
+    case 'EXEC-02':
+    case 'EXEC-03':
+    case 'EXEC-06A':
+      return <BiStudioAndCopilotScreen />;
+
+    case 'EXEC-04C':
+      return <TwoTierPolicyGovernanceScreen />;
+
+    case 'EXEC-06B':
+    case 'EXEC-10':
+      return <ElektraCutoverCommandScreen />;
+
+    case 'EXEC-08':
+    case 'RPT-STUDIO':
+      return <ReportCatalogueStudioScreen />;
+
+    // Finance & Statutory
+    case 'FIN-01':
+    case 'FIN-03':
+      return <MultiVknFinanceAndGibScreen />;
+
+    case 'FIN-04':
+    case 'FIN-05':
+      return <BankPosAndLogoSyncScreen />;
+
+    // Commercial & CRM
+    case 'RMS-01':
+    case 'RMS-03':
+    case 'PMS-11':
+      return <ChannelAndRmsScreen />;
+
+    case 'MICE-01':
+    case 'MICE-02':
+      return <BanquetAndMiceScreen />;
+
+    case 'HR-01':
+    case 'HR-02':
+      return <HrPdksAndKvkkScreen />;
+
+    // Medical, Thermal & Recreation
+    case 'MED-01':
+    case 'MED-02':
+    case 'MED-03':
+    case 'MED-04':
+      return <MedicalFtrAndHealthTourismScreen />;
+
+    case 'REC-01':
+    case 'REC-03':
+    case 'REC-05':
+      return <KidsClubAndRecreationScreen />;
+
+    case 'FNB-09':
+    case 'FIN-09':
+      return <RetailAndConcessionLeasingScreen />;
+
+    // Engineering & Facilities
+    case 'ENG-01':
+    case 'ENG-05':
+    case 'ENG-07':
+      return <CmmsAndUtilityPlantScreen />;
+
+    case 'OPS-04':
+    case 'OPS-06':
+    case 'OPS-07':
+      return <IndustrialLaundryAndDemirbasScreen />;
+
+    case 'SEC-01':
+    case 'SEC-04':
+    case 'SEC-05':
+      return <SecurityAnprAndMusterScreen />;
+
+    // Operations & Department Hubs
+    case 'SPA-01':
+    case 'TS-04':
+    case 'WMS-04':
+    case 'OPS-01':
+      return <DepartmentHubScreens />;
+
+    // POS & KDS direct screen codes
+    case 'FNB-01':
+    case 'FNB-03':
+    case 'FNB-06':
+      return <TouchPosTerminalScreen />;
+
+    case 'FNB-02':
+    case 'FNB-04':
+      return <CoursePacedKdsScreen />;
+
+    // Staff Mobile direct screen codes
+    case 'OPS-02':
+      return <MaidRoomTurnoverScreen />;
+
+    case 'OPS-05':
+      return <ValetAndPoolPlantScreen />;
+
+    default:
+      // If it's a report family code like RPT-01..32, show ReportCatalogueStudioScreen
+      if (normId.startsWith('RPT-')) {
+        return <ReportCatalogueStudioScreen selectedFamilyCode={normId} />;
+      }
+      // If no screenId specified at all, default to PMS-01 TapeChartScreen
+      if (!normId) {
+        return <TapeChartScreen />;
+      }
+      // For any other screenId in SCREEN_CATALOGUE (192 total screens), render UniversalScreenWorkspace
+      return <UniversalScreenWorkspace screenId={normId} actor={actor} />;
+  }
+}
+
+// ============================================================================
+// 3. PanopteshUnifiedPortalApp (.tsx Component)
+// ============================================================================
+
+export interface PanopteshUnifiedPortalAppProps {
+  readonly currentScreenId?: string | undefined;
+  readonly currentAppSuite?: string | undefined;
+  readonly searchQuery?: string | undefined;
+  readonly actor?: ActorContext | undefined;
+  readonly isWanPartitioned?: boolean | undefined;
+}
+
+export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
+  currentScreenId,
+  currentAppSuite,
+  searchQuery,
+  actor = DEFAULT_PORTAL_ACTOR,
+  isWanPartitioned = false,
+}) => {
+  const activeSuite = (currentAppSuite || 'web-enterprise').toLowerCase();
+  const activeScreenId = (currentScreenId || (activeSuite === 'web-enterprise' ? 'PMS-01' : '')).trim().toUpperCase();
+  const query = (searchQuery || '').trim().toLowerCase();
+
+  // Group screens by department (Depts 01..20)
+  const departmentsMap = new Map<number, { departmentName: string; screens: ScreenDefinition[] }>();
+  for (const screen of SCREEN_CATALOGUE) {
+    if (query) {
+      const matches =
+        screen.code.toLowerCase().includes(query) ||
+        screen.name.toLowerCase().includes(query) ||
+        screen.departmentName.toLowerCase().includes(query);
+      if (!matches) {
+        continue;
+      }
+    }
+    if (!departmentsMap.has(screen.departmentNo)) {
+      departmentsMap.set(screen.departmentNo, {
+        departmentName: screen.departmentName,
+        screens: [],
+      });
+    }
+    departmentsMap.get(screen.departmentNo)!.screens.push(screen);
+  }
+
+  // Filter 32 report families
+  const filteredReports = REPORT_CATALOGUE.filter((rpt) => {
+    if (!query) {
+      return true;
+    }
+    return (
+      rpt.code.toLowerCase().includes(query) ||
+      rpt.familyName.toLowerCase().includes(query) ||
+      rpt.departmentName.toLowerCase().includes(query)
+    );
+  });
+
+  const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor);
+
+  return (
+    <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell">
+      {/* 1. Top Enterprise Header & Suite Switcher */}
+      <header data-testid="portal-top-header" class="portal-header">
+        <div class="brand-zone">
+          <span class="brand-emblem">⚡</span>
+          <div class="brand-text">
+            <span class="brand-title">PANOPTESH</span>
+            <span class="brand-tag">Campus ERP &amp; Resort OS</span>
+          </div>
+        </div>
+
+        {/* Suite Switcher */}
+        <nav data-testid="portal-suite-switcher" class="suite-switcher">
+          <a
+            href="/?app=web-enterprise&screen=PMS-01"
+            class={`suite-tab ${activeSuite === 'web-enterprise' ? 'active' : ''}`}
+            data-suite="web-enterprise"
+            data-testid="suite-tab-web-enterprise"
+          >
+            🏢 Web Enterprise
+          </a>
+          <a
+            href="/?app=pos-kds&screen=FNB-01"
+            class={`suite-tab ${activeSuite === 'pos-kds' ? 'active' : ''}`}
+            data-suite="pos-kds"
+            data-testid="suite-tab-pos-kds"
+          >
+            🍽️ POS &amp; KDS
+          </a>
+          <a
+            href="/?app=staff-mobile&screen=OPS-02"
+            class={`suite-tab ${activeSuite === 'staff-mobile' ? 'active' : ''}`}
+            data-suite="staff-mobile"
+            data-testid="suite-tab-staff-mobile"
+          >
+            📱 Staff Mobile
+          </a>
+          <a
+            href="/?app=guest-superapp&screen=APP-01"
+            class={`suite-tab ${activeSuite === 'guest-superapp' ? 'active' : ''}`}
+            data-suite="guest-superapp"
+            data-testid="suite-tab-guest-superapp"
+          >
+            ✨ Guest SuperApp
+          </a>
+        </nav>
+
+        {/* Operator Badge */}
+        <div class="operator-meta">
+          <span class="live-dot"></span>
+          <span class="operator-id">{actor.id}</span>
+          <span class="operator-role">[{actor.roleCode}]</span>
+          <span class="station-chip">STATION-01</span>
+        </div>
+      </header>
+
+      {/* 2. WAN Partition Status Bar */}
+      <div data-testid="portal-wan-status-bar" class="wan-banner-container">
+        <WanPartitionAmberBanner
+          isPartitioned={Boolean(isWanPartitioned)}
+          partitionDurationMinutes={42}
+          edgeAutonomousLeaseRemainingMinutes={138}
+          pendingOutboxTxCount={0}
+          bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
+        />
+      </div>
+
+      {/* 3. Cmd+K Omnibox Quick-Jump Bar */}
+      <div data-testid="portal-omnibox-bar" class="omnibox-strip">
+        <form method="GET" action="/" class="omnibox-search-form">
+          <input type="hidden" name="app" value={activeSuite} />
+          <div class="omnibox-field">
+            <span class="search-glyph">🔍</span>
+            <input
+              type="text"
+              name="q"
+              value={searchQuery || ''}
+              data-testid="portal-omnibox-input"
+              class="omnibox-input"
+              placeholder="Search 192 screens, 32 reports, 58 tools across 20 departments... (Cmd+K)"
+              autocomplete="off"
+            />
+            <kbd class="shortcut-pill">⌘K</kbd>
+          </div>
+        </form>
+      </div>
+
+      {/* 4. Portal Body: Left Sidebar + Active Viewport */}
+      <div class="portal-body-layout">
+        {/* Left Sidebar: 192 Screens by Department + 32 Report Families */}
+        <aside data-testid="portal-left-sidebar" class="portal-sidebar">
+          <div class="sidebar-heading">
+            <h3 class="heading-title">SCREEN &amp; REPORT EXPLORER</h3>
+            <span class="heading-badge">192 Screens · 32 Families</span>
+          </div>
+
+          <div class="sidebar-nav-scroll">
+            {/* Departments 01..20 */}
+            {Array.from(departmentsMap.entries()).map(([deptNo, dept]) => {
+              const isCurrentDept = dept.screens.some((s) => s.code === activeScreenId);
+              return (
+                <details class="dept-group" open={isCurrentDept}>
+                  <summary class="dept-summary">
+                    <span class="dept-pill">D{String(deptNo).padStart(2, '0')}</span>
+                    <span class="dept-name-text">{dept.departmentName}</span>
+                    <span class="dept-screen-count">({dept.screens.length})</span>
+                  </summary>
+                  <ul class="dept-screens-list">
+                    {dept.screens.map((screen) => {
+                      const isActive = screen.code === activeScreenId;
+                      return (
+                        <li class={`nav-screen-row ${isActive ? 'active-row' : ''}`}>
+                          <a
+                            href={`/?app=${activeSuite}&screen=${screen.code}`}
+                            data-screen-code={screen.code}
+                            data-active-screen={isActive ? 'true' : 'false'}
+                            class="screen-link-anchor"
+                          >
+                            <span class="screen-code-tag">{screen.code}</span>
+                            <span class="screen-title-text">{screen.name}</span>
+                            <span class="screen-type-tag">{screen.type === 'DRAWER' ? 'Drawer' : 'Page'}</span>
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </details>
+              );
+            })}
+
+            {/* 32 Report Families */}
+            <details
+              class="dept-group report-family-group"
+              open={activeScreenId === 'RPT-STUDIO' || activeScreenId.startsWith('RPT-')}
+            >
+              <summary class="dept-summary report-summary">
+                <span class="dept-pill rpt-pill">RPT</span>
+                <span class="dept-name-text">Operational Reports (32 Families)</span>
+                <span class="dept-screen-count">({filteredReports.length})</span>
+              </summary>
+              <ul class="dept-screens-list">
+                {filteredReports.map((rpt) => {
+                  const isActive = activeScreenId === rpt.code;
+                  return (
+                    <li class={`nav-screen-row ${isActive ? 'active-row' : ''}`}>
+                      <a
+                        href={`/?app=${activeSuite}&screen=${rpt.code}`}
+                        data-screen-code={rpt.code}
+                        data-active-screen={isActive ? 'true' : 'false'}
+                        class="screen-link-anchor"
+                      >
+                        <span class="screen-code-tag rpt-tag">{rpt.code}</span>
+                        <span class="screen-title-text">{rpt.familyName}</span>
+                        <span class="screen-type-tag">{rpt.viewCount} views</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+          </div>
+        </aside>
+
+        {/* Active Screen Viewport */}
+        <main data-testid="portal-active-screen-viewport" class="portal-viewport">
+          <div class="viewport-breadcrumb-strip">
+            <span class="crumb-suite">{activeSuite.toUpperCase()}</span>
+            <span class="crumb-arrow">/</span>
+            <span class="crumb-screen">{activeScreenId || 'HOME'}</span>
+          </div>
+          <div class="viewport-canvas">
+            {activeVNode}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 4. renderPortalDocumentHtml (Full HTML Document with High-Contrast Dark CSS)
+// ============================================================================
+
+export interface RenderPortalDocumentOptions {
+  readonly screenId?: string | undefined;
+  readonly appSuite?: string | undefined;
+  readonly query?: string | undefined;
+  readonly actor?: ActorContext | undefined;
+  readonly isWanPartitioned?: boolean | undefined;
+}
+
+export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = {}): string {
+  const currentSuite = options.appSuite || 'web-enterprise';
+  const currentScreen = options.screenId || (currentSuite === 'web-enterprise' ? 'PMS-01' : '');
+
+  const portalVNode = (
+    <PanopteshUnifiedPortalApp
+      currentScreenId={currentScreen}
+      currentAppSuite={currentSuite}
+      searchQuery={options.query}
+      actor={options.actor}
+      isWanPartitioned={options.isWanPartitioned}
+    />
+  );
+
+  const renderedBody = renderToHtml(portalVNode);
+
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panoptesh Hospitality ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
+  <style>
+    /* Reset & Base */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background-color: #090d16;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Shell Layout */
+    .panoptesh-portal-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Top Header */
+    .portal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+      padding: 0 16px;
+      flex-shrink: 0;
+      gap: 16px;
+    }
+    .brand-zone {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-emblem {
+      font-size: 18px;
+      color: #10b981;
+    }
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+    }
+    .brand-title {
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    .brand-tag {
+      font-size: 10px;
+      color: #64748b;
+    }
+
+    /* Suite Switcher */
+    .suite-switcher {
+      display: flex;
+      gap: 4px;
+      background: #090d16;
+      padding: 3px;
+      border-radius: 6px;
+      border: 1px solid #1e293b;
+    }
+    .suite-tab {
+      padding: 5px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #94a3b8;
+      text-decoration: none;
+      transition: all 0.15s ease;
+    }
+    .suite-tab:hover {
+      color: #f8fafc;
+      background: #1e293b;
+    }
+    .suite-tab.active {
+      color: #ffffff;
+      background: #0284c7;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+    }
+
+    /* Operator Meta */
+    .operator-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 6px #10b981;
+    }
+    .operator-id { color: #e2e8f0; font-weight: 600; }
+    .operator-role { color: #94a3b8; }
+    .station-chip {
+      background: #1e293b;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #64748b;
+      font-family: monospace;
+      font-size: 10px;
+    }
+
+    /* WAN Status Bar */
+    .wan-banner-container {
+      flex-shrink: 0;
+    }
+
+    /* Omnibox Strip */
+    .omnibox-strip {
+      background: #090d16;
+      border-bottom: 1px solid #1e293b;
+      padding: 6px 16px;
+      flex-shrink: 0;
+    }
+    .omnibox-search-form { width: 100%; }
+    .omnibox-field {
+      display: flex;
+      align-items: center;
+      background: #111827;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 0 12px;
+      height: 32px;
+      gap: 8px;
+    }
+    .search-glyph { color: #64748b; font-size: 12px; }
+    .omnibox-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #f1f5f9;
+      font-size: 12px;
+      outline: none;
+    }
+    .omnibox-input::placeholder { color: #475569; }
+    .shortcut-pill {
+      background: #1e293b;
+      color: #94a3b8;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-family: monospace;
+    }
+
+    /* Body Layout */
+    .portal-body-layout {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* Left Sidebar */
+    .portal-sidebar {
+      width: 320px;
+      background: #0b1120;
+      border-right: 1px solid #1e293b;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .sidebar-heading {
+      padding: 10px 14px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .heading-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+      letter-spacing: 0.05em;
+    }
+    .heading-badge {
+      font-size: 10px;
+      color: #64748b;
+    }
+    .sidebar-nav-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 0;
+    }
+    .dept-group {
+      border-bottom: 1px solid #131c2e;
+    }
+    .dept-summary {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      cursor: pointer;
+      color: #cbd5e1;
+      font-size: 11px;
+      font-weight: 600;
+      user-select: none;
+    }
+    .dept-summary:hover {
+      background: #131c2e;
+      color: #ffffff;
+    }
+    .dept-pill {
+      background: #1e293b;
+      color: #38bdf8;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-family: monospace;
+      font-size: 10px;
+    }
+    .rpt-pill {
+      color: #f59e0b;
+    }
+    .dept-name-text {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dept-screen-count {
+      color: #475569;
+      font-size: 10px;
+    }
+    .dept-screens-list {
+      list-style: none;
+      background: #070b14;
+    }
+    .nav-screen-row {
+      border-left: 2px solid transparent;
+    }
+    .nav-screen-row.active-row {
+      background: #111e38;
+      border-left-color: #38bdf8;
+    }
+    .screen-link-anchor {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px 5px 24px;
+      text-decoration: none;
+      color: #94a3b8;
+      font-size: 11px;
+    }
+    .screen-link-anchor:hover {
+      color: #f8fafc;
+      background: #0f172a;
+    }
+    .nav-screen-row.active-row .screen-link-anchor {
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .screen-code-tag {
+      font-family: monospace;
+      font-size: 10px;
+      color: #38bdf8;
+      width: 58px;
+      flex-shrink: 0;
+    }
+    .rpt-tag {
+      color: #f59e0b;
+    }
+    .screen-title-text {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .screen-type-tag {
+      color: #475569;
+      font-size: 9px;
+      text-transform: uppercase;
+    }
+
+    /* Active Viewport */
+    .portal-viewport {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: #090d16;
+    }
+    .viewport-breadcrumb-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 16px;
+      background: #0c121e;
+      border-bottom: 1px solid #1e293b;
+      font-size: 11px;
+      font-family: monospace;
+    }
+    .crumb-suite { color: #38bdf8; font-weight: 700; }
+    .crumb-arrow { color: #475569; }
+    .crumb-screen { color: #10b981; font-weight: 600; }
+    .viewport-canvas {
+      flex: 1;
+      overflow: auto;
+      padding: 16px;
+    }
+
+    /* Global ERP Widget Styles */
+    .pms-screen-container, .exec-screen, .medical-screen,
+    .commercial-screen, .eng-screen, .pos-terminal-root,
+    .kds-root, .staff-mobile-root, .superapp-root, .universal-screen-boundary {
+      background: #111827;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 16px;
+      color: #f1f5f9;
+    }
+  </style>
+</head>
+<body>
+  ${renderedBody}
+  <script>
+    // Client-side keyboard shortcut (Cmd/Ctrl+K) to focus Omnibox
+    window.addEventListener('keydown', function(e) {
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        var input = document.querySelector('input[data-testid="portal-omnibox-input"]');
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
+// ============================================================================
+// 5. createPanopteshPortalServer (node:http Server Forwarding to Gateway)
+// ============================================================================
+
+export interface PanopteshPortalServerOptions {
+  readonly gateway?: EdgeHttpRpcGateway;
+  readonly defaultActor?: ActorContext;
+}
+
+export type PanopteshPortalServer = http.Server & {
+  readonly gateway: EdgeHttpRpcGateway;
+};
+
+/**
+ * Creates and configures a Panoptesh ERP unified portal HTTP server.
+ * Dispatches HTML portal documents and forwards /api/healthz, /api/workflows/*,
+ * and /api/trpc/* directly to EdgeHttpRpcGateway.
+ */
+export function createPanopteshPortalServer(
+  options: PanopteshPortalServerOptions = {},
+): PanopteshPortalServer {
+  const gateway = options.gateway ?? new EdgeHttpRpcGateway();
+  const actor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
+
+  const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    // 1. CORS Preflight & Base Headers
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    try {
+      const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      const pathname = parsedUrl.pathname;
+      const searchParams = parsedUrl.searchParams;
+
+      // 2. Health Check (/healthz or /api/healthz)
+      if (pathname === '/healthz' || pathname === '/api/healthz') {
+        const gwRes = await gateway.handleRpcRequest({
+          method: 'GET',
+          path: '/healthz',
+          headers: req.headers as Record<string, string | undefined>,
+        });
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 3. Screens & Reports Full Manifest (/api/screens)
+      if (pathname === '/api/screens') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            totalScreens: SCREEN_CATALOGUE.length,
+            totalReportFamilies: REPORT_CATALOGUE.length,
+            screens: SCREEN_CATALOGUE,
+            reports: REPORT_CATALOGUE,
+          }),
+        );
+        return;
+      }
+
+      // 4. API Workflows (/api/workflows/* or /workflows/*)
+      if (pathname.startsWith('/api/workflows/') || pathname.startsWith('/workflows/')) {
+        const workflowSubpath = pathname.startsWith('/api/workflows/')
+          ? pathname.slice('/api/workflows/'.length)
+          : pathname.slice('/workflows/'.length);
+
+        const body = await parseRequestBody(req);
+
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/workflows/${workflowSubpath}`,
+          headers: req.headers as Record<string, string | undefined>,
+          body,
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 5. tRPC RPC Dispatcher (/api/trpc/* or /trpc/*)
+      if (pathname.startsWith('/api/trpc/') || pathname.startsWith('/trpc/')) {
+        const trpcSubpath = pathname.startsWith('/api/trpc/')
+          ? pathname.slice('/api/trpc/'.length)
+          : pathname.slice('/trpc/'.length);
+
+        const body = await parseRequestBody(req);
+
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/trpc/${trpcSubpath}`,
+          headers: req.headers as Record<string, string | undefined>,
+          body,
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 6. Interactive HTML Portal (/ or /portal)
+      if (pathname === '/' || pathname === '/portal') {
+        const screenParam = searchParams.get('screen') ?? undefined;
+        const appParam = searchParams.get('app') ?? undefined;
+        const queryParam = searchParams.get('q') ?? undefined;
+
+        const html = renderPortalDocumentHtml({
+          screenId: screenParam,
+          appSuite: appParam,
+          query: queryParam,
+          actor,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
+      // 7. Not Found Fallback
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          error: 'NOT_FOUND',
+          message: `Endpoint '${pathname}' not recognized on Panoptesh Portal Server`,
+        }),
+      );
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          error: 'INTERNAL_SERVER_ERROR',
+          message: (err as Error).message,
+        }),
+      );
+    }
+  }) as PanopteshPortalServer;
+
+  // Attach gateway reference to server instance
+  Object.defineProperty(server, 'gateway', {
+    value: gateway,
+    writable: false,
+    enumerable: true,
+  });
+
+  return server;
+}
+
+/**
+ * Safely parses JSON request body or returns raw string / empty object.
+ */
+async function parseRequestBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  if (chunks.length === 0) {
+    return {};
+  }
+  const text = Buffer.concat(chunks).toString('utf-8').trim();
+  if (!text) {
+    return {};
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}

@@ -374,6 +374,11 @@ function resolveBaseTableForView(viewName: string): string {
 }
 
 /**
+ * Alias for buildCanonicalConstraintsSql representing full 751-statement DDL generation.
+ */
+export const buildCanonicalConstraintSqlStatements = buildCanonicalConstraintsSql;
+
+/**
  * Executes all canonical constraints SQL statements against the target PostgreSQL executor.
  */
 export async function applyCanonicalConstraints(executor: {
