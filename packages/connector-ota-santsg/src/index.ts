@@ -38,6 +38,16 @@ export interface InboundChildGuest {
   readonly birthDate: Date;
 }
 
+export interface VccVaultEnvelope {
+  readonly ciphertextHex: string;
+  readonly ivHex: string;
+  readonly authTagHex: string;
+  readonly wrappedDekHex: string;
+  readonly wrappedDekIvHex: string;
+  readonly wrappedDekTagHex: string;
+  readonly aad: string;
+}
+
 export interface VccTokenRecord {
   readonly vccToken: string;
   readonly cardBrand: 'VISA' | 'MASTERCARD';
@@ -45,6 +55,13 @@ export interface VccTokenRecord {
   readonly vccActivationDate: Date;
   readonly vccExpirationDate: Date;
   readonly authorizedChargeMoney: Money;
+  readonly encryptedVaultEnvelope?: VccVaultEnvelope | undefined;
+}
+
+export interface DetokenizeVccResult {
+  readonly allowed: boolean;
+  readonly decryptedPan?: string | undefined;
+  readonly reason?: string | undefined;
 }
 
 export interface VccChargeEvaluationResult {
@@ -257,7 +274,41 @@ export function mapCompletedMonthChildTier(completedMonthsCount: number): ChildT
 // =============================================================================
 
 /**
- * Tokenizes raw credit card into PCI Vault format (tok_vcc_...), scrubbing raw PAN.
+ * Module-level Master Key Encryption Key (KEK) for PCI Vault envelope encryption.
+ */
+const VAULT_MASTER_KEK: Buffer = process.env.PANOPTES_PCI_VAULT_KEK
+  ? Buffer.from(process.env.PANOPTES_PCI_VAULT_KEK, 'hex')
+  : crypto.randomBytes(32);
+
+/**
+ * Internal PCI Vault storage mapping opaque token ID -> VccTokenRecord.
+ */
+export const vccVaultStorage = new Map<string, VccTokenRecord>();
+
+/**
+ * Validates Luhn checksum algorithm for 13-19 digit payment cards.
+ */
+export function validateLuhnChecksum(pan: string): boolean {
+  const clean = pan.replace(/\D/g, '');
+  if (clean.length < 13 || clean.length > 19) return false;
+  let sum = 0;
+  let shouldDouble = false;
+  for (let i = clean.length - 1; i >= 0; i--) {
+    let digit = parseInt(clean.charAt(i), 10);
+    if (shouldDouble) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    shouldDouble = !shouldDouble;
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * Tokenizes raw credit card into PCI Vault format (tok_vcc_...), scrubbing raw PAN,
+ * encrypting PAN with AES-256-GCM envelope, wrapping DEK with Master KEK, and zeroizing DEK.
+ * Satisfies PCI-DSS 4.0 Req 3.5 without unsalted SHA-256 PAN hashing.
  */
 export function isolateVccToPciVault(
   rawCardNumber: string,
@@ -266,19 +317,158 @@ export function isolateVccToPciVault(
   authorizedMoney: Money,
 ): VccTokenRecord {
   const cleanPan = rawCardNumber.replace(/\D/g, '');
+  if (!/^\d{13,19}$/.test(cleanPan)) {
+    throw new Error(`Invalid PAN: Card number must be 13-19 digits, received length ${cleanPan.length}`);
+  }
   const last4 = cleanPan.slice(-4);
   const cardBrand = cleanPan.startsWith('4') ? 'VISA' : 'MASTERCARD';
-  const hash = crypto.createHash('sha256').update(cleanPan).digest('hex').slice(0, 16);
-  const vccToken = `tok_vcc_${hash}_${last4}`;
 
-  return {
+  const aad = `${activationDate.toISOString()}|${expirationDate.toISOString()}`;
+  const aadBuffer = Buffer.from(aad, 'utf8');
+
+  const dek = crypto.randomBytes(32);
+  const iv = crypto.randomBytes(12);
+  const wrappedDekIv = crypto.randomBytes(12);
+
+  let ciphertextHex = '';
+  let authTagHex = '';
+  let wrappedDekHex = '';
+  let wrappedDekTagHex = '';
+
+  try {
+    // Encrypt clean PAN with AES-256-GCM using ephemeral DEK and AAD
+    const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
+    cipher.setAAD(aadBuffer);
+    ciphertextHex = cipher.update(cleanPan, 'utf8', 'hex');
+    ciphertextHex += cipher.final('hex');
+    authTagHex = cipher.getAuthTag().toString('hex');
+
+    // Wrap DEK with VAULT_MASTER_KEK using AES-256-GCM
+    const wrapCipher = crypto.createCipheriv('aes-256-gcm', VAULT_MASTER_KEK, wrappedDekIv);
+    wrappedDekHex = wrapCipher.update(dek).toString('hex');
+    wrappedDekHex += wrapCipher.final().toString('hex');
+    wrappedDekTagHex = wrapCipher.getAuthTag().toString('hex');
+  } finally {
+    // Zeroize ephemeral Data Encryption Key in memory immediately (PCI-DSS requirement)
+    dek.fill(0);
+  }
+
+  const vccToken = `tok_vcc_${crypto.randomBytes(8).toString('hex')}_${last4}`;
+
+  const envelope: VccVaultEnvelope = {
+    ciphertextHex,
+    ivHex: iv.toString('hex'),
+    authTagHex,
+    wrappedDekHex,
+    wrappedDekIvHex: wrappedDekIv.toString('hex'),
+    wrappedDekTagHex,
+    aad,
+  };
+
+  const record: VccTokenRecord = {
     vccToken,
     cardBrand,
     last4Digits: last4,
     vccActivationDate: activationDate,
     vccExpirationDate: expirationDate,
     authorizedChargeMoney: authorizedMoney,
+    encryptedVaultEnvelope: envelope,
   };
+
+  vccVaultStorage.set(vccToken, record);
+  return record;
+}
+
+/**
+ * Detokenizes VCC for authorized charge after verifying:
+ * 1. Token exists in PCI vault
+ * 2. Attempted charge falls strictly within activation window (PMS-11)
+ * 3. Charge currency matches and amount does not exceed authorized limit
+ * Securely unwraps DEK using Master KEK, decrypts PAN, and zeroizes temporary DEK buffer.
+ */
+export function detokenizeVccForAuthorizedCharge(
+  vccToken: string,
+  attemptedChargeDate: Date,
+  chargeAmount: Money,
+): DetokenizeVccResult {
+  const vcc = vccVaultStorage.get(vccToken);
+  if (!vcc) {
+    return {
+      allowed: false,
+      reason: `VCC token ${vccToken} not found in PCI vault storage.`,
+    };
+  }
+
+  // Enforce activation window
+  const windowResult = evaluateVccChargeWindow(vcc, attemptedChargeDate);
+  if (!windowResult.allowed) {
+    return {
+      allowed: false,
+      reason: windowResult.message,
+    };
+  }
+
+  // Enforce authorized charge money limit
+  if (chargeAmount.currency !== vcc.authorizedChargeMoney.currency) {
+    return {
+      allowed: false,
+      reason: `Currency mismatch: Attempted charge currency ${chargeAmount.currency} does not match authorized currency ${vcc.authorizedChargeMoney.currency}.`,
+    };
+  }
+  if (chargeAmount.amount.greaterThan(vcc.authorizedChargeMoney.amount)) {
+    return {
+      allowed: false,
+      reason: `Charge amount ${chargeAmount.format()} exceeds authorized amount ${vcc.authorizedChargeMoney.format()}.`,
+    };
+  }
+
+  const envelope = vcc.encryptedVaultEnvelope;
+  if (!envelope) {
+    return {
+      allowed: false,
+      reason: `No encrypted vault envelope found for token ${vccToken}.`,
+    };
+  }
+
+  let unwrappedDek: Buffer | null = null;
+  try {
+    // Unwrap ephemeral DEK using Master KEK
+    const unwrapCipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      VAULT_MASTER_KEK,
+      Buffer.from(envelope.wrappedDekIvHex, 'hex'),
+    );
+    unwrapCipher.setAuthTag(Buffer.from(envelope.wrappedDekTagHex, 'hex'));
+    unwrappedDek = Buffer.concat([
+      unwrapCipher.update(Buffer.from(envelope.wrappedDekHex, 'hex')),
+      unwrapCipher.final(),
+    ]);
+
+    // Decrypt PAN using unwrapped DEK
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      unwrappedDek,
+      Buffer.from(envelope.ivHex, 'hex'),
+    );
+    decipher.setAAD(Buffer.from(envelope.aad, 'utf8'));
+    decipher.setAuthTag(Buffer.from(envelope.authTagHex, 'hex'));
+    let decryptedPan = decipher.update(envelope.ciphertextHex, 'hex', 'utf8');
+    decryptedPan += decipher.final('utf8');
+
+    return {
+      allowed: true,
+      decryptedPan,
+    };
+  } catch (err) {
+    return {
+      allowed: false,
+      reason: `Decryption failed: ${(err as Error).message}`,
+    };
+  } finally {
+    if (unwrappedDek) {
+      unwrappedDek.fill(0);
+    }
+  }
 }
 
 /**

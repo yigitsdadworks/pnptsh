@@ -354,10 +354,10 @@ export function pushSalesInvoiceWithKonaklamaTax(
           QUANTITY: 1,
           PRICE: baseMoney.amount.toFixed(2),
           TOTAL: baseMoney.amount.toFixed(2),
-          VAT_RATE: kdvRate.times(100).toNumber(),
+          VAT_RATE: Number.parseInt(kdvRate.times(100).toFixed(0), 10),
           VAT_AMOUNT: kdvMoney.amount.toFixed(2),
           ADD_TAX_CODE: '0059_KONAKLAMA',
-          ADD_TAX_RATE: kvRate.times(100).toNumber(),
+          ADD_TAX_RATE: Number.parseInt(kvRate.times(100).toFixed(0), 10),
           ADD_TAX_AMOUNT: kvMoney.amount.toFixed(2),
           ADD_TAX_GL_CODE: '360.04.001', // Accommodation Tax Liability GL
           DESCRIPTION: 'Konaklama Hizmet Bedeli',
@@ -423,7 +423,7 @@ export function pushForeignOtaKdv2ReverseCharge(
           QUANTITY: 1,
           PRICE: baseMoney.amount.toFixed(2),
           TOTAL: baseMoney.amount.toFixed(2),
-          VAT_RATE: kdv2Rate.times(100).toNumber(),
+          VAT_RATE: Number.parseInt(kdv2Rate.times(100).toFixed(0), 10),
           VAT_AMOUNT: kdv2Money.amount.toFixed(2),
           CAN_DEDUCT: 1,
           DEDUCTION_PART1: 1, // Full 10/10 withholding

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   Money,
   ActorContext,
+  PolicyEvaluationContext,
   computeAuditChainHash,
 } from '@panoptesh/kernel';
 import {
@@ -10,11 +11,14 @@ import {
 } from '@panoptesh/domain';
 import {
   CanonicalDomainRouterKey,
+  RpcCallType,
   EdgeRpcRequest,
   EdgeRpcResponse,
   executeEdgeRpcCall,
   IdempotencyStore,
   PartitionedAuditTrailLedger,
+  globalIdempotencyStore,
+  globalAuditTrailLedger,
 } from '../routers/domain-routers.js';
 import { attachDomainRouterHandlers } from '../routers/domain-router-handlers.js';
 
@@ -1713,6 +1717,18 @@ export async function executePersistentRouterRpc<
     };
   }
 
+  // If response came from idempotency cache, immediately return to prevent duplicate side effects
+  if (rawResponse.fromCache === true) {
+    return {
+      ...rawResponse,
+      persistenceMeta: {
+        persisted: true,
+        outboxEventsEmitted: [],
+        tenantId: request.tenantId,
+      },
+    };
+  }
+
   // 4. Persistence for Mutations across all 31 Canonical Domain Routers
   let journalEntryId: string | undefined;
   const outboxEventsEmitted: OutboxTargetSystem[] = [];
@@ -1764,4 +1780,72 @@ export async function executePersistentRouterRpc<
       tenantId: request.tenantId,
     },
   };
+}
+
+/**
+ * PersistentRouterBridge
+ * Object-oriented bridge wrapping executePersistentRouterRpc for stateful mutation execution.
+ */
+export class PersistentRouterBridge {
+  constructor(
+    public readonly persistentStore: PersistentEdgeStateStore = globalPersistentEdgeStateStore,
+    public readonly idempotencyStore: IdempotencyStore = globalIdempotencyStore,
+    public readonly auditLedger: PartitionedAuditTrailLedger = globalAuditTrailLedger,
+  ) {}
+
+  async dispatchMutation<TInput = Record<string, unknown>, TData = unknown>(
+    request: Omit<PersistentEdgeRpcRequest<TInput>, 'callType'> & { callType?: RpcCallType },
+  ): Promise<PersistentEdgeRpcResponse<TData>> {
+    return executePersistentRouterRpc<TInput, TData>(
+      { ...request, callType: 'MUTATION' },
+      {
+        persistentStore: this.persistentStore,
+        idempotencyStore: this.idempotencyStore,
+        auditLedger: this.auditLedger,
+      },
+    );
+  }
+}
+
+/**
+ * executeStatefulRouterProcedure
+ * Helper to dispatch stateful multi-tenant procedures directly with explicit tenantId.
+ */
+export async function executeStatefulRouterProcedure<
+  TInput = Record<string, unknown>,
+  TData = unknown,
+>(
+  tenantId: string,
+  router: CanonicalDomainRouterKey,
+  procedure: string,
+  actor: ActorContext,
+  input: TInput,
+  options?: {
+    callType?: RpcCallType;
+    idempotencyKey?: string;
+    permissionKey?: string;
+    scopeContext?: PolicyEvaluationContext;
+    persistentStore?: PersistentEdgeStateStore;
+    idempotencyStore?: IdempotencyStore;
+    auditLedger?: PartitionedAuditTrailLedger;
+  },
+): Promise<PersistentEdgeRpcResponse<TData>> {
+  return executePersistentRouterRpc<TInput, TData>(
+    {
+      tenantId,
+      router,
+      procedure,
+      callType: options?.callType ?? 'MUTATION',
+      actor,
+      input,
+      ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+      ...(options?.permissionKey ? { permissionKey: options.permissionKey } : {}),
+      ...(options?.scopeContext ? { scopeContext: options.scopeContext } : {}),
+    },
+    {
+      persistentStore: options?.persistentStore,
+      idempotencyStore: options?.idempotencyStore,
+      auditLedger: options?.auditLedger,
+    },
+  );
 }

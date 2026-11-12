@@ -6,6 +6,10 @@ import {
   submitDualKbsNotification,
   checkKbsPendingEscalations,
   lookupGibMukellefAlias,
+  CANONICAL_EFATURA_MUKELLEF_REGISTRY,
+  UNREGISTERED_EARSIV_CORPORATE_VKNS,
+  registerGibEfaturaMukellef,
+  unregisterGibEfaturaMukellef,
   lockImmutableEttn,
   validateHealthTourismCode325Exemption,
   buildFinalCheckoutInvoice,
@@ -239,6 +243,46 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       // Re-invoking with existing ETTN locks and returns identical UUID
       const ettn2 = lockImmutableEttn('INV-2026-0001', ettn1);
       expect(ettn2).toBe(ettn1);
+    });
+
+    it('resolves all 4 canonical Narven operating VKNs to isEFaturaRegistered: true (TICARIFATURA)', () => {
+      const narvenVkns = ['9990001111', '9990002222', '9990003333', '9990004444'];
+      for (const vkn of narvenVkns) {
+        expect(CANONICAL_EFATURA_MUKELLEF_REGISTRY.has(vkn)).toBe(true);
+        const result = lookupGibMukellefAlias(vkn);
+        expect(result.taxIdentifier).toBe(vkn);
+        expect(result.isEFaturaRegistered).toBe(true);
+        expect(result.documentProfile).toBe('TICARIFATURA');
+        expect(result.defaultMailboxAlias).toBe(`urn:mail:defaultpk@${vkn}.gib.gov.tr`);
+      }
+    });
+
+    it('resolves unregistered corporate VKNs to isEFaturaRegistered: false (EARSIVFATURA)', () => {
+      for (const unregVkn of UNREGISTERED_EARSIV_CORPORATE_VKNS) {
+        const result = lookupGibMukellefAlias(unregVkn);
+        expect(result.taxIdentifier).toBe(unregVkn);
+        expect(result.isEFaturaRegistered).toBe(false);
+        expect(result.documentProfile).toBe('EARSIVFATURA');
+        expect(result.defaultMailboxAlias).toBeUndefined();
+      }
+    });
+
+    it('supports dynamic registration and unregistration of e-Fatura taxpayers', () => {
+      const customVkn = '9990008888';
+      const customAlias = 'urn:mail:accounting@narventhermal.com.tr';
+
+      // Initially not in canonical registry and starts with 999 -> unregistered if in set or not in canonical
+      registerGibEfaturaMukellef(customVkn, customAlias);
+      const regResult = lookupGibMukellefAlias(customVkn);
+      expect(regResult.isEFaturaRegistered).toBe(true);
+      expect(regResult.documentProfile).toBe('TICARIFATURA');
+      expect(regResult.defaultMailboxAlias).toBe(customAlias);
+
+      // Unregister
+      unregisterGibEfaturaMukellef(customVkn);
+      const unregResult = lookupGibMukellefAlias(customVkn);
+      expect(unregResult.isEFaturaRegistered).toBe(false);
+      expect(unregResult.documentProfile).toBe('EARSIVFATURA');
     });
   });
 

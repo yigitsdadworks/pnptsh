@@ -2,6 +2,7 @@ import {
   can,
   ActorContext,
   PolicyEvaluationContext,
+  CanDenyReason,
   computeAuditChainHash,
   canonicalizeJson,
 } from '@panoptesh/kernel';
@@ -50,6 +51,7 @@ export interface ProcedureDefinition {
   readonly procedureName: string;
   readonly callType: RpcCallType;
   readonly defaultPermissionKey: string;
+  readonly permissionKey?: string;
   readonly description: string;
   readonly handler?: (input: Record<string, unknown>, ctx: RpcExecutionContext) => Promise<unknown> | unknown;
 }
@@ -73,8 +75,9 @@ export interface EdgeRpcRequest<TInput = Record<string, unknown>> {
   readonly callType: RpcCallType;
   readonly idempotencyKey?: string;
   readonly actor: ActorContext;
-  readonly permissionKey: string;
+  readonly permissionKey?: string;
   readonly scopeContext?: PolicyEvaluationContext;
+  readonly tenantId?: string;
   readonly input?: TInput;
 }
 
@@ -122,19 +125,43 @@ export interface AuditTrailEventRecord {
 // In-Memory Idempotency Deduplication Store & 16-Partition Audit Ledger
 // =============================================================================
 
+export interface IdempotencyScope {
+  tenantId?: string;
+  actorId?: string;
+  router?: string;
+  procedure?: string;
+}
+
 export class IdempotencyStore {
   private cache = new Map<string, EdgeRpcResponse>();
 
-  get(key: string): EdgeRpcResponse | undefined {
-    return this.cache.get(key);
+  resolveCompositeKey(
+    key: string,
+    scope?: { tenantId?: string; actorId?: string; router?: string; procedure?: string },
+  ): string {
+    if (!scope || (!scope.tenantId && !scope.actorId && !scope.router && !scope.procedure)) {
+      return key;
+    }
+    const tenant = scope.tenantId ?? 'default';
+    const actor = scope.actorId ?? '*';
+    const router = scope.router ?? '*';
+    const proc = scope.procedure ?? '*';
+    return `${tenant}::${actor}::${router}::${proc}::${key}`;
   }
 
-  set(key: string, response: EdgeRpcResponse): void {
-    this.cache.set(key, response);
+  get(key: string, scope?: IdempotencyScope): EdgeRpcResponse | undefined {
+    const compositeKey = this.resolveCompositeKey(key, scope);
+    return this.cache.get(compositeKey);
   }
 
-  has(key: string): boolean {
-    return this.cache.has(key);
+  set(key: string, response: EdgeRpcResponse, scope?: IdempotencyScope): void {
+    const compositeKey = this.resolveCompositeKey(key, scope);
+    this.cache.set(compositeKey, response);
+  }
+
+  has(key: string, scope?: IdempotencyScope): boolean {
+    const compositeKey = this.resolveCompositeKey(key, scope);
+    return this.cache.has(compositeKey);
   }
 
   size(): number {
@@ -314,6 +341,7 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         procedureName: 'executeFrontDeskCheckIn',
         callType: 'MUTATION',
         defaultPermissionKey: 'FO_CHECKIN_EXECUTE',
+        permissionKey: 'FO_CHECKIN_EXECUTE',
         description: 'Performs formal check-in, keycard encoding, and dual KBS dispatch',
       },
     },
@@ -364,6 +392,7 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         procedureName: 'postFolioCharge',
         callType: 'MUTATION',
         defaultPermissionKey: 'FO_FOLIO_POST',
+        permissionKey: 'FO_FOLIO_POST',
         description: 'Posts departmental charge to guest folio window with exact kuruş waterfall',
       },
     },
@@ -1029,12 +1058,242 @@ attachDomainRouterHandlers(DOMAIN_ROUTER_REGISTRY);
 
 let rpcCounter = 0;
 
+export interface AuthorizeProcedureResult {
+  readonly allowed: boolean;
+  readonly reason: CanDenyReason | 'ROUTER_NOT_FOUND' | 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT';
+  readonly requiresMakerChecker?: boolean | undefined;
+  readonly effectivePermissionKey?: string | undefined;
+  readonly routerDef?: DomainRouterMetadata | undefined;
+  readonly procedureDef?: ProcedureDefinition | undefined;
+}
+
+/**
+ * Validates procedure authorization against DOMAIN_ROUTER_REGISTRY and kernel can() engine.
+ * Always resolves the canonical procedureDef and enforces its required permission key.
+ * If the caller supplies a different permissionKey, rejects the spoofing attempt immediately.
+ */
+export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProcedureResult {
+  const routerDef = DOMAIN_ROUTER_REGISTRY[request.router];
+  if (!routerDef) {
+    return {
+      allowed: false,
+      reason: 'ROUTER_NOT_FOUND',
+    };
+  }
+
+  const procedureDef = routerDef.procedures[request.procedure];
+
+  // When procedureDef has an explicit permissionKey, enforce anti-spoofing
+  if (procedureDef?.permissionKey) {
+    if (request.permissionKey && request.permissionKey !== procedureDef.permissionKey) {
+      return {
+        allowed: false,
+        reason: 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT',
+        effectivePermissionKey: procedureDef.permissionKey,
+        routerDef,
+        procedureDef,
+      };
+    }
+  }
+
+  const effectivePermissionKey =
+    procedureDef?.permissionKey ??
+    request.permissionKey ??
+    procedureDef?.defaultPermissionKey ??
+    routerDef.defaultPermissionKey;
+
+  const canResult = can(request.actor, effectivePermissionKey, request.scopeContext);
+
+  return {
+    allowed: canResult.allowed,
+    reason: canResult.reason,
+    requiresMakerChecker: canResult.requiresMakerChecker ?? false,
+    effectivePermissionKey,
+    routerDef,
+    procedureDef,
+  };
+}
+
+/**
+ * DomainRouterEngine
+ * Encapsulates multi-tenant scoped idempotency caching, canonical procedure authorization,
+ * handler dispatch, and 16-partition audit trail chaining.
+ */
+export class DomainRouterEngine {
+  constructor(
+    public readonly idempotencyStore: IdempotencyStore = globalIdempotencyStore,
+    public readonly auditLedger: PartitionedAuditTrailLedger = globalAuditTrailLedger,
+  ) {}
+
+  async dispatch<TInput = Record<string, unknown>, TData = unknown>(
+    request: EdgeRpcRequest<TInput>,
+  ): Promise<EdgeRpcResponse<TData>> {
+    const rpcId = request.rpcId ?? `rpc_${Date.now()}_${++rpcCounter}`;
+
+    const tenantId =
+      request.tenantId ??
+      ((request.input as Record<string, unknown> | undefined)?.['tenantId'] as string | undefined) ??
+      request.scopeContext?.vknId ??
+      'default';
+
+    const idempotencyScope: IdempotencyScope = {
+      tenantId,
+      actorId: request.actor.id,
+      router: request.router,
+      procedure: request.procedure,
+    };
+
+    // ---------------------------------------------------------------------------
+    // 1. Mandatory Idempotency Deduplication for Mutations (Scored by Tenant+Actor+Procedure)
+    // ---------------------------------------------------------------------------
+    if (request.callType === 'MUTATION') {
+      if (!request.idempotencyKey || request.idempotencyKey.trim() === '') {
+        return {
+          success: false,
+          rpcId,
+          router: request.router,
+          procedure: request.procedure,
+          callType: request.callType,
+          error: 'MISSING_IDEMPOTENCY_KEY',
+          message:
+            'idempotencyKey is strictly mandatory for all mutation RPC calls to prevent LAN retry duplication',
+        };
+      }
+
+      const cached = this.idempotencyStore.get(request.idempotencyKey, idempotencyScope);
+      if (cached) {
+        return {
+          ...cached,
+          fromCache: true,
+        } as EdgeRpcResponse<TData>;
+      }
+    }
+
+    // ---------------------------------------------------------------------------
+    // 2. Pre-Execution Kernel Policy Engine & ABAC can() Evaluation
+    // ---------------------------------------------------------------------------
+    const authResult = authorizeProcedure(request);
+    if (!authResult.allowed) {
+      return {
+        success: false,
+        rpcId,
+        router: request.router,
+        procedure: request.procedure,
+        callType: request.callType,
+        error: authResult.reason,
+        requiresMakerChecker: authResult.requiresMakerChecker ?? false,
+        message:
+          authResult.reason === 'ROUTER_NOT_FOUND'
+            ? `Router '${request.router}' is not registered in DOMAIN_ROUTER_REGISTRY`
+            : authResult.reason === 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT'
+              ? `ABAC policy evaluation rejected RPC call: caller-supplied permissionKey does not match canonical procedure permission key`
+              : `ABAC policy evaluation rejected RPC call: ${authResult.reason}`,
+      };
+    }
+
+    const routerDef = authResult.routerDef!;
+    const procDef = authResult.procedureDef;
+    const permissionKey = authResult.effectivePermissionKey!;
+
+    // ---------------------------------------------------------------------------
+    // 3. Dispatch and Execution of the Requested Procedure
+    // ---------------------------------------------------------------------------
+    let resultData: unknown;
+    const execCtx: RpcExecutionContext = {
+      rpcId,
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      actor: request.actor,
+      scopeContext: request.scopeContext,
+    };
+
+    if (procDef?.handler) {
+      resultData = await procDef.handler(
+        (request.input as Record<string, unknown>) ?? {},
+        execCtx,
+      );
+    } else {
+      // Standard canonical operational acknowledgment
+      resultData = {
+        router: request.router,
+        procedure: request.procedure,
+        status: 'EXECUTED',
+        departmentNo: routerDef.departmentNo,
+        departmentName: routerDef.departmentName,
+        screenCode: routerDef.screenCode,
+        echoInput: request.input ?? {},
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    // ---------------------------------------------------------------------------
+    // 4. RFC 6962 SHA-256 Event Emission into 16-Partitioned Audit Trail
+    // ---------------------------------------------------------------------------
+    const rawPayload = {
+      rpcId,
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      actorId: request.actor.id,
+      roleCode: request.actor.roleCode,
+      permissionKey,
+      scopeContext: request.scopeContext ?? {},
+      input: request.input ?? {},
+      idempotencyKey: request.idempotencyKey ?? null,
+    };
+    const canonicalPayload = canonicalizeJson(rawPayload);
+
+    let partitionSeed = 0;
+    for (let i = 0; i < request.actor.id.length; i++) {
+      partitionSeed = (partitionSeed + request.actor.id.charCodeAt(i)) % 16;
+    }
+    const assignedPartitionId = partitionSeed % 16;
+
+    const auditResult = this.auditLedger.appendEvent({
+      eventId: `evt_${Date.now()}_${assignedPartitionId}`,
+      rpcId,
+      partitionId: assignedPartitionId,
+      timestamp: new Date().toISOString(),
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      actorId: request.actor.id,
+      roleCode: request.actor.roleCode,
+      idempotencyKey: request.idempotencyKey ?? null,
+      payloadCanonicalJson: canonicalPayload,
+    });
+
+    const response: EdgeRpcResponse<TData> = {
+      success: true,
+      rpcId,
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      data: resultData as TData,
+      auditHash: auditResult.hash,
+      partitionId: auditResult.partitionId,
+      fromCache: false,
+    };
+
+    // ---------------------------------------------------------------------------
+    // 5. Cache Mutation Response for Idempotency (Scoped by Tenant+Actor+Procedure)
+    // ---------------------------------------------------------------------------
+    if (request.callType === 'MUTATION' && request.idempotencyKey) {
+      this.idempotencyStore.set(
+        request.idempotencyKey,
+        response as EdgeRpcResponse,
+        idempotencyScope,
+      );
+    }
+
+    return response;
+  }
+}
+
 /**
  * Deterministic Edge RPC Dispatcher
- * Enforces:
- * 1. Mandatory idempotencyKey deduplication cache for all mutations
- * 2. Pre-execution @panoptesh/kernel can(actor, permissionKey, context) ABAC + SGK + YMM + Multi-VKN/Block/Outlet gates
- * 3. RFC 6962 computeAuditChainHash event emission into the 16-partitioned audit trail
+ * Convenience wrapper instantiating DomainRouterEngine.
  */
 export async function executeEdgeRpcCall<TInput = Record<string, unknown>, TData = unknown>(
   request: EdgeRpcRequest<TInput>,
@@ -1043,158 +1302,9 @@ export async function executeEdgeRpcCall<TInput = Record<string, unknown>, TData
     auditLedger?: PartitionedAuditTrailLedger;
   },
 ): Promise<EdgeRpcResponse<TData>> {
-  const idempotencyStore = customStores?.idempotencyStore ?? globalIdempotencyStore;
-  const auditLedger = customStores?.auditLedger ?? globalAuditTrailLedger;
-
-  const rpcId = request.rpcId ?? `rpc_${Date.now()}_${++rpcCounter}`;
-
-  // ---------------------------------------------------------------------------
-  // 1. Mandatory Idempotency Deduplication for Mutations
-  // ---------------------------------------------------------------------------
-  if (request.callType === 'MUTATION') {
-    if (!request.idempotencyKey || request.idempotencyKey.trim() === '') {
-      return {
-        success: false,
-        rpcId,
-        router: request.router,
-        procedure: request.procedure,
-        callType: request.callType,
-        error: 'MISSING_IDEMPOTENCY_KEY',
-        message: 'idempotencyKey is strictly mandatory for all mutation RPC calls to prevent LAN retry duplication',
-      };
-    }
-
-    const cached = idempotencyStore.get(request.idempotencyKey);
-    if (cached) {
-      return {
-        ...cached,
-        fromCache: true,
-      } as EdgeRpcResponse<TData>;
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // 2. Pre-Execution Kernel Policy Engine & ABAC can() Evaluation
-  // ---------------------------------------------------------------------------
-  const routerDef = DOMAIN_ROUTER_REGISTRY[request.router];
-  if (!routerDef) {
-    return {
-      success: false,
-      rpcId,
-      router: request.router,
-      procedure: request.procedure,
-      callType: request.callType,
-      error: 'ROUTER_NOT_FOUND',
-      message: `Router '${request.router}' is not registered in DOMAIN_ROUTER_REGISTRY`,
-    };
-  }
-
-  const permissionKey = request.permissionKey || routerDef.defaultPermissionKey;
-  const canResult = can(request.actor, permissionKey, request.scopeContext);
-
-  if (!canResult.allowed) {
-    return {
-      success: false,
-      rpcId,
-      router: request.router,
-      procedure: request.procedure,
-      callType: request.callType,
-      error: canResult.reason,
-      requiresMakerChecker: canResult.requiresMakerChecker ?? false,
-      message: `ABAC policy evaluation rejected RPC call: ${canResult.reason}`,
-    };
-  }
-
-  // ---------------------------------------------------------------------------
-  // 3. Dispatch and Execution of the Requested Procedure
-  // ---------------------------------------------------------------------------
-  let resultData: unknown;
-  const procDef = routerDef.procedures[request.procedure];
-
-  const execCtx: RpcExecutionContext = {
-    rpcId,
-    router: request.router,
-    procedure: request.procedure,
-    callType: request.callType,
-    actor: request.actor,
-    scopeContext: request.scopeContext,
-  };
-
-  if (procDef?.handler) {
-    resultData = await procDef.handler(
-      (request.input as Record<string, unknown>) ?? {},
-      execCtx,
-    );
-  } else {
-    // Standard canonical operational acknowledgment
-    resultData = {
-      router: request.router,
-      procedure: request.procedure,
-      status: 'EXECUTED',
-      departmentNo: routerDef.departmentNo,
-      departmentName: routerDef.departmentName,
-      screenCode: routerDef.screenCode,
-      echoInput: request.input ?? {},
-      timestamp: new Date().toISOString(),
-    };
-  }
-
-  // ---------------------------------------------------------------------------
-  // 4. RFC 6962 SHA-256 Event Emission into 16-Partitioned Audit Trail
-  // ---------------------------------------------------------------------------
-  const rawPayload = {
-    rpcId,
-    router: request.router,
-    procedure: request.procedure,
-    callType: request.callType,
-    actorId: request.actor.id,
-    roleCode: request.actor.roleCode,
-    permissionKey,
-    scopeContext: request.scopeContext ?? {},
-    input: request.input ?? {},
-    idempotencyKey: request.idempotencyKey ?? null,
-  };
-  const canonicalPayload = canonicalizeJson(rawPayload);
-
-  // Deterministic partition assignment: actorId + router hash
-  let partitionSeed = 0;
-  for (let i = 0; i < request.actor.id.length; i++) {
-    partitionSeed = (partitionSeed + request.actor.id.charCodeAt(i)) % 16;
-  }
-  const assignedPartitionId = partitionSeed % 16;
-
-  const auditResult = auditLedger.appendEvent({
-    eventId: `evt_${Date.now()}_${assignedPartitionId}`,
-    rpcId,
-    partitionId: assignedPartitionId,
-    timestamp: new Date().toISOString(),
-    router: request.router,
-    procedure: request.procedure,
-    callType: request.callType,
-    actorId: request.actor.id,
-    roleCode: request.actor.roleCode,
-    idempotencyKey: request.idempotencyKey ?? null,
-    payloadCanonicalJson: canonicalPayload,
-  });
-
-  const response: EdgeRpcResponse<TData> = {
-    success: true,
-    rpcId,
-    router: request.router,
-    procedure: request.procedure,
-    callType: request.callType,
-    data: resultData as TData,
-    auditHash: auditResult.hash,
-    partitionId: auditResult.partitionId,
-    fromCache: false,
-  };
-
-  // ---------------------------------------------------------------------------
-  // 5. Cache Mutation Response for Idempotency
-  // ---------------------------------------------------------------------------
-  if (request.callType === 'MUTATION' && request.idempotencyKey) {
-    idempotencyStore.set(request.idempotencyKey, response as EdgeRpcResponse);
-  }
-
-  return response;
+  const engine = new DomainRouterEngine(
+    customStores?.idempotencyStore ?? globalIdempotencyStore,
+    customStores?.auditLedger ?? globalAuditTrailLedger,
+  );
+  return engine.dispatch(request);
 }

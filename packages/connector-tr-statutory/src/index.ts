@@ -339,20 +339,64 @@ export interface GiderPusulasiResult {
 }
 
 /**
+ * Canonical registry of known e-Fatura taxpayers in GİB, including Narven's 4 operating legal entities.
+ */
+export const CANONICAL_EFATURA_MUKELLEF_REGISTRY = new Set<string>([
+  '9990001111',
+  '9990002222',
+  '9990003333',
+  '9990004444',
+]);
+
+/**
+ * Explicit set of unregistered corporate VKNs routed directly to e-Arşiv Fatura.
+ */
+export const UNREGISTERED_EARSIV_CORPORATE_VKNS = new Set<string>([
+  '9999999999',
+  '9990009999',
+]);
+
+const gibMukellefCustomAliases = new Map<string, string>();
+
+/**
+ * Dynamically registers a corporate VKN into the GİB e-Fatura taxpayer registry.
+ */
+export function registerGibEfaturaMukellef(vkn: string, alias?: string): void {
+  CANONICAL_EFATURA_MUKELLEF_REGISTRY.add(vkn);
+  UNREGISTERED_EARSIV_CORPORATE_VKNS.delete(vkn);
+  if (alias) {
+    gibMukellefCustomAliases.set(vkn, alias);
+  }
+}
+
+/**
+ * Unregisters a corporate VKN from the GİB e-Fatura taxpayer registry, reverting to e-Arşiv.
+ */
+export function unregisterGibEfaturaMukellef(vkn: string): void {
+  CANONICAL_EFATURA_MUKELLEF_REGISTRY.delete(vkn);
+  gibMukellefCustomAliases.delete(vkn);
+  UNREGISTERED_EARSIV_CORPORATE_VKNS.add(vkn);
+}
+
+/**
  * Resolves GİB registered taxpayer alias for e-Fatura vs e-Arşiv routing.
  */
 export function lookupGibMukellefAlias(taxIdentifier: string): GibMukellefInfo {
   // If 10 digits and recognized corporate VKN in registered database -> e-Fatura
   const isCorporateVkn = /^[0-9]{10}$/.test(taxIdentifier);
-  // Simulated GİB registry lookup
-  const isKnownEFaturaUser = isCorporateVkn && !taxIdentifier.startsWith('999');
+
+  const isKnownEFaturaUser =
+    isCorporateVkn &&
+    (CANONICAL_EFATURA_MUKELLEF_REGISTRY.has(taxIdentifier) ||
+      !UNREGISTERED_EARSIV_CORPORATE_VKNS.has(taxIdentifier));
 
   if (isKnownEFaturaUser) {
+    const customAlias = gibMukellefCustomAliases.get(taxIdentifier);
     return {
       taxIdentifier,
       isEFaturaRegistered: true,
       documentProfile: 'TICARIFATURA',
-      defaultMailboxAlias: `urn:mail:defaultpk@${taxIdentifier}.gib.gov.tr`,
+      defaultMailboxAlias: customAlias ?? `urn:mail:defaultpk@${taxIdentifier}.gib.gov.tr`,
     };
   }
 

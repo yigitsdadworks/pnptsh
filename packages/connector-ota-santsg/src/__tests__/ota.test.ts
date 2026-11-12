@@ -6,6 +6,9 @@ import {
   calculateCompletedMonths,
   mapCompletedMonthChildTier,
   isolateVccToPciVault,
+  detokenizeVccForAuthorizedCharge,
+  validateLuhnChecksum,
+  vccVaultStorage,
   evaluateVccChargeWindow,
   isCutoverNightWindow,
   InFlightHoldQueueManager,
@@ -211,6 +214,119 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
 
       expect(evalValid.allowed).toBe(true);
       expect(evalValid.status).toBe('VCC_CHARGEABLE');
+    });
+
+    it('creates an AES-256-GCM envelope on VccTokenRecord, stores in vccVaultStorage, and never leaks raw PAN or unsalted SHA-256', () => {
+      const rawPan = '4532998877665544';
+      const actDate = new Date('2026-11-12T00:00:00Z');
+      const expDate = new Date('2026-11-20T23:59:59Z');
+      const authMoney = Money.from('25000.00', 'TRY');
+
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+
+      // Verify envelope exists
+      expect(vcc.encryptedVaultEnvelope).toBeDefined();
+      const envelope = vcc.encryptedVaultEnvelope!;
+      expect(envelope.ciphertextHex).toBeTruthy();
+      expect(envelope.ivHex).toHaveLength(24); // 12 bytes = 24 hex
+      expect(envelope.authTagHex).toHaveLength(32); // 16 bytes = 32 hex
+      expect(envelope.wrappedDekHex).toHaveLength(64); // 32 bytes AES key = 64 hex
+      expect(envelope.wrappedDekIvHex).toHaveLength(24);
+      expect(envelope.wrappedDekTagHex).toHaveLength(32);
+      expect(envelope.aad).toBe(`${actDate.toISOString()}|${expDate.toISOString()}`);
+
+      // Token record does not leak raw PAN
+      expect(JSON.stringify(vcc)).not.toContain(rawPan);
+      // Token is present in internal vault storage
+      expect(vccVaultStorage.has(vcc.vccToken)).toBe(true);
+    });
+
+    it('detokenizes VCC and decrypts exact PAN inside activation window when charge <= authorized limit', () => {
+      const rawPan = '4532887766554321';
+      const actDate = new Date('2026-11-10T00:00:00Z');
+      const expDate = new Date('2026-11-25T23:59:59Z');
+      const authMoney = Money.from('10000.00', 'TRY');
+
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+
+      // Charge on Nov 15 for 8000.00 TRY (within window and <= 10000.00)
+      const chargeDate = new Date('2026-11-15T12:00:00Z');
+      const chargeMoney = Money.from('8000.00', 'TRY');
+
+      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, chargeDate, chargeMoney);
+      expect(result.allowed).toBe(true);
+      expect(result.decryptedPan).toBe(rawPan);
+    });
+
+    it('blocks detokenization prior to activation date', () => {
+      const rawPan = '4532887766554321';
+      const actDate = new Date('2026-11-15T00:00:00Z');
+      const expDate = new Date('2026-11-25T23:59:59Z');
+      const authMoney = Money.from('10000.00', 'TRY');
+
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+
+      // Attempt charge on Nov 12 (pre-activation)
+      const earlyChargeDate = new Date('2026-11-12T12:00:00Z');
+      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, earlyChargeDate, authMoney);
+
+      expect(result.allowed).toBe(false);
+      expect(result.decryptedPan).toBeUndefined();
+      expect(result.reason).toContain('PMS-11 mandates deferral');
+    });
+
+    it('blocks detokenization after expiration date', () => {
+      const rawPan = '4532887766554321';
+      const actDate = new Date('2026-11-01T00:00:00Z');
+      const expDate = new Date('2026-11-10T23:59:59Z');
+      const authMoney = Money.from('10000.00', 'TRY');
+
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+
+      // Attempt charge on Nov 15 (expired)
+      const lateChargeDate = new Date('2026-11-15T12:00:00Z');
+      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, lateChargeDate, authMoney);
+
+      expect(result.allowed).toBe(false);
+      expect(result.decryptedPan).toBeUndefined();
+      expect(result.reason).toContain('expired');
+    });
+
+    it('blocks detokenization if charge amount exceeds authorized amount or currency mismatches', () => {
+      const rawPan = '4532887766554321';
+      const actDate = new Date('2026-11-01T00:00:00Z');
+      const expDate = new Date('2026-11-30T23:59:59Z');
+      const authMoney = Money.from('5000.00', 'TRY');
+
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+
+      // Exceeds amount: 5000.01 TRY
+      const validDate = new Date('2026-11-15T12:00:00Z');
+      const excessMoney = Money.from('5000.01', 'TRY');
+      const resExcess = detokenizeVccForAuthorizedCharge(vcc.vccToken, validDate, excessMoney);
+      expect(resExcess.allowed).toBe(false);
+      expect(resExcess.reason).toContain('exceeds authorized amount');
+
+      // Currency mismatch: 5000.00 EUR
+      const mismatchCurrency = Money.from('5000.00', 'EUR');
+      const resMismatch = detokenizeVccForAuthorizedCharge(vcc.vccToken, validDate, mismatchCurrency);
+      expect(resMismatch.allowed).toBe(false);
+      expect(resMismatch.reason).toContain('Currency mismatch');
+    });
+
+    it('rejects invalid PAN length in isolateVccToPciVault', () => {
+      const actDate = new Date('2026-11-01T00:00:00Z');
+      const expDate = new Date('2026-11-30T23:59:59Z');
+      const authMoney = Money.from('1000.00', 'TRY');
+
+      expect(() => isolateVccToPciVault('12345', actDate, expDate, authMoney)).toThrow('Invalid PAN');
+    });
+
+    it('validates Luhn algorithm accurately', () => {
+      expect(validateLuhnChecksum('5425123412349900')).toBe(true);
+      expect(validateLuhnChecksum('1234567812345670')).toBe(true);
+      expect(validateLuhnChecksum('1234567812345678')).toBe(false);
+      expect(validateLuhnChecksum('123')).toBe(false);
     });
   });
 

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   Decimal,
   Money,
@@ -668,6 +668,63 @@ function parseMoneyInput(val: unknown, defaultCurrency = 'TRY'): Money {
   return Money.zero(defaultCurrency as any);
 }
 
+export interface EdgeGatewayOptions {
+  edgeApiServer?: EdgeApiServer;
+  sseHub?: EdgeSseEventStreamHub;
+  persistentStore?: PersistentEdgeStateStore;
+  sagaOrchestrator?: DurableHospitalitySagaOrchestrator;
+  lockOffEngine?: LockOffDagEngine;
+  folioTaxEngine?: FolioTaxEngine;
+  nightAuditEngine?: NightAuditEngine;
+  posKdsEngine?: PosKdsEngine;
+  wmsFefoEngine?: WmsFefoYieldEngine;
+  spa5dEngine?: Spa5dEngine;
+  timeshareEngine?: TimeshareEngine;
+  scopedAiCopilotService?: ScopedAiCopilotService;
+  airlockService?: ExternalIngestAirlockService;
+  wanHeartbeatLatencyMs?: number | undefined;
+  wanPartitionActive?: boolean | undefined;
+  requireAuthenticatedActor?: boolean | undefined;
+  sessionHmacSecret?: string | undefined;
+}
+
+export interface StagedMakerCheckerProposal {
+  proposalId: string;
+  router: CanonicalDomainRouterKey;
+  procedure: string;
+  proposerActorId: string;
+  proposerActor: ActorContext;
+  stagedAt: string;
+  status: 'STAGED' | 'APPROVED_AND_EXECUTED' | 'REJECTED';
+  inputData: Record<string, unknown>;
+  scopeContext?: PolicyEvaluationContext | undefined;
+  idempotencyKey?: string | undefined;
+  tenantId?: string | undefined;
+  permissionKey?: string | undefined;
+  requiresMakerChecker: boolean;
+  reason: string;
+  approvedByActorId?: string | undefined;
+  approvedAt?: string | undefined;
+  executionResult?: unknown | undefined;
+}
+
+export const globalStagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
+
+export function signActorSessionHeader(actor: ActorContext | string, secret: string): string {
+  const payload = typeof actor === 'string' ? actor : JSON.stringify(actor);
+  return createHmac('sha256', secret).update(payload).digest('hex');
+}
+
+export function verifyActorSessionSignature(rawHeader: string, signature: string, secret: string): boolean {
+  try {
+    const expected = createHmac('sha256', secret).update(rawHeader).digest('hex');
+    if (signature.length !== expected.length) return false;
+    return timingSafeEqual(Buffer.from(signature, 'utf8'), Buffer.from(expected, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
 export class EdgeHttpRpcGateway {
   readonly edgeApiServer: EdgeApiServer;
   readonly sseHub: EdgeSseEventStreamHub;
@@ -684,26 +741,14 @@ export class EdgeHttpRpcGateway {
   readonly scopedAiCopilotService: ScopedAiCopilotService;
   readonly airlockService: ExternalIngestAirlockService;
 
+  public readonly stagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
+  public readonly requireAuthenticatedActor: boolean;
+  public readonly sessionHmacSecret?: string | undefined;
+
   private wanHeartbeatLatencyMs = 42;
   private wanPartitionActive = false;
 
-  constructor(options?: {
-    edgeApiServer?: EdgeApiServer | undefined;
-    sseHub?: EdgeSseEventStreamHub | undefined;
-    persistentStore?: PersistentEdgeStateStore | undefined;
-    sagaOrchestrator?: DurableHospitalitySagaOrchestrator | undefined;
-    lockOffEngine?: LockOffDagEngine | undefined;
-    folioTaxEngine?: FolioTaxEngine | undefined;
-    nightAuditEngine?: NightAuditEngine | undefined;
-    posKdsEngine?: PosKdsEngine | undefined;
-    wmsFefoEngine?: WmsFefoYieldEngine | undefined;
-    spa5dEngine?: Spa5dEngine | undefined;
-    timeshareEngine?: TimeshareEngine | undefined;
-    scopedAiCopilotService?: ScopedAiCopilotService | undefined;
-    airlockService?: ExternalIngestAirlockService | undefined;
-    wanHeartbeatLatencyMs?: number | undefined;
-    wanPartitionActive?: boolean | undefined;
-  }) {
+  constructor(options?: EdgeGatewayOptions) {
     this.edgeApiServer = options?.edgeApiServer ?? new EdgeApiServer();
     this.sseHub = options?.sseHub ?? new EdgeSseEventStreamHub();
     this.persistentStore = options?.persistentStore ?? new PersistentEdgeStateStore();
@@ -719,12 +764,180 @@ export class EdgeHttpRpcGateway {
     this.scopedAiCopilotService = options?.scopedAiCopilotService ?? new ScopedAiCopilotService();
     this.airlockService = options?.airlockService ?? new ExternalIngestAirlockService();
 
+    this.requireAuthenticatedActor = options?.requireAuthenticatedActor ?? false;
+    this.sessionHmacSecret = options?.sessionHmacSecret;
+
     if (options?.wanHeartbeatLatencyMs !== undefined) {
       this.wanHeartbeatLatencyMs = options.wanHeartbeatLatencyMs;
     }
     if (options?.wanPartitionActive !== undefined) {
       this.wanPartitionActive = options.wanPartitionActive;
     }
+  }
+
+  resolveActor(
+    req: HttpRpcGatewayRequest,
+  ): { actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse } {
+    const requireAuth =
+      this.requireAuthenticatedActor ||
+      req.headers['x-require-auth'] === 'true' ||
+      req.headers['X-Require-Auth'] === 'true';
+
+    const actorHeader = req.headers['x-actor-context'] ?? req.headers['X-Actor-Context'];
+    const cookieHeader = req.headers['cookie'] ?? req.headers['Cookie'];
+    let sessionCookieVal: string | undefined;
+    if (cookieHeader) {
+      const match = cookieHeader.match(/panoptesh_session=([^;]+)/);
+      if (match && match[1]) {
+        sessionCookieVal = decodeURIComponent(match[1].trim());
+      }
+    }
+
+    const bodyActor =
+      req.body && typeof req.body === 'object' && 'actor' in req.body
+        ? (req.body as Record<string, unknown>).actor
+        : req.body &&
+            typeof req.body === 'object' &&
+            'input' in req.body &&
+            typeof (req.body as Record<string, unknown>).input === 'object' &&
+            'actor' in ((req.body as Record<string, unknown>).input as Record<string, unknown>)
+          ? ((req.body as Record<string, unknown>).input as Record<string, unknown>).actor
+          : undefined;
+
+    // HMAC signature check if x-actor-signature is supplied
+    const signature = req.headers['x-actor-signature'] ?? req.headers['X-Actor-Signature'];
+    if (signature) {
+      const secret = this.sessionHmacSecret ?? 'panoptes-session-secret-default';
+      const rawPayload =
+        actorHeader ??
+        sessionCookieVal ??
+        (bodyActor ? (typeof bodyActor === 'string' ? bodyActor : JSON.stringify(bodyActor)) : '');
+      if (!verifyActorSessionSignature(rawPayload, signature, secret)) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'INVALID_ACTOR_SIGNATURE',
+              status: 401,
+              message: 'Actor session signature verification failed: tampered header or invalid HMAC',
+            },
+          },
+        };
+      }
+    }
+
+    if (!actorHeader && !sessionCookieVal && !bodyActor) {
+      if (requireAuth) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'UNAUTHORIZED',
+              status: 401,
+              message: 'Authentication required: missing x-actor-context or session cookie',
+            },
+          },
+        };
+      }
+      return { actor: DEFAULT_AUTHORIZED_GATEWAY_ACTOR };
+    }
+
+    let actor: ActorContext;
+    if (actorHeader) {
+      try {
+        actor = JSON.parse(actorHeader);
+      } catch {
+        return {
+          errorResponse: {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'INVALID_ACTOR_HEADER',
+              message: 'x-actor-context header is not valid JSON',
+            },
+          },
+        };
+      }
+    } else if (sessionCookieVal) {
+      try {
+        actor = JSON.parse(sessionCookieVal);
+      } catch {
+        try {
+          actor = JSON.parse(Buffer.from(sessionCookieVal, 'base64').toString('utf8'));
+        } catch {
+          return {
+            errorResponse: {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'INVALID_SESSION_COOKIE',
+                message: 'panoptesh_session cookie is not valid JSON or base64 JSON',
+              },
+            },
+          };
+        }
+      }
+    } else {
+      actor = bodyActor as ActorContext;
+    }
+
+    return { actor };
+  }
+
+  checkActorPermissions(
+    actor: ActorContext,
+    targetVknId?: string,
+    permissionKey?: string,
+    scopeContext?: PolicyEvaluationContext,
+  ): HttpRpcGatewayResponse | null {
+    if (!actor.isActive || !actor.sgkVerified) {
+      const error = !actor.isActive ? 'DENIED_INACTIVE_ACTOR' : 'DENIED_SGK_NOT_VERIFIED';
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          error,
+          status: 403,
+          message: `Actor pre-shift gate failed: ${error}`,
+        },
+      };
+    }
+
+    if (targetVknId) {
+      if (
+        !Array.isArray(actor.allowedVknIds) ||
+        (!actor.allowedVknIds.includes(targetVknId) && !actor.allowedVknIds.includes('*'))
+      ) {
+        return {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'DENIED_VKN_SCOPE_MISMATCH',
+            status: 403,
+            message: `Actor is not authorized for target VKN '${targetVknId}': DENIED_VKN_SCOPE_MISMATCH`,
+          },
+        };
+      }
+    }
+
+    if (permissionKey) {
+      const decision = can(actor, permissionKey, scopeContext ?? (targetVknId ? { vknId: targetVknId } : undefined));
+      if (!decision.allowed) {
+        return {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: decision.reason,
+            status: 403,
+            message: `ABAC policy evaluation rejected request: ${decision.reason}`,
+          },
+        };
+      }
+    }
+
+    return null;
   }
 
   setWanHeartbeatLatency(latencyMs: number): void {
@@ -833,7 +1046,17 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 6. /trpc/:router.:procedure RPC Dispatcher
+    // 6. /rpc or /api/rpc RPC Dispatcher
+    // -------------------------------------------------------------------------
+    if (path === '/rpc' || path === '/api/rpc') {
+      const body = (req.body as Record<string, unknown>) ?? {};
+      const routerKey = (body.router as CanonicalDomainRouterKey) ?? 'resortOpsFrontDesk';
+      const procedureName = String(body.procedure ?? 'getArrivalGrid');
+      return this.handleTrpc(routerKey, procedureName, req);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. /trpc/:router.:procedure RPC Dispatcher
     // -------------------------------------------------------------------------
     const trpcMatch = path.match(/^\/trpc\/([a-zA-Z0-9_-]+)[./]([a-zA-Z0-9_-]+)$/);
     if (trpcMatch) {
@@ -886,24 +1109,9 @@ export class EdgeHttpRpcGateway {
         : undefined);
 
     // Extract ActorContext
-    let actor: ActorContext = DEFAULT_AUTHORIZED_GATEWAY_ACTOR;
-    const actorHeader = req.headers['x-actor-context'] ?? req.headers['X-Actor-Context'];
-    if (actorHeader) {
-      try {
-        actor = JSON.parse(actorHeader);
-      } catch {
-        return {
-          status: 400,
-          headers: { 'content-type': 'application/json' },
-          body: {
-            error: 'INVALID_ACTOR_HEADER',
-            message: 'x-actor-context header is not valid JSON',
-          },
-        };
-      }
-    } else if (req.body && typeof req.body === 'object' && 'actor' in req.body) {
-      actor = (req.body as Record<string, unknown>).actor as ActorContext;
-    }
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     // Extract PolicyEvaluationContext
     let scopeContext: PolicyEvaluationContext | undefined;
@@ -931,11 +1139,39 @@ export class EdgeHttpRpcGateway {
 
     const permissionKey = procDef?.defaultPermissionKey ?? routerDef.defaultPermissionKey;
 
+    const tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (req.body && typeof req.body === 'object' && 'tenantId' in req.body
+        ? String((req.body as Record<string, unknown>).tenantId)
+        : (inputData && typeof inputData === 'object' && 'tenantId' in inputData
+            ? String((inputData as Record<string, unknown>).tenantId)
+            : 'TENANT-NARVEN-01'));
+
     // Pre-evaluate policy engine for RBAC / ABAC / Maker-Checker
     const canDecision = can(actor, permissionKey, scopeContext);
     if (!canDecision.allowed) {
       if (canDecision.requiresMakerChecker || canDecision.reason === 'REQUIRES_MAKER_CHECKER') {
         const proposalId = `prop_${Date.now()}_${createHash('sha256').update(procedure).digest('hex').slice(0, 8)}`;
+        const stagedProposal: StagedMakerCheckerProposal = {
+          proposalId,
+          router,
+          procedure,
+          proposerActorId: actor.id,
+          proposerActor: actor,
+          stagedAt: new Date().toISOString(),
+          status: 'STAGED',
+          inputData,
+          scopeContext,
+          idempotencyKey,
+          tenantId,
+          permissionKey,
+          requiresMakerChecker: true,
+          reason: canDecision.reason,
+        };
+        this.stagedMakerCheckerProposals.set(proposalId, stagedProposal);
+        globalStagedMakerCheckerProposals.set(proposalId, stagedProposal);
+
         return {
           status: 202,
           headers: {
@@ -965,13 +1201,6 @@ export class EdgeHttpRpcGateway {
         },
       };
     }
-
-    const tenantId =
-      req.headers['x-tenant-id'] ??
-      req.headers['X-Tenant-Id'] ??
-      (req.body && typeof req.body === 'object' && 'tenantId' in req.body
-        ? String((req.body as Record<string, unknown>).tenantId)
-        : undefined);
 
     let rpcRes: EdgeRpcResponse<unknown>;
     if (tenantId) {
@@ -1021,6 +1250,25 @@ export class EdgeHttpRpcGateway {
 
       if (rpcRes.requiresMakerChecker || rpcRes.error === 'REQUIRES_MAKER_CHECKER') {
         const proposalId = `prop_${Date.now()}_${createHash('sha256').update(procedure).digest('hex').slice(0, 8)}`;
+        const stagedProposal: StagedMakerCheckerProposal = {
+          proposalId,
+          router,
+          procedure,
+          proposerActorId: actor.id,
+          proposerActor: actor,
+          stagedAt: new Date().toISOString(),
+          status: 'STAGED',
+          inputData,
+          scopeContext,
+          idempotencyKey,
+          tenantId,
+          permissionKey,
+          requiresMakerChecker: true,
+          reason: rpcRes.error ?? 'REQUIRES_MAKER_CHECKER',
+        };
+        this.stagedMakerCheckerProposals.set(proposalId, stagedProposal);
+        globalStagedMakerCheckerProposals.set(proposalId, stagedProposal);
+
         return {
           status: 202,
           headers: {
@@ -1078,6 +1326,10 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
+
     const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     const bodyFilter = (body.filter && typeof body.filter === 'object'
       ? (body.filter as Record<string, unknown>)
@@ -1103,6 +1355,13 @@ export class EdgeHttpRpcGateway {
       if (params.has('tenantId')) tenantId = params.get('tenantId')!;
       if (params.has('sellerVknId')) sellerVknId = params.get('sellerVknId')!;
     }
+
+    const checkErr = this.checkActorPermissions(
+      actor,
+      sellerVknId,
+      'FIN_AUDIT_VERIFY',
+    );
+    if (checkErr) return checkErr;
 
     const filter: ReportExecutionFilterInput = {
       tenantId,
@@ -1183,11 +1442,22 @@ export class EdgeHttpRpcGateway {
     docType: string,
     req: HttpRpcGatewayRequest,
   ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
+
     const rawInput =
       req.body && typeof req.body === 'object'
         ? ((req.body as Record<string, unknown>).input as Record<string, unknown> | undefined) ??
           (req.body as Record<string, unknown>)
         : {};
+
+    const targetVkn = (rawInput.sellerVknId as string) ?? (rawInput.vknId as string);
+    const checkErr = this.checkActorPermissions(
+      actor,
+      targetVkn,
+    );
+    if (checkErr) return checkErr;
 
     try {
       let document: unknown;
@@ -1481,11 +1751,22 @@ export class EdgeHttpRpcGateway {
     sagaName: string,
     req: HttpRpcGatewayRequest,
   ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
+
     const rawInput =
       req.body && typeof req.body === 'object'
         ? ((req.body as Record<string, unknown>).input as Record<string, unknown> | undefined) ??
           (req.body as Record<string, unknown>)
         : {};
+
+    const targetVkn = (rawInput.sellerVknId as string) ?? (rawInput.vknId as string);
+    const checkErr = this.checkActorPermissions(
+      actor,
+      targetVkn,
+    );
+    if (checkErr) return checkErr;
 
     const normalizedName = sagaName.toLowerCase().replace(/_/g, '-');
 
@@ -1678,9 +1959,123 @@ export class EdgeHttpRpcGateway {
   // Domain-Wired Integrated Workflows Handler
   // ---------------------------------------------------------------------------
   private async handleWorkflow(workflowName: string, req: HttpRpcGatewayRequest): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
+
     const body = (req.body as Record<string, unknown>) ?? {};
+    const targetVkn = (body.sellerVknId as string) ?? (body.vknId as string);
+    const checkErr = this.checkActorPermissions(
+      actor,
+      targetVkn,
+    );
+    if (checkErr) return checkErr;
 
     switch (workflowName) {
+      // -----------------------------------------------------------------------
+      // Maker-Checker Dual Authorization Handlers
+      // -----------------------------------------------------------------------
+      case 'maker-checker/proposals': {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            count: this.stagedMakerCheckerProposals.size,
+            proposals: Array.from(this.stagedMakerCheckerProposals.values()),
+          },
+        };
+      }
+
+      case 'maker-checker/approve': {
+        const proposalId = String(body.proposalId ?? '');
+        const proposal = this.stagedMakerCheckerProposals.get(proposalId);
+        if (!proposal) {
+          return {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'PROPOSAL_NOT_FOUND',
+              message: `Staged proposal '${proposalId}' not found`,
+            },
+          };
+        }
+
+        if (proposal.status !== 'STAGED') {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'PROPOSAL_ALREADY_PROCESSED',
+              message: `Proposal '${proposalId}' is already ${proposal.status}`,
+            },
+          };
+        }
+
+        const approverActor = (body.approverActor as ActorContext) ?? actor;
+        if (approverActor.id === proposal.proposerActorId) {
+          return {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'DENIED_MAKER_CHECKER_SELF_APPROVAL',
+              status: 403,
+              message: 'Self-approval violation: Proposer and Approver cannot be the same actor.',
+            },
+          };
+        }
+
+        const canApprove = can(approverActor, proposal.permissionKey ?? 'EXEC_TOGGLE_MUTATE', proposal.scopeContext);
+        if (!canApprove.allowed) {
+          return {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: canApprove.reason,
+              status: 403,
+              message: `Approver actor '${approverActor.id}' denied by policy: ${canApprove.reason}`,
+            },
+          };
+        }
+
+        const tenantId = proposal.tenantId ?? 'TENANT-NARVEN-01';
+        const execResult = await executePersistentRouterRpc(
+          {
+            router: proposal.router,
+            procedure: proposal.procedure,
+            callType: 'MUTATION',
+            actor: approverActor,
+            tenantId,
+            input: proposal.inputData,
+            idempotencyKey: proposal.idempotencyKey ? `${proposal.idempotencyKey}_approved` : `approved_${proposal.proposalId}`,
+            ...(proposal.permissionKey ? { permissionKey: proposal.permissionKey } : {}),
+            ...(proposal.scopeContext ? { scopeContext: proposal.scopeContext } : {}),
+          },
+          {
+            persistentStore: this.persistentStore,
+            idempotencyStore: this.edgeApiServer.idempotencyStore,
+            auditLedger: this.edgeApiServer.auditLedger,
+          },
+        );
+
+        proposal.status = 'APPROVED_AND_EXECUTED';
+        proposal.approvedByActorId = approverActor.id;
+        proposal.approvedAt = new Date().toISOString();
+        proposal.executionResult = execResult.data;
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            status: 'APPROVED_AND_EXECUTED',
+            proposalId,
+            proposal,
+            executionResult: execResult.data,
+            message: 'Maker-Checker dual authorization verified and mutation executed successfully.',
+          },
+        };
+      }
+
       // -----------------------------------------------------------------------
       // 1. workflows/express-checkin
       // -----------------------------------------------------------------------

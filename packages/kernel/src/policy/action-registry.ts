@@ -2207,9 +2207,11 @@ export function can(
   }
 
   // Gate 5: Multi-VKN Scope Intersection
-  if (context?.vknId && actor.allowedVknIds && actor.allowedVknIds.length > 0) {
-    // Check if actor has access to this specific seller VKN
-    if (!actor.allowedVknIds.includes(context.vknId)) {
+  if (context?.vknId) {
+    if (
+      !Array.isArray(actor.allowedVknIds) ||
+      (!actor.allowedVknIds.includes(context.vknId) && !actor.allowedVknIds.includes('*'))
+    ) {
       return {
         allowed: false,
         reason: 'DENIED_VKN_SCOPE_MISMATCH',
@@ -2218,8 +2220,11 @@ export function can(
   }
 
   // Gate 6: Building Block Scope Intersection
-  if (context?.blockId && actor.allowedBlockIds && actor.allowedBlockIds.length > 0) {
-    if (!actor.allowedBlockIds.includes(context.blockId)) {
+  if (context?.blockId && Array.isArray(actor.allowedBlockIds)) {
+    if (
+      !actor.allowedBlockIds.includes(context.blockId) &&
+      !actor.allowedBlockIds.includes('*')
+    ) {
       return {
         allowed: false,
         reason: 'DENIED_BLOCK_SCOPE_MISMATCH',
@@ -2228,8 +2233,11 @@ export function can(
   }
 
   // Gate 7: Outlet Scope Intersection
-  if (context?.outletId && actor.allowedOutletIds && actor.allowedOutletIds.length > 0) {
-    if (!actor.allowedOutletIds.includes(context.outletId)) {
+  if (context?.outletId && Array.isArray(actor.allowedOutletIds)) {
+    if (
+      !actor.allowedOutletIds.includes(context.outletId) &&
+      !actor.allowedOutletIds.includes('*')
+    ) {
       return {
         allowed: false,
         reason: 'DENIED_OUTLET_SCOPE_MISMATCH',

@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
 import {
   pushGlMahsupVoucher,
@@ -221,6 +224,31 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
       expect(item['VAT_AMOUNT']).toBe('400.00');
       expect(item['DEDUCTION_PART1']).toBe(1);
       expect(item['DEDUCTION_PART2']).toBe(1); // 10/10 withholding
+    });
+
+    it('enforces exact integer tax rates and ensures zero .toNumber() occurrences in connector-logo-rest/src/index.ts', () => {
+      const currentDir = path.dirname(fileURLToPath(import.meta.url));
+      const sourceFile = path.resolve(currentDir, '../index.ts');
+      const sourceContent = fs.readFileSync(sourceFile, 'utf8');
+
+      // Assert zero occurrences of .toNumber()
+      expect(sourceContent).not.toContain('.toNumber()');
+
+      // Assert invoice generation outputs exact integer numbers (not floats)
+      const invoice = pushSalesInvoiceWithKonaklamaTax({
+        invoiceId: 'inv-test-tax-rates',
+        invoiceDate: new Date('2026-11-12'),
+        arpCode: '120.01.00042',
+        accommodationBaseMoney: Money.from('1000.00', 'TRY'),
+        statutoryKvRateDecimal: new Decimal('0.02'),
+        statutoryKdvRateDecimal: new Decimal('0.10'),
+        invoiceDescription: 'Tax Rate Test',
+      });
+      const tx = (invoice.payload['TRANSACTIONS'] as { items: Record<string, unknown>[] }).items[0]!;
+      expect(Number.isInteger(tx['VAT_RATE'])).toBe(true);
+      expect(Number.isInteger(tx['ADD_TAX_RATE'])).toBe(true);
+      expect(tx['VAT_RATE']).toBe(10);
+      expect(tx['ADD_TAX_RATE']).toBe(2);
     });
   });
 
