@@ -9,6 +9,7 @@ import {
 } from '@panoptesh/ui';
 import {
   renderDept09To12Screen,
+  Dept09To12InteractiveWorkbench,
   Fnb01TouchPosScreen,
   Fnb10HostReservationScreen,
   Fnb03RetailAndWaiterPadScreen,
@@ -438,6 +439,170 @@ describe('Depts 09 to 12 Complete Screen Suite (31 Canonical Screens)', () => {
       expect(html).toContain('12500.00 EUR');
       expect(html).toContain('Mercedes Sprinter VIP-01 (Zafer Airport)');
       expect(html).toContain('Leyla Demir (Arabic)');
+    });
+  });
+
+  describe('Wave 24: Interactive Workstations for Depts 09–12 (All 31 Screens)', () => {
+    it('verifies that EVERY single one of the 31 screens renders data-rpc-form="true", controls, actions, and drawer links', () => {
+      expect(ALL_31_CODES.length).toBe(31);
+
+      for (const code of ALL_31_CODES) {
+        const vnode = renderDept09To12Screen(code);
+        expect(vnode, `VNode for ${code} should not be null`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+
+        // 1. data-rpc-form="true" and data-testid="interactive-form-${code}"
+        expect(html, `${code} missing data-rpc-form="true"`).toContain('data-rpc-form="true"');
+        expect(html, `${code} missing data-testid="interactive-form-${code}"`).toContain(
+          `data-testid="interactive-form-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `interactive-form-${code}`)).toBeDefined();
+
+        // 2. <input and <select form controls
+        expect(html, `${code} missing <input form controls`).toContain('<input');
+        expect(html, `${code} missing <select form controls`).toContain('<select');
+
+        // 3. data-rpc-action="true" and data-testid="submit-action-${code}"
+        expect(html, `${code} missing data-rpc-action="true"`).toContain('data-rpc-action="true"');
+        expect(html, `${code} missing data-testid="submit-action-${code}"`).toContain(
+          `data-testid="submit-action-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `submit-action-${code}`)).toBeDefined();
+
+        // 4. Contextual slide-over drawer launch links (?screen=...&drawer=...)
+        expect(html, `${code} missing contextual drawer ?screen= link`).toContain('?screen=');
+        expect(html, `${code} missing contextual drawer &drawer= link`).toContain('drawer=');
+      }
+    });
+
+    it('verifies standalone rendering of Dept09To12InteractiveWorkbench for each department', () => {
+      // Dept 09
+      const vnode09 = <Dept09To12InteractiveWorkbench departmentNumber={9} screenCode="FNB-01" />;
+      const html09 = renderToHtml(vnode09);
+      expect(html09).toContain('data-testid="interactive-form-FNB-01"');
+      expect(html09).toContain('name="checkId"');
+
+      // Dept 10
+      const vnode10 = <Dept09To12InteractiveWorkbench departmentNumber={10} screenCode="FNB-02" />;
+      const html10 = renderToHtml(vnode10);
+      expect(html10).toContain('data-testid="interactive-form-FNB-02"');
+      expect(html10).toContain('name="ticketId"');
+
+      // Dept 11
+      const vnode11 = <Dept09To12InteractiveWorkbench departmentNumber={11} screenCode="SPA-01" />;
+      const html11 = renderToHtml(vnode11);
+      expect(html11).toContain('data-testid="interactive-form-SPA-01"');
+      expect(html11).toContain('name="appointmentOrSuiteId"');
+
+      // Dept 12
+      const vnode12 = <Dept09To12InteractiveWorkbench departmentNumber={12} screenCode="SPA-02" />;
+      const html12 = renderToHtml(vnode12);
+      expect(html12).toContain('data-testid="interactive-form-SPA-02"');
+      expect(html12).toContain('name="dossierId"');
+    });
+
+    describe('Dept 09 Food & Beverage Service Form Controls & Drawers', () => {
+      for (const code of DEPT_09_SCREEN_CODES) {
+        it(`renders Dept 09 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept09To12Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="checkId"');
+          expect(html).toContain('defaultValue="CHK-9001"');
+          expect(html).toContain('name="outletId"');
+          expect(html).toContain('OUTLET-MAIN-REST');
+          expect(html).toContain('OUTLET-POOL-BAR');
+          expect(html).toContain('OUTLET-ROOM-SVC');
+          expect(html).toContain('name="settlementMethod"');
+          expect(html).toContain('ROOM_FOLIO_WINDOW_2');
+          expect(html).toContain('WRISTBAND_DESFIRE_EV3');
+          expect(html).toContain('GMP3_SPLIT_TENDER');
+          expect(html).toContain('name="grossAmountTry"');
+          expect(html).toContain('defaultValue="1450.00"');
+          expect(html).toContain(`⚡ Settle Adisyon Check &amp; Fire KDS / Folio (${code})`);
+          expect(html).toContain('drawer=FNB-11');
+          expect(html).toContain('drawer=FNB-12');
+          expect(html).toContain('drawer=FNB-13');
+          expect(html).toContain('entityId=CHK-9001');
+          expect(html).toContain('entityId=VOID-01');
+          expect(html).toContain('entityId=TAB-01');
+        });
+      }
+    });
+
+    describe('Dept 10 Culinary Production & Butchery Yield Form Controls & Drawers', () => {
+      for (const code of DEPT_10_SCREEN_CODES) {
+        it(`renders Dept 10 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept09To12Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="ticketId"');
+          expect(html).toContain('defaultValue="KDS-7001"');
+          expect(html).toContain('name="nextCourseState"');
+          expect(html).toContain('FIRED_TO_STATION');
+          expect(html).toContain('PLATED');
+          expect(html).toContain('SERVED');
+          expect(html).toContain('name="carcassLotId"');
+          expect(html).toContain('defaultValue="LOT-BEEF-01"');
+          expect(html).toContain('name="inputWeightKg"');
+          expect(html).toContain('defaultValue="120.00"');
+          expect(html).toContain(`⚡ Execute Kitchen KDS / Butchery Yield RPC (${code})`);
+          expect(html).toContain('drawer=FNB-04-WST');
+          expect(html).toContain('drawer=FNB-08-ALG');
+          expect(html).toContain('entityId=WST-LOT-01');
+          expect(html).toContain('entityId=ALG-PURPLE-01');
+        });
+      }
+    });
+
+    describe('Dept 11 Thermal Spa & Aile Banyosu Form Controls & Drawers', () => {
+      for (const code of DEPT_11_SCREEN_CODES) {
+        it(`renders Dept 11 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept09To12Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="appointmentOrSuiteId"');
+          expect(html).toContain('defaultValue="BATH-SUITE-01"');
+          expect(html).toContain('name="therapistId"');
+          expect(html).toContain('THER-LEYLA');
+          expect(html).toContain('THER-MEHMET');
+          expect(html).toContain('name="bathSuiteTransition"');
+          expect(html).toContain('VACANT_SANITIZED');
+          expect(html).toContain('DRAINING_THERMAL_POOL');
+          expect(html).toContain('HYDRO_OZONE_SHOCK');
+          expect(html).toContain('name="uvRluReading"');
+          expect(html).toContain('defaultValue="12"');
+          expect(html).toContain(`⚡ Commit 5D Spa / Aile Banyosu Turnaround RPC (${code})`);
+          expect(html).toContain('drawer=SPA-03');
+          expect(html).toContain('drawer=SPA-06');
+          expect(html).toContain('drawer=SPA-08');
+          expect(html).toContain('entityId=THER-01');
+          expect(html).toContain('entityId=RETAIL-01');
+          expect(html).toContain('entityId=POOL-01');
+        });
+      }
+    });
+
+    describe('Dept 12 Medical Clinic & FTR KDVK 13/l Form Controls & Drawers', () => {
+      for (const code of DEPT_12_SCREEN_CODES) {
+        it(`renders Dept 12 interactive form and drawers for ${code}`, () => {
+          const vnode = renderDept09To12Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="dossierId"');
+          expect(html).toContain('defaultValue="FTR-DOS-801"');
+          expect(html).toContain('name="passportCountry"');
+          expect(html).toContain('defaultValue="DE"');
+          expect(html).toContain('name="kdvk13lGate"');
+          expect(html).toContain('APPROVE_0_PERCENT_EXEMPT');
+          expect(html).toContain('FALLBACK_10_PERCENT_VAT');
+          expect(html).toContain('name="icd10DiagnosisCode"');
+          expect(html).toContain('defaultValue="M54.5"');
+          expect(html).toContain(`⚡ Validate FTR Prescription &amp; KDVK 13/l Gate (${code})`);
+          expect(html).toContain('drawer=MED-02');
+          expect(html).toContain('drawer=MED-04');
+          expect(html).toContain('drawer=MED-05');
+          expect(html).toContain('entityId=DOSSIER-801');
+          expect(html).toContain('entityId=VAT-EXEMPT-01');
+          expect(html).toContain('entityId=GOP-CLAIM-01');
+        });
+      }
     });
   });
 });

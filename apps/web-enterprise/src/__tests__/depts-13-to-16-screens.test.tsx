@@ -58,6 +58,7 @@ import {
   Fin16ManagementFeeReportDrawer,
   Fin17CommercialTenantLeasingScreen,
   Fin03TaxTourismLevySummaryDrawer,
+  Dept13To16InteractiveWorkbench,
 } from '../screens/Depts13To16CompleteScreens.js';
 
 // Ensure JSX Fragment and types are actively utilized
@@ -576,6 +577,151 @@ describe('Depts 13 to 16 Complete Screen Suite (45 Canonical Screens)', () => {
       expect(html).toContain('data-testid="screen-FIN-03"');
       expect(html).toContain('842 Invoices Staged');
       expect(html).toContain('106250.00 TRY');
+    });
+  });
+
+  describe('Wave 24: Interactive Workstations for Depts 13–16 (All 45 Screens)', () => {
+    it('verifies that EVERY single one of the 45 screens renders data-rpc-form="true", controls, actions, and drawer links', () => {
+      expect(ALL_45_CODES.length).toBe(45);
+
+      for (const code of ALL_45_CODES) {
+        const vnode = renderDept13To16Screen(code);
+        expect(vnode, `VNode for ${code} should not be null`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+
+        // 1. data-rpc-form="true" and data-testid="interactive-form-${code}"
+        expect(html, `${code} missing data-rpc-form="true"`).toContain('data-rpc-form="true"');
+        expect(html, `${code} missing data-testid="interactive-form-${code}"`).toContain(
+          `data-testid="interactive-form-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `interactive-form-${code}`)).toBeDefined();
+
+        // 2. <input and <select form controls
+        expect(html, `${code} missing input control`).toContain('<input');
+        expect(html, `${code} missing select control`).toContain('<select');
+
+        // 3. data-rpc-action="true" and data-testid="submit-action-${code}"
+        expect(html, `${code} missing data-rpc-action="true"`).toContain('data-rpc-action="true"');
+        expect(html, `${code} missing data-testid="submit-action-${code}"`).toContain(
+          `data-testid="submit-action-${code}"`,
+        );
+
+        // 4. Contextual slide-over drawer launch links (?screen=...&drawer=...)
+        expect(html, `${code} missing contextual screen query`).toContain(`?screen=${code}`);
+        expect(html, `${code} missing drawer query param`).toContain('drawer=');
+      }
+    });
+
+    describe('Dept 13: Recreation & Kids Club Interactive Workstation (8 Screens)', () => {
+      for (const code of DEPT_13_CODES) {
+        it(`renders Dept 13 interactive custody form, action, and drawer links for ${code}`, () => {
+          const vnode = renderDept13To16Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="childOrGuestId"');
+          expect(html).toContain('name="guardianWristbandUid"');
+          expect(html).toContain('name="custodyAction"');
+          expect(html).toContain('value="DUAL_CUSTODIAN_RELEASE"');
+          expect(html).toContain('value="CHECK_IN_KIDS_CLUB"');
+          expect(html).toContain('value="BOOK_CABANA_SLOT"');
+          expect(html).toContain(`⚡ Execute Recreation / Kids Club Custody RPC (${code})`);
+          expect(html).toContain('href="/?screen=GX-02&amp;drawer=REC-02&amp;entityId=EQ-101"');
+          expect(html).toContain('href="/?screen=GX-04&amp;drawer=REC-05&amp;entityId=BERTH-01"');
+          expect(html).toContain(`?screen=${code}&amp;drawer=REC-02`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=REC-05`);
+        });
+      }
+    });
+
+    describe('Dept 14: Purchasing, WMS FEFO & Blind Receiving Workstation (11 Screens)', () => {
+      for (const code of DEPT_14_CODES) {
+        it(`renders Dept 14 WMS 3-way match & FEFO form, action, and drawer links for ${code}`, () => {
+          const vnode = renderDept13To16Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="poOrLotId"');
+          expect(html).toContain('name="blindCountQty"');
+          expect(html).toContain('name="wmsOperation"');
+          expect(html).toContain('value="VERIFY_3WAY_MATCH"');
+          expect(html).toContain('value="PICK_EARLIEST_FEFO_LOT"');
+          expect(html).toContain('value="TRANSFER_INTER_DEPOT"');
+          expect(html).toContain(`⚡ Commit WMS FEFO / Blind Receiving Match (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=WMS-01-RFQ`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=WMS-03`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=WMS-05-CNT`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=WMS-06-DSP`);
+        });
+      }
+    });
+
+    describe('Dept 15: Timeshare, Devremülk & HOA Statutory Workstation (14 Screens)', () => {
+      for (const code of DEPT_15_CODES) {
+        it(`renders Dept 15 Devremülk statutory form, action, and drawer links for ${code}`, () => {
+          const vnode = renderDept13To16Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="contractId"');
+          expect(html).toContain('name="senetId"');
+          expect(html).toContain('name="devremulkAction"');
+          expect(html).toContain('value="EXERCISE_14D_CAYMA"');
+          expect(html).toContain('value="COLLECT_PROMISSORY_SENET"');
+          expect(html).toContain('value="EXECUTE_RENTAL_POOL_MAHSUP"');
+          expect(html).toContain('value="CAST_ARSA_PAYI_VOTE"');
+          expect(html).toContain('name="arsaPayiShare"');
+          expect(html).toContain(`⚡ Execute Devremülk / Senet / HOA Statutory RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=TS-02-CRK`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=TS-03-TAPU`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=TS-04-CAY`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=TS-06-RCI`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=TS-11-PRT`);
+        });
+      }
+    });
+
+    describe('Dept 16: Operational Finance, Multi-VKN GİB & Logo Workstation (12 Screens)', () => {
+      for (const code of DEPT_16_CODES) {
+        it(`renders Dept 16 Multi-VKN finance form, action, and drawer links for ${code}`, () => {
+          const vnode = renderDept13To16Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="vknEntityId"');
+          expect(html).toContain('value="9990001111"');
+          expect(html).toContain('name="invoiceOrVoucherId"');
+          expect(html).toContain('name="financeAction"');
+          expect(html).toContain('value="DISPATCH_LOGO_REST_BATCH"');
+          expect(html).toContain('value="POST_3DATE_KUR_FARKI"');
+          expect(html).toContain('value="VERIFY_ANA_KASA_DROP"');
+          expect(html).toContain('name="settlementAmountTry"');
+          expect(html).toContain(`⚡ Commit Multi-VKN Finance / Logo / GİB RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=FIN-03-REC`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=FIN-05-DSP`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=FIN-07-KF`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=FIN-08-CON`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=FIN-11-TAX`);
+        });
+      }
+    });
+
+    it('renders Dept13To16InteractiveWorkbench directly with custom props', () => {
+      const vnode13 = <Dept13To16InteractiveWorkbench departmentNumber={13} screenCode="GX-TEST-01" />;
+      const html13 = renderToHtml(vnode13);
+      expect(html13).toContain('data-testid="interactive-form-GX-TEST-01"');
+      expect(html13).toContain('data-testid="submit-action-GX-TEST-01"');
+      expect(html13).toContain('⚡ Execute Recreation / Kids Club Custody RPC (GX-TEST-01)');
+
+      const vnode14 = <Dept13To16InteractiveWorkbench departmentNumber={14} screenCode="WMS-TEST-01" />;
+      const html14 = renderToHtml(vnode14);
+      expect(html14).toContain('data-testid="interactive-form-WMS-TEST-01"');
+      expect(html14).toContain('data-testid="submit-action-WMS-TEST-01"');
+      expect(html14).toContain('⚡ Commit WMS FEFO / Blind Receiving Match (WMS-TEST-01)');
+
+      const vnode15 = <Dept13To16InteractiveWorkbench departmentNumber={15} screenCode="TS-TEST-01" />;
+      const html15 = renderToHtml(vnode15);
+      expect(html15).toContain('data-testid="interactive-form-TS-TEST-01"');
+      expect(html15).toContain('data-testid="submit-action-TS-TEST-01"');
+      expect(html15).toContain('⚡ Execute Devremülk / Senet / HOA Statutory RPC (TS-TEST-01)');
+
+      const vnode16 = <Dept13To16InteractiveWorkbench departmentNumber={16} screenCode="FIN-TEST-01" />;
+      const html16 = renderToHtml(vnode16);
+      expect(html16).toContain('data-testid="interactive-form-FIN-TEST-01"');
+      expect(html16).toContain('data-testid="submit-action-FIN-TEST-01"');
+      expect(html16).toContain('⚡ Commit Multi-VKN Finance / Logo / GİB RPC (FIN-TEST-01)');
     });
   });
 });

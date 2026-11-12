@@ -13,6 +13,471 @@ void Fragment;
 // Shared Screen Header & Chrome Helpers
 // ============================================================================
 
+export interface Dept09To12InteractiveWorkbenchProps {
+  departmentNumber: number;
+  screenCode: string;
+}
+
+export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchProps> = ({
+  departmentNumber,
+  screenCode,
+}) => {
+  return (
+    <div
+      data-testid={`interactive-workbench-${screenCode}`}
+      className="mt-3 p-3.5 bg-slate-800/90 rounded border border-slate-700 text-xs text-slate-200 space-y-3"
+    >
+      <div className="flex items-center justify-between pb-2 border-b border-slate-700/60">
+        <span className="font-semibold text-slate-200 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          ⚡ Interactive Workstation &amp; Live RPC Action Console ({screenCode})
+        </span>
+        <span className="text-[11px] font-mono text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-800/50">
+          Dept {departmentNumber} · Connected
+        </span>
+      </div>
+
+      {departmentNumber === 9 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Check ID / Adisyon
+              </label>
+              <input
+                type="text"
+                name="checkId"
+                defaultValue="CHK-9001"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                F&amp;B Outlet
+              </label>
+              <select
+                name="outletId"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="OUTLET-MAIN-REST">Main Thermal Restaurant</option>
+                <option value="OUTLET-POOL-BAR">Thermal Pool Bar</option>
+                <option value="OUTLET-ROOM-SVC">In-Room Dining</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Settlement Tender / Posting Method
+              </label>
+              <select
+                name="settlementMethod"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="ROOM_FOLIO_WINDOW_2">Post to Room Folio Window 2 (Extras)</option>
+                <option value="WRISTBAND_DESFIRE_EV3">Charge MIFARE DESFire EV3 Wristband</option>
+                <option value="GMP3_SPLIT_TENDER">GMP3 Split Tender (Card + Cash + E-Adisyon)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Gross Amount (TRY)
+              </label>
+              <input
+                type="text"
+                name="grossAmountTry"
+                defaultValue="1450.00"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Settle Adisyon Check &amp; Fire KDS / Folio ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=FNB-11&entityId=CHK-9001`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                FNB-11 POS Menu &amp; Flow
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=FNB-12&entityId=VOID-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                FNB-12 Z-Report &amp; Void
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=FNB-13&entityId=TAB-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                FNB-13 Buffet Cost &amp; Tab
+              </a>
+              <a
+                href="/?screen=FNB-01&drawer=FNB-11&entityId=CHK-9001"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global FNB-11
+              </a>
+              <a
+                href="/?screen=FNB-01&drawer=FNB-12&entityId=VOID-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global FNB-12
+              </a>
+              <a
+                href="/?screen=FNB-01&drawer=FNB-13&entityId=TAB-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global FNB-13
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 10 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                KDS Ticket ID
+              </label>
+              <input
+                type="text"
+                name="ticketId"
+                defaultValue="KDS-7001"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Next Course Pacing State
+              </label>
+              <select
+                name="nextCourseState"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="FIRED_TO_STATION">FIRED_TO_STATION (Fire Course 2 Mains)</option>
+                <option value="PLATED">PLATED (Ready at Pass)</option>
+                <option value="SERVED">SERVED (Runner Delivered)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Carcass Lot / Batch ID
+              </label>
+              <input
+                type="text"
+                name="carcassLotId"
+                defaultValue="LOT-BEEF-01"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Input Weight (kg)
+              </label>
+              <input
+                type="text"
+                name="inputWeightKg"
+                defaultValue="120.00"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Execute Kitchen KDS / Butchery Yield RPC ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=FNB-04-WST&entityId=WST-LOT-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                FNB-04-WST Kitchen Waste
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=FNB-08-ALG&entityId=ALG-PURPLE-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                FNB-08-ALG Allergy Guard
+              </a>
+              <a
+                href="/?screen=FNB-02&drawer=FNB-04-WST&entityId=WST-LOT-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global FNB-04-WST
+              </a>
+              <a
+                href="/?screen=FNB-02&drawer=FNB-08-ALG&entityId=ALG-PURPLE-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global FNB-08-ALG
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 11 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Appointment / Suite ID
+              </label>
+              <input
+                type="text"
+                name="appointmentOrSuiteId"
+                defaultValue="BATH-SUITE-01"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Assigned Therapist / Tellak
+              </label>
+              <select
+                name="therapistId"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="THER-LEYLA">Leyla Kaya (Balneologist)</option>
+                <option value="THER-MEHMET">Mehmet Demir (Master Tellak)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Aile Banyosu Suite Turnaround State
+              </label>
+              <select
+                name="bathSuiteTransition"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="VACANT_SANITIZED">Complete Hydro-Ozone + UV Swab -&gt; VACANT_SANITIZED</option>
+                <option value="DRAINING_THERMAL_POOL">Checkout -&gt; DRAINING_THERMAL_POOL</option>
+                <option value="HYDRO_OZONE_SHOCK">Start HYDRO_OZONE_SHOCK</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                UV Swab ATP / RLU Reading
+              </label>
+              <input
+                type="text"
+                name="uvRluReading"
+                defaultValue="12"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Commit 5D Spa / Aile Banyosu Turnaround RPC ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=SPA-03&entityId=THER-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                SPA-03 Hydrotherapy
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=SPA-06&entityId=RETAIL-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                SPA-06 Retail Upsell
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=SPA-08&entityId=POOL-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                SPA-08 Hammam &amp; Water
+              </a>
+              <a
+                href="/?screen=SPA-01&drawer=SPA-03&entityId=THER-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global SPA-03
+              </a>
+              <a
+                href="/?screen=SPA-01&drawer=SPA-06&entityId=RETAIL-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global SPA-06
+              </a>
+              <a
+                href="/?screen=SPA-01&drawer=SPA-08&entityId=POOL-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global SPA-08
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {departmentNumber === 12 && (
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          method="POST"
+          action="/api/screen-action"
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Medical Dossier ID
+              </label>
+              <input
+                type="text"
+                name="dossierId"
+                defaultValue="FTR-DOS-801"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Passport / Origin Country
+              </label>
+              <input
+                type="text"
+                name="passportCountry"
+                defaultValue="DE"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                KDVK 13/l Statutory Gate
+              </label>
+              <select
+                name="kdvk13lGate"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              >
+                <option value="APPROVE_0_PERCENT_EXEMPT">Approve KDVK 13/l 0% VAT Exemption (Ministry + Non-Resident)</option>
+                <option value="FALLBACK_10_PERCENT_VAT">Fallback to Standard 10% VAT</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                ICD-10 Diagnosis Code
+              </label>
+              <input
+                type="text"
+                name="icd10DiagnosisCode"
+                defaultValue="M54.5"
+                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 rounded text-indigo-100 font-semibold text-xs transition-colors"
+            >
+              ⚡ Validate FTR Prescription &amp; KDVK 13/l Gate ({screenCode})
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-400">Contextual Drawers:</span>
+              <a
+                href={`/?screen=${screenCode}&drawer=MED-02&entityId=DOSSIER-801`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                MED-02 Doctor Matrix
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=MED-04&entityId=VAT-EXEMPT-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                MED-04 KDV 13/l Exemption
+              </a>
+              <a
+                href={`/?screen=${screenCode}&drawer=MED-05&entityId=GOP-CLAIM-01`}
+                className="px-2 py-1 bg-slate-900 hover:bg-slate-700 text-indigo-300 hover:text-indigo-200 rounded border border-slate-700 font-mono text-[11px] transition-colors"
+              >
+                MED-05 GOP &amp; Balneotherapy
+              </a>
+              <a
+                href="/?screen=SPA-02&drawer=MED-02&entityId=DOSSIER-801"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global MED-02
+              </a>
+              <a
+                href="/?screen=SPA-02&drawer=MED-04&entityId=VAT-EXEMPT-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global MED-04
+              </a>
+              <a
+                href="/?screen=SPA-02&drawer=MED-05&entityId=GOP-CLAIM-01"
+                className="px-2 py-1 bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-slate-300 rounded border border-slate-800 font-mono text-[11px] transition-colors"
+              >
+                Global MED-05
+              </a>
+            </div>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};
+
 interface CanonicalHeaderProps {
   screenCode: string;
   screenTitle: string;
@@ -65,6 +530,10 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <Dept09To12InteractiveWorkbench
+        departmentNumber={departmentNumber}
+        screenCode={screenCode}
+      />
     </header>
   );
 };

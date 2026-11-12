@@ -28,6 +28,489 @@ export interface CanonicalHeaderProps {
   operationalSummary: string;
 }
 
+// ============================================================================
+// Interactive Control Bar & Workbench Component (Depts 13–16)
+// ============================================================================
+
+export interface Dept13To16InteractiveWorkbenchProps {
+  departmentNumber: number;
+  screenCode: string;
+}
+
+export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchProps> = ({
+  departmentNumber,
+  screenCode,
+}) => {
+  if (departmentNumber === 13) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-emerald-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-semibold text-emerald-200">
+                Dept 13 Recreation, Kids Club Dual-Custody &amp; Activities Workstation
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Child / Guest ID</label>
+              <input
+                type="text"
+                name="childOrGuestId"
+                defaultValue="KID-CUSTODY-101"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Guardian Wristband UID</label>
+              <input
+                type="text"
+                name="guardianWristbandUid"
+                defaultValue="WB-GUARD-8841"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Custody Action</label>
+              <select
+                name="custodyAction"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-emerald-500"
+              >
+                <option value="DUAL_CUSTODIAN_RELEASE">
+                  Verify Dual-Custodian Biometric/PIN Release
+                </option>
+                <option value="CHECK_IN_KIDS_CLUB">
+                  Register Kids Club Check-In &amp; Allergy Tag
+                </option>
+                <option value="BOOK_CABANA_SLOT">Reserve VIP Beach/Thermal Cabana</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Biometric hash verification • Secondary guardian SMS PIN &amp; severe allergy guard active
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Execute Recreation / Kids Club Custody RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=REC-02&entityId=EQ-101`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ REC-02 Equipment / Custody Drawer
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=REC-05&entityId=BERTH-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ REC-05 Marina / Cabana Berth
+          </a>
+          <a
+            href="/?screen=GX-02&drawer=REC-02&entityId=EQ-101"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global GX-02 REC-02
+          </a>
+          <a
+            href="/?screen=GX-04&drawer=REC-05&entityId=BERTH-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global GX-04 REC-05
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (departmentNumber === 14) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-amber-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+              <span className="text-xs font-semibold text-amber-200">
+                Dept 14 Procurement, WMS FEFO &amp; Blind Receiving Dock Console
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">PO / Lot Identifier</label>
+              <input
+                type="text"
+                name="poOrLotId"
+                defaultValue="PO-2026-401"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-amber-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Blind Count Physical Qty</label>
+              <input
+                type="text"
+                name="blindCountQty"
+                defaultValue="250.00"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-amber-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">WMS Dock Operation</label>
+              <select
+                name="wmsOperation"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-amber-500"
+              >
+                <option value="VERIFY_3WAY_MATCH">
+                  Verify Blind Dock 3-Way Match (PO vs GRN vs e-İrsaliye)
+                </option>
+                <option value="PICK_EARLIEST_FEFO_LOT">
+                  Pick Earliest-Expiring FEFO Stock Lot
+                </option>
+                <option value="TRANSFER_INTER_DEPOT">
+                  Commit Inter-Warehouse Requisition Transfer
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Blind dock count isolation • Temperature cold-chain guard (&lt; 4.0°C) • Zero float arithmetic
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Commit WMS FEFO / Blind Receiving Match ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=WMS-01-RFQ`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ WMS-01-RFQ Bid Matrix
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=WMS-03`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ WMS-03 3-Way Match
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=WMS-05-CNT`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ WMS-05-CNT Stock Take
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=WMS-06-DSP`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ WMS-06-DSP Dispatch
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (departmentNumber === 15) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-indigo-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-indigo-400 animate-pulse" />
+              <span className="text-xs font-semibold text-indigo-200">
+                Dept 15 Devremülk, TKHK Art. 19 Senet Vault &amp; HOA Arsa Payı Console
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Contract ID</label>
+              <input
+                type="text"
+                name="contractId"
+                defaultValue="CNT-DEV-2026-099"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Senet Serial / ID</label>
+              <input
+                type="text"
+                name="senetId"
+                defaultValue="SNT-2026-001"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Statutory Devremülk Action</label>
+              <select
+                name="devremulkAction"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-indigo-500"
+              >
+                <option value="EXERCISE_14D_CAYMA">
+                  Exercise Statutory 14-Day Cayma &amp; Cancel Linked Senets
+                </option>
+                <option value="COLLECT_PROMISSORY_SENET">
+                  Record Nama Yazılı Senet Collection / Bank İskonto
+                </option>
+                <option value="EXECUTE_RENTAL_POOL_MAHSUP">
+                  Execute Rental Pool Revenue -&gt; HOA Aidat Mahsup Offset
+                </option>
+                <option value="CAST_ARSA_PAYI_VOTE">
+                  Cast KMK Weighted Arsa Payı Assembly Vote
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">KMK Arsa Payı Ratio</label>
+              <input
+                type="text"
+                name="arsaPayiShare"
+                defaultValue="240/240000"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              6502 TKHK Art. 19 nama yazılı senet protection • WebTapu e-Devlet staging active
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Execute Devremülk / Senet / HOA Statutory RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=TS-02-CRK`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ TS-02-CRK OPC Çark Desk
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=TS-03-TAPU`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ TS-03-TAPU WebTapu Registry
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=TS-04-CAY`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ TS-04-CAY 14-Day Cayma
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=TS-06-RCI`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ TS-06-RCI Exchange Desk
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=TS-11-PRT`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ TS-11-PRT Title Deed Protocol
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // Dept 16: Operational Finance, Multi-VKN GİB E-Fatura, City Ledger AR, 3-Date Kur Farkı, Ana Kasa & Logo REST Bridge
+  return (
+    <div
+      data-testid={`interactive-workbench-${screenCode}`}
+      className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-sky-900/40 shadow-inner space-y-3"
+    >
+      <form
+        data-rpc-form="true"
+        data-screen-code={screenCode}
+        data-testid={`interactive-form-${screenCode}`}
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+            <span className="text-xs font-semibold text-sky-200">
+              Dept 16 Operational Finance, Multi-VKN GİB &amp; Logo Bridge Console
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">
+            Target RPC Scope: {screenCode}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Multi-VKN Entity</label>
+            <select
+              name="vknEntityId"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-sky-500"
+            >
+              <option value="9990001111">VKN 9990001111 — Hotel Operations A.Ş.</option>
+              <option value="9990002222">VKN 9990002222 — Thermal Medical &amp; FTR A.Ş.</option>
+              <option value="9990003333">VKN 9990003333 — Devremülk Construction A.Ş.</option>
+              <option value="9990004444">VKN 9990004444 — HOA Site Yönetimi</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Invoice / Voucher ETTN</label>
+            <input
+              type="text"
+              name="invoiceOrVoucherId"
+              defaultValue="GIB-ETTN-2026-001"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Finance Action</label>
+            <select
+              name="financeAction"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-sky-500"
+            >
+              <option value="DISPATCH_LOGO_REST_BATCH">
+                Dispatch Idempotent Logo REST API GL Voucher Batch
+              </option>
+              <option value="POST_3DATE_KUR_FARKI">
+                Post 3-Date TCMB Kur Farkı Settlement Invoice
+              </option>
+              <option value="VERIFY_ANA_KASA_DROP">
+                Verify Blind Cashier Drop to Ana Kasa
+              </option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Settlement Amount (TRY)</label>
+            <input
+              type="text"
+              name="settlementAmountTry"
+              defaultValue="14250.00"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-400">
+            GİB e-Fatura / e-Arşiv XML validation • Idempotent DOC_NUMBER hash • 2% Konaklama &amp; 0.5% TGA
+          </span>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-testid={`submit-action-${screenCode}`}
+            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded font-medium text-xs shadow transition-colors"
+          >
+            ⚡ Commit Multi-VKN Finance / Logo / GİB RPC ({screenCode})
+          </button>
+        </div>
+      </form>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+        <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+        <a
+          href={`/?screen=${screenCode}&drawer=FIN-03-REC`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ FIN-03-REC Reconciliation
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=FIN-05-DSP`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ FIN-05-DSP Dispute Resolution
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=FIN-07-KF`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ FIN-07-KF Kur Farkı Settle
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=FIN-08-CON`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ FIN-08-CON Consolidation
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=FIN-11-TAX`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ FIN-11-TAX Tourism Levy
+        </a>
+      </div>
+    </div>
+  );
+};
+
 export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
   screenTitle,
@@ -67,6 +550,7 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <Dept13To16InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     </header>
   );
 };
