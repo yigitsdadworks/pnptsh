@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "paths": {
+      "@panoptes/kernel": ["../kernel/dist/index.d.ts"],
+      "@panoptes/kernel/*": ["../kernel/dist/*"],
+      "@panoptes/contracts": ["../contracts/dist/index.d.ts"],
+      "@panoptes/contracts/*": ["../contracts/dist/*"],
+      "@panoptes/db": ["../db/dist/index.d.ts"],
+      "@panoptes/db/*": ["../db/dist/*"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.ts"]
+}

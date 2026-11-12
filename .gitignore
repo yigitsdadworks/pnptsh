@@ -42,3 +42,11 @@ test-results*/
 
 # Database backups
 backups/
+
+# Prevent emitted JS/d.ts artifacts inside src/
+packages/*/src/**/*.js
+packages/*/src/**/*.d.ts
+packages/*/src/**/*.map
+packages/*/src/*.js
+packages/*/src/*.d.ts
+packages/*/src/*.map
