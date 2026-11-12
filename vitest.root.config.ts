@@ -24,6 +24,9 @@ export default defineConfig({
       '@panoptes/pci-tokenization-vault': path.resolve(__dirname, './apps/pci-tokenization-vault/src'),
       '@panoptes/web-enterprise': path.resolve(__dirname, './apps/web-enterprise/src'),
       '@panoptes/pos-kds-terminal': path.resolve(__dirname, './apps/pos-kds-terminal/src'),
+      '@panoptes/staff-mobile-pwa': path.resolve(__dirname, './apps/staff-mobile-pwa/src'),
+      '@panoptes/elektra-cutover-cli': path.resolve(__dirname, './tools/elektra-cutover-cli/src'),
+      '@panoptes/hil-hardware-simulators': path.resolve(__dirname, './tools/hil-hardware-simulators/src'),
     },
   },
 });

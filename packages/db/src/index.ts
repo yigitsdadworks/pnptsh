@@ -13,3 +13,4 @@ export * from './canonical-table-registry.js';
 export * from './apply-constraints.js';
 export * from './read-replica.js';
 export * from './metric-catalogue.js';
+export * from './schema-ddl-manifest.js';

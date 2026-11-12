@@ -9,6 +9,7 @@
  * - Engine 5: 5D Spa Solver, Health Tourism 13/l Gate, Devremülk Cooling-Off/Senet Vault & POS/FEFO WMS (`./operations/spa-timeshare-pos-wms-engine.js`)
  * - Engine 6: Bidirectional Logo REST API Bridge, Dual KBS & GMP-3 YN ÖKC Reconciliation (`./integrations/logo-gib-kbs-bridge.js`)
  * - Engine 7: Step 7 Dual-Plane Intelligence, Scoped Copilot 4-Gate Pipeline, Three-Margin Truth & Frontier Structural Plane (`./intelligence/panoptes-plane-and-copilot.js`)
+ * - Step 6: 32 Report Family Formula Engine, USALI 12th Ed. KPIs, Turkish Payroll Denkleştirme & Recipe AvT (`./reports/step6-report-formula-engine.js`)
  */
 
 export * from './ledger/triple-ledger-engine.js';
@@ -18,3 +19,4 @@ export * from './pricing/completed-month-pricing-engine.js';
 export * from './operations/spa-timeshare-pos-wms-engine.js';
 export * from './integrations/logo-gib-kbs-bridge.js';
 export * from './intelligence/panoptes-plane-and-copilot.js';
+export * from './reports/step6-report-formula-engine.js';

@@ -491,3 +491,18 @@ export function allocateWanPartitionRootTreeLeases(
     isSplitTreeDetected,
   };
 }
+
+/**
+ * Functional wrapper for LockOffDagSolver.computeSellableInventory:
+ * Computes exact sellable inventory across stay-dates considering Lock-Off couplings,
+ * direct blocks, and unassigned bookings.
+ */
+export function computeLockOffSellableInventory(
+  units: readonly PhysicalUnitNode[],
+  stayDates: readonly string[],
+  existingBlocks: readonly UnitStayDateStatus[] = [],
+  unassignedBookings: readonly UnassignedCategoryBooking[] = [],
+): readonly DayInventorySnapshot[] {
+  const solver = new LockOffDagSolver(units);
+  return solver.computeSellableInventory(stayDates, existingBlocks, unassignedBookings);
+}

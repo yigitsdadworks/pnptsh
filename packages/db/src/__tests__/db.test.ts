@@ -33,6 +33,15 @@ import {
   getMetricByKey,
   validateSelectOnlySqlAst,
 } from '../metric-catalogue.js';
+import {
+  verifyPrismaAndCanonicalTableParity,
+  parsePrismaSchema,
+  PRISMA_CANONICAL_SYNONYM_MAP,
+} from '../schema-ddl-manifest.js';
+// @ts-expect-error - .mjs script imports in root
+import { parseAndValidateTestDbUrl, DEFAULT_TEST_DATABASE_URL } from '../../../../scripts/with-test-db.mjs';
+// @ts-expect-error - .mjs script imports in root
+import { verifyCurrentDatabase, rebuildTestDatabase } from '../../../../scripts/rebuild-test-db.mjs';
 
 describe('@panoptes/db Canonical Database Layer', () => {
   describe('Canonical Table Registry (153 Tables)', () => {
@@ -518,4 +527,208 @@ describe('@panoptes/db Canonical Database Layer', () => {
       expect(validateSelectOnlySqlAst('TRUNCATE TABLE folio_window;').valid).toBe(false);
     });
   });
+
+  // ===========================================================================
+  // 5. Prisma Schema & Canonical Parity Manifest (schema-ddl-manifest.ts)
+  // ===========================================================================
+  describe('5. Prisma Schema & Canonical Table Parity Manifest (schema-ddl-manifest.ts)', () => {
+    it('verifies that schema.prisma exists, contains zero Float fields, and maps cleanly to CANONICAL_TABLE_REGISTRY (153 tables)', () => {
+      const parity = verifyPrismaAndCanonicalTableParity();
+
+      expect(parity.valid).toBe(true);
+      expect(parity.totalCanonicalTables).toBe(153);
+      expect(parity.modelsWithZeroFloat).toBe(true);
+      expect(parity.floatViolations).toHaveLength(0);
+      expect(parity.unmappedModels).toHaveLength(0);
+      expect(parity.prismaModelCount).toBeGreaterThanOrEqual(30);
+
+      // Verify all 14 canonical sections are represented
+      expect(parity.representedSections).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+
+      // Verify all 30 core requested representative models are cleanly mapped
+      const requestedModelNames = [
+        'resort_tenant_campus',
+        'legal_entity_vkn',
+        'iam_staff_user',
+        'audit_trail_events',
+        'maker_checker_approval_request',
+        'metric_definition',
+        'metric_definition_version',
+        'ai_action_proposal',
+        'ai_recommendation',
+        'structural_export_audit_log',
+        'external_ingest_source_config',
+        'commercial_margin_variance_snapshot',
+        'quality_dof_capa_case',
+        'entity_collaboration_mention',
+        'campus_building_block',
+        'unit_category',
+        'physical_unit',
+        'lock_off_dag_edge',
+        'unit_inventory_day_lock',
+        'reservation_header',
+        'folio_window',
+        'folio_ledger_posting_line',
+        'gl_journal_voucher_header',
+        'gl_journal_voucher_line',
+        'bell_luggage_custody_tag',
+        'pos_kds_ticket_state',
+        'hk_room_cleaning_task',
+        'spa_appointment_booking',
+        'devremulk_deed_contract',
+        'senet_promissory_note',
+      ];
+
+      const mappedTableNames = new Set(parity.modelMappings.map((m) => m.tableName));
+      for (const req of requestedModelNames) {
+        expect(
+          mappedTableNames.has(req),
+          `Expected model/table '${req}' to be mapped in schema.prisma`,
+        ).toBe(true);
+      }
+    });
+
+    it('proves fail-closed detection when a synthetic schema contains a prohibited Float field', () => {
+      const syntheticSchemaWithFloat = `
+        datasource db {
+          provider = "postgresql"
+          url      = env("DATABASE_URL")
+        }
+
+        model FaultyFolioRate {
+          id        String @id @db.Uuid
+          badAmount Float  // Arch Rule 4 violation!
+          @@map("folio_window")
+        }
+      `;
+
+      const models = parsePrismaSchema(syntheticSchemaWithFloat);
+      expect(models).toHaveLength(1);
+      const faultyModel = models[0];
+      expect(faultyModel).toBeDefined();
+
+      const floatField = faultyModel?.fields.find((f) => f.name === 'badAmount');
+      expect(floatField?.isFloat).toBe(true);
+      expect(floatField?.isDecimal).toBe(false);
+    });
+
+    it('proves fail-closed detection when a synthetic model is not in CANONICAL_TABLE_REGISTRY', () => {
+      const syntheticSchemaWithRogueModel = `
+        datasource db {
+          provider = "postgresql"
+          url      = env("DATABASE_URL")
+        }
+
+        model RogueShadowTable {
+          id String @id @db.Uuid
+          @@map("rogue_shadow_table")
+        }
+      `;
+
+      const models = parsePrismaSchema(syntheticSchemaWithRogueModel);
+      expect(models).toHaveLength(1);
+      const rogueModel = models[0];
+      expect(rogueModel).toBeDefined();
+
+      const isKnown =
+        CANONICAL_TABLE_REGISTRY.some((t) => t.tableName === rogueModel?.mappedTableName) ||
+        Boolean(PRISMA_CANONICAL_SYNONYM_MAP[rogueModel?.mappedTableName ?? '']);
+
+      expect(isKnown).toBe(false);
+    });
+  });
+
+  // ===========================================================================
+  // 6. Test Database Safety Runner (scripts/with-test-db.mjs & scripts/rebuild-test-db.mjs)
+  // ===========================================================================
+  describe('6. Test Database Safety Guard (scripts/with-test-db.mjs & scripts/rebuild-test-db.mjs)', () => {
+    it('verifies DEFAULT_TEST_DATABASE_URL strictly targets panoptes_test', () => {
+      expect(DEFAULT_TEST_DATABASE_URL).toBe(
+        'postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test',
+      );
+      const validated = parseAndValidateTestDbUrl(DEFAULT_TEST_DATABASE_URL);
+      expect(validated.dbName).toBe('panoptes_test');
+    });
+
+    it('accepts valid test database URLs ending with _test', () => {
+      const validUrls = [
+        'postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test',
+        'postgresql://usr:pwd@db.host.internal:5432/hotel_unit_test?schema=public',
+        'postgres://root@localhost:5433/ephemeral_e2e_test',
+        'postgresql://app:pass@narven-cluster:5432/ci_regression_test',
+      ];
+
+      for (const url of validUrls) {
+        const result = parseAndValidateTestDbUrl(url);
+        expect(result.dbName.endsWith('_test')).toBe(true);
+      }
+    });
+
+    it('strictly rejects non-_test database URLs to prevent touching production or staging databases', () => {
+      const dangerousUrls = [
+        'postgresql://admin:secret@prod.narven.com:5432/panoptes_production',
+        'postgresql://admin:secret@staging.narven.com:5432/panoptes_staging',
+        'postgresql://localhost:5432/panoptes',
+        'postgresql://localhost:5432/narven_hotel',
+        'postgresql://localhost:5432/master',
+        'postgresql://localhost:5432/postgres',
+      ];
+
+      for (const url of dangerousUrls) {
+        expect(
+          () => parseAndValidateTestDbUrl(url),
+          `Expected URL '${url}' to be rejected by safety guard`,
+        ).toThrow(/SAFETY VIOLATION.*Target database name must strictly end with '_test'/);
+      }
+    });
+
+    it('strictly rejects invalid or missing database names in DATABASE_URL', () => {
+      expect(() => parseAndValidateTestDbUrl('postgresql://localhost:5432/')).toThrow(
+        /Database name is missing in DATABASE_URL/,
+      );
+      expect(() => parseAndValidateTestDbUrl('')).toThrow(
+        /DATABASE_URL must be a non-empty string/,
+      );
+      expect(() => parseAndValidateTestDbUrl('not-a-valid-url')).toThrow(
+        /Invalid DATABASE_URL format/,
+      );
+    });
+
+    it('verifies rebuild-test-db current_database() assertion strictly requires panoptes_test', () => {
+      expect(verifyCurrentDatabase('panoptes_test')).toBe(true);
+
+      expect(() => verifyCurrentDatabase('panoptes_prod')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes_prod'/,
+      );
+      expect(() => verifyCurrentDatabase('panoptes_staging')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes_staging'/,
+      );
+      expect(() => verifyCurrentDatabase('panoptes')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes'/,
+      );
+      expect(() => verifyCurrentDatabase('postgres')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'postgres'/,
+      );
+    });
+
+    it('executes rebuildTestDatabase against mock executor verifying current_database and statement count', async () => {
+      const executedStatements: string[] = [];
+      const mockExecutor = {
+        query: vi.fn().mockImplementation((sql: string) => {
+          if (sql.includes('current_database()')) {
+            return Promise.resolve({ rows: [{ current_db: 'panoptes_test' }] });
+          }
+          executedStatements.push(sql);
+          return Promise.resolve({ rows: [] });
+        }),
+      };
+
+      const result = await rebuildTestDatabase(mockExecutor);
+      expect(result.targetDb).toBe('panoptes_test');
+      expect(result.statementsCount).toBeGreaterThan(700);
+      expect(executedStatements.length).toBe(result.statementsCount);
+      expect(mockExecutor.query).toHaveBeenCalledWith('SELECT current_database() AS current_db;');
+    });
+  });
 });
+
