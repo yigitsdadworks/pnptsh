@@ -1478,5 +1478,7 @@ export * from './screens/PMSScreens.js';
 export * from './screens/ExecutiveAndDeptScreens.js';
 export * from './screens/FinanceAndStatutoryScreens.js';
 export * from './screens/CommercialAndCrmScreens.js';
+export * from './screens/MedicalAndRecreationScreens.js';
+export * from './screens/EngineeringSecurityAndGovernanceScreens.js';
 
 

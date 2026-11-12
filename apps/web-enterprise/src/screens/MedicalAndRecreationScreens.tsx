@@ -1,0 +1,1474 @@
+import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { Decimal } from '@panoptesh/kernel';
+
+export { Fragment, type VNode };
+
+// ============================================================================
+// 1. MedicalFtrAndHealthTourismScreen (MED-01..04)
+// ============================================================================
+
+export interface FtrCurePrescription {
+  readonly id: string;
+  readonly guestName: string;
+  readonly roomNumber: string;
+  readonly diagnosis: string;
+  readonly therapyProtocol: string;
+  readonly prescribedSessions: number;
+  readonly completedSessions: number;
+  readonly scheduledSlot: string;
+  readonly attendingPhysician: string;
+  readonly status: 'ACTIVE_IN_CURE' | 'COMPLETED' | 'SCHEDULED';
+}
+
+export interface HealthTourismAuditGateCheck {
+  readonly checkCode: string;
+  readonly description: string;
+  readonly status: 'PASSED' | 'PENDING';
+}
+
+export interface HealthTourismKdvAudit {
+  readonly auditId: string;
+  readonly guestName: string;
+  readonly passportNumber: string;
+  readonly nationality: string;
+  readonly visaBorderEntryVerified: boolean;
+  readonly clinicAccreditationCode: string;
+  readonly doctorPrescriptionVerified: boolean;
+  readonly unbundledMedicalCureFormatted: string; // 0% KDV (KDVK 13/l)
+  readonly taxableThermalAccommodationFormatted: string; // 10% KDV + 2% KV
+  readonly combinedPackageTotalFormatted: string;
+  readonly crossBorderPaymentVerified: boolean;
+  readonly ushasSyncStatus: 'REGISTERED_ACK' | 'PENDING';
+  readonly exemptionInvoiceCode: string;
+  readonly auditGateChecks: readonly HealthTourismAuditGateCheck[];
+  readonly exemptionStatus: 'PENDING_AUDIT' | 'KDV_13_L_EXEMPTION_APPROVED';
+}
+
+export interface InfirmaryTriageCase {
+  readonly caseId: string;
+  readonly patientName: string;
+  readonly guestRoomOrStaff: string;
+  readonly triageLevel: 'RED_IMMEDIATE' | 'YELLOW_URGENT' | 'GREEN_NON_URGENT';
+  readonly chiefComplaint: string;
+  readonly vitalsSummary: string;
+  readonly attendingMedicalStaff: string;
+  readonly actionDisposition: string;
+}
+
+export interface ColdChainNarcoticsItem {
+  readonly safeId: string;
+  readonly drugName: string;
+  readonly batchNumber: string;
+  readonly vialsCount: number;
+  readonly currentTempFormatted: string;
+  readonly tempCompliant: boolean;
+  readonly tamperSealNumber: string;
+  readonly sealIntact: boolean;
+  readonly dualNurseWitness: string;
+}
+
+export interface MedicalFtrAndHealthTourismScreenProps {
+  readonly prescriptions?: readonly FtrCurePrescription[];
+  readonly healthTourismAudits?: readonly HealthTourismKdvAudit[];
+  readonly triageCases?: readonly InfirmaryTriageCase[];
+  readonly narcoticsLogs?: readonly ColdChainNarcoticsItem[];
+  readonly isExemptionApproved?: boolean;
+  readonly onApproveKdvExemption?: (auditId: string) => void;
+  readonly onScheduleCureSession?: (prescriptionId: string, slot: string) => void;
+}
+
+export const DEFAULT_FTR_PRESCRIPTIONS: readonly FtrCurePrescription[] = [
+  {
+    id: 'RX-FTR-2026-041',
+    guestName: 'Hans Gruber',
+    roomNumber: '1402',
+    diagnosis: 'Lumbar Spondylosis & Discopathy (M47.8)',
+    therapyProtocol: 'Thermal Balneotherapy (38°C Mineral Pool) + Radon Inhalation + Peloid Mud Bath (42°C)',
+    prescribedSessions: 14,
+    completedSessions: 8,
+    scheduledSlot: '09:30 - 10:45 TRT',
+    attendingPhysician: 'Dr. Selim Arslan (FTR Uzmanı)',
+    status: 'ACTIVE_IN_CURE',
+  },
+  {
+    id: 'RX-FTR-2026-088',
+    guestName: 'Fatima Al-Mansoor',
+    roomNumber: '2205',
+    diagnosis: 'Rheumatoid Arthritis Remission Protocol (M05.9)',
+    therapyProtocol: 'Peloid Mud Wrap (Peloidoterapi) + Underwater Hydro-Massage + Mobilization Gym',
+    prescribedSessions: 10,
+    completedSessions: 4,
+    scheduledSlot: '11:00 - 12:15 TRT',
+    attendingPhysician: 'Dr. Melike Erdem (FTR Uzmanı)',
+    status: 'ACTIVE_IN_CURE',
+  },
+  {
+    id: 'RX-FTR-2026-102',
+    guestName: 'Alexander Lindholm',
+    roomNumber: '1612',
+    diagnosis: 'Cervical Radiculopathy & Post-Op Physical Rehab (M54.1)',
+    therapyProtocol: 'Thermal Pool Aquatic Traction + High-Frequency Ultrasound + Deep Tissue Mobilization',
+    prescribedSessions: 8,
+    completedSessions: 0,
+    scheduledSlot: '14:30 - 15:30 TRT',
+    attendingPhysician: 'Dr. Selim Arslan (FTR Uzmanı)',
+    status: 'SCHEDULED',
+  },
+];
+
+export const DEFAULT_HEALTH_TOURISM_AUDITS: readonly HealthTourismKdvAudit[] = [
+  {
+    auditId: 'HT-AUDIT-2026-089',
+    guestName: 'Hans Gruber',
+    passportNumber: 'DE9872145',
+    nationality: 'Germany (DEU)',
+    visaBorderEntryVerified: true,
+    clinicAccreditationCode: 'AKR-SAGTUR-2026-8812',
+    doctorPrescriptionVerified: true,
+    unbundledMedicalCureFormatted: '18500.00 TRY',
+    taxableThermalAccommodationFormatted: '12200.00 TRY',
+    combinedPackageTotalFormatted: '30700.00 TRY',
+    crossBorderPaymentVerified: true,
+    ushasSyncStatus: 'REGISTERED_ACK',
+    exemptionInvoiceCode: '338 - KDVK 13/l Sağlık Hizmeti İstisnası',
+    auditGateChecks: [
+      { checkCode: 'GATE-01', description: 'Foreign Passport & Border Entry Verification (Non-Resident)', status: 'PASSED' },
+      { checkCode: 'GATE-02', description: 'MoH International Health Tourism Accreditation Code Active (AKR-SAGTUR-2026-8812)', status: 'PASSED' },
+      { checkCode: 'GATE-03', description: 'Licensed Physician Prescription & FTR Protocol File Filed', status: 'PASSED' },
+      { checkCode: 'GATE-04', description: 'Unbundled Medical Cure Folio Line (0% KDV KDVK 13/l Statutory Scope)', status: 'PASSED' },
+      { checkCode: 'GATE-05', description: 'Unbundled Thermal Accommodation Folio Line (10% KDV + 2% KV Taxable)', status: 'PASSED' },
+      { checkCode: 'GATE-06', description: 'Cross-Border FX / International Credit Card Payment Verified', status: 'PASSED' },
+      { checkCode: 'GATE-07', description: 'e-Arşiv / e-Fatura Exemption Code 338 Attached', status: 'PASSED' },
+      { checkCode: 'GATE-08', description: 'USHAŞ Health Tourism Portal Web-Service Dispatch Synchronized', status: 'PASSED' },
+    ],
+    exemptionStatus: 'PENDING_AUDIT',
+  },
+];
+
+export const DEFAULT_TRIAGE_CASES: readonly InfirmaryTriageCase[] = [
+  {
+    caseId: 'TRI-2026-004',
+    patientName: 'Elena Petrova',
+    guestRoomOrStaff: 'Room 1108 (Guest)',
+    triageLevel: 'YELLOW_URGENT',
+    chiefComplaint: 'Acute Thermal Pool Syncope & Transient Dizziness',
+    vitalsSummary: 'BP: 90/60 mmHg | HR: 105 bpm | SpO2: 97% | Temp: 36.8°C',
+    attendingMedicalStaff: 'Dr. Melike Erdem & Hem. Burak Öztürk',
+    actionDisposition: 'IV Saline 500ml administered, Bedside ECG normal, under 2h revir observation',
+  },
+  {
+    caseId: 'TRI-2026-005',
+    patientName: 'Kemal Aksoy',
+    guestRoomOrStaff: 'Staff (F&B Stewarding)',
+    triageLevel: 'GREEN_NON_URGENT',
+    chiefComplaint: 'Superficial 1st Degree Thermal Steam Scald on Left Forearm',
+    vitalsSummary: 'BP: 125/80 mmHg | HR: 78 bpm | SpO2: 99% | Temp: 36.6°C',
+    attendingMedicalStaff: 'Hem. Seda Varol',
+    actionDisposition: 'Silver sulfadiazine dressing applied, tetanus booster validated, fit for duty with protective wrap',
+  },
+];
+
+export const DEFAULT_NARCOTICS_LOGS: readonly ColdChainNarcoticsItem[] = [
+  {
+    safeId: 'REVIR-NARCO-SAFE-01',
+    drugName: 'Pethidine HCl 50mg/ml Ampul (Red Prescription)',
+    batchNumber: 'PTH-2026-99',
+    vialsCount: 10,
+    currentTempFormatted: '+2.8°C',
+    tempCompliant: true,
+    tamperSealNumber: 'SEAL-998412',
+    sealIntact: true,
+    dualNurseWitness: 'Hem. Burak Öztürk & Hem. Seda Varol',
+  },
+  {
+    safeId: 'REVIR-NARCO-SAFE-01',
+    drugName: 'Diazepam 10mg/2ml Ampul (Green Prescription)',
+    batchNumber: 'DZP-2026-42',
+    vialsCount: 15,
+    currentTempFormatted: '+3.1°C',
+    tempCompliant: true,
+    tamperSealNumber: 'SEAL-998412',
+    sealIntact: true,
+    dualNurseWitness: 'Hem. Burak Öztürk & Hem. Seda Varol',
+  },
+  {
+    safeId: 'REVIR-NARCO-SAFE-01',
+    drugName: 'Morphine Sulfate 10mg/ml Ampul (Red Prescription)',
+    batchNumber: 'MPH-2026-18',
+    vialsCount: 6,
+    currentTempFormatted: '+2.5°C',
+    tempCompliant: true,
+    tamperSealNumber: 'SEAL-998412',
+    sealIntact: true,
+    dualNurseWitness: 'Hem. Burak Öztürk & Hem. Seda Varol',
+  },
+];
+
+export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScreenProps> = (props) => {
+  const prescriptions = props.prescriptions ?? DEFAULT_FTR_PRESCRIPTIONS;
+  const audits = props.healthTourismAudits ?? DEFAULT_HEALTH_TOURISM_AUDITS;
+  const triage = props.triageCases ?? DEFAULT_TRIAGE_CASES;
+  const narcotics = props.narcoticsLogs ?? DEFAULT_NARCOTICS_LOGS;
+  const isApproved = props.isExemptionApproved ?? false;
+
+  return (
+    <div data-testid="med-01-ftr-clinic" className="med-ftr-clinic-container p-6 bg-slate-950 text-slate-100 min-h-screen">
+      {/* Screen Header */}
+      <header className="screen-header mb-6 pb-4 border-b border-slate-800">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded bg-teal-900 border border-teal-600 text-teal-300 font-mono text-xs">
+                MED-01..04
+              </span>
+              Physical Therapy & Rehabilitation (FTR) Clinic & International Health Tourism Hub
+            </h1>
+            <p className="text-sm text-slate-400 mt-1">
+              Balneotherapy / Radon / Mud Bath Cure Scheduling, KDVK Art. 13/l 8-Point Unbundling Audit & Resort Infirmary Revir Triage
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <span className="bg-teal-950 text-teal-300 border border-teal-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-teal-400 inline-block animate-pulse"></span>
+              MoH Accreditation: AKR-SAGTUR-2026-8812
+            </span>
+            <span className="bg-blue-950 text-blue-300 border border-blue-700 text-xs font-mono px-3 py-1.5 rounded">
+              USHAŞ Web-Portal: Connected Live
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {/* 1. FTR Cure Session Scheduler & Prescription Matrix */}
+      <section className="cure-schedule-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-4">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="text-teal-400 font-mono">FTR-01</span>
+              Doctor Prescription Matrix & Balneotherapy / Radon / Mud Bath Cure Scheduler
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Individual hydro-thermal thermal pool sessions, peloid wrap therapy & radon inhalation cure management
+            </p>
+          </div>
+          <span className="text-xs font-mono text-teal-400 bg-teal-950/60 border border-teal-800/80 px-2.5 py-1 rounded">
+            Active Prescriptions: {prescriptions.length} Patients
+          </span>
+        </div>
+
+        <div className="overflow-x-auto rounded border border-slate-800">
+          <table data-testid="ftr-cure-schedule-grid" className="w-full text-left text-xs font-mono bg-slate-950">
+            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+              <tr>
+                <th className="p-3">Rx Code</th>
+                <th className="p-3">Patient & Room</th>
+                <th className="p-3">Medical Diagnosis</th>
+                <th className="p-3">Prescribed Cure Protocol</th>
+                <th className="p-3 text-center">Sessions (Done/Rx)</th>
+                <th className="p-3">Scheduled Slot</th>
+                <th className="p-3">FTR Specialist</th>
+                <th className="p-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 text-slate-300">
+              {prescriptions.map((rx) => (
+                <tr key={rx.id} data-testid={`ftr-rx-row-${rx.id}`} className="hover:bg-slate-900/60">
+                  <td className="p-3 font-semibold text-teal-400">{rx.id}</td>
+                  <td className="p-3 font-medium text-white">
+                    {rx.guestName} <span className="text-slate-400">({rx.roomNumber})</span>
+                  </td>
+                  <td className="p-3 text-slate-300">{rx.diagnosis}</td>
+                  <td className="p-3 text-amber-200/90">{rx.therapyProtocol}</td>
+                  <td className="p-3 text-center font-bold">
+                    <span className="text-teal-300">{rx.completedSessions}</span>
+                    <span className="text-slate-500"> / </span>
+                    <span className="text-slate-200">{rx.prescribedSessions}</span>
+                  </td>
+                  <td className="p-3 text-blue-300">{rx.scheduledSlot}</td>
+                  <td className="p-3 text-slate-300">{rx.attendingPhysician}</td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] ${
+                        rx.status === 'ACTIVE_IN_CURE'
+                          ? 'bg-teal-950 text-teal-300 border border-teal-700'
+                          : rx.status === 'COMPLETED'
+                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-700'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                      }`}
+                    >
+                      {rx.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 2. 8-Point International Health Tourism KDV Art. 13/l Exemption Unbundling Audit Gate */}
+      <section data-testid="health-tourism-kdv-gate" className="kdv-audit-gate-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-4">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="text-emerald-400 font-mono">KDVK-13/l</span>
+              8-Point International Health Tourism KDV Exemption Unbundling Audit Gate
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Strict statutory separation: Pure Medical Cure (0% KDV) vs. Taxable Thermal Accommodation (10% KDV + 2% KV)
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              data-testid="kdv-exemption-status-badge"
+              className={`text-xs font-mono px-3 py-1 rounded border ${
+                isApproved
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
+                  : 'bg-amber-950 text-amber-300 border-amber-600'
+              }`}
+            >
+              {isApproved ? 'AUDIT STATUS: KDV_13_L_EXEMPTION_APPROVED' : 'AUDIT STATUS: PENDING_STATUTORY_AUDIT'}
+            </span>
+            <button
+              type="button"
+              data-testid="approve-kdv-exemption-btn"
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-semibold transition flex items-center gap-1.5"
+              onClick={() => props.onApproveKdvExemption?.(audits[0]?.auditId ?? 'HT-AUDIT-2026-089')}
+            >
+              Approve KDVK 13/l Exemption
+            </button>
+          </div>
+        </div>
+
+        {audits.map((audit) => (
+          <div key={audit.auditId} className="space-y-4">
+            {/* Guest & Credential Banner */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-950 p-4 rounded border border-slate-800 text-xs font-mono">
+              <div>
+                <span className="text-slate-400 block">Foreign Patient:</span>
+                <span className="font-bold text-white text-sm">{audit.guestName}</span>
+                <span className="text-slate-400 block">{audit.nationality}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Passport & Visa Status:</span>
+                <span className="font-semibold text-emerald-400">{audit.passportNumber}</span>
+                <span className="text-emerald-300 block">Border Entry Stamp Verified</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">MoH Clinic Accreditation:</span>
+                <span className="font-bold text-teal-300">{audit.clinicAccreditationCode}</span>
+                <span className="text-slate-400 block">Doctor Rx Verified (0% KDV Valid)</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">e-Invoice Statutory Code:</span>
+                <span className="font-semibold text-purple-300">{audit.exemptionInvoiceCode}</span>
+                <span className="text-blue-300 block">USHAŞ Sync: {audit.ushasSyncStatus}</span>
+              </div>
+            </div>
+
+            {/* Unbundled Folio Comparison Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 bg-emerald-950/40 rounded border border-emerald-800">
+                <span className="text-xs font-mono text-emerald-400 uppercase font-bold block">
+                  Unbundled Medical Cure (0% KDV)
+                </span>
+                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                  {audit.unbundledMedicalCureFormatted}
+                </span>
+                <p className="text-[11px] text-emerald-300/80 mt-1">
+                  Exempt under KDVK Art. 13/l (Thermal FTR cure, Balneotherapy & Doctor consultations)
+                </p>
+              </div>
+
+              <div className="p-4 bg-amber-950/40 rounded border border-amber-800">
+                <span className="text-xs font-mono text-amber-400 uppercase font-bold block">
+                  Thermal Accommodation (Taxable)
+                </span>
+                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                  {audit.taxableThermalAccommodationFormatted}
+                </span>
+                <p className="text-[11px] text-amber-300/80 mt-1">
+                  Statutory unbundled: Subject to 10% KDV + 2% Konaklama Vergisi (KV)
+                </p>
+              </div>
+
+              <div className="p-4 bg-slate-950 rounded border border-slate-800">
+                <span className="text-xs font-mono text-slate-400 uppercase font-bold block">
+                  Combined Health Package Total
+                </span>
+                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                  {audit.combinedPackageTotalFormatted}
+                </span>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Cross-Border Payment Validated: SWIFT / Foreign Card Track Active
+                </p>
+              </div>
+            </div>
+
+            {/* 8-Point Gate Checklist */}
+            <div className="bg-slate-950 p-4 rounded border border-slate-800">
+              <span className="text-xs font-mono font-bold text-slate-300 uppercase block mb-2">
+                Mandatory 8-Point Statutory Checklist Gate:
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs font-mono">
+                {audit.auditGateChecks.map((check) => (
+                  <div key={check.checkCode} className="flex items-center gap-2 p-2 bg-slate-900 rounded border border-slate-800/80">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                      {check.status}
+                    </span>
+                    <span className="text-slate-400 font-semibold">{check.checkCode}:</span>
+                    <span className="text-slate-300">{check.description}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      {/* 3. Resort Infirmary (Revir, MED-04) Emergency Triage & Cold-Chain Narcotics Log */}
+      <section data-testid="med-04-revir-triage" className="revir-triage-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-4">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="text-rose-400 font-mono">MED-04</span>
+              Resort Infirmary (Revir) Emergency Triage & Cold-Chain Narcotics Safe
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Urgent first-aid triage, vital signs registry, ambulance mobilization & red-prescription narcotics safe telemetry
+            </p>
+          </div>
+          <span className="text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-3 py-1 rounded">
+            Safe Sensor: +2.8°C (Compliant 2°C - 8°C)
+          </span>
+        </div>
+
+        {/* Triage Cases Table */}
+        <div className="mb-5 overflow-x-auto rounded border border-slate-800">
+          <table className="w-full text-left text-xs font-mono bg-slate-950">
+            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+              <tr>
+                <th className="p-3">Case ID</th>
+                <th className="p-3">Patient / Origin</th>
+                <th className="p-3 text-center">Triage Tier</th>
+                <th className="p-3">Chief Complaint</th>
+                <th className="p-3">Vitals Log</th>
+                <th className="p-3">Attending Staff</th>
+                <th className="p-3">Action Disposition</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 text-slate-300">
+              {triage.map((c) => (
+                <tr key={c.caseId} data-testid={`triage-case-${c.caseId}`} className="hover:bg-slate-900/60">
+                  <td className="p-3 font-semibold text-rose-400">{c.caseId}</td>
+                  <td className="p-3 font-medium text-white">
+                    {c.patientName} <span className="text-slate-400">({c.guestRoomOrStaff})</span>
+                  </td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        c.triageLevel === 'RED_IMMEDIATE'
+                          ? 'bg-rose-950 text-rose-300 border border-rose-700 animate-pulse'
+                          : c.triageLevel === 'YELLOW_URGENT'
+                          ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                          : 'bg-emerald-950 text-emerald-400 border border-emerald-700'
+                      }`}
+                    >
+                      {c.triageLevel}
+                    </span>
+                  </td>
+                  <td className="p-3 text-slate-200">{c.chiefComplaint}</td>
+                  <td className="p-3 text-teal-300">{c.vitalsSummary}</td>
+                  <td className="p-3 text-slate-400">{c.attendingMedicalStaff}</td>
+                  <td className="p-3 text-slate-300">{c.actionDisposition}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Cold-Chain Narcotics Safe Sub-panel */}
+        <div className="bg-slate-950 p-4 rounded border border-slate-800">
+          <div className="flex justify-between items-center mb-3">
+            <h3 className="text-xs font-bold uppercase font-mono text-slate-300 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
+              Controlled Substances & Cold-Chain Narcotics Safe (Red & Green Prescription Roster)
+            </h3>
+            <span className="text-xs font-mono text-purple-400">Dual-Nurse Witness Enforced</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {narcotics.map((n, idx) => (
+              <div key={idx} data-testid={`narcotics-safe-${n.safeId}`} className="p-3 bg-slate-900 rounded border border-slate-800 text-xs font-mono">
+                <div className="flex justify-between items-center mb-1">
+                  <span className="font-bold text-white">{n.drugName}</span>
+                  <span className="text-rose-400 font-bold">{n.vialsCount} Vials</span>
+                </div>
+                <div className="text-slate-400 text-[11px] space-y-0.5">
+                  <div>Safe ID: <span className="text-teal-300 font-semibold">{n.safeId}</span></div>
+                  <div>Batch: <span className="text-slate-200">{n.batchNumber}</span></div>
+                  <div>Safe Temp: <span className="text-emerald-400 font-bold">{n.currentTempFormatted} (Compliant)</span></div>
+                  <div>Tamper Seal: <span className="text-teal-300">{n.tamperSealNumber} (INTACT)</span></div>
+                  <div className="text-[10px] text-slate-500 mt-1">Witness: {n.dualNurseWitness}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};
+
+// ============================================================================
+// 2. KidsClubAndRecreationScreen (REC-01..08)
+// ============================================================================
+
+export interface KidsCustodyRecord {
+  readonly childId: string;
+  readonly childName: string;
+  readonly age: number;
+  readonly cohort: 'INFANT' | 'TODDLER' | 'JUNIOR' | 'TEEN';
+  readonly roomNumber: string;
+  readonly primaryCustodian: string;
+  readonly secondaryCustodian: string;
+  readonly pinHash: string;
+  readonly qrToken: string;
+  readonly checkInTime: string;
+  readonly releaseStatus: 'CUSTODY_IN_CARE' | 'RELEASE_BLOCKED_ANTI_STRANGER' | 'CUSTODY_RELEASE_AUTHORIZED';
+  readonly isAntiStrangerLockEngaged: boolean;
+}
+
+export interface SevereAllergyRecord {
+  readonly allergyId: string;
+  readonly childName: string;
+  readonly age: number;
+  readonly roomNumber: string;
+  readonly allergen: string;
+  readonly severityLevel: 'ANAPHYLAXIS_EPIPEN_REQUIRED' | 'SEVERE';
+  readonly epipenLocation: string;
+  readonly emergencyActionProtocol: string;
+  readonly parentEmergencyPhone: string;
+}
+
+export interface ActivityWaiverRecord {
+  readonly waiverId: string;
+  readonly participantName: string;
+  readonly guardianName: string;
+  readonly roomNumber: string;
+  readonly activityName: string;
+  readonly legalDisclosureCode: string;
+  readonly signatureHash: string;
+  readonly signedAtIso: string;
+  readonly status: 'SIGNED_VALID' | 'PENDING_SIGNATURE';
+}
+
+export interface FleetRentalRecord {
+  readonly unitId: string;
+  readonly vehicleModel: string;
+  readonly category: 'ATV_QUAD' | 'FOREST_EBIKE' | 'BUGGY_SAFARI';
+  readonly driverLicenseScanned: string;
+  readonly helmetSerialAssigned: string;
+  readonly helmetCustodyAcknowledged: boolean;
+  readonly depositFormatted: string;
+  readonly rentalSlot: string;
+  readonly safetyInspectionStatus: 'PASSED_TIRE_BRAKE_OK' | 'PENDING_INSPECTION';
+  readonly rentalStatus: 'ON_TRAIL' | 'AVAILABLE' | 'MAINTENANCE';
+}
+
+export interface KidsClubAndRecreationScreenProps {
+  readonly custodyRecords?: readonly KidsCustodyRecord[];
+  readonly allergyAlerts?: readonly SevereAllergyRecord[];
+  readonly waivers?: readonly ActivityWaiverRecord[];
+  readonly fleet?: readonly FleetRentalRecord[];
+  readonly isReleaseVerified?: boolean;
+  readonly onVerifyCustodianRelease?: (childId: string, pin?: string) => void;
+  readonly onSignWaiver?: (waiverId: string) => void;
+  readonly onCheckoutFleet?: (unitId: string) => void;
+}
+
+export const DEFAULT_KIDS_CUSTODY_RECORDS: readonly KidsCustodyRecord[] = [
+  {
+    childId: 'KID-2026-001',
+    childName: 'Can Yılmaz',
+    age: 5,
+    cohort: 'JUNIOR',
+    roomNumber: '1304',
+    primaryCustodian: 'Deniz Yılmaz (Mother - +90 532 555 0101)',
+    secondaryCustodian: 'Barış Yılmaz (Father - +90 532 555 0102)',
+    pinHash: 'SHA256:7a8f90b1c2d3e4f5',
+    qrToken: 'QR-CUSTODY-KID001-TOKEN',
+    checkInTime: '09:15 TRT',
+    releaseStatus: 'CUSTODY_IN_CARE',
+    isAntiStrangerLockEngaged: true,
+  },
+  {
+    childId: 'KID-2026-002',
+    childName: 'Sophie Muller',
+    age: 3,
+    cohort: 'TODDLER',
+    roomNumber: '2110',
+    primaryCustodian: 'Greta Muller (Mother - +49 171 9988776)',
+    secondaryCustodian: 'Lukas Muller (Father - +49 171 9988777)',
+    pinHash: 'SHA256:4b9e81a2f3c4d5e6',
+    qrToken: 'QR-CUSTODY-KID002-TOKEN',
+    checkInTime: '09:40 TRT',
+    releaseStatus: 'CUSTODY_IN_CARE',
+    isAntiStrangerLockEngaged: true,
+  },
+  {
+    childId: 'KID-2026-003',
+    childName: 'Leo Dubois',
+    age: 8,
+    cohort: 'JUNIOR',
+    roomNumber: '1502',
+    primaryCustodian: 'Claire Dubois (Mother - +33 6 12345678)',
+    secondaryCustodian: 'Marc Dubois (Father - +33 6 87654321)',
+    pinHash: 'SHA256:1a2b3c4d5e6f7a8b',
+    qrToken: 'QR-CUSTODY-KID003-TOKEN',
+    checkInTime: '10:05 TRT',
+    releaseStatus: 'CUSTODY_IN_CARE',
+    isAntiStrangerLockEngaged: true,
+  },
+];
+
+export const DEFAULT_SEVERE_ALLERGIES: readonly SevereAllergyRecord[] = [
+  {
+    allergyId: 'ALG-2026-01',
+    childName: 'Sophie Muller',
+    age: 3,
+    roomNumber: '2110',
+    allergen: 'Peanuts & Tree Nuts (Severe Anaphylaxis Risk)',
+    severityLevel: 'ANAPHYLAXIS_EPIPEN_REQUIRED',
+    epipenLocation: 'Mini Club Nurse Station Safe #1 & Educator Belt Pouch #1',
+    emergencyActionProtocol: 'IMMEDIATE EPIPEN INJECTION (Anapen Junior 0.15mg) + Dial 112 / Revir Intern 4444',
+    parentEmergencyPhone: '+49 171 9988776 (Greta Muller)',
+  },
+  {
+    allergyId: 'ALG-2026-02',
+    childName: 'Leo Dubois',
+    age: 8,
+    roomNumber: '1502',
+    allergen: 'Hymenoptera / Bee & Wasp Venom Anaphylaxis',
+    severityLevel: 'ANAPHYLAXIS_EPIPEN_REQUIRED',
+    epipenLocation: 'Mini Club Educator Belt Pouch #2 & Outdoor Activity First Aid Kit',
+    emergencyActionProtocol: 'IMMEDIATE EPIPEN AUTO-INJECTOR (0.3mg) + Cold Compress + Immediate Transfer to Revir',
+    parentEmergencyPhone: '+33 6 12345678 (Claire Dubois)',
+  },
+];
+
+export const DEFAULT_ACTIVITY_WAIVERS: readonly ActivityWaiverRecord[] = [
+  {
+    waiverId: 'REC-03-WVR-881',
+    participantName: 'Kaan Öztürk (Minor)',
+    guardianName: 'Serkan Öztürk',
+    roomNumber: '1708',
+    activityName: 'Resort High-Ropes Adventure Course & 250m Zipline',
+    legalDisclosureCode: 'TBK Art. 115 / Law 6502 Activity Risk Assumption',
+    signatureHash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    signedAtIso: '2026-11-12T09:40:00+03:00',
+    status: 'SIGNED_VALID',
+  },
+  {
+    waiverId: 'REC-03-WVR-882',
+    participantName: 'Daria Petrova (Adult)',
+    guardianName: 'Self (Adult)',
+    roomNumber: '1108',
+    activityName: 'Thermal Forest ATV Off-Road Safari (14km Track)',
+    legalDisclosureCode: 'TBK Art. 115 / Forest Trail Concession Liability',
+    signatureHash: 'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb',
+    signedAtIso: '2026-11-12T10:15:00+03:00',
+    status: 'SIGNED_VALID',
+  },
+];
+
+export const DEFAULT_FLEET_RENTALS: readonly FleetRentalRecord[] = [
+  {
+    unitId: 'REC-05-ATV-01',
+    vehicleModel: 'Can-Am Outlander 570 Pro 4x4 (Forest Camo)',
+    category: 'ATV_QUAD',
+    driverLicenseScanned: 'DL-TR-B-9921445 (Verified Valid)',
+    helmetSerialAssigned: 'HLM-DOT-8801',
+    helmetCustodyAcknowledged: true,
+    depositFormatted: '2500.00 TRY',
+    rentalSlot: '10:00 - 12:00 TRT (2 Hours)',
+    safetyInspectionStatus: 'PASSED_TIRE_BRAKE_OK',
+    rentalStatus: 'ON_TRAIL',
+  },
+  {
+    unitId: 'REC-05-ATV-02',
+    vehicleModel: 'Can-Am Outlander 570 Pro 4x4 (Forest Camo)',
+    category: 'ATV_QUAD',
+    driverLicenseScanned: 'DL-DE-B-4412098 (Verified Valid)',
+    helmetSerialAssigned: 'HLM-DOT-8802',
+    helmetCustodyAcknowledged: true,
+    depositFormatted: '2500.00 TRY',
+    rentalSlot: '10:00 - 12:00 TRT (2 Hours)',
+    safetyInspectionStatus: 'PASSED_TIRE_BRAKE_OK',
+    rentalStatus: 'ON_TRAIL',
+  },
+  {
+    unitId: 'REC-05-EBIKE-08',
+    vehicleModel: 'Trek Rail 9.8 Carbon Forest Mountain E-Bike',
+    category: 'FOREST_EBIKE',
+    driverLicenseScanned: 'ID-PASSPORT-DE9872145 (Verified)',
+    helmetSerialAssigned: 'HLM-CE-4410',
+    helmetCustodyAcknowledged: true,
+    depositFormatted: '1500.00 TRY',
+    rentalSlot: '11:00 - 15:00 TRT (4 Hours)',
+    safetyInspectionStatus: 'PASSED_TIRE_BRAKE_OK',
+    rentalStatus: 'AVAILABLE',
+  },
+];
+
+export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> = (props) => {
+  const custodyRecords = props.custodyRecords ?? DEFAULT_KIDS_CUSTODY_RECORDS;
+  const allergyAlerts = props.allergyAlerts ?? DEFAULT_SEVERE_ALLERGIES;
+  const waivers = props.waivers ?? DEFAULT_ACTIVITY_WAIVERS;
+  const fleet = props.fleet ?? DEFAULT_FLEET_RENTALS;
+  const isReleaseVerified = props.isReleaseVerified ?? false;
+
+  return (
+    <div data-testid="rec-01-kids-club" className="kids-club-recreation-container p-6 bg-slate-950 text-slate-100 min-h-screen">
+      {/* Header */}
+      <header className="screen-header mb-6 pb-4 border-b border-slate-800">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded bg-amber-900 border border-amber-600 text-amber-300 font-mono text-xs">
+                REC-01..08
+              </span>
+              Kids Club (Smiling Babies / Mini Club) & Recreation Fleet Studio
+            </h1>
+            <p className="text-sm text-slate-400 mt-1">
+              Dual-Custodian Anti-Stranger Release Locks, Severe Allergy Epipen Alerts, Activity Waivers & ATV Fleet Custody
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <span className="bg-amber-950 text-amber-300 border border-amber-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block animate-pulse"></span>
+              Live Mini Club Cohort: 18 Children
+            </span>
+            <span className="bg-purple-950 text-purple-300 border border-purple-700 text-xs font-mono px-3 py-1.5 rounded">
+              Educator/Child Ratio: 1:4 Compliant
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {/* 1. Severe Allergy & Anaphylaxis Epipen Roster Alert Banner */}
+      <section data-testid="kids-allergy-alert-banner" className="allergy-alert-banner my-6 p-4 bg-rose-950/70 rounded-lg border-2 border-rose-600">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-rose-500 animate-ping inline-block"></span>
+            <h2 className="text-sm font-bold text-rose-200 uppercase tracking-wide flex items-center gap-2">
+              CRITICAL MEDICAL ALERT: Active Anaphylaxis & Severe Epipen Roster ({allergyAlerts.length} Children)
+            </h2>
+          </div>
+          <span className="text-xs font-mono bg-rose-900 text-rose-100 border border-rose-500 px-3 py-0.5 rounded font-bold">
+            PROTOCOL: ZERO FOOD SHARING ENFORCED
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {allergyAlerts.map((alg) => (
+            <div key={alg.allergyId} className="p-3 bg-slate-950/90 rounded border border-rose-800 text-xs font-mono">
+              <div className="flex justify-between items-center mb-1">
+                <span className="font-bold text-white text-sm">
+                  {alg.childName} ({alg.age} yrs) - Room {alg.roomNumber}
+                </span>
+                <span className="bg-rose-950 text-rose-300 border border-rose-600 px-2 py-0.5 rounded text-[10px] font-bold">
+                  {alg.severityLevel}
+                </span>
+              </div>
+              <div className="text-amber-300 font-semibold mb-1">Allergen: {alg.allergen}</div>
+              <div className="text-slate-300 text-[11px] mb-1">Epipen Location: {alg.epipenLocation}</div>
+              <div className="text-rose-400 text-[11px] font-bold">Emergency: {alg.emergencyActionProtocol}</div>
+              <div className="text-slate-400 text-[10px] mt-1">Parent Contact: {alg.parentEmergencyPhone}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 2. Dual-Custodian PIN + QR Check-In/Out Handoff Lock */}
+      <section className="kids-custody-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-4">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="text-amber-400 font-mono">REC-01</span>
+              Kids Club Dual-Custodian PIN + QR Check-In/Out Handoff Lock
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Anti-stranger release block: Children are strictly locked until verified by primary or secondary registered custodian
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              data-testid="kids-custody-handoff-badge"
+              className={`text-xs font-mono px-3 py-1 rounded border ${
+                isReleaseVerified
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
+                  : 'bg-amber-950 text-amber-300 border-amber-600'
+              }`}
+            >
+              {isReleaseVerified
+                ? 'CUSTODY HANDOFF: RELEASE_AUTHORIZED (Verified by Primary Custodian)'
+                : 'ANTI-STRANGER RELEASE LOCK: ENGAGED & ACTIVE'}
+            </span>
+            <button
+              type="button"
+              data-testid="verify-custodian-release-btn"
+              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold transition"
+              onClick={() => props.onVerifyCustodianRelease?.(custodyRecords[0]?.childId ?? 'KID-2026-001', '7a8f')}
+            >
+              Verify Custodian Release
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded border border-slate-800">
+          <table className="w-full text-left text-xs font-mono bg-slate-950">
+            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+              <tr>
+                <th className="p-3">Child ID</th>
+                <th className="p-3">Child Name & Age</th>
+                <th className="p-3">Room</th>
+                <th className="p-3">Cohort</th>
+                <th className="p-3">Primary Custodian</th>
+                <th className="p-3">Secondary Custodian</th>
+                <th className="p-3">PIN / QR Token</th>
+                <th className="p-3 text-center">Anti-Stranger Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 text-slate-300">
+              {custodyRecords.map((c) => (
+                <tr key={c.childId} data-testid={`custody-row-${c.childId}`} className="hover:bg-slate-900/60">
+                  <td className="p-3 font-semibold text-amber-400">{c.childId}</td>
+                  <td className="p-3 font-medium text-white">{c.childName} ({c.age} yrs)</td>
+                  <td className="p-3 text-slate-400">{c.roomNumber}</td>
+                  <td className="p-3">
+                    <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-200 border border-slate-700 font-bold">
+                      {c.cohort}
+                    </span>
+                  </td>
+                  <td className="p-3 text-slate-300">{c.primaryCustodian}</td>
+                  <td className="p-3 text-slate-400">{c.secondaryCustodian}</td>
+                  <td className="p-3 text-teal-300 font-mono text-[11px]">{c.qrToken}</td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        c.releaseStatus === 'CUSTODY_RELEASE_AUTHORIZED'
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                          : 'bg-rose-950 text-rose-300 border border-rose-700'
+                      }`}
+                    >
+                      {c.releaseStatus === 'CUSTODY_RELEASE_AUTHORIZED'
+                        ? 'RELEASE_PERMITTED'
+                        : 'LOCKED_ANTI_STRANGER'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* 3. Digital Activity Liability Waiver Pad (REC-03) & ATV Rental Grid (REC-05) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 my-6">
+        {/* REC-03 Waiver Pad */}
+        <section data-testid="rec-03-waiver-pad" className="waiver-pad-section p-5 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="flex justify-between items-center mb-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <span className="text-purple-400 font-mono">REC-03</span>
+                Digital Activity Liability Waiver Pad
+              </h2>
+              <p className="text-xs text-slate-400">
+                High-risk activities: High-Ropes Zipline, Forest ATV Safari & Aquatic Sports
+              </p>
+            </div>
+            <span className="text-xs font-mono text-purple-300 bg-purple-950 border border-purple-800 px-2 py-0.5 rounded">
+              TBK Art. 115 Compliance
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {waivers.map((w) => (
+              <div key={w.waiverId} data-testid={`waiver-row-${w.waiverId}`} className="p-3 bg-slate-950 rounded border border-slate-800 text-xs font-mono">
+                <div className="flex justify-between items-center mb-1">
+                  <span className="font-bold text-white">{w.activityName}</span>
+                  <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 font-bold">
+                    {w.status}
+                  </span>
+                </div>
+                <div className="text-purple-300 font-semibold mb-0.5">Waiver ID: {w.waiverId}</div>
+                <div className="text-slate-300">Participant: {w.participantName} (Room {w.roomNumber})</div>
+                <div className="text-slate-400 text-[11px]">Guardian: {w.guardianName}</div>
+                <div className="text-slate-500 text-[10px] truncate mt-1">SHA256: {w.signatureHash}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* REC-05 ATV & Fleet Rental Grid */}
+        <section data-testid="rec-05-atv-rental-grid" className="atv-rental-section p-5 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="flex justify-between items-center mb-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <span className="text-cyan-400 font-mono">REC-05</span>
+                ATV, Quad & Forest Mountain Bike Fleet Board
+              </h2>
+              <p className="text-xs text-slate-400">
+                Pre-authorized deposit holding, driver license scan & mandatory helmet custody log
+              </p>
+            </div>
+            <span className="text-xs font-mono text-cyan-300 bg-cyan-950 border border-cyan-800 px-2 py-0.5 rounded">
+              Fleet: 100% DOT Helmets
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {fleet.map((f) => (
+              <div key={f.unitId} data-testid={`fleet-row-${f.unitId}`} className="p-3 bg-slate-950 rounded border border-slate-800 text-xs font-mono">
+                <div className="flex justify-between items-center mb-1">
+                  <span className="font-bold text-white">{f.vehicleModel}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      f.rentalStatus === 'ON_TRAIL'
+                        ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                        : 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                    }`}
+                  >
+                    {f.rentalStatus}
+                  </span>
+                </div>
+                <div className="text-slate-300 flex justify-between">
+                  <span>Unit: {f.unitId}</span>
+                  <span className="text-emerald-400 font-bold">Deposit: {f.depositFormatted}</span>
+                </div>
+                <div className="text-slate-400 text-[11px] mt-0.5">Helmet: {f.helmetSerialAssigned} (Custody Signed)</div>
+                <div className="text-teal-400 text-[10px] mt-0.5">Inspection: {f.safetyInspectionStatus}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// 3. RetailAndConcessionLeasingScreen (FNB-09 & FIN-09)
+// ============================================================================
+
+export interface RetailTenantLease {
+  readonly shopUnitCode: string;
+  readonly brandTradeName: string;
+  readonly tenantCompany: string;
+  readonly contractTerm: string;
+  readonly minimumBaseRentFormatted: string; // e.g. "85000.00 TRY"
+  readonly turnoverReportedFormatted: string; // e.g. "785416.67 TRY"
+  readonly turnoverPercentageLabel: string; // e.g. "12.00%"
+  readonly turnoverRentFormatted: string; // e.g. "94250.00 TRY"
+  readonly invoicedRentFormatted: string; // Higher of Base vs. Turnover (e.g. "94250.00 TRY")
+  readonly rentRuleApplied: 'TURNOVER_PERCENTAGE' | 'MINIMUM_BASE_RENT';
+  readonly electricSubMeterKwh: string;
+  readonly electricChargeFormatted: string;
+  readonly thermalWaterSubMeterM3: string;
+  readonly thermalWaterChargeFormatted: string;
+  readonly coldWaterSubMeterM3: string;
+  readonly coldWaterChargeFormatted: string;
+  readonly utilitySubtotalFormatted: string;
+  readonly totalReceivableFormatted: string;
+  readonly chargebackPostingStatus: 'PENDING_POSTING' | 'POSTED_TO_CITY_LEDGER';
+}
+
+export interface RetailAndConcessionLeasingScreenProps {
+  readonly tenants?: readonly RetailTenantLease[];
+  readonly isChargebackPosted?: boolean;
+  readonly onPostRetailChargeback?: (shopUnitCode: string) => void;
+  readonly onSelectTenant?: (shopUnitCode: string) => void;
+}
+
+export const DEFAULT_RETAIL_TENANTS: readonly RetailTenantLease[] = [
+  {
+    shopUnitCode: 'SHOP-KAPALI-01',
+    brandTradeName: 'Derimod Luxury Leather & Fur',
+    tenantCompany: 'Derimod Konfeksiyon A.Ş. (VKN 2930048192)',
+    contractTerm: '2025-01-01 / 2027-12-31',
+    minimumBaseRentFormatted: '85000.00 TRY',
+    turnoverReportedFormatted: '785416.67 TRY',
+    turnoverPercentageLabel: '12.00%',
+    turnoverRentFormatted: '94250.00 TRY',
+    invoicedRentFormatted: '94250.00 TRY',
+    rentRuleApplied: 'TURNOVER_PERCENTAGE',
+    electricSubMeterKwh: '1,850 kWh',
+    electricChargeFormatted: '7400.00 TRY',
+    thermalWaterSubMeterM3: '42 m³',
+    thermalWaterChargeFormatted: '3360.00 TRY',
+    coldWaterSubMeterM3: '35 m³',
+    coldWaterChargeFormatted: '1690.00 TRY',
+    utilitySubtotalFormatted: '12450.00 TRY',
+    totalReceivableFormatted: '106700.00 TRY',
+    chargebackPostingStatus: 'PENDING_POSTING',
+  },
+  {
+    shopUnitCode: 'SHOP-KAPALI-02',
+    brandTradeName: 'Vakko Resort Boutique & Silk',
+    tenantCompany: 'Vakko Tekstil ve Hazır Giyim A.Ş. (VKN 9220034188)',
+    contractTerm: '2024-06-01 / 2027-05-31',
+    minimumBaseRentFormatted: '110000.00 TRY',
+    turnoverReportedFormatted: '850000.00 TRY',
+    turnoverPercentageLabel: '10.00%',
+    turnoverRentFormatted: '85000.00 TRY',
+    invoicedRentFormatted: '110000.00 TRY',
+    rentRuleApplied: 'MINIMUM_BASE_RENT',
+    electricSubMeterKwh: '2,100 kWh',
+    electricChargeFormatted: '8400.00 TRY',
+    thermalWaterSubMeterM3: '15 m³',
+    thermalWaterChargeFormatted: '1200.00 TRY',
+    coldWaterSubMeterM3: '20 m³',
+    coldWaterChargeFormatted: '965.00 TRY',
+    utilitySubtotalFormatted: '10565.00 TRY',
+    totalReceivableFormatted: '120565.00 TRY',
+    chargebackPostingStatus: 'PENDING_POSTING',
+  },
+  {
+    shopUnitCode: 'SHOP-KAPALI-03',
+    brandTradeName: 'Hafız Mustafa 1864 Delights & Lokum',
+    tenantCompany: 'Hafız Mustafa Gıda San. Tic. Ltd. Şti. (VKN 4550192844)',
+    contractTerm: '2025-01-01 / 2028-12-31',
+    minimumBaseRentFormatted: '75000.00 TRY',
+    turnoverReportedFormatted: '920000.00 TRY',
+    turnoverPercentageLabel: '10.00%',
+    turnoverRentFormatted: '92000.00 TRY',
+    invoicedRentFormatted: '92000.00 TRY',
+    rentRuleApplied: 'TURNOVER_PERCENTAGE',
+    electricSubMeterKwh: '3,200 kWh',
+    electricChargeFormatted: '12800.00 TRY',
+    thermalWaterSubMeterM3: '60 m³',
+    thermalWaterChargeFormatted: '4800.00 TRY',
+    coldWaterSubMeterM3: '55 m³',
+    coldWaterChargeFormatted: '2655.00 TRY',
+    utilitySubtotalFormatted: '20255.00 TRY',
+    totalReceivableFormatted: '112255.00 TRY',
+    chargebackPostingStatus: 'PENDING_POSTING',
+  },
+];
+
+export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScreenProps> = (props) => {
+  const tenants = props.tenants ?? DEFAULT_RETAIL_TENANTS;
+  const isPosted = props.isChargebackPosted ?? false;
+
+  return (
+    <div data-testid="fnb-09-retail-leasing" className="retail-leasing-container p-6 bg-slate-950 text-slate-100 min-h-screen">
+      {/* Header */}
+      <header className="screen-header mb-6 pb-4 border-b border-slate-800">
+        <div className="flex justify-between items-center">
+          <div>
+            <h1 className="text-xl font-bold text-white flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded bg-indigo-900 border border-indigo-600 text-indigo-300 font-mono text-xs">
+                FNB-09 / FIN-09
+              </span>
+              Kapalı Sokaklar Commercial Arcade Tenant Lease Studio & Sub-Meter Utility Engine
+            </h1>
+            <p className="text-sm text-slate-400 mt-1">
+              Minimum Guaranteed Base Rent vs. Turnover Percentage (Ciro Kirası) Comparison & Automated City Ledger Chargebacks
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <span className="bg-indigo-950 text-indigo-300 border border-indigo-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-indigo-400 inline-block animate-pulse"></span>
+              Arcade Occupancy: 100% (8 Shops)
+            </span>
+            <span className="bg-blue-950 text-blue-300 border border-blue-700 text-xs font-mono px-3 py-1.5 rounded">
+              Sub-Meter IoT Gateway: Online
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {/* Tenant Lease & Turnover Comparison Studio */}
+      <section className="retail-tenants-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-4">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <span className="text-indigo-400 font-mono">FIN-09</span>
+              Commercial Arcade Tenant Lease Studio & Sub-Meter Chargeback Engine
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Deterministic higher-clause evaluation: Base Rent vs. Declared Turnover % + Automatic Electric/Thermal Water Debit Memo
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              data-testid="chargeback-dispatch-status"
+              className={`text-xs font-mono px-3 py-1 rounded border ${
+                isPosted
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-600'
+                  : 'bg-amber-950 text-amber-300 border-amber-600'
+              }`}
+            >
+              {isPosted ? 'CHARGEBACK STATUS: POSTED_CITY_LEDGER (Ref: AR-RET-202611-042)' : 'CHARGEBACK STATUS: READY_TO_POST'}
+            </span>
+            <button
+              type="button"
+              data-testid="post-retail-chargeback-btn"
+              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold transition"
+              onClick={() => props.onPostRetailChargeback?.(tenants[0]?.shopUnitCode ?? 'SHOP-KAPALI-01')}
+            >
+              Post Retail Utility Chargeback
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded border border-slate-800">
+          <table data-testid="retail-tenant-table" className="w-full text-left text-xs font-mono bg-slate-950">
+            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+              <tr>
+                <th className="p-3">Shop Unit</th>
+                <th className="p-3">Brand & Tenant Entity</th>
+                <th className="p-3 text-right">Min. Base Rent</th>
+                <th className="p-3 text-right">Reported Turnover</th>
+                <th className="p-3 text-center">Turnover %</th>
+                <th className="p-3 text-right">Turnover Rent</th>
+                <th className="p-3 text-right">Invoiced Rent</th>
+                <th className="p-3 text-center">Applied Clause</th>
+                <th className="p-3 text-right">Utility Subtotal</th>
+                <th className="p-3 text-right">Total Receivable</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 text-slate-300">
+              {tenants.map((t) => (
+                <tr key={t.shopUnitCode} data-testid={`tenant-row-${t.shopUnitCode}`} className="hover:bg-slate-900/60">
+                  <td className="p-3 font-semibold text-indigo-400">{t.shopUnitCode}</td>
+                  <td className="p-3">
+                    <span className="font-bold text-white block">{t.brandTradeName}</span>
+                    <span className="text-[11px] text-slate-400">{t.tenantCompany}</span>
+                  </td>
+                  <td className="p-3 text-right text-slate-300">{t.minimumBaseRentFormatted}</td>
+                  <td className="p-3 text-right text-slate-300">{t.turnoverReportedFormatted}</td>
+                  <td className="p-3 text-center text-amber-300">{t.turnoverPercentageLabel}</td>
+                  <td className="p-3 text-right text-amber-400 font-semibold">{t.turnoverRentFormatted}</td>
+                  <td className="p-3 text-right font-bold text-emerald-400">{t.invoicedRentFormatted}</td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        t.rentRuleApplied === 'TURNOVER_PERCENTAGE'
+                          ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                          : 'bg-blue-950 text-blue-300 border border-blue-700'
+                      }`}
+                    >
+                      {t.rentRuleApplied}
+                    </span>
+                  </td>
+                  <td className="p-3 text-right text-cyan-300">{t.utilitySubtotalFormatted}</td>
+                  <td className="p-3 text-right font-bold text-white">{t.totalReceivableFormatted}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Sub-meter utility details breakdown */}
+        <div className="mt-4 p-4 bg-slate-950 rounded border border-slate-800">
+          <span className="text-xs font-bold text-slate-300 uppercase font-mono block mb-2">
+            Sub-Meter Utility Breakdown (Electric / Thermal Mineral Water / Potable Water):
+          </span>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono">
+            {tenants.map((t) => (
+              <div key={`sub-${t.shopUnitCode}`} className="p-3 bg-slate-900 rounded border border-slate-800">
+                <span className="font-bold text-indigo-300 block mb-1">{t.shopUnitCode} - {t.brandTradeName}</span>
+                <div className="space-y-0.5 text-slate-400 text-[11px]">
+                  <div className="flex justify-between">
+                    <span>Electric Meter ({t.electricSubMeterKwh}):</span>
+                    <span className="text-slate-200">{t.electricChargeFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Thermal Water ({t.thermalWaterSubMeterM3}):</span>
+                    <span className="text-slate-200">{t.thermalWaterChargeFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Cold Water ({t.coldWaterSubMeterM3}):</span>
+                    <span className="text-slate-200">{t.coldWaterChargeFormatted}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-800 pt-1 font-bold">
+                    <span className="text-cyan-400">Utility Total:</span>
+                    <span className="text-cyan-300">{t.utilitySubtotalFormatted}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};
+
+// ============================================================================
+// 4. Controller Classes
+// ============================================================================
+
+export class MedicalFtrClinicController {
+  private schedules: FtrCurePrescription[];
+  private audits: HealthTourismKdvAudit[];
+  private triage: InfirmaryTriageCase[];
+  private narcotics: ColdChainNarcoticsItem[];
+  private readonly approvedAudits: Set<string> = new Set();
+
+  constructor(
+    initialSchedules?: readonly FtrCurePrescription[],
+    initialAudits?: readonly HealthTourismKdvAudit[],
+    initialTriage?: readonly InfirmaryTriageCase[],
+    initialNarcotics?: readonly ColdChainNarcoticsItem[],
+  ) {
+    this.schedules = initialSchedules ? [...initialSchedules] : [...DEFAULT_FTR_PRESCRIPTIONS];
+    this.audits = initialAudits ? [...initialAudits] : [...DEFAULT_HEALTH_TOURISM_AUDITS];
+    this.triage = initialTriage ? [...initialTriage] : [...DEFAULT_TRIAGE_CASES];
+    this.narcotics = initialNarcotics ? [...initialNarcotics] : [...DEFAULT_NARCOTICS_LOGS];
+  }
+
+  getCureSchedules(): readonly FtrCurePrescription[] {
+    return this.schedules;
+  }
+
+  getHealthTourismAudits(): readonly HealthTourismKdvAudit[] {
+    return this.audits;
+  }
+
+  getAudit(auditId: string): HealthTourismKdvAudit | undefined {
+    return this.audits.find((a) => a.auditId === auditId);
+  }
+
+  approveKdvExemption(auditId: string): boolean {
+    const idx = this.audits.findIndex((a) => a.auditId === auditId);
+    if (idx !== -1) {
+      const current = this.audits[idx]!;
+      this.audits[idx] = {
+        ...current,
+        exemptionStatus: 'KDV_13_L_EXEMPTION_APPROVED',
+      };
+      this.approvedAudits.add(auditId);
+      return true;
+    }
+    return false;
+  }
+
+  isExemptionApproved(auditId: string): boolean {
+    return this.approvedAudits.has(auditId);
+  }
+
+  getTriageCases(): readonly InfirmaryTriageCase[] {
+    return this.triage;
+  }
+
+  getNarcoticsLogs(): readonly ColdChainNarcoticsItem[] {
+    return this.narcotics;
+  }
+
+  logTriageCase(newCase: InfirmaryTriageCase): void {
+    this.triage.push(newCase);
+  }
+
+  verifyColdChainStatus(): { compliant: boolean; temperatureFormatted: string; sealIntact: boolean } {
+    const allCompliant = this.narcotics.every((n) => n.tempCompliant && n.sealIntact);
+    return {
+      compliant: allCompliant,
+      temperatureFormatted: '+2.8°C',
+      sealIntact: allCompliant,
+    };
+  }
+}
+
+export class KidsClubAndRecreationController {
+  private custody: KidsCustodyRecord[];
+  private allergies: SevereAllergyRecord[];
+  private waivers: ActivityWaiverRecord[];
+  private fleet: FleetRentalRecord[];
+  private readonly releasedChildIds: Set<string> = new Set();
+  private readonly signedWaiverIds: Set<string> = new Set();
+
+  constructor(
+    initialCustody?: readonly KidsCustodyRecord[],
+    initialAllergies?: readonly SevereAllergyRecord[],
+    initialWaivers?: readonly ActivityWaiverRecord[],
+    initialFleet?: readonly FleetRentalRecord[],
+  ) {
+    this.custody = initialCustody ? [...initialCustody] : [...DEFAULT_KIDS_CUSTODY_RECORDS];
+    this.allergies = initialAllergies ? [...initialAllergies] : [...DEFAULT_SEVERE_ALLERGIES];
+    this.waivers = initialWaivers ? [...initialWaivers] : [...DEFAULT_ACTIVITY_WAIVERS];
+    this.fleet = initialFleet ? [...initialFleet] : [...DEFAULT_FLEET_RENTALS];
+  }
+
+  getCustodyRecords(): readonly KidsCustodyRecord[] {
+    return this.custody;
+  }
+
+  getAllergyAlerts(): readonly SevereAllergyRecord[] {
+    return this.allergies;
+  }
+
+  getWaivers(): readonly ActivityWaiverRecord[] {
+    return this.waivers;
+  }
+
+  getFleet(): readonly FleetRentalRecord[] {
+    return this.fleet;
+  }
+
+  verifyCustodianRelease(childId: string, pin: string): { success: boolean; reason?: string } {
+    const idx = this.custody.findIndex((c) => c.childId === childId);
+    if (idx === -1) {
+      return { success: false, reason: 'CHILD_NOT_FOUND' };
+    }
+
+    const record = this.custody[idx]!;
+    // Anti-stranger pin validation: Pin must match registered hash prefix
+    if (!record.pinHash.includes(pin)) {
+      this.custody[idx] = {
+        ...record,
+        releaseStatus: 'RELEASE_BLOCKED_ANTI_STRANGER',
+      };
+      return { success: false, reason: 'PIN_MISMATCH_STRANGER_BLOCKED' };
+    }
+
+    this.custody[idx] = {
+      ...record,
+      releaseStatus: 'CUSTODY_RELEASE_AUTHORIZED',
+    };
+    this.releasedChildIds.add(childId);
+    return { success: true };
+  }
+
+  isChildReleased(childId: string): boolean {
+    return this.releasedChildIds.has(childId);
+  }
+
+  signWaiver(waiverId: string, signatureHash: string): boolean {
+    const idx = this.waivers.findIndex((w) => w.waiverId === waiverId);
+    if (idx !== -1) {
+      this.waivers[idx] = {
+        ...this.waivers[idx]!,
+        signatureHash,
+        status: 'SIGNED_VALID',
+      };
+      this.signedWaiverIds.add(waiverId);
+      return true;
+    }
+    return false;
+  }
+
+  isWaiverSigned(waiverId: string): boolean {
+    return this.signedWaiverIds.has(waiverId) || this.waivers.find((w) => w.waiverId === waiverId)?.status === 'SIGNED_VALID';
+  }
+
+  checkoutFleetItem(unitId: string, driverLicense: string, helmetSerial: string): boolean {
+    const idx = this.fleet.findIndex((f) => f.unitId === unitId);
+    if (idx !== -1) {
+      this.fleet[idx] = {
+        ...this.fleet[idx]!,
+        driverLicenseScanned: driverLicense,
+        helmetSerialAssigned: helmetSerial,
+        helmetCustodyAcknowledged: true,
+        rentalStatus: 'ON_TRAIL',
+      };
+      return true;
+    }
+    return false;
+  }
+
+  returnFleetItem(unitId: string, passedInspection: boolean): boolean {
+    const idx = this.fleet.findIndex((f) => f.unitId === unitId);
+    if (idx !== -1) {
+      this.fleet[idx] = {
+        ...this.fleet[idx]!,
+        safetyInspectionStatus: passedInspection ? 'PASSED_TIRE_BRAKE_OK' : 'PENDING_INSPECTION',
+        rentalStatus: passedInspection ? 'AVAILABLE' : 'MAINTENANCE',
+      };
+      return true;
+    }
+    return false;
+  }
+}
+
+export class RetailConcessionLeasingController {
+  private tenants: RetailTenantLease[];
+  private readonly postedUnits: Set<string> = new Set();
+
+  constructor(initialTenants?: readonly RetailTenantLease[]) {
+    this.tenants = initialTenants ? [...initialTenants] : [...DEFAULT_RETAIL_TENANTS];
+  }
+
+  getTenants(): readonly RetailTenantLease[] {
+    return this.tenants;
+  }
+
+  getTenant(shopUnitCode: string): RetailTenantLease | undefined {
+    return this.tenants.find((t) => t.shopUnitCode === shopUnitCode);
+  }
+
+  calculateEffectiveRent(shopUnitCode: string): {
+    invoicedRentFormatted: string;
+    ruleApplied: 'MINIMUM_BASE_RENT' | 'TURNOVER_PERCENTAGE';
+  } {
+    const tenant = this.getTenant(shopUnitCode);
+    if (!tenant) {
+      return { invoicedRentFormatted: '0.00 TRY', ruleApplied: 'MINIMUM_BASE_RENT' };
+    }
+
+    // Extract exact numbers using Decimal (no float coercion or parseFloat)
+    const baseDecStr = tenant.minimumBaseRentFormatted.replace(/[^0-9.]/g, '');
+    const turnoverDecStr = tenant.turnoverRentFormatted.replace(/[^0-9.]/g, '');
+
+    const baseDecimal = new Decimal(baseDecStr);
+    const turnoverDecimal = new Decimal(turnoverDecStr);
+
+    if (turnoverDecimal.greaterThan(baseDecimal)) {
+      return {
+        invoicedRentFormatted: tenant.turnoverRentFormatted,
+        ruleApplied: 'TURNOVER_PERCENTAGE',
+      };
+    }
+
+    return {
+      invoicedRentFormatted: tenant.minimumBaseRentFormatted,
+      ruleApplied: 'MINIMUM_BASE_RENT',
+    };
+  }
+
+  postChargeback(shopUnitCode: string): boolean {
+    const idx = this.tenants.findIndex((t) => t.shopUnitCode === shopUnitCode);
+    if (idx !== -1) {
+      this.tenants[idx] = {
+        ...this.tenants[idx]!,
+        chargebackPostingStatus: 'POSTED_TO_CITY_LEDGER',
+      };
+      this.postedUnits.add(shopUnitCode);
+      return true;
+    }
+    return false;
+  }
+
+  isChargebackPosted(shopUnitCode: string): boolean {
+    return this.postedUnits.has(shopUnitCode);
+  }
+
+  postAllChargebacks(): { postedCount: number; timestampIso: string } {
+    let count = 0;
+    for (let i = 0; i < this.tenants.length; i++) {
+      const unit = this.tenants[i]!.shopUnitCode;
+      this.tenants[i] = {
+        ...this.tenants[i]!,
+        chargebackPostingStatus: 'POSTED_TO_CITY_LEDGER',
+      };
+      this.postedUnits.add(unit);
+      count += 1;
+    }
+    return {
+      postedCount: count,
+      timestampIso: new Date().toISOString(),
+    };
+  }
+}

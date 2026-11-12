@@ -51,6 +51,23 @@ import {
   DEFAULT_DSAR_REQUESTS,
 } from '../screens/CommercialAndCrmScreens.js';
 import {
+  MedicalFtrAndHealthTourismScreen,
+  KidsClubAndRecreationScreen,
+  RetailAndConcessionLeasingScreen,
+  DEFAULT_FTR_PRESCRIPTIONS,
+  DEFAULT_HEALTH_TOURISM_AUDITS,
+  DEFAULT_TRIAGE_CASES,
+  DEFAULT_NARCOTICS_LOGS,
+  DEFAULT_KIDS_CUSTODY_RECORDS,
+  DEFAULT_SEVERE_ALLERGIES,
+  DEFAULT_ACTIVITY_WAIVERS,
+  DEFAULT_FLEET_RENTALS,
+  DEFAULT_RETAIL_TENANTS,
+  MedicalFtrClinicController,
+  KidsClubAndRecreationController,
+  RetailConcessionLeasingController,
+} from '../screens/MedicalAndRecreationScreens.js';
+import {
   TapeChartScreenController,
   ExpressCheckInScreenController,
   FolioWindowScreenController,
@@ -1210,6 +1227,290 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
 
       const shreddedDoc = controller.getDsarRequests().find((d) => d.ticketId === 'DSAR-2026-089');
       expect(shreddedDoc?.status).toBe('COMPLETED');
+    });
+  });
+
+  // ==========================================================================
+  // 12. MED-01..04 MedicalFtrAndHealthTourismScreen
+  // ==========================================================================
+  describe('MED-01..04 MedicalFtrAndHealthTourismScreen', () => {
+    it('renders FTR prescription matrix, 8-point health tourism KDV 13/l audit gate, and revir triage log', () => {
+      const onApproveExemptionMock = vi.fn();
+
+      const tree = (
+        <MedicalFtrAndHealthTourismScreen
+          prescriptions={DEFAULT_FTR_PRESCRIPTIONS}
+          healthTourismAudits={DEFAULT_HEALTH_TOURISM_AUDITS}
+          triageCases={DEFAULT_TRIAGE_CASES}
+          narcoticsLogs={DEFAULT_NARCOTICS_LOGS}
+          isExemptionApproved={false}
+          onApproveKdvExemption={onApproveExemptionMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="med-01-ftr-clinic"');
+      expect(html).toContain('data-testid="ftr-cure-schedule-grid"');
+      expect(html).toContain('data-testid="health-tourism-kdv-gate"');
+      expect(html).toContain('data-testid="approve-kdv-exemption-btn"');
+      expect(html).toContain('data-testid="med-04-revir-triage"');
+
+      // FTR Cure Scheduler assertions
+      const grid = queryByTestId(tree, 'ftr-cure-schedule-grid');
+      expect(grid).toBeDefined();
+      expect(getTextContent(grid)).toContain('Hans Gruber');
+      expect(getTextContent(grid)).toContain('RX-FTR-2026-041');
+      expect(getTextContent(grid)).toContain('Lumbar Spondylosis');
+      expect(getTextContent(grid)).toContain('Thermal Balneotherapy');
+      expect(getTextContent(grid)).toContain('Radon Inhalation');
+      expect(getTextContent(grid)).toContain('Peloid Mud Bath');
+      expect(getTextContent(grid)).toContain('Dr. Selim Arslan');
+
+      const rx088 = queryByTestId(tree, 'ftr-rx-row-RX-FTR-2026-088');
+      expect(rx088).toBeDefined();
+      expect(getTextContent(rx088)).toContain('Fatima Al-Mansoor');
+      expect(getTextContent(rx088)).toContain('Rheumatoid Arthritis');
+
+      // 8-Point Health Tourism KDV Art. 13/l Exemption Gate assertions
+      const kdvGate = queryByTestId(tree, 'health-tourism-kdv-gate');
+      expect(kdvGate).toBeDefined();
+      expect(getTextContent(kdvGate)).toContain('KDVK-13/l');
+      expect(getTextContent(kdvGate)).toContain('DE9872145');
+      expect(getTextContent(kdvGate)).toContain('AKR-SAGTUR-2026-8812');
+      expect(getTextContent(kdvGate)).toContain('18500.00 TRY'); // Unbundled 0% KDV medical cure
+      expect(getTextContent(kdvGate)).toContain('12200.00 TRY'); // Taxable thermal accommodation
+      expect(getTextContent(kdvGate)).toContain('30700.00 TRY'); // Total
+      expect(getTextContent(kdvGate)).toContain('GATE-01');
+      expect(getTextContent(kdvGate)).toContain('GATE-08');
+
+      // Interactive Approve Exemption Button
+      triggerClick(tree, 'approve-kdv-exemption-btn');
+      expect(onApproveExemptionMock).toHaveBeenCalledTimes(1);
+      expect(onApproveExemptionMock).toHaveBeenCalledWith('HT-AUDIT-2026-089');
+
+      // Revir Emergency Triage & Narcotics Log
+      const revir = queryByTestId(tree, 'med-04-revir-triage');
+      expect(revir).toBeDefined();
+      expect(getTextContent(revir)).toContain('TRI-2026-004');
+      expect(getTextContent(revir)).toContain('Elena Petrova');
+      expect(getTextContent(revir)).toContain('YELLOW_URGENT');
+      expect(getTextContent(revir)).toContain('Thermal Pool Syncope');
+      expect(getTextContent(revir)).toContain('REVIR-NARCO-SAFE-01');
+      expect(getTextContent(revir)).toContain('Pethidine HCl');
+      expect(getTextContent(revir)).toContain('+2.8°C');
+      expect(getTextContent(revir)).toContain('SEAL-998412');
+    });
+
+    it('manages FTR cure protocols and statutory KDV exemption via MedicalFtrClinicController', () => {
+      const controller = new MedicalFtrClinicController();
+      expect(controller.getCureSchedules().length).toBe(3);
+      expect(controller.getHealthTourismAudits().length).toBe(1);
+      expect(controller.getTriageCases().length).toBe(2);
+      expect(controller.getNarcoticsLogs().length).toBe(3);
+
+      expect(controller.isExemptionApproved('HT-AUDIT-2026-089')).toBe(false);
+      const approveResult = controller.approveKdvExemption('HT-AUDIT-2026-089');
+      expect(approveResult).toBe(true);
+      expect(controller.isExemptionApproved('HT-AUDIT-2026-089')).toBe(true);
+
+      const audit = controller.getAudit('HT-AUDIT-2026-089');
+      expect(audit?.exemptionStatus).toBe('KDV_13_L_EXEMPTION_APPROVED');
+
+      // Cold chain telemetry verification
+      const coldChain = controller.verifyColdChainStatus();
+      expect(coldChain.compliant).toBe(true);
+      expect(coldChain.sealIntact).toBe(true);
+      expect(coldChain.temperatureFormatted).toBe('+2.8°C');
+
+      // New triage entry logging
+      controller.logTriageCase({
+        caseId: 'TRI-2026-006',
+        patientName: 'Klaus Fischer',
+        guestRoomOrStaff: 'Room 1704',
+        triageLevel: 'GREEN_NON_URGENT',
+        chiefComplaint: 'Mild ankle twist on forest trail',
+        vitalsSummary: 'BP: 120/75 mmHg | HR: 72 bpm | SpO2: 99%',
+        attendingMedicalStaff: 'Dr. Selim Arslan',
+        actionDisposition: 'Elastic bandage applied, ice therapy, ibuprofen prescribed',
+      });
+      expect(controller.getTriageCases().length).toBe(3);
+    });
+  });
+
+  // ==========================================================================
+  // 13. REC-01..08 KidsClubAndRecreationScreen
+  // ==========================================================================
+  describe('REC-01..08 KidsClubAndRecreationScreen', () => {
+    it('renders dual-custodian handoff lock, anaphylaxis epipen alert banner, waiver pad, and ATV fleet board', () => {
+      const onVerifyReleaseMock = vi.fn();
+
+      const tree = (
+        <KidsClubAndRecreationScreen
+          custodyRecords={DEFAULT_KIDS_CUSTODY_RECORDS}
+          allergyAlerts={DEFAULT_SEVERE_ALLERGIES}
+          waivers={DEFAULT_ACTIVITY_WAIVERS}
+          fleet={DEFAULT_FLEET_RENTALS}
+          isReleaseVerified={false}
+          onVerifyCustodianRelease={onVerifyReleaseMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="rec-01-kids-club"');
+      expect(html).toContain('data-testid="kids-custody-handoff-badge"');
+      expect(html).toContain('data-testid="verify-custodian-release-btn"');
+      expect(html).toContain('data-testid="kids-allergy-alert-banner"');
+      expect(html).toContain('data-testid="rec-03-waiver-pad"');
+      expect(html).toContain('data-testid="rec-05-atv-rental-grid"');
+
+      // Allergy Banner assertions
+      const allergyBanner = queryByTestId(tree, 'kids-allergy-alert-banner');
+      expect(allergyBanner).toBeDefined();
+      expect(getTextContent(allergyBanner)).toContain('Sophie Muller');
+      expect(getTextContent(allergyBanner)).toContain('Peanuts & Tree Nuts');
+      expect(getTextContent(allergyBanner)).toContain('ANAPHYLAXIS_EPIPEN_REQUIRED');
+      expect(getTextContent(allergyBanner)).toContain('Leo Dubois');
+      expect(getTextContent(allergyBanner)).toContain('Hymenoptera / Bee & Wasp');
+
+      // Custody Handoff Lock assertions
+      const badge = queryByTestId(tree, 'kids-custody-handoff-badge');
+      expect(badge).toBeDefined();
+      expect(getTextContent(badge)).toContain('ANTI-STRANGER RELEASE LOCK: ENGAGED & ACTIVE');
+
+      const kid001 = queryByTestId(tree, 'custody-row-KID-2026-001');
+      expect(kid001).toBeDefined();
+      expect(getTextContent(kid001)).toContain('Can Yılmaz');
+      expect(getTextContent(kid001)).toContain('Deniz Yılmaz');
+      expect(getTextContent(kid001)).toContain('Barış Yılmaz');
+      expect(getTextContent(kid001)).toContain('LOCKED_ANTI_STRANGER');
+
+      // Interactive Verify Custodian Release button
+      triggerClick(tree, 'verify-custodian-release-btn');
+      expect(onVerifyReleaseMock).toHaveBeenCalledTimes(1);
+      expect(onVerifyReleaseMock).toHaveBeenCalledWith('KID-2026-001', '7a8f');
+
+      // REC-03 Waiver Pad assertions
+      const waiverPad = queryByTestId(tree, 'rec-03-waiver-pad');
+      expect(waiverPad).toBeDefined();
+      expect(getTextContent(waiverPad)).toContain('REC-03-WVR-881');
+      expect(getTextContent(waiverPad)).toContain('Kaan Öztürk');
+      expect(getTextContent(waiverPad)).toContain('Zipline');
+      expect(getTextContent(waiverPad)).toContain('SIGNED_VALID');
+
+      // REC-05 ATV Fleet Board assertions
+      const fleetGrid = queryByTestId(tree, 'rec-05-atv-rental-grid');
+      expect(fleetGrid).toBeDefined();
+      expect(getTextContent(fleetGrid)).toContain('REC-05-ATV-01');
+      expect(getTextContent(fleetGrid)).toContain('Can-Am Outlander');
+      expect(getTextContent(fleetGrid)).toContain('HLM-DOT-8801');
+      expect(getTextContent(fleetGrid)).toContain('2500.00 TRY');
+      expect(getTextContent(fleetGrid)).toContain('PASSED_TIRE_BRAKE_OK');
+    });
+
+    it('enforces anti-stranger release blocking and fleet checkout via KidsClubAndRecreationController', () => {
+      const controller = new KidsClubAndRecreationController();
+      expect(controller.getCustodyRecords().length).toBe(3);
+      expect(controller.getAllergyAlerts().length).toBe(2);
+      expect(controller.getWaivers().length).toBe(2);
+      expect(controller.getFleet().length).toBe(3);
+
+      // Attempt release with unauthorized stranger PIN
+      const failedRelease = controller.verifyCustodianRelease('KID-2026-001', '9999_UNAUTHORIZED');
+      expect(failedRelease.success).toBe(false);
+      expect(failedRelease.reason).toBe('PIN_MISMATCH_STRANGER_BLOCKED');
+      expect(controller.isChildReleased('KID-2026-001')).toBe(false);
+
+      // Successful release with registered primary custodian PIN
+      const successRelease = controller.verifyCustodianRelease('KID-2026-001', '7a8f');
+      expect(successRelease.success).toBe(true);
+      expect(controller.isChildReleased('KID-2026-001')).toBe(true);
+
+      // Waiver signing
+      const signed = controller.signWaiver('REC-03-WVR-881', 'hash_updated_123');
+      expect(signed).toBe(true);
+      expect(controller.isWaiverSigned('REC-03-WVR-881')).toBe(true);
+
+      // Fleet checkout & return
+      const checkout = controller.checkoutFleetItem('REC-05-EBIKE-08', 'DL-TEST-99', 'HLM-8899');
+      expect(checkout).toBe(true);
+      const fleetItem = controller.getFleet().find((f) => f.unitId === 'REC-05-EBIKE-08');
+      expect(fleetItem?.rentalStatus).toBe('ON_TRAIL');
+
+      const returned = controller.returnFleetItem('REC-05-EBIKE-08', true);
+      expect(returned).toBe(true);
+      const returnedItem = controller.getFleet().find((f) => f.unitId === 'REC-05-EBIKE-08');
+      expect(returnedItem?.rentalStatus).toBe('AVAILABLE');
+    });
+  });
+
+  // ==========================================================================
+  // 14. FNB-09 & FIN-09 RetailAndConcessionLeasingScreen
+  // ==========================================================================
+  describe('FNB-09 & FIN-09 RetailAndConcessionLeasingScreen', () => {
+    it('renders commercial arcade tenant lease studio comparing base rent vs turnover % and sub-meter utility chargebacks', () => {
+      const onPostChargebackMock = vi.fn();
+
+      const tree = (
+        <RetailAndConcessionLeasingScreen
+          tenants={DEFAULT_RETAIL_TENANTS}
+          isChargebackPosted={false}
+          onPostRetailChargeback={onPostChargebackMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="fnb-09-retail-leasing"');
+      expect(html).toContain('data-testid="retail-tenant-table"');
+      expect(html).toContain('data-testid="post-retail-chargeback-btn"');
+
+      // Tenant Lease Table assertions
+      const table = queryByTestId(tree, 'retail-tenant-table');
+      expect(table).toBeDefined();
+      expect(getTextContent(table)).toContain('SHOP-KAPALI-01');
+      expect(getTextContent(table)).toContain('Derimod Luxury');
+      expect(getTextContent(table)).toContain('85000.00 TRY'); // Minimum base rent
+      expect(getTextContent(table)).toContain('94250.00 TRY'); // Turnover percentage rent
+      expect(getTextContent(table)).toContain('TURNOVER_PERCENTAGE'); // Higher applied rule
+      expect(getTextContent(table)).toContain('12450.00 TRY'); // Utility subtotal
+
+      // Shop 02 Base Rent dominance assertion
+      const shop02 = queryByTestId(tree, 'tenant-row-SHOP-KAPALI-02');
+      expect(shop02).toBeDefined();
+      expect(getTextContent(shop02)).toContain('Vakko Resort');
+      expect(getTextContent(shop02)).toContain('110000.00 TRY');
+      expect(getTextContent(shop02)).toContain('MINIMUM_BASE_RENT');
+
+      // Interactive Post Chargeback Button
+      triggerClick(tree, 'post-retail-chargeback-btn');
+      expect(onPostChargebackMock).toHaveBeenCalledTimes(1);
+      expect(onPostChargebackMock).toHaveBeenCalledWith('SHOP-KAPALI-01');
+    });
+
+    it('evaluates minimum base rent vs turnover percentage and executes utility chargebacks via RetailConcessionLeasingController', () => {
+      const controller = new RetailConcessionLeasingController();
+      expect(controller.getTenants().length).toBe(3);
+
+      // SHOP-KAPALI-01: Turnover rent (94250.00) > Base rent (85000.00) -> TURNOVER_PERCENTAGE
+      const rent01 = controller.calculateEffectiveRent('SHOP-KAPALI-01');
+      expect(rent01.ruleApplied).toBe('TURNOVER_PERCENTAGE');
+      expect(rent01.invoicedRentFormatted).toBe('94250.00 TRY');
+
+      // SHOP-KAPALI-02: Base rent (110000.00) > Turnover rent (85000.00) -> MINIMUM_BASE_RENT
+      const rent02 = controller.calculateEffectiveRent('SHOP-KAPALI-02');
+      expect(rent02.ruleApplied).toBe('MINIMUM_BASE_RENT');
+      expect(rent02.invoicedRentFormatted).toBe('110000.00 TRY');
+
+      // Post chargeback for single tenant
+      expect(controller.isChargebackPosted('SHOP-KAPALI-01')).toBe(false);
+      const postResult = controller.postChargeback('SHOP-KAPALI-01');
+      expect(postResult).toBe(true);
+      expect(controller.isChargebackPosted('SHOP-KAPALI-01')).toBe(true);
+
+      // Post all chargebacks batch
+      const batchResult = controller.postAllChargebacks();
+      expect(batchResult.postedCount).toBe(3);
+      expect(controller.isChargebackPosted('SHOP-KAPALI-02')).toBe(true);
+      expect(controller.isChargebackPosted('SHOP-KAPALI-03')).toBe(true);
     });
   });
 });
