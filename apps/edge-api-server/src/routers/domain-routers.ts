@@ -6,7 +6,19 @@ import {
   computeAuditChainHash,
   canonicalizeJson,
 } from '@panoptesh/kernel';
-import { attachDomainRouterHandlers } from './domain-router-handlers.js';
+import {
+  attachDomainRouterHandlers,
+  resolveCanonicalProcedureName,
+  PROCEDURE_ALIASES,
+  COMMON_PROCEDURE_ALIASES,
+  DOMAIN_ROUTER_HANDLERS,
+} from './domain-router-handlers.js';
+
+export {
+  resolveCanonicalProcedureName,
+  PROCEDURE_ALIASES,
+  COMMON_PROCEDURE_ALIASES,
+};
 
 // =============================================================================
 // Canonical 31 Domain Router Keys & Types
@@ -1052,6 +1064,15 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
 // Wire and attach domain handlers to all procedures across all 31 canonical routers
 attachDomainRouterHandlers(DOMAIN_ROUTER_REGISTRY);
 
+// Define non-enumerable frontDeskGrid alias on DOMAIN_ROUTER_REGISTRY
+Object.defineProperty(DOMAIN_ROUTER_REGISTRY, 'frontDeskGrid', {
+  get() {
+    return DOMAIN_ROUTER_REGISTRY.frontDeskCheckIn;
+  },
+  enumerable: false,
+  configurable: true,
+});
+
 // =============================================================================
 // Deterministic RPC Dispatcher: executeEdgeRpcCall
 // =============================================================================
@@ -1073,7 +1094,8 @@ export interface AuthorizeProcedureResult {
  * If the caller supplies a different permissionKey, rejects the spoofing attempt immediately.
  */
 export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProcedureResult {
-  const routerDef = DOMAIN_ROUTER_REGISTRY[request.router];
+  const routerKey = (request.router === ('frontDeskGrid' as any) ? 'frontDeskCheckIn' : request.router) as CanonicalDomainRouterKey;
+  const routerDef = DOMAIN_ROUTER_REGISTRY[routerKey];
   if (!routerDef) {
     return {
       allowed: false,
@@ -1081,7 +1103,8 @@ export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProce
     };
   }
 
-  const procedureDef = routerDef.procedures[request.procedure];
+  const canonicalProcName = resolveCanonicalProcedureName(routerKey, request.procedure);
+  const procedureDef = routerDef.procedures[request.procedure] ?? routerDef.procedures[canonicalProcName];
 
   // When procedureDef has an explicit permissionKey, enforce anti-spoofing
   if (procedureDef?.permissionKey) {
@@ -1129,6 +1152,8 @@ export class DomainRouterEngine {
     request: EdgeRpcRequest<TInput>,
   ): Promise<EdgeRpcResponse<TData>> {
     const rpcId = request.rpcId ?? `rpc_${Date.now()}_${++rpcCounter}`;
+    const routerKey = (request.router === ('frontDeskGrid' as any) ? 'frontDeskCheckIn' : request.router) as CanonicalDomainRouterKey;
+    const canonicalProcName = resolveCanonicalProcedureName(routerKey, request.procedure);
 
     const tenantId =
       request.tenantId ??
@@ -1139,7 +1164,7 @@ export class DomainRouterEngine {
     const idempotencyScope: IdempotencyScope = {
       tenantId,
       actorId: request.actor.id,
-      router: request.router,
+      router: routerKey,
       procedure: request.procedure,
     };
 
@@ -1192,7 +1217,7 @@ export class DomainRouterEngine {
     }
 
     const routerDef = authResult.routerDef!;
-    const procDef = authResult.procedureDef;
+    const procDef = authResult.procedureDef ?? routerDef.procedures[canonicalProcName];
     const permissionKey = authResult.effectivePermissionKey!;
 
     // ---------------------------------------------------------------------------
@@ -1201,15 +1226,20 @@ export class DomainRouterEngine {
     let resultData: unknown;
     const execCtx: RpcExecutionContext = {
       rpcId,
-      router: request.router,
+      router: routerKey,
       procedure: request.procedure,
       callType: request.callType,
       actor: request.actor,
       scopeContext: request.scopeContext,
     };
 
-    if (procDef?.handler) {
-      resultData = await procDef.handler(
+    const handler =
+      procDef?.handler ??
+      DOMAIN_ROUTER_HANDLERS[routerKey]?.[request.procedure] ??
+      DOMAIN_ROUTER_HANDLERS[routerKey]?.[canonicalProcName];
+
+    if (handler) {
+      resultData = await handler(
         (request.input as Record<string, unknown>) ?? {},
         execCtx,
       );
@@ -1307,4 +1337,17 @@ export async function executeEdgeRpcCall<TInput = Record<string, unknown>, TData
     customStores?.auditLedger ?? globalAuditTrailLedger,
   );
   return engine.dispatch(request);
+}
+
+/**
+ * Executes a domain router RPC request (alias for executeEdgeRpcCall with canonical alias resolution).
+ */
+export async function executeDomainRouterRpc<TInput = Record<string, unknown>, TData = unknown>(
+  request: EdgeRpcRequest<TInput>,
+  customStores?: {
+    idempotencyStore?: IdempotencyStore;
+    auditLedger?: PartitionedAuditTrailLedger;
+  },
+): Promise<EdgeRpcResponse<TData>> {
+  return executeEdgeRpcCall<TInput, TData>(request, customStores);
 }

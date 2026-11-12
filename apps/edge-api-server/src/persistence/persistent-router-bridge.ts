@@ -21,6 +21,11 @@ import {
   globalAuditTrailLedger,
 } from '../routers/domain-routers.js';
 import { attachDomainRouterHandlers } from '../routers/domain-router-handlers.js';
+import { getStatefulResortDatabase } from '../state/stateful-resort-database.js';
+import {
+  getTenantLiveRouterState,
+  getRouterStateSynchronizer,
+} from '../state/router-state-synchronizer.js';
 
 // =============================================================================
 // Types: Transactional Outbox, Mutation Journal & Saga Registry
@@ -189,6 +194,8 @@ export class PersistentEdgeStateStore {
     const prevHash = this.journalLatestHashes.get(tenantId) ?? this.getInitialHash();
     const journalEntryId = entry.journalEntryId ?? `jrn_${randomUUID()}`;
     const createdAt = entry.createdAt ?? new Date().toISOString();
+    const resultSnapshot = JSON.parse(JSON.stringify(entry.resultSnapshot ?? {}));
+    const payloadSnapshot = JSON.parse(JSON.stringify(entry.payloadSnapshot ?? {}));
 
     const recordPayload = {
       journalEntryId,
@@ -200,8 +207,8 @@ export class PersistentEdgeStateStore {
       idempotencyKey: entry.idempotencyKey,
       partitionId: entry.partitionId,
       createdAt,
-      resultSnapshot: entry.resultSnapshot,
-      payloadSnapshot: entry.payloadSnapshot,
+      resultSnapshot,
+      payloadSnapshot,
     };
 
     const auditHash = computeAuditChainHash(prevHash, recordPayload);
@@ -217,8 +224,8 @@ export class PersistentEdgeStateStore {
       auditHash,
       prevHash,
       createdAt,
-      resultSnapshot: entry.resultSnapshot,
-      payloadSnapshot: entry.payloadSnapshot,
+      resultSnapshot,
+      payloadSnapshot,
       partitionId: entry.partitionId,
     };
 
@@ -891,6 +898,26 @@ export class DurableHospitalitySagaOrchestrator {
       };
       this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
+      // State Convergence across StatefulResortOperationalDatabase & TenantLiveRouterState
+      try {
+        const resortDb = getStatefulResortDatabase(input.tenantId);
+        const routerState = getTenantLiveRouterState(input.tenantId);
+        const w = resortDb.folioWindows.get(input.folioId);
+        if (w) {
+          w.balanceTryString = '0.00';
+          w.status = 'SETTLED';
+        }
+        const rw = routerState.liveFolios.get(input.folioId);
+        if (rw) {
+          for (const win of rw.windows) {
+            win.balanceTry = '0.00';
+          }
+          rw.totalBalanceMoney = Money.zero('TRY');
+        }
+      } catch {
+        // Non-blocking convergence guard
+      }
+
       return {
         success: true,
         sagaId,
@@ -1185,6 +1212,28 @@ export class DurableHospitalitySagaOrchestrator {
       };
       this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
+      try {
+        const resortDb = getStatefulResortDatabase(input.tenantId);
+        const routerState = getTenantLiveRouterState(input.tenantId);
+        resortDb.outboxEvents.push({
+          eventId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          channel: 'LOGO_REST_GL',
+          referenceId: docNumber,
+          status: 'QUEUED',
+          payloadSummary: `ETTN:${ettn}|Doc:${docNumber}|LogicalRef:${resolvedLogicalRef}`,
+          createdAt: new Date().toISOString(),
+        });
+        routerState.liveOutboxItems.push({
+          outboxId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          channel: 'LOGO_REST',
+          status: 'QUEUED',
+          payloadSummary: `ETTN:${ettn}|Doc:${docNumber}`,
+          enqueuedAt: new Date().toISOString(),
+        });
+      } catch {
+        // Non-blocking convergence guard
+      }
+
       return {
         success: true,
         sagaId,
@@ -1237,6 +1286,28 @@ export class DurableHospitalitySagaOrchestrator {
       logicalRef,
     };
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    try {
+      const resortDb = getStatefulResortDatabase(input.tenantId);
+      const routerState = getTenantLiveRouterState(input.tenantId);
+      resortDb.outboxEvents.push({
+        eventId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+        channel: 'LOGO_REST_GL',
+        referenceId: docNumber,
+        status: 'QUEUED',
+        payloadSummary: `ETTN:${ettn}|Doc:${docNumber}|LogicalRef:${logicalRef}`,
+        createdAt: new Date().toISOString(),
+      });
+      routerState.liveOutboxItems.push({
+        outboxId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+        channel: 'LOGO_REST',
+        status: 'QUEUED',
+        payloadSummary: `ETTN:${ettn}|Doc:${docNumber}`,
+        enqueuedAt: new Date().toISOString(),
+      });
+    } catch {
+      // Non-blocking convergence guard
+    }
 
     return {
       success: true,
@@ -1380,6 +1451,68 @@ export class DurableHospitalitySagaOrchestrator {
           writeBackPayloadHex: rawHex,
         };
         this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+        // State Convergence across StatefulResortOperationalDatabase & TenantLiveRouterState
+        try {
+          const resortDb = getStatefulResortDatabase(input.tenantId);
+          const routerState = getTenantLiveRouterState(input.tenantId);
+
+          let unit = resortDb.physicalUnits.get(input.assignedRoomNumber);
+          if (!unit) {
+            for (const u of resortDb.physicalUnits.values()) {
+              if (u.unitNumber === input.assignedRoomNumber || u.unitId === input.assignedRoomNumber) {
+                unit = u;
+                break;
+              }
+            }
+          }
+          if (unit) {
+            if (options.simulateMaidInspection) {
+              unit.hkConditionStatus = 'INSPECTED';
+            }
+            if (cardStatus === 'ACTIVE') {
+              unit.foOccupancyStatus = 'OCCUPIED';
+              unit.activeStayId = input.stayId;
+              unit.currentGuestName = input.guestName;
+            }
+          }
+
+          let rRoom = routerState.units.get(input.assignedRoomNumber);
+          if (!rRoom) {
+            for (const u of routerState.units.values()) {
+              if (u.unitNumber === input.assignedRoomNumber || u.unitId === input.assignedRoomNumber) {
+                rRoom = u;
+                break;
+              }
+            }
+          }
+          if (rRoom) {
+            if (options.simulateMaidInspection) {
+              rRoom.hkConditionStatus = 'INSPECTED';
+            }
+            if (cardStatus === 'ACTIVE') {
+              rRoom.foOccupancyStatus = 'OCCUPIED';
+              rRoom.assignedReservationId = input.stayId;
+            }
+          }
+
+          if (cardStatus === 'ACTIVE') {
+            for (const qc of resortDb.queueRoomCards.values()) {
+              if (qc.unitId === input.assignedRoomNumber || qc.unitId === unit?.unitId) {
+                qc.status = 'ACTIVATED';
+                qc.keycardState = 'ACTIVE';
+              }
+            }
+            for (const qe of routerState.liveQueueCards.values()) {
+              if (qe['assignedRoom'] === input.assignedRoomNumber || qe['unitId'] === input.assignedRoomNumber) {
+                qe['keycardState'] = 'ACTIVE';
+                qe['readyForCheckIn'] = true;
+              }
+            }
+          }
+        } catch {
+          // Non-blocking convergence guard
+        }
       }
     }
 
@@ -1608,6 +1741,43 @@ export class DurableHospitalitySagaOrchestrator {
     };
     this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
+    // State Convergence: Devremülk contract and senet cancellation in resortDb and routerState
+    try {
+      const resortDb = getStatefulResortDatabase(input.tenantId);
+      const routerState = getTenantLiveRouterState(input.tenantId);
+
+      const dbCtr = resortDb.devremulkContracts.get(input.contractId);
+      if (dbCtr) {
+        dbCtr.contractStatus = 'COOLING_OFF_CANCELLED';
+      }
+
+      for (const note of resortDb.senetNotes.values()) {
+        if (
+          note.contractId === input.contractId ||
+          input.senetNotes.some((s) => s.noteId === note.senetId)
+        ) {
+          note.status = 'CANCELLED_CAYMA';
+        }
+      }
+
+      const liveCtr = routerState.liveDevremulkContracts.get(input.contractId);
+      if (liveCtr) {
+        liveCtr['contractStatus'] = 'COOLING_OFF_CANCELLED';
+        liveCtr['status'] = 'CAYMA_EXERCISED_WITHIN_14D';
+      }
+
+      for (const [noteId, note] of routerState.liveSenetNotes.entries()) {
+        if (
+          note['contractId'] === input.contractId ||
+          input.senetNotes.some((s) => s.noteId === noteId)
+        ) {
+          note['status'] = 'CANCELLED_CAYMA';
+        }
+      }
+    } catch {
+      // Non-blocking convergence guard
+    }
+
     return {
       success: true,
       sagaId,
@@ -1769,6 +1939,27 @@ export async function executePersistentRouterRpc<
         outboxEventsEmitted.push(target);
       }
     }
+
+    // Converge state into StatefulResortOperationalDatabase and TenantLiveRouterState
+    try {
+      const synchronizer = getRouterStateSynchronizer(request.tenantId);
+      synchronizer.synchronizeExecution(
+        {
+          rpcId,
+          router: request.router,
+          procedure: request.procedure,
+          callType: 'MUTATION',
+          actor: request.actor,
+          scopeContext: request.scopeContext ?? { vknId: effectiveVknId },
+        },
+        (request.input as Record<string, unknown>) ?? {},
+        (rawResponse.data as Record<string, unknown>) !== undefined
+          ? JSON.parse(JSON.stringify(rawResponse.data))
+          : {},
+      );
+    } catch {
+      // Non-blocking convergence guard
+    }
   }
 
   return {
@@ -1849,3 +2040,24 @@ export async function executeStatefulRouterProcedure<
     },
   );
 }
+
+// =============================================================================
+// Canonical 4 Saga Standalone Helpers & Aliases
+// =============================================================================
+
+export const sagaCheckInToKbsAndDoorKey = (
+  input: KaleKilitEarlyArrivalQueueRoomInput,
+  options?: Parameters<DurableHospitalitySagaOrchestrator['executeKaleKilitEarlyArrivalQueueRoomSaga']>[1],
+) => globalDurableHospitalitySagaOrchestrator.executeKaleKilitEarlyArrivalQueueRoomSaga(input, options);
+
+export const sagaPosOrderToKdsAndFefoStock = (
+  input: Gmp3FiscalSplitTenderInput,
+) => globalDurableHospitalitySagaOrchestrator.executeGmp3FiscalSplitTenderSaga(input);
+
+export const sagaFolioCheckoutToLogoAndEInvoice = (
+  input: GibLogoDualCommitInput,
+) => globalDurableHospitalitySagaOrchestrator.executeGibAndLogoEttnDualCommitSaga(input);
+
+export const sagaFridayWaveRoomTurnover = (
+  input: DevremulkCaymaAfterUnlockInput,
+) => globalDurableHospitalitySagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga(input);

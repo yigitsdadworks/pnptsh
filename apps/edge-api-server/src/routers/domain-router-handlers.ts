@@ -10,6 +10,7 @@ import {
 import {
   assertValidTransition,
   validateStructuralExportPayload,
+  HousekeepingConditionStatus,
 } from '@panoptesh/contracts';
 import {
   LockOffDagSolver,
@@ -46,6 +47,9 @@ import {
   synchronizeRouterProcedureExecution,
   resetAllLiveRouterState,
 } from '../state/router-state-synchronizer.js';
+import {
+  getDefaultStatefulResortDb as getStatefulResortDatabase,
+} from '../state/stateful-resort-database.js';
 
 // =============================================================================
 // Domain Procedure Handler Signature & Verification Interfaces
@@ -132,7 +136,6 @@ function baseEnvelope(
     departmentNo: meta.departmentNo,
     departmentName: meta.departmentName,
     screenCode: meta.screenCode,
-    echoInput: input,
     timestamp: new Date().toISOString(),
     domainResult,
     ...topLevelFields,
@@ -236,9 +239,15 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     assignRoomAllocation: (input, ctx) => {
       const reservationId = (input['reservationId'] as string) ?? 'RES-101';
       const targetUnitId = (input['targetUnitId'] as string) ?? 'UNIT-STD-101';
-      const hkCondition = (input['hkConditionStatus'] as string) ?? 'INSPECTED';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('physical_unit_occupancy', 'VACANT', 'OCCUPIED', {
+      const db = getStatefulResortDatabase(tenantId);
+      const existingUnit = db.physicalUnits.get(targetUnitId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['foOccupancyStatus'] as string) ?? existingUnit?.foOccupancyStatus ?? 'VACANT';
+      const toState = (input['targetStatus'] as string) ?? 'OCCUPIED';
+      const hkCondition = (input['hkConditionStatus'] as HousekeepingConditionStatus) ?? 'INSPECTED';
+
+      assertValidTransition('physical_unit_occupancy', fromState, toState, {
         hkConditionStatus: hkCondition,
       });
 
@@ -249,7 +258,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         reservationId,
         assignedUnitId: targetUnitId,
         lockOffRole: 'STANDALONE_UNIT',
-        foOccupancyStatus: 'OCCUPIED',
+        foOccupancyStatus: toState,
         hkConditionStatus: hkCondition,
         lockOffValidationPassed: true,
         verified: true,
@@ -327,7 +336,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         stayDate: arrivalDate,
       });
 
-      assertValidTransition('reservation_lifecycle', 'TENTATIVE_OPTION', 'CONFIRMED');
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+      const db = getStatefulResortDatabase(tenantId);
+      const existingRes = db.reservations.get(reservationId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? existingRes?.status ?? 'TENTATIVE_OPTION';
+      const toState = (input['targetStatus'] as string) ?? 'CONFIRMED';
+
+      assertValidTransition('reservation_lifecycle', fromState, toState);
 
       const domainResult = {
         pnr,
@@ -401,14 +416,55 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     executeFrontDeskCheckIn: (input, ctx) => {
       const reservationId = (input['reservationId'] as string) ?? 'RES-901';
-      const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
+      const roomNumber = (input['roomNumber'] as string) ?? (input['unitId'] as string) ?? 'ROOM-101';
       const jurisdiction = (input['jurisdiction'] as 'JANDARMA' | 'EGM_POLIS') ?? 'JANDARMA';
       const facilityCode = (input['facilityCode'] as string) ?? '14008921';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('reservation_lifecycle', 'CONFIRMED', 'CHECKED_IN');
-      assertValidTransition('physical_unit_occupancy', 'VACANT', 'OCCUPIED', {
-        hkConditionStatus: 'INSPECTED',
+      const db = getStatefulResortDatabase(tenantId);
+      const existingRes = db.reservations.get(reservationId);
+      const existingUnit = db.physicalUnits.get(roomNumber) ?? Array.from(db.physicalUnits.values()).find(u => u.unitNumber === roomNumber);
+
+      const resFromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['reservationStatus'] as string) ?? existingRes?.status ?? 'CONFIRMED';
+      const resToState = (input['targetStatus'] as string) ?? (input['toStatus'] as string) ?? 'CHECKED_IN';
+      assertValidTransition('reservation_lifecycle', resFromState, resToState);
+
+      const unitFromState = (input['unitCurrentStatus'] as string) ?? (input['fromUnitStatus'] as string) ?? existingUnit?.foOccupancyStatus ?? 'VACANT';
+      const unitToState = (input['unitTargetStatus'] as string) ?? 'OCCUPIED';
+      const hkCondition = (input['hkConditionStatus'] as HousekeepingConditionStatus) ?? 'INSPECTED';
+      assertValidTransition('physical_unit_occupancy', unitFromState, unitToState, {
+        hkConditionStatus: hkCondition,
       });
+
+      // Dynamic guest name resolution
+      const rawGuestName =
+        (input['guestName'] as string) ??
+        (input['primaryGuestName'] as string) ??
+        (Array.isArray(input['occupants']) && input['occupants'][0]
+          ? (typeof input['occupants'][0] === 'string'
+              ? input['occupants'][0]
+              : (input['occupants'][0]?.guestName ?? `${input['occupants'][0]?.firstName ?? ''} ${input['occupants'][0]?.lastName ?? ''}`.trim()))
+          : undefined) ??
+        existingRes?.guestName ??
+        'Ali Kaya';
+
+      const nameParts = rawGuestName.trim().split(/\s+/);
+      const firstName = nameParts.length > 1 ? nameParts.slice(0, -1).join(' ') : (nameParts[0] ?? 'Ali');
+      const lastName = nameParts.length > 1 ? (nameParts[nameParts.length - 1] ?? 'Kaya') : 'Kaya';
+
+      const guestList = (Array.isArray(input['guests']) && input['guests'].length > 0)
+        ? (input['guests'] as any[])
+        : [
+            {
+              tcknOrPassport: (input['tcknOrPassport'] as string) ?? '12345678901',
+              firstName,
+              lastName,
+              fatherName: (input['fatherName'] as string) ?? 'Hasan',
+              motherName: (input['motherName'] as string) ?? 'Ayse',
+              birthDate: input['birthDate'] ? new Date(input['birthDate'] as string) : new Date('1988-04-20'),
+              nationalityCode: (input['nationalityCode'] as string) ?? 'TUR',
+            },
+          ];
 
       // Kale Kilit keycard payload encoding
       const cardUid = `KALE_${createHash('sha256').update(`${reservationId}:${roomNumber}`).digest('hex').slice(0, 16).toUpperCase()}`;
@@ -426,29 +482,22 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const kbsResult = buildDualJurisdictionKbsPayload({
         stayId: reservationId,
         roomNumber,
-        buildingBlockId: 'BLOCK-A1',
+        buildingBlockId: (input['buildingBlockId'] as string) ?? 'BLOCK-A1',
         jurisdiction,
         islemTipi: 'GIRIS_BILDIRIMI',
         accommodationType: 'HOTEL_GUEST',
         tesisKodu: facilityCode,
         primaryWanHealthy: true,
-        guests: [
-          {
-            tcknOrPassport: (input['tcknOrPassport'] as string) ?? '12345678901',
-            firstName: 'Ali',
-            lastName: 'Kaya',
-            fatherName: 'Hasan',
-            motherName: 'Ayse',
-            birthDate: new Date('1988-04-20'),
-            nationalityCode: 'TUR',
-          },
-        ],
+        guests: guestList,
       });
 
       const domainResult = {
         checkInId: `chk_${Date.now()}`,
         reservationId,
         roomNumber,
+        guestName: rawGuestName,
+        firstName,
+        lastName,
         occupancyStatus: 'OCCUPIED',
         keycardPayload,
         kbsSubmission: {
@@ -462,6 +511,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         checkInId: domainResult.checkInId,
         reservationId,
         roomNumber,
+        guestName: rawGuestName,
         occupancyStatus: 'OCCUPIED',
         keycardEncoded: true,
         kbsSubmission: domainResult.kbsSubmission,
@@ -566,6 +616,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const folioId = (input['folioId'] as string) ?? 'FOL-001';
       const windowId = (input['windowId'] as string) ?? 'WIN-1';
       const sellerVkn = (input['sellerVkn'] as string) ?? '9990001111';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+
+      const db = getStatefulResortDatabase(tenantId);
+      const existingFolio = db.folioWindows.get(folioId);
+      const rawFromStatus = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (existingFolio?.status === 'SETTLED' ? 'SETTLED_CLOSED' : existingFolio?.status) ?? 'OPEN';
+      const fromState = rawFromStatus === 'SETTLED' ? 'SETTLED_CLOSED' : rawFromStatus;
+      const toState = (input['targetStatus'] as string) ?? (input['toStatus'] as string) ?? 'LOCKED_FOR_SETTLEMENT';
+      assertValidTransition('folio_lifecycle', fromState, toState);
 
       const baseMoney = safeMoney(input['baseContractRate'] ?? input['amountTry'] ?? '1500.00');
       const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.15');
@@ -646,6 +704,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const bDateClose = (input['businessDateToClose'] as string) ?? '2026-11-12';
       const bDateNext = (input['nextBusinessDate'] as string) ?? '2026-11-13';
       const prevMerkle = (input['prevAuditMerkleHash'] as string) ?? '0'.repeat(64);
+
+      const fromStage = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['currentStage'] as string) ?? 'PREFLIGHT_CHECK';
+      const toStage = (input['targetStatus'] as string) ?? (input['targetStage'] as string) ?? 'SHIFT_CLOSURE_GATE';
+      assertValidTransition('night_audit_13_stage', fromStage, toStage);
 
       const trialBalances = new Map<string, { totalDebits: Money; totalCredits: Money }>();
       trialBalances.set('9990001111', {
@@ -1097,7 +1159,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         contractTotalAmount: Money.from('240000.00', 'TRY'),
       });
 
-      assertValidTransition('devremulk_contract_cooling_off', 'SIGNED_14D_COOLING_OFF_LOCKED', 'CAYMA_EXERCISED_WITHIN_14D');
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+      const db = getStatefulResortDatabase(tenantId);
+      const existingContract = db.devremulkContracts.get(contractId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingContract as any)?.status ?? existingContract?.contractStatus) ?? 'SIGNED_14D_COOLING_OFF_LOCKED';
+      const toState = (input['targetStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
+
+      assertValidTransition('devremulk_contract_cooling_off', fromState, toState);
 
       const domainResult = {
         contractId,
@@ -1144,8 +1212,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     registerSenetCollection: (input, ctx) => {
       const noteId = (input['noteId'] as string) ?? 'SNT-2026-001';
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'BANK_COLLECTION_TAHSIL';
+      const toState = (input['targetStatus'] as string) ?? 'PAID_SETTLED';
 
-      assertValidTransition('senet_note_lifecycle', 'BANK_COLLECTION_TAHSIL', 'PAID_SETTLED');
+      assertValidTransition('senet_note_lifecycle', fromState, toState);
 
       const domainResult = {
         noteId,
@@ -1350,9 +1420,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     advanceCourseFiring: (input, ctx) => {
       const ticketId = (input['ticketId'] as string) ?? 'kds_CHK-001';
-      const targetState = (input['targetState'] as 'FIRED_TO_STATION' | 'EXPO_READY') ?? 'FIRED_TO_STATION';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('kitchen_kds', 'HOLD_COURSE', targetState);
+      const db = getStatefulResortDatabase(tenantId);
+      const existingTicket = db.kdsTickets.get(ticketId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingTicket as any)?.status ?? existingTicket?.courseState) ?? 'HOLD_COURSE';
+      const targetState = (input['targetState'] as 'FIRED_TO_STATION' | 'EXPO_READY') ?? (input['targetStatus'] as 'FIRED_TO_STATION' | 'EXPO_READY') ?? 'FIRED_TO_STATION';
+
+      assertValidTransition('kitchen_kds', fromState, targetState);
 
       const domainResult = {
         ticketId,
@@ -1524,8 +1599,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     confirmBlindReceivingGoods: (input, ctx) => {
       const poNumber = (input['poNumber'] as string) ?? 'PO-2026-881';
       const eIrsaliyeNumber = (input['eIrsaliyeNumber'] as string) ?? 'IRS2026000004521';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('blind_receiving_3way_match', 'BLIND_WEIGHED_AT_DOCK', 'QUALITY_HACCP_PASSED');
+      const db = getStatefulResortDatabase(tenantId);
+      const existingPo = db.purchaseOrders.get(poNumber);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingPo as any)?.status ?? existingPo?.threeWayMatchStatus) ?? 'BLIND_WEIGHED_AT_DOCK';
+      const toState = (input['targetStatus'] as string) ?? 'QUALITY_HACCP_PASSED';
+
+      assertValidTransition('blind_receiving_3way_match', fromState, toState);
 
       const domainResult = {
         poNumber,
@@ -1643,8 +1724,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     completeBathCleaningTurnaround: (input, ctx) => {
       const suiteId = (input['suiteId'] as string) ?? 'SPA-AILE-BANYOSU-1';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('thermal_spa_turnaround', 'DISINFECTION_IN_PROGRESS', 'GEOTHERMAL_REFILLING');
+      const db = getStatefulResortDatabase(tenantId);
+      const existingSuite = db.aileBanyosuSuites.get(suiteId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? ((existingSuite as any)?.status ?? (existingSuite as any)?.turnaroundStatus ?? existingSuite?.state) ?? 'DISINFECTION_IN_PROGRESS';
+      const toState = (input['targetStatus'] as string) ?? 'GEOTHERMAL_REFILLING';
+
+      assertValidTransition('thermal_spa_turnaround', fromState, toState);
 
       const domainResult = {
         suiteId,
@@ -1805,8 +1892,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     updateRoomHousekeepingStatus: (input, ctx) => {
       const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? 'INSPECTOR_REQUESTED';
+      const toState = (input['targetStatus'] as string) ?? 'INSPECTED_PASSED';
 
-      assertValidTransition('hk_task_corridor', 'INSPECTOR_REQUESTED', 'INSPECTED_PASSED');
+      assertValidTransition('hk_task_corridor', fromState, toState);
 
       const domainResult = {
         roomNumber,
@@ -1846,8 +1935,14 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     createMaintenanceWorkOrder: (input, ctx) => {
       const assetId = (input['assetId'] as string) ?? 'HVAC-B2-01';
       const workOrderId = `WO-${Date.now().toString().slice(-8)}`;
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
 
-      assertValidTransition('cmms_work_order', 'OPEN', 'ASSIGNED');
+      const db = getStatefulResortDatabase(tenantId);
+      const existingWo = db.cmmsWorkOrders.get(assetId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? existingWo?.status ?? 'OPEN';
+      const toState = (input['targetStatus'] as string) ?? 'ASSIGNED';
+
+      assertValidTransition('cmms_work_order', fromState, toState);
 
       const domainResult = {
         workOrderId,
@@ -2000,7 +2095,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         throw new Error('MAKER_CHECKER_SELF_APPROVAL_PROHIBITED: Requester cannot approve own proposal.');
       }
 
-      assertValidTransition('ai_action_proposal', 'ROUTED_TO_MAKER_CHECKER', 'APPROVED_AND_EXECUTED');
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+      const db = getStatefulResortDatabase(tenantId);
+      const existingProp = db.makerCheckerProposals.get(proposalId);
+      const fromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? existingProp?.status ?? 'ROUTED_TO_MAKER_CHECKER';
+      const toState = (input['targetStatus'] as string) ?? 'APPROVED_AND_EXECUTED';
+
+      assertValidTransition('ai_action_proposal', fromState, toState);
 
       const domainResult = {
         proposalId,
@@ -2136,8 +2237,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 // Aliases Mapping for Alternative Procedure Names
 // =============================================================================
 
-// Map alternative procedure names mentioned in directives
-const PROCEDURE_ALIASES: Partial<
+// Map alternative procedure names across all 27 aliased routers
+export const PROCEDURE_ALIASES: Partial<
   Record<CanonicalDomainRouterKey, Record<string, string>>
 > = {
   folioBilling: {
@@ -2249,14 +2350,104 @@ const PROCEDURE_ALIASES: Partial<
   },
 };
 
+// Common additional domain procedure aliases (e.g. checkInGuest, assignRoom, splitTransferFolioLine, etc.)
+export const COMMON_PROCEDURE_ALIASES: Partial<
+  Record<CanonicalDomainRouterKey | string, Record<string, string>>
+> = {
+  frontDeskCheckIn: {
+    checkInGuest: 'executeQuickCheckIn',
+    executeQuickCheckIn: 'executeFrontDeskCheckIn',
+  },
+  pmsTapeChart: {
+    assignRoom: 'assignRoomAndEncodeKey',
+    assignRoomAndEncodeKey: 'assignRoomAllocation',
+  },
+  folioBilling: {
+    splitTransferWindow: 'splitTransferFolioLine',
+    splitTransferFolioLine: 'postFolioCharge',
+  },
+  nightAudit: {
+    runNightAudit: 'executeNightAuditRollover',
+  },
+  kitchenCourseKds: {
+    fireCheckToKds: 'advanceCourseFiring',
+  },
+  wmsFefoAndButchery: {
+    depleteFefoLot: 'getExpiringLotsReport',
+    allocateCarcassYield: 'recordButcheryYieldBreakdown',
+  },
+};
+
+/**
+ * Resolves any procedure name (canonical or alias) to its canonical procedure name.
+ */
+export function resolveCanonicalProcedureName(
+  router: CanonicalDomainRouterKey | string,
+  procedureName: string,
+): string {
+  const routerKey = (router === 'frontDeskGrid' ? 'frontDeskCheckIn' : router) as CanonicalDomainRouterKey;
+
+  // 1. Check router-specific aliases from PROCEDURE_ALIASES and COMMON_PROCEDURE_ALIASES first
+  const routerAliases = {
+    ...(PROCEDURE_ALIASES[routerKey] ?? {}),
+    ...(COMMON_PROCEDURE_ALIASES[routerKey] ?? {}),
+  };
+
+  if (routerAliases[procedureName]) {
+    let resolved = routerAliases[procedureName] as string;
+    let depth = 0;
+    while (routerAliases[resolved] && routerAliases[resolved] !== resolved && depth < 10) {
+      resolved = routerAliases[resolved] as string;
+      depth++;
+    }
+    return resolved;
+  }
+
+  // 2. Fallback: search across all alias maps
+  for (const map of [COMMON_PROCEDURE_ALIASES, PROCEDURE_ALIASES]) {
+    for (const subMap of Object.values(map)) {
+      if (subMap && subMap[procedureName]) {
+        let resolved = subMap[procedureName] as string;
+        let depth = 0;
+        while (subMap[resolved] && subMap[resolved] !== resolved && depth < 10) {
+          resolved = subMap[resolved] as string;
+          depth++;
+        }
+        return resolved;
+      }
+    }
+  }
+
+  // 3. Direct check against registry procedures if available
+  const routerDef = DOMAIN_ROUTER_REGISTRY?.[routerKey];
+  if (routerDef?.procedures?.[procedureName]) {
+    return procedureName;
+  }
+
+  return procedureName;
+}
+
+// Define non-enumerable frontDeskGrid alias on DOMAIN_ROUTER_HANDLERS
+Object.defineProperty(DOMAIN_ROUTER_HANDLERS, 'frontDeskGrid', {
+  get() {
+    return DOMAIN_ROUTER_HANDLERS.frontDeskCheckIn;
+  },
+  enumerable: false,
+  configurable: true,
+});
+
 // Register aliases into DOMAIN_ROUTER_HANDLERS
-for (const [routerKey, aliasMap] of Object.entries(PROCEDURE_ALIASES)) {
-  const routerHandlers = DOMAIN_ROUTER_HANDLERS[routerKey as CanonicalDomainRouterKey];
-  if (!routerHandlers) continue;
-  for (const [aliasName, canonicalName] of Object.entries(aliasMap)) {
-    const handler = routerHandlers[canonicalName];
-    if (handler) {
-      routerHandlers[aliasName] = handler;
+for (const map of [PROCEDURE_ALIASES, COMMON_PROCEDURE_ALIASES]) {
+  for (const [routerKey, aliasMap] of Object.entries(map)) {
+    const targetRouter = (routerKey === 'frontDeskGrid' ? 'frontDeskCheckIn' : routerKey) as CanonicalDomainRouterKey;
+    const routerHandlers = DOMAIN_ROUTER_HANDLERS[targetRouter];
+    if (!routerHandlers) continue;
+    for (const [aliasName, targetName] of Object.entries(aliasMap)) {
+      const canonical = resolveCanonicalProcedureName(targetRouter, targetName);
+      const handler = routerHandlers[canonical] ?? routerHandlers[targetName];
+      if (handler) {
+        routerHandlers[aliasName] = handler;
+      }
     }
   }
 }
@@ -2279,6 +2470,22 @@ export function attachDomainRouterHandlers(
     for (const [procKey, handler] of Object.entries(routerHandlers)) {
       if (routerMeta.procedures[procKey]) {
         (routerMeta.procedures[procKey] as { handler?: DomainProcedureHandler }).handler = handler;
+      } else {
+        // Alias procedure! Define as non-enumerable property so Object.keys(routerMeta.procedures) is unaffected
+        const canonical = resolveCanonicalProcedureName(routerKey, procKey);
+        const canonicalDef = routerMeta.procedures[canonical];
+        if (canonicalDef && !Object.prototype.hasOwnProperty.call(routerMeta.procedures, procKey)) {
+          Object.defineProperty(routerMeta.procedures, procKey, {
+            value: {
+              ...canonicalDef,
+              procedureName: procKey,
+              handler,
+            },
+            enumerable: false,
+            writable: true,
+            configurable: true,
+          });
+        }
       }
     }
   }

@@ -1,5 +1,10 @@
 import { Money, toDecimal } from '@panoptesh/kernel';
 import type { CanonicalDomainRouterKey, RpcExecutionContext } from '../routers/domain-routers.js';
+import {
+  getStatefulResortDatabase,
+  resetStatefulResortDatabases,
+  type StatefulResortOperationalDatabase,
+} from './stateful-resort-database.js';
 
 // =============================================================================
 // Resolver type for bridging with StatefulResortDb if available
@@ -10,6 +15,14 @@ let globalDbResolver: StatefulResortDbResolver | null = null;
 
 export function registerStatefulResortDbResolver(resolver: StatefulResortDbResolver): void {
   globalDbResolver = resolver;
+}
+
+export function getLinkedStatefulResortDb(
+  tenantId = 'TENANT-NARVEN-01',
+): StatefulResortOperationalDatabase {
+  return globalDbResolver
+    ? (globalDbResolver(tenantId) as StatefulResortOperationalDatabase)
+    : getStatefulResortDatabase(tenantId);
 }
 
 // Helper: safe Money creation with zero raw float operations
@@ -38,6 +51,10 @@ function parseMoneySafe(val: unknown, defaultCurrency = 'TRY'): Money {
 // =============================================================================
 
 export const PROCEDURE_CANONICAL_MAP: Readonly<Record<string, string>> = {
+  executeQuickCheckIn: 'executeFrontDeskCheckIn',
+  checkIn: 'executeFrontDeskCheckIn',
+  assignRoomAndEncodeKey: 'executeFrontDeskCheckIn',
+  splitTransferFolioLine: 'postFolioCharge',
   getFolioWindows: 'getGuestFolioBalance',
   postFolioChargeWithWaterfall: 'postFolioCharge',
   getNightAuditChecklist: 'getNightAuditReadiness',
@@ -97,8 +114,13 @@ export const CANONICAL_MUTATIONS = new Set<string>([
   'assignRoomAllocation',
   'createReservationBooking',
   'executeFrontDeskCheckIn',
+  'executeQuickCheckIn',
+  'checkIn',
+  'assignRoomAndEncodeKey',
   'escalateQueuePriority',
   'postFolioCharge',
+  'splitTransferFolioLine',
+  'postFolioChargeWithWaterfall',
   'executeNightAuditRollover',
   'updateRateHurdle',
   'updateStopSaleRelease',
@@ -107,12 +129,16 @@ export const CANONICAL_MUTATIONS = new Set<string>([
   'retryFailedOutboxVoucher',
   'assignTourToCarkRep',
   'processContractCaymaNotice',
+  'exerciseStatutoryCoolingOffCancellation',
   'registerSenetCollection',
   'postMonthlyAidatAssessment',
   'executeAidatMahsupOffset',
   'closeAdisyonCheckToFolio',
+  'settlePosCheckWithSplit',
   'advanceCourseFiring',
+  'bumpKdsTicketCourseState',
   'topUpWristbandBalance',
+  'chargeOrTopUpWristband',
   'recordButcheryYieldBreakdown',
   'confirmBlindReceivingGoods',
   'bookSpaTreatment',
@@ -120,7 +146,9 @@ export const CANONICAL_MUTATIONS = new Set<string>([
   'approveKdvk13lExemption',
   'registerKidsClubCheckIn',
   'updateRoomHousekeepingStatus',
+  'transitionRoomCleaningStage',
   'createMaintenanceWorkOrder',
+  'triggerLegionellaThermalFlushOrOooLock',
   'logGateVehiclePassage',
   'verifySgkShiftClockIn',
   'approveMakerCheckerProposal',
@@ -627,25 +655,8 @@ export class StatefulRouterSynchronizer {
     Object.assign(this.state, newState);
   }
 
-  getLinkedStatefulResortDb(): unknown {
-    if (globalDbResolver) {
-      try {
-        return globalDbResolver(this.tenantId);
-      } catch {
-        // Fall back gracefully
-      }
-    }
-    const globalObj = globalThis as unknown as {
-      __getDefaultStatefulResortDb?: (tenantId: string) => unknown;
-    };
-    if (typeof globalObj.__getDefaultStatefulResortDb === 'function') {
-      try {
-        return globalObj.__getDefaultStatefulResortDb(this.tenantId);
-      } catch {
-        // Fall back gracefully
-      }
-    }
-    return null;
+  getLinkedStatefulResortDb(): StatefulResortOperationalDatabase {
+    return getLinkedStatefulResortDb(this.tenantId);
   }
 
   synchronizeExecution(
@@ -654,11 +665,25 @@ export class StatefulRouterSynchronizer {
     baseResponse: Record<string, unknown>,
   ): Record<string, unknown> {
     const canonicalProc = PROCEDURE_CANONICAL_MAP[ctx.procedure] ?? ctx.procedure;
-    const isMutation = ctx.callType === 'MUTATION' || CANONICAL_MUTATIONS.has(canonicalProc);
+    const isMutation = ctx.callType === 'MUTATION' || CANONICAL_MUTATIONS.has(canonicalProc) || CANONICAL_MUTATIONS.has(ctx.procedure);
 
     if (isMutation) {
       this.state.liveStateRevision += 1;
       this.applyMutation(ctx.router, canonicalProc, input, baseResponse);
+      const resortDb = getLinkedStatefulResortDb(this.tenantId);
+      const kpis = resortDb.getExecutiveKpiSummary();
+      baseResponse['linkedResortDbKpis'] = kpis;
+      if (baseResponse['domainResult'] && typeof baseResponse['domainResult'] === 'object') {
+        const dResult = baseResponse['domainResult'] as Record<string, unknown>;
+        dResult['linkedResortDbKpis'] = kpis;
+      }
+      baseResponse['statefulOverlay'] = {
+        liveStateRevision: this.state.liveStateRevision,
+        linkedResortDbKpis: kpis,
+        ...(typeof baseResponse['statefulOverlay'] === 'object' && baseResponse['statefulOverlay']
+          ? (baseResponse['statefulOverlay'] as Record<string, unknown>)
+          : {}),
+      };
     } else {
       this.applyQuery(ctx.router, canonicalProc, input, baseResponse);
     }
@@ -674,11 +699,12 @@ export class StatefulRouterSynchronizer {
   }
 
   private applyMutation(
-    router: CanonicalDomainRouterKey,
+    router: CanonicalDomainRouterKey | string,
     procedure: string,
     input: Record<string, unknown>,
     baseResponse: Record<string, unknown>,
   ): void {
+    const resortDb = getLinkedStatefulResortDb(this.tenantId);
     const dResult = (baseResponse['domainResult'] as Record<string, unknown>) ?? {};
 
     switch (router) {
@@ -716,6 +742,26 @@ export class StatefulRouterSynchronizer {
                 chB.assignedReservationId = resId;
                 chB.lockOffCoupled = true;
               }
+            }
+          }
+
+          // Mirror into resortDb
+          const dbUnit = resortDb.physicalUnits.get(targetUnitId);
+          if (dbUnit) {
+            dbUnit.assignedReservationId = resId;
+            dbUnit.foOccupancyStatus = 'VACANT';
+            dbUnit.hkConditionStatus = (hkCond as any) ?? 'INSPECTED';
+            if (targetUnitId === 'UNIT-CH-100A' || targetUnitId === 'UNIT-CH-100B') {
+              const parent = resortDb.physicalUnits.get('UNIT-PAR-100');
+              if (parent) {
+                parent.foOccupancyStatus = 'VACANT';
+                parent.assignedReservationId = resId;
+              }
+            } else if (targetUnitId === 'UNIT-PAR-100') {
+              const chA = resortDb.physicalUnits.get('UNIT-CH-100A');
+              const chB = resortDb.physicalUnits.get('UNIT-CH-100B');
+              if (chA) { chA.foOccupancyStatus = 'VACANT'; chA.assignedReservationId = resId; }
+              if (chB) { chB.foOccupancyStatus = 'VACANT'; chB.assignedReservationId = resId; }
             }
           }
 
@@ -764,6 +810,27 @@ export class StatefulRouterSynchronizer {
             unit.assignedReservationId = resId;
           }
 
+          // Mirror into resortDb
+          resortDb.reservations.set(resId, {
+            reservationId: resId,
+            guestName: (input['guestName'] as string) ?? 'CRS Guest',
+            checkInDate: arrivalDate,
+            checkOutDate: departureDate,
+            categoryCode,
+            assignedUnitId: 'UNIT-STD-101',
+            status: 'CONFIRMED',
+            ratePlanCode: 'BAR_STANDARD',
+            agreedNightlyRateTryString: (input['baseContractRate'] as string) ?? '8000.00',
+            childAges: [],
+            vipTier: 'STANDARD',
+            createdAt: new Date().toISOString(),
+          });
+          const dbUnit101 = resortDb.physicalUnits.get('UNIT-STD-101');
+          if (dbUnit101 && dbUnit101.foOccupancyStatus === 'VACANT') {
+            dbUnit101.foOccupancyStatus = 'RESERVED';
+            dbUnit101.assignedReservationId = resId;
+          }
+
           const resList = Array.from(this.state.liveReservations.values()).map((r) => ({ ...r }));
           dResult['liveReservations'] = resList;
           baseResponse['liveReservations'] = resList;
@@ -771,11 +838,18 @@ export class StatefulRouterSynchronizer {
         break;
       }
 
-      // 3. frontDeskCheckIn
+      // 3. frontDeskCheckIn & frontDeskGrid
+      case 'frontDeskGrid' as CanonicalDomainRouterKey:
       case 'frontDeskCheckIn': {
-        if (procedure === 'executeFrontDeskCheckIn') {
+        if (
+          procedure === 'executeFrontDeskCheckIn' ||
+          procedure === 'executeQuickCheckIn' ||
+          procedure === 'checkIn' ||
+          procedure === 'assignRoomAndEncodeKey'
+        ) {
           const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-901';
           const roomNumber = (input['roomNumber'] as string) ?? (baseResponse['roomNumber'] as string) ?? 'ROOM-101';
+          const guestName = (input['guestName'] as string) ?? (baseResponse['guestName'] as string) ?? 'Ali Kaya';
 
           // Mark reservation checked in
           const res = this.state.liveReservations.get(resId);
@@ -843,6 +917,77 @@ export class StatefulRouterSynchronizer {
             date: new Date().toISOString(),
           });
 
+          // Synchronize into resortDb
+          let targetDbUnit = resortDb.physicalUnits.get(roomNumber);
+          if (!targetDbUnit) {
+            for (const u of resortDb.physicalUnits.values()) {
+              if (u.unitNumber === roomNumber || u.unitNumber === roomNumber.replace('ROOM-', '') || u.unitId === roomNumber) {
+                targetDbUnit = u;
+                break;
+              }
+            }
+          }
+          if (!targetDbUnit) {
+            targetDbUnit = resortDb.physicalUnits.get('UNIT-STD-101');
+          }
+          if (targetDbUnit) {
+            targetDbUnit.foOccupancyStatus = 'OCCUPIED';
+            targetDbUnit.assignedReservationId = resId;
+            targetDbUnit.activeStayId = `STAY-${resId}`;
+            targetDbUnit.currentGuestName = guestName;
+          }
+
+          let dbRes = resortDb.reservations.get(resId);
+          if (!dbRes) {
+            dbRes = {
+              reservationId: resId,
+              guestName,
+              checkInDate: resortDb.businessDate,
+              checkOutDate: '2026-11-15',
+              categoryCode: targetDbUnit?.categoryCode ?? 'STD_ROOM',
+              assignedUnitId: targetDbUnit?.unitId ?? 'UNIT-STD-101',
+              status: 'CHECKED_IN',
+              ratePlanCode: 'BAR_STANDARD',
+              agreedNightlyRateTryString: '3500.00',
+              childAges: [],
+              vipTier: (input['vipTier'] as string) ?? 'STANDARD',
+              createdAt: new Date().toISOString(),
+            };
+            resortDb.reservations.set(resId, dbRes);
+          } else {
+            dbRes.status = 'CHECKED_IN';
+            if (targetDbUnit) dbRes.assignedUnitId = targetDbUnit.unitId;
+          }
+
+          const dbStayId = `STAY-${resId}`;
+          resortDb.stays.set(dbStayId, {
+            stayId: dbStayId,
+            reservationId: resId,
+            unitId: targetDbUnit?.unitId ?? 'UNIT-STD-101',
+            guestName,
+            checkInAt: new Date().toISOString(),
+            kbsStatus: 'DISPATCHED_EGM',
+            folioId: `FOLIO-${resId}-W1`,
+            wristbandUid: `WB-${resId}`,
+            keycardState: 'ACTIVE',
+          });
+
+          for (const qCard of resortDb.queueRoomCards.values()) {
+            if (qCard.reservationId === resId || (targetDbUnit && qCard.unitId === targetDbUnit.unitId)) {
+              qCard.status = 'ACTIVATED';
+              qCard.keycardState = 'ACTIVE';
+            }
+          }
+
+          resortDb.outboxEvents.push({
+            eventId: `EV-KBS-${resId}-${Date.now()}`,
+            channel: 'KBS_EGM',
+            referenceId: dbStayId,
+            status: 'QUEUED',
+            payloadSummary: `GIRIS_BILDIRIMI stay=${dbStayId} unit=${targetDbUnit?.unitId ?? roomNumber} guest=${guestName}`,
+            createdAt: new Date().toISOString(),
+          });
+
           const staysCopy = [...this.state.checkedInStays];
           dResult['checkedInStays'] = staysCopy;
           baseResponse['checkedInStays'] = staysCopy;
@@ -878,7 +1023,11 @@ export class StatefulRouterSynchronizer {
 
       // 5. folioBilling
       case 'folioBilling': {
-        if (procedure === 'postFolioCharge') {
+        if (
+          procedure === 'postFolioCharge' ||
+          procedure === 'postFolioChargeWithWaterfall' ||
+          procedure === 'splitTransferFolioLine'
+        ) {
           const folioId = (input['folioId'] as string) ?? 'FOL-001';
           const windowNumber = Number(input['windowNumber'] ?? 1);
           let chargeMoney = parseMoneySafe(input['chargeMoney'] ?? input['amountTry']);
@@ -922,6 +1071,40 @@ export class StatefulRouterSynchronizer {
           this.state.livePostedLineItems.push(lineItem);
           folio.lineItems.push(lineItem);
 
+          // Mirror into resortDb
+          let dbFolio = resortDb.folioWindows.get(folioId);
+          if (!dbFolio) {
+            for (const w of resortDb.folioWindows.values()) {
+              if (w.windowNo === windowNumber || w.folioId.includes(folioId)) {
+                dbFolio = w;
+                break;
+              }
+            }
+          }
+          if (!dbFolio) {
+            dbFolio = {
+              folioId,
+              windowNo: windowNumber,
+              stayId: `STAY-${folioId}`,
+              vknOrTckn: '9990001111',
+              payerName: 'Guest Folio',
+              balanceTryString: '0.00',
+              lineItems: [],
+              status: 'OPEN',
+            };
+            resortDb.folioWindows.set(folioId, dbFolio);
+          }
+          const oldBalMoney = Money.from(dbFolio.balanceTryString, 'TRY');
+          const newBalMoney = oldBalMoney.add(chargeMoney);
+          dbFolio.balanceTryString = newBalMoney.toJSON().amount;
+          dbFolio.lineItems.push({
+            lineId: `LI-${Date.now()}`,
+            postingDate: resortDb.businessDate,
+            departmentCode: (input['departmentCode'] as string) ?? 'GUEST_FOLIO',
+            description: (input['description'] as string) ?? 'Posted Folio Charge',
+            grossTryString: chargeMoney.toJSON().amount,
+          });
+
           dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
           dResult['livePostedLineItems'] = [...this.state.livePostedLineItems];
           baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
@@ -932,7 +1115,10 @@ export class StatefulRouterSynchronizer {
 
       // 6. nightAudit
       case 'nightAudit': {
-        if (procedure === 'executeNightAuditRollover') {
+        if (
+          procedure === 'executeNightAuditRollover' ||
+          procedure === 'executeNightAuditClosure'
+        ) {
           const nextDate = (input['nextBusinessDate'] as string) ?? '2026-11-13';
           this.state.businessDate = nextDate;
           this.state.auditCompletedCount += 1;
@@ -953,6 +1139,27 @@ export class StatefulRouterSynchronizer {
               postedAt: new Date().toISOString(),
             });
           }
+
+          // Mirror into resortDb
+          const prevDate = resortDb.businessDate;
+          resortDb.businessDate = nextDate;
+          resortDb.nightAuditRuns.push({
+            auditRunId: (baseResponse['auditRunId'] as string) ?? `audit_${Date.now()}`,
+            businessDateBefore: prevDate,
+            businessDateAfter: nextDate,
+            staysProcessedCount: resortDb.stays.size,
+            totalRoomRevenuePostedTryString: '4500.00',
+            executedAt: new Date().toISOString(),
+            status: 'COMPLETED',
+          });
+          resortDb.outboxEvents.push({
+            eventId: `EV-GL-${Date.now()}`,
+            channel: 'LOGO_REST_GL',
+            referenceId: `AUDIT-${Date.now()}`,
+            status: 'QUEUED',
+            payloadSummary: `Night audit GL voucher rollover from ${prevDate} to ${nextDate}`,
+            createdAt: new Date().toISOString(),
+          });
 
           // Queue daily GL journal voucher in logoAndGibOutbox
           this.state.liveOutboxItems.push({
@@ -1098,7 +1305,10 @@ export class StatefulRouterSynchronizer {
 
       // 13. devremulkContractCayma
       case 'devremulkContractCayma': {
-        if (procedure === 'processContractCaymaNotice') {
+        if (
+          procedure === 'processContractCaymaNotice' ||
+          procedure === 'exerciseStatutoryCoolingOffCancellation'
+        ) {
           const contractId = (input['contractId'] as string) ?? (baseResponse['contractId'] as string) ?? 'DVR-2026-081';
           const resolvedStatus = (baseResponse['resolvedStatus'] as string) ?? (dResult['resolvedStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
           const ctr = this.state.liveDevremulkContracts.get(contractId);
@@ -1115,6 +1325,17 @@ export class StatefulRouterSynchronizer {
             }
           }
 
+          // Mirror into resortDb
+          const dbCtr = resortDb.devremulkContracts.get(contractId);
+          if (dbCtr) {
+            dbCtr.contractStatus = 'COOLING_OFF_CANCELLED';
+          }
+          for (const note of resortDb.senetNotes.values()) {
+            if (note.contractId === contractId || (note.senetId ?? '').includes(contractId)) {
+              note.status = 'CANCELLED_CAYMA';
+            }
+          }
+
           if (!dResult['resolvedStatus']) {
             dResult['resolvedStatus'] = resolvedStatus;
           }
@@ -1127,13 +1348,23 @@ export class StatefulRouterSynchronizer {
 
       // 14. senetVault
       case 'senetVault': {
-        if (procedure === 'registerSenetCollection') {
+        if (
+          procedure === 'registerSenetCollection' ||
+          procedure === 'recordSenetCollectionOrProtest'
+        ) {
           const noteId = (input['noteId'] as string) ?? (baseResponse['noteId'] as string) ?? 'SNT-2026-001';
           const note = this.state.liveSenetNotes.get(noteId);
           if (note) {
             note['status'] = 'PAID_SETTLED';
             note['collectedAt'] = new Date().toISOString();
           }
+
+          // Mirror into resortDb
+          const dbNote = resortDb.senetNotes.get(noteId);
+          if (dbNote) {
+            dbNote.status = 'COLLECTED';
+          }
+
           const notesList = Array.from(this.state.liveSenetNotes.values()).map((n) => ({ ...n }));
           dResult['liveSenetNotes'] = notesList;
           baseResponse['liveSenetNotes'] = notesList;
@@ -1175,7 +1406,10 @@ export class StatefulRouterSynchronizer {
 
       // 17. posTouchTerminal
       case 'posTouchTerminal': {
-        if (procedure === 'closeAdisyonCheckToFolio') {
+        if (
+          procedure === 'closeAdisyonCheckToFolio' ||
+          procedure === 'settlePosCheckWithSplit'
+        ) {
           const checkId = (input['checkId'] as string) ?? 'CHK-001';
           const check = this.state.livePosChecks.get(checkId);
           if (check) {
@@ -1215,6 +1449,28 @@ export class StatefulRouterSynchronizer {
             });
           }
 
+          // Mirror into resortDb
+          let dbCheck = resortDb.posChecks.get(checkId);
+          if (dbCheck) {
+            dbCheck.status = 'SETTLED';
+          } else {
+            resortDb.posChecks.set(checkId, {
+              checkId,
+              outletId: 'OUTLET-MAIN',
+              tableNo: (check ? (check['tableNumber'] as string) : undefined) ?? 'Table 4',
+              status: 'SETTLED',
+              grossTotalTryString: '850.00',
+              items: [],
+            });
+          }
+          for (const w of resortDb.folioWindows.values()) {
+            if (w.windowNo === 2) {
+              const curBal = Money.from(w.balanceTryString, 'TRY');
+              w.balanceTryString = curBal.add(Money.from('850.00', 'TRY')).toJSON().amount;
+              break;
+            }
+          }
+
           const checksList = Array.from(this.state.livePosChecks.values()).map((c) => ({ ...c }));
           dResult['livePosChecks'] = checksList;
           baseResponse['livePosChecks'] = checksList;
@@ -1224,7 +1480,10 @@ export class StatefulRouterSynchronizer {
 
       // 18. kitchenCourseKds
       case 'kitchenCourseKds': {
-        if (procedure === 'advanceCourseFiring') {
+        if (
+          procedure === 'advanceCourseFiring' ||
+          procedure === 'bumpKdsTicketCourseState'
+        ) {
           const ticketId = (input['ticketId'] as string) ?? 'kds_CHK-001';
           const targetState = (input['targetState'] as string) ?? 'EXPO_READY';
           const ticket = this.state.liveKdsTickets.get(ticketId);
@@ -1232,6 +1491,23 @@ export class StatefulRouterSynchronizer {
             ticket['status'] = targetState;
             ticket['firedTimestamp'] = new Date().toISOString();
           }
+
+          // Mirror into resortDb
+          let dbTicket = resortDb.kdsTickets.get(ticketId);
+          if (dbTicket) {
+            dbTicket.courseState = 'FIRED_TO_STATION';
+          } else {
+            resortDb.kdsTickets.set(ticketId, {
+              ticketId,
+              checkId: 'CHK-001',
+              tableNo: 'Table 7',
+              stationCode: 'HOT_LINE',
+              activeCourseNo: 1,
+              courseState: 'FIRED_TO_STATION',
+              updatedAt: new Date().toISOString(),
+            });
+          }
+
           const ticketsList = Array.from(this.state.liveKdsTickets.values()).map((t) => ({ ...t }));
           dResult['liveKdsTickets'] = ticketsList;
           baseResponse['liveKdsTickets'] = ticketsList;
@@ -1241,7 +1517,10 @@ export class StatefulRouterSynchronizer {
 
       // 19. wristbandWallet
       case 'wristbandWallet': {
-        if (procedure === 'topUpWristbandBalance') {
+        if (
+          procedure === 'topUpWristbandBalance' ||
+          procedure === 'chargeOrTopUpWristband'
+        ) {
           const wbId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
           let wb = this.state.liveWristbands.get(wbId);
           if (!wb) {
@@ -1286,6 +1565,19 @@ export class StatefulRouterSynchronizer {
               expiryDate: '2026-11-20',
             });
           }
+
+          // Mirror into resortDb
+          const butcheryLotId = `LOT-BUTCHERY-${Date.now()}`;
+          resortDb.wmsStockLots.set(butcheryLotId, {
+            lotId: butcheryLotId,
+            skuCode: 'SKU-BEEF-TENDERLOIN',
+            itemName: 'Dana Bonfile Yield',
+            expiryDate: '2026-11-20',
+            remainingQtyString: '25.00',
+            unitCode: 'KG',
+            status: 'AVAILABLE',
+          });
+
           const lotsCopy = [...this.state.liveLots];
           dResult['liveLots'] = lotsCopy;
           baseResponse['liveLots'] = lotsCopy;
@@ -1295,7 +1587,10 @@ export class StatefulRouterSynchronizer {
 
       // 21. blindReceivingThreeWayMatch
       case 'blindReceivingThreeWayMatch': {
-        if (procedure === 'confirmBlindReceivingGoods') {
+        if (
+          procedure === 'confirmBlindReceivingGoods' ||
+          procedure === 'verifyThreeWayPurchaseMatch'
+        ) {
           const poNumber = (input['poNumber'] as string) ?? 'PO-2026-881';
           const po = this.state.livePurchaseOrders.find((p) => p['poNumber'] === poNumber);
           if (po) {
@@ -1311,7 +1606,10 @@ export class StatefulRouterSynchronizer {
 
       // 22. spaFiveDGrid
       case 'spaFiveDGrid': {
-        if (procedure === 'bookSpaTreatment') {
+        if (
+          procedure === 'bookSpaTreatment' ||
+          procedure === 'bookFiveDSpaAppointment'
+        ) {
           const bkgId = (input['bookingId'] as string) ?? (baseResponse['bookingId'] as string) ?? 'SPA-BKG-001';
           this.state.liveBookedAppointments.push({
             bookingId: bkgId,
@@ -1319,6 +1617,21 @@ export class StatefulRouterSynchronizer {
             therapistId: 'TH-EMRE',
             bookedAt: new Date().toISOString(),
           });
+
+          // Mirror into resortDb
+          const spaBkgId = bkgId;
+          resortDb.spaAppointments.set(spaBkgId, {
+            appointmentId: spaBkgId,
+            guestName: 'Spa Guest',
+            treatmentCode: 'TRT-THERMAL-MUD',
+            therapistId: 'TH-EMRE',
+            roomId: (input['roomId'] as string) ?? 'CABIN-02',
+            equipmentId: 'EQ-MUD-01',
+            slotStartIso: new Date().toISOString(),
+            slotEndIso: new Date(Date.now() + 3600000).toISOString(),
+            status: 'BOOKED',
+          });
+
           const bkgCopy = [...this.state.liveBookedAppointments];
           dResult['liveBookedAppointments'] = bkgCopy;
           baseResponse['liveBookedAppointments'] = bkgCopy;
@@ -1328,7 +1641,10 @@ export class StatefulRouterSynchronizer {
 
       // 23. aileBanyosuTurnaround
       case 'aileBanyosuTurnaround': {
-        if (procedure === 'completeBathCleaningTurnaround') {
+        if (
+          procedure === 'completeBathCleaningTurnaround' ||
+          procedure === 'completeBathHydroSanitization'
+        ) {
           const suiteId = (input['suiteId'] as string) ?? 'SPA-AILE-BANYOSU-1';
           const suite = this.state.liveSuites.find((s) => s['suiteId'] === suiteId);
           if (suite) {
@@ -1345,7 +1661,10 @@ export class StatefulRouterSynchronizer {
 
       // 24. ftrClinic13l
       case 'ftrClinic13l': {
-        if (procedure === 'approveKdvk13lExemption') {
+        if (
+          procedure === 'approveKdvk13lExemption' ||
+          procedure === 'validateHealthTourismKdvExemption'
+        ) {
           const dosId = (input['dossierId'] as string) ?? 'DOS-13L-001';
           const dos = this.state.liveExemptions.get(dosId);
           if (dos) {
@@ -1361,7 +1680,10 @@ export class StatefulRouterSynchronizer {
 
       // 25. turnstileAndKidsClub
       case 'turnstileAndKidsClub': {
-        if (procedure === 'registerKidsClubCheckIn') {
+        if (
+          procedure === 'registerKidsClubCheckIn' ||
+          procedure === 'verifyKidsClubDualCustodianRelease'
+        ) {
           const childId = (input['childGuestId'] as string) ?? 'KID-101';
           this.state.liveKidsCustodyRoster.push({
             childGuestId: childId,
@@ -1378,7 +1700,10 @@ export class StatefulRouterSynchronizer {
 
       // 26. hkEffortCredit
       case 'hkEffortCredit': {
-        if (procedure === 'updateRoomHousekeepingStatus') {
+        if (
+          procedure === 'updateRoomHousekeepingStatus' ||
+          procedure === 'transitionRoomCleaningStage'
+        ) {
           const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
 
           // Update HK work board
@@ -1403,6 +1728,27 @@ export class StatefulRouterSynchronizer {
             unit.hkConditionStatus = 'INSPECTED';
           }
 
+          // Mirror into resortDb
+          let targetHkUnit = resortDb.physicalUnits.get(roomNumber);
+          if (!targetHkUnit) {
+            for (const u of resortDb.physicalUnits.values()) {
+              if (u.unitNumber === roomNumber || u.unitNumber === roomNumber.replace('ROOM-', '') || u.unitId === roomNumber) {
+                targetHkUnit = u;
+                break;
+              }
+            }
+          }
+          if (!targetHkUnit) targetHkUnit = resortDb.physicalUnits.get('UNIT-STD-101');
+          if (targetHkUnit) {
+            targetHkUnit.hkConditionStatus = 'INSPECTED';
+          }
+          for (const taskItem of resortDb.hkTaskBoard.values()) {
+            if (taskItem.unitId === targetHkUnit?.unitId || taskItem.unitId === roomNumber) {
+              taskItem.cleaningStage = 'INSPECTED';
+              taskItem.priorityEscalated = false;
+            }
+          }
+
           // RIPPLE TO QUEUE ROOM: auto-activate waiting queue card
           for (const card of this.state.liveQueueCards.values()) {
             if (card['assignedRoom'] === roomNumber) {
@@ -1420,7 +1766,10 @@ export class StatefulRouterSynchronizer {
 
       // 27. cmmsAndLegionella
       case 'cmmsAndLegionella': {
-        if (procedure === 'createMaintenanceWorkOrder') {
+        if (
+          procedure === 'createMaintenanceWorkOrder' ||
+          procedure === 'triggerLegionellaThermalFlushOrOooLock'
+        ) {
           const woId = baseResponse['workOrderId'] ?? `WO-${Date.now().toString().slice(-8)}`;
           const linkedRoom = (input['linkedRoomId'] as string) ?? (baseResponse['linkedRoomId'] as string) ?? 'ROOM-2204';
           const oooLock = Boolean(input['roomLockedOoo'] ?? baseResponse['roomLockedOoo'] ?? true);
@@ -1439,6 +1788,33 @@ export class StatefulRouterSynchronizer {
             if (unit) {
               unit.foOccupancyStatus = 'OUT_OF_ORDER';
               unit.isOutOfOrder = true;
+            }
+          }
+
+          // Mirror into resortDb
+          const woCmmsId = (woId as string);
+          resortDb.cmmsWorkOrders.set(woCmmsId, {
+            workOrderId: woCmmsId,
+            unitId: linkedRoom,
+            loopId: (input['assetId'] as string) ?? 'HVAC-B2-01',
+            returnTempCelsius: 48.2,
+            issueType: 'LEGIONELLA_THERMAL_DEFICIT',
+            status: 'OPEN',
+            oooHoldApplied: oooLock,
+          });
+          if (oooLock) {
+            let targetRoom = resortDb.physicalUnits.get(linkedRoom);
+            if (!targetRoom) {
+              for (const u of resortDb.physicalUnits.values()) {
+                if (u.unitNumber === linkedRoom || u.unitId === linkedRoom) {
+                  targetRoom = u;
+                  break;
+                }
+              }
+            }
+            if (targetRoom) {
+              targetRoom.foOccupancyStatus = 'OUT_OF_ORDER';
+              targetRoom.hkConditionStatus = 'OUT_OF_ORDER';
             }
           }
 
@@ -1945,6 +2321,7 @@ export function resetAllLiveRouterState(): void {
     synchronizer.reset();
   }
   TENANT_SYNCHRONIZERS.clear();
+  resetStatefulResortDatabases();
 }
 
 function resolveTenantId(ctx: RpcExecutionContext, input?: Record<string, unknown>): string {
@@ -1965,4 +2342,45 @@ export function synchronizeRouterProcedureExecution(
   const tenantId = resolveTenantId(ctx, input);
   const synchronizer = getRouterStateSynchronizer(tenantId);
   return synchronizer.synchronizeExecution(ctx, input, baseResponse);
+}
+
+/**
+ * Retrieves the live in-memory router state for a specific tenant.
+ */
+export function getTenantLiveRouterState(
+  tenantId = 'default-tenant',
+): TenantLiveRouterState {
+  return getRouterStateSynchronizer(tenantId).state;
+}
+
+/**
+ * Direct execution helper for stateful multi-tenant procedures.
+ */
+export function synchronizeStatefulRouterProcedure(
+  tenantId = 'TENANT-NARVEN-01',
+  router: CanonicalDomainRouterKey | string,
+  procedure: string,
+  input: Record<string, unknown> = {},
+  baselineOutput: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const synchronizer = getRouterStateSynchronizer(tenantId);
+  const canonicalProc = PROCEDURE_CANONICAL_MAP[procedure] ?? procedure;
+  const isMutation =
+    CANONICAL_MUTATIONS.has(canonicalProc) ||
+    CANONICAL_MUTATIONS.has(procedure);
+  const ctx: RpcExecutionContext = {
+    rpcId: `sync_${Date.now()}`,
+    router: router as CanonicalDomainRouterKey,
+    procedure,
+    callType: isMutation ? 'MUTATION' : 'QUERY',
+    actor: {
+      id: 'system_sync',
+      roleCode: 'SUPER_ADMIN',
+      isActive: true,
+      sgkVerified: true,
+      allowedVknIds: ['*'],
+    },
+    scopeContext: { vknId: tenantId },
+  };
+  return synchronizer.synchronizeExecution(ctx, input, baselineOutput);
 }

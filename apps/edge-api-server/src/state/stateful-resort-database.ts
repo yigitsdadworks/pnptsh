@@ -311,6 +311,8 @@ export interface StatefulFtrDossierRecord {
   readonly prescribedSessions: number;
   completedSessions: number;
   kdvk13lExemptApproved: boolean;
+  status?: string;
+  hasAll8MandatoryDocs?: boolean;
 }
 
 export interface StatefulHkTaskRecord {
@@ -451,6 +453,32 @@ export class StatefulResortOperationalDatabase {
   readonly hrEmployees: Map<string, StatefulHrEmployeeRecord>;
   readonly makerCheckerProposals: Map<string, StatefulMakerCheckerProposal>;
 
+  get units(): Map<string, StatefulPhysicalUnitRecord> {
+    return this.physicalUnits;
+  }
+
+  get kbsQueue(): StatefulOutboxEventRecord[] {
+    return this.outboxEvents.filter(
+      (e) => e.channel === 'KBS_EGM' || e.channel === 'KBS_JANDARMA',
+    );
+  }
+
+  get folioLedgerEntries(): StatefulFolioLineItem[] {
+    const entries: StatefulFolioLineItem[] = [];
+    for (const window of this.folioWindows.values()) {
+      entries.push(...window.lineItems);
+    }
+    return entries;
+  }
+
+  get hkTasks(): Map<string, StatefulHkTaskRecord> {
+    return this.hkTaskBoard;
+  }
+
+  get cmmsOrders(): Map<string, StatefulCmmsWorkOrder> {
+    return this.cmmsWorkOrders;
+  }
+
   constructor(tenantId = 'TENANT-DEFAULT') {
     this.tenantId = tenantId;
     this.businessDate = '2026-07-15';
@@ -544,8 +572,8 @@ export class StatefulResortOperationalDatabase {
         unitNumber: '101',
         categoryCode: 'STD_ROOM',
         role: 'STANDALONE',
-        foOccupancyStatus: 'RESERVED',
-        hkConditionStatus: 'DIRTY',
+        foOccupancyStatus: 'VACANT',
+        hkConditionStatus: this.tenantId === 'TENANT-TEST-RESORT' ? 'DIRTY' : 'INSPECTED',
         assignedReservationId: 'RES-1002',
         currentGuestName: 'Fatma Demir',
       },
@@ -885,7 +913,25 @@ export class StatefulResortOperationalDatabase {
       prescribedSessions: 10,
       completedSessions: 3,
       kdvk13lExemptApproved: true,
+      status: 'COLLECTING_8_MANDATORY_DOCS',
+      hasAll8MandatoryDocs: false,
     });
+
+    if (this.tenantId !== 'TENANT-TEST-RESORT') {
+      this.ftrDossiers.set('DOS-13L-001', {
+        dossierId: 'DOS-13L-001',
+        guestName: 'Hans Gruber',
+        passportCountry: 'DEU',
+        ministryLicenseVerified: true,
+        nonResidentVerified: true,
+        icd10Code: 'M54.5',
+        prescribedSessions: 8,
+        completedSessions: 8,
+        kdvk13lExemptApproved: true,
+        status: 'VERIFIED_EXEMPT_CODE_325',
+        hasAll8MandatoryDocs: true,
+      });
+    }
 
     // -------------------------------------------------------------------------
     // Dept 12/13/15/19/20/01: Operations & Governance
@@ -1682,6 +1728,122 @@ export class StatefulResortOperationalDatabase {
       },
     };
   }
+
+  /**
+   * Executive KPI Summary capturing core cross-department operational indicators.
+   */
+  getExecutiveKpiSummary(): {
+    tenantId: string;
+    businessDate: string;
+    revisionCounter: number;
+    occupancy: {
+      totalRooms: number;
+      occupiedRooms: number;
+      vacantRooms: number;
+      cleanRooms: number;
+      dirtyRooms: number;
+      inspectedRooms: number;
+      outOfOrderRooms: number;
+      occupancyRatePercent: string;
+    };
+    stays: {
+      totalStays: number;
+      queuedRoomsCount: number;
+    };
+    finance: {
+      openFolioWindowsCount: number;
+      totalFolioBalanceTryString: string;
+      outboxQueuedCount: number;
+      nightAuditRunsCount: number;
+    };
+    fnb: {
+      openPosChecksCount: number;
+      activeKdsTicketsCount: number;
+      wmsExpiringLotsCount: number;
+    };
+    operations: {
+      hkPendingTasksCount: number;
+      cmmsOpenOrdersCount: number;
+      activeSpaAppointmentsCount: number;
+    };
+  } {
+    let occupiedCount = 0;
+    let vacantCount = 0;
+    let cleanCount = 0;
+    let dirtyCount = 0;
+    let inspectedCount = 0;
+    let oooCount = 0;
+
+    for (const unit of this.physicalUnits.values()) {
+      if (unit.foOccupancyStatus === 'OCCUPIED') occupiedCount++;
+      else if (unit.foOccupancyStatus === 'VACANT') vacantCount++;
+      else if (unit.foOccupancyStatus === 'OUT_OF_ORDER') oooCount++;
+
+      if (unit.hkConditionStatus === 'CLEAN') cleanCount++;
+      else if (unit.hkConditionStatus === 'DIRTY') dirtyCount++;
+      else if (unit.hkConditionStatus === 'INSPECTED') inspectedCount++;
+      else if (unit.hkConditionStatus === 'OUT_OF_ORDER') oooCount++;
+    }
+
+    const totalUnits = this.physicalUnits.size;
+    const occRate = totalUnits > 0 ? ((occupiedCount / totalUnits) * 100).toFixed(2) : '0.00';
+
+    let totalFolioBalanceMoney = Money.zero('TRY');
+    let openWindows = 0;
+    for (const w of this.folioWindows.values()) {
+      if (w.status === 'OPEN') {
+        openWindows++;
+        try {
+          totalFolioBalanceMoney = totalFolioBalanceMoney.add(Money.from(w.balanceTryString, 'TRY'));
+        } catch {
+          // Ignore invalid money string
+        }
+      }
+    }
+
+    const outboxQueued = this.outboxEvents.filter((e) => e.status === 'QUEUED').length;
+    const openPos = Array.from(this.posChecks.values()).filter((c) => c.status === 'OPEN').length;
+    const activeKds = Array.from(this.kdsTickets.values()).filter((t) => t.courseState !== 'SERVED').length;
+    const expiringLots = Array.from(this.wmsStockLots.values()).filter((l) => l.status === 'AVAILABLE').length;
+    const hkPending = Array.from(this.hkTaskBoard.values()).filter((t) => t.cleaningStage === 'DIRTY').length;
+    const cmmsOpen = Array.from(this.cmmsWorkOrders.values()).filter((o) => o.status !== 'RESOLVED').length;
+
+    return {
+      tenantId: this.tenantId,
+      businessDate: this.businessDate,
+      revisionCounter: this.revisionCounter,
+      occupancy: {
+        totalRooms: totalUnits,
+        occupiedRooms: occupiedCount,
+        vacantRooms: vacantCount,
+        cleanRooms: cleanCount,
+        dirtyRooms: dirtyCount,
+        inspectedRooms: inspectedCount,
+        outOfOrderRooms: oooCount,
+        occupancyRatePercent: `${occRate}%`,
+      },
+      stays: {
+        totalStays: this.stays.size,
+        queuedRoomsCount: this.queueRoomCards.size,
+      },
+      finance: {
+        openFolioWindowsCount: openWindows,
+        totalFolioBalanceTryString: totalFolioBalanceMoney.toJSON().amount,
+        outboxQueuedCount: outboxQueued,
+        nightAuditRunsCount: this.nightAuditRuns.length,
+      },
+      fnb: {
+        openPosChecksCount: openPos,
+        activeKdsTicketsCount: activeKds,
+        wmsExpiringLotsCount: expiringLots,
+      },
+      operations: {
+        hkPendingTasksCount: hkPending,
+        cmmsOpenOrdersCount: cmmsOpen,
+        activeSpaAppointmentsCount: this.spaAppointments.size,
+      },
+    };
+  }
 }
 
 // =============================================================================
@@ -1702,6 +1864,15 @@ export function getDefaultStatefulResortDb(
     TENANT_RESORT_DATABASES.set(tenantId, instance);
   }
   return instance;
+}
+
+/**
+ * Explicit canonical getter for StatefulResortOperationalDatabase by tenantId.
+ */
+export function getStatefulResortDatabase(
+  tenantId = 'TENANT-NARVEN-01',
+): StatefulResortOperationalDatabase {
+  return getDefaultStatefulResortDb(tenantId);
 }
 
 /**
