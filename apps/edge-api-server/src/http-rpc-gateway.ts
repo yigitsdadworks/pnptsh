@@ -98,6 +98,11 @@ import {
   GodViewEntityActionRequest,
 } from './godview/godview-flight-recorder.js';
 import { getStatefulResortDatabase } from './state/stateful-resort-database.js';
+import {
+  getWanPartitionSyncController,
+  type OfflineHlcMutationItem,
+  type CloudConcurrentMutationInput,
+} from './offline/wan-partition-sync-controller.js';
 
 // Re-export domain services directly
 export { PanopteshPlaneService } from '@panoptesh/domain';
@@ -1048,6 +1053,15 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
+    // 5b. /offline/* or /api/offline/* WAN-Partition & HLC Queue Reconciler
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/offline/') || path.startsWith('/api/offline/')) {
+      const prefix = path.startsWith('/api/offline/') ? '/api/offline/' : '/offline/';
+      const offlineRoute = path.slice(prefix.length);
+      return this.handleOfflineRoute(offlineRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
     // 6. /rpc or /api/rpc RPC Dispatcher
     // -------------------------------------------------------------------------
     if (path === '/rpc' || path === '/api/rpc') {
@@ -1079,6 +1093,149 @@ export class EdgeHttpRpcGateway {
         message: `Endpoint '${path}' is not registered on EdgeHttpRpcGateway`,
       },
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // WAN-Partition & HLC Queue Reconciler Dispatcher (/offline/*)
+  // ---------------------------------------------------------------------------
+  private async handleOfflineRoute(
+    offlineRoute: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
+        ? body['tenantId'].trim()
+        : undefined);
+
+    if (!tenantId && queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+    }
+
+    const controller = getWanPartitionSyncController(tenantId ?? 'default-tenant');
+
+    switch (offlineRoute) {
+      case 'status': {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: controller.getStatus(),
+        };
+      }
+
+      case 'toggle-partition': {
+        const currentStatus = controller.getStatus();
+        const partitioned =
+          typeof body['partitioned'] === 'boolean'
+            ? body['partitioned']
+            : currentStatus.mode !== 'WAN_PARTITION_AUTONOMOUS_EDGE';
+        const leaseDurationMinutes =
+          typeof body['leaseDurationMinutes'] === 'number'
+            ? body['leaseDurationMinutes']
+            : undefined;
+
+        const nextStatus = controller.toggleWanPartition({
+          partitioned,
+          ...(leaseDurationMinutes !== undefined ? { leaseDurationMinutes } : {}),
+        });
+        this.wanPartitionActive = partitioned;
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: nextStatus,
+        };
+      }
+
+      case 'downtime-pack': {
+        const passphraseKeyHex =
+          typeof body['passphraseKeyHex'] === 'string' ? body['passphraseKeyHex'] : undefined;
+        const pack = controller.generateLiveDowntimePack(passphraseKeyHex);
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: pack,
+        };
+      }
+
+      case 'enqueue': {
+        const queued = controller.enqueueOfflineMutation({
+          ...(typeof body['mutationId'] === 'string' ? { mutationId: body['mutationId'] } : {}),
+          entityId: typeof body['entityId'] === 'string' ? body['entityId'] : 'UNIT-STD-101',
+          screenCode: typeof body['screenCode'] === 'string' ? body['screenCode'] : 'PMS-02',
+          hlcTimestamp:
+            typeof body['hlcTimestamp'] === 'string'
+              ? body['hlcTimestamp']
+              : `${new Date().toISOString()}-0001-EDGE`,
+          mutationType:
+            body['mutationType'] === 'FINANCIAL_POSTING' ||
+            body['mutationType'] === 'INVENTORY_LOCK' ||
+            body['mutationType'] === 'PROFILE_PREFERENCE'
+              ? body['mutationType']
+              : 'INVENTORY_LOCK',
+          payload:
+            body['payload'] && typeof body['payload'] === 'object'
+              ? (body['payload'] as Record<string, unknown>)
+              : {},
+        } as Omit<OfflineHlcMutationItem, 'status' | 'mutationId'> & { mutationId?: string });
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: queued,
+        };
+      }
+
+      case 'sync-queue': {
+        const cloudConcurrentMutations = Array.isArray(body['cloudConcurrentMutations'])
+          ? (body['cloudConcurrentMutations'] as CloudConcurrentMutationInput[])
+          : undefined;
+        const result = controller.drainAndReconcileOfflineQueue(cloudConcurrentMutations);
+        this.wanPartitionActive = false;
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: result,
+        };
+      }
+
+      case 'resolve-conflict': {
+        const conflictId =
+          typeof body['conflictId'] === 'string' ? body['conflictId'] : '';
+        const operatorId =
+          typeof body['operatorActorId'] === 'string' ? body['operatorActorId'] : actor.id;
+        const result = controller.resolveConflictManually(conflictId, operatorId);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: result,
+        };
+      }
+
+      default:
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'OFFLINE_ROUTE_NOT_FOUND',
+            message: `Offline route '/offline/${offlineRoute}' is not registered`,
+          },
+        };
+    }
   }
 
   // ---------------------------------------------------------------------------

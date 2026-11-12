@@ -41,7 +41,12 @@ import {
   DOMAIN_ROUTER_REGISTRY,
   getDefaultStatefulResortDb,
   getRouterStateSynchronizer,
+  OfflineDowntimePackEngine,
   type CanonicalDomainRouterKey,
+  type OfflineMutationType,
+  type OfflineMutationContract,
+  type ConflictRecord,
+  type EncryptedDowntimePack,
 } from '@panoptesh/edge-api-server';
 export {
   LiveStatefulScreenWorkbench,
@@ -597,6 +602,7 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly searchQuery?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly pendingOutboxTxCount?: number | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
   readonly tenantId?: string | undefined;
@@ -608,6 +614,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   searchQuery,
   actor = DEFAULT_PORTAL_ACTOR,
   isWanPartitioned = false,
+  pendingOutboxTxCount = 0,
   drawerId,
   entityId,
   tenantId = 'default-tenant',
@@ -725,7 +732,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           isPartitioned={Boolean(isWanPartitioned)}
           partitionDurationMinutes={42}
           edgeAutonomousLeaseRemainingMinutes={138}
-          pendingOutboxTxCount={0}
+          pendingOutboxTxCount={pendingOutboxTxCount}
           bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
         />
       </div>
@@ -958,6 +965,7 @@ export interface RenderPortalDocumentOptions {
   readonly query?: string | undefined;
   readonly actor?: ActorContext | undefined;
   readonly isWanPartitioned?: boolean | undefined;
+  readonly pendingOutboxTxCount?: number | undefined;
   readonly drawerId?: string | undefined;
   readonly entityId?: string | undefined;
   readonly tenantId?: string | undefined;
@@ -974,6 +982,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       searchQuery={options.query}
       actor={options.actor}
       isWanPartitioned={options.isWanPartitioned}
+      pendingOutboxTxCount={options.pendingOutboxTxCount}
       drawerId={options.drawerId}
       entityId={options.entityId}
       tenantId={options.tenantId}
@@ -987,6 +996,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <title>Panoptesh Hospitality ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
     /* Reset & Base */
@@ -1846,10 +1856,62 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         sseSource.addEventListener('POS_CHECK_TO_KDS_AND_FOLIO', handleStreamEvent);
         sseSource.addEventListener('HK_ROOM_INSPECTED_QUEUE_READY', handleStreamEvent);
         sseSource.addEventListener('TRPC_MUTATION_EXECUTED', handleStreamEvent);
+        sseSource.addEventListener('WAN_PARTITION_STATE_CHANGED', handleStreamEvent);
+        sseSource.addEventListener('OFFLINE_QUEUE_SYNCHRONIZED', handleStreamEvent);
       } catch (err) {
         console.warn('SSE EventSource init failed:', err);
       }
     }
+
+    // Offline Service Worker Registration & Client-Side HLC Offline Queue Reconnection Sync
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(function(err) {
+        console.warn('ServiceWorker registration warning:', err);
+      });
+    }
+
+    window.__panopteshOfflineQueue = window.__panopteshOfflineQueue || {
+      dbName: 'panoptesh_offline_hlc_queue',
+      storeName: 'mutations',
+      enqueue: function(mutation) {
+        var entry = {
+          mutationId: mutation.mutationId || ('mut_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+          entityId: mutation.entityId || 'ENTITY-LOCAL-01',
+          screenCode: mutation.screenCode || 'PMS-01',
+          hlcTimestamp: mutation.hlcTimestamp || (new Date().toISOString() + '-0001-CLIENT'),
+          mutationType: mutation.mutationType || 'PROFILE_PREFERENCE',
+          payload: mutation.payload || {}
+        };
+        try {
+          var existing = JSON.parse(localStorage.getItem('panoptesh_offline_hlc_queue') || '[]');
+          existing.push(entry);
+          localStorage.setItem('panoptesh_offline_hlc_queue', JSON.stringify(existing));
+        } catch (e) {}
+        return fetch('/api/offline/enqueue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(entry)
+        }).then(function(r) { return r.json(); }).catch(function() { return { ok: true, queuedOffline: true, queuedItem: entry }; });
+      },
+      syncToEdge: function(cloudConcurrentMutations) {
+        return fetch('/api/offline/sync-queue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cloudConcurrentMutations: cloudConcurrentMutations || []
+          })
+        }).then(function(r) { return r.json(); }).then(function(res) {
+          try { localStorage.removeItem('panoptesh_offline_hlc_queue'); } catch (e) {}
+          return res;
+        });
+      }
+    };
+
+    window.addEventListener('online', function() {
+      if (window.__panopteshOfflineQueue && typeof window.__panopteshOfflineQueue.syncToEdge === 'function') {
+        window.__panopteshOfflineQueue.syncToEdge([]).catch(function() {});
+      }
+    });
 
     // Fast Badge Switch click handler
     document.addEventListener('click', function(e) {
@@ -1970,6 +2032,15 @@ export interface ScreenActionResponse {
   readonly sseEventId: string;
 }
 
+export const DEFAULT_DOWNTIME_PACK_KEY_HEX =
+  'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
+export interface QueuedOfflineHlcMutation extends OfflineMutationContract {
+  readonly mutationId: string;
+  readonly screenCode: string;
+  readonly queuedAtIso: string;
+}
+
 export interface PanopteshPortalServerOptions {
   readonly gateway?: EdgeHttpRpcGateway;
   readonly defaultActor?: ActorContext;
@@ -1979,6 +2050,125 @@ export type PanopteshPortalServer = http.Server & {
   readonly gateway: EdgeHttpRpcGateway;
   getActiveActor(): ActorContext;
 };
+
+/**
+ * Generates the offline-first Service Worker JavaScript source for /sw.js.
+ */
+export function renderOfflineServiceWorkerScript(): string {
+  return `/**
+ * Panoptesh Hospitality ERP — Offline-First Edge Service Worker (/sw.js)
+ * Precaches core shell & API telemetry endpoints and queues offline mutations
+ * into IndexedDB ('panoptesh_offline_hlc_queue') with Hybrid Logical Clock (HLC) timestamps.
+ */
+const CACHE_NAME = 'panoptesh-edge-offline-v1';
+const PRECACHE_URLS = [
+  '/',
+  '/portal',
+  '/api/screens',
+  '/api/live-state',
+  '/api/offline/status',
+  '/api/offline/downtime-pack'
+];
+const IDB_NAME = 'panoptesh_offline_hlc_queue';
+const IDB_STORE = 'mutations';
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+function openOfflineQueueDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: 'mutationId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function enqueueOfflineMutationInIdb(payload) {
+  const hlcTimestamp = new Date().toISOString() + '-0001-SW-EDGE';
+  const record = {
+    mutationId: 'sw_mut_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+    entityId: (payload && payload.entityId) || 'ENTITY-SW-OFFLINE-01',
+    screenCode: (payload && payload.screenCode) || 'PMS-01',
+    hlcTimestamp,
+    mutationType: (payload && payload.mutationType) || 'PROFILE_PREFERENCE',
+    payload: (payload && payload.payload) || payload || {},
+    queuedAtIso: new Date().toISOString()
+  };
+  try {
+    const db = await openOfflineQueueDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(record);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    // Fallback if IndexedDB is unavailable in constrained context
+  }
+  return record;
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
+
+  if (req.method === 'POST' && (url.pathname === '/api/screen-action' || url.pathname === '/screen-action')) {
+    event.respondWith(
+      fetch(req.clone()).catch(async () => {
+        let bodyData = {};
+        try {
+          bodyData = await req.clone().json();
+        } catch (e) {}
+        const queuedItem = await enqueueOfflineMutationInIdb(bodyData);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            queuedOffline: true,
+            queueName: IDB_NAME,
+            hlcTimestamp: queuedItem.hlcTimestamp,
+            queuedItem
+          }),
+          {
+            status: 202,
+            headers: { 'Content-Type': 'application/json; charset=utf-8' }
+          }
+        );
+      })
+    );
+    return;
+  }
+
+  if (req.method === 'GET') {
+    event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          const clone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          return networkRes;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
+    );
+  }
+});
+`;
+}
 
 /**
  * Creates and configures a Panoptesh ERP unified portal HTTP server.
@@ -1994,6 +2184,51 @@ export function createPanopteshPortalServer(
   let currentActor = defaultActor;
   let activePortalActor: ActorContext = defaultActor;
   let wsSeqCounter = 1;
+
+  // Portal-scoped Offline & WAN-Partition State Store
+  let isWanPartitioned = false;
+  let syncRevision = 1;
+  const offlineQueue: QueuedOfflineHlcMutation[] = [];
+  let unresolvedConflicts: ConflictRecord[] = [];
+  let lastDowntimePack: EncryptedDowntimePack | null = null;
+
+  function buildDowntimePackForTenant(
+    tenantId = 'default-tenant',
+    passphraseKeyHex = DEFAULT_DOWNTIME_PACK_KEY_HEX,
+  ): EncryptedDowntimePack {
+    const synchronizer = getRouterStateSynchronizer(tenantId);
+    const arrivals = synchronizer.state.arrivals.map((a) => ({ ...a }));
+    const inHouseRooms = Array.from(synchronizer.state.units.values()).map((u) => ({
+      unitId: u.unitId,
+      unitNumber: u.unitNumber,
+      categoryCode: u.categoryCode,
+      foOccupancyStatus: u.foOccupancyStatus,
+      hkConditionStatus: u.hkConditionStatus,
+      assignedReservationId: u.assignedReservationId ?? null,
+    }));
+    const openFolios = Array.from(synchronizer.state.liveFolios.values()).map((f) => ({
+      folioId: f.folioId,
+      totalBalance: f.totalBalanceMoney.toString(),
+      windows: f.windows.map((w) => ({ ...w })),
+      lineItemCount: f.lineItems.length,
+    }));
+    const emergencyMusterRoll = [
+      ...synchronizer.state.checkedInStays.map((s) => ({ ...s, musterCategory: 'CHECKED_IN_GUEST' })),
+      ...synchronizer.state.liveGatePassages.map((g) => ({ ...g, musterCategory: 'CAMPUS_GATE_PASSAGE' })),
+    ];
+
+    const pack = OfflineDowntimePackEngine.generateEncryptedDowntimePack({
+      tenantId,
+      businessDate: synchronizer.state.businessDate,
+      passphraseKeyHex,
+      arrivals,
+      inHouseRooms,
+      openFolios,
+      emergencyMusterRoll,
+    });
+    lastDowntimePack = pack;
+    return pack;
+  }
 
   function parseCookies(cookieHeader?: string): Record<string, string> {
     const cookies: Record<string, string> = {};
@@ -2033,6 +2268,47 @@ export function createPanopteshPortalServer(
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const searchParams = parsedUrl.searchParams;
+
+      // 1B. PWA Web App Manifest (/manifest.webmanifest)
+      if (pathname === '/manifest.webmanifest' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            name: 'Panoptesh Enterprise Hospitality ERP & Command Wall',
+            short_name: 'Panoptesh ERP',
+            description: 'Zero-Cloud-Dependency Campus Hospitality ERP & 192-Screen Command Wall',
+            display: 'standalone',
+            start_url: '/?screen=PMS-01',
+            scope: '/',
+            background_color: '#090d16',
+            theme_color: '#090d16',
+            icons: [
+              {
+                src: '/icon-192.png',
+                sizes: '192x192',
+                type: 'image/png',
+              },
+              {
+                src: '/icon-512.png',
+                sizes: '512x512',
+                type: 'image/png',
+              },
+            ],
+          }),
+        );
+        return;
+      }
+
+      // 1C. Offline-First Service Worker (/sw.js)
+      if (pathname === '/sw.js' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Service-Worker-Allowed': '/',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(renderOfflineServiceWorkerScript());
+        return;
+      }
 
       // 2. Health Check (/healthz or /api/healthz)
       if (pathname === '/healthz' || pathname === '/api/healthz') {
@@ -2463,6 +2739,305 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8B. Portal Offline & WAN-Partition Endpoints (/api/offline/* or /offline/*)
+      if (pathname === '/api/offline/status' || pathname === '/offline/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            mode: isWanPartitioned ? 'WAN_PARTITION_AUTONOMOUS_EDGE' : 'ONLINE_CLOUD_CONNECTED',
+            isWanPartitioned,
+            edgeLeaseStatus: 'LEASE_HOLDER_EDGE',
+            queuedOfflineMutationsCount: offlineQueue.length,
+            queuedOfflineMutations: offlineQueue,
+            unresolvedConflicts,
+            syncRevision,
+            lastDowntimePack,
+          }),
+        );
+        return;
+      }
+
+      if (
+        (pathname === '/api/offline/toggle-partition' || pathname === '/offline/toggle-partition') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        if (typeof body?.['isWanPartitioned'] === 'boolean') {
+          isWanPartitioned = body['isWanPartitioned'];
+        } else {
+          isWanPartitioned = !isWanPartitioned;
+        }
+        syncRevision += 1;
+
+        const tenantId =
+          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const passphraseKeyHex =
+          (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex']) ||
+          DEFAULT_DOWNTIME_PACK_KEY_HEX;
+
+        const pack = buildDowntimePackForTenant(tenantId, passphraseKeyHex);
+
+        // Forward to gateway if it handles /offline/toggle-partition
+        try {
+          await gateway.handleRpcRequest({
+            method: 'POST',
+            path: '/offline/toggle-partition',
+            headers: req.headers as Record<string, string | undefined>,
+            body: { isWanPartitioned, tenantId },
+          });
+        } catch {
+          // Gateway forwarding is optional
+        }
+
+        const seqId = wsSeqCounter++;
+        const mode = isWanPartitioned ? 'WAN_PARTITION_AUTONOMOUS_EDGE' : 'ONLINE_CLOUD_CONNECTED';
+        const ssePayload = {
+          ws_seq_id: seqId,
+          mode,
+          isWanPartitioned,
+          edgeLeaseStatus: 'LEASE_HOLDER_EDGE',
+          packId: pack.packId,
+          syncRevision,
+          timestamp: new Date().toISOString(),
+        };
+        gateway.sseHub.publish('god-view-telemetry', 'WAN_PARTITION_STATE_CHANGED', ssePayload);
+        gateway.sseHub.publish('all', 'WAN_PARTITION_STATE_CHANGED', ssePayload);
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            mode,
+            isWanPartitioned,
+            edgeLeaseStatus: 'LEASE_HOLDER_EDGE',
+            downtimePack: pack,
+            syncRevision,
+          }),
+        );
+        return;
+      }
+
+      if (
+        (pathname === '/api/offline/downtime-pack' || pathname === '/offline/downtime-pack') &&
+        (req.method === 'GET' || req.method === 'POST')
+      ) {
+        const body =
+          req.method === 'POST'
+            ? ((await parseRequestBody(req)) as Record<string, unknown>)
+            : {};
+        const tenantId =
+          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const passphraseKeyHex =
+          (typeof body?.['passphraseKeyHex'] === 'string' && body['passphraseKeyHex']) ||
+          searchParams.get('passphraseKeyHex') ||
+          DEFAULT_DOWNTIME_PACK_KEY_HEX;
+
+        const pack = buildDowntimePackForTenant(tenantId, passphraseKeyHex);
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ...pack,
+            downtimePack: pack,
+            tenantId,
+            passphraseKeyHex,
+          }),
+        );
+        return;
+      }
+
+      if (
+        (pathname === '/api/offline/enqueue' || pathname === '/offline/enqueue') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const rawType = (body?.['mutationType'] as string | undefined) || 'PROFILE_PREFERENCE';
+        const mutationType: OfflineMutationType =
+          rawType === 'FINANCIAL_POSTING' ||
+          rawType === 'INVENTORY_LOCK' ||
+          rawType === 'PROFILE_PREFERENCE'
+            ? rawType
+            : 'PROFILE_PREFERENCE';
+
+        const queuedItem: QueuedOfflineHlcMutation = {
+          mutationId:
+            (typeof body?.['mutationId'] === 'string' && body['mutationId']) ||
+            `mut_${Date.now()}_${offlineQueue.length + 1}`,
+          entityId:
+            (typeof body?.['entityId'] === 'string' && body['entityId']) ||
+            'ENTITY-OFFLINE-01',
+          screenCode: (
+            (typeof body?.['screenCode'] === 'string' && body['screenCode']) ||
+            'PMS-01'
+          ).toUpperCase(),
+          hlcTimestamp:
+            (typeof body?.['hlcTimestamp'] === 'string' && body['hlcTimestamp']) ||
+            `${new Date().toISOString()}-${String(offlineQueue.length + 1).padStart(4, '0')}-EDGE01`,
+          mutationType,
+          payload:
+            typeof body?.['payload'] === 'object' && body['payload'] !== null
+              ? (body['payload'] as Record<string, unknown>)
+              : {},
+          queuedAtIso: new Date().toISOString(),
+        };
+
+        offlineQueue.push(queuedItem);
+        syncRevision += 1;
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            queuedItem,
+            queuedOfflineMutationsCount: offlineQueue.length,
+            syncRevision,
+          }),
+        );
+        return;
+      }
+
+      if (
+        (pathname === '/api/offline/sync-queue' || pathname === '/offline/sync-queue') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const tenantId =
+          (typeof body?.['tenantId'] === 'string' && body['tenantId']) ||
+          searchParams.get('tenantId') ||
+          'default-tenant';
+        const rawCloudMutations = Array.isArray(body?.['cloudConcurrentMutations'])
+          ? (body['cloudConcurrentMutations'] as Array<Record<string, unknown>>)
+          : [];
+
+        const cloudMutations: OfflineMutationContract[] = rawCloudMutations.map((cm, idx) => {
+          const rawType = (cm['mutationType'] as string | undefined) || 'PROFILE_PREFERENCE';
+          const mutationType: OfflineMutationType =
+            rawType === 'FINANCIAL_POSTING' ||
+            rawType === 'INVENTORY_LOCK' ||
+            rawType === 'PROFILE_PREFERENCE'
+              ? rawType
+              : 'PROFILE_PREFERENCE';
+          return {
+            entityId: (cm['entityId'] as string) || `ENTITY-CLOUD-${idx + 1}`,
+            hlcTimestamp:
+              (cm['hlcTimestamp'] as string) ||
+              `${new Date().toISOString()}-${String(idx + 1).padStart(4, '0')}-CLOUD`,
+            mutationType,
+            payload:
+              typeof cm['payload'] === 'object' && cm['payload'] !== null
+                ? (cm['payload'] as Record<string, unknown>)
+                : {},
+          };
+        });
+
+        const drainedCount = offlineQueue.length;
+        const reconciliation = OfflineDowntimePackEngine.reconcileOfflineMutationsWithHlc(
+          offlineQueue,
+          cloudMutations,
+        );
+
+        const synchronizer = getRouterStateSynchronizer(tenantId);
+        // Bump liveStateRevision for reconciled offline mutations
+        synchronizer.state.liveStateRevision += Math.max(1, drainedCount);
+
+        for (const [entityId, winningMutations] of reconciliation.mergedByEntity.entries()) {
+          for (const mut of winningMutations) {
+            if (mut.mutationType === 'FINANCIAL_POSTING') {
+              const lineEntry: Record<string, unknown> = {
+                postingId: `OFFLINE-POST-${entityId}-${mut.hlcTimestamp}`,
+                entityId,
+                folioId: (mut.payload['folioId'] as string) || entityId,
+                hlcTimestamp: mut.hlcTimestamp,
+                ...mut.payload,
+              };
+              synchronizer.state.livePostedLineItems.push(lineEntry);
+              const targetFolio = synchronizer.state.liveFolios.get(
+                (mut.payload['folioId'] as string) || entityId,
+              );
+              if (targetFolio) {
+                targetFolio.lineItems.push(lineEntry);
+              }
+            } else if (mut.mutationType === 'INVENTORY_LOCK') {
+              const unitId = (mut.payload['unitId'] as string) || entityId;
+              const reservationId =
+                (mut.payload['reservationId'] as string) || `RES-EDGE-${entityId}`;
+              const existingUnit = synchronizer.state.units.get(unitId);
+              if (existingUnit) {
+                existingUnit.assignedReservationId = reservationId;
+                existingUnit.foOccupancyStatus =
+                  (mut.payload['foOccupancyStatus'] as string) || 'RESERVED';
+              } else {
+                synchronizer.state.units.set(unitId, {
+                  unitId,
+                  unitNumber: unitId.replace(/^UNIT-[A-Z]+-/, ''),
+                  categoryCode: (mut.payload['categoryCode'] as string) || 'STD_ROOM_A',
+                  role: 'STANDALONE_UNIT',
+                  foOccupancyStatus: (mut.payload['foOccupancyStatus'] as string) || 'RESERVED',
+                  hkConditionStatus: 'INSPECTED',
+                  lockOffCoupled: false,
+                  assignedReservationId: reservationId,
+                  isOutOfOrder: false,
+                });
+              }
+              synchronizer.state.liveAllocations.push({
+                allocationId: `alloc_offline_${entityId}_${Date.now()}`,
+                reservationId,
+                targetUnitId: unitId,
+                hlcTimestamp: mut.hlcTimestamp,
+                ...mut.payload,
+              });
+            } else {
+              // PROFILE_PREFERENCE
+              const existingRes = synchronizer.state.liveReservations.get(entityId) ?? {};
+              synchronizer.state.liveReservations.set(entityId, {
+                ...existingRes,
+                reservationId: entityId,
+                hlcTimestamp: mut.hlcTimestamp,
+                ...mut.payload,
+              });
+            }
+          }
+        }
+
+        offlineQueue.length = 0;
+        unresolvedConflicts = [...reconciliation.conflictsDetected];
+        isWanPartitioned = false;
+        syncRevision += 1;
+
+        const seqId = wsSeqCounter++;
+        const syncEventPayload = {
+          ws_seq_id: seqId,
+          mode: 'ONLINE_CLOUD_CONNECTED',
+          isWanPartitioned: false,
+          drainedCount,
+          conflictsDetected: reconciliation.conflictsDetected,
+          syncRevision,
+          liveStateRevision: synchronizer.liveStateRevision,
+          timestamp: new Date().toISOString(),
+        };
+        gateway.sseHub.publish('god-view-telemetry', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
+        gateway.sseHub.publish('all', 'OFFLINE_QUEUE_SYNCHRONIZED', syncEventPayload);
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            mode: 'ONLINE_CLOUD_CONNECTED',
+            isWanPartitioned: false,
+            drainedCount,
+            reconciledEntities: Object.fromEntries(reconciliation.mergedByEntity.entries()),
+            conflictsDetected: reconciliation.conflictsDetected,
+            syncRevision,
+            liveStateRevision: synchronizer.liveStateRevision,
+          }),
+        );
+        return;
+      }
+
       // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
         const { actor: reqActor } = resolveRequestActor(req);
@@ -2472,12 +3047,18 @@ export function createPanopteshPortalServer(
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;
         const entityIdParam = searchParams.get('entityId') ?? searchParams.get('entity') ?? undefined;
         const tenantParam = searchParams.get('tenantId') ?? 'default-tenant';
+        const effectiveWanPartition =
+          isWanPartitioned ||
+          searchParams.get('wanPartition') === 'true' ||
+          searchParams.get('isWanPartitioned') === 'true';
 
         const html = renderPortalDocumentHtml({
           screenId: screenParam,
           appSuite: appParam,
           query: queryParam,
           actor: reqActor,
+          isWanPartitioned: effectiveWanPartition,
+          pendingOutboxTxCount: offlineQueue.length,
           drawerId: drawerParam,
           entityId: entityIdParam,
           tenantId: tenantParam,

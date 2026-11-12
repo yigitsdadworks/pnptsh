@@ -28,6 +28,7 @@ export * from './persistence/persistent-router-bridge.js';
 export * from './state/stateful-resort-database.js';
 export * from './state/router-state-synchronizer.js';
 export * from './offline/offline-downtime-pack.js';
+export * from './offline/wan-partition-sync-controller.js';
 import { getDefaultStatefulResortDb } from './state/stateful-resort-database.js';
 import { registerStatefulResortDbResolver } from './state/router-state-synchronizer.js';
 registerStatefulResortDbResolver((tenantId: string) => getDefaultStatefulResortDb(tenantId));
