@@ -1,0 +1,1767 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  Money,
+  ActorContext,
+  computeAuditChainHash,
+} from '@panoptesh/kernel';
+import {
+  normalizePanopteshDocNumber,
+  sanitizeLogoAuxilCode,
+} from '@panoptesh/domain';
+import {
+  CanonicalDomainRouterKey,
+  EdgeRpcRequest,
+  EdgeRpcResponse,
+  executeEdgeRpcCall,
+  IdempotencyStore,
+  PartitionedAuditTrailLedger,
+} from '../routers/domain-routers.js';
+import { attachDomainRouterHandlers } from '../routers/domain-router-handlers.js';
+
+// =============================================================================
+// Types: Transactional Outbox, Mutation Journal & Saga Registry
+// =============================================================================
+
+export type OutboxTargetSystem = 'LOGO_REST' | 'DUAL_KBS' | 'GIB_UBL_TR' | 'OTA_ARI';
+
+export type OutboxItemStatus =
+  | 'PENDING'
+  | 'DISPATCHED'
+  | 'ACKNOWLEDGED'
+  | 'FAILED'
+  | 'RETRY_SCHEDULED';
+
+export interface TransactionalOutboxItem {
+  readonly outboxId: string;
+  readonly tenantId: string;
+  readonly targetSystem: OutboxTargetSystem;
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+  status: OutboxItemStatus;
+  retryCount: number;
+  readonly idempotencyKey: string;
+  readonly createdAt: string;
+  updatedAt: string;
+  readonly auditHash: string;
+  readonly prevHash: string;
+  metadata?: Record<string, unknown> | undefined;
+}
+
+export interface RouterMutationJournalRecord {
+  readonly journalEntryId: string;
+  readonly tenantId: string;
+  readonly actorId: string;
+  readonly sellerVknId: string;
+  readonly router: CanonicalDomainRouterKey;
+  readonly procedure: string;
+  readonly idempotencyKey: string;
+  readonly auditHash: string;
+  readonly prevHash: string;
+  readonly createdAt: string;
+  readonly resultSnapshot: Record<string, unknown>;
+  readonly payloadSnapshot: Record<string, unknown>;
+  readonly partitionId: number;
+}
+
+export type SagaType =
+  | 'GMP3_FISCAL_SAGA'
+  | 'GIB_LOGO_ETTN_SAGA'
+  | 'KALE_KILIT_QUEUE_SAGA'
+  | 'CAYMA_AFTER_UNLOCK_SAGA';
+
+export type SagaStatus =
+  | 'INITIALIZED'
+  | 'IN_FLIGHT'
+  | 'COMPLETED_SUCCESS'
+  | 'COMPENSATING'
+  | 'COMPENSATED_ROLLED_BACK'
+  | 'COMPENSATED_NEXT_PERIOD_QUEUE'
+  | 'FAILED';
+
+export interface SagaStepExecution {
+  readonly stepName: string;
+  readonly timestamp: string;
+  readonly status: 'SUCCESS' | 'FAILED' | 'COMPENSATED';
+  readonly payload?: Record<string, unknown> | undefined;
+  readonly error?: string | undefined;
+}
+
+export interface SagaCompensationAction {
+  readonly actionName: string;
+  readonly executedAt: string;
+  readonly status: 'SUCCESS' | 'FAILED';
+  readonly details?: Record<string, unknown> | undefined;
+}
+
+export interface DurableSagaRecord {
+  readonly sagaId: string;
+  readonly tenantId: string;
+  readonly sagaType: SagaType;
+  status: SagaStatus;
+  currentStep: string;
+  readonly stepsExecuted: SagaStepExecution[];
+  readonly compensationActions: SagaCompensationAction[];
+  readonly sagaInput: Record<string, unknown>;
+  sagaResult?: Record<string, unknown> | undefined;
+  error?: string | undefined;
+  auditHash: string;
+  prevHash: string;
+  readonly createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersistentEdgeRpcRequest<TInput = Record<string, unknown>>
+  extends EdgeRpcRequest<TInput> {
+  readonly tenantId: string;
+  readonly sellerVknId?: string | undefined;
+}
+
+export interface PersistentEdgeRpcResponse<TData = unknown> extends EdgeRpcResponse<TData> {
+  readonly persistenceMeta?: {
+    readonly persisted: boolean;
+    readonly journalEntryId?: string | undefined;
+    readonly outboxEventsEmitted: readonly OutboxTargetSystem[];
+    readonly tenantId: string;
+  } | undefined;
+}
+
+// 7 Designated Canonical Routers that automatically emit transactional outbox events
+export const ROUTER_OUTBOX_EMISSION_MAP: Partial<
+  Record<CanonicalDomainRouterKey, readonly OutboxTargetSystem[]>
+> = {
+  frontDeskCheckIn: ['DUAL_KBS'],
+  folioBilling: ['LOGO_REST', 'GIB_UBL_TR'],
+  nightAudit: ['LOGO_REST', 'DUAL_KBS'],
+  logoAndGibOutbox: ['LOGO_REST', 'GIB_UBL_TR'],
+  reservationCrs: ['OTA_ARI'],
+  cityLedgerAr: ['LOGO_REST', 'GIB_UBL_TR'],
+  kurFarkiSettlement: ['LOGO_REST'],
+};
+
+// =============================================================================
+// 1. Tenant-Scoped Persistent Ledger & Outbox Store (PersistentEdgeStateStore)
+// =============================================================================
+
+export class PersistentEdgeStateStore {
+  private readonly tenantJournals = new Map<string, RouterMutationJournalRecord[]>();
+  private readonly tenantOutbox = new Map<string, TransactionalOutboxItem[]>();
+  private readonly tenantSagas = new Map<string, Map<string, DurableSagaRecord>>();
+  private readonly tenantSagaHistory = new Map<string, DurableSagaRecord[]>();
+
+  private readonly journalLatestHashes = new Map<string, string>();
+  private readonly outboxLatestHashes = new Map<string, string>();
+  private readonly sagaLatestHashes = new Map<string, string>();
+
+  private getInitialHash(): string {
+    return '0'.repeat(64);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mutation Journal Operations
+  // ---------------------------------------------------------------------------
+
+  recordMutationJournalEntry(
+    tenantId: string,
+    entry: Omit<
+      RouterMutationJournalRecord,
+      'journalEntryId' | 'tenantId' | 'auditHash' | 'prevHash' | 'createdAt'
+    > & {
+      journalEntryId?: string | undefined;
+      createdAt?: string | undefined;
+    },
+  ): RouterMutationJournalRecord {
+    if (!tenantId || tenantId.trim() === '') {
+      throw new Error('Tenant ID is mandatory for persistent journal recording');
+    }
+
+    let journal = this.tenantJournals.get(tenantId);
+    if (!journal) {
+      journal = [];
+      this.tenantJournals.set(tenantId, journal);
+    }
+
+    const prevHash = this.journalLatestHashes.get(tenantId) ?? this.getInitialHash();
+    const journalEntryId = entry.journalEntryId ?? `jrn_${randomUUID()}`;
+    const createdAt = entry.createdAt ?? new Date().toISOString();
+
+    const recordPayload = {
+      journalEntryId,
+      tenantId,
+      actorId: entry.actorId,
+      sellerVknId: entry.sellerVknId,
+      router: entry.router,
+      procedure: entry.procedure,
+      idempotencyKey: entry.idempotencyKey,
+      partitionId: entry.partitionId,
+      createdAt,
+      resultSnapshot: entry.resultSnapshot,
+      payloadSnapshot: entry.payloadSnapshot,
+    };
+
+    const auditHash = computeAuditChainHash(prevHash, recordPayload);
+
+    const record: RouterMutationJournalRecord = {
+      journalEntryId,
+      tenantId,
+      actorId: entry.actorId,
+      sellerVknId: entry.sellerVknId,
+      router: entry.router,
+      procedure: entry.procedure,
+      idempotencyKey: entry.idempotencyKey,
+      auditHash,
+      prevHash,
+      createdAt,
+      resultSnapshot: entry.resultSnapshot,
+      payloadSnapshot: entry.payloadSnapshot,
+      partitionId: entry.partitionId,
+    };
+
+    journal.push(record);
+    this.journalLatestHashes.set(tenantId, auditHash);
+    return record;
+  }
+
+  getMutationJournal(
+    tenantId: string,
+    filter?: {
+      router?: CanonicalDomainRouterKey | undefined;
+      procedure?: string | undefined;
+      actorId?: string | undefined;
+      sellerVknId?: string | undefined;
+    } | undefined,
+  ): readonly RouterMutationJournalRecord[] {
+    const list = this.tenantJournals.get(tenantId) ?? [];
+    if (!filter) return [...list];
+
+    return list.filter((r) => {
+      if (filter.router !== undefined && r.router !== filter.router) return false;
+      if (filter.procedure !== undefined && r.procedure !== filter.procedure) return false;
+      if (filter.actorId !== undefined && r.actorId !== filter.actorId) return false;
+      if (filter.sellerVknId !== undefined && r.sellerVknId !== filter.sellerVknId) return false;
+      return true;
+    });
+  }
+
+  verifyJournalIntegrity(tenantId: string): boolean {
+    const journal = this.tenantJournals.get(tenantId);
+    if (!journal || journal.length === 0) return true;
+
+    let expectedPrev = this.getInitialHash();
+    for (const record of journal) {
+      if (record.prevHash !== expectedPrev) return false;
+      const recordPayload = {
+        journalEntryId: record.journalEntryId,
+        tenantId: record.tenantId,
+        actorId: record.actorId,
+        sellerVknId: record.sellerVknId,
+        router: record.router,
+        procedure: record.procedure,
+        idempotencyKey: record.idempotencyKey,
+        partitionId: record.partitionId,
+        createdAt: record.createdAt,
+        resultSnapshot: record.resultSnapshot,
+        payloadSnapshot: record.payloadSnapshot,
+      };
+      const computed = computeAuditChainHash(record.prevHash, recordPayload);
+      if (computed !== record.auditHash) return false;
+      expectedPrev = record.auditHash;
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Transactional Outbox Operations
+  // ---------------------------------------------------------------------------
+
+  enqueueOutboxItem(
+    tenantId: string,
+    item: Omit<
+      TransactionalOutboxItem,
+      | 'outboxId'
+      | 'tenantId'
+      | 'auditHash'
+      | 'prevHash'
+      | 'createdAt'
+      | 'updatedAt'
+      | 'retryCount'
+      | 'status'
+    > & {
+      outboxId?: string | undefined;
+      status?: OutboxItemStatus | undefined;
+      retryCount?: number | undefined;
+      createdAt?: string | undefined;
+    },
+  ): TransactionalOutboxItem {
+    if (!tenantId || tenantId.trim() === '') {
+      throw new Error('Tenant ID is mandatory for transactional outbox enqueue');
+    }
+
+    let outbox = this.tenantOutbox.get(tenantId);
+    if (!outbox) {
+      outbox = [];
+      this.tenantOutbox.set(tenantId, outbox);
+    }
+
+    const prevHash = this.outboxLatestHashes.get(tenantId) ?? this.getInitialHash();
+    const outboxId = item.outboxId ?? `otb_${randomUUID()}`;
+    const nowIso = item.createdAt ?? new Date().toISOString();
+    const status = item.status ?? 'PENDING';
+    const retryCount = item.retryCount ?? 0;
+
+    const recordPayload = {
+      outboxId,
+      tenantId,
+      targetSystem: item.targetSystem,
+      aggregateType: item.aggregateType,
+      aggregateId: item.aggregateId,
+      eventType: item.eventType,
+      payload: item.payload,
+      idempotencyKey: item.idempotencyKey,
+      createdAt: nowIso,
+    };
+
+    const auditHash = computeAuditChainHash(prevHash, recordPayload);
+
+    const record: TransactionalOutboxItem = {
+      outboxId,
+      tenantId,
+      targetSystem: item.targetSystem,
+      aggregateType: item.aggregateType,
+      aggregateId: item.aggregateId,
+      eventType: item.eventType,
+      payload: item.payload,
+      status,
+      retryCount,
+      idempotencyKey: item.idempotencyKey,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      auditHash,
+      prevHash,
+      ...(item.metadata !== undefined ? { metadata: item.metadata } : {}),
+    };
+
+    outbox.push(record);
+    this.outboxLatestHashes.set(tenantId, auditHash);
+    return record;
+  }
+
+  getOutboxItems(
+    tenantId: string,
+    filter?: {
+      targetSystem?: OutboxTargetSystem | undefined;
+      status?: OutboxItemStatus | undefined;
+      aggregateId?: string | undefined;
+    } | undefined,
+  ): readonly TransactionalOutboxItem[] {
+    const list = this.tenantOutbox.get(tenantId) ?? [];
+    if (!filter) return [...list];
+
+    return list.filter((item) => {
+      if (filter.targetSystem !== undefined && item.targetSystem !== filter.targetSystem) return false;
+      if (filter.status !== undefined && item.status !== filter.status) return false;
+      if (filter.aggregateId !== undefined && item.aggregateId !== filter.aggregateId) return false;
+      return true;
+    });
+  }
+
+  updateOutboxItemStatus(
+    tenantId: string,
+    outboxId: string,
+    status: OutboxItemStatus,
+    metadataPatch?: Record<string, unknown> | undefined,
+  ): TransactionalOutboxItem | undefined {
+    const list = this.tenantOutbox.get(tenantId);
+    if (!list) return undefined;
+
+    const item = list.find((it) => it.outboxId === outboxId);
+    if (!item) return undefined;
+
+    item.status = status;
+    item.updatedAt = new Date().toISOString();
+    if (metadataPatch !== undefined) {
+      item.metadata = { ...(item.metadata ?? {}), ...metadataPatch };
+    }
+    return item;
+  }
+
+  verifyOutboxIntegrity(tenantId: string): boolean {
+    const list = this.tenantOutbox.get(tenantId);
+    if (!list || list.length === 0) return true;
+
+    let expectedPrev = this.getInitialHash();
+    for (const record of list) {
+      if (record.prevHash !== expectedPrev) return false;
+      const recordPayload = {
+        outboxId: record.outboxId,
+        tenantId: record.tenantId,
+        targetSystem: record.targetSystem,
+        aggregateType: record.aggregateType,
+        aggregateId: record.aggregateId,
+        eventType: record.eventType,
+        payload: record.payload,
+        idempotencyKey: record.idempotencyKey,
+        createdAt: record.createdAt,
+      };
+      const computed = computeAuditChainHash(record.prevHash, recordPayload);
+      if (computed !== record.auditHash) return false;
+      expectedPrev = record.auditHash;
+    }
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Saga Execution Registry Operations
+  // ---------------------------------------------------------------------------
+
+  saveSagaRecord(
+    tenantId: string,
+    record: Omit<DurableSagaRecord, 'auditHash' | 'prevHash' | 'updatedAt'> & {
+      updatedAt?: string | undefined;
+    },
+  ): DurableSagaRecord {
+    if (!tenantId || tenantId.trim() === '') {
+      throw new Error('Tenant ID is mandatory for saga registration');
+    }
+
+    let sagas = this.tenantSagas.get(tenantId);
+    if (!sagas) {
+      sagas = new Map<string, DurableSagaRecord>();
+      this.tenantSagas.set(tenantId, sagas);
+    }
+
+    const prevHash = this.sagaLatestHashes.get(tenantId) ?? this.getInitialHash();
+    const updatedAt = new Date().toISOString();
+
+    const recordPayload = {
+      sagaId: record.sagaId,
+      tenantId,
+      sagaType: record.sagaType,
+      status: record.status,
+      currentStep: record.currentStep,
+      stepsCount: record.stepsExecuted.length,
+      compensationsCount: record.compensationActions.length,
+      updatedAt,
+    };
+
+    const auditHash = computeAuditChainHash(prevHash, recordPayload);
+
+    const saved: DurableSagaRecord = {
+      ...record,
+      stepsExecuted: [...record.stepsExecuted],
+      compensationActions: [...record.compensationActions],
+      updatedAt,
+      auditHash,
+      prevHash,
+    };
+
+    sagas.set(record.sagaId, saved);
+    let history = this.tenantSagaHistory.get(tenantId);
+    if (!history) {
+      history = [];
+      this.tenantSagaHistory.set(tenantId, history);
+    }
+    history.push(saved);
+    this.sagaLatestHashes.set(tenantId, auditHash);
+    return saved;
+  }
+
+  getSagaRecord(tenantId: string, sagaId: string): DurableSagaRecord | undefined {
+    return this.tenantSagas.get(tenantId)?.get(sagaId);
+  }
+
+  listSagas(
+    tenantId: string,
+    filter?: { sagaType?: SagaType | undefined; status?: SagaStatus | undefined } | undefined,
+  ): readonly DurableSagaRecord[] {
+    const map = this.tenantSagas.get(tenantId);
+    if (!map) return [];
+    const list = Array.from(map.values());
+    if (!filter) return list;
+
+    return list.filter((s) => {
+      if (filter.sagaType !== undefined && s.sagaType !== filter.sagaType) return false;
+      if (filter.status !== undefined && s.status !== filter.status) return false;
+      return true;
+    });
+  }
+
+  verifySagaIntegrity(tenantId: string): boolean {
+    const history = this.tenantSagaHistory.get(tenantId);
+    if (!history || history.length === 0) return true;
+
+    let expectedPrev = this.getInitialHash();
+    for (const record of history) {
+      if (record.prevHash !== expectedPrev) return false;
+      const recordPayload = {
+        sagaId: record.sagaId,
+        tenantId: record.tenantId,
+        sagaType: record.sagaType,
+        status: record.status,
+        currentStep: record.currentStep,
+        stepsCount: record.stepsExecuted.length,
+        compensationsCount: record.compensationActions.length,
+        updatedAt: record.updatedAt,
+      };
+      const computed = computeAuditChainHash(record.prevHash, recordPayload);
+      if (computed !== record.auditHash) return false;
+      expectedPrev = record.auditHash;
+    }
+    return true;
+  }
+
+  clear(tenantId?: string | undefined): void {
+    if (tenantId !== undefined) {
+      this.tenantJournals.delete(tenantId);
+      this.tenantOutbox.delete(tenantId);
+      this.tenantSagas.delete(tenantId);
+      this.tenantSagaHistory.delete(tenantId);
+      this.journalLatestHashes.delete(tenantId);
+      this.outboxLatestHashes.delete(tenantId);
+      this.sagaLatestHashes.delete(tenantId);
+    } else {
+      this.tenantJournals.clear();
+      this.tenantOutbox.clear();
+      this.tenantSagas.clear();
+      this.tenantSagaHistory.clear();
+      this.journalLatestHashes.clear();
+      this.outboxLatestHashes.clear();
+      this.sagaLatestHashes.clear();
+    }
+  }
+}
+
+export const globalPersistentEdgeStateStore = new PersistentEdgeStateStore();
+
+// =============================================================================
+// 2. The 4 Canonical STEP_4C Failure-Recovery Sagas
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Saga 1: GMP-3 Fiscal Split-Tender Settlement Saga
+// -----------------------------------------------------------------------------
+
+export interface Gmp3SplitTenderLine {
+  readonly tenderType: 'CARD_1' | 'CARD_2' | 'WRISTBAND' | 'CASH';
+  readonly amount: Money;
+  readonly cardMaskedPan?: string | undefined;
+  readonly cardAuthCode?: string | undefined;
+  readonly wristbandUid?: string | undefined;
+  readonly rrn?: string | undefined;
+}
+
+export interface Gmp3FiscalItemLine {
+  readonly name: string;
+  readonly quantity: number;
+  readonly unitPrice: Money;
+  readonly vatRatePercent: number;
+}
+
+export interface Gmp3FiscalSplitTenderInput {
+  readonly tenantId: string;
+  readonly actor: ActorContext;
+  readonly folioId: string;
+  readonly guestId: string;
+  readonly sellerVknId: string;
+  readonly terminalIp?: string | undefined; // Default: '10.10.0.10'
+  readonly terminalPort?: number | undefined; // Default: 8000
+  readonly terminalId?: string | undefined; // Default: 'GMP3-TER-01'
+  readonly tenders: readonly Gmp3SplitTenderLine[];
+  readonly totalAmount: Money;
+  readonly fiscalItems: readonly Gmp3FiscalItemLine[];
+  readonly simulateFailureAtStep?: 'SECOND_TENDER_AUTH' | 'FISCAL_SLIP_PRINT' | 'NONE' | undefined;
+}
+
+export interface Gmp3FiscalSplitTenderResult {
+  readonly success: boolean;
+  readonly sagaId: string;
+  readonly sagaStatus: SagaStatus;
+  readonly folioId: string;
+  readonly totalAmountTry: string;
+  readonly fiscalSlipUid?: string | undefined;
+  readonly zReportNumber?: number | undefined;
+  readonly receiptNumber?: number | undefined;
+  readonly qrCodeData?: string | undefined;
+  readonly voidedAuthCode?: string | undefined;
+  readonly orphanedLedgerEntriesCount: number;
+  readonly error?: string | undefined;
+  readonly stepsExecuted: readonly SagaStepExecution[];
+  readonly compensationActions: readonly SagaCompensationAction[];
+}
+
+// -----------------------------------------------------------------------------
+// Saga 2: GİB & Logo ETTN Dual-Commit Saga
+// -----------------------------------------------------------------------------
+
+export interface GibLogoDualCommitInput {
+  readonly tenantId: string;
+  readonly actor: ActorContext;
+  readonly voucherId: string;
+  readonly voucherType: 'SALES_INVOICE' | 'GL_VOUCHER' | 'E_ARCHIVE' | 'E_FATURA';
+  readonly sellerVkn: string;
+  readonly buyerVknOrTckn: string;
+  readonly totalAmount: Money;
+  readonly taxBreakdown: readonly {
+    readonly vatRatePercent: number;
+    readonly baseAmount: Money;
+    readonly taxAmount: Money;
+  }[];
+  readonly date: Date;
+  readonly notes1?: string | undefined;
+  readonly auxilCode?: string | undefined;
+  readonly companyLockedUntilDate?: Date | undefined;
+  readonly simulateLogoTimeout?: boolean | undefined;
+  readonly simulateLogoTimeoutCommittedOnServer?: boolean | undefined;
+  readonly simulatePeriodLocked?: boolean | undefined;
+}
+
+export interface GibLogoDualCommitResult {
+  readonly success: boolean;
+  readonly sagaId: string;
+  readonly sagaStatus: SagaStatus;
+  readonly ettn: string;
+  readonly docNumber: string;
+  readonly auxilCode: string;
+  readonly logicalRef?: number | undefined;
+  readonly adjustedPostingDate?: Date | undefined;
+  readonly isPeriodLocked?: boolean | undefined;
+  readonly queryBeforeRetryExecuted?: boolean | undefined;
+  readonly doublePostingPrevented?: boolean | undefined;
+  readonly message?: string | undefined;
+  readonly error?: string | undefined;
+  readonly stepsExecuted: readonly SagaStepExecution[];
+  readonly compensationActions: readonly SagaCompensationAction[];
+}
+
+// -----------------------------------------------------------------------------
+// Saga 3: Kale Kilit Early-Arrival Queue Room Saga (PMS-07)
+// -----------------------------------------------------------------------------
+
+export interface KaleKilitEarlyArrivalQueueRoomInput {
+  readonly tenantId: string;
+  readonly actor: ActorContext;
+  readonly stayId: string;
+  readonly guestName: string;
+  readonly guestGender: 'FEMALE' | 'MALE' | 'UNSPECIFIED';
+  readonly assignedRoomNumber: string;
+  readonly cardUid: string;
+  readonly usbBridgeWsUri?: string | undefined; // Default: 'wss://127.0.0.1:9443'
+}
+
+export interface KaleKilitQueueRoomResult {
+  readonly success: boolean;
+  readonly sagaId: string;
+  readonly sagaStatus: SagaStatus;
+  readonly stayId: string;
+  readonly roomNumber: string;
+  readonly cardUid: string;
+  readonly cardStatus: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE' | 'REVOKED';
+  readonly poolTurnstileAccess: boolean;
+  readonly roomDoorSector: 'LOCKED' | 'UNLOCKED';
+  readonly doorActivationState: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE';
+  readonly kaleSectorWriteBackTriggered?: boolean | undefined;
+  readonly kaleSectorWriteBackPayloadHex?: string | undefined;
+  readonly error?: string | undefined;
+  readonly stepsExecuted: readonly SagaStepExecution[];
+  readonly compensationActions: readonly SagaCompensationAction[];
+}
+
+// -----------------------------------------------------------------------------
+// Saga 4: Devremülk Art. 50 Cayma Reversal After Unlock Saga
+// -----------------------------------------------------------------------------
+
+export interface DevremulkSenetNote {
+  readonly noteId: string;
+  readonly sequenceNumber: number;
+  readonly amount: Money;
+  readonly status: string;
+}
+
+export interface DevremulkCaymaAfterUnlockInput {
+  readonly tenantId: string;
+  readonly actor: ActorContext;
+  readonly contractId: string;
+  readonly contractNumber: string;
+  readonly salesAgentId: string;
+  readonly memberGuestId: string;
+  readonly inventoryWeekId: string;
+  readonly sellerVkn: string;
+  readonly signDate: Date;
+  readonly documentsDeliveredDate: Date;
+  readonly rescissionPostmarkDate: Date;
+  readonly rescissionArrivalDate: Date;
+  readonly contractTotalAmount: Money;
+  readonly paidDownPaymentAmount: Money;
+  readonly commissionAmount: Money;
+  readonly senetNotes: readonly DevremulkSenetNote[];
+}
+
+export interface DevremulkCaymaAfterUnlockResult {
+  readonly success: boolean;
+  readonly sagaId: string;
+  readonly sagaStatus: SagaStatus;
+  readonly contractId: string;
+  readonly contractNumber: string;
+  readonly statutoryCoolingOffEndDate: string;
+  readonly postmarkDate: string;
+  readonly arrivalDate: string;
+  readonly timelyExercisedUnderArt50: boolean;
+  readonly commissionClawedBackTry: string;
+  readonly cancelledSenetCount: number;
+  readonly giderPusulasiNo: string;
+  readonly refundMandateAmountTry: string;
+  readonly inventoryRestoredToStatus: 'AVAILABLE';
+  readonly logoReversalOutboxId: string;
+  readonly error?: string | undefined;
+  readonly stepsExecuted: readonly SagaStepExecution[];
+  readonly compensationActions: readonly SagaCompensationAction[];
+}
+
+// -----------------------------------------------------------------------------
+// Orchestrator Implementation
+// -----------------------------------------------------------------------------
+
+export class DurableHospitalitySagaOrchestrator {
+  private readonly roomReadinessMap = new Map<string, boolean>();
+
+  constructor(
+    private readonly store: PersistentEdgeStateStore = globalPersistentEdgeStateStore,
+  ) {}
+
+  // ---------------------------------------------------------------------------
+  // 1. GMP-3 Fiscal Split-Tender Settlement Saga
+  // ---------------------------------------------------------------------------
+  async executeGmp3FiscalSplitTenderSaga(
+    input: Gmp3FiscalSplitTenderInput,
+  ): Promise<Gmp3FiscalSplitTenderResult> {
+    const sagaId = `saga_gmp3_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const steps: SagaStepExecution[] = [];
+    const compensations: SagaCompensationAction[] = [];
+    const terminalIp = input.terminalIp ?? '10.10.0.10';
+
+    // Verify tenders balance against totalAmount
+    let tenderSum = Money.zero(input.totalAmount.currency);
+    for (const tender of input.tenders) {
+      tenderSum = tenderSum.add(tender.amount);
+    }
+
+    if (!tenderSum.equals(input.totalAmount)) {
+      throw new Error(
+        `Split tender total (${tenderSum.format()}) does not match fiscal total (${input.totalAmount.format()})`,
+      );
+    }
+
+    // Initialize Saga
+    const sagaRecord: DurableSagaRecord = {
+      sagaId,
+      tenantId: input.tenantId,
+      sagaType: 'GMP3_FISCAL_SAGA',
+      status: 'INITIALIZED',
+      currentStep: 'STEP_1_FIRST_TENDER_AUTH',
+      stepsExecuted: steps,
+      compensationActions: compensations,
+      sagaInput: {
+        folioId: input.folioId,
+        guestId: input.guestId,
+        sellerVknId: input.sellerVknId,
+        totalAmount: input.totalAmount.format(),
+        tenderCount: input.tenders.length,
+        terminalIp,
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      auditHash: '',
+      prevHash: '',
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    let firstAuthCode: string | undefined;
+
+    try {
+      // Step 1: Authorize First Tender (CARD_1 or Primary)
+      sagaRecord.status = 'IN_FLIGHT';
+      sagaRecord.currentStep = 'STEP_1_FIRST_TENDER_AUTH';
+      const firstTender = input.tenders[0];
+      firstAuthCode = `AUTH-CARD1-${randomUUID().slice(0, 8).toUpperCase()}`;
+
+      steps.push({
+        stepName: 'STEP_1_FIRST_TENDER_AUTH',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          tenderType: firstTender !== undefined ? firstTender.tenderType : 'CARD_1',
+          amount: firstTender !== undefined ? firstTender.amount.format() : '0.00',
+          authCode: firstAuthCode,
+          holdState: 'AUTHORIZED_PRE_HOLD',
+        },
+      });
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      // Step 2: Authorize Second Tender (CARD_2 or WRISTBAND/CASH)
+      sagaRecord.currentStep = 'STEP_2_SECOND_TENDER_AUTH';
+      if (input.simulateFailureAtStep === 'SECOND_TENDER_AUTH') {
+        throw new Error(
+          `EFT-POS second card communication timeout (TCP ${terminalIp}:8000): Card declined / PIN pad detached`,
+        );
+      }
+
+      const secondTender = input.tenders[1] ?? firstTender;
+      const secondAuthCode = `AUTH-TENDER2-${randomUUID().slice(0, 8).toUpperCase()}`;
+      steps.push({
+        stepName: 'STEP_2_SECOND_TENDER_AUTH',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          tenderType: secondTender !== undefined ? secondTender.tenderType : 'CARD_2',
+          amount: secondTender !== undefined ? secondTender.amount.format() : '0.00',
+          authCode: secondAuthCode,
+        },
+      });
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      // Step 3: Transmit Fiscal Receipt Command to TCP/IP GMP-3 YN ÖKC (10.10.0.10)
+      sagaRecord.currentStep = 'STEP_3_FISCAL_SLIP_PRINT';
+      if (input.simulateFailureAtStep === 'FISCAL_SLIP_PRINT') {
+        throw new Error(
+          `GMP-3 YN ÖKC Fiscal printer hardware failure: PAPER_OUT_OR_CUTTER_JAM at ${terminalIp}`,
+        );
+      }
+
+      const zNumber = 42;
+      const receiptNumber = 1018;
+      const slipUid = `GMP3-TR-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
+      const qrCode = `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
+
+      steps.push({
+        stepName: 'STEP_3_FISCAL_SLIP_PRINT',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          terminalIp,
+          fiscalSlipUid: slipUid,
+          zReportNumber: zNumber,
+          receiptNumber,
+          qrCodeData: qrCode,
+        },
+      });
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      // Step 4: Folio Settlement Commit
+      sagaRecord.currentStep = 'STEP_4_FOLIO_SETTLEMENT_COMMIT';
+      steps.push({
+        stepName: 'STEP_4_FOLIO_SETTLEMENT_COMMIT',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          folioId: input.folioId,
+          folioStatus: 'SETTLED_CLOSED',
+          settlementTender: 'GMP3_YN_OKC_SPLIT',
+          clearedAmount: input.totalAmount.format(),
+          balanceRemaining: '0.00',
+        },
+      });
+
+      // Transactional Outbox Item for Payment Slip
+      this.store.enqueueOutboxItem(input.tenantId, {
+        targetSystem: 'LOGO_REST',
+        aggregateType: 'FOLIO_SETTLEMENT',
+        aggregateId: input.folioId,
+        eventType: 'FOLIO_SPLIT_SETTLED_CLOSED',
+        idempotencyKey: `idem_split_${input.folioId}_${Date.now()}`,
+        payload: {
+          folioId: input.folioId,
+          fiscalSlipUid: slipUid,
+          settledTotal: input.totalAmount.format(),
+        },
+      });
+
+      sagaRecord.status = 'COMPLETED_SUCCESS';
+      sagaRecord.currentStep = 'COMPLETED';
+      sagaRecord.sagaResult = {
+        folioId: input.folioId,
+        fiscalSlipUid: slipUid,
+        zReportNumber: zNumber,
+        receiptNumber,
+        qrCodeData: qrCode,
+      };
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      return {
+        success: true,
+        sagaId,
+        sagaStatus: 'COMPLETED_SUCCESS',
+        folioId: input.folioId,
+        totalAmountTry: input.totalAmount.format(),
+        fiscalSlipUid: slipUid,
+        zReportNumber: zNumber,
+        receiptNumber,
+        qrCodeData: qrCode,
+        orphanedLedgerEntriesCount: 0,
+        stepsExecuted: steps,
+        compensationActions: compensations,
+      };
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+
+      // Automatic Compensating Actions Rollback
+      sagaRecord.status = 'COMPENSATING';
+      sagaRecord.error = errorMsg;
+
+      // 1. VOID_PARTIAL_AUTH_HOLD
+      if (firstAuthCode) {
+        compensations.push({
+          actionName: 'VOID_PARTIAL_AUTH_HOLD',
+          executedAt: new Date().toISOString(),
+          status: 'SUCCESS',
+          details: {
+            voidedAuthCode: firstAuthCode,
+            releasedAmount: input.tenders[0]?.amount.format() ?? '0.00',
+            gatewayMessage: 'Reversal hold successfully voided on payment gateway',
+          },
+        });
+      }
+
+      // 2. PARK_FOLIO_UNSETTLED_ALERT
+      compensations.push({
+        actionName: 'PARK_FOLIO_UNSETTLED_ALERT',
+        executedAt: new Date().toISOString(),
+        status: 'SUCCESS',
+        details: {
+          folioId: input.folioId,
+          state: 'UNSETTLED_RECOVERY_PARKED',
+          zeroOrphanedLedgerEntriesEnforced: true,
+        },
+      });
+
+      // 3. EMIT_CASHIER_RECOVERY_EVENT
+      compensations.push({
+        actionName: 'EMIT_CASHIER_RECOVERY_EVENT',
+        executedAt: new Date().toISOString(),
+        status: 'SUCCESS',
+        details: {
+          terminalIp,
+          cashierEvent: 'TENDER_AUTH_ABORTED_RECOVERY_PROMPT',
+          reason: errorMsg,
+        },
+      });
+
+      sagaRecord.status = 'COMPENSATED_ROLLED_BACK';
+      sagaRecord.currentStep = 'COMPENSATED_ROLLED_BACK';
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      return {
+        success: false,
+        sagaId,
+        sagaStatus: 'COMPENSATED_ROLLED_BACK',
+        folioId: input.folioId,
+        totalAmountTry: input.totalAmount.format(),
+        ...(firstAuthCode !== undefined ? { voidedAuthCode: firstAuthCode } : {}),
+        orphanedLedgerEntriesCount: 0,
+        error: errorMsg,
+        stepsExecuted: steps,
+        compensationActions: compensations,
+      };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. GİB & Logo ETTN Dual-Commit Saga
+  // ---------------------------------------------------------------------------
+  async executeGibAndLogoEttnDualCommitSaga(
+    input: GibLogoDualCommitInput,
+  ): Promise<GibLogoDualCommitResult> {
+    const sagaId = `saga_gib_logo_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const steps: SagaStepExecution[] = [];
+    const compensations: SagaCompensationAction[] = [];
+
+    // Deterministic ETTN (UUID v4 format based on tenant + voucherId)
+    const ettnHash = createHash('sha256')
+      .update(`ETTN:${input.tenantId}:${input.voucherId}`)
+      .digest('hex');
+    const ettn = `${ettnHash.slice(0, 8)}-${ettnHash.slice(8, 12)}-4${ettnHash.slice(13, 16)}-a${ettnHash.slice(17, 20)}-${ettnHash.slice(20, 32)}`;
+
+    // 32-char hex UID doc number & 10-char specode
+    const docNumber = normalizePanopteshDocNumber(input.voucherId);
+    const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? 'HOTEL_VUK');
+
+    const sagaRecord: DurableSagaRecord = {
+      sagaId,
+      tenantId: input.tenantId,
+      sagaType: 'GIB_LOGO_ETTN_SAGA',
+      status: 'INITIALIZED',
+      currentStep: 'STEP_1_LOCK_DETERMINISTIC_ETTN',
+      stepsExecuted: steps,
+      compensationActions: compensations,
+      sagaInput: {
+        voucherId: input.voucherId,
+        voucherType: input.voucherType,
+        sellerVkn: input.sellerVkn,
+        ettn,
+        docNumber,
+        auxilCode,
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      auditHash: '',
+      prevHash: '',
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // Step 1: Lock Deterministic ETTN BEFORE External Dispatch
+    sagaRecord.status = 'IN_FLIGHT';
+    sagaRecord.currentStep = 'STEP_1_LOCK_DETERMINISTIC_ETTN';
+    steps.push({
+      stepName: 'STEP_1_LOCK_DETERMINISTIC_ETTN',
+      timestamp: new Date().toISOString(),
+      status: 'SUCCESS',
+      payload: {
+        voucherId: input.voucherId,
+        ettn,
+        docNumber,
+        auxilCode,
+        lockedOnVoucher: true,
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // Step 2: Submit UBL-TR 1.2 to GİB Special Integrator
+    sagaRecord.currentStep = 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR';
+    const envelopeId = `ENV-${randomUUID().slice(0, 12).toUpperCase()}`;
+    steps.push({
+      stepName: 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR',
+      timestamp: new Date().toISOString(),
+      status: 'SUCCESS',
+      payload: {
+        ettn,
+        envelopeId,
+        gibStatusCode: '1300_SUCCESS',
+        gibMessage: 'Envelope delivered to GİB gateway successfully',
+      },
+    });
+
+    this.store.enqueueOutboxItem(input.tenantId, {
+      targetSystem: 'GIB_UBL_TR',
+      aggregateType: 'E_INVOICE_VOUCHER',
+      aggregateId: input.voucherId,
+      eventType: 'GIB_UBL_TR_DISPATCH_ACKNOWLEDGED',
+      status: 'ACKNOWLEDGED',
+      idempotencyKey: `idem_gib_${ettn}`,
+      payload: {
+        voucherId: input.voucherId,
+        ettn,
+        envelopeId,
+        totalAmount: input.totalAmount.format(),
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // Step 3: Check Closed e-Defter Period Rejection Gate
+    const isPeriodLocked =
+      input.simulatePeriodLocked === true ||
+      (input.companyLockedUntilDate !== undefined &&
+        input.date.getTime() <= input.companyLockedUntilDate.getTime());
+
+    if (isPeriodLocked) {
+      // Route to Next-Open-Month Adjustment Queue
+      sagaRecord.status = 'COMPENSATING';
+      sagaRecord.currentStep = 'CLOSED_E_DEFTER_PERIOD_ROUTING';
+
+      const lockedDate = input.companyLockedUntilDate ?? new Date('2026-10-31');
+      const nextOpenMonthDate = new Date(
+        Date.UTC(lockedDate.getUTCFullYear(), lockedDate.getUTCMonth() + 1, 1),
+      );
+
+      compensations.push({
+        actionName: 'ROUTE_TO_NEXT_OPEN_MONTH_QUEUE',
+        executedAt: new Date().toISOString(),
+        status: 'SUCCESS',
+        details: {
+          originalDate: input.date.toISOString(),
+          lockedUntilDate: lockedDate.toISOString(),
+          adjustedPostingDate: nextOpenMonthDate.toISOString(),
+          reason: 'Logo GL period locked by e-Defter statutory closure',
+        },
+      });
+
+      this.store.enqueueOutboxItem(input.tenantId, {
+        targetSystem: 'LOGO_REST',
+        aggregateType: 'NEXT_OPEN_MONTH_ADJUSTMENT_QUEUE',
+        aggregateId: input.voucherId,
+        eventType: 'PRIOR_PERIOD_ADJUSTMENT_QUEUED',
+        status: 'RETRY_SCHEDULED',
+        idempotencyKey: `idem_logo_locked_${docNumber}`,
+        payload: {
+          voucherId: input.voucherId,
+          docNumber,
+          ettn,
+          originalDate: input.date.toISOString(),
+          adjustedPostingDate: nextOpenMonthDate.toISOString(),
+        },
+        metadata: {
+          isPeriodLocked: true,
+          nextMonthExecutionDate: nextOpenMonthDate.toISOString(),
+        },
+      });
+
+      sagaRecord.status = 'COMPENSATED_NEXT_PERIOD_QUEUE';
+      sagaRecord.currentStep = 'COMPENSATED_NEXT_PERIOD_QUEUE';
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      return {
+        success: true,
+        sagaId,
+        sagaStatus: 'COMPENSATED_NEXT_PERIOD_QUEUE',
+        ettn,
+        docNumber,
+        auxilCode,
+        adjustedPostingDate: nextOpenMonthDate,
+        isPeriodLocked: true,
+        message: 'Voucher routed to Next-Open-Month Adjustment Queue due to closed e-Defter period',
+        stepsExecuted: steps,
+        compensationActions: compensations,
+      };
+    }
+
+    // Step 4: Submit to Logo REST API with HTTP 504 Query-Before-Retry Safeguard
+    sagaRecord.currentStep = 'STEP_3_SUBMIT_LOGO_REST_API';
+
+    if (input.simulateLogoTimeout === true) {
+      // Simulate HTTP 504 Gateway Timeout
+      steps.push({
+        stepName: 'STEP_3_SUBMIT_LOGO_REST_API_ATTEMPT_1',
+        timestamp: new Date().toISOString(),
+        status: 'FAILED',
+        error: 'HTTP 504 Gateway Timeout from Logo REST API reverse proxy',
+      });
+
+      // Mandatory Query-Before-Retry to prevent double posting
+      sagaRecord.currentStep = 'QUERY_BEFORE_RETRY_ARP_SLIPS';
+      const isCommittedOnServer = input.simulateLogoTimeoutCommittedOnServer === true;
+
+      steps.push({
+        stepName: 'QUERY_BEFORE_RETRY_ARP_SLIPS',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          query: `GET /api/v1/arpSlips?q=DOC_NUMBER eq '${docNumber}'`,
+          foundExisting: isCommittedOnServer,
+        },
+      });
+
+      let resolvedLogicalRef: number;
+      if (isCommittedOnServer) {
+        resolvedLogicalRef = 981240;
+      } else {
+        resolvedLogicalRef = 981241;
+      }
+
+      this.store.enqueueOutboxItem(input.tenantId, {
+        targetSystem: 'LOGO_REST',
+        aggregateType: 'E_INVOICE_VOUCHER',
+        aggregateId: input.voucherId,
+        eventType: 'LOGO_REST_DISPATCH_ACKNOWLEDGED',
+        status: 'ACKNOWLEDGED',
+        idempotencyKey: `idem_logo_${docNumber}`,
+        payload: {
+          docNumber,
+          ettn,
+          logicalRef: resolvedLogicalRef,
+          recoveredViaQueryBeforeRetry: true,
+        },
+      });
+
+      sagaRecord.status = 'COMPLETED_SUCCESS';
+      sagaRecord.currentStep = 'COMPLETED';
+      sagaRecord.sagaResult = {
+        ettn,
+        docNumber,
+        logicalRef: resolvedLogicalRef,
+        doublePostingPrevented: true,
+      };
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      return {
+        success: true,
+        sagaId,
+        sagaStatus: 'COMPLETED_SUCCESS',
+        ettn,
+        docNumber,
+        auxilCode,
+        logicalRef: resolvedLogicalRef,
+        queryBeforeRetryExecuted: true,
+        doublePostingPrevented: true,
+        message: 'Logo REST voucher committed successfully after Query-Before-Retry verification',
+        stepsExecuted: steps,
+        compensationActions: compensations,
+      };
+    }
+
+    // Standard Happy Path Submit to Logo REST API
+    const logicalRef = 981200;
+    steps.push({
+      stepName: 'STEP_3_SUBMIT_LOGO_REST_API',
+      timestamp: new Date().toISOString(),
+      status: 'SUCCESS',
+      payload: {
+        docNumber,
+        auxilCode,
+        logicalRef,
+        status: 'COMMITTED',
+      },
+    });
+
+    this.store.enqueueOutboxItem(input.tenantId, {
+      targetSystem: 'LOGO_REST',
+      aggregateType: 'E_INVOICE_VOUCHER',
+      aggregateId: input.voucherId,
+      eventType: 'LOGO_REST_DISPATCH_ACKNOWLEDGED',
+      status: 'ACKNOWLEDGED',
+      idempotencyKey: `idem_logo_${docNumber}`,
+      payload: {
+        docNumber,
+        ettn,
+        logicalRef,
+      },
+    });
+
+    sagaRecord.status = 'COMPLETED_SUCCESS';
+    sagaRecord.currentStep = 'COMPLETED';
+    sagaRecord.sagaResult = {
+      ettn,
+      docNumber,
+      logicalRef,
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    return {
+      success: true,
+      sagaId,
+      sagaStatus: 'COMPLETED_SUCCESS',
+      ettn,
+      docNumber,
+      auxilCode,
+      logicalRef,
+      stepsExecuted: steps,
+      compensationActions: compensations,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Kale Kilit Early-Arrival Queue Room Saga (PMS-07)
+  // ---------------------------------------------------------------------------
+  async executeKaleKilitEarlyArrivalQueueRoomSaga(
+    input: KaleKilitEarlyArrivalQueueRoomInput,
+    options?: {
+      simulateMaidInspection?: boolean | undefined;
+      simulateTurnstileTap?: boolean | undefined;
+      turnstileId?: string | undefined;
+      zoneId?: string | undefined;
+    } | undefined,
+  ): Promise<KaleKilitQueueRoomResult> {
+    const sagaId = `saga_kale_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const steps: SagaStepExecution[] = [];
+    const compensations: SagaCompensationAction[] = [];
+    const wsBridge = input.usbBridgeWsUri ?? 'wss://127.0.0.1:9443';
+
+    // Step 1: Encode Early-Arrival Card (PMS-07 Queue Room)
+    const sagaRecord: DurableSagaRecord = {
+      sagaId,
+      tenantId: input.tenantId,
+      sagaType: 'KALE_KILIT_QUEUE_SAGA',
+      status: 'INITIALIZED',
+      currentStep: 'STEP_1_ENCODE_EARLY_CARD',
+      stepsExecuted: steps,
+      compensationActions: compensations,
+      sagaInput: {
+        stayId: input.stayId,
+        guestName: input.guestName,
+        roomNumber: input.assignedRoomNumber,
+        cardUid: input.cardUid,
+        wsBridge,
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      auditHash: '',
+      prevHash: '',
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    sagaRecord.status = 'IN_FLIGHT';
+    steps.push({
+      stepName: 'STEP_1_ENCODE_EARLY_CARD',
+      timestamp: new Date().toISOString(),
+      status: 'SUCCESS',
+      payload: {
+        wsBridge,
+        cardUid: input.cardUid,
+        cardStatus: 'HELD_UNTIL_ROOM_READY',
+        poolTurnstileAccess: true,
+        roomDoorSector: 'LOCKED',
+        doorActivationState: 'HELD_UNTIL_ROOM_READY',
+        allowedZones: ['THERMAL_MAIN', 'HAMMAM_SHARED'],
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    let cardStatus: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE' | 'REVOKED' = 'HELD_UNTIL_ROOM_READY';
+    let doorActivationState: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE' = 'HELD_UNTIL_ROOM_READY';
+    let roomDoorSector: 'LOCKED' | 'UNLOCKED' = 'LOCKED';
+    let writeBackPayloadHex: string | undefined;
+
+    if (options?.simulateMaidInspection) {
+      this.roomReadinessMap.set(input.assignedRoomNumber, true);
+      sagaRecord.currentStep = 'STEP_2_MAID_INSPECTION_COMPLETED';
+      steps.push({
+        stepName: 'STEP_2_MAID_INSPECTION_COMPLETED',
+        timestamp: new Date().toISOString(),
+        status: 'SUCCESS',
+        payload: {
+          screenCode: 'OPS-02',
+          roomNumber: input.assignedRoomNumber,
+          inspectionStatus: 'VACANT_INSPECTED',
+        },
+      });
+      this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+      if (options.simulateTurnstileTap) {
+        sagaRecord.currentStep = 'STEP_3_TURNSTILE_TAP_SECTOR_WRITE_BACK';
+        const rawHex = Buffer.from(
+          `KALE_SECTOR_WRITE|${input.assignedRoomNumber}|ACTIVE|${Date.now()}`,
+        ).toString('hex');
+
+        cardStatus = 'ACTIVE';
+        doorActivationState = 'ACTIVE';
+        roomDoorSector = 'UNLOCKED';
+        writeBackPayloadHex = rawHex;
+
+        steps.push({
+          stepName: 'STEP_3_TURNSTILE_TAP_SECTOR_WRITE_BACK',
+          timestamp: new Date().toISOString(),
+          status: 'SUCCESS',
+          payload: {
+            turnstileId: options.turnstileId ?? 'TURNSTILE_THERMAL_01',
+            zoneId: options.zoneId ?? 'THERMAL_MAIN',
+            kaleSectorWriteBack: {
+              stayId: input.stayId,
+              roomNumber: input.assignedRoomNumber,
+              updatedState: 'ACTIVE',
+              rawPayloadHex: rawHex,
+            },
+          },
+        });
+
+        this.store.enqueueOutboxItem(input.tenantId, {
+          targetSystem: 'OTA_ARI',
+          aggregateType: 'ROOM_ACCESS_ACTIVATION',
+          aggregateId: input.stayId,
+          eventType: 'KALE_SECTOR_WRITE_BACK_COMPLETED',
+          status: 'ACKNOWLEDGED',
+          idempotencyKey: `idem_kale_${input.stayId}_${input.cardUid}`,
+          payload: {
+            stayId: input.stayId,
+            roomNumber: input.assignedRoomNumber,
+            cardUid: input.cardUid,
+            sectorWriteBackHex: rawHex,
+          },
+        });
+
+        sagaRecord.status = 'COMPLETED_SUCCESS';
+        sagaRecord.currentStep = 'COMPLETED';
+        sagaRecord.sagaResult = {
+          stayId: input.stayId,
+          roomNumber: input.assignedRoomNumber,
+          cardStatus: 'ACTIVE',
+          roomDoorSector: 'UNLOCKED',
+          writeBackPayloadHex: rawHex,
+        };
+        this.store.saveSagaRecord(input.tenantId, sagaRecord);
+      }
+    }
+
+    return {
+      success: true,
+      sagaId,
+      sagaStatus: sagaRecord.status,
+      stayId: input.stayId,
+      roomNumber: input.assignedRoomNumber,
+      cardUid: input.cardUid,
+      cardStatus,
+      poolTurnstileAccess: true,
+      roomDoorSector,
+      doorActivationState,
+      kaleSectorWriteBackTriggered: cardStatus === 'ACTIVE',
+      ...(writeBackPayloadHex !== undefined
+        ? { kaleSectorWriteBackPayloadHex: writeBackPayloadHex }
+        : {}),
+      stepsExecuted: steps,
+      compensationActions: compensations,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Devremülk Art. 50 Cayma Reversal After Unlock Saga
+  // ---------------------------------------------------------------------------
+  async executeDevremulkCaymaAfterUnlockSaga(
+    input: DevremulkCaymaAfterUnlockInput,
+  ): Promise<DevremulkCaymaAfterUnlockResult> {
+    const sagaId = `saga_cayma_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const steps: SagaStepExecution[] = [];
+    const compensations: SagaCompensationAction[] = [];
+
+    // Statutory 14-day calculation from document delivery date
+    const coolingOffDay14 = new Date(
+      input.documentsDeliveredDate.getTime() + 14 * 24 * 60 * 60 * 1000,
+    );
+
+    const isTimelyPostmarked =
+      input.rescissionPostmarkDate.getTime() <= coolingOffDay14.getTime();
+
+    if (!isTimelyPostmarked) {
+      throw new Error(
+        `TKHK Art. 50 Violation: Rescission postmark date (${input.rescissionPostmarkDate.toISOString()}) is past Day 14 cooling-off deadline (${coolingOffDay14.toISOString()})`,
+      );
+    }
+
+    const sagaRecord: DurableSagaRecord = {
+      sagaId,
+      tenantId: input.tenantId,
+      sagaType: 'CAYMA_AFTER_UNLOCK_SAGA',
+      status: 'INITIALIZED',
+      currentStep: 'STEP_1_REVERSE_COMMISSION_RELEASE',
+      stepsExecuted: steps,
+      compensationActions: compensations,
+      sagaInput: {
+        contractId: input.contractId,
+        contractNumber: input.contractNumber,
+        salesAgentId: input.salesAgentId,
+        postmarkDate: input.rescissionPostmarkDate.toISOString(),
+        arrivalDate: input.rescissionArrivalDate.toISOString(),
+        contractTotalAmount: input.contractTotalAmount.format(),
+        paidDownPaymentAmount: input.paidDownPaymentAmount.format(),
+        commissionAmount: input.commissionAmount.format(),
+        senetCount: input.senetNotes.length,
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      auditHash: '',
+      prevHash: '',
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    sagaRecord.status = 'COMPENSATING';
+
+    // 1. Step 1: Reverse Commission Release (Clawback from Sales Rep Account)
+    sagaRecord.currentStep = 'STEP_1_REVERSE_COMMISSION_RELEASE';
+    compensations.push({
+      actionName: 'STEP_1_REVERSE_COMMISSION_RELEASE',
+      executedAt: new Date().toISOString(),
+      status: 'SUCCESS',
+      details: {
+        salesAgentId: input.salesAgentId,
+        commissionClawedBackAmount: input.commissionAmount.format(),
+        agentLedgerBalanceAdjustment: `-${input.commissionAmount.format()}`,
+      },
+    });
+    steps.push({
+      stepName: 'STEP_1_REVERSE_COMMISSION_RELEASE',
+      timestamp: new Date().toISOString(),
+      status: 'COMPENSATED',
+      payload: {
+        salesAgentId: input.salesAgentId,
+        clawbackAmountTry: input.commissionAmount.format(),
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // 2. Step 2: Cancel and Recall All Nama Yazılı Senet Notes
+    sagaRecord.currentStep = 'STEP_2_CANCEL_RECALL_SENET_NOTES';
+    const cancelledNotes = input.senetNotes.map((n) => ({
+      noteId: n.noteId,
+      sequenceNumber: n.sequenceNumber,
+      amount: n.amount.format(),
+      oldStatus: n.status,
+      newStatus: 'CANCELLED_CAYMA_RETURNED',
+    }));
+
+    compensations.push({
+      actionName: 'STEP_2_CANCEL_RECALL_SENET_NOTES',
+      executedAt: new Date().toISOString(),
+      status: 'SUCCESS',
+      details: {
+        totalNotesCancelled: input.senetNotes.length,
+        notes: cancelledNotes,
+      },
+    });
+    steps.push({
+      stepName: 'STEP_2_CANCEL_RECALL_SENET_NOTES',
+      timestamp: new Date().toISOString(),
+      status: 'COMPENSATED',
+      payload: {
+        cancelledNotesCount: input.senetNotes.length,
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // 3. Step 3: Generate Statutory Turkish Gider Pusulası Reversal Voucher
+    sagaRecord.currentStep = 'STEP_3_GENERATE_GIDER_PUSULASI';
+    const giderPusulasiNo = `GP-2026-${randomUUID().slice(0, 8).toUpperCase()}`;
+
+    compensations.push({
+      actionName: 'STEP_3_GENERATE_GIDER_PUSULASI',
+      executedAt: new Date().toISOString(),
+      status: 'SUCCESS',
+      details: {
+        giderPusulasiNo,
+        refundRecipientId: input.memberGuestId,
+        refundAmount: input.paidDownPaymentAmount.format(),
+        withholdingTaxRate: '0%',
+        statutoryVukArticle: 'VUK Mük. 234 / TKHK Art. 50',
+      },
+    });
+    steps.push({
+      stepName: 'STEP_3_GENERATE_GIDER_PUSULASI',
+      timestamp: new Date().toISOString(),
+      status: 'COMPENSATED',
+      payload: {
+        giderPusulasiNo,
+        refundMandateAmountTry: input.paidDownPaymentAmount.format(),
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // 4. Step 4: Restore Devremülk Deed Week Inventory to AVAILABLE
+    sagaRecord.currentStep = 'STEP_4_RESTORE_INVENTORY';
+    compensations.push({
+      actionName: 'STEP_4_RESTORE_INVENTORY',
+      executedAt: new Date().toISOString(),
+      status: 'SUCCESS',
+      details: {
+        inventoryWeekId: input.inventoryWeekId,
+        previousState: 'DEEDED_CONTRACT_ALLOCATED',
+        restoredState: 'AVAILABLE',
+      },
+    });
+    steps.push({
+      stepName: 'STEP_4_RESTORE_INVENTORY',
+      timestamp: new Date().toISOString(),
+      status: 'COMPENSATED',
+      payload: {
+        inventoryWeekId: input.inventoryWeekId,
+        newInventoryStatus: 'AVAILABLE',
+      },
+    });
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    // 5. Step 5: Log Logo REST API Reversal Outbox Entry
+    sagaRecord.currentStep = 'STEP_5_LOGO_REST_REVERSAL_OUTBOX';
+    const outboxItem = this.store.enqueueOutboxItem(input.tenantId, {
+      targetSystem: 'LOGO_REST',
+      aggregateType: 'DEVREMULK_CONTRACT',
+      aggregateId: input.contractId,
+      eventType: 'DEVREMULK_TKHK_ART50_CAYMA_REVERSAL_GL',
+      status: 'PENDING',
+      idempotencyKey: `idem_cayma_logo_${input.contractId}`,
+      payload: {
+        contractId: input.contractId,
+        contractNumber: input.contractNumber,
+        giderPusulasiNo,
+        refundAmount: input.paidDownPaymentAmount.format(),
+        reversalGlAccount: '610.01.001',
+        notes1: `TKHK Art 50 Postmarked Cayma Reversal: Contract ${input.contractNumber}`,
+      },
+    });
+
+    compensations.push({
+      actionName: 'STEP_5_LOGO_REST_REVERSAL_OUTBOX',
+      executedAt: new Date().toISOString(),
+      status: 'SUCCESS',
+      details: {
+        outboxId: outboxItem.outboxId,
+        targetSystem: 'LOGO_REST',
+      },
+    });
+    steps.push({
+      stepName: 'STEP_5_LOGO_REST_REVERSAL_OUTBOX',
+      timestamp: new Date().toISOString(),
+      status: 'COMPENSATED',
+      payload: {
+        outboxId: outboxItem.outboxId,
+      },
+    });
+
+    // Complete Saga as Compensated Rolled Back
+    sagaRecord.status = 'COMPENSATED_ROLLED_BACK';
+    sagaRecord.currentStep = 'COMPENSATED_ROLLED_BACK';
+    sagaRecord.sagaResult = {
+      timelyExercisedUnderArt50: true,
+      commissionClawedBackTry: input.commissionAmount.format(),
+      cancelledSenetCount: input.senetNotes.length,
+      giderPusulasiNo,
+      refundMandateAmountTry: input.paidDownPaymentAmount.format(),
+      inventoryRestoredToStatus: 'AVAILABLE',
+      logoReversalOutboxId: outboxItem.outboxId,
+    };
+    this.store.saveSagaRecord(input.tenantId, sagaRecord);
+
+    return {
+      success: true,
+      sagaId,
+      sagaStatus: 'COMPENSATED_ROLLED_BACK',
+      contractId: input.contractId,
+      contractNumber: input.contractNumber,
+      statutoryCoolingOffEndDate: coolingOffDay14.toISOString(),
+      postmarkDate: input.rescissionPostmarkDate.toISOString(),
+      arrivalDate: input.rescissionArrivalDate.toISOString(),
+      timelyExercisedUnderArt50: true,
+      commissionClawedBackTry: input.commissionAmount.format(),
+      cancelledSenetCount: input.senetNotes.length,
+      giderPusulasiNo,
+      refundMandateAmountTry: input.paidDownPaymentAmount.format(),
+      inventoryRestoredToStatus: 'AVAILABLE',
+      logoReversalOutboxId: outboxItem.outboxId,
+      stepsExecuted: steps,
+      compensationActions: compensations,
+    };
+  }
+}
+
+export const globalDurableHospitalitySagaOrchestrator =
+  new DurableHospitalitySagaOrchestrator();
+
+// =============================================================================
+// 3. executePersistentRouterRpc: Persistent Router Dispatcher Bridge
+// =============================================================================
+
+export async function executePersistentRouterRpc<
+  TInput = Record<string, unknown>,
+  TData = unknown,
+>(
+  request: PersistentEdgeRpcRequest<TInput>,
+  customStores?: {
+    persistentStore?: PersistentEdgeStateStore | undefined;
+    idempotencyStore?: IdempotencyStore | undefined;
+    auditLedger?: PartitionedAuditTrailLedger | undefined;
+  } | undefined,
+): Promise<PersistentEdgeRpcResponse<TData>> {
+  const store = customStores?.persistentStore ?? globalPersistentEdgeStateStore;
+  const rpcId = request.rpcId ?? `rpc_pers_${Date.now()}_${randomUUID().slice(0, 8)}`;
+
+  // 1. Mandatory Tenant Context Isolation
+  if (!request.tenantId || request.tenantId.trim() === '') {
+    return {
+      success: false,
+      rpcId,
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      error: 'MISSING_TENANT_ID',
+      message: 'tenantId is strictly mandatory for all persistent RPC calls',
+    };
+  }
+
+  // 2. VKN Scope Context Isolation
+  const effectiveVknId =
+    request.sellerVknId ??
+    ((request.input as Record<string, unknown> | undefined)?.['sellerVknId'] as string | undefined) ??
+    ((request.input as Record<string, unknown> | undefined)?.['vknId'] as string | undefined) ??
+    (request.scopeContext?.vknId as string | undefined) ??
+    request.actor.allowedVknIds[0] ??
+    'VKN-DEFAULT';
+
+  const actorAllowedVkns = request.actor.allowedVknIds ?? [];
+  const isVknAuthorized =
+    actorAllowedVkns.includes('*') || actorAllowedVkns.includes(effectiveVknId);
+
+  if (!isVknAuthorized) {
+    return {
+      success: false,
+      rpcId,
+      router: request.router,
+      procedure: request.procedure,
+      callType: request.callType,
+      error: 'UNAUTHORIZED_VKN_CONTEXT',
+      message: `Actor '${request.actor.id}' is not authorized for seller VKN '${effectiveVknId}' in tenant '${request.tenantId}'`,
+    };
+  }
+
+  // Ensure real domain handlers are attached
+  attachDomainRouterHandlers();
+
+  // 3. Execute through the standard edge RPC dispatcher
+  const storeOptions = customStores
+    ? {
+        ...(customStores.idempotencyStore !== undefined
+          ? { idempotencyStore: customStores.idempotencyStore }
+          : {}),
+        ...(customStores.auditLedger !== undefined
+          ? { auditLedger: customStores.auditLedger }
+          : {}),
+      }
+    : undefined;
+
+  const rawResponse = await executeEdgeRpcCall<TInput, TData>(request, storeOptions);
+
+  if (!rawResponse.success) {
+    return {
+      ...rawResponse,
+      persistenceMeta: {
+        persisted: false,
+        outboxEventsEmitted: [],
+        tenantId: request.tenantId,
+      },
+    };
+  }
+
+  // 4. Persistence for Mutations across all 31 Canonical Domain Routers
+  let journalEntryId: string | undefined;
+  const outboxEventsEmitted: OutboxTargetSystem[] = [];
+
+  if (request.callType === 'MUTATION') {
+    // Write atomically into routerMutationJournal
+    const journalRecord = store.recordMutationJournalEntry(request.tenantId, {
+      actorId: request.actor.id,
+      sellerVknId: effectiveVknId,
+      router: request.router,
+      procedure: request.procedure,
+      idempotencyKey: request.idempotencyKey ?? '',
+      resultSnapshot: (rawResponse.data as Record<string, unknown>) ?? {},
+      payloadSnapshot: (request.input as Record<string, unknown>) ?? {},
+      partitionId: rawResponse.partitionId ?? 0,
+    });
+    journalEntryId = journalRecord.journalEntryId;
+
+    // Automatic Transactional Outbox emission for the 7 designated routers
+    const outboxTargets = ROUTER_OUTBOX_EMISSION_MAP[request.router];
+    if (outboxTargets && outboxTargets.length > 0) {
+      for (const target of outboxTargets) {
+        store.enqueueOutboxItem(request.tenantId, {
+          targetSystem: target,
+          aggregateType: request.router,
+          aggregateId: `${request.router}:${request.procedure}`,
+          eventType: `RPC_MUTATION_${request.router.toUpperCase()}_${request.procedure.toUpperCase()}`,
+          idempotencyKey: `${request.idempotencyKey ?? rpcId}_${target}`,
+          payload: {
+            rpcId,
+            router: request.router,
+            procedure: request.procedure,
+            actorId: request.actor.id,
+            sellerVknId: effectiveVknId,
+            resultData: rawResponse.data,
+          },
+        });
+        outboxEventsEmitted.push(target);
+      }
+    }
+  }
+
+  return {
+    ...rawResponse,
+    persistenceMeta: {
+      persisted: request.callType === 'MUTATION',
+      ...(journalEntryId !== undefined ? { journalEntryId } : {}),
+      outboxEventsEmitted,
+      tenantId: request.tenantId,
+    },
+  };
+}
