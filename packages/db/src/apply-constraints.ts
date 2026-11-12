@@ -132,6 +132,9 @@ $$;`);
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'metric_eval_ro') THEN
         CREATE ROLE metric_eval_ro WITH NOLOGIN;
     END IF;
+    GRANT USAGE ON SCHEMA public TO app_user, ai_view_definer, ai_copilot_ro, ai_stage_writer, metric_eval_ro;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO ai_view_definer, metric_eval_ro;
 END $$;`);
 
   statements.push(`ALTER ROLE metric_eval_ro SET statement_timeout = '2000ms';`);

@@ -14,6 +14,8 @@
     "test:root": "vitest run --config vitest.root.config.ts",
     "test:arch": "vitest run tests/arch/arch.test.ts",
     "start:portal": "pnpm --filter @panoptesh/web-enterprise run start:portal",
+    "start:cluster": "node scripts/start-alpha-cluster.mjs",
+    "db:rebuild-test": "node scripts/rebuild-test-db.mjs --live",
     "gate": "turbo run typecheck lint test"
   },
   "devDependencies": {
