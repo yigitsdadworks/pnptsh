@@ -25,4 +25,6 @@ export * from './reports/complete-32-report-families-engine.js';
 export * from './reports/statutory-document-generators.js';
 export * from './timeshare/devremulk-timeshare-engine.js';
 export * from './finance/triple-ledger-engine.js';
+export * from './simulation/narven-resort-seeder-and-day-simulator.js';
+
 

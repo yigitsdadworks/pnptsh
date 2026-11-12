@@ -3038,6 +3038,48 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8C. Narven Thermal Town Seeder & 24h Operational Day Simulation (/api/simulation/* or /simulation/*)
+      if (pathname.startsWith('/api/simulation/') || pathname.startsWith('/simulation/')) {
+        const { actor: reqActor } = resolveRequestActor(req);
+        const simSubpath = pathname.startsWith('/api/simulation/')
+          ? pathname.slice('/api/simulation/'.length)
+          : pathname.slice('/simulation/'.length);
+
+        const body = await parseRequestBody(req);
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/simulation/${simSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: {
+            ...(req.headers as Record<string, string | undefined>),
+            'x-panoptesh-actor-id': reqActor.id,
+            'x-panoptesh-role-code': reqActor.roleCode,
+            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
+            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
+          },
+          body,
+        });
+
+        const seqId = wsSeqCounter++;
+        const eventType =
+          simSubpath === 'run-24h-operational-day'
+            ? 'SIMULATION_24H_CYCLE_COMPLETED'
+            : 'NARVEN_RESORT_SEEDED';
+        gateway.sseHub.publish('god-view-telemetry', eventType, {
+          ws_seq_id: seqId,
+          simulationRoute: simSubpath,
+          actorId: reqActor.id,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
       // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
         const { actor: reqActor } = resolveRequestActor(req);

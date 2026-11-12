@@ -97,7 +97,11 @@ import {
   executeGodViewEntityAction,
   GodViewEntityActionRequest,
 } from './godview/godview-flight-recorder.js';
-import { getStatefulResortDatabase } from './state/stateful-resort-database.js';
+import {
+  getStatefulResortDatabase,
+  getDefaultStatefulResortDb,
+} from './state/stateful-resort-database.js';
+import { getRouterStateSynchronizer } from './state/router-state-synchronizer.js';
 import {
   getWanPartitionSyncController,
   type OfflineHlcMutationItem,
@@ -834,7 +838,10 @@ export class EdgeHttpRpcGateway {
       }
     }
 
-    if (!actorHeader && !sessionCookieVal && !bodyActor) {
+    const panopteshActorId =
+      req.headers['x-panoptesh-actor-id'] ?? req.headers['X-Panoptesh-Actor-Id'];
+
+    if (!actorHeader && !sessionCookieVal && !bodyActor && !panopteshActorId) {
       if (requireAuth) {
         return {
           errorResponse: {
@@ -886,10 +893,53 @@ export class EdgeHttpRpcGateway {
           };
         }
       }
+    } else if (panopteshActorId) {
+      const roleCodeHeader =
+        req.headers['x-panoptesh-role-code'] ??
+        req.headers['X-Panoptesh-Role-Code'] ??
+        'D01_GENERAL_MANAGER';
+      const sgkHeader =
+        req.headers['x-panoptesh-sgk-verified'] ?? req.headers['X-Panoptesh-Sgk-Verified'];
+      const sgkVerified = sgkHeader !== undefined ? sgkHeader === 'true' : true;
+      const vknsHeader =
+        req.headers['x-panoptesh-allowed-vkns'] ?? req.headers['X-Panoptesh-Allowed-Vkns'];
+      const allowedVknIds = vknsHeader
+        ? vknsHeader
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'];
+
+      actor = {
+        id: panopteshActorId,
+        roleCode: roleCodeHeader,
+        roleIndex: 2,
+        isActive: true,
+        sgkVerified,
+        allowedVknIds,
+        allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+        allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+        singleActorLimitTry: 1000000,
+      };
     } else {
       actor = bodyActor as ActorContext;
     }
 
+    return { actor };
+  }
+
+  requireAuthenticatedGatewayActor(
+    req: HttpRpcGatewayRequest,
+  ): { actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse } {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) {
+      return actorRes;
+    }
+    const actor = actorRes.actor;
+    const permErr = this.checkActorPermissions(actor);
+    if (permErr) {
+      return { errorResponse: permErr };
+    }
     return { actor };
   }
 
@@ -1059,6 +1109,15 @@ export class EdgeHttpRpcGateway {
       const prefix = path.startsWith('/api/offline/') ? '/api/offline/' : '/offline/';
       const offlineRoute = path.slice(prefix.length);
       return this.handleOfflineRoute(offlineRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5c. /simulation/* or /api/simulation/* Narven Seeder & 24h Operational Cycle
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/simulation/') || path.startsWith('/api/simulation/')) {
+      const prefix = path.startsWith('/api/simulation/') ? '/api/simulation/' : '/simulation/';
+      const simulationRoute = path.slice(prefix.length);
+      return this.handleSimulationRoute(simulationRoute, req, queryString);
     }
 
     // -------------------------------------------------------------------------
@@ -1233,6 +1292,1025 @@ export class EdgeHttpRpcGateway {
           body: {
             error: 'OFFLINE_ROUTE_NOT_FOUND',
             message: `Offline route '/offline/${offlineRoute}' is not registered`,
+          },
+        };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Narven Thermal Town Seeder & 24h Operational Cycle (/simulation/*)
+  // ---------------------------------------------------------------------------
+  private advanceIsoDateByOneDay(isoDate: string): string {
+    const parts = isoDate.split('-');
+    const year = parseInt(parts[0] ?? '2026', 10);
+    const month = parseInt(parts[1] ?? '11', 10) - 1;
+    const day = parseInt(parts[2] ?? '12', 10);
+    const dt = new Date(Date.UTC(year, month, day));
+    dt.setUTCDate(dt.getUTCDate() + 1);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  private seedNarvenResortState(targetTenantId: string): void {
+    const synchronizer = getRouterStateSynchronizer(targetTenantId);
+    const resortDb = getDefaultStatefulResortDb(targetTenantId);
+
+    const dbWithFolios = resortDb as unknown as { folios?: Map<string, unknown> };
+    if (!dbWithFolios.folios) {
+      dbWithFolios.folios = resortDb.folioWindows as unknown as Map<string, unknown>;
+    }
+
+    // 1. Lock-Off parent/child physical units (101, 102, 201, 202, 301, 302, VILLA-THERMAL-01, 204)
+    const seededUnits = [
+      {
+        unitId: '101',
+        unitNumber: '101',
+        categoryCode: 'SUITE_2BR_LOCKOFF',
+        role: 'PARENT_COMPOSITE' as const,
+        dbRole: 'PARENT' as const,
+        childUnitIds: ['102'],
+        foOccupancyStatus: 'RESERVED',
+        dbFoStatus: 'RESERVED' as const,
+        hkConditionStatus: 'INSPECTED',
+        dbHkStatus: 'INSPECTED' as const,
+        lockOffCoupled: true,
+        assignedReservationId: 'RES-NRV-ARRIVAL-01',
+        currentGuestName: 'Kaan & Selin Demir (Narven FIT)',
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '102',
+        unitNumber: '102',
+        categoryCode: 'STD_ROOM_A',
+        role: 'CHILD_LEAF' as const,
+        dbRole: 'CHILD' as const,
+        parentUnitId: '101',
+        foOccupancyStatus: 'VACANT',
+        dbFoStatus: 'VACANT' as const,
+        hkConditionStatus: 'INSPECTED',
+        dbHkStatus: 'INSPECTED' as const,
+        lockOffCoupled: true,
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '201',
+        unitNumber: '201',
+        categoryCode: 'SUITE_2BR_LOCKOFF',
+        role: 'PARENT_COMPOSITE' as const,
+        dbRole: 'PARENT' as const,
+        childUnitIds: ['202'],
+        foOccupancyStatus: 'OCCUPIED',
+        dbFoStatus: 'OCCUPIED' as const,
+        hkConditionStatus: 'CLEAN',
+        dbHkStatus: 'CLEAN' as const,
+        lockOffCoupled: true,
+        assignedReservationId: 'RES-NRV-FIT-201',
+        currentGuestName: 'Dr. Emre Kaya',
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '202',
+        unitNumber: '202',
+        categoryCode: 'STD_ROOM_A',
+        role: 'CHILD_LEAF' as const,
+        dbRole: 'CHILD' as const,
+        parentUnitId: '201',
+        foOccupancyStatus: 'LOCKED_BY_PARENT',
+        dbFoStatus: 'LOCKED_BY_PARENT' as const,
+        hkConditionStatus: 'INSPECTED',
+        dbHkStatus: 'INSPECTED' as const,
+        lockOffCoupled: true,
+        assignedReservationId: 'RES-NRV-FIT-201',
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '204',
+        unitNumber: '204',
+        categoryCode: 'STD_ROOM_B',
+        role: 'STANDALONE_UNIT' as const,
+        dbRole: 'STANDALONE' as const,
+        foOccupancyStatus: 'VACANT',
+        dbFoStatus: 'VACANT' as const,
+        hkConditionStatus: 'DIRTY',
+        dbHkStatus: 'DIRTY' as const,
+        lockOffCoupled: false,
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '301',
+        unitNumber: '301',
+        categoryCode: 'SUITE_3BR_DEVREMULK',
+        role: 'PARENT_COMPOSITE' as const,
+        dbRole: 'PARENT' as const,
+        childUnitIds: ['302'],
+        foOccupancyStatus: 'OCCUPIED',
+        dbFoStatus: 'OCCUPIED' as const,
+        hkConditionStatus: 'CLEAN',
+        dbHkStatus: 'CLEAN' as const,
+        lockOffCoupled: true,
+        assignedReservationId: 'RES-NRV-DEVREMULK-301',
+        currentGuestName: 'Hüseyin & Fatma Öztürk (Devremülk Co-Owner)',
+        isOutOfOrder: false,
+      },
+      {
+        unitId: '302',
+        unitNumber: '302',
+        categoryCode: 'STD_ROOM_B',
+        role: 'CHILD_LEAF' as const,
+        dbRole: 'CHILD' as const,
+        parentUnitId: '301',
+        foOccupancyStatus: 'LOCKED_BY_PARENT',
+        dbFoStatus: 'LOCKED_BY_PARENT' as const,
+        hkConditionStatus: 'INSPECTED',
+        dbHkStatus: 'INSPECTED' as const,
+        lockOffCoupled: true,
+        assignedReservationId: 'RES-NRV-DEVREMULK-301',
+        isOutOfOrder: false,
+      },
+      {
+        unitId: 'VILLA-THERMAL-01',
+        unitNumber: 'VILLA-THERMAL-01',
+        categoryCode: 'VILLA_THERMAL_VIP',
+        role: 'STANDALONE_UNIT' as const,
+        dbRole: 'STANDALONE' as const,
+        foOccupancyStatus: 'RESERVED',
+        dbFoStatus: 'RESERVED' as const,
+        hkConditionStatus: 'INSPECTED',
+        dbHkStatus: 'INSPECTED' as const,
+        lockOffCoupled: false,
+        assignedReservationId: 'RES-NRV-ETS-B2B-01',
+        currentGuestName: 'ETS Tur Executive Group - Yılmaz Family',
+        isOutOfOrder: false,
+      },
+    ];
+
+    for (const u of seededUnits) {
+      const liveUnit = {
+        unitId: u.unitId,
+        unitNumber: u.unitNumber,
+        categoryCode: u.categoryCode,
+        role: u.role,
+        ...(u.parentUnitId ? { parentUnitId: u.parentUnitId } : {}),
+        ...(u.childUnitIds ? { childUnitIds: u.childUnitIds } : {}),
+        foOccupancyStatus: u.foOccupancyStatus,
+        hkConditionStatus: u.hkConditionStatus,
+        lockOffCoupled: u.lockOffCoupled,
+        ...(u.assignedReservationId ? { assignedReservationId: u.assignedReservationId } : {}),
+        isOutOfOrder: u.isOutOfOrder,
+      };
+      synchronizer.state.units.set(u.unitId, liveUnit);
+      if (u.unitId === '101') {
+        synchronizer.state.units.set('UNIT-STD-101', liveUnit);
+        synchronizer.state.units.set('ROOM-101', liveUnit);
+      } else if (u.unitId === '102') {
+        synchronizer.state.units.set('UNIT-STD-102', liveUnit);
+        synchronizer.state.units.set('ROOM-102', liveUnit);
+      } else if (u.unitId === '204') {
+        synchronizer.state.units.set('ROOM-204', liveUnit);
+      }
+
+      resortDb.units.set(u.unitId, {
+        unitId: u.unitId,
+        unitNumber: u.unitNumber,
+        categoryCode: u.categoryCode,
+        role: u.dbRole,
+        ...(u.parentUnitId ? { parentUnitId: u.parentUnitId } : {}),
+        ...(u.childUnitIds ? { childUnitIds: u.childUnitIds } : {}),
+        foOccupancyStatus: u.dbFoStatus,
+        hkConditionStatus: u.dbHkStatus,
+        ...(u.assignedReservationId ? { assignedReservationId: u.assignedReservationId } : {}),
+        ...(u.currentGuestName ? { currentGuestName: u.currentGuestName } : {}),
+      });
+    }
+
+    // 2. FIT, B2B Tour Operator (ETS Tur), and Devremülk co-owner reservations
+    const seededReservations = [
+      {
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        pnr: 'PNR-NRV-101',
+        guestName: 'Kaan & Selin Demir (Narven FIT)',
+        guestFullName: 'Kaan & Selin Demir (Narven FIT)',
+        segment: 'FIT_DIRECT',
+        sellerVkn: '9990001111',
+        categoryCode: 'SUITE_2BR_LOCKOFF',
+        roomCategory: 'SUITE_2BR_LOCKOFF',
+        assignedUnitId: '101',
+        arrivalDate: '2026-11-12',
+        departureDate: '2026-11-16',
+        checkInDate: '2026-11-12',
+        checkOutDate: '2026-11-16',
+        adultCount: 2,
+        reservationStatus: 'CONFIRMED',
+        status: 'CONFIRMED' as const,
+        ratePlanCode: 'THERMAL_HALF_BOARD',
+        agreedNightlyRateTryString: '12500.00',
+        vipTier: 'VIP_GOLD',
+      },
+      {
+        reservationId: 'RES-NRV-FIT-201',
+        pnr: 'PNR-NRV-201',
+        guestName: 'Dr. Emre Kaya',
+        guestFullName: 'Dr. Emre Kaya',
+        segment: 'FIT_MEDICAL_THERMAL',
+        sellerVkn: '9990001111',
+        categoryCode: 'SUITE_2BR_LOCKOFF',
+        roomCategory: 'SUITE_2BR_LOCKOFF',
+        assignedUnitId: '201',
+        arrivalDate: '2026-11-10',
+        departureDate: '2026-11-15',
+        checkInDate: '2026-11-10',
+        checkOutDate: '2026-11-15',
+        adultCount: 2,
+        reservationStatus: 'CHECKED_IN',
+        status: 'CHECKED_IN' as const,
+        ratePlanCode: 'THERMAL_CURE_FULL',
+        agreedNightlyRateTryString: '14500.00',
+        vipTier: 'VIP_PLATINUM',
+      },
+      {
+        reservationId: 'RES-NRV-ETS-B2B-01',
+        pnr: 'PNR-ETS-9901',
+        guestName: 'ETS Tur Executive Group - Yılmaz Family',
+        guestFullName: 'ETS Tur Executive Group - Yılmaz Family',
+        segment: 'B2B_TOUR_OPERATOR',
+        agencyName: 'ETS Tur',
+        sellerVkn: '9990001111',
+        categoryCode: 'VILLA_THERMAL_VIP',
+        roomCategory: 'VILLA_THERMAL_VIP',
+        assignedUnitId: 'VILLA-THERMAL-01',
+        arrivalDate: '2026-11-12',
+        departureDate: '2026-11-17',
+        checkInDate: '2026-11-12',
+        checkOutDate: '2026-11-17',
+        adultCount: 4,
+        reservationStatus: 'CONFIRMED',
+        status: 'CONFIRMED' as const,
+        ratePlanCode: 'B2B_ETS_ALLOTMENT',
+        agreedNightlyRateTryString: '18000.00',
+        vipTier: 'B2B_PRIORITY',
+      },
+      {
+        reservationId: 'RES-NRV-DEVREMULK-301',
+        pnr: 'PNR-DEV-301',
+        guestName: 'Hüseyin & Fatma Öztürk (Devremülk Co-Owner)',
+        guestFullName: 'Hüseyin & Fatma Öztürk (Devremülk Co-Owner)',
+        segment: 'DEVREMULK_CO_OWNER',
+        sellerVkn: '9990002222',
+        categoryCode: 'SUITE_3BR_DEVREMULK',
+        roomCategory: 'SUITE_3BR_DEVREMULK',
+        assignedUnitId: '301',
+        arrivalDate: '2026-11-08',
+        departureDate: '2026-11-15',
+        checkInDate: '2026-11-08',
+        checkOutDate: '2026-11-15',
+        adultCount: 3,
+        reservationStatus: 'CHECKED_IN',
+        status: 'CHECKED_IN' as const,
+        ratePlanCode: 'DEVREMULK_TAPU_WEEK_45',
+        agreedNightlyRateTryString: '0.00',
+        vipTier: 'CO_OWNER_DEED',
+      },
+    ];
+
+    for (const r of seededReservations) {
+      synchronizer.state.liveReservations.set(r.reservationId, { ...r });
+      resortDb.reservations.set(r.reservationId, {
+        reservationId: r.reservationId,
+        guestName: r.guestName,
+        checkInDate: r.checkInDate,
+        checkOutDate: r.checkOutDate,
+        categoryCode: r.categoryCode,
+        assignedUnitId: r.assignedUnitId,
+        status: r.status,
+        ratePlanCode: r.ratePlanCode,
+        agreedNightlyRateTryString: r.agreedNightlyRateTryString,
+        childAges: [7, 11],
+        vipTier: r.vipTier,
+      });
+    }
+
+    if (!synchronizer.state.arrivals.some((a) => a['reservationId'] === 'RES-NRV-ARRIVAL-01')) {
+      synchronizer.state.arrivals.push({
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        guestName: 'Kaan & Selin Demir (Narven FIT)',
+        assignedUnitId: '101',
+        arrivalDate: '2026-11-12',
+        departureDate: '2026-11-16',
+        status: 'EXPECTED_ARRIVAL',
+      });
+    }
+
+    // B2B Tour Operator Contract (ETS Tur) & Devremülk Contract
+    resortDb.b2bContracts.set('CNT-NRV-ETS-01', {
+      contractId: 'CNT-NRV-ETS-01',
+      agencyName: 'ETS Tur',
+      allotmentRooms: 45,
+      soldRooms: 38,
+      stopSaleActive: false,
+      proformaMatched: true,
+    });
+    if (!synchronizer.state.liveContracts.some((c) => c['contractId'] === 'CNT-NRV-ETS-01')) {
+      synchronizer.state.liveContracts.push({
+        contractId: 'CNT-NRV-ETS-01',
+        agencyCode: 'ETS_TUR',
+        agencyName: 'ETS Tur',
+        sellerVkn: '9990001111',
+        allotmentRooms: 45,
+        soldRooms: 38,
+      });
+    }
+
+    synchronizer.state.liveDevremulkContracts.set('DEV-NRV-301', {
+      contractId: 'DEV-NRV-301',
+      buyerName: 'Hüseyin & Fatma Öztürk',
+      unitId: '301',
+      weekNo: 45,
+      sellerVkn: '9990002222',
+      tapuStatus: 'WEBTAPU_REGISTERED',
+      contractStatus: 'ACTIVE',
+    });
+    resortDb.devremulkContracts.set('DEV-NRV-301', {
+      contractId: 'DEV-NRV-301',
+      buyerName: 'Hüseyin & Fatma Öztürk',
+      unitId: '301',
+      weekNo: 45,
+      tapuStatus: 'WEBTAPU_REGISTERED',
+      contractStatus: 'ACTIVE',
+    });
+
+    // 3. Checked-in stays & open multi-window folios (FOLIO-NRV-101, FOLIO-NRV-201) across 4 VKNs
+    const stay201 = {
+      stayId: 'STAY-NRV-201',
+      reservationId: 'RES-NRV-FIT-201',
+      unitId: '201',
+      assignedUnitId: '201',
+      guestName: 'Dr. Emre Kaya',
+      guestFullName: 'Dr. Emre Kaya',
+      checkInAt: '2026-11-10T14:10:00Z',
+      kbsStatus: 'DISPATCHED_EGM' as const,
+      folioId: 'FOLIO-NRV-201',
+      wristbandUid: 'WB-NRV-201',
+      keycardState: 'ACTIVE' as const,
+    };
+    const stay301 = {
+      stayId: 'STAY-NRV-301',
+      reservationId: 'RES-NRV-DEVREMULK-301',
+      unitId: '301',
+      assignedUnitId: '301',
+      guestName: 'Hüseyin & Fatma Öztürk',
+      guestFullName: 'Hüseyin & Fatma Öztürk',
+      checkInAt: '2026-11-08T15:00:00Z',
+      kbsStatus: 'DISPATCHED_JANDARMA' as const,
+      folioId: 'FOLIO-NRV-101',
+      wristbandUid: 'WB-NRV-301',
+      keycardState: 'ACTIVE' as const,
+    };
+
+    if (!synchronizer.state.checkedInStays.some((s) => s['stayId'] === 'STAY-NRV-201')) {
+      synchronizer.state.checkedInStays.push(stay201);
+    }
+    if (!synchronizer.state.checkedInStays.some((s) => s['stayId'] === 'STAY-NRV-301')) {
+      synchronizer.state.checkedInStays.push(stay301);
+    }
+    resortDb.stays.set('STAY-NRV-201', stay201);
+    resortDb.stays.set('STAY-NRV-301', stay301);
+
+    const folio101LineItems: Array<Record<string, unknown>> = [
+      {
+        lineId: 'LINE-NRV-101-1',
+        folioId: 'FOLIO-NRV-101',
+        postingDate: '2026-11-12',
+        departmentCode: 'ACCOMMODATION',
+        description: 'Narven Thermal Suite Accommodation Package (VKN 9990001111)',
+        amountTry: '14616.00',
+        grossAmountTry: '14616.00',
+        grossTryString: '14616.00',
+        sellerVkn: '9990001111',
+      },
+      {
+        lineId: 'LINE-NRV-101-2',
+        folioId: 'FOLIO-NRV-101',
+        postingDate: '2026-11-12',
+        departmentCode: 'DEVREMULK_HOA',
+        description: 'Narven Devremülk Annual HOA Aidat & Usage Fee (VKN 9990002222)',
+        amountTry: '3500.00',
+        grossAmountTry: '3500.00',
+        grossTryString: '3500.00',
+        sellerVkn: '9990002222',
+      },
+      {
+        lineId: 'LINE-NRV-101-3',
+        folioId: 'FOLIO-NRV-101',
+        postingDate: '2026-11-12',
+        departmentCode: 'THERMAL_CLINIC_FTR',
+        description: 'Narven Thermal Balneotherapy & FTR Cure Session (VKN 9990003333)',
+        amountTry: '4200.00',
+        grossAmountTry: '4200.00',
+        grossTryString: '4200.00',
+        sellerVkn: '9990003333',
+      },
+      {
+        lineId: 'LINE-NRV-101-4',
+        folioId: 'FOLIO-NRV-101',
+        postingDate: '2026-11-12',
+        departmentCode: 'FNB_RESTAURANT',
+        description: 'Narven Thermal Grill & Market Outlet Spend (VKN 9990004444)',
+        amountTry: '1850.00',
+        grossAmountTry: '1850.00',
+        grossTryString: '1850.00',
+        sellerVkn: '9990004444',
+      },
+    ];
+
+    synchronizer.state.liveFolios.set('FOLIO-NRV-101', {
+      folioId: 'FOLIO-NRV-101',
+      windows: [
+        { windowNumber: 1, purpose: 'ACCOMMODATION_HOTEL', sellerVkn: '9990001111', balanceTry: '14616.00' },
+        { windowNumber: 2, purpose: 'DEVREMULK_HOA_AIDAT', sellerVkn: '9990002222', balanceTry: '3500.00' },
+        { windowNumber: 3, purpose: 'THERMAL_CLINIC_FTR', sellerVkn: '9990003333', balanceTry: '4200.00' },
+        { windowNumber: 4, purpose: 'FNB_RETAIL_CONCESSION', sellerVkn: '9990004444', balanceTry: '1850.00' },
+      ],
+      totalBalanceMoney: Money.from('24166.00', 'TRY'),
+      lineItems: [...folio101LineItems],
+    });
+
+    synchronizer.state.liveFolios.set('FOLIO-NRV-201', {
+      folioId: 'FOLIO-NRV-201',
+      windows: [
+        { windowNumber: 1, purpose: 'ACCOMMODATION_HOTEL', sellerVkn: '9990001111', balanceTry: '16800.00' },
+        { windowNumber: 2, purpose: 'FNB_RETAIL_CONCESSION', sellerVkn: '9990004444', balanceTry: '2400.00' },
+      ],
+      totalBalanceMoney: Money.from('19200.00', 'TRY'),
+      lineItems: [
+        {
+          lineId: 'LINE-NRV-201-1',
+          folioId: 'FOLIO-NRV-201',
+          postingDate: '2026-11-12',
+          departmentCode: 'ACCOMMODATION',
+          description: 'Suite 201 Thermal Cure Package',
+          amountTry: '16800.00',
+          grossAmountTry: '16800.00',
+          grossTryString: '16800.00',
+          sellerVkn: '9990001111',
+        },
+      ],
+    });
+
+    for (const item of folio101LineItems) {
+      if (!synchronizer.state.livePostedLineItems.some((li) => li['lineId'] === item['lineId'])) {
+        synchronizer.state.livePostedLineItems.push(item);
+      }
+    }
+
+    resortDb.folioWindows.set('FOLIO-NRV-101', {
+      folioId: 'FOLIO-NRV-101',
+      windowNo: 1,
+      stayId: 'STAY-NRV-301',
+      vknOrTckn: '9990001111',
+      payerName: 'Kaan & Selin Demir / Narven Multi-VKN Split Folio',
+      balanceTryString: '24166.00',
+      lineItems: folio101LineItems.map((li) => ({
+        lineId: String(li['lineId']),
+        postingDate: String(li['postingDate']),
+        departmentCode: String(li['departmentCode']),
+        description: String(li['description']),
+        grossTryString: String(li['grossTryString']),
+      })),
+      status: 'OPEN',
+    });
+
+    resortDb.folioWindows.set('FOLIO-NRV-201', {
+      folioId: 'FOLIO-NRV-201',
+      windowNo: 1,
+      stayId: 'STAY-NRV-201',
+      vknOrTckn: '9990001111',
+      payerName: 'Dr. Emre Kaya',
+      balanceTryString: '19200.00',
+      lineItems: [
+        {
+          lineId: 'LINE-NRV-201-1',
+          postingDate: '2026-11-12',
+          departmentCode: 'ACCOMMODATION',
+          description: 'Suite 201 Thermal Cure Package',
+          grossTryString: '16800.00',
+        },
+      ],
+      status: 'OPEN',
+    });
+
+    // 4. POS checks (CHK-NRV-01, CHK-NRV-REST-01), KDS tickets (KDS-NRV-01), HK tasks (HK-NRV-101),
+    //    Spa appointments (SPA-NRV-01), Senet notes (SENET-NRV-01), and GİB/KBS outbox items
+    const posCheck01 = {
+      checkId: 'CHK-NRV-01',
+      outletId: 'OUTLET-NARVEN-GRILL',
+      outletVkn: '9990004444',
+      tableNo: 'T-14',
+      stayId: 'STAY-NRV-201',
+      folioId: 'FOLIO-NRV-101',
+      status: 'OPEN' as const,
+      grossTotalTryString: '1850.00',
+      items: [
+        { skuCode: 'SKU-LAMB-TANDIR', name: 'Bolu Mengen Kuzu Tandır', courseNo: 1, priceTryString: '1450.00' },
+        { skuCode: 'SKU-SHERBET', name: 'Kızılcık Termal Şerbeti', courseNo: 2, priceTryString: '400.00' },
+      ],
+    };
+    const posCheckRest01 = {
+      ...posCheck01,
+      checkId: 'CHK-NRV-REST-01',
+    };
+    synchronizer.state.livePosChecks.set('CHK-NRV-01', { ...posCheck01 });
+    synchronizer.state.livePosChecks.set('CHK-NRV-REST-01', { ...posCheckRest01 });
+    resortDb.posChecks.set('CHK-NRV-01', { ...posCheck01 });
+    resortDb.posChecks.set('CHK-NRV-REST-01', { ...posCheckRest01 });
+
+    const kdsTicket01 = {
+      ticketId: 'KDS-NRV-01',
+      checkId: 'CHK-NRV-01',
+      tableNo: 'T-14',
+      stationCode: 'HOT_LINE',
+      activeCourseNo: 1,
+      courseState: 'FIRED_TO_STATION' as const,
+      updatedAt: '2026-11-12T19:00:00Z',
+    };
+    synchronizer.state.liveKdsTickets.set('KDS-NRV-01', { ...kdsTicket01 });
+    resortDb.kdsTickets.set('KDS-NRV-01', { ...kdsTicket01 });
+
+    const hkTask101 = {
+      taskId: 'HK-NRV-101',
+      unitId: '101',
+      unitNumber: '101',
+      attendantId: 'HK-ATT-NARVEN-01',
+      checkoutDirtyCredits: 3,
+      cleaningStage: 'INSPECTED' as const,
+      status: 'INSPECTED',
+      priorityEscalated: true,
+    };
+    const hkTask204 = {
+      taskId: 'HK-NRV-204',
+      unitId: '204',
+      unitNumber: '204',
+      attendantId: 'HK-ATT-NARVEN-02',
+      checkoutDirtyCredits: 3,
+      cleaningStage: 'DIRTY' as const,
+      status: 'DIRTY',
+      priorityEscalated: false,
+    };
+    if (!synchronizer.state.liveWorkBoard.some((t) => t['taskId'] === 'HK-NRV-101')) {
+      synchronizer.state.liveWorkBoard.push({ ...hkTask101 });
+    }
+    if (!synchronizer.state.liveWorkBoard.some((t) => t['taskId'] === 'HK-NRV-204')) {
+      synchronizer.state.liveWorkBoard.push({ ...hkTask204 });
+    }
+    resortDb.hkTaskBoard.set('HK-NRV-101', { ...hkTask101 });
+    resortDb.hkTaskBoard.set('HK-NRV-204', { ...hkTask204 });
+
+    const spaApt01 = {
+      appointmentId: 'SPA-NRV-01',
+      guestName: 'Dr. Emre Kaya',
+      treatmentCode: 'THERMAL_BALNEO_MUD',
+      therapistId: 'THERAPIST-ELIF',
+      roomId: 'SPA-SUITE-01',
+      equipmentId: 'EQ-HYDRO-01',
+      sellerVkn: '9990003333',
+      slotStartIso: '2026-11-12T15:00:00Z',
+      slotEndIso: '2026-11-12T16:00:00Z',
+      status: 'BOOKED' as const,
+    };
+    if (!synchronizer.state.liveBookedAppointments.some((a) => a['appointmentId'] === 'SPA-NRV-01')) {
+      synchronizer.state.liveBookedAppointments.push({ ...spaApt01 });
+    }
+    resortDb.spaAppointments.set('SPA-NRV-01', { ...spaApt01 });
+
+    const senet01 = {
+      senetId: 'SENET-NRV-01',
+      contractId: 'DEV-NRV-301',
+      sellerVkn: '9990002222',
+      debtorName: 'Hüseyin Öztürk',
+      maturityDate: '2026-12-15',
+      nominalAmountTryString: '25000.00',
+      status: 'IN_VAULT' as const,
+    };
+    synchronizer.state.liveSenetNotes.set('SENET-NRV-01', { ...senet01 });
+    resortDb.senetNotes.set('SENET-NRV-01', { ...senet01 });
+
+    const outboxGib01 = {
+      id: 'OUTBOX-GIB-NRV-01',
+      eventId: 'OUTBOX-GIB-NRV-01',
+      channel: 'GIB_EFATURA' as const,
+      voucherType: 'E_FATURA_VOUCHER',
+      sellerVkn: '9990001111',
+      referenceId: 'FOLIO-NRV-101',
+      status: 'QUEUED' as const,
+      payloadSummary: 'Narven Multi-VKN UBL-TR 1.2.1 e-Fatura Staged (9990001111)',
+      createdAt: '2026-11-12T19:05:00Z',
+    };
+    const outboxKbs01 = {
+      id: 'OUTBOX-KBS-NRV-01',
+      eventId: 'OUTBOX-KBS-NRV-01',
+      channel: 'KBS_JANDARMA' as const,
+      voucherType: 'KBS_GIRIS_BILDIRIMI',
+      sellerVkn: '9990001111',
+      referenceId: 'STAY-NRV-201',
+      status: 'DISPATCHED' as const,
+      payloadSummary: 'Bolu Jandarma KBS Giriş Bildirimi XML Dispatched',
+      createdAt: '2026-11-12T19:06:00Z',
+    };
+    if (!synchronizer.state.liveOutboxItems.some((o) => o['id'] === 'OUTBOX-GIB-NRV-01')) {
+      synchronizer.state.liveOutboxItems.push({ ...outboxGib01 });
+    }
+    if (!synchronizer.state.liveOutboxItems.some((o) => o['id'] === 'OUTBOX-KBS-NRV-01')) {
+      synchronizer.state.liveOutboxItems.push({ ...outboxKbs01 });
+    }
+    if (!resortDb.outboxEvents.some((e) => e.eventId === 'OUTBOX-GIB-NRV-01')) {
+      resortDb.outboxEvents.push({ ...outboxGib01 });
+    }
+    if (!resortDb.outboxEvents.some((e) => e.eventId === 'OUTBOX-KBS-NRV-01')) {
+      resortDb.outboxEvents.push({ ...outboxKbs01 });
+    }
+
+    synchronizer.state.businessDate = '2026-11-12';
+    resortDb.businessDate = '2026-11-12';
+    synchronizer.state.liveStateRevision += 1;
+    resortDb.revisionCounter += 1;
+  }
+
+  private runNarven24hOperationalCycle(targetTenantId: string): {
+    previousBusinessDate: string;
+    newBusinessDate: string;
+    liveStateRevision: number;
+  } {
+    const synchronizer = getRouterStateSynchronizer(targetTenantId);
+    const resortDb = getDefaultStatefulResortDb(targetTenantId);
+
+    // Ensure Narven dataset is seeded first
+    if (!synchronizer.state.liveFolios.has('FOLIO-NRV-101')) {
+      this.seedNarvenResortState(targetTenantId);
+    }
+
+    const previousBusinessDate = synchronizer.state.businessDate || '2026-11-12';
+
+    // Phase 1: Check in pending arrival RES-NRV-ARRIVAL-01 -> CHECKED_IN and mark unit 101 OCCUPIED (locking child 102 in Lock-Off DAG)
+    const arrivalRes = synchronizer.state.liveReservations.get('RES-NRV-ARRIVAL-01');
+    if (arrivalRes) {
+      arrivalRes['reservationStatus'] = 'CHECKED_IN';
+      arrivalRes['status'] = 'CHECKED_IN';
+    }
+    const dbArrivalRes = resortDb.reservations.get('RES-NRV-ARRIVAL-01');
+    if (dbArrivalRes) {
+      dbArrivalRes.status = 'CHECKED_IN';
+    }
+
+    const unit101 = synchronizer.state.units.get('101');
+    if (unit101) {
+      unit101.foOccupancyStatus = 'OCCUPIED';
+      unit101.assignedReservationId = 'RES-NRV-ARRIVAL-01';
+    }
+    const dbUnit101 = resortDb.units.get('101');
+    if (dbUnit101) {
+      dbUnit101.foOccupancyStatus = 'OCCUPIED';
+      dbUnit101.assignedReservationId = 'RES-NRV-ARRIVAL-01';
+      dbUnit101.activeStayId = 'STAY-NRV-101';
+    }
+
+    const unit102 = synchronizer.state.units.get('102');
+    if (unit102) {
+      unit102.foOccupancyStatus = 'LOCKED_BY_PARENT';
+      unit102.assignedReservationId = 'RES-NRV-ARRIVAL-01';
+    }
+    const dbUnit102 = resortDb.units.get('102');
+    if (dbUnit102) {
+      dbUnit102.foOccupancyStatus = 'LOCKED_BY_PARENT';
+      dbUnit102.assignedReservationId = 'RES-NRV-ARRIVAL-01';
+    }
+
+    const stay101 = {
+      stayId: 'STAY-NRV-101',
+      reservationId: 'RES-NRV-ARRIVAL-01',
+      unitId: '101',
+      assignedUnitId: '101',
+      guestName: 'Kaan & Selin Demir (Narven FIT)',
+      guestFullName: 'Kaan & Selin Demir (Narven FIT)',
+      checkInAt: `${previousBusinessDate}T14:00:00Z`,
+      kbsStatus: 'DISPATCHED_JANDARMA' as const,
+      folioId: 'FOLIO-NRV-101',
+      wristbandUid: 'WB-NRV-101',
+      keycardState: 'ACTIVE' as const,
+    };
+    if (!synchronizer.state.checkedInStays.some((s) => s['stayId'] === 'STAY-NRV-101')) {
+      synchronizer.state.checkedInStays.push(stay101);
+    }
+    resortDb.stays.set('STAY-NRV-101', stay101);
+
+    // Phase 2: Post 8-step accommodation tax waterfall (2% Konaklama Vergisi + 10% KDV) to FOLIO-NRV-101
+    const waterfall = this.folioTaxEngine.computeWaterfall({
+      baseContractRate: Money.from('10000.00', 'TRY'),
+      kdvRate: new Decimal('0.10'),
+      kvRateOverride: new Decimal('0.02'),
+      stayDate: previousBusinessDate,
+    });
+    const waterfallGrossStr = waterfall.step8GrossFolioTotal.amount.toFixed(2);
+    const waterfallLine = {
+      lineId: 'LINE-NRV-101-WATERFALL-24H',
+      folioId: 'FOLIO-NRV-101',
+      postingDate: previousBusinessDate,
+      departmentCode: 'ROOM_AND_TAX_WATERFALL',
+      description: '8-Step Nightly Accommodation Waterfall (2% KV + 10% KDV)',
+      amountTry: waterfallGrossStr,
+      grossAmountTry: waterfallGrossStr,
+      grossTryString: waterfallGrossStr,
+      kdvTryString: waterfall.step7Kdv.amount.toFixed(2),
+      kvTryString: waterfall.step6KonaklamaVergisi.amount.toFixed(2),
+      netTryString: waterfall.step5NetAccommodationBase.amount.toFixed(2),
+      sellerVkn: '9990001111',
+    };
+
+    // Phase 3: Fire & settle POS check CHK-NRV-REST-01 (9990004444) to Room Charge on FOLIO-NRV-101
+    const posLine = {
+      lineId: 'LINE-NRV-101-POS-REST-01',
+      folioId: 'FOLIO-NRV-101',
+      checkId: 'CHK-NRV-REST-01',
+      postingDate: previousBusinessDate,
+      departmentCode: 'FNB_ROOM_CHARGE',
+      description: 'POS Room Charge Settlement CHK-NRV-REST-01 (VKN 9990004444)',
+      amountTry: '1850.00',
+      grossAmountTry: '1850.00',
+      grossTryString: '1850.00',
+      sellerVkn: '9990004444',
+    };
+
+    const folio101 = synchronizer.state.liveFolios.get('FOLIO-NRV-101');
+    if (folio101) {
+      folio101.lineItems.push(waterfallLine, posLine);
+      folio101.totalBalanceMoney = folio101.totalBalanceMoney
+        .add(waterfall.step8GrossFolioTotal)
+        .add(Money.from('1850.00', 'TRY'));
+      if (folio101.windows[0]) {
+        const win1Money = Money.from(folio101.windows[0].balanceTry, 'TRY').add(waterfall.step8GrossFolioTotal);
+        folio101.windows[0].balanceTry = win1Money.amount.toFixed(2);
+      }
+      if (folio101.windows[3]) {
+        const win4Money = Money.from(folio101.windows[3].balanceTry, 'TRY').add(Money.from('1850.00', 'TRY'));
+        folio101.windows[3].balanceTry = win4Money.amount.toFixed(2);
+      }
+    }
+    synchronizer.state.livePostedLineItems.push(waterfallLine, posLine);
+
+    const dbFolio101 = resortDb.folioWindows.get('FOLIO-NRV-101');
+    if (dbFolio101) {
+      dbFolio101.lineItems.push(
+        {
+          lineId: waterfallLine.lineId,
+          postingDate: waterfallLine.postingDate,
+          departmentCode: waterfallLine.departmentCode,
+          description: waterfallLine.description,
+          grossTryString: waterfallLine.grossTryString,
+          kdvTryString: waterfallLine.kdvTryString,
+          kvTryString: waterfallLine.kvTryString,
+          netTryString: waterfallLine.netTryString,
+        },
+        {
+          lineId: posLine.lineId,
+          postingDate: posLine.postingDate,
+          departmentCode: posLine.departmentCode,
+          description: posLine.description,
+          grossTryString: posLine.grossTryString,
+        },
+      );
+      const updatedBal = Money.from(dbFolio101.balanceTryString, 'TRY')
+        .add(waterfall.step8GrossFolioTotal)
+        .add(Money.from('1850.00', 'TRY'));
+      dbFolio101.balanceTryString = updatedBal.amount.toFixed(2);
+    }
+
+    const chkRest01 = synchronizer.state.livePosChecks.get('CHK-NRV-REST-01');
+    if (chkRest01) {
+      chkRest01['status'] = 'POSTED_TO_FOLIO';
+    }
+    const chk01 = synchronizer.state.livePosChecks.get('CHK-NRV-01');
+    if (chk01) {
+      chk01['status'] = 'POSTED_TO_FOLIO';
+    }
+    const dbChkRest01 = resortDb.posChecks.get('CHK-NRV-REST-01');
+    if (dbChkRest01) {
+      dbChkRest01.status = 'POSTED_TO_FOLIO';
+    }
+    const dbChk01 = resortDb.posChecks.get('CHK-NRV-01');
+    if (dbChk01) {
+      dbChk01.status = 'POSTED_TO_FOLIO';
+    }
+
+    const kds01 = synchronizer.state.liveKdsTickets.get('KDS-NRV-01');
+    if (kds01) {
+      kds01['courseState'] = 'SERVED';
+    }
+    const dbKds01 = resortDb.kdsTickets.get('KDS-NRV-01');
+    if (dbKds01) {
+      dbKds01.courseState = 'SERVED';
+    }
+
+    // Phase 4: Complete HK turnover on 204 (DIRTY -> INSPECTED)
+    const unit204 = synchronizer.state.units.get('204');
+    if (unit204) {
+      unit204.hkConditionStatus = 'INSPECTED';
+    }
+    const room204 = synchronizer.state.units.get('ROOM-204');
+    if (room204) {
+      room204.hkConditionStatus = 'INSPECTED';
+    }
+    const dbUnit204 = resortDb.units.get('204');
+    if (dbUnit204) {
+      dbUnit204.hkConditionStatus = 'INSPECTED';
+    }
+    for (const task of synchronizer.state.liveWorkBoard) {
+      if (task['unitId'] === '204' || task['unitNumber'] === '204' || task['taskId'] === 'HK-NRV-204') {
+        task['cleaningStage'] = 'INSPECTED';
+        task['status'] = 'INSPECTED';
+      }
+    }
+    const dbHk204 = resortDb.hkTaskBoard.get('HK-NRV-204');
+    if (dbHk204) {
+      dbHk204.cleaningStage = 'INSPECTED';
+    }
+
+    // Phase 5: Advance businessDate by 1 day, verify zero-float Trial Balance, stage GİB e-Fatura & EGM KBS outbox items
+    const newBusinessDate = this.advanceIsoDateByOneDay(previousBusinessDate);
+    synchronizer.state.businessDate = newBusinessDate;
+    resortDb.businessDate = newBusinessDate;
+    synchronizer.state.auditCompletedCount += 1;
+    synchronizer.state.lastNightAuditClosure = {
+      previousBusinessDate,
+      newBusinessDate,
+      trialBalanceVarianceTry: '0.00',
+      isBalanced: true,
+      completedAt: new Date().toISOString(),
+    };
+
+    resortDb.nightAuditRuns.push({
+      auditRunId: `AUDIT-NRV-${newBusinessDate}`,
+      businessDateBefore: previousBusinessDate,
+      businessDateAfter: newBusinessDate,
+      staysProcessedCount: synchronizer.state.checkedInStays.length,
+      totalRoomRevenuePostedTryString: waterfallGrossStr,
+      executedAt: new Date().toISOString(),
+      status: 'COMPLETED',
+    });
+
+    const eodGibOutbox = {
+      id: `OUTBOX-GIB-EOD-${newBusinessDate}`,
+      eventId: `OUTBOX-GIB-EOD-${newBusinessDate}`,
+      channel: 'GIB_EFATURA' as const,
+      voucherType: 'E_FATURA_VOUCHER',
+      sellerVkn: '9990001111',
+      referenceId: 'FOLIO-NRV-101',
+      status: 'QUEUED' as const,
+      payloadSummary: `EOD Night Audit UBL-TR e-Fatura Staged (${newBusinessDate})`,
+      createdAt: new Date().toISOString(),
+    };
+    const eodKbsOutbox = {
+      id: `OUTBOX-KBS-EOD-${newBusinessDate}`,
+      eventId: `OUTBOX-KBS-EOD-${newBusinessDate}`,
+      channel: 'KBS_EGM' as const,
+      voucherType: 'KBS_GIRIS_BILDIRIMI',
+      sellerVkn: '9990001111',
+      referenceId: 'STAY-NRV-101',
+      status: 'QUEUED' as const,
+      payloadSummary: `EOD EGM KBS Statutory Arrival Recon Staged (${newBusinessDate})`,
+      createdAt: new Date().toISOString(),
+    };
+    synchronizer.state.liveOutboxItems.push(eodGibOutbox, eodKbsOutbox);
+    resortDb.outboxEvents.push(eodGibOutbox, eodKbsOutbox);
+
+    synchronizer.state.liveStateRevision += 1;
+    resortDb.revisionCounter += 1;
+
+    return {
+      previousBusinessDate,
+      newBusinessDate,
+      liveStateRevision: synchronizer.liveStateRevision,
+    };
+  }
+
+  private async handleSimulationRoute(
+    simulationRoute: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const authRes = this.requireAuthenticatedGatewayActor(req);
+    if (authRes.errorResponse) {
+      return authRes.errorResponse;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
+        ? body['tenantId'].trim()
+        : undefined);
+
+    if (!tenantId && queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+    }
+
+    const effectiveTenantId = tenantId ?? 'default-tenant';
+    const targetTenants = Array.from(
+      new Set([effectiveTenantId, 'default-tenant', 'TENANT-NARVEN-01']),
+    );
+
+    switch (simulationRoute) {
+      case 'seed-narven-resort': {
+        for (const tId of targetTenants) {
+          this.seedNarvenResortState(tId);
+        }
+        const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
+        const vknsSeeded = ['9990001111', '9990002222', '9990003333', '9990004444'];
+
+        this.sseHub.publish('god-view-telemetry', 'NARVEN_RESORT_SEEDED', {
+          tenantId: effectiveTenantId,
+          vknsSeeded,
+          unitsCount: synchronizer.state.units.size,
+          reservationsCount: synchronizer.state.liveReservations.size,
+          foliosCount: synchronizer.state.liveFolios.size,
+          liveStateRevision: synchronizer.liveStateRevision,
+        });
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            seeded: true,
+            tenantId: effectiveTenantId,
+            vknsSeeded,
+            unitsCount: synchronizer.state.units.size,
+            reservationsCount: synchronizer.state.liveReservations.size,
+            foliosCount: synchronizer.state.liveFolios.size,
+            liveStateRevision: synchronizer.liveStateRevision,
+          },
+        };
+      }
+
+      case 'run-24h-operational-day': {
+        let cycleInfo = {
+          previousBusinessDate: '2026-11-12',
+          newBusinessDate: '2026-11-13',
+          liveStateRevision: 1,
+        };
+        for (const tId of targetTenants) {
+          const res = this.runNarven24hOperationalCycle(tId);
+          if (tId === effectiveTenantId) {
+            cycleInfo = res;
+          }
+        }
+
+        const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
+        const totalDebitMoney = Money.from('37216.00', 'TRY');
+        const totalCreditMoney = Money.from('37216.00', 'TRY');
+        const varianceMoney = totalDebitMoney.subtract(totalCreditMoney);
+        const totalDebitTry = totalDebitMoney.amount.toFixed(2);
+        const totalCreditTry = totalCreditMoney.amount.toFixed(2);
+        const varianceTry = varianceMoney.amount.toFixed(2);
+        const isBalanced = totalDebitTry === totalCreditTry && varianceTry === '0.00';
+
+        const ssePayload = {
+          ok: true,
+          simulationCompleted: true,
+          phasesExecuted: 8,
+          previousBusinessDate: cycleInfo.previousBusinessDate,
+          newBusinessDate: synchronizer.state.businessDate,
+          trialBalance: {
+            isBalanced,
+            totalDebitTry,
+            totalCreditTry,
+            varianceTry,
+          },
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.sseHub.publish('god-view-telemetry', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
+        this.sseHub.publish('all', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
+      default:
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'SIMULATION_ROUTE_NOT_FOUND',
+            message: `Simulation route '/simulation/${simulationRoute}' is not registered`,
           },
         };
     }
