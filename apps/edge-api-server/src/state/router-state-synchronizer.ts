@@ -1,0 +1,1968 @@
+import { Money, toDecimal } from '@panoptesh/kernel';
+import type { CanonicalDomainRouterKey, RpcExecutionContext } from '../routers/domain-routers.js';
+
+// =============================================================================
+// Resolver type for bridging with StatefulResortDb if available
+// =============================================================================
+
+export type StatefulResortDbResolver = (tenantId: string) => unknown;
+let globalDbResolver: StatefulResortDbResolver | null = null;
+
+export function registerStatefulResortDbResolver(resolver: StatefulResortDbResolver): void {
+  globalDbResolver = resolver;
+}
+
+// Helper: safe Money creation with zero raw float operations
+function parseMoneySafe(val: unknown, defaultCurrency = 'TRY'): Money {
+  if (val instanceof Money) return val;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return Money.zero(defaultCurrency);
+    const parts = trimmed.split(/\s+/);
+    const numPart = parts[0]?.replace(/[^\d.-]/g, '') ?? '0';
+    const curr = parts.length > 1 && parts[1]?.length ? parts[1] : defaultCurrency;
+    try {
+      return Money.from(toDecimal(numPart), curr);
+    } catch {
+      return Money.zero(defaultCurrency);
+    }
+  }
+  if (typeof val === 'number') {
+    return Money.from(toDecimal(val.toString()), defaultCurrency);
+  }
+  return Money.zero(defaultCurrency);
+}
+
+// =============================================================================
+// Canonical Procedure Aliases Mapping
+// =============================================================================
+
+export const PROCEDURE_CANONICAL_MAP: Readonly<Record<string, string>> = {
+  getFolioWindows: 'getGuestFolioBalance',
+  postFolioChargeWithWaterfall: 'postFolioCharge',
+  getNightAuditChecklist: 'getNightAuditReadiness',
+  executeNightAuditClosure: 'executeNightAuditRollover',
+  getRateHurdleMatrix: 'getDynamicRateGrid',
+  publishRateAndRestrictionUpdate: 'updateRateHurdle',
+  getTourOperatorContracts: 'getAgencyAllotmentStatus',
+  verifyAgencyProformaFiyatKontrol: 'updateStopSaleRelease',
+  postBatchAgencyInvoice: 'generateBatchAgencyInvoice',
+  previewThreeDateFxSplit: 'calculateKurFarkiDrift',
+  postKurFarkiAdjustment: 'postKurFarkiInvoice',
+  getLogoOutboxStatus: 'getOutboxQueueStatus',
+  dispatchLogoRestVoucherBatch: 'retryFailedOutboxVoucher',
+  getOpcTourFunnel: 'getCarkRotationStatus',
+  issueOpcTourGiftVoucher: 'assignTourToCarkRep',
+  getDevremulkContractStatus: 'getCaymaDossierStatus',
+  exerciseStatutoryCoolingOffCancellation: 'processContractCaymaNotice',
+  getPromissorySenetSchedule: 'getSenetPortfolioOverview',
+  recordSenetCollectionOrProtest: 'registerSenetCollection',
+  getHoaAidatLedger: 'getHoaBudgetTally',
+  castGeneralAssemblyArsaPayiVote: 'postMonthlyAidatAssessment',
+  getRentalPoolPayoutPreview: 'getRentalPoolPerformance',
+  executeRentalPoolMahsupOffset: 'executeAidatMahsupOffset',
+  getOpenPosChecks: 'getOutletActiveChecks',
+  settlePosCheckWithSplit: 'closeAdisyonCheckToFolio',
+  getActiveKdsStationTickets: 'getKdsActiveOrders',
+  bumpKdsTicketCourseState: 'advanceCourseFiring',
+  getWristbandBalanceAndLimits: 'getWristbandBalance',
+  chargeOrTopUpWristband: 'topUpWristbandBalance',
+  getFefoLotInventory: 'getExpiringLotsReport',
+  executeButcheryYieldBreakdown: 'recordButcheryYieldBreakdown',
+  getBlindDockDeliveries: 'getPendingPurchaseOrders',
+  verifyThreeWayPurchaseMatch: 'confirmBlindReceivingGoods',
+  getFiveDSpaSchedule: 'getSpaAvailableSlots',
+  bookFiveDSpaAppointment: 'bookSpaTreatment',
+  getFamilyBathSuiteStatus: 'getTurnaroundSchedule',
+  completeBathHydroSanitization: 'completeBathCleaningTurnaround',
+  getFtrCurePrescriptions: 'getHealthTourismDossier',
+  validateHealthTourismKdvExemption: 'approveKdvk13lExemption',
+  getTurnstileAndKidsCustodyState: 'getFacilityOccupancyRate',
+  verifyKidsClubDualCustodianRelease: 'registerKidsClubCheckIn',
+  getHkEffortCreditBoard: 'getHousekeeperWorkBoard',
+  transitionRoomCleaningStage: 'updateRoomHousekeepingStatus',
+  getCmmsWorkOrdersAndLoops: 'getLegionellaTelemetry',
+  triggerLegionellaThermalFlushOrOooLock: 'createMaintenanceWorkOrder',
+  getGateAnprAndMusterStatus: 'getEmergencyMusterRoll',
+  recordAnprEntryOrMusterRollCall: 'logGateVehiclePassage',
+  getShiftRosterAndDenklestirme: 'getStaffDenklestirmeBalance',
+  verifyPreShiftSgkAndClockIn: 'verifySgkShiftClockIn',
+  getPendingMakerCheckerQueue: 'getPendingMakerCheckerQueues',
+  decideMakerCheckerProposal: 'approveMakerCheckerProposal',
+  getGodViewAndThreeMarginSnapshot: 'getOmniscientGodViewFrame',
+  stageScopedCopilotOrFrontierExport: 'triggerLayer2NightlySweep',
+};
+
+export const CANONICAL_MUTATIONS = new Set<string>([
+  'assignRoomAllocation',
+  'createReservationBooking',
+  'executeFrontDeskCheckIn',
+  'escalateQueuePriority',
+  'postFolioCharge',
+  'executeNightAuditRollover',
+  'updateRateHurdle',
+  'updateStopSaleRelease',
+  'generateBatchAgencyInvoice',
+  'postKurFarkiInvoice',
+  'retryFailedOutboxVoucher',
+  'assignTourToCarkRep',
+  'processContractCaymaNotice',
+  'registerSenetCollection',
+  'postMonthlyAidatAssessment',
+  'executeAidatMahsupOffset',
+  'closeAdisyonCheckToFolio',
+  'advanceCourseFiring',
+  'topUpWristbandBalance',
+  'recordButcheryYieldBreakdown',
+  'confirmBlindReceivingGoods',
+  'bookSpaTreatment',
+  'completeBathCleaningTurnaround',
+  'approveKdvk13lExemption',
+  'registerKidsClubCheckIn',
+  'updateRoomHousekeepingStatus',
+  'createMaintenanceWorkOrder',
+  'logGateVehiclePassage',
+  'verifySgkShiftClockIn',
+  'approveMakerCheckerProposal',
+  'triggerLayer2NightlySweep',
+]);
+
+// Unit state structure for PMS Tape Chart
+export interface LiveUnitState {
+  readonly unitId: string;
+  readonly unitNumber: string;
+  readonly categoryCode: string;
+  readonly role: 'PARENT_COMPOSITE' | 'CHILD_LEAF' | 'STANDALONE_UNIT';
+  readonly parentUnitId?: string;
+  readonly childUnitIds?: readonly string[];
+  foOccupancyStatus: string;
+  hkConditionStatus: string;
+  lockOffCoupled: boolean;
+  assignedReservationId?: string;
+  isOutOfOrder: boolean;
+}
+
+// Folio state structure
+export interface LiveFolioState {
+  readonly folioId: string;
+  windows: Array<{
+    windowNumber: number;
+    purpose: string;
+    sellerVkn: string;
+    balanceTry: string;
+  }>;
+  totalBalanceMoney: Money;
+  lineItems: Array<Record<string, unknown>>;
+}
+
+// =============================================================================
+// Tenant Live Router State
+// =============================================================================
+
+export class TenantLiveRouterState {
+  readonly tenantId: string;
+  liveStateRevision: number = 1;
+
+  // 1. pmsTapeChart
+  readonly units: Map<string, LiveUnitState> = new Map();
+  readonly liveAllocations: Array<Record<string, unknown>> = [];
+
+  // 2. reservationCrs
+  readonly liveReservations: Map<string, Record<string, unknown>> = new Map();
+
+  // 3. frontDeskCheckIn
+  readonly arrivals: Array<Record<string, unknown>> = [];
+  readonly checkedInStays: Array<Record<string, unknown>> = [];
+
+  // 4. queueRoom
+  readonly liveQueueCards: Map<string, Record<string, unknown>> = new Map();
+
+  // 5. folioBilling
+  readonly liveFolios: Map<string, LiveFolioState> = new Map();
+  readonly livePostedLineItems: Array<Record<string, unknown>> = [];
+
+  // 6. nightAudit
+  businessDate: string = '2026-11-12';
+  auditCompletedCount: number = 0;
+  lastNightAuditClosure: Record<string, unknown> | null = null;
+
+  // 7. rmsRateGrid
+  readonly liveRateCells: Array<Record<string, unknown>> = [];
+
+  // 8. b2bTourOperator
+  readonly liveContracts: Array<Record<string, unknown>> = [];
+
+  // 9. cityLedgerAr
+  readonly liveArInvoices: Array<Record<string, unknown>> = [];
+  totalArBalanceMoney: Money = Money.from('202000.00', 'TRY');
+
+  // 10. kurFarkiSettlement
+  readonly liveKurFarkiAdjustments: Array<Record<string, unknown>> = [];
+
+  // 11. logoAndGibOutbox
+  readonly liveOutboxItems: Array<Record<string, unknown>> = [];
+
+  // 12. timeshareTourCark
+  readonly liveCarkTours: Array<Record<string, unknown>> = [];
+
+  // 13. devremulkContractCayma
+  readonly liveDevremulkContracts: Map<string, Record<string, unknown>> = new Map();
+
+  // 14. senetVault
+  readonly liveSenetNotes: Map<string, Record<string, unknown>> = new Map();
+
+  // 15. hoaAidatAndAssembly
+  readonly liveHoaLedgers: Array<Record<string, unknown>> = [];
+
+  // 16. rentalPoolMahsup
+  readonly liveRentalPoolOffsets: Array<Record<string, unknown>> = [];
+
+  // 17. posTouchTerminal
+  readonly livePosChecks: Map<string, Record<string, unknown>> = new Map();
+
+  // 18. kitchenCourseKds
+  readonly liveKdsTickets: Map<string, Record<string, unknown>> = new Map();
+
+  // 19. wristbandWallet
+  readonly liveWristbands: Map<string, { wristbandId: string; balanceMoney: Money; creditLimitMoney: Money }> = new Map();
+
+  // 20. wmsFefoAndButchery
+  readonly liveLots: Array<Record<string, unknown>> = [];
+
+  // 21. blindReceivingThreeWayMatch
+  readonly livePurchaseOrders: Array<Record<string, unknown>> = [];
+
+  // 22. spaFiveDGrid
+  readonly liveBookedAppointments: Array<Record<string, unknown>> = [];
+
+  // 23. aileBanyosuTurnaround
+  readonly liveSuites: Array<Record<string, unknown>> = [];
+
+  // 24. ftrClinic13l
+  readonly liveExemptions: Map<string, Record<string, unknown>> = new Map();
+
+  // 25. turnstileAndKidsClub
+  readonly liveKidsCustodyRoster: Array<Record<string, unknown>> = [];
+
+  // 26. hkEffortCredit
+  readonly liveWorkBoard: Array<Record<string, unknown>> = [];
+
+  // 27. cmmsAndLegionella
+  readonly liveWorkOrders: Array<Record<string, unknown>> = [];
+
+  // 28. securityGateAnprMuster
+  readonly liveGatePassages: Array<Record<string, unknown>> = [];
+
+  // 29. hrDenklestirmeAndSgk
+  readonly liveClockIns: Array<Record<string, unknown>> = [];
+
+  // 30. execGovernanceMakerChecker
+  readonly liveMakerCheckerProposals: Map<string, Record<string, unknown>> = new Map();
+
+  // 31. step7IntelligenceAndGodView
+  readonly liveSweeps: Array<Record<string, unknown>> = [];
+
+  constructor(tenantId: string) {
+    this.tenantId = tenantId;
+    this.initializeDefaults();
+  }
+
+  private initializeDefaults(): void {
+    // Units
+    this.units.set('UNIT-PAR-100', {
+      unitId: 'UNIT-PAR-100',
+      unitNumber: '100',
+      categoryCode: 'SUITE_2BR_LOCKOFF',
+      role: 'PARENT_COMPOSITE',
+      childUnitIds: ['UNIT-CH-100A', 'UNIT-CH-100B'],
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'INSPECTED',
+      lockOffCoupled: true,
+      isOutOfOrder: false,
+    });
+    this.units.set('UNIT-CH-100A', {
+      unitId: 'UNIT-CH-100A',
+      unitNumber: '100A',
+      categoryCode: 'STD_ROOM_A',
+      role: 'CHILD_LEAF',
+      parentUnitId: 'UNIT-PAR-100',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'INSPECTED',
+      lockOffCoupled: true,
+      isOutOfOrder: false,
+    });
+    this.units.set('UNIT-CH-100B', {
+      unitId: 'UNIT-CH-100B',
+      unitNumber: '100B',
+      categoryCode: 'STD_ROOM_B',
+      role: 'CHILD_LEAF',
+      parentUnitId: 'UNIT-PAR-100',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'INSPECTED',
+      lockOffCoupled: true,
+      isOutOfOrder: false,
+    });
+    this.units.set('UNIT-STD-101', {
+      unitId: 'UNIT-STD-101',
+      unitNumber: '101',
+      categoryCode: 'STD_ROOM_A',
+      role: 'STANDALONE_UNIT',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'CLEAN',
+      lockOffCoupled: false,
+      isOutOfOrder: false,
+    });
+    this.units.set('UNIT-STD-102', {
+      unitId: 'UNIT-STD-102',
+      unitNumber: '102',
+      categoryCode: 'STD_ROOM_B',
+      role: 'STANDALONE_UNIT',
+      foOccupancyStatus: 'OCCUPIED',
+      hkConditionStatus: 'DIRTY',
+      assignedReservationId: 'RES-INIT-001',
+      lockOffCoupled: false,
+      isOutOfOrder: false,
+    });
+    this.units.set('ROOM-101', this.units.get('UNIT-STD-101')!);
+    this.units.set('ROOM-102', this.units.get('UNIT-STD-102')!);
+    this.units.set('ROOM-204', {
+      unitId: 'UNIT-STD-204',
+      unitNumber: '204',
+      categoryCode: 'STD_ROOM_B',
+      role: 'STANDALONE_UNIT',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'CLEANING_IN_PROGRESS',
+      lockOffCoupled: false,
+      isOutOfOrder: false,
+    });
+    this.units.set('ROOM-205', {
+      unitId: 'UNIT-STD-205',
+      unitNumber: '205',
+      categoryCode: 'STD_ROOM_B',
+      role: 'STANDALONE_UNIT',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'STRIP_DONE',
+      lockOffCoupled: false,
+      isOutOfOrder: false,
+    });
+    this.units.set('ROOM-2204', {
+      unitId: 'UNIT-STD-2204',
+      unitNumber: '2204',
+      categoryCode: 'STD_ROOM_B',
+      role: 'STANDALONE_UNIT',
+      foOccupancyStatus: 'VACANT',
+      hkConditionStatus: 'CLEAN',
+      lockOffCoupled: false,
+      isOutOfOrder: false,
+    });
+
+    // Reservations
+    this.liveReservations.set('RES-CRS-1001', {
+      reservationId: 'RES-CRS-1001',
+      pnr: 'PNR-S-1001',
+      categoryCode: 'STD_ROOM_A',
+      arrivalDate: '2026-12-01',
+      departureDate: '2026-12-05',
+      adultCount: 2,
+      reservationStatus: 'CONFIRMED',
+    });
+    this.liveReservations.set('RES-901', {
+      reservationId: 'RES-901',
+      pnr: 'PNR-RES-901',
+      categoryCode: 'STD_ROOM_A',
+      arrivalDate: '2026-11-12',
+      departureDate: '2026-11-15',
+      adultCount: 2,
+      reservationStatus: 'CONFIRMED',
+    });
+    this.liveReservations.set('RES-902', {
+      reservationId: 'RES-902',
+      pnr: 'PNR-RES-902',
+      categoryCode: 'STD_ROOM_B',
+      arrivalDate: '2026-11-12',
+      departureDate: '2026-11-14',
+      adultCount: 1,
+      reservationStatus: 'CONFIRMED',
+    });
+
+    // Arrivals
+    this.arrivals.push(
+      {
+        reservationId: 'RES-901',
+        guestName: 'Ali Kaya',
+        roomNumber: 'ROOM-101',
+        vipTier: 'VIP_1',
+        hkConditionStatus: 'INSPECTED',
+        kbsStagingStatus: 'READY_TO_STAGE',
+        regCardSigned: true,
+      },
+      {
+        reservationId: 'RES-902',
+        guestName: 'Fatma Sahin',
+        roomNumber: 'ROOM-102',
+        vipTier: 'REGULAR',
+        hkConditionStatus: 'INSPECTED',
+        kbsStagingStatus: 'READY_TO_STAGE',
+        regCardSigned: false,
+      },
+    );
+
+    // Queue Cards
+    this.liveQueueCards.set('Q-001', {
+      queueId: 'Q-001',
+      guestName: 'Burak Oz',
+      assignedRoom: 'ROOM-204',
+      vipTier: 'VIP_1',
+      waitMinutes: 35,
+      hasChildren: true,
+      priorityScore: 105,
+      hkCurrentStage: 'CLEANING_IN_PROGRESS',
+      keycardState: 'PENDING_INSPECTION',
+    });
+    this.liveQueueCards.set('Q-002', {
+      queueId: 'Q-002',
+      guestName: 'Merve Koc',
+      assignedRoom: 'ROOM-205',
+      vipTier: 'REGULAR',
+      waitMinutes: 20,
+      hasChildren: false,
+      priorityScore: 20,
+      hkCurrentStage: 'STRIP_DONE',
+      keycardState: 'PENDING_INSPECTION',
+    });
+
+    // Folios
+    this.liveFolios.set('FOL-001', {
+      folioId: 'FOL-001',
+      windows: [
+        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
+        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
+        { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
+        { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+      ],
+      totalBalanceMoney: Money.from('9140.00', 'TRY'),
+      lineItems: [],
+    });
+
+    // RMS Rates
+    this.liveRateCells.push(
+      {
+        stayDate: '2026-11-13',
+        categoryCode: 'STD_ROOM_A',
+        barRateTry: '4500.00',
+        hurdleRateTry: '4100.00',
+        minLos: 2,
+        cta: false,
+        ctd: false,
+        emsrBMultiplier: '1.10',
+        lockOffAvailability: 12,
+      },
+      {
+        stayDate: '2026-11-13',
+        categoryCode: 'SUITE_2BR_LOCKOFF',
+        barRateTry: '11000.00',
+        hurdleRateTry: '9800.00',
+        minLos: 3,
+        cta: false,
+        ctd: false,
+        emsrBMultiplier: '1.25',
+        lockOffAvailability: 4,
+      },
+    );
+
+    // B2B Contracts
+    this.liveContracts.push({
+      contractCode: 'CTR-ETS-2026',
+      agencyCode: 'AGY-ETS',
+      committedRooms: 30,
+      utilizedRooms: 22,
+      remainingRooms: 8,
+      releaseDays: 7,
+      stopSaleActive: false,
+      chainedDiscountRule: '15% EB + 5% SPO',
+      freePaxRule: '20+1',
+    });
+
+    // Logo & GIB Outbox
+    this.liveOutboxItems.push(
+      { id: 'VCH-001', type: 'SALES_INVOICE', status: 'STAGED', docNumber: 'DOC-001' },
+      { id: 'VCH-002', type: 'GL_VOUCHER', status: 'FAILED_RETRY', docNumber: 'DOC-002' },
+    );
+
+    // Devremülk Contracts
+    this.liveDevremulkContracts.set('DVR-2026-081', {
+      contractId: 'DVR-2026-081',
+      contractNumber: 'DVR-081',
+      contractStatus: 'SIGNED_14D_COOLING_OFF_LOCKED',
+      tapuSafeguardLock: true,
+      totalAmountTry: '240000.00',
+    });
+
+    // Senet Notes for DVR-2026-081
+    for (let i = 1; i <= 24; i++) {
+      const noteId = `SNT-DVR-2026-081-${i}`;
+      this.liveSenetNotes.set(noteId, {
+        noteId,
+        contractId: 'DVR-2026-081',
+        sequenceNumber: i,
+        noteAmountTry: '10000.00',
+        status: 'ACTIVE_IN_VAULT',
+        senetType: 'NAMA_YAZILI',
+        isCiroEdilemez: true,
+      });
+    }
+    this.liveSenetNotes.set('SNT-2026-001', {
+      noteId: 'SNT-2026-001',
+      status: 'BANK_COLLECTION_TAHSIL',
+      noteAmountTry: '15000.00',
+    });
+
+    // POS Checks
+    this.livePosChecks.set('CHK-001', {
+      checkId: 'CHK-001',
+      tableNumber: 'Table 4',
+      covers: 2,
+      subtotalTry: '850.00',
+      settledStatus: 'OPEN',
+      lines: [
+        { item: 'Thermal Kuzu Incik', quantity: 2, priceTry: '350.00' },
+        { item: 'Mevsim Salata', quantity: 1, priceTry: '150.00' },
+      ],
+    });
+
+    // Kitchen Tickets
+    this.liveKdsTickets.set('kds_CHK-001', {
+      ticketId: 'kds_CHK-001',
+      tableNumber: 'Table 7',
+      course: 'MAIN_COURSE',
+      status: 'FIRED_TO_STATION',
+      items: ['Kuzu Tandir', 'Karisik Izgara'],
+    });
+
+    // Wristbands
+    this.liveWristbands.set('WB-NFC-771', {
+      wristbandId: 'WB-NFC-771',
+      balanceMoney: Money.from('600.00', 'TRY'),
+      creditLimitMoney: Money.from('2000.00', 'TRY'),
+    });
+
+    // WMS FEFO Lots
+    this.liveLots.push({
+      lotId: 'LOT-DAIRY-401',
+      skuCode: 'SKU-BOLU-MANDA-SUTU',
+      expiryDate: '2026-11-14',
+      quantityOnHand: 45,
+      unitCostTry: '32.00',
+      priorityTier: 'EXPIRING_CRITICAL_FEFO',
+    });
+
+    // PO Receiving
+    this.livePurchaseOrders.push({
+      poNumber: 'PO-2026-881',
+      supplierName: 'Bolu Et ve Sut Entegre A.S.',
+      threeWayMatchStatus: 'PENDING',
+    });
+
+    // Spa Family Baths
+    this.liveSuites.push({
+      suiteId: 'SPA-AILE-BANYOSU-1',
+      status: 'DISINFECTION_IN_PROGRESS',
+      waterEvacuationDone: true,
+      uvOzoneSanitizationActive: true,
+    });
+
+    // FTR Clinic Dossier
+    this.liveExemptions.set('DOS-13L-001', {
+      dossierId: 'DOS-13L-001',
+      status: 'PENDING_APPROVAL',
+      isExempt: false,
+    });
+
+    // HK WorkBoard
+    this.liveWorkBoard.push(
+      { roomNumber: 'ROOM-101', cleanType: 'CHECKOUT_TURNOVER', effortCredits: 2.5, currentStage: 'STRIP_DONE' },
+      { roomNumber: 'ROOM-102', cleanType: 'STAYOVER_CLEAN', effortCredits: 1.0, currentStage: 'CLEAN_DONE' },
+      { roomNumber: 'ROOM-103', cleanType: 'DEEP_SANITIZATION', effortCredits: 3.5, currentStage: 'QUEUED' },
+      { roomNumber: 'ROOM-204', cleanType: 'CHECKOUT_TURNOVER', effortCredits: 2.5, currentStage: 'CLEANING_IN_PROGRESS', hkConditionStatus: 'CLEANING' },
+    );
+
+    // CMMS Work Orders
+    this.liveWorkOrders.push({
+      workOrderId: 'WO-INIT-001',
+      assetId: 'HVAC-B2-01',
+      priority: 'P2_NORMAL',
+      linkedRoomId: 'ROOM-2204',
+      roomLockedOoo: false,
+    });
+
+    // Maker Checker Proposals
+    this.liveMakerCheckerProposals.set('prop_fin_rebate_99', {
+      proposalId: 'prop_fin_rebate_99',
+      actionKey: 'FIN_REBATE_POST',
+      financialImpactTry: '185000.00',
+      status: 'ROUTED_TO_MAKER_CHECKER',
+    });
+  }
+}
+
+// =============================================================================
+// Stateful Router Synchronizer
+// =============================================================================
+
+export class StatefulRouterSynchronizer {
+  readonly tenantId: string;
+  readonly state: TenantLiveRouterState;
+
+  constructor(tenantId: string) {
+    this.tenantId = tenantId;
+    this.state = new TenantLiveRouterState(tenantId);
+  }
+
+  get liveStateRevision(): number {
+    return this.state.liveStateRevision;
+  }
+
+  reset(): void {
+    const newState = new TenantLiveRouterState(this.tenantId);
+    Object.assign(this.state, newState);
+  }
+
+  getLinkedStatefulResortDb(): unknown {
+    if (globalDbResolver) {
+      try {
+        return globalDbResolver(this.tenantId);
+      } catch {
+        // Fall back gracefully
+      }
+    }
+    const globalObj = globalThis as unknown as {
+      __getDefaultStatefulResortDb?: (tenantId: string) => unknown;
+    };
+    if (typeof globalObj.__getDefaultStatefulResortDb === 'function') {
+      try {
+        return globalObj.__getDefaultStatefulResortDb(this.tenantId);
+      } catch {
+        // Fall back gracefully
+      }
+    }
+    return null;
+  }
+
+  synchronizeExecution(
+    ctx: RpcExecutionContext,
+    input: Record<string, unknown>,
+    baseResponse: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const canonicalProc = PROCEDURE_CANONICAL_MAP[ctx.procedure] ?? ctx.procedure;
+    const isMutation = ctx.callType === 'MUTATION' || CANONICAL_MUTATIONS.has(canonicalProc);
+
+    if (isMutation) {
+      this.state.liveStateRevision += 1;
+      this.applyMutation(ctx.router, canonicalProc, input, baseResponse);
+    } else {
+      this.applyQuery(ctx.router, canonicalProc, input, baseResponse);
+    }
+
+    // Attach liveStateRevision at top level and inside domainResult
+    baseResponse['liveStateRevision'] = this.state.liveStateRevision;
+    if (baseResponse['domainResult'] && typeof baseResponse['domainResult'] === 'object') {
+      const dResult = baseResponse['domainResult'] as Record<string, unknown>;
+      dResult['liveStateRevision'] = this.state.liveStateRevision;
+    }
+
+    return baseResponse;
+  }
+
+  private applyMutation(
+    router: CanonicalDomainRouterKey,
+    procedure: string,
+    input: Record<string, unknown>,
+    baseResponse: Record<string, unknown>,
+  ): void {
+    const dResult = (baseResponse['domainResult'] as Record<string, unknown>) ?? {};
+
+    switch (router) {
+      // 1. pmsTapeChart
+      case 'pmsTapeChart': {
+        if (procedure === 'assignRoomAllocation') {
+          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-101';
+          const targetUnitId = (input['targetUnitId'] as string) ?? (baseResponse['assignedUnitId'] as string) ?? 'UNIT-STD-101';
+          const hkCond = (input['hkConditionStatus'] as string) ?? 'INSPECTED';
+
+          const unit = this.state.units.get(targetUnitId);
+          if (unit) {
+            unit.assignedReservationId = resId;
+            unit.foOccupancyStatus = 'RESERVED';
+            unit.hkConditionStatus = hkCond;
+
+            // Child/parent Lock-Off coupling
+            if (targetUnitId === 'UNIT-CH-100A' || targetUnitId === 'UNIT-CH-100B') {
+              const parent = this.state.units.get('UNIT-PAR-100');
+              if (parent) {
+                parent.foOccupancyStatus = 'RESERVED';
+                parent.assignedReservationId = resId;
+                parent.lockOffCoupled = true;
+              }
+            } else if (targetUnitId === 'UNIT-PAR-100') {
+              const chA = this.state.units.get('UNIT-CH-100A');
+              const chB = this.state.units.get('UNIT-CH-100B');
+              if (chA) {
+                chA.foOccupancyStatus = 'RESERVED';
+                chA.assignedReservationId = resId;
+                chA.lockOffCoupled = true;
+              }
+              if (chB) {
+                chB.foOccupancyStatus = 'RESERVED';
+                chB.assignedReservationId = resId;
+                chB.lockOffCoupled = true;
+              }
+            }
+          }
+
+          const allocRecord = {
+            allocationId: baseResponse['allocationId'] ?? `alloc_${Date.now()}`,
+            reservationId: resId,
+            targetUnitId,
+            foOccupancyStatus: 'RESERVED',
+            hkConditionStatus: hkCond,
+            allocatedAt: new Date().toISOString(),
+          };
+          this.state.liveAllocations.push(allocRecord);
+
+          dResult['liveAllocations'] = [...this.state.liveAllocations];
+          baseResponse['liveAllocations'] = [...this.state.liveAllocations];
+        }
+        break;
+      }
+
+      // 2. reservationCrs
+      case 'reservationCrs': {
+        if (procedure === 'createReservationBooking') {
+          const resId = (baseResponse['reservationId'] as string) ?? `RES-${Date.now().toString().slice(-6)}`;
+          const pnr = (baseResponse['pnr'] as string) ?? `PNR-${resId}`;
+          const arrivalDate = (input['arrivalDate'] as string) ?? '2026-12-01';
+          const departureDate = (input['departureDate'] as string) ?? '2026-12-05';
+          const categoryCode = (input['categoryCode'] as string) ?? 'STD_ROOM_A';
+
+          const resRecord = {
+            reservationId: resId,
+            pnr,
+            arrivalDate,
+            departureDate,
+            categoryCode,
+            reservationStatus: 'CONFIRMED',
+            adultCount: input['adultCount'] ?? 2,
+            grossFolioTotal: baseResponse['grossFolioTotal'] ?? '10000.00',
+            waterfall: dResult['waterfall'],
+          };
+          this.state.liveReservations.set(resId, resRecord);
+
+          // Lock unit inventory in pmsTapeChart
+          const unit = this.state.units.get('UNIT-STD-101');
+          if (unit && unit.foOccupancyStatus === 'VACANT') {
+            unit.foOccupancyStatus = 'RESERVED';
+            unit.assignedReservationId = resId;
+          }
+
+          const resList = Array.from(this.state.liveReservations.values()).map((r) => ({ ...r }));
+          dResult['liveReservations'] = resList;
+          baseResponse['liveReservations'] = resList;
+        }
+        break;
+      }
+
+      // 3. frontDeskCheckIn
+      case 'frontDeskCheckIn': {
+        if (procedure === 'executeFrontDeskCheckIn') {
+          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-901';
+          const roomNumber = (input['roomNumber'] as string) ?? (baseResponse['roomNumber'] as string) ?? 'ROOM-101';
+
+          // Mark reservation checked in
+          const res = this.state.liveReservations.get(resId);
+          if (res) {
+            res['reservationStatus'] = 'CHECKED_IN';
+          }
+
+          // Flip unit on pmsTapeChart to OCCUPIED
+          const unit = this.state.units.get(roomNumber) ?? this.state.units.get('UNIT-STD-101');
+          if (unit) {
+            unit.foOccupancyStatus = 'OCCUPIED';
+            unit.assignedReservationId = resId;
+          }
+
+          // Create stay
+          const stayRecord = {
+            stayId: `STY-${resId}`,
+            reservationId: resId,
+            roomNumber,
+            checkedInAt: new Date().toISOString(),
+          };
+          this.state.checkedInStays.push(stayRecord);
+
+          // Remove or mark in arrivals
+          const arrIdx = this.state.arrivals.findIndex((a) => a['reservationId'] === resId);
+          if (arrIdx >= 0) {
+            this.state.arrivals[arrIdx] = {
+              ...this.state.arrivals[arrIdx],
+              checkedIn: true,
+              kbsStagingStatus: 'CHECKED_IN',
+            };
+          }
+
+          // Open folio window in folioBilling
+          const folioKey = `FOL-${resId}`;
+          if (!this.state.liveFolios.has(folioKey)) {
+            this.state.liveFolios.set(folioKey, {
+              folioId: folioKey,
+              windows: [
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
+                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
+                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+              ],
+              totalBalanceMoney: Money.zero('TRY'),
+              lineItems: [],
+            });
+          }
+
+          // Activate wristband
+          const wbKey = `WB-${resId}`;
+          this.state.liveWristbands.set(wbKey, {
+            wristbandId: wbKey,
+            balanceMoney: Money.zero('TRY'),
+            creditLimitMoney: Money.from('2000.00', 'TRY'),
+          });
+
+          // Add GIRIS_BILDIRIMI event in logoAndGibOutbox
+          this.state.liveOutboxItems.push({
+            id: `OUTBOX-KBS-${resId}`,
+            voucherType: 'GIRIS_BILDIRIMI',
+            auxilCode: 'KBS_HOTEL',
+            status: 'STAGED',
+            docNumber: `KBS-${resId}`,
+            date: new Date().toISOString(),
+          });
+
+          const staysCopy = [...this.state.checkedInStays];
+          dResult['checkedInStays'] = staysCopy;
+          baseResponse['checkedInStays'] = staysCopy;
+        }
+        break;
+      }
+
+      // 4. queueRoom
+      case 'queueRoom': {
+        if (procedure === 'escalateQueuePriority') {
+          const queueId = (input['queueId'] as string) ?? (baseResponse['queueId'] as string) ?? 'Q-002';
+          const card = this.state.liveQueueCards.get(queueId);
+          if (card) {
+            card['priorityScore'] = 150;
+            card['priorityTier'] = 'P1_EMERGENCY_EXPEDITE';
+            card['status'] = 'ESCALATED';
+            card['escalatedAt'] = new Date().toISOString();
+          }
+
+          // Mark unit priority in hkEffortCredit
+          const roomToEscalate = card ? (card['assignedRoom'] as string) : 'ROOM-205';
+          const task = this.state.liveWorkBoard.find((t) => t['roomNumber'] === roomToEscalate);
+          if (task) {
+            task['priorityTier'] = 'P1_EMERGENCY_EXPEDITE';
+          }
+
+          const cardsList = Array.from(this.state.liveQueueCards.values()).map((c) => ({ ...c }));
+          dResult['liveQueueCards'] = cardsList;
+          baseResponse['liveQueueCards'] = cardsList;
+        }
+        break;
+      }
+
+      // 5. folioBilling
+      case 'folioBilling': {
+        if (procedure === 'postFolioCharge') {
+          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const windowNumber = Number(input['windowNumber'] ?? 1);
+          let chargeMoney = parseMoneySafe(input['chargeMoney'] ?? input['amountTry']);
+          if (chargeMoney.isZero() && dResult['waterfall']) {
+            const wf = dResult['waterfall'] as Record<string, unknown>;
+            chargeMoney = parseMoneySafe(wf['step8GrossFolioTotal']);
+          }
+          if (chargeMoney.isZero()) {
+            chargeMoney = Money.from('1500.00', 'TRY');
+          }
+
+          let folio = this.state.liveFolios.get(folioId);
+          if (!folio) {
+            folio = {
+              folioId,
+              windows: [
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
+                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
+                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+              ],
+              totalBalanceMoney: Money.zero('TRY'),
+              lineItems: [],
+            };
+            this.state.liveFolios.set(folioId, folio);
+          }
+
+          const targetWindow = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0]!;
+          const winOldMoney = parseMoneySafe(targetWindow.balanceTry);
+          targetWindow.balanceTry = winOldMoney.add(chargeMoney).format();
+          folio.totalBalanceMoney = folio.totalBalanceMoney.add(chargeMoney);
+
+          const lineItem = {
+            lineItemId: `LINE-${Date.now()}`,
+            folioId,
+            windowNumber: targetWindow.windowNumber,
+            chargeTry: chargeMoney.format(),
+            description: input['description'] ?? 'Posted Folio Charge',
+            postedAt: new Date().toISOString(),
+          };
+          this.state.livePostedLineItems.push(lineItem);
+          folio.lineItems.push(lineItem);
+
+          dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          dResult['livePostedLineItems'] = [...this.state.livePostedLineItems];
+          baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          baseResponse['livePostedLineItems'] = [...this.state.livePostedLineItems];
+        }
+        break;
+      }
+
+      // 6. nightAudit
+      case 'nightAudit': {
+        if (procedure === 'executeNightAuditRollover') {
+          const nextDate = (input['nextBusinessDate'] as string) ?? '2026-11-13';
+          this.state.businessDate = nextDate;
+          this.state.auditCompletedCount += 1;
+
+          // Post nightly room revenue across active folios in folioBilling
+          const folio = this.state.liveFolios.get('FOL-001');
+          if (folio) {
+            const nightlyRate = Money.from('4500.00', 'TRY');
+            const w1 = folio.windows[0]!;
+            w1.balanceTry = parseMoneySafe(w1.balanceTry).add(nightlyRate).format();
+            folio.totalBalanceMoney = folio.totalBalanceMoney.add(nightlyRate);
+            this.state.livePostedLineItems.push({
+              lineItemId: `LINE-NA-${Date.now()}`,
+              folioId: 'FOL-001',
+              windowNumber: 1,
+              chargeTry: nightlyRate.format(),
+              description: 'Night Audit Automated Room Charge',
+              postedAt: new Date().toISOString(),
+            });
+          }
+
+          // Queue daily GL journal voucher in logoAndGibOutbox
+          this.state.liveOutboxItems.push({
+            id: `OUTBOX-GL-${Date.now()}`,
+            voucherType: 'GL_VOUCHER',
+            auxilCode: 'NA_GL_CLOSE',
+            status: 'STAGED',
+            docNumber: `VUK-NA-${nextDate}`,
+            date: new Date().toISOString(),
+          });
+
+          this.state.lastNightAuditClosure = {
+            auditRunId: baseResponse['auditRunId'] ?? `audit_${Date.now()}`,
+            businessDateClosed: input['businessDateToClose'] ?? '2026-11-12',
+            nextBusinessDate: nextDate,
+            completedAt: new Date().toISOString(),
+          };
+
+          dResult['businessDate'] = this.state.businessDate;
+          dResult['auditCompletedCount'] = this.state.auditCompletedCount;
+          dResult['lastNightAuditClosure'] = { ...this.state.lastNightAuditClosure };
+          baseResponse['businessDate'] = this.state.businessDate;
+          baseResponse['auditCompletedCount'] = this.state.auditCompletedCount;
+        }
+        break;
+      }
+
+      // 7. rmsRateGrid
+      case 'rmsRateGrid': {
+        if (procedure === 'updateRateHurdle') {
+          const categoryCode = (input['categoryCode'] as string) ?? 'STD_ROOM_A';
+          const hurdleMultiplier = input['hurdleMultiplier'] ? String(input['hurdleMultiplier']) : '1.15';
+          const cell = this.state.liveRateCells.find((c) => c['categoryCode'] === categoryCode);
+          if (cell) {
+            cell['hurdleMultiplier'] = hurdleMultiplier;
+            cell['updatedAt'] = new Date().toISOString();
+          } else {
+            this.state.liveRateCells.push({
+              stayDate: '2026-11-13',
+              categoryCode,
+              hurdleMultiplier,
+              barRateTry: '5200.00',
+              hurdleRateTry: '4800.00',
+            });
+          }
+          const cellsCopy = [...this.state.liveRateCells];
+          dResult['liveRateCells'] = cellsCopy;
+          baseResponse['liveRateCells'] = cellsCopy;
+        }
+        break;
+      }
+
+      // 8. b2bTourOperator
+      case 'b2bTourOperator': {
+        if (procedure === 'updateStopSaleRelease') {
+          const contractCode = (input['contractCode'] as string) ?? 'CTR-ETS-2026';
+          const stopSale = Boolean(input['stopSale']);
+          const ctr = this.state.liveContracts.find((c) => c['contractCode'] === contractCode);
+          if (ctr) {
+            ctr['stopSaleActive'] = stopSale;
+            ctr['updatedAt'] = new Date().toISOString();
+          }
+          const ctrCopy = [...this.state.liveContracts];
+          dResult['liveContracts'] = ctrCopy;
+          baseResponse['liveContracts'] = ctrCopy;
+        }
+        break;
+      }
+
+      // 9. cityLedgerAr
+      case 'cityLedgerAr': {
+        if (procedure === 'generateBatchAgencyInvoice') {
+          const invMoney = Money.from('72000.00', 'TRY');
+          this.state.totalArBalanceMoney = this.state.totalArBalanceMoney.add(invMoney);
+
+          const arInv = {
+            invoiceNumber: baseResponse['invoiceNumber'] ?? `GIB2026${Date.now().toString().slice(-9)}`,
+            agencyCode: input['agencyCode'] ?? 'AGY-ETS',
+            grossTry: invMoney.format(),
+            generatedAt: new Date().toISOString(),
+          };
+          this.state.liveArInvoices.push(arInv);
+
+          const invCopy = [...this.state.liveArInvoices];
+          dResult['liveArInvoices'] = invCopy;
+          dResult['totalArBalanceTry'] = this.state.totalArBalanceMoney.format();
+          baseResponse['liveArInvoices'] = invCopy;
+          baseResponse['totalArBalanceTry'] = this.state.totalArBalanceMoney.format();
+        }
+        break;
+      }
+
+      // 10. kurFarkiSettlement
+      case 'kurFarkiSettlement': {
+        if (procedure === 'postKurFarkiInvoice') {
+          const kfRecord = {
+            voucherId: baseResponse['voucherId'] ?? `KF-${Date.now().toString().slice(-8)}`,
+            grossKurFarkiTry: dResult['grossKurFarkiTry'] ?? '1700.00',
+            logoGlAccountCode: baseResponse['logoGlAccountCode'] ?? '646.01.001',
+            postedAt: new Date().toISOString(),
+          };
+          this.state.liveKurFarkiAdjustments.push(kfRecord);
+
+          const kfCopy = [...this.state.liveKurFarkiAdjustments];
+          dResult['liveKurFarkiAdjustments'] = kfCopy;
+          baseResponse['liveKurFarkiAdjustments'] = kfCopy;
+        }
+        break;
+      }
+
+      // 11. logoAndGibOutbox
+      case 'logoAndGibOutbox': {
+        if (procedure === 'retryFailedOutboxVoucher') {
+          for (const item of this.state.liveOutboxItems) {
+            if (item['status'] === 'FAILED_RETRY' || item['status'] === 'STAGED') {
+              item['status'] = 'DISPATCHED';
+              item['dispatchedAt'] = new Date().toISOString();
+            }
+          }
+          const outboxCopy = [...this.state.liveOutboxItems];
+          dResult['liveOutboxItems'] = outboxCopy;
+          baseResponse['liveOutboxItems'] = outboxCopy;
+        }
+        break;
+      }
+
+      // 12. timeshareTourCark
+      case 'timeshareTourCark': {
+        if (procedure === 'assignTourToCarkRep') {
+          const tourId = (input['tourId'] as string) ?? (baseResponse['tourId'] as string) ?? 'TOUR-101';
+          const repId = (input['assignedRepId'] as string) ?? 'REP-AYSE';
+          this.state.liveCarkTours.push({
+            tourId,
+            assignedRepId: repId,
+            assignedAt: new Date().toISOString(),
+          });
+          const carkCopy = [...this.state.liveCarkTours];
+          dResult['liveCarkTours'] = carkCopy;
+          baseResponse['liveCarkTours'] = carkCopy;
+        }
+        break;
+      }
+
+      // 13. devremulkContractCayma
+      case 'devremulkContractCayma': {
+        if (procedure === 'processContractCaymaNotice') {
+          const contractId = (input['contractId'] as string) ?? (baseResponse['contractId'] as string) ?? 'DVR-2026-081';
+          const resolvedStatus = (baseResponse['resolvedStatus'] as string) ?? (dResult['resolvedStatus'] as string) ?? 'CAYMA_EXERCISED_WITHIN_14D';
+          const ctr = this.state.liveDevremulkContracts.get(contractId);
+          if (ctr) {
+            ctr['contractStatus'] = resolvedStatus;
+            ctr['caymaExercisedAt'] = new Date().toISOString();
+          }
+
+          // CRITICAL RIPPLE TO SENET VAULT: Cancel linked notes
+          for (const [noteId, note] of this.state.liveSenetNotes.entries()) {
+            if (note['contractId'] === contractId || noteId.startsWith(`SNT-${contractId}`)) {
+              note['status'] = 'CANCELLED_CAYMA';
+              note['cancelledAt'] = new Date().toISOString();
+            }
+          }
+
+          if (!dResult['resolvedStatus']) {
+            dResult['resolvedStatus'] = resolvedStatus;
+          }
+          if (!baseResponse['resolvedStatus']) {
+            baseResponse['resolvedStatus'] = resolvedStatus;
+          }
+        }
+        break;
+      }
+
+      // 14. senetVault
+      case 'senetVault': {
+        if (procedure === 'registerSenetCollection') {
+          const noteId = (input['noteId'] as string) ?? (baseResponse['noteId'] as string) ?? 'SNT-2026-001';
+          const note = this.state.liveSenetNotes.get(noteId);
+          if (note) {
+            note['status'] = 'PAID_SETTLED';
+            note['collectedAt'] = new Date().toISOString();
+          }
+          const notesList = Array.from(this.state.liveSenetNotes.values()).map((n) => ({ ...n }));
+          dResult['liveSenetNotes'] = notesList;
+          baseResponse['liveSenetNotes'] = notesList;
+        }
+        break;
+      }
+
+      // 15. hoaAidatAndAssembly
+      case 'hoaAidatAndAssembly': {
+        if (procedure === 'postMonthlyAidatAssessment') {
+          const period = (input['periodMonth'] as string) ?? '2026-11';
+          this.state.liveHoaLedgers.push({
+            periodMonth: period,
+            assessedTry: baseResponse['totalAssessedTry'] ?? '1950000.00',
+            assessedAt: new Date().toISOString(),
+          });
+          const hoaCopy = [...this.state.liveHoaLedgers];
+          dResult['liveHoaLedgers'] = hoaCopy;
+          baseResponse['liveHoaLedgers'] = hoaCopy;
+        }
+        break;
+      }
+
+      // 16. rentalPoolMahsup
+      case 'rentalPoolMahsup': {
+        if (procedure === 'executeAidatMahsupOffset') {
+          const ownerId = (input['ownerId'] as string) ?? 'OWN-8821';
+          this.state.liveRentalPoolOffsets.push({
+            ownerId,
+            offsetAmountTry: baseResponse['offsetAmountTry'] ?? '4500.00',
+            clearedAt: new Date().toISOString(),
+          });
+          const offsetsCopy = [...this.state.liveRentalPoolOffsets];
+          dResult['liveRentalPoolOffsets'] = offsetsCopy;
+          baseResponse['liveRentalPoolOffsets'] = offsetsCopy;
+        }
+        break;
+      }
+
+      // 17. posTouchTerminal
+      case 'posTouchTerminal': {
+        if (procedure === 'closeAdisyonCheckToFolio') {
+          const checkId = (input['checkId'] as string) ?? 'CHK-001';
+          const check = this.state.livePosChecks.get(checkId);
+          if (check) {
+            check['settledStatus'] = 'CLOSED_SETTLED';
+          }
+
+          // RIPPLE TO KDS: Create and fire ticket
+          const kdsId = `kds_${checkId}`;
+          this.state.liveKdsTickets.set(kdsId, {
+            ticketId: kdsId,
+            tableNumber: check ? check['tableNumber'] : 'Table 4',
+            status: 'FIRED_TO_STATION',
+            firedAt: new Date().toISOString(),
+          });
+
+          // RIPPLE TO WMS: Deduct from FEFO lot
+          if (this.state.liveLots.length > 0) {
+            const lot = this.state.liveLots[0]!;
+            const prevUnits = Number(lot['quantityOnHand'] ?? 45);
+            lot['quantityOnHand'] = Math.max(0, prevUnits - 2);
+          }
+
+          // RIPPLE TO FOLIO: Post charge to guest folio Window 2
+          const folio = this.state.liveFolios.get('FOL-001');
+          if (folio) {
+            const chargeMoney = parseMoneySafe(input['chargeMoney'] ?? input['amountTry'] ?? '900.00');
+            const w2 = folio.windows[1] ?? folio.windows[0]!;
+            w2.balanceTry = parseMoneySafe(w2.balanceTry).add(chargeMoney).format();
+            folio.totalBalanceMoney = folio.totalBalanceMoney.add(chargeMoney);
+            this.state.livePostedLineItems.push({
+              lineItemId: `LINE-POS-${Date.now()}`,
+              folioId: 'FOL-001',
+              windowNumber: w2.windowNumber,
+              chargeTry: chargeMoney.format(),
+              description: `POS Check ${checkId} Settlement`,
+              postedAt: new Date().toISOString(),
+            });
+          }
+
+          const checksList = Array.from(this.state.livePosChecks.values()).map((c) => ({ ...c }));
+          dResult['livePosChecks'] = checksList;
+          baseResponse['livePosChecks'] = checksList;
+        }
+        break;
+      }
+
+      // 18. kitchenCourseKds
+      case 'kitchenCourseKds': {
+        if (procedure === 'advanceCourseFiring') {
+          const ticketId = (input['ticketId'] as string) ?? 'kds_CHK-001';
+          const targetState = (input['targetState'] as string) ?? 'EXPO_READY';
+          const ticket = this.state.liveKdsTickets.get(ticketId);
+          if (ticket) {
+            ticket['status'] = targetState;
+            ticket['firedTimestamp'] = new Date().toISOString();
+          }
+          const ticketsList = Array.from(this.state.liveKdsTickets.values()).map((t) => ({ ...t }));
+          dResult['liveKdsTickets'] = ticketsList;
+          baseResponse['liveKdsTickets'] = ticketsList;
+        }
+        break;
+      }
+
+      // 19. wristbandWallet
+      case 'wristbandWallet': {
+        if (procedure === 'topUpWristbandBalance') {
+          const wbId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
+          let wb = this.state.liveWristbands.get(wbId);
+          if (!wb) {
+            wb = {
+              wristbandId: wbId,
+              balanceMoney: Money.from('600.00', 'TRY'),
+              creditLimitMoney: Money.from('2000.00', 'TRY'),
+            };
+            this.state.liveWristbands.set(wbId, wb);
+          }
+
+          const topUpVal = parseMoneySafe(input['topUpAmountTry'] ?? input['balanceMoney']);
+          const spendVal = parseMoneySafe(input['chargeMoney']);
+          if (!topUpVal.isZero()) {
+            wb.balanceMoney = wb.balanceMoney.add(topUpVal);
+          } else if (!spendVal.isZero()) {
+            wb.balanceMoney = wb.balanceMoney.subtract(spendVal);
+          }
+
+          dResult['currentBalanceTry'] = wb.balanceMoney.format();
+          dResult['remainingBalanceTry'] = wb.balanceMoney.format();
+          baseResponse['currentBalanceTry'] = wb.balanceMoney.format();
+          baseResponse['remainingBalanceTry'] = wb.balanceMoney.format();
+        }
+        break;
+      }
+
+      // 20. wmsFefoAndButchery
+      case 'wmsFefoAndButchery': {
+        if (procedure === 'recordButcheryYieldBreakdown') {
+          const cuts = [
+            { code: 'BEEF_TENDERLOIN', name: 'Bonfile', allocatedCostTry: '25000.00' },
+            { code: 'BEEF_RIBEYE', name: 'Antrikot', allocatedCostTry: '35000.00' },
+            { code: 'BEEF_MINCE', name: 'Kiyma', allocatedCostTry: '60000.00' },
+          ];
+          for (const c of cuts) {
+            this.state.liveLots.push({
+              lotId: `LOT-${c.code}-${Date.now()}`,
+              skuCode: `SKU-${c.code}`,
+              quantityOnHand: 25,
+              unitCostTry: '1000.00',
+              expiryDate: '2026-11-20',
+            });
+          }
+          const lotsCopy = [...this.state.liveLots];
+          dResult['liveLots'] = lotsCopy;
+          baseResponse['liveLots'] = lotsCopy;
+        }
+        break;
+      }
+
+      // 21. blindReceivingThreeWayMatch
+      case 'blindReceivingThreeWayMatch': {
+        if (procedure === 'confirmBlindReceivingGoods') {
+          const poNumber = (input['poNumber'] as string) ?? 'PO-2026-881';
+          const po = this.state.livePurchaseOrders.find((p) => p['poNumber'] === poNumber);
+          if (po) {
+            po['threeWayMatchStatus'] = 'THREE_WAY_MATCHED';
+            po['matchedAt'] = new Date().toISOString();
+          }
+          const poCopy = [...this.state.livePurchaseOrders];
+          dResult['livePurchaseOrders'] = poCopy;
+          baseResponse['livePurchaseOrders'] = poCopy;
+        }
+        break;
+      }
+
+      // 22. spaFiveDGrid
+      case 'spaFiveDGrid': {
+        if (procedure === 'bookSpaTreatment') {
+          const bkgId = (input['bookingId'] as string) ?? (baseResponse['bookingId'] as string) ?? 'SPA-BKG-001';
+          this.state.liveBookedAppointments.push({
+            bookingId: bkgId,
+            roomId: input['roomId'] ?? 'CABIN-02',
+            therapistId: 'TH-EMRE',
+            bookedAt: new Date().toISOString(),
+          });
+          const bkgCopy = [...this.state.liveBookedAppointments];
+          dResult['liveBookedAppointments'] = bkgCopy;
+          baseResponse['liveBookedAppointments'] = bkgCopy;
+        }
+        break;
+      }
+
+      // 23. aileBanyosuTurnaround
+      case 'aileBanyosuTurnaround': {
+        if (procedure === 'completeBathCleaningTurnaround') {
+          const suiteId = (input['suiteId'] as string) ?? 'SPA-AILE-BANYOSU-1';
+          const suite = this.state.liveSuites.find((s) => s['suiteId'] === suiteId);
+          if (suite) {
+            suite['status'] = 'VACANT_SANITIZED';
+            suite['turnaroundStatus'] = 'INSPECTED_READY';
+            suite['inspectedAt'] = new Date().toISOString();
+          }
+          const suitesCopy = [...this.state.liveSuites];
+          dResult['liveSuites'] = suitesCopy;
+          baseResponse['liveSuites'] = suitesCopy;
+        }
+        break;
+      }
+
+      // 24. ftrClinic13l
+      case 'ftrClinic13l': {
+        if (procedure === 'approveKdvk13lExemption') {
+          const dosId = (input['dossierId'] as string) ?? 'DOS-13L-001';
+          const dos = this.state.liveExemptions.get(dosId);
+          if (dos) {
+            dos['status'] = 'EXEMPT_APPROVED';
+            dos['isExempt'] = true;
+          }
+          const exemptionsList = Array.from(this.state.liveExemptions.values()).map((e) => ({ ...e }));
+          dResult['liveExemptions'] = exemptionsList;
+          baseResponse['liveExemptions'] = exemptionsList;
+        }
+        break;
+      }
+
+      // 25. turnstileAndKidsClub
+      case 'turnstileAndKidsClub': {
+        if (procedure === 'registerKidsClubCheckIn') {
+          const childId = (input['childGuestId'] as string) ?? 'KID-101';
+          this.state.liveKidsCustodyRoster.push({
+            childGuestId: childId,
+            custodianUid: input['custodianWristbandUid'] ?? 'WB-PARENT-901',
+            status: 'VERIFIED_IN_CUSTODY',
+            checkedInAt: new Date().toISOString(),
+          });
+          const custodyCopy = [...this.state.liveKidsCustodyRoster];
+          dResult['liveKidsCustodyRoster'] = custodyCopy;
+          baseResponse['liveKidsCustodyRoster'] = custodyCopy;
+        }
+        break;
+      }
+
+      // 26. hkEffortCredit
+      case 'hkEffortCredit': {
+        if (procedure === 'updateRoomHousekeepingStatus') {
+          const roomNumber = (input['roomNumber'] as string) ?? 'ROOM-101';
+
+          // Update HK work board
+          let task = this.state.liveWorkBoard.find((t) => t['roomNumber'] === roomNumber);
+          if (task) {
+            task['currentStage'] = 'INSPECTED_PASSED';
+            task['hkConditionStatus'] = 'INSPECTED';
+          } else {
+            task = {
+              roomNumber,
+              cleanType: 'CHECKOUT_TURNOVER',
+              effortCredits: 2.5,
+              currentStage: 'INSPECTED_PASSED',
+              hkConditionStatus: 'INSPECTED',
+            };
+            this.state.liveWorkBoard.push(task);
+          }
+
+          // RIPPLE TO PMS TAPE CHART: update unit hkConditionStatus
+          const unit = this.state.units.get(roomNumber) ?? this.state.units.get('UNIT-STD-101');
+          if (unit) {
+            unit.hkConditionStatus = 'INSPECTED';
+          }
+
+          // RIPPLE TO QUEUE ROOM: auto-activate waiting queue card
+          for (const card of this.state.liveQueueCards.values()) {
+            if (card['assignedRoom'] === roomNumber) {
+              card['keycardState'] = 'ACTIVE';
+              card['readyForCheckIn'] = true;
+            }
+          }
+
+          const boardCopy = [...this.state.liveWorkBoard];
+          dResult['liveWorkBoard'] = boardCopy;
+          baseResponse['liveWorkBoard'] = boardCopy;
+        }
+        break;
+      }
+
+      // 27. cmmsAndLegionella
+      case 'cmmsAndLegionella': {
+        if (procedure === 'createMaintenanceWorkOrder') {
+          const woId = baseResponse['workOrderId'] ?? `WO-${Date.now().toString().slice(-8)}`;
+          const linkedRoom = (input['linkedRoomId'] as string) ?? (baseResponse['linkedRoomId'] as string) ?? 'ROOM-2204';
+          const oooLock = Boolean(input['roomLockedOoo'] ?? baseResponse['roomLockedOoo'] ?? true);
+
+          this.state.liveWorkOrders.push({
+            workOrderId: woId,
+            assetId: input['assetId'] ?? 'HVAC-B2-01',
+            linkedRoomId: linkedRoom,
+            roomLockedOoo: oooLock,
+            createdAt: new Date().toISOString(),
+          });
+
+          // RIPPLE TO PMS TAPE CHART: Mark unit OUT_OF_ORDER
+          if (oooLock) {
+            const unit = this.state.units.get(linkedRoom) ?? this.state.units.get('UNIT-STD-2204');
+            if (unit) {
+              unit.foOccupancyStatus = 'OUT_OF_ORDER';
+              unit.isOutOfOrder = true;
+            }
+          }
+
+          const woCopy = [...this.state.liveWorkOrders];
+          dResult['liveWorkOrders'] = woCopy;
+          baseResponse['liveWorkOrders'] = woCopy;
+        }
+        break;
+      }
+
+      // 28. securityGateAnprMuster
+      case 'securityGateAnprMuster': {
+        if (procedure === 'logGateVehiclePassage') {
+          const plate = (input['plateNumber'] as string) ?? '06-ABC-123';
+          this.state.liveGatePassages.push({
+            plateNumber: plate,
+            classification: baseResponse['classification'] ?? 'IN_HOUSE_GUEST_RESERVATION_MATCH',
+            loggedAt: new Date().toISOString(),
+          });
+          const gateCopy = [...this.state.liveGatePassages];
+          dResult['liveGatePassages'] = gateCopy;
+          baseResponse['liveGatePassages'] = gateCopy;
+        }
+        break;
+      }
+
+      // 29. hrDenklestirmeAndSgk
+      case 'hrDenklestirmeAndSgk': {
+        if (procedure === 'verifySgkShiftClockIn') {
+          const empId = (input['employeeId'] as string) ?? 'EMP-101';
+          this.state.liveClockIns.push({
+            employeeId: empId,
+            sgkVerified: true,
+            clockInVerified: true,
+            verifiedAt: new Date().toISOString(),
+          });
+          const clockCopy = [...this.state.liveClockIns];
+          dResult['liveClockIns'] = clockCopy;
+          baseResponse['liveClockIns'] = clockCopy;
+        }
+        break;
+      }
+
+      // 30. execGovernanceMakerChecker
+      case 'execGovernanceMakerChecker': {
+        if (procedure === 'approveMakerCheckerProposal') {
+          const propId = (input['proposalId'] as string) ?? (baseResponse['proposalId'] as string) ?? 'prop_fin_rebate_99';
+          const prop = this.state.liveMakerCheckerProposals.get(propId);
+          if (prop) {
+            prop['status'] = 'APPROVED_AND_EXECUTED';
+            prop['decision'] = 'APPROVED';
+            prop['approvedAt'] = new Date().toISOString();
+          }
+          const propList = Array.from(this.state.liveMakerCheckerProposals.values()).map((p) => ({ ...p }));
+          dResult['liveMakerCheckerProposals'] = propList;
+          baseResponse['liveMakerCheckerProposals'] = propList;
+        }
+        break;
+      }
+
+      // 31. step7IntelligenceAndGodView
+      case 'step7IntelligenceAndGodView': {
+        if (procedure === 'triggerLayer2NightlySweep') {
+          this.state.liveSweeps.push({
+            sweepId: `SWEEP-${Date.now()}`,
+            status: baseResponse['sweepStatus'] ?? 'COMPLETED',
+            executedAt: new Date().toISOString(),
+          });
+          const sweepCopy = [...this.state.liveSweeps];
+          dResult['liveSweeps'] = sweepCopy;
+          baseResponse['liveSweeps'] = sweepCopy;
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private applyQuery(
+    router: CanonicalDomainRouterKey,
+    procedure: string,
+    input: Record<string, unknown>,
+    baseResponse: Record<string, unknown>,
+  ): void {
+    const dResult = (baseResponse['domainResult'] as Record<string, unknown>) ?? {};
+
+    switch (router) {
+      // 1. pmsTapeChart
+      case 'pmsTapeChart': {
+        if (procedure === 'getTapeChartGrid') {
+          const liveUnitsList = Array.from(this.state.units.values()).map((u) => ({ ...u }));
+          const foHkMatrix = liveUnitsList.map((u) => ({
+            unitId: u.unitId,
+            unitNumber: u.unitNumber,
+            foOccupancy: u.foOccupancyStatus,
+            hkCondition: u.hkConditionStatus,
+            lockOffCoupled: u.lockOffCoupled,
+            assignedReservationId: u.assignedReservationId,
+          }));
+
+          const allocCopy = [...this.state.liveAllocations];
+          dResult['units'] = liveUnitsList;
+          dResult['liveAllocations'] = allocCopy;
+          dResult['foOccupancyTimesHkConditionMatrix'] = foHkMatrix;
+          baseResponse['units'] = liveUnitsList;
+          baseResponse['liveAllocations'] = allocCopy;
+        }
+        break;
+      }
+
+      // 2. reservationCrs
+      case 'reservationCrs': {
+        if (procedure === 'fetchReservation') {
+          const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string);
+          if (resId && this.state.liveReservations.has(resId)) {
+            const stored = this.state.liveReservations.get(resId)!;
+            dResult['reservationStatus'] = stored['reservationStatus'];
+            dResult['pnr'] = stored['pnr'];
+            baseResponse['reservationStatus'] = stored['reservationStatus'];
+            baseResponse['pnr'] = stored['pnr'];
+          }
+          const resList = Array.from(this.state.liveReservations.values()).map((r) => ({ ...r }));
+          dResult['liveReservations'] = resList;
+          baseResponse['liveReservations'] = resList;
+        }
+        break;
+      }
+
+      // 3. frontDeskCheckIn
+      case 'frontDeskCheckIn': {
+        if (procedure === 'getArrivingGuests') {
+          const arrCopy = [...this.state.arrivals];
+          const staysCopy = [...this.state.checkedInStays];
+          dResult['arrivals'] = arrCopy;
+          dResult['checkedInStays'] = staysCopy;
+          baseResponse['arrivals'] = arrCopy;
+          baseResponse['checkedInStays'] = staysCopy;
+        }
+        break;
+      }
+
+      // 4. queueRoom
+      case 'queueRoom': {
+        if (procedure === 'getQueuedArrivals') {
+          const queueCards = Array.from(this.state.liveQueueCards.values()).map((c) => ({ ...c }));
+          dResult['queueEntries'] = queueCards;
+          dResult['liveQueueCards'] = queueCards;
+          baseResponse['queueEntries'] = queueCards;
+          baseResponse['liveQueueCards'] = queueCards;
+        }
+        break;
+      }
+
+      // 5. folioBilling
+      case 'folioBilling': {
+        if (procedure === 'getGuestFolioBalance') {
+          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const folio = this.state.liveFolios.get(folioId);
+          if (folio) {
+            const winCopy = folio.windows.map((w) => ({ ...w }));
+            const lineCopy = [...this.state.livePostedLineItems];
+            dResult['windows'] = winCopy;
+            dResult['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+            dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+            dResult['livePostedLineItems'] = lineCopy;
+            baseResponse['windows'] = winCopy;
+            baseResponse['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+            baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+            baseResponse['livePostedLineItems'] = lineCopy;
+          }
+        }
+        break;
+      }
+
+      // 6. nightAudit
+      case 'nightAudit': {
+        if (procedure === 'getNightAuditReadiness') {
+          dResult['businessDate'] = this.state.businessDate;
+          dResult['auditCompletedCount'] = this.state.auditCompletedCount;
+          dResult['lastNightAuditClosure'] = this.state.lastNightAuditClosure ? { ...this.state.lastNightAuditClosure } : null;
+          baseResponse['businessDate'] = this.state.businessDate;
+          baseResponse['auditCompletedCount'] = this.state.auditCompletedCount;
+          baseResponse['lastNightAuditClosure'] = this.state.lastNightAuditClosure ? { ...this.state.lastNightAuditClosure } : null;
+        }
+        break;
+      }
+
+      // 7. rmsRateGrid
+      case 'rmsRateGrid': {
+        if (procedure === 'getDynamicRateGrid') {
+          const rateCopy = [...this.state.liveRateCells];
+          dResult['liveRateCells'] = rateCopy;
+          baseResponse['liveRateCells'] = rateCopy;
+        }
+        break;
+      }
+
+      // 8. b2bTourOperator
+      case 'b2bTourOperator': {
+        if (procedure === 'getAgencyAllotmentStatus') {
+          const ctrCopy = [...this.state.liveContracts];
+          dResult['contracts'] = ctrCopy;
+          dResult['liveContracts'] = ctrCopy;
+          baseResponse['contracts'] = ctrCopy;
+          baseResponse['liveContracts'] = ctrCopy;
+        }
+        break;
+      }
+
+      // 9. cityLedgerAr
+      case 'cityLedgerAr': {
+        if (procedure === 'getCityLedgerAging') {
+          const invCopy = [...this.state.liveArInvoices];
+          dResult['totalArBalanceTry'] = this.state.totalArBalanceMoney.format();
+          dResult['liveArInvoices'] = invCopy;
+          baseResponse['totalArBalanceTry'] = this.state.totalArBalanceMoney.format();
+          baseResponse['liveArInvoices'] = invCopy;
+        }
+        break;
+      }
+
+      // 10. kurFarkiSettlement
+      case 'kurFarkiSettlement': {
+        if (procedure === 'calculateKurFarkiDrift') {
+          const kfCopy = [...this.state.liveKurFarkiAdjustments];
+          dResult['liveKurFarkiAdjustments'] = kfCopy;
+          baseResponse['liveKurFarkiAdjustments'] = kfCopy;
+        }
+        break;
+      }
+
+      // 11. logoAndGibOutbox
+      case 'logoAndGibOutbox': {
+        if (procedure === 'getOutboxQueueStatus') {
+          const outboxCopy = [...this.state.liveOutboxItems];
+          dResult['liveOutboxItems'] = outboxCopy;
+          dResult['liveOutboxQueue'] = outboxCopy;
+          baseResponse['liveOutboxItems'] = outboxCopy;
+          baseResponse['liveOutboxQueue'] = outboxCopy;
+        }
+        break;
+      }
+
+      // 12. timeshareTourCark
+      case 'timeshareTourCark': {
+        if (procedure === 'getCarkRotationStatus') {
+          const carkCopy = [...this.state.liveCarkTours];
+          dResult['liveCarkTours'] = carkCopy;
+          baseResponse['liveCarkTours'] = carkCopy;
+        }
+        break;
+      }
+
+      // 13. devremulkContractCayma
+      case 'devremulkContractCayma': {
+        if (procedure === 'getCaymaDossierStatus') {
+          const contractId = (input['contractId'] as string) ?? 'DVR-2026-081';
+          const ctr = this.state.liveDevremulkContracts.get(contractId);
+          if (ctr) {
+            dResult['contractStatus'] = ctr['contractStatus'];
+            baseResponse['contractStatus'] = ctr['contractStatus'];
+          }
+          const dvrList = Array.from(this.state.liveDevremulkContracts.values()).map((c) => ({ ...c }));
+          dResult['liveDevremulkContracts'] = dvrList;
+          baseResponse['liveDevremulkContracts'] = dvrList;
+        }
+        break;
+      }
+
+      // 14. senetVault
+      case 'senetVault': {
+        if (procedure === 'getSenetPortfolioOverview') {
+          const allNotes = Array.from(this.state.liveSenetNotes.values()).map((n) => ({ ...n }));
+          dResult['liveSenetNotes'] = allNotes;
+          baseResponse['liveSenetNotes'] = allNotes;
+        }
+        break;
+      }
+
+      // 15. hoaAidatAndAssembly
+      case 'hoaAidatAndAssembly': {
+        if (procedure === 'getHoaBudgetTally') {
+          const hoaCopy = [...this.state.liveHoaLedgers];
+          dResult['liveHoaLedgers'] = hoaCopy;
+          baseResponse['liveHoaLedgers'] = hoaCopy;
+        }
+        break;
+      }
+
+      // 16. rentalPoolMahsup
+      case 'rentalPoolMahsup': {
+        if (procedure === 'getRentalPoolPerformance') {
+          const offsetsCopy = [...this.state.liveRentalPoolOffsets];
+          dResult['liveRentalPoolOffsets'] = offsetsCopy;
+          baseResponse['liveRentalPoolOffsets'] = offsetsCopy;
+        }
+        break;
+      }
+
+      // 17. posTouchTerminal
+      case 'posTouchTerminal': {
+        if (procedure === 'getOutletActiveChecks') {
+          const checks = Array.from(this.state.livePosChecks.values()).map((c) => ({ ...c }));
+          dResult['checks'] = checks;
+          dResult['livePosChecks'] = checks;
+          baseResponse['checks'] = checks;
+          baseResponse['livePosChecks'] = checks;
+        }
+        break;
+      }
+
+      // 18. kitchenCourseKds
+      case 'kitchenCourseKds': {
+        if (procedure === 'getKdsActiveOrders') {
+          const tickets = Array.from(this.state.liveKdsTickets.values()).map((t) => ({ ...t }));
+          dResult['activeTickets'] = tickets;
+          dResult['liveKdsTickets'] = tickets;
+          baseResponse['activeTickets'] = tickets;
+          baseResponse['liveKdsTickets'] = tickets;
+        }
+        break;
+      }
+
+      // 19. wristbandWallet
+      case 'wristbandWallet': {
+        if (procedure === 'getWristbandBalance') {
+          const wbId = (input['wristbandId'] as string) ?? 'WB-NFC-771';
+          const wb = this.state.liveWristbands.get(wbId);
+          if (wb) {
+            dResult['currentBalanceTry'] = wb.balanceMoney.format();
+            baseResponse['currentBalanceTry'] = wb.balanceMoney.format();
+          }
+        }
+        break;
+      }
+
+      // 20. wmsFefoAndButchery
+      case 'wmsFefoAndButchery': {
+        if (procedure === 'getExpiringLotsReport') {
+          const lotsCopy = [...this.state.liveLots];
+          dResult['expiringLots'] = lotsCopy;
+          dResult['liveLots'] = lotsCopy;
+          baseResponse['expiringLots'] = lotsCopy;
+          baseResponse['liveLots'] = lotsCopy;
+        }
+        break;
+      }
+
+      // 21. blindReceivingThreeWayMatch
+      case 'blindReceivingThreeWayMatch': {
+        if (procedure === 'getPendingPurchaseOrders') {
+          const poCopy = [...this.state.livePurchaseOrders];
+          dResult['pendingPOs'] = poCopy;
+          dResult['livePurchaseOrders'] = poCopy;
+          baseResponse['pendingPOs'] = poCopy;
+          baseResponse['livePurchaseOrders'] = poCopy;
+        }
+        break;
+      }
+
+      // 22. spaFiveDGrid
+      case 'spaFiveDGrid': {
+        if (procedure === 'getSpaAvailableSlots') {
+          const bkgCopy = [...this.state.liveBookedAppointments];
+          dResult['liveBookedAppointments'] = bkgCopy;
+          baseResponse['liveBookedAppointments'] = bkgCopy;
+        }
+        break;
+      }
+
+      // 23. aileBanyosuTurnaround
+      case 'aileBanyosuTurnaround': {
+        if (procedure === 'getTurnaroundSchedule') {
+          const suitesCopy = [...this.state.liveSuites];
+          dResult['suites'] = suitesCopy;
+          dResult['liveSuites'] = suitesCopy;
+          baseResponse['suites'] = suitesCopy;
+          baseResponse['liveSuites'] = suitesCopy;
+        }
+        break;
+      }
+
+      // 24. ftrClinic13l
+      case 'ftrClinic13l': {
+        if (procedure === 'getHealthTourismDossier') {
+          const dosId = (input['dossierId'] as string) ?? 'DOS-13L-001';
+          const dos = this.state.liveExemptions.get(dosId);
+          if (dos) {
+            dResult['status'] = dos['status'];
+            dResult['isExempt'] = dos['isExempt'];
+            baseResponse['status'] = dos['status'];
+            baseResponse['isExempt'] = dos['isExempt'];
+          }
+          const exemptionsList = Array.from(this.state.liveExemptions.values()).map((e) => ({ ...e }));
+          dResult['liveExemptions'] = exemptionsList;
+          baseResponse['liveExemptions'] = exemptionsList;
+        }
+        break;
+      }
+
+      // 25. turnstileAndKidsClub
+      case 'turnstileAndKidsClub': {
+        if (procedure === 'getFacilityOccupancyRate') {
+          const rosterCopy = [...this.state.liveKidsCustodyRoster];
+          dResult['kidsClubChildrenInCustody'] = rosterCopy.length;
+          dResult['liveKidsCustodyRoster'] = rosterCopy;
+          baseResponse['kidsClubChildrenInCustody'] = rosterCopy.length;
+          baseResponse['liveKidsCustodyRoster'] = rosterCopy;
+        }
+        break;
+      }
+
+      // 26. hkEffortCredit
+      case 'hkEffortCredit': {
+        if (procedure === 'getHousekeeperWorkBoard') {
+          const boardCopy = [...this.state.liveWorkBoard];
+          dResult['workBoard'] = boardCopy;
+          dResult['liveWorkBoard'] = boardCopy;
+          baseResponse['workBoard'] = boardCopy;
+          baseResponse['liveWorkBoard'] = boardCopy;
+        }
+        break;
+      }
+
+      // 27. cmmsAndLegionella
+      case 'cmmsAndLegionella': {
+        if (procedure === 'getLegionellaTelemetry') {
+          const woCopy = [...this.state.liveWorkOrders];
+          dResult['liveWorkOrders'] = woCopy;
+          baseResponse['liveWorkOrders'] = woCopy;
+        }
+        break;
+      }
+
+      // 28. securityGateAnprMuster
+      case 'securityGateAnprMuster': {
+        if (procedure === 'getEmergencyMusterRoll') {
+          const gateCopy = [...this.state.liveGatePassages];
+          dResult['liveGatePassages'] = gateCopy;
+          baseResponse['liveGatePassages'] = gateCopy;
+        }
+        break;
+      }
+
+      // 29. hrDenklestirmeAndSgk
+      case 'hrDenklestirmeAndSgk': {
+        if (procedure === 'getStaffDenklestirmeBalance') {
+          const clockCopy = [...this.state.liveClockIns];
+          dResult['liveClockIns'] = clockCopy;
+          baseResponse['liveClockIns'] = clockCopy;
+        }
+        break;
+      }
+
+      // 30. execGovernanceMakerChecker
+      case 'execGovernanceMakerChecker': {
+        if (procedure === 'getPendingMakerCheckerQueues') {
+          const pending = Array.from(this.state.liveMakerCheckerProposals.values())
+            .filter((p) => p['status'] === 'ROUTED_TO_MAKER_CHECKER')
+            .map((p) => ({ ...p }));
+          dResult['pendingProposals'] = pending;
+          dResult['pendingCount'] = pending.length;
+          baseResponse['pendingProposals'] = pending;
+          baseResponse['pendingCount'] = pending.length;
+        }
+        break;
+      }
+
+      // 31. step7IntelligenceAndGodView
+      case 'step7IntelligenceAndGodView': {
+        if (procedure === 'getOmniscientGodViewFrame') {
+          const sweepCopy = [...this.state.liveSweeps];
+          dResult['liveSweeps'] = sweepCopy;
+          baseResponse['liveSweeps'] = sweepCopy;
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+}
+
+// =============================================================================
+// Singleton Registry & Dispatcher
+// =============================================================================
+
+const TENANT_SYNCHRONIZERS = new Map<string, StatefulRouterSynchronizer>();
+
+export function getRouterStateSynchronizer(tenantId = 'default-tenant'): StatefulRouterSynchronizer {
+  let synchronizer = TENANT_SYNCHRONIZERS.get(tenantId);
+  if (!synchronizer) {
+    synchronizer = new StatefulRouterSynchronizer(tenantId);
+    TENANT_SYNCHRONIZERS.set(tenantId, synchronizer);
+  }
+  return synchronizer;
+}
+
+export function resetAllLiveRouterState(): void {
+  for (const synchronizer of TENANT_SYNCHRONIZERS.values()) {
+    synchronizer.reset();
+  }
+  TENANT_SYNCHRONIZERS.clear();
+}
+
+function resolveTenantId(ctx: RpcExecutionContext, input?: Record<string, unknown>): string {
+  if (typeof input?.['tenantId'] === 'string' && input['tenantId'].trim().length > 0) {
+    return input['tenantId'].trim();
+  }
+  if (ctx.scopeContext && typeof (ctx.scopeContext as Record<string, unknown>)['tenantId'] === 'string') {
+    return (ctx.scopeContext as Record<string, unknown>)['tenantId'] as string;
+  }
+  return 'default-tenant';
+}
+
+export function synchronizeRouterProcedureExecution(
+  ctx: RpcExecutionContext,
+  input: Record<string, unknown>,
+  baseResponse: Record<string, unknown>,
+): Record<string, unknown> {
+  const tenantId = resolveTenantId(ctx, input);
+  const synchronizer = getRouterStateSynchronizer(tenantId);
+  return synchronizer.synchronizeExecution(ctx, input, baseResponse);
+}

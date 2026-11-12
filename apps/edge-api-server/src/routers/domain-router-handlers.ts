@@ -42,6 +42,10 @@ import type {
   RpcExecutionContext,
 } from './domain-routers.js';
 import { DOMAIN_ROUTER_REGISTRY } from './domain-routers.js';
+import {
+  synchronizeRouterProcedureExecution,
+  resetAllLiveRouterState,
+} from '../state/router-state-synchronizer.js';
 
 // =============================================================================
 // Domain Procedure Handler Signature & Verification Interfaces
@@ -121,7 +125,7 @@ function baseEnvelope(
     departmentName: 'General',
     screenCode: 'GEN-01',
   };
-  return {
+  const baseResp: Record<string, unknown> = {
     router: ctx.router,
     procedure: ctx.procedure,
     status: 'EXECUTED',
@@ -133,6 +137,7 @@ function baseEnvelope(
     domainResult,
     ...topLevelFields,
   };
+  return synchronizeRouterProcedureExecution(ctx, input, baseResp);
 }
 
 // =============================================================================
@@ -2141,6 +2146,7 @@ const PROCEDURE_ALIASES: Partial<
   },
   nightAudit: {
     getNightAuditChecklist: 'getNightAuditReadiness',
+    executeNightAuditClosure: 'executeNightAuditRollover',
   },
   rmsRateGrid: {
     getRateHurdleMatrix: 'getDynamicRateGrid',
@@ -2155,6 +2161,7 @@ const PROCEDURE_ALIASES: Partial<
   },
   kurFarkiSettlement: {
     previewThreeDateFxSplit: 'calculateKurFarkiDrift',
+    postKurFarkiAdjustment: 'postKurFarkiInvoice',
   },
   logoAndGibOutbox: {
     getLogoOutboxStatus: 'getOutboxQueueStatus',
@@ -2178,6 +2185,7 @@ const PROCEDURE_ALIASES: Partial<
   },
   rentalPoolMahsup: {
     getRentalPoolPayoutPreview: 'getRentalPoolPerformance',
+    executeRentalPoolMahsupOffset: 'executeAidatMahsupOffset',
   },
   posTouchTerminal: {
     getOpenPosChecks: 'getOutletActiveChecks',
@@ -2311,3 +2319,5 @@ export function verifyAllDomainRouterHandlersBound(
     missing,
   };
 }
+
+export { resetAllLiveRouterState };

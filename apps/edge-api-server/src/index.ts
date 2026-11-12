@@ -25,3 +25,8 @@ export * from './solvers/hospitality-models-m01-to-m20.js';
 export * from './godview/godview-flight-recorder.js';
 export * from './http-rpc-gateway.js';
 export * from './persistence/persistent-router-bridge.js';
+export * from './state/stateful-resort-database.js';
+export * from './state/router-state-synchronizer.js';
+import { getDefaultStatefulResortDb } from './state/stateful-resort-database.js';
+import { registerStatefulResortDbResolver } from './state/router-state-synchronizer.js';
+registerStatefulResortDbResolver((tenantId: string) => getDefaultStatefulResortDb(tenantId));
