@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@panoptes/kernel": ["../../packages/kernel/src/index.ts"],
+      "@panoptes/contracts": ["../../packages/contracts/src/index.ts"],
+      "@panoptes/db": ["../../packages/db/src/index.ts"],
+      "@panoptes/domain": ["../../packages/domain/src/index.ts"],
+      "@panoptes/ui": ["../../packages/ui/src/index.ts"],
+      "@panoptes/edge-api-server": ["../../apps/edge-api-server/src/index.ts"],
+      "@panoptes/edge-lan-hardware-service": ["../../apps/edge-lan-hardware-service/src/index.ts"],
+      "@panoptes/station-usb-bridge": ["../../apps/station-usb-bridge/src/index.ts"],
+      "zod": ["../../node_modules/.pnpm/node_modules/zod"],
+      "decimal.js": ["../../node_modules/.pnpm/node_modules/decimal.js"]
+    }
+  },
+  "include": ["src/**/*"]
+}

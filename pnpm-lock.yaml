@@ -101,6 +101,34 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.5)
 
+  apps/guest-owner-superapp:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
   apps/pci-tokenization-vault:
     dependencies:
       '@panoptes/contracts':
@@ -123,6 +151,77 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.5)
 
+  apps/pos-kds-terminal:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/edge-api-server':
+        specifier: workspace:*
+        version: link:../edge-api-server
+      '@panoptes/edge-lan-hardware-service':
+        specifier: workspace:*
+        version: link:../edge-lan-hardware-service
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@panoptes/station-usb-bridge':
+        specifier: workspace:*
+        version: link:../station-usb-bridge
+      '@panoptes/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  apps/staff-mobile-pwa:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
   apps/station-usb-bridge:
     dependencies:
       '@panoptes/contracts':
@@ -134,6 +233,46 @@ importers:
       decimal.js:
         specifier: ^10.5.0
         version: 10.6.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.4
+        version: 22.20.5
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.5)
+
+  apps/web-enterprise:
+    dependencies:
+      '@panoptes/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@panoptes/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@panoptes/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@panoptes/edge-api-server':
+        specifier: workspace:*
+        version: link:../edge-api-server
+      '@panoptes/elektra-cutover-cli':
+        specifier: workspace:*
+        version: link:../../tools/elektra-cutover-cli
+      '@panoptes/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@panoptes/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
     devDependencies:
       '@types/node':
         specifier: ^22.13.4

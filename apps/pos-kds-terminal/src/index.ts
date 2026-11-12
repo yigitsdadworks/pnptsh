@@ -1,0 +1,720 @@
+/**
+ * @panoptes/pos-kds-terminal
+ *
+ * Wave 6 Part A: < 2 ms LAN Touch POS, Course-Paced KDS & Turnstile Terminal
+ *
+ * 1. TouchPosTerminalController (FNB-01 & FNB-03):
+ *    - F12 / Alt+S fast waiter badge tap session switching (< 200 ms SLA).
+ *    - Per-PLU statutory KDV (1% staple retail / 10% food & non-alcoholic / 20% alcoholic & spa).
+ *    - TAPDK minor & zone alcohol guard (enforces >= 18 age / 216 completed months & TAPDK licensed zone).
+ *    - MIFARE DESFire EV3 wristband tap settlement with 250 TRY offline floor escrow cryptographic fallback.
+ *    - Split-tender GMP-3 YN ÖKC fiscal receipt dispatch separating non-taxable TIP_LIABILITY.
+ *    - Multi-VKN room-charge folio routing (1 Window = 1 Seller VKN rule & 8-step hospitality waterfall).
+ *
+ * 2. CoursePacedKitchenKdsController (FNB-02 & FNB-04):
+ *    - pos_kds_ticket_state transitions (HOLD_COURSE -> FIRED_TO_STATION -> PREP_IN_PROGRESS -> EXPO_READY -> TABLE_DELIVERED).
+ *    - Corridor timestamps (fired_at, prep_started_at, expo_ready_at, table_delivered_at, expo_acknowledged_by).
+ *    - Strict T-451 cycle-time corridor SLA analytics (best, p10, median, mean, p90, worst, corridorWidthMaxMin,
+ *      interdecileWidthP90P10, observationCount) filtering out is_experiment and is_reconstructed.
+ *    - Open-Buffet live turnstile cover pacing vs. GN pan depletion (T21 / T22 & M03 shallow GN 1/2 switch recommendations).
+ */
+
+import crypto from 'node:crypto';
+import {
+  Money,
+  Decimal,
+  computeEightStepHospitalityWaterfall,
+  type HospitalityWaterfallResult,
+} from '@panoptes/kernel';
+import {
+  Gmp3FiscalDispatcher,
+  type Gmp3ReceiptItem,
+  type Gmp3ReceiptRequest,
+  type Gmp3ReceiptResponse,
+  type Gmp3TenderType,
+} from '@panoptes/edge-lan-hardware-service';
+
+// ============================================================================
+// 1. TouchPosTerminalController (FNB-01 & FNB-03)
+// ============================================================================
+
+export type PluTaxCategory = 'STAPLE_RETAIL_1' | 'FOOD_NON_ALCOHOLIC_10' | 'ALCOHOLIC_BEVERAGE_20' | 'SPA_PREMIUM_20';
+
+export interface PosPluItem {
+  readonly pluId: string;
+  readonly code: string;
+  readonly name: string;
+  readonly unitPrice: Money;
+  readonly taxCategory: PluTaxCategory;
+  readonly kdvPercent: 1 | 10 | 20;
+  readonly isAlcoholic: boolean;
+  readonly sellerVkn: string;
+  readonly departmentCode: number;
+}
+
+export interface PosOrderLine {
+  readonly lineId: string;
+  readonly plu: PosPluItem;
+  readonly quantity: number;
+  readonly lineGross: Money;
+  readonly lineKdv: Money;
+}
+
+export interface PosCustomerContext {
+  readonly customerType: 'WALK_IN' | 'HOTEL_GUEST' | 'DAY_VISITOR';
+  readonly stayId?: string | undefined;
+  readonly guestAgeYears?: number | undefined;
+  readonly guestCompletedMonths?: number | undefined;
+  readonly wristbandUid?: string | undefined;
+  readonly roomNumber?: string | undefined;
+  readonly assignedFolioWindowId?: number | undefined;
+  readonly assignedSellerVkn?: string | undefined;
+}
+
+export interface PosOutletContext {
+  readonly outletId: string;
+  readonly outletName: string;
+  readonly sellerVkn: string;
+  readonly sellerTitle: string;
+  readonly isTapdkAlcoholLicensed: boolean;
+  readonly isProhibitedAlcoholZone: boolean;
+}
+
+export type PosTenderType = 'CASH' | 'CREDIT_CARD' | 'WRISTBAND' | 'ROOM_CHARGE';
+
+export interface SplitTenderItem {
+  readonly tenderType: PosTenderType;
+  readonly amount: Money;
+}
+
+export interface SignedOfflineEscrowPayload {
+  readonly wristbandUid: string;
+  readonly stayId: string;
+  readonly offlinePocketCapKurus: string;
+  readonly currency: string;
+  readonly nonce: string;
+  readonly expiresAtIso: string;
+  readonly signatureHex: string;
+}
+
+export interface PosCheckSettlementRequest {
+  readonly checkId: string;
+  readonly waiterEmployeeId: string;
+  readonly outlet: PosOutletContext;
+  readonly customer: PosCustomerContext;
+  readonly lines: readonly PosOrderLine[];
+  readonly tipLiabilityAmount?: Money | undefined; // Non-taxable gratuity / bahşiş
+  readonly tenders: readonly SplitTenderItem[];
+  readonly isNetworkOnline?: boolean | undefined;
+  readonly offlineEscrowPayload?: SignedOfflineEscrowPayload | undefined;
+}
+
+export interface PosCheckSettlementResult {
+  readonly success: boolean;
+  readonly checkId: string;
+  readonly totalTaxableGross: Money;
+  readonly totalKdv: Money;
+  readonly tipLiability: Money;
+  readonly grandTotalPaid: Money;
+  readonly fiscalReceipt?: Gmp3ReceiptResponse | undefined;
+  readonly roomChargeWaterfall?: HospitalityWaterfallResult | undefined;
+  readonly settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
+  readonly settledAtUtc: string;
+}
+
+export class TouchPosTerminalController {
+  private readonly terminalId: string;
+  private readonly gmp3Dispatcher: Gmp3FiscalDispatcher;
+  private readonly masterHmacKey: Buffer;
+  private waiterRegistry: Map<string, { employeeId: string; name: string; pinHash: string; pinSalt: string }> = new Map();
+  private activeWaiterSession: { employeeId: string; name: string; authenticatedAtUtc: string } | null = null;
+
+  constructor(
+    terminalId = 'POS-TER-FNB-01',
+    hmacSecret = 'PANOPTES_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
+  ) {
+    this.terminalId = terminalId;
+    this.gmp3Dispatcher = new Gmp3FiscalDispatcher();
+    this.gmp3Dispatcher.registerTerminal(terminalId, '10.10.0.10', 4444);
+    this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
+  }
+
+  registerWaiter(waiter: { badgeUid: string; employeeId: string; name: string; pin: string }): void {
+    const salt = crypto.randomBytes(8).toString('hex');
+    const pinHash = crypto.createHash('sha256').update(`${salt}:${waiter.pin}`).digest('hex');
+    this.waiterRegistry.set(waiter.badgeUid, {
+      employeeId: waiter.employeeId,
+      name: waiter.name,
+      pinHash,
+      pinSalt: salt,
+    });
+  }
+
+  /**
+   * Fast waiter badge tap switch via F12 / Alt+S (< 200 ms SLA).
+   */
+  async switchWaiterFast(badgeUid: string, pin: string): Promise<{ success: boolean; employeeId?: string; durationMs: number }> {
+    const start = performance.now();
+    const waiter = this.waiterRegistry.get(badgeUid);
+    if (!waiter) {
+      return { success: false, durationMs: performance.now() - start };
+    }
+
+    const testHash = crypto.createHash('sha256').update(`${waiter.pinSalt}:${pin}`).digest('hex');
+    if (testHash !== waiter.pinHash) {
+      return { success: false, durationMs: performance.now() - start };
+    }
+
+    const durationMs = performance.now() - start;
+    if (durationMs > 200) {
+      throw new Error(`Fast switch exceeded 200 ms SLA: took ${durationMs} ms`);
+    }
+
+    this.activeWaiterSession = {
+      employeeId: waiter.employeeId,
+      name: waiter.name,
+      authenticatedAtUtc: new Date().toISOString(),
+    };
+
+    return {
+      success: true,
+      employeeId: waiter.employeeId,
+      durationMs,
+    };
+  }
+
+  getActiveWaiter() {
+    return this.activeWaiterSession;
+  }
+
+  /**
+   * Verifies per-PLU statutory KDV and TAPDK Minor & Zone Alcohol Guards.
+   */
+  validatePluOrderLine(
+    plu: PosPluItem,
+    qty: number,
+    customer: PosCustomerContext,
+    outlet: PosOutletContext,
+  ): PosOrderLine {
+    // 1. Statutory KDV assignment verification
+    if (plu.taxCategory === 'STAPLE_RETAIL_1' && plu.kdvPercent !== 1) {
+      throw new Error(`Statutory KDV Mismatch: STAPLE_RETAIL_1 must be exactly 1% KDV, got ${plu.kdvPercent}%`);
+    }
+    if (plu.taxCategory === 'FOOD_NON_ALCOHOLIC_10' && plu.kdvPercent !== 10) {
+      throw new Error(`Statutory KDV Mismatch: FOOD_NON_ALCOHOLIC_10 must be exactly 10% KDV, got ${plu.kdvPercent}%`);
+    }
+    if (
+      (plu.taxCategory === 'ALCOHOLIC_BEVERAGE_20' || plu.taxCategory === 'SPA_PREMIUM_20') &&
+      plu.kdvPercent !== 20
+    ) {
+      throw new Error(`Statutory KDV Mismatch: ${plu.taxCategory} must be exactly 20% KDV, got ${plu.kdvPercent}%`);
+    }
+
+    // 2. TAPDK Minor & Zone Alcohol Guard (Law 4250 & TAPDK Regulations)
+    if (plu.isAlcoholic || plu.taxCategory === 'ALCOHOLIC_BEVERAGE_20') {
+      // 2a. Minor Age Guard: Must be at least 18 years old (or >= 216 completed months)
+      if (customer.guestAgeYears != null && customer.guestAgeYears < 18) {
+        throw new Error(
+          `TAPDK_MINOR_ALCOHOL_FORBIDDEN: Alcoholic beverage sale to minor (${customer.guestAgeYears} years) is prohibited by Law 4250`,
+        );
+      }
+      if (customer.guestCompletedMonths != null && customer.guestCompletedMonths < 216) {
+        throw new Error(
+          `TAPDK_MINOR_ALCOHOL_FORBIDDEN: Alcoholic beverage sale to minor (${customer.guestCompletedMonths} completed months) is prohibited by Law 4250`,
+        );
+      }
+
+      // 2b. Zone & Outlet TAPDK License Guard
+      if (!outlet.isTapdkAlcoholLicensed) {
+        throw new Error(
+          `TAPDK_ZONE_RESTRICTION_FORBIDDEN: Outlet '${outlet.outletName}' does not possess an active TAPDK alcohol retail license`,
+        );
+      }
+      if (outlet.isProhibitedAlcoholZone) {
+        throw new Error(
+          `TAPDK_ZONE_RESTRICTION_FORBIDDEN: Zone '${outlet.outletName}' is designated alcohol-free (Family/Spa/Religious Area)`,
+        );
+      }
+    }
+
+    // Line total arithmetic using Money
+    const lineGross = plu.unitPrice.multiply(qty);
+
+    // KDV decomposition: gross - (gross / (1 + rate))
+    const rateDecimal = new Decimal(plu.kdvPercent).dividedBy(100);
+    const baseAmount = lineGross.amount.dividedBy(new Decimal(1).plus(rateDecimal));
+    const kdvAmount = lineGross.amount.minus(baseAmount);
+    const lineKdv = Money.from(kdvAmount, lineGross.currency);
+
+    return {
+      lineId: `line_${plu.pluId}_${Date.now()}`,
+      plu,
+      quantity: qty,
+      lineGross,
+      lineKdv,
+    };
+  }
+
+  /**
+   * Settles a POS check with split tender, non-taxable TIP_LIABILITY separation,
+   * MIFARE DESFire EV3 wristband settlement (with 250 TRY offline escrow fallback),
+   * and multi-VKN room-charge folio routing.
+   */
+  async settleCheck(request: PosCheckSettlementRequest): Promise<PosCheckSettlementResult> {
+    const nowUtc = new Date().toISOString();
+
+    if (request.lines.length === 0) {
+      throw new Error('Cannot settle an empty POS check: at least 1 line is required');
+    }
+
+    // 1. Compute line totals and KDV strictly with Money
+    let totalTaxableGross = Money.zero('TRY');
+    let totalKdv = Money.zero('TRY');
+
+    for (const line of request.lines) {
+      totalTaxableGross = totalTaxableGross.add(line.lineGross);
+      totalKdv = totalKdv.add(line.lineKdv);
+    }
+
+    // 2. Non-taxable TIP_LIABILITY Separation: Tips are exempt from KDV
+    const tipLiability = request.tipLiabilityAmount ?? Money.zero('TRY');
+    const grandTotalPaid = totalTaxableGross.add(tipLiability);
+
+    // 3. Verify total tender match
+    let totalTender = Money.zero('TRY');
+    for (const t of request.tenders) {
+      totalTender = totalTender.add(t.amount);
+    }
+
+    if (!grandTotalPaid.equals(totalTender)) {
+      throw new Error(
+        `Tender balance error: Tender sum (${totalTender.format()}) does not match grand total (${grandTotalPaid.format()})`,
+      );
+    }
+
+    // 4. Handle Offline Escrow Fallback (250 TRY cap)
+    const isOnline = request.isNetworkOnline ?? true;
+    if (!isOnline) {
+      const wristbandTender = request.tenders.find((t) => t.tenderType === 'WRISTBAND');
+      if (!wristbandTender) {
+        throw new Error('Offline terminal settlement only permits verified MIFARE DESFire EV3 WRISTBAND escrow tender');
+      }
+
+      if (!request.offlineEscrowPayload) {
+        throw new Error('Missing signed offline escrow payload for offline wristband transaction');
+      }
+
+      // Verify cryptographic signature
+      const validSig = this.verifyOfflineEscrowSignature(request.offlineEscrowPayload);
+      if (!validSig) {
+        throw new Error('Offline Escrow Cryptographic Signature Invalid: forged or tampered offline wristband payload');
+      }
+
+      // Verify 250 TRY offline floor escrow pocket cap rule
+      const capAmount = Money.from(new Decimal(request.offlineEscrowPayload.offlinePocketCapKurus).dividedBy(100), 'TRY');
+      if (grandTotalPaid.amount.greaterThan(capAmount.amount)) {
+        throw new Error(
+          `EXCEEDS_OFFLINE_ESCROW_CAP: Grand total (${grandTotalPaid.format()}) exceeds 250 TRY offline floor escrow cap (${capAmount.format()})`,
+        );
+      }
+
+      return {
+        success: true,
+        checkId: request.checkId,
+        totalTaxableGross,
+        totalKdv,
+        tipLiability,
+        grandTotalPaid,
+        settlementMode: 'OFFLINE_ESCROW_FALLBACK',
+        settledAtUtc: nowUtc,
+      };
+    }
+
+    // 5. Multi-VKN Room-Charge Folio Routing (1 Window = 1 Seller VKN Rule)
+    let roomChargeWaterfall: HospitalityWaterfallResult | undefined;
+    const roomChargeTender = request.tenders.find((t) => t.tenderType === 'ROOM_CHARGE');
+    if (roomChargeTender) {
+      if (!request.customer.stayId || request.customer.assignedFolioWindowId == null) {
+        throw new Error('ROOM_CHARGE tender requires verified guest stayId and assignedFolioWindowId');
+      }
+
+      // Enforce 1 Window = 1 Seller VKN rule
+      if (request.customer.assignedSellerVkn && request.customer.assignedSellerVkn !== request.outlet.sellerVkn) {
+        throw new Error(
+          `1 WINDOW = 1 SELLER VKN RULE VIOLATION: Cannot route charge from seller VKN '${request.outlet.sellerVkn}' into folio window assigned to VKN '${request.customer.assignedSellerVkn}'`,
+        );
+      }
+
+      // Execute 8-Step Hospitality Waterfall
+      roomChargeWaterfall = computeEightStepHospitalityWaterfall({
+        baseContractRate: roomChargeTender.amount,
+        kdvRate: new Decimal('0.10'), // Standard dining rate
+        kvRateOverride: new Decimal('0.00'), // No Konaklama Vergisi on pure outlet F&B
+      });
+    }
+
+    // 6. Online GMP-3 Fiscal Receipt Dispatch
+    const receiptItems: Gmp3ReceiptItem[] = request.lines.map((l) => ({
+      departmentCode: l.plu.departmentCode,
+      name: l.plu.name,
+      unitAmount: l.plu.unitPrice,
+      unitQty: l.quantity,
+      kdvPercent: l.plu.kdvPercent,
+    }));
+
+    // If tip liability is present, add non-taxable tip line (Dept 0, 0% KDV)
+    if (tipLiability.amount.greaterThan(0)) {
+      receiptItems.push({
+        departmentCode: 0,
+        name: 'BAHSIŞ / TIP LIABILITY (NON-TAXABLE)',
+        unitAmount: tipLiability,
+        unitQty: 1,
+        kdvPercent: 0,
+      });
+    }
+
+    const gmp3Tenders = request.tenders.map((t) => {
+      let gmpType: Gmp3TenderType = 'CASH';
+      if (t.tenderType === 'CREDIT_CARD' || t.tenderType === 'WRISTBAND') {
+        gmpType = 'CREDIT_CARD';
+      } else if (t.tenderType === 'ROOM_CHARGE') {
+        gmpType = 'ROOM_FOLIO_CARI';
+      }
+      return { tenderType: gmpType, amount: t.amount };
+    });
+
+    const gmp3Req: Gmp3ReceiptRequest = {
+      terminalId: this.terminalId,
+      cashierId: request.waiterEmployeeId,
+      receiptNumber: Math.floor(Math.random() * 900000) + 100000,
+      ...(request.customer.stayId ? { stayId: request.customer.stayId } : {}),
+      ...(request.customer.assignedFolioWindowId != null ? { folioWindowId: String(request.customer.assignedFolioWindowId) } : {}),
+      items: receiptItems,
+      tenders: gmp3Tenders,
+    };
+
+    const fiscalReceipt = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
+
+    return {
+      success: true,
+      checkId: request.checkId,
+      totalTaxableGross,
+      totalKdv,
+      tipLiability,
+      grandTotalPaid,
+      fiscalReceipt,
+      roomChargeWaterfall,
+      settlementMode: 'ONLINE_GMP3',
+      settledAtUtc: nowUtc,
+    };
+  }
+
+  private verifyOfflineEscrowSignature(payload: SignedOfflineEscrowPayload): boolean {
+    const dataToSign = `${payload.wristbandUid}|${payload.stayId}|${payload.offlinePocketCapKurus}|${payload.currency}|${payload.nonce}|${payload.expiresAtIso}`;
+    const expectedSig = crypto.createHmac('sha256', this.masterHmacKey).update(dataToSign).digest('hex');
+    try {
+      return crypto.timingSafeEqual(Buffer.from(payload.signatureHex, 'hex'), Buffer.from(expectedSig, 'hex'));
+    } catch {
+      return false;
+    }
+  }
+}
+
+// ============================================================================
+// 2. CoursePacedKitchenKdsController (FNB-02 & FNB-04, T-451, GN Depletion)
+// ============================================================================
+
+export type KdsTicketState =
+  | 'HOLD_COURSE'
+  | 'FIRED_TO_STATION'
+  | 'PREP_IN_PROGRESS'
+  | 'EXPO_READY'
+  | 'TABLE_DELIVERED'
+  | 'VOIDED_CANCELLED';
+
+export interface PosKdsTicketItem {
+  readonly checkLineId: string;
+  readonly pluName: string;
+  readonly quantity: number;
+  readonly stationCode: string; // e.g. KDS-GRILL, KDS-SALAD, KDS-OVEN
+  readonly courseIndex: number; // 1 = Starter, 2 = Main, 3 = Dessert
+}
+
+export interface PosKdsTicket {
+  readonly ticketId: string;
+  readonly checkId: string;
+  readonly tableNumber: string;
+  readonly waiterEmployeeId: string;
+  readonly items: readonly PosKdsTicketItem[];
+  state: KdsTicketState;
+  readonly createdAt: Date;
+  firedAt?: Date | undefined;
+  prepStartedAt?: Date | undefined;
+  expoReadyAt?: Date | undefined;
+  tableDeliveredAt?: Date | undefined;
+  expoAcknowledgedBy?: string | undefined;
+  isExperiment: boolean;
+  isReconstructed: boolean;
+}
+
+export interface T451CorridorMetrics {
+  readonly best: number; // min seconds
+  readonly p10: number;
+  readonly medianP50: number;
+  readonly mean: number;
+  readonly p90: number;
+  readonly worst: number; // max seconds
+  readonly corridorWidthMaxMin: number;
+  readonly interdecileWidthP90P10: number;
+  readonly observationCount: number;
+}
+
+export interface BuffetPanState {
+  readonly panId: string;
+  readonly foodItemName: string;
+  readonly panStandardType: 'GN_1_1_DEEP' | 'GN_1_2_SHALLOW';
+  readonly tareWeightKg: number;
+  currentNetWeightKg: number;
+  readonly initialIssuedWeightKg: number;
+  readonly replenishmentThresholdKg: number;
+}
+
+export interface BuffetPanSwitchRecommendation {
+  readonly modelId: 'M03';
+  readonly actionType: 'SWITCH_TO_SHALLOW_GN_1_2';
+  readonly targetPanId: string;
+  readonly currentPanType: string;
+  readonly recommendedPanType: 'GN_1_2_SHALLOW';
+  readonly timeRemainingMinutes: number;
+  readonly estimatedWasteReductionPct: string;
+  readonly reason: string;
+}
+
+export class CoursePacedKitchenKdsController {
+  private tickets: Map<string, PosKdsTicket> = new Map();
+  private buffetPans: Map<string, BuffetPanState> = new Map();
+  private turnstileCumulativeCovers = 0;
+
+  createTicket(params: {
+    checkId: string;
+    tableNumber: string;
+    waiterEmployeeId: string;
+    items: readonly PosKdsTicketItem[];
+    autoFire?: boolean | undefined;
+    isExperiment?: boolean | undefined;
+    isReconstructed?: boolean | undefined;
+  }): PosKdsTicket {
+    const ticketId = `kds_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const now = new Date();
+    const isAutoFire = params.autoFire ?? false;
+
+    const ticket: PosKdsTicket = {
+      ticketId,
+      checkId: params.checkId,
+      tableNumber: params.tableNumber,
+      waiterEmployeeId: params.waiterEmployeeId,
+      items: params.items,
+      state: isAutoFire ? 'FIRED_TO_STATION' : 'HOLD_COURSE',
+      createdAt: now,
+      firedAt: isAutoFire ? now : undefined,
+      isExperiment: params.isExperiment ?? false,
+      isReconstructed: params.isReconstructed ?? false,
+    };
+
+    this.tickets.set(ticketId, ticket);
+    return ticket;
+  }
+
+  getTicket(ticketId: string): PosKdsTicket | undefined {
+    return this.tickets.get(ticketId);
+  }
+
+  /**
+   * Fires held course to kitchen prep stations.
+   */
+  fireCourse(ticketId: string): PosKdsTicket {
+    const ticket = this.tickets.get(ticketId);
+    if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
+
+    if (ticket.state !== 'HOLD_COURSE') {
+      throw new Error(`Cannot fire ticket in state '${ticket.state}': expected 'HOLD_COURSE'`);
+    }
+
+    ticket.state = 'FIRED_TO_STATION';
+    ticket.firedAt = new Date();
+    return ticket;
+  }
+
+  /**
+   * Station line cook acknowledges order and starts active prep.
+   */
+  startPrep(ticketId: string): PosKdsTicket {
+    const ticket = this.tickets.get(ticketId);
+    if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
+
+    if (ticket.state !== 'FIRED_TO_STATION') {
+      throw new Error(`Cannot start prep for ticket in state '${ticket.state}': expected 'FIRED_TO_STATION'`);
+    }
+
+    ticket.state = 'PREP_IN_PROGRESS';
+    ticket.prepStartedAt = new Date();
+    return ticket;
+  }
+
+  /**
+   * Line cook bumps completed dishes to Expo Window (EXPO_READY).
+   */
+  bumpToExpoReady(ticketId: string, expoStaffId: string): PosKdsTicket {
+    const ticket = this.tickets.get(ticketId);
+    if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
+
+    if (ticket.state !== 'PREP_IN_PROGRESS' && ticket.state !== 'FIRED_TO_STATION') {
+      throw new Error(`Cannot bump to expo from state '${ticket.state}'`);
+    }
+
+    ticket.state = 'EXPO_READY';
+    ticket.expoReadyAt = new Date();
+    ticket.expoAcknowledgedBy = expoStaffId;
+    return ticket;
+  }
+
+  /**
+   * Runner delivers dishes to table (TABLE_DELIVERED).
+   */
+  markTableDelivered(ticketId: string): PosKdsTicket {
+    const ticket = this.tickets.get(ticketId);
+    if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
+
+    if (ticket.state !== 'EXPO_READY') {
+      throw new Error(`Cannot mark delivered from state '${ticket.state}': expected 'EXPO_READY'`);
+    }
+
+    ticket.state = 'TABLE_DELIVERED';
+    ticket.tableDeliveredAt = new Date();
+    return ticket;
+  }
+
+  /**
+   * T-451 Operational Corridor Analytics:
+   * Computes min, p10, median, mean, p90, max, width, and interdecile width over completed cycle times.
+   * Strict invariant: Excludes is_experiment === true and is_reconstructed === true.
+   */
+  computeT451CorridorMetrics(options?: {
+    includeExperiments?: boolean | undefined;
+    includeReconstructed?: boolean | undefined;
+  }): T451CorridorMetrics {
+    const includeExperiments = options?.includeExperiments ?? false;
+    const includeReconstructed = options?.includeReconstructed ?? false;
+
+    const durationsSec: number[] = [];
+
+    for (const ticket of this.tickets.values()) {
+      // Acceptance 6 & 8 Invariant: Filter out experiments and reconstructed backfills
+      if (!includeExperiments && ticket.isExperiment) continue;
+      if (!includeReconstructed && ticket.isReconstructed) continue;
+
+      if (ticket.firedAt && ticket.tableDeliveredAt) {
+        const diffSec = Math.max(0, Math.floor((ticket.tableDeliveredAt.getTime() - ticket.firedAt.getTime()) / 1000));
+        durationsSec.push(diffSec);
+      } else if (ticket.firedAt && ticket.expoReadyAt) {
+        const diffSec = Math.max(0, Math.floor((ticket.expoReadyAt.getTime() - ticket.firedAt.getTime()) / 1000));
+        durationsSec.push(diffSec);
+      }
+    }
+
+    if (durationsSec.length === 0) {
+      return {
+        best: 0,
+        p10: 0,
+        medianP50: 0,
+        mean: 0,
+        p90: 0,
+        worst: 0,
+        corridorWidthMaxMin: 0,
+        interdecileWidthP90P10: 0,
+        observationCount: 0,
+      };
+    }
+
+    durationsSec.sort((a, b) => a - b);
+    const N = durationsSec.length;
+
+    const best = durationsSec[0]!;
+    const worst = durationsSec[N - 1]!;
+    const sum = durationsSec.reduce((acc, v) => acc + v, 0);
+    const mean = Math.round((sum / N) * 100) / 100;
+
+    const p10 = durationsSec[Math.round(0.1 * (N - 1))]!;
+    const medianP50 = durationsSec[Math.round(0.5 * (N - 1))]!;
+    const p90 = durationsSec[Math.round(0.9 * (N - 1))]!;
+
+    const corridorWidthMaxMin = worst - best;
+    const interdecileWidthP90P10 = p90 - p10;
+
+    return {
+      best,
+      p10,
+      medianP50,
+      mean,
+      p90,
+      worst,
+      corridorWidthMaxMin,
+      interdecileWidthP90P10,
+      observationCount: N,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Open-Buffet Live Turnstile Cover Pacing vs. GN Pan Depletion (T21/T22 & M03)
+  // ---------------------------------------------------------------------------
+
+  registerBuffetPan(pan: BuffetPanState): void {
+    this.buffetPans.set(pan.panId, pan);
+  }
+
+  recordTurnstileCoverIncrement(count = 1): number {
+    this.turnstileCumulativeCovers += count;
+    return this.turnstileCumulativeCovers;
+  }
+
+  getTurnstileCumulativeCovers(): number {
+    return this.turnstileCumulativeCovers;
+  }
+
+  updatePanWeight(panId: string, currentGrossWeightKg: number): void {
+    const pan = this.buffetPans.get(panId);
+    if (!pan) throw new Error(`Buffet Pan '${panId}' not registered`);
+    pan.currentNetWeightKg = Math.max(0, currentGrossWeightKg - pan.tareWeightKg);
+  }
+
+  /**
+   * M03 Open-Buffet Production & GN 1/2 Pan Switch Optimizer:
+   * During the final 45 minutes of buffet service, recommends switching from deep GN 1/1
+   * pans to shallow GN 1/2 pans to cut food waste by 11–16% while preserving buffet fullness aesthetics.
+   */
+  evaluateM03PanSwitchRecommendations(timeRemainingInServiceMinutes: number): BuffetPanSwitchRecommendation[] {
+    const recommendations: BuffetPanSwitchRecommendation[] = [];
+
+    // Trigger only within final 45 minutes of meal service
+    if (timeRemainingInServiceMinutes > 45) {
+      return [];
+    }
+
+    for (const pan of this.buffetPans.values()) {
+      if (pan.panStandardType === 'GN_1_1_DEEP') {
+        recommendations.push({
+          modelId: 'M03',
+          actionType: 'SWITCH_TO_SHALLOW_GN_1_2',
+          targetPanId: pan.panId,
+          currentPanType: 'GN_1_1_DEEP',
+          recommendedPanType: 'GN_1_2_SHALLOW',
+          timeRemainingMinutes: timeRemainingInServiceMinutes,
+          estimatedWasteReductionPct: '11%–16%',
+          reason: `Service ending in ${timeRemainingInServiceMinutes} minutes. Switching from deep GN 1/1 to shallow GN 1/2 cuts leftover waste while maintaining visual presentation fullness.`,
+        });
+      }
+    }
+
+    return recommendations;
+  }
+}

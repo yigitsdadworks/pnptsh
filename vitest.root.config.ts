@@ -22,6 +22,8 @@ export default defineConfig({
       '@panoptes/edge-lan-hardware-service': path.resolve(__dirname, './apps/edge-lan-hardware-service/src'),
       '@panoptes/station-usb-bridge': path.resolve(__dirname, './apps/station-usb-bridge/src'),
       '@panoptes/pci-tokenization-vault': path.resolve(__dirname, './apps/pci-tokenization-vault/src'),
+      '@panoptes/web-enterprise': path.resolve(__dirname, './apps/web-enterprise/src'),
+      '@panoptes/pos-kds-terminal': path.resolve(__dirname, './apps/pos-kds-terminal/src'),
     },
   },
 });
