@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@panoptes/kernel": ["../../packages/kernel/src/index.ts"],
+      "@panoptes/contracts": ["../../packages/contracts/src/index.ts"],
+      "@panoptes/db": ["../../packages/db/src/index.ts"],
+      "@panoptes/domain": ["../../packages/domain/src/index.ts"],
+      "@panoptes/connector-logo-rest": ["../../packages/connector-logo-rest/src/index.ts"],
+      "@panoptes/connector-tr-statutory": ["../../packages/connector-tr-statutory/src/index.ts"],
+      "@panoptes/connector-ota-santsg": ["../../packages/connector-ota-santsg/src/index.ts"],
+      "zod": ["../../node_modules/.pnpm/node_modules/zod"],
+      "decimal.js": ["../../node_modules/.pnpm/node_modules/decimal.js"]
+    }
+  },
+  "include": ["src/**/*"]
+}

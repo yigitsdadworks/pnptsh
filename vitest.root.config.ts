@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'tools/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'apps/**/*.test.ts', 'tools/**/*.test.ts'],
     exclude: [...defaultExclude, 'tests/e2e/**'],
     passWithNoTests: true,
     fileParallelism: false,
@@ -17,6 +17,11 @@ export default defineConfig({
       '@panoptes/contracts': path.resolve(__dirname, './packages/contracts/src'),
       '@panoptes/db': path.resolve(__dirname, './packages/db/src'),
       '@panoptes/domain': path.resolve(__dirname, './packages/domain/src'),
+      '@panoptes/ui': path.resolve(__dirname, './packages/ui/src'),
+      '@panoptes/edge-api-server': path.resolve(__dirname, './apps/edge-api-server/src'),
+      '@panoptes/edge-lan-hardware-service': path.resolve(__dirname, './apps/edge-lan-hardware-service/src'),
+      '@panoptes/station-usb-bridge': path.resolve(__dirname, './apps/station-usb-bridge/src'),
+      '@panoptes/pci-tokenization-vault': path.resolve(__dirname, './apps/pci-tokenization-vault/src'),
     },
   },
 });
