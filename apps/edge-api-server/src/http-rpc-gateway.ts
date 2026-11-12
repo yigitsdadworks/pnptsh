@@ -47,6 +47,26 @@ import {
   PanopteshPlaneService,
   scrubCopilotOutputPii,
   StaffSessionContext,
+  executeCanonicalReportFamily,
+  executeAll32ReportFamiliesSummary,
+  ReportExecutionFilterInput,
+  generateDevremulkNotaryAndCoolingOffPdfPack,
+  generateNamaYaziliSenetAndCaymaGiderPusulasiPack,
+  generateUblTr12InvoiceAndVisualPreview,
+  generateExec08ExcelWorkbookPayload,
+  generateSixPackOfflineDowntimeReportBundle,
+  KmkStatutoryPeriodViolationError,
+  TkhkNamaYaziliViolationError,
+  UblTrEttnLockError,
+  UblTrStatutoryExemptionError,
+  DevremulkNotaryAndCoolingOffPdfPackInput,
+  NamaYaziliSenetAndCaymaGiderPusulasiInput,
+  UblTr12InvoiceInput,
+  Exec08ExcelWorkbookInput,
+  SixPackOfflineDowntimeReportInput,
+  UblSupplierParty,
+  UblCustomerParty,
+  SixPackEvacuationMuster,
 } from '@panoptesh/domain';
 import {
   DOMAIN_ROUTER_REGISTRY,
@@ -58,6 +78,11 @@ import {
   EdgeRpcResponse,
   RpcCallType,
 } from './routers/domain-routers.js';
+import {
+  PersistentEdgeStateStore,
+  DurableHospitalitySagaOrchestrator,
+  executePersistentRouterRpc,
+} from './persistence/persistent-router-bridge.js';
 import {
   HOSPITALITY_AI_MODEL_CATALOGUE,
   runNightlyAiLayer2Sweep,
@@ -612,9 +637,42 @@ export const DEFAULT_AUTHORIZED_GATEWAY_ACTOR: ActorContext = {
   singleActorLimitTry: 100000,
 };
 
+function parseMoneyInput(val: unknown, defaultCurrency = 'TRY'): Money {
+  if (val instanceof Money) {
+    return val;
+  }
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const curr = (typeof obj.currency === 'string' ? obj.currency : defaultCurrency) as
+      | 'TRY'
+      | 'EUR'
+      | 'USD'
+      | 'GBP';
+    if (
+      obj.amount instanceof Decimal ||
+      typeof obj.amount === 'string' ||
+      typeof obj.amount === 'number' ||
+      typeof obj.amount === 'bigint'
+    ) {
+      return Money.from(obj.amount, curr);
+    }
+  }
+  if (
+    typeof val === 'string' ||
+    typeof val === 'number' ||
+    typeof val === 'bigint' ||
+    val instanceof Decimal
+  ) {
+    return Money.from(val, defaultCurrency as any);
+  }
+  return Money.zero(defaultCurrency as any);
+}
+
 export class EdgeHttpRpcGateway {
   readonly edgeApiServer: EdgeApiServer;
   readonly sseHub: EdgeSseEventStreamHub;
+  readonly persistentStore: PersistentEdgeStateStore;
+  readonly sagaOrchestrator: DurableHospitalitySagaOrchestrator;
   readonly lockOffEngine: LockOffDagEngine;
   readonly folioTaxEngine: FolioTaxEngine;
   readonly nightAuditEngine: NightAuditEngine;
@@ -632,6 +690,8 @@ export class EdgeHttpRpcGateway {
   constructor(options?: {
     edgeApiServer?: EdgeApiServer | undefined;
     sseHub?: EdgeSseEventStreamHub | undefined;
+    persistentStore?: PersistentEdgeStateStore | undefined;
+    sagaOrchestrator?: DurableHospitalitySagaOrchestrator | undefined;
     lockOffEngine?: LockOffDagEngine | undefined;
     folioTaxEngine?: FolioTaxEngine | undefined;
     nightAuditEngine?: NightAuditEngine | undefined;
@@ -646,6 +706,9 @@ export class EdgeHttpRpcGateway {
   }) {
     this.edgeApiServer = options?.edgeApiServer ?? new EdgeApiServer();
     this.sseHub = options?.sseHub ?? new EdgeSseEventStreamHub();
+    this.persistentStore = options?.persistentStore ?? new PersistentEdgeStateStore();
+    this.sagaOrchestrator =
+      options?.sagaOrchestrator ?? new DurableHospitalitySagaOrchestrator(this.persistentStore);
     this.lockOffEngine = options?.lockOffEngine ?? new LockOffDagEngine();
     this.folioTaxEngine = options?.folioTaxEngine ?? new FolioTaxEngine();
     this.nightAuditEngine = options?.nightAuditEngine ?? new NightAuditEngine();
@@ -674,7 +737,7 @@ export class EdgeHttpRpcGateway {
 
   async handleRpcRequest(req: HttpRpcGatewayRequest): Promise<HttpRpcGatewayResponse> {
     const rawPath = req.path;
-    const [pathOnly] = rawPath.split('?');
+    const [pathOnly, queryString] = rawPath.split('?');
     const path = pathOnly ?? rawPath;
 
     // -------------------------------------------------------------------------
@@ -728,7 +791,40 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 2. /workflows/:workflowName or /api/workflows/:workflowName Integrated Workflows
+    // 2. /reports/:reportCode or /api/reports/:reportCode Endpoint
+    // -------------------------------------------------------------------------
+    if (
+      path.startsWith('/reports/') ||
+      path.startsWith('/api/reports/') ||
+      path === '/reports' ||
+      path === '/api/reports'
+    ) {
+      const prefix = path.startsWith('/api/reports') ? '/api/reports' : '/reports';
+      const remainder = path.slice(prefix.length);
+      const reportCode = remainder.startsWith('/') ? remainder.slice(1) : remainder || 'SUMMARY';
+      return this.handleReport(reportCode, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. /documents/:docType or /api/documents/:docType Endpoint
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/documents/') || path.startsWith('/api/documents/')) {
+      const prefix = path.startsWith('/api/documents/') ? '/api/documents/' : '/documents/';
+      const docType = path.slice(prefix.length);
+      return this.handleDocument(docType, req);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. /sagas/:sagaName or /api/sagas/:sagaName Endpoint
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/sagas/') || path.startsWith('/api/sagas/')) {
+      const prefix = path.startsWith('/api/sagas/') ? '/api/sagas/' : '/sagas/';
+      const sagaName = path.slice(prefix.length);
+      return this.handleSaga(sagaName, req);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. /workflows/:workflowName or /api/workflows/:workflowName Integrated Workflows
     // -------------------------------------------------------------------------
     if (path.startsWith('/workflows/') || path.startsWith('/api/workflows/')) {
       const prefix = path.startsWith('/api/workflows/') ? '/api/workflows/' : '/workflows/';
@@ -737,7 +833,7 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 3. /trpc/:router.:procedure RPC Dispatcher
+    // 6. /trpc/:router.:procedure RPC Dispatcher
     // -------------------------------------------------------------------------
     const trpcMatch = path.match(/^\/trpc\/([a-zA-Z0-9_-]+)[./]([a-zA-Z0-9_-]+)$/);
     if (trpcMatch) {
@@ -870,16 +966,45 @@ export class EdgeHttpRpcGateway {
       };
     }
 
-    const rpcRes = await this.edgeApiServer.executeRpc({
-      router,
-      procedure,
-      callType,
-      actor,
-      permissionKey,
-      input: inputData,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-      ...(scopeContext ? { scopeContext } : {}),
-    });
+    const tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (req.body && typeof req.body === 'object' && 'tenantId' in req.body
+        ? String((req.body as Record<string, unknown>).tenantId)
+        : undefined);
+
+    let rpcRes: EdgeRpcResponse<unknown>;
+    if (tenantId) {
+      rpcRes = await executePersistentRouterRpc(
+        {
+          router,
+          procedure,
+          callType,
+          actor,
+          tenantId,
+          permissionKey,
+          input: inputData,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...(scopeContext ? { scopeContext } : {}),
+        },
+        {
+          persistentStore: this.persistentStore,
+          idempotencyStore: this.edgeApiServer.idempotencyStore,
+          auditLedger: this.edgeApiServer.auditLedger,
+        },
+      );
+    } else {
+      rpcRes = await this.edgeApiServer.executeRpc({
+        router,
+        procedure,
+        callType,
+        actor,
+        permissionKey,
+        input: inputData,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        ...(scopeContext ? { scopeContext } : {}),
+      });
+    }
 
     if (!rpcRes.success) {
       if (rpcRes.error === 'MISSING_IDEMPOTENCY_KEY') {
@@ -925,6 +1050,16 @@ export class EdgeHttpRpcGateway {
       };
     }
 
+    if (callType === 'MUTATION' && rpcRes.success && !rpcRes.fromCache) {
+      this.sseHub.publish('god-view-telemetry', 'ROUTER_MUTATION_EXECUTED', {
+        router,
+        procedure,
+        actorId: actor.id,
+        idempotencyKey,
+        data: rpcRes.data,
+      });
+    }
+
     return {
       status: 200,
       headers: {
@@ -933,6 +1068,610 @@ export class EdgeHttpRpcGateway {
       },
       body: rpcRes,
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Canonical Reports Dispatcher (/reports/:reportCode)
+  // ---------------------------------------------------------------------------
+  private async handleReport(
+    reportCode: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const bodyFilter = (body.filter && typeof body.filter === 'object'
+      ? (body.filter as Record<string, unknown>)
+      : body) as Record<string, unknown>;
+
+    let viewIndex: number | undefined;
+    let viewName: string | undefined;
+    let businessDate: string | undefined;
+    let tenantId = 'tenant-resort-01';
+    let sellerVknId: string | undefined;
+
+    if (typeof bodyFilter.tenantId === 'string') tenantId = bodyFilter.tenantId;
+    if (typeof bodyFilter.businessDate === 'string') businessDate = bodyFilter.businessDate;
+    if (typeof bodyFilter.sellerVknId === 'string') sellerVknId = bodyFilter.sellerVknId;
+    if (typeof bodyFilter.viewIndex === 'number') viewIndex = bodyFilter.viewIndex;
+    if (typeof bodyFilter.viewName === 'string') viewName = bodyFilter.viewName;
+
+    if (queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('viewIndex')) viewIndex = parseInt(params.get('viewIndex')!, 10);
+      if (params.has('viewName')) viewName = params.get('viewName')!;
+      if (params.has('businessDate')) businessDate = params.get('businessDate')!;
+      if (params.has('tenantId')) tenantId = params.get('tenantId')!;
+      if (params.has('sellerVknId')) sellerVknId = params.get('sellerVknId')!;
+    }
+
+    const filter: ReportExecutionFilterInput = {
+      tenantId,
+      ...(businessDate !== undefined ? { businessDate } : {}),
+      ...(sellerVknId !== undefined ? { sellerVknId } : {}),
+      ...(viewIndex !== undefined ? { viewIndex } : {}),
+      ...(viewName !== undefined ? { viewName } : {}),
+    };
+
+    const normalizedCode = reportCode.toUpperCase();
+    if (normalizedCode === 'ALL' || normalizedCode === 'SUMMARY') {
+      try {
+        const result = executeAll32ReportFamiliesSummary(filter);
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            report: result,
+          },
+        };
+      } catch (err) {
+        return {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'REPORT_EXECUTION_ERROR',
+            message: (err as Error).message,
+          },
+        };
+      }
+    }
+
+    try {
+      const result = executeCanonicalReportFamily(reportCode, filter);
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: true,
+          report: result,
+        },
+      };
+    } catch (err) {
+      const message = (err as Error).message;
+      if (
+        message.includes('Unknown report family') ||
+        message.includes('not found') ||
+        message.includes('Invalid viewIndex')
+      ) {
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'REPORT_NOT_FOUND',
+            message,
+          },
+        };
+      }
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: false,
+          error: 'REPORT_EXECUTION_ERROR',
+          message,
+        },
+      };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Statutory Documents & Packs Dispatcher (/documents/:docType)
+  // ---------------------------------------------------------------------------
+  private async handleDocument(
+    docType: string,
+    req: HttpRpcGatewayRequest,
+  ): Promise<HttpRpcGatewayResponse> {
+    const rawInput =
+      req.body && typeof req.body === 'object'
+        ? ((req.body as Record<string, unknown>).input as Record<string, unknown> | undefined) ??
+          (req.body as Record<string, unknown>)
+        : {};
+
+    try {
+      let document: unknown;
+
+      switch (docType) {
+        case 'devremulk-notary-pack': {
+          const fin = rawInput.financials as Record<string, unknown> | undefined;
+          const contractTotalAmount = parseMoneyInput(
+            fin?.contractTotalAmount ?? fin?.totalContractAmount,
+          );
+          const financials = {
+            ...fin,
+            contractTotalAmount,
+            annualMaintenanceFee: parseMoneyInput(fin?.annualMaintenanceFee),
+            ...(fin?.depositAmount ? { depositAmount: parseMoneyInput(fin.depositAmount) } : {}),
+            installmentCount: typeof fin?.installmentCount === 'number' ? fin.installmentCount : undefined,
+            currency: typeof fin?.currency === 'string' ? fin.currency : contractTotalAmount.currency,
+          };
+
+          const docInput: DevremulkNotaryAndCoolingOffPdfPackInput = {
+            ...rawInput as any,
+            financials,
+          };
+          document = generateDevremulkNotaryAndCoolingOffPdfPack(docInput);
+          break;
+        }
+
+        case 'senet-gider-pusulasi-pack': {
+          const contractTotalAmount = parseMoneyInput(rawInput.contractTotalAmount);
+          const notes = Array.isArray(rawInput.notes)
+            ? rawInput.notes.map((n: any) => ({
+                ...n,
+                noteAmount: parseMoneyInput(n.noteAmount, contractTotalAmount.currency),
+              }))
+            : [];
+
+          let accelerationContext = rawInput.accelerationContext as Record<string, unknown> | undefined;
+          if (accelerationContext?.defaultedAmount) {
+            accelerationContext = {
+              ...accelerationContext,
+              defaultedAmount: parseMoneyInput(accelerationContext.defaultedAmount, contractTotalAmount.currency),
+            };
+          }
+
+          let caymaReversal = rawInput.caymaReversal as Record<string, unknown> | undefined;
+          if (caymaReversal?.paidDownPaymentAmount) {
+            caymaReversal = {
+              ...caymaReversal,
+              paidDownPaymentAmount: parseMoneyInput(caymaReversal.paidDownPaymentAmount, contractTotalAmount.currency),
+            };
+          }
+
+          const docInput: NamaYaziliSenetAndCaymaGiderPusulasiInput = {
+            ...rawInput as any,
+            contractTotalAmount,
+            notes,
+            ...(accelerationContext ? { accelerationContext: accelerationContext as any } : {}),
+            ...(caymaReversal ? { caymaReversal: caymaReversal as any } : {}),
+          };
+          document = generateNamaYaziliSenetAndCaymaGiderPusulasiPack(docInput);
+          break;
+        }
+
+        case 'ubl-tr-invoice': {
+          const currency = String(rawInput.currency ?? 'TRY');
+          const lines = Array.isArray(rawInput.lines)
+            ? rawInput.lines.map((l: any, idx: number) => ({
+                ...l,
+                lineId: l.lineId ?? String(idx + 1),
+                name: String(l.name ?? 'Item'),
+                lineQuantity: l.lineQuantity ?? l.quantity ?? 1,
+                unitPriceAmount: parseMoneyInput(l.unitPriceAmount ?? l.unitPrice, currency),
+                kdvRatePercent: l.kdvRatePercent ?? l.vatRatePercent ?? 10,
+                ...(l.kvRatePercent !== undefined || l.konaklamaRatePercent !== undefined
+                  ? { kvRatePercent: l.kvRatePercent ?? l.konaklamaRatePercent }
+                  : {}),
+                isKonaklamaVergisiSubject:
+                  l.isKonaklamaVergisiSubject ?? Boolean(l.kvRatePercent ?? l.konaklamaRatePercent),
+              }))
+            : [];
+
+          const priorOkcReceiptRefs = Array.isArray(rawInput.priorOkcReceiptRefs)
+            ? rawInput.priorOkcReceiptRefs.map((r: any) => ({
+                ...r,
+                receiptNumber: String(r.receiptNumber ?? r.receiptNo ?? '1001'),
+                zNumber: String(r.zNumber ?? r.zReportNo ?? '1'),
+                fiscalDate: r.fiscalDate ?? r.receiptDate ?? '2026-11-12',
+                amount: parseMoneyInput(r.amount ?? r.totalAmount, currency),
+              }))
+            : undefined;
+
+          const rawSupplier = (rawInput.supplier as Record<string, unknown>) ?? {};
+          const supplierAddress = typeof rawSupplier.address === 'string'
+            ? { cityName: rawSupplier.address, countryCode: 'TR' }
+            : ((rawSupplier.address as Record<string, unknown>) ?? { cityName: 'Bolu', countryCode: 'TR' });
+
+          const supplier: UblSupplierParty = {
+            vkn: String(rawSupplier.vkn ?? '9990001111'),
+            title: String(rawSupplier.title ?? 'Panoptesh Thermal Resort A.Ş.'),
+            taxOffice: String(rawSupplier.taxOffice ?? 'Bolu Vergi Dairesi'),
+            address: {
+              cityName: String(supplierAddress.cityName ?? 'Bolu'),
+              countryCode: String(supplierAddress.countryCode ?? 'TR'),
+              ...(supplierAddress.countryName ? { countryName: String(supplierAddress.countryName) } : {}),
+            },
+          };
+
+          const rawCustomer = (rawInput.customer as Record<string, unknown>) ?? {};
+          const customerAddress = typeof rawCustomer.address === 'string'
+            ? { cityName: rawCustomer.address, countryCode: 'TR' }
+            : ((rawCustomer.address as Record<string, unknown>) ?? { cityName: 'Istanbul', countryCode: 'TR' });
+
+          const customer: UblCustomerParty = {
+            identifierType: (rawCustomer.identifierType as any) ?? 'VKN',
+            identifier: String(rawCustomer.identifier ?? rawCustomer.identifierValue ?? '1234567890'),
+            titleOrName: String(rawCustomer.titleOrName ?? rawCustomer.title ?? 'Customer'),
+            address: {
+              cityName: String(customerAddress.cityName ?? 'Istanbul'),
+              countryCode: String(customerAddress.countryCode ?? 'TR'),
+              ...(customerAddress.countryName ? { countryName: String(customerAddress.countryName) } : {}),
+            },
+          };
+
+          const docInput: UblTr12InvoiceInput = {
+            ...rawInput as any,
+            currency,
+            supplier,
+            customer,
+            lines,
+            ...(priorOkcReceiptRefs ? { priorOkcReceiptRefs } : {}),
+          };
+          document = generateUblTr12InvoiceAndVisualPreview(docInput);
+          break;
+        }
+
+        case 'exec08-excel-workbook': {
+          const docInput: Exec08ExcelWorkbookInput = rawInput as any;
+          document = generateExec08ExcelWorkbookPayload(docInput);
+          break;
+        }
+
+        case 'six-pack-downtime-bundle': {
+          const inHouseGuests = Array.isArray(rawInput.inHouseGuests)
+            ? rawInput.inHouseGuests.map((g: any) => ({
+                ...g,
+                roomNumber: String(g.roomNumber ?? '101'),
+                block: String(g.block ?? 'A1'),
+                primaryGuestName: String(g.primaryGuestName ?? 'Guest'),
+                tcknOrPassportMasked: String(g.tcknOrPassportMasked ?? '123***01'),
+                sharerNames: Array.isArray(g.sharerNames) ? g.sharerNames : [],
+                adultsCount: typeof g.adultsCount === 'number' ? g.adultsCount : 1,
+                childrenCount: typeof g.childrenCount === 'number' ? g.childrenCount : 0,
+                arrivalDateIso: String(g.arrivalDateIso ?? '2026-11-10T14:00:00Z'),
+                departureDateIso: String(g.departureDateIso ?? '2026-11-15T12:00:00Z'),
+                boardType: String(g.boardType ?? 'HALF_BOARD'),
+                folioBalancesByWindow: g.folioBalancesByWindow ?? {},
+                wristbandBalance: parseMoneyInput(g.wristbandBalance),
+              }))
+            : [];
+
+          const todayArrivals = Array.isArray(rawInput.todayArrivals)
+            ? rawInput.todayArrivals.map((a: any) => ({
+                ...a,
+                reservationId: String(a.reservationId ?? 'RES-1'),
+                guestName: String(a.guestName ?? 'Guest'),
+                etaTime: String(a.etaTime ?? a.etaIso ?? '15:00'),
+                partySize: typeof a.partySize === 'number' ? a.partySize : 1,
+                paymentStatus: String(a.paymentStatus ?? 'PAID'),
+              }))
+            : [];
+
+          const todayDepartures = Array.isArray(rawInput.todayDepartures)
+            ? rawInput.todayDepartures.map((d: any) => ({
+                ...d,
+                roomNumber: String(d.roomNumber ?? '101'),
+                guestName: String(d.guestName ?? 'Guest'),
+                departureTime: String(d.departureTime ?? d.etdIso ?? '11:00'),
+                openBalanceMoney: parseMoneyInput(d.openBalanceMoney ?? d.openFolioBalance),
+                wristbandDepositMoney: parseMoneyInput(d.wristbandDepositMoney),
+                settlementStatus: (d.settlementStatus ?? 'SETTLED') as any,
+              }))
+            : [];
+
+          const roomConditions = Array.isArray(rawInput.roomConditions) ? rawInput.roomConditions : [];
+          const severeAllergies = Array.isArray(rawInput.severeAllergies)
+            ? rawInput.severeAllergies.map((s: any) => ({
+                roomNumber: String(s.roomNumber ?? '101'),
+                guestOrChildName: String(s.guestOrChildName ?? s.guestName ?? 'Guest'),
+                isChild: Boolean(s.isChild ?? false),
+                allergyDiagnosis: String(s.allergyDiagnosis ?? s.allergenName ?? 'Allergy'),
+                hasEpipen: Boolean(s.hasEpipen ?? (s.epipenLocation !== undefined)),
+                currentLocation: (s.currentLocation ?? 'ROOM') as any,
+              }))
+            : [];
+
+          const rawMuster = (rawInput.evacuationMuster as Record<string, unknown>) ?? {};
+          const evacuationMuster: SixPackEvacuationMuster = {
+            priority1MobilityAndClinic: Array.isArray(rawMuster.priority1MobilityAndClinic)
+              ? rawMuster.priority1MobilityAndClinic
+              : [],
+            priority2KidsClubChildren: Array.isArray(rawMuster.priority2KidsClubChildren)
+              ? rawMuster.priority2KidsClubChildren
+              : [],
+            priority3OccupiedRoomsByBlock: Array.isArray(rawMuster.priority3OccupiedRoomsByBlock)
+              ? rawMuster.priority3OccupiedRoomsByBlock
+              : [],
+            priority3OnDutyStaffRoster: Array.isArray(rawMuster.priority3OnDutyStaffRoster)
+              ? rawMuster.priority3OnDutyStaffRoster
+              : [],
+          };
+
+          const docInput: SixPackOfflineDowntimeReportInput = {
+            ...rawInput as any,
+            facilityId: String(rawInput.facilityId ?? 'FAC-01'),
+            facilityName: String(rawInput.facilityName ?? 'Hotel'),
+            generatedByActorId: String(rawInput.generatedByActorId ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR.id),
+            inHouseGuests,
+            todayArrivals,
+            todayDepartures,
+            roomConditions,
+            severeAllergies,
+            evacuationMuster,
+          };
+          document = generateSixPackOfflineDowntimeReportBundle(docInput);
+          break;
+        }
+
+        default:
+          return {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'UNKNOWN_DOCUMENT_TYPE',
+              message: `Document generator for '${docType}' not found. Supported: devremulk-notary-pack, senet-gider-pusulasi-pack, ubl-tr-invoice, exec08-excel-workbook, six-pack-downtime-bundle`,
+            },
+          };
+      }
+
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: true,
+          docType,
+          document,
+        },
+      };
+    } catch (err) {
+      if (
+        err instanceof KmkStatutoryPeriodViolationError ||
+        err instanceof TkhkNamaYaziliViolationError ||
+        err instanceof UblTrEttnLockError ||
+        err instanceof UblTrStatutoryExemptionError ||
+        (err as Error).name.includes('Violation') ||
+        (err as Error).name.includes('LockError') ||
+        (err as Error).message.includes('Statutory') ||
+        (err as Error).message.includes('Violation') ||
+        (err as Error).message.includes('KMK') ||
+        (err as Error).message.includes('TKHK') ||
+        (err as Error).message.includes('ETTN')
+      ) {
+        return {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'STATUTORY_GUARD_VIOLATION',
+            docType,
+            message: (err as Error).message,
+          },
+        };
+      }
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: false,
+          error: 'DOCUMENT_GENERATION_FAILED',
+          docType,
+          message: (err as Error).message,
+        },
+      };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Durable Sagas Dispatcher (/sagas/:sagaName)
+  // ---------------------------------------------------------------------------
+  private async handleSaga(
+    sagaName: string,
+    req: HttpRpcGatewayRequest,
+  ): Promise<HttpRpcGatewayResponse> {
+    const rawInput =
+      req.body && typeof req.body === 'object'
+        ? ((req.body as Record<string, unknown>).input as Record<string, unknown> | undefined) ??
+          (req.body as Record<string, unknown>)
+        : {};
+
+    const normalizedName = sagaName.toLowerCase().replace(/_/g, '-');
+
+    try {
+      let sagaResult: unknown;
+
+      switch (normalizedName) {
+        case 'gmp3-fiscal-split':
+        case 'gmp3-fiscal-saga': {
+          const totalAmount = parseMoneyInput(rawInput.totalAmount);
+          const tenders = Array.isArray(rawInput.tenders)
+            ? rawInput.tenders.map((t: any) => ({
+                tenderType: (t.tenderType ?? 'CARD_1') as 'CARD_1' | 'CARD_2' | 'WRISTBAND' | 'CASH',
+                amount: parseMoneyInput(t.amount, totalAmount.currency),
+                ...(t.wristbandUid ? { wristbandUid: String(t.wristbandUid) } : {}),
+                ...(t.rrn ? { rrn: String(t.rrn) } : {}),
+              }))
+            : [];
+          const fiscalItems = Array.isArray(rawInput.fiscalItems)
+            ? rawInput.fiscalItems.map((i: any) => ({
+                name: String(i.name ?? 'Item'),
+                quantity: typeof i.quantity === 'number' ? i.quantity : 1,
+                unitPrice: parseMoneyInput(i.unitPrice, totalAmount.currency),
+                vatRatePercent: typeof i.vatRatePercent === 'number' ? i.vatRatePercent : 10,
+              }))
+            : [];
+
+          sagaResult = await this.sagaOrchestrator.executeGmp3FiscalSplitTenderSaga({
+            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            folioId: String(rawInput.folioId ?? `FOLIO-${Date.now()}`),
+            guestId: String(rawInput.guestId ?? 'GUEST-01'),
+            sellerVknId: String(rawInput.sellerVknId ?? '9990001111'),
+            terminalIp: rawInput.terminalIp ? String(rawInput.terminalIp) : undefined,
+            terminalPort: typeof rawInput.terminalPort === 'number' ? rawInput.terminalPort : undefined,
+            terminalId: rawInput.terminalId ? String(rawInput.terminalId) : undefined,
+            tenders,
+            totalAmount,
+            fiscalItems,
+            simulateFailureAtStep: rawInput.simulateFailureAtStep as any,
+          });
+          break;
+        }
+
+        case 'gib-logo-ettn':
+        case 'gib-logo-ettn-saga': {
+          const totalAmount = parseMoneyInput(rawInput.totalAmount);
+          const taxBreakdown = Array.isArray(rawInput.taxBreakdown)
+            ? rawInput.taxBreakdown.map((t: any) => ({
+                vatRatePercent: typeof t.vatRatePercent === 'number' ? t.vatRatePercent : 10,
+                baseAmount: parseMoneyInput(t.baseAmount, totalAmount.currency),
+                taxAmount: parseMoneyInput(t.taxAmount, totalAmount.currency),
+              }))
+            : [];
+
+          sagaResult = await this.sagaOrchestrator.executeGibAndLogoEttnDualCommitSaga({
+            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            voucherId: String(rawInput.voucherId ?? `VOUCH-${Date.now()}`),
+            voucherType: (rawInput.voucherType as any) ?? 'SALES_INVOICE',
+            sellerVkn: String(rawInput.sellerVkn ?? '9990001111'),
+            buyerVknOrTckn: String(rawInput.buyerVknOrTckn ?? '12345678901'),
+            totalAmount,
+            taxBreakdown,
+            date: rawInput.date instanceof Date ? rawInput.date : new Date(String(rawInput.date ?? '2026-11-12')),
+            notes1: rawInput.notes1 ? String(rawInput.notes1) : undefined,
+            auxilCode: rawInput.auxilCode ? String(rawInput.auxilCode) : undefined,
+            companyLockedUntilDate: rawInput.companyLockedUntilDate
+              ? rawInput.companyLockedUntilDate instanceof Date
+                ? rawInput.companyLockedUntilDate
+                : new Date(String(rawInput.companyLockedUntilDate))
+              : undefined,
+            simulateLogoTimeout: rawInput.simulateLogoTimeout === true,
+            simulateLogoTimeoutCommittedOnServer: rawInput.simulateLogoTimeoutCommittedOnServer === true,
+            simulatePeriodLocked: rawInput.simulatePeriodLocked === true,
+          });
+          break;
+        }
+
+        case 'kale-kilit-queue':
+        case 'kale-kilit-queue-saga': {
+          const options = rawInput.options && typeof rawInput.options === 'object'
+            ? (rawInput.options as Record<string, unknown>)
+            : rawInput;
+
+          sagaResult = await this.sagaOrchestrator.executeKaleKilitEarlyArrivalQueueRoomSaga(
+            {
+              tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+              actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+              stayId: String(rawInput.stayId ?? `STAY-${Date.now()}`),
+              guestName: String(rawInput.guestName ?? 'Guest'),
+              guestGender: (rawInput.guestGender as any) ?? 'MALE',
+              assignedRoomNumber: String(rawInput.assignedRoomNumber ?? '101'),
+              cardUid: String(rawInput.cardUid ?? `UID-${Date.now()}`),
+              usbBridgeWsUri: rawInput.usbBridgeWsUri ? String(rawInput.usbBridgeWsUri) : undefined,
+            },
+            {
+              simulateMaidInspection: options.simulateMaidInspection === true,
+              simulateTurnstileTap: options.simulateTurnstileTap === true,
+              turnstileId: options.turnstileId ? String(options.turnstileId) : undefined,
+              zoneId: options.zoneId ? String(options.zoneId) : undefined,
+            },
+          );
+          break;
+        }
+
+        case 'devremulk-cayma-after-unlock':
+        case 'devremulk-cayma-after-unlock-saga':
+        case 'cayma-after-unlock': {
+          const contractTotalAmount = parseMoneyInput(rawInput.contractTotalAmount);
+          const paidDownPaymentAmount = parseMoneyInput(rawInput.paidDownPaymentAmount);
+          const commissionAmount = parseMoneyInput(rawInput.commissionAmount);
+          const senetNotes = Array.isArray(rawInput.senetNotes)
+            ? rawInput.senetNotes.map((n: any, idx: number) => ({
+                noteId: String(n.noteId ?? `NOTE-${idx + 1}`),
+                sequenceNumber: typeof n.sequenceNumber === 'number' ? n.sequenceNumber : idx + 1,
+                amount: parseMoneyInput(n.amount, contractTotalAmount.currency),
+                status: String(n.status ?? 'ACTIVE'),
+              }))
+            : [];
+
+          sagaResult = await this.sagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga({
+            tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
+            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            contractId: String(rawInput.contractId ?? `CT-${Date.now()}`),
+            contractNumber: String(rawInput.contractNumber ?? 'DV-2026-001'),
+            salesAgentId: String(rawInput.salesAgentId ?? 'AGENT-01'),
+            memberGuestId: String(rawInput.memberGuestId ?? 'GUEST-01'),
+            inventoryWeekId: String(rawInput.inventoryWeekId ?? 'WEEK-2026-42'),
+            sellerVkn: String(rawInput.sellerVkn ?? '9990001111'),
+            signDate: rawInput.signDate instanceof Date ? rawInput.signDate : new Date(String(rawInput.signDate ?? '2026-10-01')),
+            documentsDeliveredDate: rawInput.documentsDeliveredDate instanceof Date
+              ? rawInput.documentsDeliveredDate
+              : new Date(String(rawInput.documentsDeliveredDate ?? '2026-10-01')),
+            rescissionPostmarkDate: rawInput.rescissionPostmarkDate instanceof Date
+              ? rawInput.rescissionPostmarkDate
+              : new Date(String(rawInput.rescissionPostmarkDate ?? '2026-10-10')),
+            rescissionArrivalDate: rawInput.rescissionArrivalDate instanceof Date
+              ? rawInput.rescissionArrivalDate
+              : new Date(String(rawInput.rescissionArrivalDate ?? '2026-10-12')),
+            contractTotalAmount,
+            paidDownPaymentAmount,
+            commissionAmount,
+            senetNotes,
+          });
+          break;
+        }
+
+        default:
+          return {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'UNKNOWN_SAGA',
+              message: `Saga '${sagaName}' is not registered under /sagas/`,
+            },
+          };
+      }
+
+      this.sseHub.publish('god-view-telemetry', 'SAGA_EXECUTION_UPDATED', {
+        sagaName,
+        sagaResult,
+      });
+
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: true,
+          sagaName,
+          sagaResult,
+        },
+      };
+    } catch (err) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          ok: false,
+          error: 'SAGA_EXECUTION_FAILED',
+          sagaName,
+          message: (err as Error).message,
+        },
+      };
+    }
   }
 
   // ---------------------------------------------------------------------------
