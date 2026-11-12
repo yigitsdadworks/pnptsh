@@ -44,6 +44,7 @@ import {
   Mkt02IysConsentSyncAndBroadcastScreen,
   Mkt03MultiTierLoyaltyAndGiftCardScreen,
   Mkt04HotspotLaw5651AndUpsellScreen,
+  Dept17To20InteractiveWorkbench,
 } from '../screens/Depts17To20CompleteScreens.js';
 
 // Ensure JSX Fragment and types are actively utilized
@@ -465,6 +466,172 @@ describe('Depts 17 to 20 Complete Screen Suite (35 Canonical Screens)', () => {
       expect(html).toContain('TÜBİTAK Signed');
       expect(html).toContain('Sultan Aile Banyosu Özel Seansı');
       expect(html).toContain('1,200.00 TRY / Seans');
+    });
+  });
+
+  describe('Wave 25: Interactive Workstations for Depts 17–20 (All 35 Screens)', () => {
+    it('verifies that EVERY single one of the 35 screens renders data-rpc-form="true", controls, actions, and drawer links', () => {
+      expect(ALL_35_CODES.length).toBe(35);
+
+      for (const code of ALL_35_CODES) {
+        const vnode = renderDept17To20Screen(code);
+        expect(vnode, `VNode for ${code} should not be null`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+
+        // 1. data-rpc-form="true" and data-testid="interactive-form-${code}"
+        expect(html, `${code} missing data-rpc-form="true"`).toContain('data-rpc-form="true"');
+        expect(html, `${code} missing data-testid="interactive-form-${code}"`).toContain(
+          `data-testid="interactive-form-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `interactive-form-${code}`)).toBeDefined();
+
+        // 2. <input and <select form controls
+        expect(html, `${code} missing <input form controls`).toContain('<input');
+        expect(html, `${code} missing <select form controls`).toContain('<select');
+
+        // 3. data-rpc-action="true" and data-testid="submit-action-${code}"
+        expect(html, `${code} missing data-rpc-action="true"`).toContain('data-rpc-action="true"');
+        expect(html, `${code} missing data-testid="submit-action-${code}"`).toContain(
+          `data-testid="submit-action-${code}"`,
+        );
+        expect(queryByTestId(vnode!, `submit-action-${code}`)).toBeDefined();
+
+        // 4. Contextual slide-over drawer launch links (?screen=...&drawer=...)
+        expect(html, `${code} missing contextual drawer ?screen= link`).toContain(`?screen=${code}`);
+        expect(html, `${code} missing contextual drawer &drawer= link`).toContain('drawer=');
+      }
+    });
+
+    it('verifies standalone rendering of Dept17To20InteractiveWorkbench for each department', () => {
+      // Dept 17
+      const vnode17 = <Dept17To20InteractiveWorkbench departmentNumber={17} screenCode="HR-01" />;
+      const html17 = renderToHtml(vnode17);
+      expect(html17).toContain('data-testid="interactive-form-HR-01"');
+      expect(html17).toContain('name="employeeId"');
+      expect(html17).toContain('name="hrAction"');
+      expect(html17).toContain('name="weeklyHoursWorked"');
+
+      // Dept 18
+      const vnode18 = <Dept17To20InteractiveWorkbench departmentNumber={18} screenCode="APP-01" />;
+      const html18 = renderToHtml(vnode18);
+      expect(html18).toContain('data-testid="interactive-form-APP-01"');
+      expect(html18).toContain('name="wristbandOrStayId"');
+      expect(html18).toContain('name="superAppAction"');
+      expect(html18).toContain('name="topUpAmountTry"');
+
+      // Dept 19
+      const vnode19 = <Dept17To20InteractiveWorkbench departmentNumber={19} screenCode="SEC-01" />;
+      const html19 = renderToHtml(vnode19);
+      expect(html19).toContain('data-testid="interactive-form-SEC-01"');
+      expect(html19).toContain('name="plateOrBadgeNo"');
+      expect(html19).toContain('name="securityAction"');
+      expect(html19).toContain('name="musterZoneCode"');
+
+      // Dept 20
+      const vnode20 = <Dept17To20InteractiveWorkbench departmentNumber={20} screenCode="WEB-01" />;
+      const html20 = renderToHtml(vnode20);
+      expect(html20).toContain('data-testid="interactive-form-WEB-01"');
+      expect(html20).toContain('name="cartOrPromoCode"');
+      expect(html20).toContain('name="ibeAction"');
+      expect(html20).toContain('name="bookingTotalTry"');
+    });
+
+    describe('Dept 17 Human Resources, PDKS & Denkleştirme Form Controls & Drawers (12 Screens)', () => {
+      for (const code of DEPT_17_SCREEN_CODES) {
+        it(`renders Dept 17 interactive form, actions, and drawer links for ${code}`, () => {
+          const vnode = renderDept17To20Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="employeeId"');
+          expect(html).toContain('defaultValue="EMP-101"');
+          expect(html).toContain('name="hrAction"');
+          expect(html).toContain('value="VERIFY_SGK_AND_CLOCK_IN"');
+          expect(html).toContain('value="COMPUTE_DENKLESTIRME_BANK"');
+          expect(html).toContain('value="ALLOCATE_LOJMAN_BED"');
+          expect(html).toContain('name="weeklyHoursWorked"');
+          expect(html).toContain('defaultValue="48.5"');
+          expect(html).toContain(`⚡ Execute HR / SGK / Denkleştirme RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=HR-02`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=HR-05`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=HR-08`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=HR-10`);
+          expect(html).toContain('href="/?screen=HR-01&amp;drawer=HR-02&amp;entityId=EMP-101"');
+          expect(html).toContain('href="/?screen=HR-01&amp;drawer=HR-05&amp;entityId=GARN-01"');
+          expect(html).toContain('href="/?screen=HR-01&amp;drawer=HR-08&amp;entityId=EXIT-01"');
+          expect(html).toContain('href="/?screen=HR-01&amp;drawer=HR-10&amp;entityId=ISG-01"');
+        });
+      }
+    });
+
+    describe('Dept 18 Guest & Owner Mobile SuperApp & Lobby Kiosk Form Controls & Drawers (9 Screens)', () => {
+      for (const code of DEPT_18_SCREEN_CODES) {
+        it(`renders Dept 18 interactive form, actions, and drawer links for ${code}`, () => {
+          const vnode = renderDept17To20Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="wristbandOrStayId"');
+          expect(html).toContain('defaultValue="WB-MIFARE-01"');
+          expect(html).toContain('name="superAppAction"');
+          expect(html).toContain('value="TOP_UP_WRISTBAND_WALLET"');
+          expect(html).toContain('value="ISSUE_BLE_MOBILE_KEY"');
+          expect(html).toContain('value="KIOSK_MRZ_SELF_CHECKIN"');
+          expect(html).toContain('name="topUpAmountTry"');
+          expect(html).toContain('defaultValue="2000.00"');
+          expect(html).toContain(`⚡ Dispatch Guest SuperApp / Kiosk RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=APP-04`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=APP-05`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=APP-07`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=KSK-02`);
+          expect(html).toContain('href="/?screen=APP-01&amp;drawer=APP-04&amp;entityId=WB-MIFARE-01"');
+          expect(html).toContain('href="/?screen=APP-01&amp;drawer=APP-05&amp;entityId=WB-MIFARE-01"');
+          expect(html).toContain('href="/?screen=APP-01&amp;drawer=APP-07&amp;entityId=WB-MIFARE-01"');
+          expect(html).toContain('href="/?screen=APP-01&amp;drawer=KSK-02&amp;entityId=WB-MIFARE-01"');
+        });
+      }
+    });
+
+    describe('Dept 19 Campus Security, ANPR & Emergency Muster Form Controls & Drawers (7 Screens)', () => {
+      for (const code of DEPT_19_SCREEN_CODES) {
+        it(`renders Dept 19 interactive form, actions, and drawer links for ${code}`, () => {
+          const vnode = renderDept17To20Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="plateOrBadgeNo"');
+          expect(html).toContain('defaultValue="34 PNH 2026"');
+          expect(html).toContain('name="securityAction"');
+          expect(html).toContain('value="LOG_ANPR_GATE_PASSAGE"');
+          expect(html).toContain('value="TRIGGER_EMERGENCY_MUSTER"');
+          expect(html).toContain('value="VERIFY_CONTRACTOR_ISG_PERMIT"');
+          expect(html).toContain('name="musterZoneCode"');
+          expect(html).toContain('defaultValue="MUSTER-ZONE-A"');
+          expect(html).toContain(`⚡ Execute Campus Security / ANPR / Muster RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=SEC-02`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=SEC-04`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=SEC-06`);
+          expect(html).toContain('href="/?screen=SEC-01&amp;drawer=SEC-02&amp;entityId=34-PNH-2026"');
+          expect(html).toContain('href="/?screen=SEC-01&amp;drawer=SEC-04&amp;entityId=34-PNH-2026"');
+          expect(html).toContain('href="/?screen=SEC-01&amp;drawer=SEC-06&amp;entityId=34-PNH-2026"');
+        });
+      }
+    });
+
+    describe('Dept 20 Direct Web Booking Engine IBE & 3D-Secure Form Controls & Drawers (7 Screens)', () => {
+      for (const code of DEPT_20_SCREEN_CODES) {
+        it(`renders Dept 20 interactive form, actions, and drawer links for ${code}`, () => {
+          const vnode = renderDept17To20Screen(code);
+          const html = renderToHtml(vnode!);
+          expect(html).toContain('name="cartOrPromoCode"');
+          expect(html).toContain('defaultValue="SUMMER2026VIP"');
+          expect(html).toContain('name="ibeAction"');
+          expect(html).toContain('value="CHECKOUT_3DS2_INSTALLMENT"');
+          expect(html).toContain('value="VALIDATE_PROMO_AND_CHILD_AGE"');
+          expect(html).toContain('value="UPLOAD_PLANNER_ROOMING_LIST"');
+          expect(html).toContain('name="bookingTotalTry"');
+          expect(html).toContain('defaultValue="24500.00"');
+          expect(html).toContain(`⚡ Commit Direct IBE / 3D-Secure Booking RPC (${code})`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=IBE-02`);
+          expect(html).toContain(`?screen=${code}&amp;drawer=IBE-03`);
+          expect(html).toContain('href="/?screen=WEB-01&amp;drawer=IBE-02&amp;entityId=SUMMER2026VIP"');
+          expect(html).toContain('href="/?screen=WEB-01&amp;drawer=IBE-03&amp;entityId=SUMMER2026VIP"');
+        });
+      }
     });
   });
 });

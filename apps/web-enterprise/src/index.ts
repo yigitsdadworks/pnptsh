@@ -1485,8 +1485,10 @@ export * from './screens/Depts05To08CompleteScreens.js';
 export * from './screens/Depts09To12CompleteScreens.js';
 export * from './screens/Depts13To16CompleteScreens.js';
 export * from './screens/Depts17To20CompleteScreens.js';
+export { type CanonicalHeaderProps, CanonicalScreenHeader } from './screens/Depts17To20CompleteScreens.js';
 export * from './drawer-overlay-engine.js';
 export * from './live-workbench-hydrator.js';
 export * from './portal-server.js';
+export * from './start-portal.js';
 
 

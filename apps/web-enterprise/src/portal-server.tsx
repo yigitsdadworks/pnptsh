@@ -609,7 +609,10 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   const query = (searchQuery || '').trim().toLowerCase();
 
   const screenDef = SCREEN_CATALOGUE.find((s) => s.code === activeScreenId);
-  const isDrawerScreen = screenDef?.type === 'DRAWER' || Boolean(drawerId);
+  const isDrawerScreen =
+    screenDef?.type === 'DRAWER' ||
+    Boolean(drawerId) ||
+    Boolean(DRAWER_TO_PARENT_WORKSPACE_MAP[activeScreenId]);
   const effectiveDrawerCode = (drawerId || activeScreenId).toUpperCase();
   const parentWorkspaceId =
     (isDrawerScreen ? DRAWER_TO_PARENT_WORKSPACE_MAP[effectiveDrawerCode] : undefined) ??
@@ -2177,7 +2180,7 @@ export function createPanopteshPortalServer(
             eventData,
           );
           gateway.sseHub.publish('folio-ledger', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
-        } else if (screenCode === 'OPS-02' || screenCode.startsWith('OPS-HK')) {
+        } else if (screenCode === 'OPS-02' || screenCode === 'OPS-01' || screenCode.startsWith('OPS-HK') || screenCode.startsWith('OPS-')) {
           // When OPS-02 (or HK screen) marks a room INSPECTED -> publishes HK_ROOM_INSPECTED_QUEUE_READY
           // on pms-tape-chart (for PMS-01) and queue-room-kale-kilit (for PMS-07 early-arrival key activation)
           const eventData = {

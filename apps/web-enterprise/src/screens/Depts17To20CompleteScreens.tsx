@@ -8,10 +8,522 @@ export { Fragment, type VNode };
 void Fragment;
 
 // ============================================================================
+// Interactive Control Bar & Workbench Component (Depts 17–20)
+// ============================================================================
+
+export interface Dept17To20InteractiveWorkbenchProps {
+  departmentNumber: number;
+  screenCode: string;
+}
+
+export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchProps> = ({
+  departmentNumber,
+  screenCode,
+}) => {
+  // Dept 17: Human Resources (HR), Workforce Planning, Timekeeping (Puantaj) & Staff Housing (Lojman)
+  if (departmentNumber === 17) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-indigo-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-indigo-400 animate-pulse" />
+              <span className="text-xs font-semibold text-indigo-200">
+                Dept 17 Human Resources, PDKS Biometric Turnstile &amp; Law 4857 Art. 63 Denkleştirme Workstation
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Employee ID (TCKK / Sicil)</label>
+              <input
+                type="text"
+                name="employeeId"
+                defaultValue="EMP-101"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">HR Action</label>
+              <select
+                name="hrAction"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-indigo-500"
+              >
+                <option value="VERIFY_SGK_AND_CLOCK_IN">
+                  Verify Pre-Shift SGK 4A &amp; Biometric PDKS Clock-In
+                </option>
+                <option value="COMPUTE_DENKLESTIRME_BANK">
+                  Reconcile 4-Month Tourism Denkleştirme Hour Bank (Law 4857 Art. 63)
+                </option>
+                <option value="ALLOCATE_LOJMAN_BED">
+                  Assign Staff Dormitory (Lojman) Bed &amp; Sub-Meter
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Weekly Hours Worked</label>
+              <input
+                type="text"
+                name="weeklyHoursWorked"
+                defaultValue="48.5"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              SGK 4A pre-shift automated gate • Law 4857 Art. 63 4-month tourism averaging ledger • Biometric turnstile synced
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Execute HR / SGK / Denkleştirme RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=HR-02&entityId=EMP-101`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ HR-02 Denkleştirme Bank
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=HR-05&entityId=GARN-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ HR-05 İcra Garnishment
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=HR-08&entityId=EXIT-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ HR-08 Exit Clearance
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=HR-10&entityId=ISG-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ HR-10 İSG Certificate
+          </a>
+          <a
+            href="/?screen=HR-01&drawer=HR-02&entityId=EMP-101"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global HR-01 HR-02
+          </a>
+          <a
+            href="/?screen=HR-01&drawer=HR-05&entityId=GARN-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global HR-01 HR-05
+          </a>
+          <a
+            href="/?screen=HR-01&drawer=HR-08&entityId=EXIT-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global HR-01 HR-08
+          </a>
+          <a
+            href="/?screen=HR-01&drawer=HR-10&entityId=ISG-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global HR-01 HR-10
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // Dept 18: Guest, Member & Property Owner Self-Service Digital Channels
+  if (departmentNumber === 18) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-emerald-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-semibold text-emerald-200">
+                Dept 18 Guest &amp; Owner Mobile SuperApp, Lobby Kiosk &amp; Wristband Workstation
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Wristband UID / Stay ID</label>
+              <input
+                type="text"
+                name="wristbandOrStayId"
+                defaultValue="WB-MIFARE-01"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">SuperApp Action</label>
+              <select
+                name="superAppAction"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-emerald-500"
+              >
+                <option value="TOP_UP_WRISTBAND_WALLET">
+                  Top Up MIFARE DESFire EV3 Wristband Wallet
+                </option>
+                <option value="ISSUE_BLE_MOBILE_KEY">
+                  Provision BLE / NFC Smartphone Room Key
+                </option>
+                <option value="KIOSK_MRZ_SELF_CHECKIN">
+                  Execute Lobby Kiosk ICAO 9303 MRZ Self Check-In
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Top-Up Amount (TRY)</label>
+              <input
+                type="text"
+                name="topUpAmountTry"
+                defaultValue="2000.00"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              MIFARE DESFire EV3 AES-128 secure element • Offline fallback QR armed • Live multi-window folio sync
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Dispatch Guest SuperApp / Kiosk RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=APP-04&entityId=WB-MIFARE-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ APP-04 Owner Portal
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=APP-05&entityId=WB-MIFARE-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ APP-05 Slot Booking
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=APP-07&entityId=WB-MIFARE-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ APP-07 Upsell Ancillary
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=KSK-02&entityId=WB-MIFARE-01`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ KSK-02 Keycard Dispenser
+          </a>
+          <a
+            href="/?screen=APP-01&drawer=APP-04&entityId=WB-MIFARE-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global APP-01 APP-04
+          </a>
+          <a
+            href="/?screen=APP-01&drawer=APP-05&entityId=WB-MIFARE-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global APP-01 APP-05
+          </a>
+          <a
+            href="/?screen=APP-01&drawer=APP-07&entityId=WB-MIFARE-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global APP-01 APP-07
+          </a>
+          <a
+            href="/?screen=APP-01&drawer=KSK-02&entityId=WB-MIFARE-01"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global APP-01 KSK-02
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // Dept 19: Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir)
+  if (departmentNumber === 19) {
+    return (
+      <div
+        data-testid={`interactive-workbench-${screenCode}`}
+        className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-rose-900/40 shadow-inner space-y-3"
+      >
+        <form
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`interactive-form-${screenCode}`}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" />
+              <span className="text-xs font-semibold text-rose-200">
+                Dept 19 Campus Security, ANPR Vehicle Barrier, Gate &amp; Emergency Muster Workstation
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-400">
+              Target RPC Scope: {screenCode}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Plate / Badge No</label>
+              <input
+                type="text"
+                name="plateOrBadgeNo"
+                defaultValue="34 PNH 2026"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-rose-500"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Security Action</label>
+              <select
+                name="securityAction"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-rose-500"
+              >
+                <option value="LOG_ANPR_GATE_PASSAGE">
+                  Verify ANPR Plate vs In-House / Owner Whitelist &amp; Lift Barrier
+                </option>
+                <option value="TRIGGER_EMERGENCY_MUSTER">
+                  Trigger Campus Emergency Muster Roll Call (KBS + PDKS + Turnstile)
+                </option>
+                <option value="VERIFY_CONTRACTOR_ISG_PERMIT">
+                  Verify Subcontractor SGK + İSG Hot-Work Permit
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 block mb-1 font-medium">Muster Zone Code</label>
+              <input
+                type="text"
+                name="musterZoneCode"
+                defaultValue="MUSTER-ZONE-A"
+                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-rose-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400">
+              Optical character recognition &lt; 0.6s • Kale Kilit offline audit extraction • 100% fail-secure barrier logic
+            </span>
+            <button
+              type="submit"
+              data-rpc-action="true"
+              data-screen-code={screenCode}
+              data-testid={`submit-action-${screenCode}`}
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded font-medium text-xs shadow transition-colors"
+            >
+              ⚡ Execute Campus Security / ANPR / Muster RPC ({screenCode})
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+          <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+          <a
+            href={`/?screen=${screenCode}&drawer=SEC-02&entityId=34-PNH-2026`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ SEC-02 Gate Custody
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=SEC-04&entityId=34-PNH-2026`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ SEC-04 Lock Audit
+          </a>
+          <a
+            href={`/?screen=${screenCode}&drawer=SEC-06&entityId=34-PNH-2026`}
+            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px]"
+          >
+            ↗ SEC-06 Incident Tutanak
+          </a>
+          <a
+            href="/?screen=SEC-01&drawer=SEC-02&entityId=34-PNH-2026"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global SEC-01 SEC-02
+          </a>
+          <a
+            href="/?screen=SEC-01&drawer=SEC-04&entityId=34-PNH-2026"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global SEC-01 SEC-04
+          </a>
+          <a
+            href="/?screen=SEC-01&drawer=SEC-06&entityId=34-PNH-2026"
+            className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+          >
+            ↗ Global SEC-01 SEC-06
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // Dept 20: Commercial Marketing, Loyalty, Direct Digital Commerce & Property IT Operations
+  return (
+    <div
+      data-testid={`interactive-workbench-${screenCode}`}
+      className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-sky-900/40 shadow-inner space-y-3"
+    >
+      <form
+        data-rpc-form="true"
+        data-screen-code={screenCode}
+        data-testid={`interactive-form-${screenCode}`}
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+            <span className="text-xs font-semibold text-sky-200">
+              Dept 20 Direct Web Booking Engine IBE, Promo Codes, 3DS 2.2 &amp; CDP Workstation
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">
+            Target RPC Scope: {screenCode}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Cart / Promo Code</label>
+            <input
+              type="text"
+              name="cartOrPromoCode"
+              defaultValue="SUMMER2026VIP"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+            />
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">IBE Action</label>
+            <select
+              name="ibeAction"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 text-xs focus:ring-1 focus:ring-sky-500"
+            >
+              <option value="CHECKOUT_3DS2_INSTALLMENT">
+                Execute Turkish Bank 3D-Secure 2.2 Installment (Taksit) Checkout
+              </option>
+              <option value="VALIDATE_PROMO_AND_CHILD_AGE">
+                Validate Promo Eligibility &amp; Completed-Month Child Tier
+              </option>
+              <option value="UPLOAD_PLANNER_ROOMING_LIST">
+                Validate &amp; Lock Group Planner Rooming List
+              </option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1 font-medium">Booking Total (TRY)</label>
+            <input
+              type="text"
+              name="bookingTotalTry"
+              defaultValue="24500.00"
+              className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-sky-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-400">
+            Turkish Bank 3D-Secure 2.2 • Law 5651 timestamping • Completed-month child age calculator • İYS statutory sync
+          </span>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-testid={`submit-action-${screenCode}`}
+            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded font-medium text-xs shadow transition-colors"
+          >
+            ⚡ Commit Direct IBE / 3D-Secure Booking RPC ({screenCode})
+          </button>
+        </div>
+      </form>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
+        <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
+        <a
+          href={`/?screen=${screenCode}&drawer=IBE-02&entityId=SUMMER2026VIP`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ IBE-02 Promo / B2B Extranet
+        </a>
+        <a
+          href={`/?screen=${screenCode}&drawer=IBE-03&entityId=SUMMER2026VIP`}
+          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-teal-300 border border-slate-700 font-mono text-[11px]"
+        >
+          ↗ IBE-03 Pay-by-Link Recovery
+        </a>
+        <a
+          href="/?screen=WEB-01&drawer=IBE-02&entityId=SUMMER2026VIP"
+          className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+        >
+          ↗ Global WEB-01 IBE-02
+        </a>
+        <a
+          href="/?screen=WEB-01&drawer=IBE-03&entityId=SUMMER2026VIP"
+          className="px-2 py-0.5 rounded bg-slate-900/80 hover:bg-slate-800 text-slate-400 border border-slate-800 font-mono text-[11px]"
+        >
+          ↗ Global WEB-01 IBE-03
+        </a>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
 // Shared Screen Header & Chrome Helpers
 // ============================================================================
 
-interface CanonicalHeaderProps {
+export interface CanonicalHeaderProps {
   screenCode: string;
   screenTitle: string;
   departmentNumber: number;
@@ -22,7 +534,7 @@ interface CanonicalHeaderProps {
   operationalSummary: string;
 }
 
-const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
+export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
   screenCode,
   screenTitle,
   departmentNumber,
@@ -63,6 +575,10 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      <Dept17To20InteractiveWorkbench
+        departmentNumber={departmentNumber}
+        screenCode={screenCode}
+      />
     </header>
   );
 };

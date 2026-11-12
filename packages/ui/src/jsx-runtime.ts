@@ -33,6 +33,15 @@ export interface VNode {
 
 export const Fragment = Symbol.for('panoptesh.ui.fragment');
 
+export const React = {
+  createElement: h,
+  Fragment,
+};
+
+if (typeof globalThis !== 'undefined' && !(globalThis as unknown as { React?: unknown }).React) {
+  (globalThis as unknown as { React: unknown }).React = React;
+}
+
 function flattenChildren(rawChildren: VNodeChild[], target: VNodeChild[] = []): VNodeChild[] {
   for (const child of rawChildren) {
     if (Array.isArray(child)) {
