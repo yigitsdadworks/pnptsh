@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Enterprise Hospitality Procurement, e-Bidding, Butchery Yield, Buffet Production & F&B Cost Control (SMM)
 
-**Document Reference:** `SPEC-PANOPTES-PROC-COST-012`  
+**Document Reference:** `SPEC-PANOPTESH-PROC-COST-012`  
 **Classification:** Core Functional, Cost Accounting & Operational Reasoning Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — *Nar Restoran*, *Kızılcık Restoran*, *Meşe Kafe*, *Lotus Kafe*, Patisserie, Banquet Kitchens, 350-Seat Staff Dining Hall & Multi-Depot Warehouses  
 **Competitive Benchmarks:** Oracle Hospitality Materials Control (MC), Crunchtime, MarketMan, ElektraWeb Satınalma / Stok / Maliyet Analizi, Oracle Simphony POS
 
@@ -11,7 +11,7 @@
 ## 1. Executive Overview & Retrospective Architectural Reasoning
 
 ### 1.1 Why Standard Inventory (WMS) Is Not Enough for Resort F&B
-In [`research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research004_proposals_upsell_warehouse.md) and [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/research005_thermal_pos_wristband_hardware.md), we defined multi-depot warehousing, FEFO/SKT lot tracking, and POS recipe (BOM) depletion. However, our Phase-2 Red-Team Audit (`P2-E01` through `P2-E10`) and competitive teardown against **Oracle Materials Control (MC)**, **Crunchtime**, and **ElektraWeb Maliyet** revealed four massive operational gaps that cause F&B cost control to fail in real Turkish resorts:
+In [`research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/research004_proposals_upsell_warehouse.md) and [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/research005_thermal_pos_wristband_hardware.md), we defined multi-depot warehousing, FEFO/SKT lot tracking, and POS recipe (BOM) depletion. However, our Phase-2 Red-Team Audit (`P2-E01` through `P2-E10`) and competitive teardown against **Oracle Materials Control (MC)**, **Crunchtime**, and **ElektraWeb Maliyet** revealed four massive operational gaps that cause F&B cost control to fail in real Turkish resorts:
 
 1. **The Open-Buffet Depletion Paradox (*Açık Büfe Sarfiyat Çıkmazı*):**
    * *Reasoning:* In A La Carte cafes (*Meşe Kafe*, *Lotus Kafe*), firing "1x Cheeseburger" on the POS can deduct 1 bun, 180g beef patty, and 20g cheddar via BOM explosion. **In an Open Buffet (*Nar Restoran* & *Kızılcık Restoran* serving 1,200 guests), guests do not order individual dishes at a POS!** They tap their wristband at the turnstile and eat freely from 80 chafing dishes. Therefore, open-buffet inventory cannot be depleted by POS sales; it must be depleted via **Daily Kitchen Batch Production Sheets (*Mutfak Üretim Fişleri*)** coupled with **Post-Service Buffet Leftover & Transformation Logs (*Büfe İade / Dönüşüm ve İmha Fişleri*)**.
@@ -81,7 +81,7 @@ graph TB
 * **Vendor Self-Service Bid Entry:** Vendors input unit price, KDV rate, brand/specification, payment term (*Vade Gün Sayısı*: e.g., 30 days, 60 days, 90 days), delivery lead time, and minimum order quantity.
 * **NPV-Adjusted Comparison Matrix (*Vade Farkı Arındırılmış Mukayese Cetveli*):**
   * *Reasoning:* In high-inflation Turkish markets, a vendor quoting `100 TRY` with **cash on delivery (0 days)** is often more expensive in real financial terms than a vendor quoting `106 TRY` with **60-day payment terms**!
-  * Panoptes evaluates quotes using the L4 Constant Panel's monthly cost-of-capital discount rate (`procurement.monthly_discount_rate_pct`) to display both **Nominal Price** and **Net Present Value (NPV) Adjusted Price**, highlighting the true lowest-cost bid per line item.
+  * Panoptesh evaluates quotes using the L4 Constant Panel's monthly cost-of-capital discount rate (`procurement.monthly_discount_rate_pct`) to display both **Nominal Price** and **Net Present Value (NPV) Adjusted Price**, highlighting the true lowest-cost bid per line item.
 * **Split-Award & Justification Enforcement:**
   * Purchasing can award line-by-line to the best vendor or award the entire bundle.
   * If a buyer selects a vendor that is **not** the lowest NPV bid (e.g., due to superior quality or faster delivery), the system requires a mandatory `higher_bid_selection_reason` code (`QUALITY_SPEC`, `URGENT_DELIVERY`, `SINGLE_SOURCE_BRAND`) and routes the PO to `L3` for explicit exception sign-off.
@@ -96,7 +96,7 @@ graph TB
 
 ### 3.1 Blind Receiving Mode (*Kör Mal Kabul*)
 * **The Operational Problem:** When a supplier delivers 40 crates of tomatoes alongside a Purchase Order showing `1,000 kg`, lazy or colluding dock staff simply type `1,000 kg` without weighing every crate.
-* **The Panoptes Solution:**
+* **The Panoptesh Solution:**
   * When `procurement.blind_receiving_enabled = TRUE` (configurable per item category), the Receiving Clerk's rugged tablet displays the **item name, brand specification, and required unit of measure**, but **masks the ordered quantity (`??? kg`)**.
   * The clerk must place the pallet/crates on the RS-232/Bluetooth industrial dock scale (or manually enter the physical count after tare weight *Dara* deduction).
   * If the weighed quantity deviates from the PO beyond the L4 tolerance (`procurement.qty_over_delivery_max_pct` / `qty_short_delivery_alert_pct`), the tablet alerts the Purchasing Manager:

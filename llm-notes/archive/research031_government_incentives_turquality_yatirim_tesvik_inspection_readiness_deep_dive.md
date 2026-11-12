@@ -17,7 +17,7 @@ At the same time, a 450-hectare thermal town is subject to unannounced inspectio
 6. **Ministry of Trade (*Ticaret Bakanlığı — 6502 Devre Tatil & Ön Ödemeli Konut Müfettişleri*)**
 7. **Ministry of Treasury & Finance (*Vergi Müfettişleri — VUK, e-Fatura, e-Adisyon, Konaklama Vergisi & Turizm Payı*)**
 
-Panoptes embeds both an **Automated State Grant & Tax-Incentive Harvester** and a **24/7 Continuous Ministry Inspection Readiness Radar**.
+Panoptesh embeds both an **Automated State Grant & Tax-Incentive Harvester** and a **24/7 Continuous Ministry Inspection Readiness Radar**.
 
 ---
 
@@ -30,7 +30,7 @@ Panoptes embeds both an **Automated State Grant & Tax-Incentive Harvester** and 
 * **International Certifications & Localization:** *GSTC Sustainable Tourism*, *ISO 9001/14001/22000/50001*, *JCI / Temos*, and multi-language Super-App localization.
 
 ### 2.2 Automated *DYS (Destek Yönetim Sistemi)* Audit Dossier Builder
-Whenever Marketing or Finance posts an eligible expense invoice (`is_dys_grant_eligible = TRUE`), Panoptes automatically enforces and collects the 5 mandatory DYS audit proofs:
+Whenever Marketing or Finance posts an eligible expense invoice (`is_dys_grant_eligible = TRUE`), Panoptesh automatically enforces and collects the 5 mandatory DYS audit proofs:
 1. **Contract & Pre-Approval Check:** Verifies foreign vendor contract and country-target screenshot proof.
 2. **Invoice & Banking SWIFT/Transfer Match:** Links the supplier invoice to the exact bank swift/EFT receipt (`Dekont`) and withholding tax (*Stopaj / KDV2 Sorumlu Sıfatıyla KDV*) declaration.
 3. **Foreign-Currency Revenue Attribution (`DAB / Foreign Guest Match`):** Links health-tourism patient grants directly to the patient's foreign passport scan, border entry stamp, *USS/E-Nabız* encounter ID (`research029`), and foreign card/swift payment receipt.
@@ -55,7 +55,7 @@ Whenever Marketing or Finance posts an eligible expense invoice (`is_dys_grant_e
 
 Accessible from `EXEC-06` and the God View (`W06 / W07`), the Inspection Readiness Engine runs 65 automated compliance checks every hour across all 7 regulatory authorities:
 
-| Authority | Statutory Law / Regulation | Live Automated Compliance Check in Panoptes |
+| Authority | Statutory Law / Regulation | Live Automated Compliance Check in Panoptesh |
 | :--- | :--- | :--- |
 | **1. Ministry of Culture & Tourism / TGA** | *Law No. 2634* & *Turizm Tesisleri Yönetmeliği* | Verifies current year certified Rack Rate tariff (*Onaylı Fiyat Tarifesi*), GSTC Stage-3 certificate validity, and TGA *Turizm Payı* (`Binde 7.5`) declaration parity. |
 | **2. Ministry of Health (*Sağlık Bakanlığı*)** | *Kaplıcalar Yönetmeliği* & *Yüzme Havuzları Yönetmeliği* | Verifies that every pool has 3x/day manual + digital ORP/pH/Cl logs (`07:30, 13:30, 19:30`), monthly accredited lab *Legionella/Microbiological* passes, active FTR Physician/Nurse licenses, and *Revir* emergency drug/defibrillator expiry dates. |
@@ -150,10 +150,10 @@ Consider **Narven Termal Kasaba Phase-3 Expansion (*Bolu — 3. Bölge / Turizm 
 
 #### Step 2: Purchase Requisition (`WMS-01`) & Automated E-TUYS Quota Guardrail
 1. Chief Engineer creates a CAPEX Purchase Order (`PO-2026-09412`) for **2 units** of Titanium Plate Geothermal Heat Exchangers at `1,600,000.00 TRY / unit` = **`3,200,000.00 TRY`** from vendor *Alfa Laval Termo Makine San. A.Ş. (VKN: 1234567890)*.
-2. In `WMS-02`, the buyer tags `etuys_global_item_id = 'Line #14'`. Panoptes executes a real-time pre-commit check:
+2. In `WMS-02`, the buyer tags `etuys_global_item_id = 'Line #14'`. Panoptesh executes a real-time pre-commit check:
    * $\text{Requested Qty } (2.00) \le \text{Remaining Qty } (3.00)$ — **PASS**.
-   * $\text{Requested Amount } (3,200,000.00\text{ TRY}) \le \text{Remaining Quota } (4,850,000.00\text{ TRY})$ — **PASS** (if unit price inflation exceeds the E-TUYS line budget beyond the Ministry's automatic FX/inflation tolerance, Panoptes raises `WARN_ETUYS_REVIZE_REQUIRED` before PO release).
-3. Panoptes automatically attaches:
+   * $\text{Requested Amount } (3,200,000.00\text{ TRY}) \le \text{Remaining Quota } (4,850,000.00\text{ TRY})$ — **PASS** (if unit price inflation exceeds the E-TUYS line budget beyond the Ministry's automatic FX/inflation tolerance, Panoptesh raises `WARN_ETUYS_REVIZE_REQUIRED` before PO release).
+3. Panoptesh automatically attaches:
    * The GİB electronic **KDV Madde 13/d İstisna Belgesi (`Belge No: 2026-13D-140092`)**,
    * The E-TUYS **Makine ve Teçhizat Alım Bildirim Kodu (`ETUYS-MCH-884120-014`)**.
 
@@ -162,7 +162,7 @@ Consider **Narven Termal Kasaba Phase-3 Expansion (*Bolu — 3. Bölge / Turizm 
    * **Net Line Total:** `3,200,000.00 TRY`
    * **GİB Tax Exemption Code (`Vergi İstisna Muafiyet Kodu`):** **`308 — 3065 s. KDV Kanunu 13/d Teşvikli Yatırım Mallarının Teslimi`**
    * **Calculated VAT (`0%`):** `0.00 TRY` (**Immediate Cash-Flow Saving: `640,000.00 TRY`** that would otherwise be tied up in `191 İndirilecek KDV / Devreden KDV` for years!).
-2. Panoptes's e-Fatura ingestion gateway verifies that `TaxExemptionReasonCode == '308'` and that the invoice line note contains `E-TUYS-2026-884120 / Sıra No: 14`. If a vendor mistakenly sends a `20% VAT` invoice for an E-TUYS item, Panoptes **automatically triggers a `TICARI` e-Fatura `RED` (Rejection) XML** instructing the vendor to re-issue with Code `308`.
+2. Panoptesh's e-Fatura ingestion gateway verifies that `TaxExemptionReasonCode == '308'` and that the invoice line note contains `E-TUYS-2026-884120 / Sıra No: 14`. If a vendor mistakenly sends a `20% VAT` invoice for an E-TUYS item, Panoptesh **automatically triggers a `TICARI` e-Fatura `RED` (Rejection) XML** instructing the vendor to re-issue with Code `308`.
 
 #### Step 4: Dock Receipt (`WMS-03`), Accounting Voucher (`GL 258`) & 5-Year Non-Disposal Lock
 Upon physical delivery and engineering commissioning sign-off:
@@ -175,7 +175,7 @@ Upon physical delivery and engineering commissioning sign-off:
 | **`951.01.32A`** | *Nazım Hesap — Yatırıma Katkı Tutarı Alacaklı Hesabı* | `0.00` | `1,280,000.00` | Tracked for Quarterly *Geçici Vergi* offset |
 
 * **Mandatory 5-Year Non-Disposal Lock (`3065 s. KDV Art. 13/d & 2012/3305 s. Karar Madde 24`):**
-  * Panoptes creates two serialized fixed asset records (`FA-GEO-2026-001` and `FA-GEO-2026-002`) with `disposal_lock_until = '2031-11-04'` (`+5 years` from invoice date).
+  * Panoptesh creates two serialized fixed asset records (`FA-GEO-2026-001` and `FA-GEO-2026-002`) with `disposal_lock_until = '2031-11-04'` (`+5 years` from invoice date).
   * If any user attempts to generate an asset sale invoice, scrap write-off, or external transfer for these serial numbers prior to `2031-11-04`, PostgreSQL raises `ERR_ETUYS_5YR_DISPOSAL_LOCK_ACTIVE: Selling this asset before 2031-11-04 triggers retroactive KDV 13/d + Vergi Ziyaı Cezası + Gecikme Faizi! Ministry permission required.`
 
 ---
@@ -186,7 +186,7 @@ In a multi-phase resort like Narven, Phases 1 and 2 are already operational, whi
 
 $$\text{Tevsi Yatırım Oranı } (\rho_{\text{tevsi}}) = \frac{\text{Realized Cumulative Expansion CAPEX } (\text{Gerçekleşen Tevsi Yatırım Tutarı})}{\text{Total Gross Fixed Assets at Period-End } (\text{Dönem Sonu Toplam Sabit Kıymet Brüt Değeri: GL } 250\text{–}258)}$$
 
-#### Step-by-Step FY-2026 Annual Corporate Tax (*Kurumlar Vergisi*) Computation in Panoptes (`FIN-08`)
+#### Step-by-Step FY-2026 Annual Corporate Tax (*Kurumlar Vergisi*) Computation in Panoptesh (`FIN-08`)
 
 1. **Balance Sheet & E-TUYS Inputs at `2026-12-31`:**
    * **Realized Cumulative Phase-3 CAPEX under `E-TUYS-2026-884120`:** $\text{CAPEX}_{\text{etuys}} = \mathbf{150,000,000.00\text{ TRY}}$
@@ -221,7 +221,7 @@ $$\text{Tevsi Yatırım Oranı } (\rho_{\text{tevsi}}) = \frac{\text{Realized Cu
 
 5. **Final FY-2026 Corporate Tax Summary Table (Generated for GİB e-Beyanname *Ek: İndirimli Kurumlar Vergisi Tablosu*):**
 
-| Line Item | Without E-TUYS / KVK 32/A (Standard 25%) | With Panoptes KVK 32/A Engine (Effective 5%) | Net Cash Tax Saved in FY-2026 |
+| Line Item | Without E-TUYS / KVK 32/A (Standard 25%) | With Panoptesh KVK 32/A Engine (Effective 5%) | Net Cash Tax Saved in FY-2026 |
 | :--- | ---: | ---: | ---: |
 | **Total Taxable Base ($M_{\text{total}}$)** | `120,000,000.00 TRY` | `120,000,000.00 TRY` | — |
 | **Calculated Corporate Tax (*Hesaplanan KV*)** | `30,000,000.00 TRY` | **`6,000,000.00 TRY`** | **`24,000,000.00 TRY`** |
@@ -235,7 +235,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.1 Authority 1: Ministry of Culture & Tourism (*Kültür ve Turizm Bakanlığı Kontrolörleri & TGA*) — 9 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-TUR-01`** | *Law No. 2634 Art. 10* | Certified annual room & board Rack Rate tariff (*Onaylı Fiyat Tarifesi*) uploaded and active. | `SELECT COUNT(*) = 1 FROM reg_tourism_tariffs WHERE fiscal_year = EXTRACT(YEAR FROM CURRENT_DATE) AND ministry_approval_pdf_uri IS NOT NULL;` |
 | **`INSP-TUR-02`** | *Law No. 2634 Art. 11* | Zero guest folios charged above the Ministry-certified Rack Rate ceiling for that room type/season. | `SELECT COUNT(*) = 0 FROM fin_folio_lines WHERE post_date = CURRENT_DATE AND line_type = 'ROOM_RATE' AND gross_amount_try > certified_rack_ceiling_try;` |
@@ -249,7 +249,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.2 Authority 2: Ministry of Health (*Sağlık Bakanlığı — Kaplıcalar, Yüzme Havuzları & FTR*) — 11 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-HLT-01`** | *Kaplıcalar Yön. Art. 14* | Active *Kaplıca İşletme İzni* and certified balneological mineral analysis report on file. | `SELECT valid_until > CURRENT_DATE FROM reg_health_permits WHERE permit_type = 'KAPLICA_ISLETME_IZNI';` |
 | **`INSP-HLT-02`** | *Yüzme Havuzları Yön.* | 3x daily (`07:30, 13:30, 19:30`) manual + IoT pool Free Chlorine, pH, ORP & Temp logs for all pools. | `SELECT COUNT(*) = 0 FROM ops_pool_water_logs WHERE scheduled_slot <= NOW() AND logged_at IS NULL AND log_date = CURRENT_DATE;` |
@@ -265,7 +265,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.3 Authority 3: Ministry of Agriculture & Forestry (*Tarım ve Orman Bakanlığı — 5996 Gıda & HACCP*) — 10 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-AGR-01`** | *Law No. 5996 Art. 30* | Active *İşletme Kayıt Belgesi* for all restaurants, patisseries, and catering kitchens on campus. | `SELECT COUNT(*) = 0 FROM fnb_outlets WHERE is_food_production = TRUE AND agriculture_reg_no IS NULL;` |
 | **`INSP-AGR-02`** | *Gıda Hijyeni Yön.* | **72-Hour Witness Sample (*Şahit Numune*):** 100% of today's buffet/banquet items have a barcoded $\ge 150\text{g}$ sample stored at $+2^\circ\text{C}$ to $+4^\circ\text{C}$. | `SELECT COUNT(*) = 0 FROM fnb_daily_buffet_items WHERE service_date = CURRENT_DATE AND witness_sample_barcode_id IS NULL;` |
@@ -280,7 +280,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.4 Authority 4: Ministry of Labor & Social Security (*ÇSGB İş Müfettişleri & 6331 İSG*) — 10 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-LAB-01`** | *Law No. 5510 Art. 8* | 100% of employees & subcontractor workers who tapped into campus turnstiles today have an active prior-day *SGK İşe Giriş Bildirgesi*. | `SELECT COUNT(*) = 0 FROM hr_turnstile_entries WHERE entry_date = CURRENT_DATE AND sgk_ise_giris_ref IS NULL;` |
 | **`INSP-LAB-02`** | *Law No. 4857 Art. 63* | Zero shifts violating the statutory **11-hour daily work ceiling** or **7.5-hour night shift ceiling** (for non-tourism/hazardous roles). | `SELECT COUNT(*) = 0 FROM hr_shift_assignments WHERE shift_date = CURRENT_DATE AND net_work_hours > 11.0;` |
@@ -295,7 +295,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.5 Authority 5: Jandarma / EGM Police (*1774 KBS Kimlik Bildirme & 5651 İnternet Log*) — 7 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-JAN-01`** | *Law No. 1774 Art. 6* | **Zero (`0`) discrepancy** between physical checked-in occupants (Adults + Children + Infants) and active Jandarma/EGM KBS records. | `SELECT COUNT(*) = 0 FROM pms_room_occupants WHERE status = 'IN_HOUSE' AND kbs_transmission_status != 'ACK_CONFIRMED';` |
 | **`INSP-JAN-02`** | *Law No. 1774* | Zero check-outs remaining open in KBS $> 15\text{ minutes}$ after PMS folio departure. | `SELECT COUNT(*) = 0 FROM pms_room_occupants WHERE status = 'CHECKED_OUT' AND departed_at < NOW() - INTERVAL '15 min' AND kbs_checkout_ack IS NULL;` |
@@ -307,7 +307,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.6 Authority 6: Ministry of Trade (*Ticaret Bakanlığı — 6502 Devre Tatil & Tüketici Denetimi*) — 9 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-TRD-01`** | *Law No. 6502 Art. 50/6* | **`0.00 TRY` collected** (cash, card, EFT, or promissory note) on any timeshare contract inside the 14-day *Cayma Hakkı* cooling-off window (`P2-F01`). | `SELECT COUNT(*) = 0 FROM ts_contracts c JOIN fin_collections p ON c.id = p.contract_id WHERE p.collected_at < c.cooling_off_expires_at;` |
 | **`INSP-TRD-02`** | *Devre Tatil Yön. Art. 7* | 100% of signed contracts have a scanned **handwritten *Ön Bilgilendirme Formu* acknowledgment** dated at least 1 day prior to contract signature. | `SELECT COUNT(*) = 0 FROM ts_contracts WHERE status != 'CANCELLED' AND pre_info_handwritten_scan_uri IS NULL;` |
@@ -321,7 +321,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.7 Authority 7: Ministry of Treasury & Finance (*GİB & Vergi Müfettişleri*) — 9 Checks
 
-| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptes SQL / System Assertion |
+| ID | Statutory Basis | Compliance Requirement | Live Automated Panoptesh SQL / System Assertion |
 | :--- | :--- | :--- | :--- |
 | **`INSP-FIN-01`** | *VUK Art. 219 & THP* | **Three-Ledger Invariant:** Sub-Ledger Folios == Operational Trial Balance == THP Official General Ledger (`0.00 TRY` variance). | `SELECT ABS(folio_sum_try - gl_sum_try) = 0.00 FROM v_fin_three_ledger_reconciliation;` |
 | **`INSP-FIN-02`** | *GİB e-Fatura (`P3-02`)* | Zero incoming `TICARI` e-Faturas older than 7 days awaiting `KABUL` or `RED` response (`8-day statutory window`). | `SELECT COUNT(*) = 0 FROM fin_incoming_efaturas WHERE profile_id = 'TICARIFATURA' AND age_days >= 7 AND response_status = 'PENDING';` |
@@ -336,7 +336,7 @@ The **7-Authority Ministry Inspection Readiness Simulator (`EXEC-06`)** executes
 
 ### 8.8 Automated Inspection Readiness Runner (`PL/pgSQL`), Weighted Penalty-Exposure Scoring & 1-Click Inspector Binder Export
 
-To ensure that `EXEC-06` and the God View (`W06 / W07`) never show stale compliance indicators, Panoptes runs `fn_run_65_point_ministry_inspection()` continuously and calculates a **Statutory Fine Exposure Index (*Muhtemel İdari Para Cezası Riski TRY*)** alongside a `0–100%` Readiness Score for each of the 7 Ministries:
+To ensure that `EXEC-06` and the God View (`W06 / W07`) never show stale compliance indicators, Panoptesh runs `fn_run_65_point_ministry_inspection()` continuously and calculates a **Statutory Fine Exposure Index (*Muhtemel İdari Para Cezası Riski TRY*)** alongside a `0–100%` Readiness Score for each of the 7 Ministries:
 
 $$\text{ReadinessScore}_m = 100 \times \left(1 - \frac{\sum_{k \in \mathcal{C}_m} w_k \cdot \mathbb{I}(\text{Check}_k = \text{FAIL})}{\sum_{k \in \mathcal{C}_m} w_k}\right), \quad \text{FineExposureTRY}_m = \sum_{k \in \mathcal{C}_m} \mathbb{I}(\text{Check}_k = \text{FAIL}) \times \text{StatutoryPenalty}_{k, 2026} \times N_{\text{violations}, k}$$
 

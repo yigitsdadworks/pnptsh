@@ -1,7 +1,7 @@
 # Research 016: Competitor Spa, Thermal Balneotherapy, Smart Locker, FTR Clinic & Wellness Suite Specification
 
 **Document ID**: `RES-016-SPA-BALNEO-EMR`  
-**Target Platform**: Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`)  
+**Target Platform**: Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`)  
 **Flagship Deployment**: Narven Termal Kasaba & Ashvin Wellness & SPA (Bolu, Türkiye — 450+ Residential/Timeshare Units, 12,000 m² Thermal & Wet-Zone Complex, Licensed FTR & Balneotherapy Center)  
 **Benchmark Systems Analyzed**:
 1. **TAC (The Assistant Company)** — *Reservation Assistant*, *Club Assistant*, *Entry Assistant*, *TAC|Wrist*, *TAC|Sense* (Integrated with Gantner GAT NET.Lock / GT7 Ecosystem)
@@ -34,9 +34,9 @@ Thermal resorts and medical wellness destinations in Türkiye—exemplified by *
 
 ### 1.2 Comprehensive 55-Capability Competitor Benchmark Matrix
 
-Legend: `✅ Native / Best-in-Class` | `⚠️ Partial / Add-on / Manual Workaround` | `❌ Unsupported` | `🚀 Panoptes Unified Target`
+Legend: `✅ Native / Best-in-Class` | `⚠️ Partial / Add-on / Manual Workaround` | `❌ Unsupported` | `🚀 Panoptesh Unified Target`
 
-| # | Capability Domain & Feature | TAC (RA / Entry / Club) | Zenoti | Core by Premier | SMS SpaSoft | Booker / Mindbody | Pabau EMR | ElektraWeb SPA | Panoptes (`panoptes-hotel`) |
+| # | Capability Domain & Feature | TAC (RA / Entry / Club) | Zenoti | Core by Premier | SMS SpaSoft | Booker / Mindbody | Pabau EMR | ElektraWeb SPA | Panoptesh (`panoptesh-hotel`) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A** | **Multi-Resource & Thermal Scheduling** | | | | | | | | |
 | 1 | Simultaneous 4-Way Resource Lock (Therapist + Cabin + Equipment + Prep Buffer) | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | ⚠️ | 🚀 **Native Atomic Lock** |
@@ -89,7 +89,7 @@ Legend: `✅ Native / Best-in-Class` | `⚠️ Partial / Add-on / Manual Workaro
 | 43 | Personal Training (PT) Multi-Session Package Depletion & Trainer No-Show Rules | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | 🚀 **QR Session Sign-Off** |
 | 44 | Outdoor Tennis/Football/Basketball Court Booking with Automated BMS Floodlight Relay | ✅ | ❌ | ⚠️ | ❌ | ❌ | ❌ | ⚠️ | 🚀 **BACnet/Modbus Relay** |
 | 45 | Equipment Rental & Ball/Racket Deposit Tracking at Sports Desk | ✅ | ❌ | ✅ | ⚠️ | ❌ | ❌ | ✅ | 🚀 **Wristband Scan** |
-| 46 | Timeshare Owner RCI/Points & Annual Thermal Cure Entitlement Integration | ❌ | ❌ | ❌ | ⚠️ | ❌ | ❌ | ⚠️ | 🚀 **Native Panoptes Core** |
+| 46 | Timeshare Owner RCI/Points & Annual Thermal Cure Entitlement Integration | ❌ | ❌ | ❌ | ⚠️ | ❌ | ❌ | ⚠️ | 🚀 **Native Panoptesh Core** |
 | 47 | Revenue per Available Treatment Hour (RevPATH) & Cabin Utilization Heatmaps | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | 🚀 **Real-Time BI** |
 | 48 | Thermal Pool Water Chemistry & Ministry of Health Chlorine/pH/Temp Hourly Log | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🚀 **IoT + Manual Log** |
 | 49 | Therapist Fatigue Points / Daily Maximum Physical Load Cap Enforcement | ✅ | ⚠️ | ✅ | ✅ | ❌ | ❌ | ❌ | 🚀 **Ergonomic Point Cap** |
@@ -116,7 +116,7 @@ Under the Turkish Ministry of Health **Kaplıcalar Yönetmeliği** (Official Gaz
 ### 2.2 Screen & Sub-Function Specification: Physician & Physiotherapist Consultation Intake (`EMR-SCR-01`)
 
 #### A. Patient Clinical Intake & Triage Header
-* **Identity & Stay Context**: Links directly to the Panoptes Guest Golden Record (`guest_id`, Turkish ID `TCKN` or Passport, age, biological sex, blood type, room/timeshare villa number, length of stay, and active RFID wristband UID).
+* **Identity & Stay Context**: Links directly to the Panoptesh Guest Golden Record (`guest_id`, Turkish ID `TCKN` or Passport, age, biological sex, blood type, room/timeshare villa number, length of stay, and active RFID wristband UID).
 * **Systemic Comorbidity & Red-Flag Checklist**: Structured boolean + severity toggles with mandatory physician review:
   * *Cardiovascular*: Uncontrolled hypertension ($\text{SBP} \ge 160\text{ mmHg}$ or $\text{DBP} \ge 100\text{ mmHg}$), decompensated heart failure (NYHA Class III/IV), recent myocardial infarction ($< 6\text{ months}$), unstable angina, severe venous insufficiency / active deep vein thrombosis (DVT).
   * *Neurological*: Uncontrolled epilepsy, recent cerebrovascular accident (CVA) with hemodynamic instability.
@@ -167,7 +167,7 @@ When the FTR physician prescribes a structured thermal cure (typically **7, 10, 
 ```
 
 #### Automated Sequencing & Physiological Recovery Rules
-The Panoptes Cure Auto-Scheduler enforces strict physiological ordering rules during daily slot generation:
+The Panoptesh Cure Auto-Scheduler enforces strict physiological ordering rules during daily slot generation:
 1. **Thermoregulatory Ordering**: Peloid Mud Pack or Thermal Mineral Bath must be followed by a mandatory **20–30 minute Dry Blanket Rest (*Kuru Sarma / Dinlenme Odası*)** before any active exercise or electrotherapy can be scheduled.
 2. **Cardiovascular Daily Load Cap**: Never schedule Peloid Mud Bath and Underwater Jet Massage within the same 3-hour window for patients aged $> 65$ or in Risk Tier `MODERATE/HIGH`.
 3. **Acclimatization Ramp-Up**: Days 1 and 2 automatically cap thermal bath duration at `10 minutes` and temperature at `37°C` before stepping up to `15–20 minutes` on Day 3+.
@@ -177,7 +177,7 @@ The Panoptes Cure Auto-Scheduler enforces strict physiological ordering rules du
 ### 2.4 Pre/Post-Session Vital Signs Check & Dynamic RFID Contraindication Matrix
 
 #### A. Vital Signs Gate (`EMR-SCR-04`)
-Before a patient on a medical cure enters the Peloid Cabin, Therapeutic Tub corridor, or FTR Gym, the nurse/physiotherapist records vitals via a Bluetooth-connected blood pressure cuff / pulse oximeter into the tablet app (`Panoptes Clinical Sense`):
+Before a patient on a medical cure enters the Peloid Cabin, Therapeutic Tub corridor, or FTR Gym, the nurse/physiotherapist records vitals via a Bluetooth-connected blood pressure cuff / pulse oximeter into the tablet app (`Panoptesh Clinical Sense`):
 * **Hard Safety Cutoffs (Configurable by Medical Director)**:
   * **Systolic BP** $\ge 165\text{ mmHg}$ or $\le 90\text{ mmHg}$ $\rightarrow$ **AUTO-HOLD SESSION** (Red Alert on Therapist Tablet; notifies FTR Nurse/Physician).
   * **Diastolic BP** $\ge 105\text{ mmHg}$ $\rightarrow$ **AUTO-HOLD SESSION**.
@@ -186,7 +186,7 @@ Before a patient on a medical cure enters the Peloid Cabin, Therapeutic Tub corr
 * **Vital Check Freshness Rule**: For patients flagged `requires_daily_vitals = TRUE`, the thermal pool and treatment corridor turnstiles check whether a valid `PASS` vital sign reading has been logged within the last **180 minutes**. If expired or missing, the turnstile displays on its LCD screen: *"Lütfen Hemşire Bankosunda Tansiyon Ölçümünüzü Yaptırınız / Please Complete Vital Signs Check at Nurse Station"*.
 
 #### B. Contraindication Matrix Dynamically Programming the RFID Wristband
-Unlike legacy spa software where health notes sit unread in a PDF, Panoptes compiles the patient's ICD-10 diagnoses, intake flags, and physician orders into an **Active Hardware Access Policy (`wristband_thermal_policy`)** evaluated in real time ($< 30\text{ ms}$) whenever the guest taps their RFID wristband at a zone turnstile or smart door reader:
+Unlike legacy spa software where health notes sit unread in a PDF, Panoptesh compiles the patient's ICD-10 diagnoses, intake flags, and physician orders into an **Active Hardware Access Policy (`wristband_thermal_policy`)** evaluated in real time ($< 30\text{ ms}$) whenever the guest taps their RFID wristband at a zone turnstile or smart door reader:
 
 | Clinical Condition / Contraindication Flag | Main Recreational Pool (28°C–30°C) | Warm Thermal Pool (35°C–37°C) | High-Temp Thermal Pool (40°C–42°C) | Finnish Sauna (85°C–95°C) & Steam Room | Peloid Full-Body Bath (42°C–45°C) | Cold Plunge / Shock Pool (12°C–15°C) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -199,7 +199,7 @@ Unlike legacy spa software where health notes sit unread in a PDF, Panoptes comp
 ---
 
 ### 2.5 Cure Completion Medical Summary Report (*Kür Sonu Tıbbi Epikriz Raporu*)
-Upon completion of the cure (e.g., Day 14 check-out exam), the FTR Physician completes the final assessment. Panoptes generates a bilingual (Turkish/English), digitally signed (`e-İmza` PKCS#11 compatible) **Cure Completion Medical Summary PDF** containing:
+Upon completion of the cure (e.g., Day 14 check-out exam), the FTR Physician completes the final assessment. Panoptesh generates a bilingual (Turkish/English), digitally signed (`e-İmza` PKCS#11 compatible) **Cure Completion Medical Summary PDF** containing:
 1. Facility Ministry of Health License Number and Thermomineral Water Composition Table.
 2. Patient Demographics, Admission ICD-10 Diagnoses, and Baseline vs Discharge Vital Signs.
 3. Exact Session Attendance Ledger (e.g., *12/12 Peloid Mud Packs completed, 14/14 Thermal Baths completed, 12/12 FTR Electrotherapy sessions completed*).
@@ -217,7 +217,7 @@ In a facility with 1,200 male lockers and 1,200 female lockers arranged in narro
 * If a tour bus or 20 guests check in within a 5-minute window, sequential allocation places all 20 guests right next to and on top of each other in Bank `A`, Lockers `101–120`. Guests collide while undressing, wet floors become congested in a single aisle, while Banks `B` through `H` sit 100% empty.
 * Conversely, pure random allocation ignores physical accessibility, VIP bench proximity, and tier ergonomics (assigning awkward bottom-tier lockers when eye-level middle-tier lockers are free).
 
-#### B. Panoptes Spatial-Temporal Anti-Clustering Algorithm
+#### B. Panoptesh Spatial-Temporal Anti-Clustering Algorithm
 When a guest checks in at the Spa Reception, Self-Service Kiosk, or taps their wristband at a **Central Locker Assignment Terminal (Gantner GT7 equivalent)**, the engine executes `allocate_optimal_locker(guest_profile, gender_zone, current_timestamp)` using a **Multi-Factor Penalty Cost Function** across all candidate `AVAILABLE` and `ONLINE` lockers $L_i$:
 
 $$\text{Score}(L_i) = w_1 \cdot P_{\text{temporal}}(L_i) + w_2 \cdot P_{\text{spatial}}(L_i) + w_3 \cdot P_{\text{tier}}(L_i) - w_4 \cdot B_{\text{affinity}}(L_i, \text{Guest})$$
@@ -239,7 +239,7 @@ Where the system selects $\arg\min_{L_i} \text{Score}(L_i)$ subject to hard elig
    * **Family / Parent-with-Child Group**: When a parent checks in with same-gender children on a family pass, the algorithm overrides anti-clustering *within* the family group and assigns **horizontally adjacent lockers** (`e.g., A-104` and `A-105`) while still keeping that family cluster $\ge 4$ columns away from unrelated recent arrivals.
 
 #### C. "Forgot My Locker Number" Info Terminal (*Dolap No Öğrenme Totemi*)
-Mounted at every locker room entrance and wet-zone corridor junction are waterproof 10-inch NFC/RFID touchscreen totems (Gantner GT7 / Panoptes Kiosk):
+Mounted at every locker room entrance and wet-zone corridor junction are waterproof 10-inch NFC/RFID touchscreen totems (Gantner GT7 / Panoptesh Kiosk):
 * **Workflow**: Guest taps their silicone RFID wristband $\rightarrow$ Screen wakes in $<100\text{ ms}$ in the guest's profile language (TR/EN/DE/RU/AR) and displays:
   * **Large Locker Number & Corridor Map**: e.g., **"DOLAP NO: C-142 (C Koridoru, Orta Sıra)"** with a blinking arrow showing the walking path from the current totem.
   * **Remaining Pass Time & Cashless Balance**: e.g., *"Kalan Süre: Sınırsız (Otel Misafiri) | Harcama Limiti: 4.500,00 TL"*.
@@ -284,7 +284,7 @@ Modeled after **TAC Club Assistant**, **Core by Premier**, and **ElektraWeb Üye
    * **Medical / Pregnancy / Military Exception Override**: Uploading a physician report (*Heyet/İstirahat Raporu*) allows the Spa Director to execute an **Administrative Medical Freeze** outside standard quota limits.
    * **Automated Contract End-Date Extension**: When a member freezes from `2026-07-01` to `2026-07-20` (`20 days`), the system automatically shifts `contract_end_date` forward by `+20 days`, suspends RFID turnstile access during the freeze window (or immediately auto-unfreezes and recalculates if the member shows up early and confirms early reactivation at the kiosk), and optionally shifts recurring billing dates.
 3. **Companion Guest Pass Allowance (*Misafir Giriş Hakkı*) & Installment Billing**:
-   * Annual contracts include a digital ledger of complimentary **Companion Guest Passes** (e.g., `10 Weekday Guest Passes + 4 Weekend Guest Passes`). Members generate a one-time QR code in the Panoptes Mobile App for their visiting friend, which converts into a linked day-pass wristband at reception upon TCKN registration.
+   * Annual contracts include a digital ledger of complimentary **Companion Guest Passes** (e.g., `10 Weekday Guest Passes + 4 Weekend Guest Passes`). Members generate a one-time QR code in the Panoptesh Mobile App for their visiting friend, which converts into a linked day-pass wristband at reception upon TCKN registration.
    * **Recurring Auto-Billing**: Supports upfront lump-sum payment (with Turkish bank credit card 6–9 installment *Taksit* integration) or monthly tokenized recurring auto-charge with automated dunning (`Day +1` SMS reminder, `Day +5` Turnstile Soft-Warning, `Day +7` Turnstile Access Suspension until arrears are cleared).
 
 ---
@@ -300,7 +300,7 @@ Modeled after **TAC Club Assistant**, **Core by Premier**, and **ElektraWeb Üye
 2. **Private Family Thermal Suites (*Özel Aile Banyoları*) & Poolside Cabanas**:
    * Visual interactive SVG floorplan booking (` Half-Day Morning 09:00–13:30`, `Half-Day Afternoon 14:30–19:00`, `Full Day`, or `2-Hour Private Family Thermal Suite`).
    * **IoT & F&B Service Integration**:
-     * Upon check-in to a Private Family Thermal Bath, Panoptes triggers the BMS motorized valve to fill the marble tub with fresh `39°C` virgin thermal spring water and starts a countdown timer; 15 minutes before slot expiration, a gentle chime and wall display notify the family.
+     * Upon check-in to a Private Family Thermal Bath, Panoptesh triggers the BMS motorized valve to fill the marble tub with fresh `39°C` virgin thermal spring water and starts a countdown timer; 15 minutes before slot expiration, a gentle chime and wall display notify the family.
      * Each Cabana and Family Suite includes a **Physical Waterproof F&B Call Button + QR Menu** linked directly to the Vitamin Bar POS (`Cabana #C-04 Calling`), routing detox juices, herbal teas, or fruit platters directly to the guest's wristband folio.
 
 ---
@@ -309,7 +309,7 @@ Modeled after **TAC Club Assistant**, **Core by Premier**, and **ElektraWeb Üye
 
 ### 4.1 Back-Bar Cabin BOM Deduction (*Kabin Ürün Sarfiyatı*) vs Retail Boutique Inventory
 
-A chronic source of financial leakage in hotel spas and thermal centers is uncontrolled consumption—or pilferage—of expensive massage oils, aromatherapy essences, clinical facial serums, and natural peloid muds. Benchmarking **Springer-Miller SpaSoft**, **Zenoti**, and **Core by Premier**, Panoptes implements a strict **Dual-Ledger Multi-Depot Inventory Architecture**:
+A chronic source of financial leakage in hotel spas and thermal centers is uncontrolled consumption—or pilferage—of expensive massage oils, aromatherapy essences, clinical facial serums, and natural peloid muds. Benchmarking **Springer-Miller SpaSoft**, **Zenoti**, and **Core by Premier**, Panoptesh implements a strict **Dual-Ledger Multi-Depot Inventory Architecture**:
 
 #### A. Multi-Depot Topology
 1. **Main Hotel Central Store (`MAIN_STORE`)**: Bulk barrels of peloid mud (50 kg drums), 5-liter professional cabin oils, and wholesale cases of retail cosmetics.
@@ -336,7 +336,7 @@ At the end of each week or month, the Spa Supervisor weighs open back-bar cabin 
 
 ### 4.2 5-Tier Progressive Therapist Commission, Fatigue Load & Gratuity Engine
 
-Unlike simple flat-percentage commission tools, luxury thermal resorts employ a diverse clinical and wellness workforce (FTR Physiotherapists, Balinese/Thai Master Therapists, Traditional Hammam *Tellak / Natır* Attendants, Aesthetician Specialists). Panoptes implements a **5-Tier Progressive Commission & Payroll Formula**:
+Unlike simple flat-percentage commission tools, luxury thermal resorts employ a diverse clinical and wellness workforce (FTR Physiotherapists, Balinese/Thai Master Therapists, Traditional Hammam *Tellak / Natır* Attendants, Aesthetician Specialists). Panoptesh implements a **5-Tier Progressive Commission & Payroll Formula**:
 
 $$\text{Total Earnings}_T = \text{Base Salary}_T + \sum_{s \in \text{Sessions}} \left( C_{\text{modality}}(s) \cdot M_{\text{tier}}(\text{Util}_T) + B_{\text{requested}}(s) \right) + C_{\text{retail}}(T) + G_{\text{pool}}(T)$$
 
@@ -360,7 +360,7 @@ $$\text{Total Earnings}_T = \text{Base Salary}_T + \sum_{s \in \text{Sessions}} 
      * Booking is tagged `selection_type = 'REQUESTED_BY_NAME'` (as opposed to `'GENDER_PREFERENCE_ONLY'` or `'AUTO_ASSIGNED'`).
      * The system optionally applies a **Preferred Therapist Surcharge** (e.g., `+250 TL` on the guest bill) or splits an internal request bonus (`70%` directly to the therapist, `30%` to house revenue), incentivizing therapists to build loyal repeat clientele.
 5. **Tier 5 — Chair-Side / Lounge Retail Upsell Commission $C_{\text{retail}}(T)$**:
-   * During post-treatment tea service in the relaxation lounge, the therapist uses the **Panoptes Sense Tablet** to build a personalized **Home-Care Prescription Cart** (e.g., *Bolu Peloid Home Joint Cream + Lavender Pillow Mist*).
+   * During post-treatment tea service in the relaxation lounge, the therapist uses the **Panoptesh Sense Tablet** to build a personalized **Home-Care Prescription Cart** (e.g., *Bolu Peloid Home Joint Cream + Lavender Pillow Mist*).
    * When the guest taps their wristband to approve or buys the recommended items at the boutique within **72 hours** (even via the mobile app before hotel check-out!), the recommending therapist receives a progressive **10%–15% Retail Commission**.
 
 ---
@@ -393,14 +393,14 @@ Standard spa schedulers treat a treatment room as a `1-to-1` exclusive lock (`1 
 1. **InBody (270/570/770/970) & Tanita (MC-780MA/MC-980) Biometric Analyzer Integration**:
    * Connects via RS-232/USB-to-REST Bridge or LookinBody Cloud Webhook directly to the guest/member profile.
    * **Captured Biometric Parameters**: Total Weight ($\text{kg}$), Skeletal Muscle Mass ($\text{SMM kg}$), Body Fat Mass ($\text{BFM kg}$), Percent Body Fat ($\text{PBF }\%$), Visceral Fat Level (`1–20`), Total Body Water ($\text{TBW}$), Extracellular Water Ratio ($\text{ECW/TBW}$ edema index—critical for FTR lymphedema and thermal hydrotherapy monitoring!), Basal Metabolic Rate ($\text{BMR kcal}$), and **5-Segmental Lean & Fat Analysis** (Right Arm, Left Arm, Trunk, Right Leg, Left Leg).
-   * **Longitudinal Trend Chart**: Renders multi-visit progress graphs in the Panoptes Guest App and prints a branded Turkish/English Body Composition Assessment Sheet.
+   * **Longitudinal Trend Chart**: Renders multi-visit progress graphs in the Panoptesh Guest App and prints a branded Turkish/English Body Composition Assessment Sheet.
 2. **Reformer Pilates, Aerial Yoga & Group Studio Visual Slot Map**:
    * Unlike generic headcount classes, Reformer Pilates Studios (`8 to 12 Reformer Carriages`) and Indoor Cycling Studios allow members to pick their **Exact Apparatus Position on a Visual Studio Floorplan** (e.g., *Reformer #R-03 — Front Row by Mirror*, or *#R-08 — Near Window*), recording carriage spring tension preferences (`Red/Blue/Yellow springs`) and headrest height on the instructor's tablet.
    * **Automated Waitlist Escalation**: When a full class has a cancellation $> 2\text{ hours}$ before start, the system sends a priority WhatsApp/Push claim link to Waitlist #1 (`15-minute exclusive claim window`) before cascading to Waitlist #2.
 3. **Outdoor Tennis, Mini-Football, Basketball & Padel Court Reservations with Automated BMS Floodlight Relay**:
    * Guests and members book outdoor courts in `60-minute` or `90-minute` slots via mobile app or sports desk, including optional racket/ball rental and floodlight fee (*Aydınlatma Ücreti*).
    * **Zero-Waste BMS Floodlight Automation (BACnet/IP & Modbus TCP)**:
-     * Panoptes calculates local Bolu civil twilight/sunset times daily via astronomical formula (or reads outdoor lux sensor $< 150\text{ lux}$).
+     * Panoptesh calculates local Bolu civil twilight/sunset times daily via astronomical formula (or reads outdoor lux sensor $< 150\text{ lux}$).
      * When a paid court booking is active after dusk **AND** the guest checks in by tapping their RFID wristband at the court gate turnstile:
        * `T - 5 min` (or upon gate tap): Energizes Modbus Relay for that specific court's LED floodlights (`100% Match Lux`).
        * `T_end + 5 min`: Dims floodlights to `20% Safety Exit Lux` so players can gather their belongings safely.
@@ -447,13 +447,13 @@ Standard spa schedulers treat a treatment room as a `1-to-1` exclusive lock (`1 
 
 ---
 
-### 5.3 Enterprise PostgreSQL DDL Schema (`panoptes_spa_balneo_emr`)
+### 5.3 Enterprise PostgreSQL DDL Schema (`panoptesh_spa_balneo_emr`)
 
 Below is the production-grade PostgreSQL schema powering the Clinical Balneotherapy EMR, Smart Locker Anti-Clustering Engine, Multi-Resource Spa/Hammam Scheduler, Back-Bar BOM Inventory, and 5-Tier Commission Suite:
 
 ```sql
 -- =====================================================================================
--- PANOPTES HOTEL & TIMESHARE PLATFORM: SPA, BALNEOTHERAPY EMR & SMART LOCKER SCHEMA
+-- PANOPTESH HOTEL & TIMESHARE PLATFORM: SPA, BALNEOTHERAPY EMR & SMART LOCKER SCHEMA
 -- Target DBMS: PostgreSQL 16+ (with btree_gist for exclusion constraints)
 -- =====================================================================================
 
@@ -747,8 +747,8 @@ CREATE TABLE spa_sports_court_bookings (
 
 ---
 
-### 5.4 Retrospective Architectural Synthesis: Why Panoptes Outperforms Standalone Spa & Clinic Systems
+### 5.4 Retrospective Architectural Synthesis: Why Panoptesh Outperforms Standalone Spa & Clinic Systems
 
-1. **Closed-Loop Clinical Safety from Physician Desk to Pool Turnstile**: Neither **TAC**, **SpaSoft**, **Pabau**, nor **ElektraWeb** bridges the gap between an FTR Physician's clinical consultation and wet-zone hardware access control. In Panoptes, diagnosing a 68-year-old guest with *Uncontrolled Stage 2 Hypertension* or *Post-Surgical Knee Incision* (`spa_clinical_encounters`) instantaneously programs their MIFARE Desfire wristband policy (`thermal_access_policy`), blocking entry to the `41°C` thermal pool and `90°C` sauna while requiring a fresh `<180-minute` nurse blood pressure check (`spa_patient_vital_checks`) before the Peloid Cabin door unlocks.
-2. **Zero-Congestion Changing Rooms via Spatial-Temporal Locker Math**: By replacing naive sequential or random locker assignment with the **4-Factor Spatial-Temporal Penalty Function**, Panoptes guarantees that simultaneous check-ins within a 10-minute window are distributed across separate locker corridors (`Bank A` $\rightarrow$ `Bank E` $\rightarrow$ `Bank C`), while automatically pinning mobility-impaired FTR patients and VIP suite guests to ergonomic eye-level lockers near wide benches.
-3. **True Cost Accounting & Therapist Fairness**: By separating `commission_base_try` from discounted promotional rates, enforcing daily **Ergonomic Fatigue Point Caps**, pipelining **Turkish Hammam *Göbek Taşı* 3-phase slots**, and auditing **Back-Bar BOM gram/ml depletion** against Bluetooth scale weigh-outs, Panoptes protects both employee well-being and departmental gross operating profit (GOP).
+1. **Closed-Loop Clinical Safety from Physician Desk to Pool Turnstile**: Neither **TAC**, **SpaSoft**, **Pabau**, nor **ElektraWeb** bridges the gap between an FTR Physician's clinical consultation and wet-zone hardware access control. In Panoptesh, diagnosing a 68-year-old guest with *Uncontrolled Stage 2 Hypertension* or *Post-Surgical Knee Incision* (`spa_clinical_encounters`) instantaneously programs their MIFARE Desfire wristband policy (`thermal_access_policy`), blocking entry to the `41°C` thermal pool and `90°C` sauna while requiring a fresh `<180-minute` nurse blood pressure check (`spa_patient_vital_checks`) before the Peloid Cabin door unlocks.
+2. **Zero-Congestion Changing Rooms via Spatial-Temporal Locker Math**: By replacing naive sequential or random locker assignment with the **4-Factor Spatial-Temporal Penalty Function**, Panoptesh guarantees that simultaneous check-ins within a 10-minute window are distributed across separate locker corridors (`Bank A` $\rightarrow$ `Bank E` $\rightarrow$ `Bank C`), while automatically pinning mobility-impaired FTR patients and VIP suite guests to ergonomic eye-level lockers near wide benches.
+3. **True Cost Accounting & Therapist Fairness**: By separating `commission_base_try` from discounted promotional rates, enforcing daily **Ergonomic Fatigue Point Caps**, pipelining **Turkish Hammam *Göbek Taşı* 3-phase slots**, and auditing **Back-Bar BOM gram/ml depletion** against Bluetooth scale weigh-outs, Panoptesh protects both employee well-being and departmental gross operating profit (GOP).

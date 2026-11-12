@@ -1,5 +1,5 @@
 /**
- * @panoptes/db - Read-Replica & Primary Isolation Contracts (Step 7)
+ * @panoptesh/db - Read-Replica & Primary Isolation Contracts (Step 7)
  *
  * Implements:
  * 1. withAiCopilotReadReplicaTransaction:

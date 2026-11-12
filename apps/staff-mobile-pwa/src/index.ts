@@ -1,5 +1,5 @@
 /**
- * @panoptes/staff-mobile-pwa
+ * @panoptesh/staff-mobile-pwa
  *
  * Offline-Capable Field Staff PWA for Housekeeping (HK), Bell/Valet, CMMS, Guard & Emergency Muster:
  * - OfflinePwaMutationOutbox: Local mutation buffering for dead Wi-Fi zones, telemetry tagging (`is_reconstructed: true`), and idempotent replay.
@@ -12,13 +12,13 @@
 import {
   Money,
   Decimal,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   HkTaskCorridorStatus,
   BellLuggageStatus,
   CmmsWorkOrderStatus,
   InvalidStateTransitionError,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 // ============================================================================
 // 1. OfflinePwaMutationOutbox

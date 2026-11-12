@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 4A (Part 1 of 2): Complete Canonical Database Schema (`PostgreSQL 16+ DDL`) — Governance, Multi-VKN, Dual-Plane AI (`Step 7`), Physical Units (`DAG`), `RMS`, CRS, B2B Tour Operators, MICE, Front Office & Operational Finance (`Depts 01–06 & 16` — `79 Tables in Part 1`)
 
 > **Architectural Scope of Step 4A (`Part 1 + Part 2 = 153 Canonical PostgreSQL 16+ Tables` across All 20 Departments):**
@@ -8,15 +8,15 @@
 >   * **Section 3 / Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Document History, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`11 Tables: 3.01..3.11`, plus 3.12..3.15 MICE/BEO / 17 Tables Total)
 >   * **Section 4 / Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Folio Routing Rules, Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers/Passengers, City Ledger (`AR`), Gross-Bucket *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`14 Tables: 4.01..4.14`, plus 4.14B..4.20 / 23 Tables Total)
 >   * **Section 5 / Section 6 Overview:** Section 5 (`9 tables: 5.01..5.09`), Section 6 (`7 tables: 6.01..6.07`). Total in Part 1 = 79 tables (`24 + 15 + 17 + 23 = 79 Tables`).
-> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `74 Tables` across Sections 7–14):**
+> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `74 Tables` across Sections 7–14):**
 >   * **Sections 7–14 / Domains 5–9 (`Depts 07–15, 17–20`):** Section 7, Section 8 (`6 tables: 8.01..8.06`), Section 9 (`10 tables: 9.01..9.10`), Section 10, Section 11 (`7 tables: 11.01..11.07`), Section 12 (`8 tables: 12.01..12.08`), Section 13 (`11 tables: 13.01..13.11`), and Section 14 (`15 + 22 + 17 + 11 + 9 = 74 Tables`).
 
 ---
 
-## 1. Global Storage Engine Rules & Precision Standards (`@panoptes/db` Enforcement)
+## 1. Global Storage Engine Rules & Precision Standards (`@panoptesh/db` Enforcement)
 
 1. **Strict Fixed-Point Arithmetic (`Zero Binary Float` — Enforced by `arch.test.ts`):**
-   * Monetary columns use `NUMERIC(18, 4)` for unit prices/rates and `NUMERIC(18, 2)` for posted ledger amounts (`mapped to Decimal.js in @panoptes/kernel`), paired with `currency_code CHAR(3)` and `tcmb_fx_rate NUMERIC(18, 6)`. Raw `Float` types and JS `Number(x.amount)` / `+x.price` coercions are banned by static AST tests (`test:arch`).
+   * Monetary columns use `NUMERIC(18, 4)` for unit prices/rates and `NUMERIC(18, 2)` for posted ledger amounts (`mapped to Decimal.js in @panoptesh/kernel`), paired with `currency_code CHAR(3)` and `tcmb_fx_rate NUMERIC(18, 6)`. Raw `Float` types and JS `Number(x.amount)` / `+x.price` coercions are banned by static AST tests (`test:arch`).
    * Fractional *Devremülk* ownership shares use exact integer rationals (`period_co_owner_num / period_co_owner_den` and `tapu_unit_share_num / tapu_unit_share_den`).
 2. **Dual Timestamp Discipline (`business_date` vs. `wall_clock_ts`):**
    * Every operational and financial transaction records both `business_date DATE NOT NULL` (advanced by `PMS-10` Night Audit) and `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` (true calendar wall-clock timestamp for GİB `e-Fatura / e-Arşiv` compliance).
@@ -301,7 +301,7 @@ CREATE TABLE metric_definition (
     display_name_i18n_key   VARCHAR(128) NOT NULL,
     unit_code               VARCHAR(24) NOT NULL CHECK (unit_code IN ('TRY', 'PCT', 'MINUTES', 'KWH_PER_POR', 'LITERS_PER_POR', 'RATIO', 'COUNT')),
     grain_entity            VARCHAR(64) NOT NULL,
-    required_permission_key VARCHAR(64) NOT NULL,               -- Bound 1:1 to @panoptes/kernel actionRegistry (replaces undefined L1..L4)
+    required_permission_key VARCHAR(64) NOT NULL,               -- Bound 1:1 to @panoptesh/kernel actionRegistry (replaces undefined L1..L4)
     active_version_no       INT NOT NULL DEFAULT 1,
     pg_sql_ast_template     TEXT NOT NULL,                      -- AST-verified SELECT-only PostgreSQL 16 template (:tenant_id, :allowed_vkn_ids)
     ch_sql_ast_template     TEXT,                               -- AST-verified SELECT-only ClickHouse 24.8 template for EXEC-01B/02
@@ -920,7 +920,7 @@ CREATE TABLE to_voucher_price_check_queue (
     reservation_id          UUID,
     agency_voucher_no       VARCHAR(48) NOT NULL,
     voucher_claimed_net     NUMERIC(18, 2) NOT NULL,
-    panoptes_computed_net   NUMERIC(18, 2) NOT NULL,
+    panoptesh_computed_net   NUMERIC(18, 2) NOT NULL,
     discrepancy_diff        NUMERIC(18, 2) NOT NULL,
     discrepancy_reason_code VARCHAR(32), -- e.g. 'EB_CUTOFF_EXCEEDED', 'CHILD_MONTH_BRACKET_MISMATCH'
     audit_status            VARCHAR(24) NOT NULL DEFAULT 'PENDING'
@@ -1296,7 +1296,7 @@ CREATE TABLE e_document_invoice (
     already_sent_to_gib     BOOLEAN NOT NULL DEFAULT TRUE,
     refund_workflow_state   VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
         CHECK (refund_workflow_state IN ('ACTIVE', 'CANCELLED_IN_8D_WINDOW', 'GIDER_PUSULASI_REFUNDED', 'AWAITING_BUYER_E_IADE', 'E_IADE_MATCHED')),
-    panoptes_ext_ref_uid    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+    panoptesh_ext_ref_uid    UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     logo_sync_status        VARCHAR(24) NOT NULL DEFAULT 'PENDING'
         CHECK (logo_sync_status IN ('PENDING', 'PUSHED_VERIFIED', 'RETRY_QUEUED', 'PRIOR_PERIOD_ADJUSTED')),
     logo_logical_ref        INTEGER,
@@ -1379,4 +1379,4 @@ CREATE TABLE integration_transactional_outbox (
 ---
 
 ## 6. Continuation to Step 4A Part 2 (`Domains 5–9`)
-See **[`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md)** for the remaining canonical PostgreSQL 16+ tables (`Depts 07–15, 17–20`).
+See **[`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md)** for the remaining canonical PostgreSQL 16+ tables (`Depts 07–15, 17–20`).

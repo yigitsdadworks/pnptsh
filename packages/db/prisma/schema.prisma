@@ -1,6 +1,6 @@
 // ==============================================================================
-// PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
-// Canonical Prisma 6 Schema Definition (@panoptes/db)
+// PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
+// Canonical Prisma 6 Schema Definition (@panoptesh/db)
 //
 // Strict Zero-Float Invariant:
 // All monetary, pricing, margin, exchange rate, percentage, and continuous quantity

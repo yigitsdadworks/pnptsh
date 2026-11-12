@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: USALI 12th Edition Dual-Ledger P&L, Treasury & Bank POS Valor Reconciliation, TGA *Turizm Payı*, e-Adisyon & Corporate FinOps
 
-**Document Reference:** `SPEC-PANOPTES-FINOPS-USALI-017`  
+**Document Reference:** `SPEC-PANOPTESH-FINOPS-USALI-017`  
 **Classification:** Core Financial Architecture, Managerial Accounting & Statutory Tax Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — CFO Office, General Accounting, Cost Control, Income Audit (*Gelirler Kontrol*) & General Manager Executive P&L  
 **Competitive Benchmarks:** USALI 12th Revised Edition (HFTP/AHLA), Fairmas / PMI (Profitroom/d2o) Hotel Financial Planning, Logo Tiger Enterprise, Mikro V16/Fly, BKM TechPOS / GMP-3 ÖKC
 
@@ -12,7 +12,7 @@
 
 1. **The Managerial vs. Statutory Accounting Split (*USALI 12th Edition vs. Tekdüzen Hesap Planı*):**
    * *Reasoning:* Turkish statutory accounting inside Logo/Mikro follows the Ministry of Finance **Tekdüzen Hesap Planı (THP)** (`600` Gross Sales, `740` Cost of Services, `760` Marketing, `770` G&A). While mandatory for tax filings, THP is poor at answering hospitality-specific operational questions like: *"What was our Ashvin SPA Departmental Profit after direct labor, back-bar mud/oil cost, and laundry allocation?"* or *"What is our GOPPAR and FTE labor-hours per occupied apartment?"*
-   * **The Panoptes Solution:** Every revenue center, payroll cost center (from Suite 9 PDKS), and inventory consumption (from Suite 8 WMS) carries a **Dual-Dimension Mapping**: (a) Statutory THP GL Account Code for the Logo/Mikro Gate Forwarder, and (b) **USALI 12th Revised Edition Schedule & Line Code**, producing real-time USALI Departmental P&Ls, All-Inclusive/Package Subschedules, Schedule 15 FTE Labor Productivity, and Schedule 14 Energy/Water/Waste (EWW) tables natively inside the God View.
+   * **The Panoptesh Solution:** Every revenue center, payroll cost center (from Suite 9 PDKS), and inventory consumption (from Suite 8 WMS) carries a **Dual-Dimension Mapping**: (a) Statutory THP GL Account Code for the Logo/Mikro Gate Forwarder, and (b) **USALI 12th Revised Edition Schedule & Line Code**, producing real-time USALI Departmental P&Ls, All-Inclusive/Package Subschedules, Schedule 15 FTE Labor Productivity, and Schedule 14 Energy/Water/Waste (EWW) tables natively inside the God View.
 2. **The Turkish Credit Card Valor & Commission Leakage Problem (*POS Valör, Komisyon ve Bloke Mutabakatı*):**
    * *Reasoning:* A resort processes thousands of credit card transactions daily across physical counter terminals (BKM TechPOS / Ingenico / Beko), restaurant wireless POS units, and online 3D Secure Virtual POS gateways across 6–10 Turkish banks (Ziraat, İş Bankası, Garanti BBVA, Yapı Kredi, Akbank, Halkbank, VakıfBank, QNB). Each bank applies different **Block/Valor Days (*Bloke Gün Sayısı*)**, single-shot vs. 2-to-12 installment merchant discount rates (*Üye İşyeri Komisyon Oranı*), early-settlement penalties (*Erken Çözüm Kesintisi*), and BSMV charges. Without an automated **POS Valor & Settlement Reconciliation Engine (*POS Ekstre Mutabakat Motoru*)**, hotels routinely lose 0.5% to 1.5% of gross card volume to unspotted bank rate drifts, uncollected settlements, or missed chargeback (*Ters İbraz*) deadlines.
 
@@ -51,7 +51,7 @@ graph TB
 ## 2. USALI 12th Revised Edition Departmental P&L & Budgeting Engine
 
 ### 2.1 Complete USALI 12th Edition Schedule Support
-Panoptes natively computes and renders all core USALI 12th Edition schedules in real time:
+Panoptesh natively computes and renders all core USALI 12th Edition schedules in real time:
 * **Operating Departments (Revenue, Direct Payroll, Cost of Sales, Direct Operating Expenses $\rightarrow$ Departmental Profit):**
   * **Schedule 1 — Rooms:** Transient Retail, Wholesale/Tour Operator, Corporate/Negotiated, Group/MICE, Timeshare Rental Pool Consignment, and Owner Usage Fees; plus **Schedule 1-1 (Executive / VIP Lounge)** and explicit **Guest Loyalty Program Costs**.
   * **Schedule 2 — Food & Beverage:** Broken down by Venue (*Nar Restoran*, *Kızılcık Restoran*, *Meşe Kafe*, *Lotus Kafe*, Patisserie, Banquet/Catering, Room Service, Minibar) and by Food vs. Beverage revenue/COGS, incorporating the **USALI 12th All-Inclusive / Package Allocation Subschedule** (`Rule 13`).
@@ -177,7 +177,7 @@ CREATE TABLE fin_pos_settlement_reconciliations (
 
 ## 6. Hospitality Accounting, USALI 12th Ed., Turkish THP & POS Valor Treasury Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | Logo Tiger 3 / Netsis ERP | Oracle Opera + SunSystems | M3 Hospitality Accounting | ElektraWeb Accounting | Panoptes Dual-Ledger FinOps Engine |
+| Capability / Feature | Logo Tiger 3 / Netsis ERP | Oracle Opera + SunSystems | M3 Hospitality Accounting | ElektraWeb Accounting | Panoptesh Dual-Ledger FinOps Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Simultaneous Single-Transaction USALI 12th Ed. + Turkish THP Posting** | THP Only | USALI via Batch | USALI Only (US) | Basic THP | **Native (`fin_dual_chart_mappings` Real-Time Dual Post)** |
 | **2. Automatic `740 -> 741 -> 622` Month-End Cost Reflection (*Yansıtma*)** | Yes | Manual | No | Partial | **Native (`1-Click Automated Reflection & Closing`)** |
@@ -196,12 +196,12 @@ CREATE TABLE fin_pos_settlement_reconciliations (
 Turkish acquiring banks offer hotels two settlement structures for domestic credit card transactions (`Single-Shot` and `2–9 Taksit`):
 1. **Option A (Zero Commission, `N` Blocked Valor Days):** Bank holds the gross slip amount $S$ for $D_{\text{block}}$ days (`e.g., 28 days`) at `0.00%` MDR.
 2. **Option B (Next-Day Valor, Early Settlement Commission $c_{\text{early}}$):** Bank credits $S \times (1 - c_{\text{early}})$ on $T+1$.
-3. **Panoptes Treasury Arbitrage Decision Rule (`FIN-04`):**
+3. **Panoptesh Treasury Arbitrage Decision Rule (`FIN-04`):**
    $$\text{ImpliedAnnualizedBankRate} = \left(\frac{1}{1 - c_{\text{early}}}\right)^{\frac{365}{D_{\text{block}} - 1}} - 1$$
    * At `10:00 AM` daily, `FIN-04` compares $\text{ImpliedAnnualizedBankRate}$ across all 6 connected Turkish banks against the resort's overnight credit-line interest rate $r_{\text{overdraft}}$ (or overnight repo yield $r_{\text{repo}}$) and recommends whether to leave POS batches in `Valor Wait` or trigger `Early Unblock`!
 
 ### 7.2 6-Artifact Cryptographic Chargeback (*Ters İbraz*) Defense Dossier (`FIN-04`)
-Whenever an acquiring bank notifies a Visa/Mastercard `Condition 10.4 (Card-Absent Fraud)` or `13.1 (Services Not Rendered)` dispute, Panoptes automatically compiles a single timestamped PDF/ZIP evidence dossier within **15 seconds**:
+Whenever an acquiring bank notifies a Visa/Mastercard `Condition 10.4 (Card-Absent Fraud)` or `13.1 (Services Not Rendered)` dispute, Panoptesh automatically compiles a single timestamped PDF/ZIP evidence dossier within **15 seconds**:
 1. **Artifact 1:** Optical MRZ / ICAO 9303 NFC Passport/ID Chip Verification Log (`kiosk_wristband_dispensers`).
 2. **Artifact 2:** Official Jandarma/Polis `KBS` Check-In Transmission Receipt (`kbs_transmission_log`).
 3. **Artifact 3:** SALTO / DESFire EV3 Apartment Door Lock Entry Audit Trail (`showing exact timestamps the guest unlocked Room B-204`).

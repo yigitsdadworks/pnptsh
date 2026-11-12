@@ -10,8 +10,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@panoptes/kernel': path.resolve(__dirname, '../kernel/src/index.ts'),
-      '@panoptes/contracts': path.resolve(__dirname, '../contracts/src/index.ts'),
+      '@panoptesh/kernel': path.resolve(__dirname, '../kernel/src/index.ts'),
+      '@panoptesh/contracts': path.resolve(__dirname, '../contracts/src/index.ts'),
     },
   },
 });

@@ -1,6 +1,6 @@
 # Research 020: F&B Point of Sale (POS), Kitchen Display Systems (KDS), Course Pacing, Table-Service Operations & Resort Grocery/IRD Deep Dive
 
-**Target System**: Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`)  
+**Target System**: Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`)  
 **Flagship Deployment**: Narven Termal Kasaba (Bolu, Turkey — 450 Apartments/Villas, 7+ F&B Outlets: *Meşe Kafe*, *Lotus Kafe*, *Çam Restoran* Open Buffet, *Nazende A La Carte*, Pool/Thermal Vitamin Bars, *Kasaba Patisserie*, and *Kasaba Market*)  
 **Cross-References**: `research004_fnb_pos_erp.md` (Core Fiscal/Payment & Sub-Folio Posting), `research012_kitchen_recipe_costing_wms_procurement_deep_dive.md` (Multi-Level BOM, Yield/Butchery, Daily Buffet Production Sheet, Central WMS).
 
@@ -19,7 +19,7 @@ To engineer a unified hospitality F&B and retail platform that eliminates third-
 
 ### 1.1 Exhaustive 55-Capability Benchmark Matrix
 
-| # | Capability / Feature Domain | Oracle Simphony | Toast POS | SambaPOS | NarPOS | Adisyon | Arkhe POS | ElektraWeb POS | **Panoptes F&B Engine (Target)** |
+| # | Capability / Feature Domain | Oracle Simphony | Toast POS | SambaPOS | NarPOS | Adisyon | Arkhe POS | ElektraWeb POS | **Panoptesh F&B Engine (Target)** |
 | :- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **A** | **Floor Plan, Table & Seat Management** | | | | | | | | |
 | 1 | Multi-Zone / Multi-Floor Interactive SVG Canvas | Full | Full | Custom | Full | Basic | Full | Full | **Full (Live Drag, Pinch-Zoom, Thermal Heatmaps)** |
@@ -87,7 +87,7 @@ To engineer a unified hospitality F&B and retail platform that eliminates third-
 
 - **Why Oracle Simphony & Arkhe Win in Hotels but Fail in Resort Agility**: Simphony and Arkhe excel at enterprise fiscal rules, multi-revenue-center reporting, and PMS room-charge posting. However, Simphony's legacy EMC (Enterprise Management Console) requires complex database deployments for simple modifier price changes, lacks native apartment grocery/demijohn logistics, and relies on costly third-party integrations for E-Ink buffet labels and recipe/WMS sync.
 - **Why Toast & SambaPOS Win on Speed & Customization**: Toast's KDS meal pacing, modifier prefix color-coding, and handheld ergonomics set the usability benchmark. SambaPOS's rule/action engine (`Order Tagged`, `Ticket State Updated`) proves how powerful state-driven POS workflows are in Turkish hospitality.
-- **Why NarPOS, Adisyon & ElektraWeb Are Strong Local Baselines**: NarPOS and Adisyon offer fast waiter handheld UX (*NarApp*) and Turkish meal-card/ÖKC integrations, while ElektraWeb ties POS directly to hotel folios and recipes. Yet none of them natively unify **fine-dining course pacing + fractional item splitting + KDS cook-time synchronization + wireless E-Ink buffet labels + apartment grocery scale-barcode picking + corridor IRD tray retrieval**. Panoptes bridges every single one of these gaps in one cohesive platform.
+- **Why NarPOS, Adisyon & ElektraWeb Are Strong Local Baselines**: NarPOS and Adisyon offer fast waiter handheld UX (*NarApp*) and Turkish meal-card/ÖKC integrations, while ElektraWeb ties POS directly to hotel folios and recipes. Yet none of them natively unify **fine-dining course pacing + fractional item splitting + KDS cook-time synchronization + wireless E-Ink buffet labels + apartment grocery scale-barcode picking + corridor IRD tray retrieval**. Panoptesh bridges every single one of these gaps in one cohesive platform.
 
 ---
 
@@ -138,7 +138,7 @@ Menu items are linked to **Modifier Groups (`modifier_group`)** with strict card
      - `[DEĞİŞTİR / SUB]` (Orange badge on KDS)
 3. **Dynamic BOM Gram Multiplier & Pricing Engine (Integration with `research012`)**:
    - In standard POS systems, modifiers are dumb text strings (`"Ekstra Kaşar"`), causing huge inventory variances in cheese, meat, and alcohol.
-   - In Panoptes, every modifier option links to a `recipe_bom_line_id` or `inventory_item_id` with a mathematical **Prefix Multiplier Matrix**:
+   - In Panoptesh, every modifier option links to a `recipe_bom_line_id` or `inventory_item_id` with a mathematical **Prefix Multiplier Matrix**:
 
 | Prefix Code | KDS Display Tag | Price Rule (`upcharge_try`) | WMS BOM Deduction Multiplier (`bom_multiplier`) | Packaging Side Effect |
 | :--- | :--- | :--- | :--- | :--- |
@@ -172,7 +172,7 @@ Multi-course dining is governed by a 4-tier default course structure (configurab
 
 Turkish group dining frequently involves complex payment requests at the register or table: *"Herkes kendi yediğini ödesin, ortaya söylediğimiz künefeyi ve 2 şişe suyu da 3'e bölelim."*
 
-Panoptes supports four combinable split modes in a unified **Split Check Studio (`Hesap Bölme Ekranı`)**:
+Panoptesh supports four combinable split modes in a unified **Split Check Studio (`Hesap Bölme Ekranı`)**:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
@@ -289,7 +289,7 @@ Each kitchen and bar is equipped with industrial IP65 waterproof touchscreens (2
 
 If all three stations start preparing the moment the waiter taps `Fire Course 3`, the Caesar Salad sits wilted on the pass for 13 minutes and the Mantı gets cold for 8 minutes while waiting for the well-done steak!
 
-**The Panoptes KDS Backward-Scheduling Pacing Formula**:
+**The Panoptesh KDS Backward-Scheduling Pacing Formula**:
 When `Course c` is fired at timestamp $T_{\text{fire}}$:
 1. Calculate the effective prep duration $D_i$ for every item $i$ in Course $c$:
    $$D_i = D_{\text{base}}(i) + \sum_{m \in \text{modifiers}(i)} \Delta D(m)$$
@@ -394,7 +394,7 @@ When a guest orders variable-weight delicatessen/butcher items (e.g., `"250g Ezi
      - The POS parser strips prefix `27`, resolves PLU `01042` (`₺680.00 / kg`), extracts `0.518 kg`, and calculates the exact line price: `0.518 * 680.00 = ₺352.24` (while deducting `518g` from the *Kasaba Market* WMS bin!).
    - **Online Order Weight Variance Handling**:
      - When a guest orders `0.500 kg` (`₺340.00` pre-authorized or estimated on Room Charge) via the PWA, it is physically impossible to slice exactly `500.0g` of sucuk or steak.
-     - Panoptes enforces a **$\pm 10\%$ Weight Tolerance Guard (`450g – 550g`)**:
+     - Panoptesh enforces a **$\pm 10\%$ Weight Tolerance Guard (`450g – 550g`)**:
        - When the picker scans the scale label (`518g`), the handheld recalculates the final check line to the actual weight (`₺352.24`), sends a real-time push notification to the guest's PWA (*"Kasap Sucuk tartıldı: 518g (₺352.24)"*), and posts the exact actual amount to the apartment folio!
        - If the cut exceeds $+10\%$ (`> 550g`), the handheld blocks scanning until the butcher trims the portion or gets 1-tap guest approval in the app.
 
@@ -426,7 +426,7 @@ Guests staying in Narven's detached villas and ground-floor terrace apartments c
 
 One of the worst visual failures in luxury hotels and resorts is dirty room-service trays with half-eaten food sitting outside apartment doors in the corridor for hours.
 
-**The Panoptes End-to-End IRD & Tray Lifecycle State Machine**:
+**The Panoptesh End-to-End IRD & Tray Lifecycle State Machine**:
 
 ```
 [1. ORDER FIRED] ──► [2. KDS EXPO BUMP & TRAY QR TAG] ──► [3. RUNNER DISPATCHED]
@@ -485,7 +485,7 @@ Narven employs 450+ staff members across housekeeping, technical maintenance, th
 
 1. **Turnstile NFC / Biometric Validation (`staff_meal_turnstile_log`)**:
    - At the entrance of *Personel Yemekhanesi*, staff tap their PDKS Mifare/DESFire ID card on the tripod turnstile reader.
-   - The Panoptes Edge Controller evaluates in `< 80 ms`:
+   - The Panoptesh Edge Controller evaluates in `< 80 ms`:
      - **Rule 1 (Active Shift Entitlement)**: Is the employee scheduled on duty today (`hr_shift_roster`), and have they consumed `< 1` meal in the current meal window (`Kahvaltı 07:00-09:00`, `Öğle 11:30-14:30`, `Akşam 17:30-20:30`, `Gece Kumanyası 23:30-01:00`)?
        - If **YES**: Green light, turnstile unlocks, `1x Staff Meal Entitlement` is logged at internal cost (`₺85.00 COGS` transferred from Kitchen WMS to the employee's **Department Cost Center**—e.g., Housekeeping Dept bears the food cost of Housekeeping staff!).
      - **Rule 2 (Double-Tap / Second Meal / Off-Duty)**: If the employee already ate in this window or is off-duty:
@@ -541,7 +541,7 @@ The schema below extends `research004` (Core POS Checks & Fiscal Payments) and `
 ```sql
 -- =============================================================================
 -- RESEARCH 020: F&B TABLE SERVICE, KDS PACING, E-INK BUFFET, MARKET & IRD DDL
--- Target Engine: PostgreSQL 16+ (Panoptes Enterprise Hospitality Schema)
+-- Target Engine: PostgreSQL 16+ (Panoptesh Enterprise Hospitality Schema)
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";

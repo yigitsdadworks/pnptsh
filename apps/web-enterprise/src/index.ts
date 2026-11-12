@@ -1,11 +1,11 @@
 /**
- * @panoptes/web-enterprise
+ * @panoptesh/web-enterprise
  *
  * Wave 6 Part A: 192-Screen Enterprise Desktop, Reception & Executive Console
  *
  * 1. EnterpriseWorkspaceRouter:
  *    - Routes all 129 Full-Page Workspaces and 63 Contextual Slide-Over Drawers (192 total screens from SCREEN_CATALOGUE).
- *    - Pre-render @panoptes/kernel can() RBAC/ABAC evaluation with 192-bit role bitmasks.
+ *    - Pre-render @panoptesh/kernel can() RBAC/ABAC evaluation with 192-bit role bitmasks.
  *    - SGK İşe Giriş pre-shift gate enforcement (blocks non-verified / inactive staff).
  *    - Sworn CPA (YMM) read-only banner & time-window expiry enforcement.
  *    - < 200 ms F12 / Alt+S fast terminal operator session switching.
@@ -36,33 +36,33 @@ import {
   type ActorContext,
   type PolicyEvaluationContext,
   type CanResult,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   SCREEN_CATALOGUE,
   type ScreenDefinition,
   type ScreenType,
   ExportEnvelopeSchema,
   type ExportEnvelope,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 import {
   GodViewTimeMachineViewModel,
   type FrontOfficeOccupancyStatus,
   type HousekeepingCondition,
   type GodViewTimeMachineState,
-} from '@panoptes/ui';
+} from '@panoptesh/ui';
 import {
   executeGodViewEntityAction,
   type GodViewWidgetDefinition,
   GODVIEW_WIDGET_CATALOGUE,
-} from '@panoptes/edge-api-server';
+} from '@panoptesh/edge-api-server';
 import {
   executeScopedCopilotTool,
-  PanoptesPlaneService,
+  PanopteshPlaneService,
   type StaffSessionContext,
   type CopilotToolDescriptor,
   type CopilotEnvelope,
   type TurnState,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 
 // ============================================================================
 // 1. EnterpriseWorkspaceRouter (192 Screens, RBAC, SGK Gate, YMM Banner, F12)
@@ -413,7 +413,7 @@ export class FrontDeskExpressCheckInController {
   private issuedCardsHistory: Map<string, number> = new Map();
   private kbsOutboxQueue: DualKbsOutboxRecord[] = [];
 
-  constructor(hmacSecret = 'PANOPTES_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
+  constructor(hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
     this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
   }
 
@@ -888,8 +888,8 @@ export class ExecutiveGodViewAndFrontierController {
     // Validate schema
     ExportEnvelopeSchema.parse(envelope);
 
-    // Call domain PanoptesPlaneService for positive allowlist & prohibited token check
-    const staging = PanoptesPlaneService.stageStructuralExportEnvelope({
+    // Call domain PanopteshPlaneService for positive allowlist & prohibited token check
+    const staging = PanopteshPlaneService.stageStructuralExportEnvelope({
       envelopeId,
       installationId: envelope.header.installationId,
       payload: envelope.payload,

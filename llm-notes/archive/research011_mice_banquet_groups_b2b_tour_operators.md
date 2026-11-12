@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: MICE, Banquet & Event Management (S&C) + Turkish Tour Operator & B2B Contracting Engine
 
-**Document Reference:** `SPEC-PANOPTES-MICE-B2B-011`  
+**Document Reference:** `SPEC-PANOPTESH-MICE-B2B-011`  
 **Classification:** Core Functional & Enterprise Architecture Specification  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — Congress Center, Ballrooms, Corporate Dealer Retreats, Weddings & Domestic/Global Tour Operator Contracts  
 **Competitive Benchmarks:** Oracle OPERA Cloud Sales & Event Management, Amadeus Delphi.fdc, Sedna PMS / AmonRa Cloud Kontrat & Aksiyon Engine, ElektraWeb Banket & Acente Modülü
 
@@ -35,7 +35,7 @@ graph TB
         AVInventory[AV, Staging & Banquet Equipment Scheduler]
     end
 
-    subgraph Core_PMS_Integration["Panoptes Core Execution & Accounting"]
+    subgraph Core_PMS_Integration["Panoptesh Core Execution & Accounting"]
         L4AST[L4 AST Calculation Engine<br/>Zero Hardcoded Rates & Tax-Event Rules]
         MultiFolio[Multi-Window Master & Split Folios<br/>W1: Master Agency/Company, W2: Delegate Extras]
         WMS_KDS[WMS Banquet Batch Production & KDS]
@@ -155,7 +155,7 @@ A single Tour Operator Contract encompasses:
    * `BACK_TO_BACK_CHAIN` (*B2B Zincir Kontenjan*): 7-night or 14-night charter/bus chains where departing bus loads immediately match arriving bus loads on the same physical room block.
 
 ### 3.2 Early Booking (*Erken Rezervasyon - EB*) & Special Action (*Aksiyon*) Combinability Matrix
-In Turkish resort contracting, up to 6 distinct discount types can overlap on a single reservation. Manual calculation causes massive agency billing disputes (*Fatura Mutabakat Farkları*). Panoptes resolves this deterministically in the L4 AST Engine:
+In Turkish resort contracting, up to 6 distinct discount types can overlap on a single reservation. Manual calculation causes massive agency billing disputes (*Fatura Mutabakat Farkları*). Panoptesh resolves this deterministically in the L4 AST Engine:
 
 * **Supported Action Types:**
   1. **Tiered Early Booking (`EB_TIER`):** Evaluates `booking_created_at` against `eb_sale_window` AND `stay_date` against `eb_stay_window` (e.g., *Booked between Nov 1–Dec 31 for stays Apr 1–Oct 31 = 30% EB1; Booked Jan 1–Feb 28 = 20% EB2*). Includes **Retroactive EB Extension (*EB Uzatma*)** tracking: if the hotel grants ETS Tur a 10-day extension on EB1 (`EB1_EXT_1`), reservations booked in that window tag `applied_action_code = 'EB1_EXT_1'` for audit reconciliation.
@@ -179,7 +179,7 @@ In Turkish resort contracting, up to 6 distinct discount types can overlap on a 
 
 ### 3.3 Agency Invoice Reconciliation (*Acente Fatura Mutabakatı*) & Kick-Back Ledger
 * **Pre-Checkout Voucher vs. Folio Audit (*Voucher Kontrol Ekranı*):**
-  Compares the Tour Operator's electronic voucher amount (`agency_voucher_expected_net`) against Panoptes's calculated Contract Net amount. Any variance $> 0.01\text{ TRY}$ flags the reservation on the **Agency Discrepancy Queue** before check-out so the Contracting Manager can resolve whether an unannounced action extension or child age error occurred.
+  Compares the Tour Operator's electronic voucher amount (`agency_voucher_expected_net`) against Panoptesh's calculated Contract Net amount. Any variance $> 0.01\text{ TRY}$ flags the reservation on the **Agency Discrepancy Queue** before check-out so the Contracting Manager can resolve whether an unannounced action extension or child age error occurred.
 * **Season-End Volume Kick-Back / Override Rebate Engine (*Ciro Primi / Kick-Back*):**
   Tracks cumulative net room revenue produced by each agency across the fiscal year against bracketed targets (e.g., `10M TRY -> 2% Rebate`, `25M TRY -> 3.5% Rebate`, `50M TRY -> 5% Rebate`), accruing monthly rebate liability and generating credit-note (*Hizmet/Ciro Primi Faturası*) reconciliation statements for Logo/Mikro.
 

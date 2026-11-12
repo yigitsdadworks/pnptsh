@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Money, Quantity } from '@panoptes/kernel';
+import { Money, Quantity } from '@panoptesh/kernel';
 import {
   MockLogoRestServer,
   MockKaleLockAndTurnstileHardware,
@@ -16,11 +16,11 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
     it('enforces Logo Tiger strict 10-character AUXIL_CODE (SPECODE) truncation limit', () => {
       const server = new MockLogoRestServer();
 
-      // Valid: 8 chars ("PANOPTES")
+      // Valid: 8 chars ("PANOPTESH")
       const validRes = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-11',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: '9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d',
         NOTES1: 'Valid Mahsup',
         TRANSACTIONS: { items: [] },
@@ -28,11 +28,11 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       expect(validRes.status).toBe(201);
       expect(validRes.success).toBe(true);
 
-      // Invalid: 11 chars ("PANOPTES_XX")
+      // Invalid: 11 chars ("PANOPTESH_XX")
       const invalidRes = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-11',
-        AUXIL_CODE: 'PANOPTES_XX',
+        AUXIL_CODE: 'PANOPTESH_XX',
         DOC_NUMBER: '9b1deb4d3b7d4bad9bdd2b0d7b3dcb7e',
         NOTES1: 'Invalid Mahsup with 11-char specode',
         TRANSACTIONS: { items: [] },
@@ -49,7 +49,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       const lockedRes = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-10-15',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: '9b1deb4d3b7d4bad9bdd2b0d7b3dcb8f',
         NOTES1: 'Attempt to post to locked October period',
         TRANSACTIONS: { items: [] },
@@ -60,7 +60,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       const openRes = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-01',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: '9b1deb4d3b7d4bad9bdd2b0d7b3dcb9a',
         NOTES1: 'Open November period',
         TRANSACTIONS: { items: [] },
@@ -79,7 +79,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       const firstAttempt = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-11',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: docNumber,
         NOTES1: 'Night Audit Mahsup voucher',
         TRANSACTIONS: { items: [] },
@@ -87,7 +87,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       expect(firstAttempt.status).toBe(504);
       expect(firstAttempt.errorCode).toBe('HTTP_504_GATEWAY_TIMEOUT');
 
-      // 2. Panoptes invokes Query-Before-Retry
+      // 2. Panoptesh invokes Query-Before-Retry
       const queryRes = server.queryGlVouchers({ docNumber });
       expect(queryRes.status).toBe(200);
       expect(queryRes.data).toHaveLength(1);
@@ -98,7 +98,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       const retryAttempt = server.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-11',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: docNumber,
         NOTES1: 'Night Audit Mahsup voucher retry',
         TRANSACTIONS: { items: [] },
@@ -116,7 +116,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
         NUMBER: 'EFO2026000001001',
         DATE: '2026-11-11',
         DOC_TRACK_NR: '7c9e6679742540de944be07fc1f90bad',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         TRANSACTIONS: {
           items: [
             {
@@ -136,7 +136,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
         NUMBER: 'EFO2026000001002',
         DATE: '2026-11-11',
         DOC_TRACK_NR: '7c9e6679742540de944be07fc1f90bca',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         TRANSACTIONS: {
           items: [
             {
@@ -161,7 +161,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
         NUMBER: 'ALF2026000000001',
         DATE: '2026-11-30',
         DOC_NUMBER: 'f12akdv2202611bookingcom00000001',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         NOTES1: 'OTA Commission',
         TRANSACTIONS: { items: [] },
       });
@@ -175,7 +175,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
         DATE: '2026-11-30',
         DOC_NUMBER: 'f12akdv2202611bookingcom00000002',
         ARP_CODE: '320.09.BKG',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         NOTES1: 'Booking.com Commission & KDV-2',
         TRANSACTIONS: {
           items: [
@@ -207,7 +207,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
         currency: 'TRY',
         amount: Money.from('18500.00', 'TRY'),
         bankStatementDescription: 'SENET 04/24 ERKEN ODEME',
-        panoptesRoutingAction: 'MATCH_TS05_INSTALLMENT_AND_FIRE_URGENT_BANK_SENET_RECALL',
+        panopteshRoutingAction: 'MATCH_TS05_INSTALLMENT_AND_FIRE_URGENT_BANK_SENET_RECALL',
       });
 
       expect(received).toHaveLength(1);
@@ -249,7 +249,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
           overridePreviousGuestKeys: true,
           doorActivationState: 'HELD_UNTIL_ROOM_READY', // Queue Room held state
         },
-        panoptesMifareScopes: {
+        panopteshMifareScopes: {
           scope1TurnstileZones: ['THERMAL_MEN', 'MIXED_AQUA_PARK', 'MAIN_BUFFET'],
           scope2Wallet: {
             mode: 'POST_PAID_FOLIO',
@@ -325,7 +325,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
           overridePreviousGuestKeys: true,
           doorActivationState: 'ACTIVE',
         },
-        panoptesMifareScopes: {
+        panopteshMifareScopes: {
           scope1TurnstileZones: [],
           scope2Wallet: {
             mode: 'POST_PAID_FOLIO',
@@ -360,7 +360,7 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
           overridePreviousGuestKeys: true,
           doorActivationState: 'ACTIVE',
         },
-        panoptesMifareScopes: {
+        panopteshMifareScopes: {
           scope1TurnstileZones: [],
           scope2Wallet: {
             mode: 'POST_PAID_FOLIO',

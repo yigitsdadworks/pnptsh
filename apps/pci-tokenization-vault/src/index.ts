@@ -1,5 +1,5 @@
 /**
- * @panoptes/pci-tokenization-vault
+ * @panoptesh/pci-tokenization-vault
  *
  * Isolated Zero-Middleman PCI-DSS Vault:
  * - Isolated envelope-encryption tokenizer issuing tok_vcc_... (OTA Virtual Credit Cards)
@@ -11,7 +11,7 @@
  */
 
 import crypto from 'node:crypto';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 
 // ============================================================================
 // 1. Errors & Luhn Validator
@@ -119,7 +119,7 @@ export class PciTokenizationVault {
   private masterKek: Buffer;
   private tokens: Map<string, VaultTokenRecord> = new Map();
 
-  constructor(kekSecret = 'PANOPTES_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026') {
+  constructor(kekSecret = 'PANOPTESH_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026') {
     this.masterKek = crypto.createHash('sha256').update(kekSecret).digest();
   }
 

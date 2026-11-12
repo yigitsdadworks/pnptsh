@@ -10,12 +10,12 @@ import {
   DRAWER_SCREEN_COUNT,
   TOTAL_SCREEN_COUNT,
   type ExportEnvelope,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 import {
   type ActorContext,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
-describe('@panoptes/web-enterprise', () => {
+describe('@panoptesh/web-enterprise', () => {
   let router: EnterpriseWorkspaceRouter;
   let checkInController: FrontDeskExpressCheckInController;
   let execController: ExecutiveGodViewAndFrontierController;

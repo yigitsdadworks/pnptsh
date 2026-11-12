@@ -1,5 +1,5 @@
 /**
- * @panoptes/elektra-cutover-cli
+ * @panoptesh/elektra-cutover-cli
  *
  * STEP_5 §5 Alpha Shadow-Replay & Overnight Beta Cutover Runbook at Narven (EXEC-10):
  * - Phase A.1: Master Crosswalk Freeze & Ingestion (with is_reconstructed = true invariant)
@@ -7,7 +7,7 @@
  * - Phase B: Overnight Beta Cutover Execution Timeline (23:30 -> 07:00 with AI Scheduler Quiesce Gate)
  */
 
-import { Money, Decimal } from '@panoptes/kernel';
+import { Money, Decimal } from '@panoptesh/kernel';
 
 // =============================================================================
 // Phase A.1: Master Crosswalk Importer (STEP_5 §5 Phase A.1)
@@ -234,28 +234,28 @@ export function filterSlaCorridorRecords<T extends { metadata?: { is_reconstruct
 export interface ReplayDailyComparisonItem {
   readonly businessDate: string;
   readonly legacyRoomRevenue: Money;
-  readonly panoptesRoomRevenue: Money;
+  readonly panopteshRoomRevenue: Money;
   readonly legacyChildPricing: Money;
-  readonly panoptesChildPricing: Money;
+  readonly panopteshChildPricing: Money;
   readonly legacyKdv: Money;
-  readonly panoptesKdv: Money;
+  readonly panopteshKdv: Money;
   readonly legacyKv: Money;
-  readonly panoptesKv: Money;
+  readonly panopteshKv: Money;
   readonly legacyLogoGlDebit: Money;
-  readonly panoptesLogoGlDebit: Money;
+  readonly panopteshLogoGlDebit: Money;
   readonly legacyLogoGlCredit: Money;
-  readonly panoptesLogoGlCredit: Money;
+  readonly panopteshLogoGlCredit: Money;
 }
 
 export interface ShadowReplayParityReport {
   readonly daysReplayed: number;
   readonly currency: 'TRY';
   readonly totalLegacyRevenue: Money;
-  readonly totalPanoptesRevenue: Money;
+  readonly totalPanopteshRevenue: Money;
   readonly totalLegacyTax: Money;
-  readonly totalPanoptesTax: Money;
+  readonly totalPanopteshTax: Money;
   readonly totalLegacyGlDebit: Money;
-  readonly totalPanoptesGlDebit: Money;
+  readonly totalPanopteshGlDebit: Money;
   readonly totalUnexplainedVariance: Money;
   readonly isBetaCutoverUnlocked: boolean; // TRUE ONLY when totalUnexplainedVariance === 0.00 TRY (0 kuruş)
   readonly breakdownByDay: readonly {
@@ -268,7 +268,7 @@ export interface ShadowReplayParityReport {
 
 /**
  * Replays daily legacy reservations, Tour Operator vouchers, POS checks, and Night Audit runs
- * through Panoptes and generates the Penny-by-Penny Parity Diff Report.
+ * through Panoptesh and generates the Penny-by-Penny Parity Diff Report.
  * Beta cutover is unlocked ONLY when total unexplained variance is 0.00 TRY.
  */
 export function runShadowReplayParityDiff(
@@ -276,37 +276,37 @@ export function runShadowReplayParityDiff(
 ): ShadowReplayParityReport {
   const currency = 'TRY';
   let totalLegacyRev = Money.zero(currency);
-  let totalPanoptesRev = Money.zero(currency);
+  let totalPanopteshRev = Money.zero(currency);
   let totalLegacyTax = Money.zero(currency);
-  let totalPanoptesTax = Money.zero(currency);
+  let totalPanopteshTax = Money.zero(currency);
   let totalLegacyGl = Money.zero(currency);
-  let totalPanoptesGl = Money.zero(currency);
+  let totalPanopteshGl = Money.zero(currency);
   let totalVariance = Money.zero(currency);
 
   const breakdown = dailyComparisons.map((day) => {
     // Validate matching currencies
-    day.legacyRoomRevenue.assertSameCurrency(day.panoptesRoomRevenue);
+    day.legacyRoomRevenue.assertSameCurrency(day.panopteshRoomRevenue);
 
     // Sum revenues
     const legRev = day.legacyRoomRevenue.add(day.legacyChildPricing);
-    const panRev = day.panoptesRoomRevenue.add(day.panoptesChildPricing);
+    const panRev = day.panopteshRoomRevenue.add(day.panopteshChildPricing);
     totalLegacyRev = totalLegacyRev.add(legRev);
-    totalPanoptesRev = totalPanoptesRev.add(panRev);
+    totalPanopteshRev = totalPanopteshRev.add(panRev);
 
     // Sum taxes (KDV + KV)
     const legTax = day.legacyKdv.add(day.legacyKv);
-    const panTax = day.panoptesKdv.add(day.panoptesKv);
+    const panTax = day.panopteshKdv.add(day.panopteshKv);
     totalLegacyTax = totalLegacyTax.add(legTax);
-    totalPanoptesTax = totalPanoptesTax.add(panTax);
+    totalPanopteshTax = totalPanopteshTax.add(panTax);
 
     // Sum GL journal debits
     totalLegacyGl = totalLegacyGl.add(day.legacyLogoGlDebit);
-    totalPanoptesGl = totalPanoptesGl.add(day.panoptesLogoGlDebit);
+    totalPanopteshGl = totalPanopteshGl.add(day.panopteshLogoGlDebit);
 
     // Variance = abs(legRev - panRev) + abs(legTax - panTax) + abs(legGl - panGl)
     const revDiff = legRev.subtract(panRev);
     const taxDiff = legTax.subtract(panTax);
-    const glDiff = day.legacyLogoGlDebit.subtract(day.panoptesLogoGlDebit);
+    const glDiff = day.legacyLogoGlDebit.subtract(day.panopteshLogoGlDebit);
 
     const absRevDiff = Money.fromKurus(
       revDiff.toKurus() < 0n ? -revDiff.toKurus() : revDiff.toKurus(),
@@ -341,11 +341,11 @@ export function runShadowReplayParityDiff(
     daysReplayed: dailyComparisons.length,
     currency,
     totalLegacyRevenue: totalLegacyRev,
-    totalPanoptesRevenue: totalPanoptesRev,
+    totalPanopteshRevenue: totalPanopteshRev,
     totalLegacyTax,
-    totalPanoptesTax,
+    totalPanopteshTax,
     totalLegacyGlDebit: totalLegacyGl,
-    totalPanoptesGlDebit: totalPanoptesGl,
+    totalPanopteshGlDebit: totalPanopteshGl,
     totalUnexplainedVariance: totalVariance,
     isBetaCutoverUnlocked: isUnlocked,
     breakdownByDay: breakdown,
@@ -369,7 +369,7 @@ export interface CutoverTrialBalanceOpeningDebitsCredits {
   readonly openingDebits: Money;
   readonly openingCredits: Money;
   readonly elektraWebClosingBalance: Money;
-  readonly panoptesOpeningBalance: Money;
+  readonly panopteshOpeningBalance: Money;
 }
 
 export interface FivePointGoNoGoEvaluation {
@@ -395,7 +395,7 @@ export class OvernightBetaCutoverRunbookExecutor {
   private readonly steps: CutoverCheckpointResult[] = [];
   private inFlightHoldQueueActive = false;
   private elektraWebWriteAccess = true;
-  private vlan20PointedToPanoptesEdge = false;
+  private vlan20PointedToPanopteshEdge = false;
 
   getPolicyToggles(): Readonly<Record<string, string>> {
     return this.adminPolicyToggles;
@@ -409,8 +409,8 @@ export class OvernightBetaCutoverRunbookExecutor {
     return !this.elektraWebWriteAccess;
   }
 
-  isVlan20OnPanoptesEdge(): boolean {
-    return this.vlan20PointedToPanoptesEdge;
+  isVlan20OnPanopteshEdge(): boolean {
+    return this.vlan20PointedToPanopteshEdge;
   }
 
   /**
@@ -475,15 +475,15 @@ export class OvernightBetaCutoverRunbookExecutor {
     // -------------------------------------------------------------------------
     const tb = params.trialBalanceProof;
     const isDebitsEqualCredits = tb.openingDebits.toKurus() === tb.openingCredits.toKurus();
-    const isElektraEqualPanoptes =
-      tb.elektraWebClosingBalance.toKurus() === tb.panoptesOpeningBalance.toKurus();
+    const isElektraEqualPanoptesh =
+      tb.elektraWebClosingBalance.toKurus() === tb.panopteshOpeningBalance.toKurus();
 
-    if (!isDebitsEqualCredits || !isElektraEqualPanoptes) {
+    if (!isDebitsEqualCredits || !isElektraEqualPanoptesh) {
       this.steps.push({
         clockTime: '00:50',
         stepName: 'CUTOVER_TRIAL_BALANCE_PROOF',
         status: 'FAILED_ABORT',
-        details: `Trial Balance mismatch: Debits=${tb.openingDebits.format()} vs Credits=${tb.openingCredits.format()} or Elektra=${tb.elektraWebClosingBalance.format()} vs Panoptes=${tb.panoptesOpeningBalance.format()}`,
+        details: `Trial Balance mismatch: Debits=${tb.openingDebits.format()} vs Credits=${tb.openingCredits.format()} or Elektra=${tb.elektraWebClosingBalance.format()} vs Panoptesh=${tb.panopteshOpeningBalance.format()}`,
         executedAt: new Date(),
       });
     } else {
@@ -491,7 +491,7 @@ export class OvernightBetaCutoverRunbookExecutor {
         clockTime: '00:50',
         stepName: 'CUTOVER_TRIAL_BALANCE_PROOF',
         status: 'EXECUTED_SUCCESS',
-        details: `Trial Balance verified: Debits == Credits (${tb.openingDebits.format()}), 0.00 TRY diff between ElektraWeb closing and Panoptes opening.`,
+        details: `Trial Balance verified: Debits == Credits (${tb.openingDebits.format()}), 0.00 TRY diff between ElektraWeb closing and Panoptesh opening.`,
         executedAt: new Date(),
       });
     }
@@ -512,7 +512,7 @@ export class OvernightBetaCutoverRunbookExecutor {
     // -------------------------------------------------------------------------
     // Step 7: 01:15 (T+75m) Mandatory 5-Point Go / No-Go Rollback Decision
     // -------------------------------------------------------------------------
-    const check1 = isDebitsEqualCredits && isElektraEqualPanoptes;
+    const check1 = isDebitsEqualCredits && isElektraEqualPanoptesh;
     const check2 = params.roomCountInHouseAndOtbParity;
     const check3 = params.physicalKaleJoinCardTestPass;
     const check4 = params.gmp3TestReceiptPass;
@@ -550,13 +550,13 @@ export class OvernightBetaCutoverRunbookExecutor {
       };
     }
 
-    // Switch VLAN 20 terminals to Panoptes Edge
-    this.vlan20PointedToPanoptesEdge = true;
+    // Switch VLAN 20 terminals to Panoptesh Edge
+    this.vlan20PointedToPanopteshEdge = true;
     this.steps.push({
       clockTime: '01:15',
       stepName: 'GO_NO_GO_DECISION_CHECKPOINT',
       status: 'EXECUTED_SUCCESS',
-      details: 'GO decision confirmed. Switched all VLAN 20 staff terminals to Panoptes Edge (10.10.0.10).',
+      details: 'GO decision confirmed. Switched all VLAN 20 staff terminals to Panoptesh Edge (10.10.0.10).',
       executedAt: new Date(),
     });
 

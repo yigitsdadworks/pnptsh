@@ -1,7 +1,7 @@
 /**
- * @panoptes/ui
+ * @panoptesh/ui
  *
- * High-Density Hospitality UI View-Models & Command Jumper for Panoptes ERP:
+ * High-Density Hospitality UI View-Models & Command Jumper for Panoptesh ERP:
  * - OmniboxCommandJumper (Cmd/Ctrl+K Instant Jumper across 192 screens, 32 reports, 58 tools with can() RBAC filtering).
  * - TapeChartViewModel (PMS-01 500+ Unit Virtualized Grid with Lock-Off DAG connectors, FO Occupancy x HK Condition badges, WAN lease indicators).
  * - NWindowFolioViewModel (PMS-05 Multi-VKN Split Folio Studio with 1 Window = 1 Seller VKN routing and live 8-step tax waterfall).
@@ -13,7 +13,7 @@ import {
   REPORT_CATALOGUE,
   type ScreenDefinition,
   type ReportFamilyDefinition,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 import {
   can,
   AI_COPILOT_TOOL_KEYS,
@@ -23,7 +23,7 @@ import {
   allocateKurusWaterfall,
   type ActorContext,
   type HospitalityWaterfallResult,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 // ============================================================================
 // 1. OmniboxCommandJumper (Cmd/Ctrl+K Instant Jumper)

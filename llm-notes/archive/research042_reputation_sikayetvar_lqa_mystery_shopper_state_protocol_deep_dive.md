@@ -17,8 +17,8 @@ Large-scale Turkish mixed-use resorts—particularly **Narven Termal Kasaba**, s
 
 2. **Disconnected Review Sentiment vs. Deterministic Physical Root-Cause Attribution:**
    - Legacy NLP reputation platforms tag a review like *"Dinner at the main restaurant took forever, our lahmacun was cold, and the bathroom drain in our villa smelled terrible"* with generic sentiment labels (`Food: Negative`, `Room Cleanliness: Negative`).
-   - They have zero visibility into the underlying operational telemetry. **Panoptes** deterministically joins the reviewer's identity (`iam_master_identities`) against their **Folio/POS Checks**, **KDS Station Prep Logs**, **Room Assignment & Housekeeping Inspection Ledger**, and **CMMS Building Plumbing Riser Topology**.
-   - Within 800 milliseconds of review ingestion, Panoptes attributes the complaint to:
+   - They have zero visibility into the underlying operational telemetry. **Panoptesh** deterministically joins the reviewer's identity (`iam_master_identities`) against their **Folio/POS Checks**, **KDS Station Prep Logs**, **Room Assignment & Housekeeping Inspection Ledger**, and **CMMS Building Plumbing Riser Topology**.
+   - Within 800 milliseconds of review ingestion, Panoptesh attributes the complaint to:
      - Physical unit `#B3-204` along vertical plumbing riser `RISER-B3-WEST` (automatically spawning a **P2 CMMS Odor & P-Trap Inspection Work Order** if $\ge 2$ complaints occur on the same riser within 14 days),
      - Room Attendant `emp_441` and HK Supervisor `emp_118` who signed off the 42-point turnover checklist in 9 minutes (flagging a speed-scrubbing anomaly),
      - POS Check `#88412`, KDS Stone-Oven Station `KDS-PID-02` (where ticket prep time hit `24m 18s` against an `18m` Red SLA), Line Cook `emp_309`, and Waiter `emp_512`.
@@ -26,20 +26,20 @@ Large-scale Turkish mixed-use resorts—particularly **Narven Termal Kasaba**, s
 3. **LQA (Leading Quality Assurance) 800-Point Audits & Mystery Shopper (*Gizli Müşteri*) Anti-Tip-Off Isolation:**
    - When luxury resorts hire third-party **Mystery Shoppers (*Gizli Müşteri*)** or LQA auditors, front-office managers inevitably spot the auditor's booking notes or zero-rate comp code, alert the kitchen and housekeeping via WhatsApp, and artificially stage a flawless VIP experience—rendering the audit useless.
    - Furthermore, when the Mystery Shopper submits their post-stay report claiming *"PBX took 7 rings (35 seconds) to answer, check-in took 14 minutes, and room service took 48 minutes,"* management has no automated way to verify whether the auditor's stopwatch was accurate or exaggerated.
-   - Panoptes introduces an **L4-Only Stealth Reservation Flag (`is_lqa_mystery_shopper = TRUE`)** that is cryptographically masked from all L1/L2/L3 screens (`FO-01`, `FO-03`, `HK-01`, `POS-01`, `GX-01`), followed by **Post-Stay Digital Timestamp Cross-Verification** that compares the auditor's stopwatch claims against exact **SIP PBX CDR ring logs**, **MRZ-scan-to-RFID-encoder timestamps**, and **KDS-bump-to-Smart-Lock door entry logs**.
+   - Panoptesh introduces an **L4-Only Stealth Reservation Flag (`is_lqa_mystery_shopper = TRUE`)** that is cryptographically masked from all L1/L2/L3 screens (`FO-01`, `FO-03`, `HK-01`, `POS-01`, `GX-01`), followed by **Post-Stay Digital Timestamp Cross-Verification** that compares the auditor's stopwatch claims against exact **SIP PBX CDR ring logs**, **MRZ-scan-to-RFID-encoder timestamps**, and **KDS-bump-to-Smart-Lock door entry logs**.
 
 4. **Ankara–Istanbul Corridor State Protocol (*Devlet Protokolü*) & Celebrity `INCOGNITO_ALIAS` Mode:**
    - Because Bolu sits 2.5 hours from Istanbul and 1.5 hours from Ankara, Narven regularly hosts **Cabinet Ministers (*Bakanlar*), Provincial Governors (*Valilik*), Constitutional/High Court Judges, Foreign Ambassadors, Defense Industry Executives, and A-List Athletes/Celebrities**.
    - Under **Turkish Identity Notification Law No. 1774 (*Kimlik Bildirme Kanunu*)**, the resort is legally required to transmit every guest's true **TCKN / Passport** to the **Jandarma KBS (*Kimlik Bildirme Sistemi*)** within moments of check-in. However, if a Cabinet Minister's or celebrity's real name appears on `FO-01` Front Desk screens, `HK-02` maid tablets, or `POS-01` waiter handhelds, 650 staff members immediately see it—leading to paparazzi leaks, social media gossip, or security breaches.
-   - Panoptes solves this via **Cryptographic `INCOGNITO_ALIAS_MODE` (*Gizli Misafir / Kod İsim Modu*)**: the guest's real PII and TCKN are sealed inside an L3/Security-Chief-isolated vault (`pms_incognito_alias_vault`) that transmits directly to **Jandarma KBS** over a dedicated mTLS channel, while dynamically injecting a realistic Turkish pseudonym (e.g., *"Sayın Demirhan Kaya"*) across all PMS, POS, Housekeeping, Spa, and KDS screens. Simultaneously, Panoptes orchestrates **Close-Protection (*Koruma Ekibi*) Adjacent Unit Pairing**, **Dual-Custody Armed Escort Weapon Safe Logs (*Silah Kasası Teslim Tutanakları*)**, and **Turkish State Protocol Seating & Flag Precedence (*Devlet Protokol Listesi Öncelik Sırası*)**.
+   - Panoptesh solves this via **Cryptographic `INCOGNITO_ALIAS_MODE` (*Gizli Misafir / Kod İsim Modu*)**: the guest's real PII and TCKN are sealed inside an L3/Security-Chief-isolated vault (`pms_incognito_alias_vault`) that transmits directly to **Jandarma KBS** over a dedicated mTLS channel, while dynamically injecting a realistic Turkish pseudonym (e.g., *"Sayın Demirhan Kaya"*) across all PMS, POS, Housekeeping, Spa, and KDS screens. Simultaneously, Panoptesh orchestrates **Close-Protection (*Koruma Ekibi*) Adjacent Unit Pairing**, **Dual-Custody Armed Escort Weapon Safe Logs (*Silah Kasası Teslim Tutanakları*)**, and **Turkish State Protocol Seating & Flag Precedence (*Devlet Protokol Listesi Öncelik Sırası*)**.
 
 ---
 
 ## 2. Section 1: Reputation, Quality Assurance & VIP Protocol Competitor Matrix (48 Capabilities)
 
-The matrix below evaluates **Shiji ReviewPro**, **TrustYou**, **Medallia Zingle**, **Knowcross / Amadeus HotSOS**, **LQA / Forbes Audit Tools**, and **ElektraWeb Guest Relations** against the **Panoptes Reputation, Şikayetvar, LQA & State Protocol Engine**.
+The matrix below evaluates **Shiji ReviewPro**, **TrustYou**, **Medallia Zingle**, **Knowcross / Amadeus HotSOS**, **LQA / Forbes Audit Tools**, and **ElektraWeb Guest Relations** against the **Panoptesh Reputation, Şikayetvar, LQA & State Protocol Engine**.
 
-| # | Capability / Architectural Feature | Shiji ReviewPro | TrustYou | Medallia Zingle | Amadeus HotSOS | LQA Audit Tools | ElektraWeb GR | **Panoptes Engine** |
+| # | Capability / Architectural Feature | Shiji ReviewPro | TrustYou | Medallia Zingle | Amadeus HotSOS | LQA Audit Tools | ElektraWeb GR | **Panoptesh Engine** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A.** | **Omnichannel Review Aggregation & Turkish Ecosystem** | | | | | | | |
 | 1 | Global OTA Review Scraping & API (Booking, Expedia, Google, TripAdvisor) | ✅ Full | ✅ Full | ⚠️ Partial | ❌ None | ❌ None | ⚠️ Basic | **✅ Native Real-Time** |
@@ -111,7 +111,7 @@ At **Narven Termal Kasaba**, a single negative incident (e.g., an overcrowded we
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│              PANOPTES OMNICHANNEL REPUTATION & ŞİKAYETVAR 120-MINUTE SLA PIPELINE                      │
+│              PANOPTESH OMNICHANNEL REPUTATION & ŞİKAYETVAR 120-MINUTE SLA PIPELINE                      │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  [Şikayetvar.com Webhook / API]     [Google / TripAdvisor / Booking]     [ETSTur / Jolly / In-Stay QR]
@@ -145,14 +145,14 @@ When Şikayetvar's moderation team approves a complaint against `"Narven Termal 
 
 1. **T+0 Seconds — Automated Identity Match & Unified Case Dossier Assembly:**
    - The payload from Şikayetvar includes the complainant's verified **GSM phone number**, **Full Name**, **Complaint Title**, **Body Text**, **Media Attachments** (photos of room defects, POS receipts, or contract pages), and `sikayetvar_complaint_id`.
-   - Panoptes queries `iam_master_identities` using exact E.164 phone matching (`+90532...`) and fallback trigram name + date-window matching (`pg_trgm`) across recent check-ins and *Devremülk* sales tours.
-   - Within **1.2 seconds**, Panoptes compiles a unified **Case Dossier (`gx_reputation_reviews_sikayetvar`)** containing:
+   - Panoptesh queries `iam_master_identities` using exact E.164 phone matching (`+90532...`) and fallback trigram name + date-window matching (`pg_trgm`) across recent check-ins and *Devremülk* sales tours.
+   - Within **1.2 seconds**, Panoptesh compiles a unified **Case Dossier (`gx_reputation_reviews_sikayetvar`)** containing:
      - **Hospitality Context:** Exact `reservation_id`, `physical_unit_id`, check-in/out timestamps, rate plan, folio balance, and all in-stay POS/Spa transactions.
      - **Timeshare (*Devremülk*) Context:** Exact `contract_id`, deed status (*Tapu*), season/period (`Kırmızı Dönem 1+1`), promissory note (*Senet*) payment ledger, annual maintenance fee (*Aidat*) status, OPC street promoter, sales representative, and whether the buyer is within the **14-day statutory cooling-off window (*14 Günlük Cayma Hakkı*)**.
      - **Operational Context:** Every CMMS work order, housekeeping clean log, PBX call log, and guest relations ticket logged during their stay.
 
 2. **T+2 Minutes — Automated Financial & Legal Circuit Breakers:**
-   - If NLP classifies the Şikayetvar complaint as `TIMESHARE_CAYMA_HAKKI` (Right of Withdrawal Dispute) or `SENET_COLLECTION_HARASSMENT`, Panoptes immediately places a **Temporary Compliance Freeze (`PAUSE_AUTOMATED_DUNNING = TRUE`)** on the buyer's promissory note SMS/Robocall collection queue in `DEV-03` so the finance team does not pour fuel on a public PR fire while Guest Relations and Legal investigate.
+   - If NLP classifies the Şikayetvar complaint as `TIMESHARE_CAYMA_HAKKI` (Right of Withdrawal Dispute) or `SENET_COLLECTION_HARASSMENT`, Panoptesh immediately places a **Temporary Compliance Freeze (`PAUSE_AUTOMATED_DUNNING = TRUE`)** on the buyer's promissory note SMS/Robocall collection queue in `DEV-03` so the finance team does not pour fuel on a public PR fire while Guest Relations and Legal investigate.
 
 3. **T+15 to T+120 Minutes — The 120-Minute SLA Escalation Ladder:**
    - **T+0m:** Assigned to the on-duty **Guest Relations Specialist** (for resort operations) or **Devremülk Member Relations Officer** (for contract/aidat issues).
@@ -162,20 +162,20 @@ When Şikayetvar's moderation team approves a complaint against `"Narven Termal 
 
 4. **KVKK Guardrail on Public Replies:**
    - A common legal mistake in Turkish hospitality is replying publicly on Şikayetvar or Google Reviews with sensitive guest details (e.g., *"Mr. Yılmaz, you refused to pay your 45,000 TL senet and checked in with 6 people in a 4-person villa"*), which violates **Turkish Personal Data Protection Law No. 6698 (KVKK)**.
-   - Panoptes runs an outbound **KVKK PII & Financial Redaction Gate** on every public reply draft, blocking publication if the text contains TCKN fragments, phone numbers, exact debt amounts, medical/thermal clinic visits, or third-party companion names. Detailed evidence is restricted strictly to the **Şikayetvar Private Message / Company-to-Complainant Channel (*Müşteriye Özel Mesaj*)**.
+   - Panoptesh runs an outbound **KVKK PII & Financial Redaction Gate** on every public reply draft, blocking publication if the text contains TCKN fragments, phone numbers, exact debt amounts, medical/thermal clinic visits, or third-party companion names. Detailed evidence is restricted strictly to the **Şikayetvar Private Message / Company-to-Complainant Channel (*Müşteriye Özel Mesaj*)**.
 
 5. **The *"Yayında" → "Teşekkür / Çözüldü"* Conversion Workflow:**
-   - Once the operational or contractual root cause is resolved (e.g., issuing a complimentary weekend stay voucher, waiving an disputed minibar charge, or executing a mutual contract addendum), Panoptes sends a **Resolution Confirmation & Politeness Trigger** via WhatsApp and Şikayetvar's API, guiding the guest to click the **"Sorunum Çözüldü / Teşekkür Ederim"** button on Şikayetvar and tracking the resulting 1–5 star rating impact on Narven's **A+ Brand Score**.
+   - Once the operational or contractual root cause is resolved (e.g., issuing a complimentary weekend stay voucher, waiving an disputed minibar charge, or executing a mutual contract addendum), Panoptesh sends a **Resolution Confirmation & Politeness Trigger** via WhatsApp and Şikayetvar's API, guiding the guest to click the **"Sorunum Çözüldü / Teşekkür Ederim"** button on Şikayetvar and tracking the resulting 1–5 star rating impact on Narven's **A+ Brand Score**.
 
 ---
 
 ### 3.2 Deterministic Multi-Module Root-Cause Attribution Graph
 
-Unlike generic sentiment engines that stop at keyword clouds, Panoptes executes a **6-Domain Deterministic Attribution Pipeline** whenever any review (Şikayetvar, Google, Booking.com, TripAdvisor, ETS/Jolly, or In-Stay WhatsApp Survey) scores $< 4.0 / 5.0$ or contains a negative aspect clause.
+Unlike generic sentiment engines that stop at keyword clouds, Panoptesh executes a **6-Domain Deterministic Attribution Pipeline** whenever any review (Şikayetvar, Google, Booking.com, TripAdvisor, ETS/Jolly, or In-Stay WhatsApp Survey) scores $< 4.0 / 5.0$ or contains a negative aspect clause.
 
 #### 3.2.1 Step 1: Turkish Agglutinative Aspect-Based Sentiment Analysis (ABSA)
 Turkish is a highly agglutinative language where negation, causation, and possession are stacked into single words (e.g., *"temizlenmemişti"* = had not been cleaned; *"soğutulmamış"* = was not cooled; *"ilgilenmediler"* = they did not care).
-Panoptes decomposes each review into individual **Aspect-Sentiment Tuples**:
+Panoptesh decomposes each review into individual **Aspect-Sentiment Tuples**:
 - `aspect_category`: `ROOM_ODOR_PLUMBING`, `ROOM_CLEANLINESS`, `HVAC_HEATING`, `FB_TEMP_COLD`, `FB_SERVICE_DELAY`, `THERMAL_POOL_TEMP`, `THERMAL_HYGIENE`, `SPA_THERAPIST`, `FRONT_DESK_WAIT`, `TIMESHARE_OPC_PRESSURE`, `AIDAT_BILLING`.
 - `temporal_anchor`: Extracts explicit or implicit time markers from Turkish text (*"dün akşamki pide"* → yesterday's dinner check; *"giriş günü banyo"* → check-in day room inspection; *"Cumartesi aile banyosu"* → Saturday family thermal suite booking).
 
@@ -183,7 +183,7 @@ Panoptes decomposes each review into individual **Aspect-Sentiment Tuples**:
 
 Once the aspect tuples and temporal anchors are extracted, the **Attribution Engine** executes deterministic joins against Narven's operational tables:
 
-| Complaint Aspect | Joined Panoptes Tables | Attributed Entities & Automated Systemic Action |
+| Complaint Aspect | Joined Panoptesh Tables | Attributed Entities & Automated Systemic Action |
 | :--- | :--- | :--- |
 | **1. Room Cleanliness & Turnover Quality**<br>*(e.g., "Hair on bathroom floor, dusty balcony at check-in")* | `pms_reservations` → `pms_room_assignments` → `hk_cleaning_tasks` → `iot_smartlock_access_logs` | • **Physical Unit:** `#B3-204`<br>• **Room Attendant (`emp_id`):** Exact maid who cleaned the unit prior to check-in.<br>• **HK Inspector (`supervisor_emp_id`):** Supervisor who signed off the `INSPECTED` state.<br>• **Speed-Scrub Detection:** Checks `actual_duration_minutes` from RFID lock entry/exit. If a 2+1 Villa (`standard_clean_mins = 45`) was marked clean in `14 minutes` and received a cleanliness complaint, logs a **Verified Quality Bypass** against both attendant and inspector. |
 | **2. Plumbing Odor / Drain / HVAC Failure**<br>*(e.g., "Bathroom smelled like sewage", "Radiator cold")* | `pms_physical_units` → `cmms_building_riser_topology` (`plumbing_riser_id`, `hvac_loop_id`) → `gx_review_rootcause_attributions` | • **Riser Cluster Rule:** Queries rolling 14-day window across `plumbing_riser_id = 'RISER-B3-WEST'`.<br>• **Auto-CMMS Trigger:** If $\ge 2$ distinct units on the same vertical riser or roof vent stack report `ROOM_ODOR_PLUMBING` within 14 days, automatically spawns a **P2 CMMS Preventive Engineering Ticket** (*"Riser Vent Stack Blockage / Dry P-Trap Siphon Inspection on Block B3 West"*) instead of blaming individual housekeepers! |
@@ -205,16 +205,16 @@ In 90% of traditional PMS deployments, Mystery Shopper audits fail because of **
 2. A Front Desk agent notices the unusual billing or overhears a rumor, takes a photo of the arrival list, and posts in the staff WhatsApp group: *"Room 408 checking in today is the Gizli Müşteri! Everybody smile, use their surname 3 times, and send the executive chef's best fruit plate!"*
 3. The resulting 96% audit score is completely fabricated and masks deep operational decay.
 
-### 4.2 Panoptes L4-Only Stealth Reservation Architecture (`is_lqa_mystery_shopper = TRUE`)
+### 4.2 Panoptesh L4-Only Stealth Reservation Architecture (`is_lqa_mystery_shopper = TRUE`)
 
-Panoptes eliminates staff tip-offs through a **Cryptographic Decoy & Row-Level Security (RLS) Masking Architecture**:
+Panoptesh eliminates staff tip-offs through a **Cryptographic Decoy & Row-Level Security (RLS) Masking Architecture**:
 
 1. **L4-Strict Provisioning (`BOARD-01` Quality Enclave):**
    - Only an **L4 Board Member / Owner Representative** (or an external LQA coordinator via a dedicated one-time API token) can toggle `is_lqa_mystery_shopper = TRUE` on a reservation.
    - Even the **General Manager (L3)**, **Front Office Manager (L2)**, **Executive Housekeeper (L2)**, and **IT Administrator** cannot query or filter reservations by `is_lqa_mystery_shopper` during the active stay!
 
 2. **Decoy Commercial Footprint (Zero Visual Anomalies on `FO-01` / `POS-01`):**
-   - To prevent staff from spotting an unusual rate code or zero-balance routing, Panoptes generates a **Synthetic Commercial Mask**:
+   - To prevent staff from spotting an unusual rate code or zero-balance routing, Panoptesh generates a **Synthetic Commercial Mask**:
      - The reservation displays on `FO-01` with a standard retail rate plan (e.g., `BAR-THERMAL-HB` or `OTA-BOOKING-PREPAID`), a realistic historical booking lead time (e.g., booked 11 days prior), and a normal virtual credit card or deposit ledger entry.
      - All restaurant checks, room service orders, and spa treatments post normally to the guest folio during the stay.
      - Only **72 hours after checkout** (once the Mystery Shopper has departed the property and submitted their report) does the background financial engine execute a silent L4 back-office journal reversal (`GL_LQA_AUDIT_EXPENSE`) so night auditors and cashiers never see an audit write-off while the shopper is on site.
@@ -232,13 +232,13 @@ Human Mystery Shoppers rely on manual wristwatches, smartphone notes, and memory
 
 Conversely, sometimes the auditor is **too lenient** or misses a systemic back-of-house violation.
 
-When the Mystery Shopper's report is uploaded into Panoptes, the **Digital Timestamp Cross-Verification Engine** automatically binds the audit's `reservation_id` to every hardware and software event log generated during the stay:
+When the Mystery Shopper's report is uploaded into Panoptesh, the **Digital Timestamp Cross-Verification Engine** automatically binds the audit's `reservation_id` to every hardware and software event log generated during the stay:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│             LQA MYSTERY SHOPPER CLAIM vs. PANOPTES HARDWARE TELEMETRY CROSS-VERIFICATION                │
+│             LQA MYSTERY SHOPPER CLAIM vs. PANOPTESH HARDWARE TELEMETRY CROSS-VERIFICATION                │
 ├──────────────────────────┬───────────────────────────────┬──────────────────────────────┬───────────────┤
-│ LQA Audit Touchpoint     │ Auditor's Manual Claim        │ Panoptes Telemetry Source    │ Verification  │
+│ LQA Audit Touchpoint     │ Auditor's Manual Claim        │ Panoptesh Telemetry Source    │ Verification  │
 ├──────────────────────────┼───────────────────────────────┼──────────────────────────────┼───────────────┤
 │ 1. PBX Telephone         │ "Rang 6 times (32 sec)        │ SIP PBX CDR (`asterisk_cdr`) │ ✅ CONFIRMED  │
 │    Response (`LQA-PBX`)  │  before operator answered."   │ `ring_duration_ms = 31,420`  │ (Δ = 0.58s)   │
@@ -262,12 +262,12 @@ When the Mystery Shopper's report is uploaded into Panoptes, the **Digital Times
 
 1. **SIP PBX Ring-Count & Hold-Time Verification (`LQA-PBX-01` to `LQA-PBX-08`):**
    - **LQA Standard:** Telephone must be answered within **3 rings ($\le 15$ seconds)**, and any hold must not exceed **30 seconds** without offering a callback.
-   - **Panoptes Telemetry Join:** Queries the on-premise IP-PBX (`Asterisk` / `FreeSWITCH` / `Cisco CUCM`) Call Detail Records (`pbx_cdr_logs`) for all calls originating from the Mystery Shopper's external GSM number (pre-arrival reservation test call) or their in-room extension (`ext_3204`).
+   - **Panoptesh Telemetry Join:** Queries the on-premise IP-PBX (`Asterisk` / `FreeSWITCH` / `Cisco CUCM`) Call Detail Records (`pbx_cdr_logs`) for all calls originating from the Mystery Shopper's external GSM number (pre-arrival reservation test call) or their in-room extension (`ext_3204`).
    - Compares `auditor_claimed_ring_sec` against `cdr.ring_time_ms / 1000.0` and `auditor_claimed_hold_sec` against `cdr.hold_time_ms / 1000.0`, pinpointing the exact **PBX Operator (`emp_id`)** on shift.
 
 2. **Check-In & Check-Out Duration Verification (`LQA-FO-01` to `LQA-FO-15`):**
    - **LQA Standard:** Total check-in queuing + registration must take **$\le 5$ minutes (300 seconds)**.
-   - **Panoptes Telemetry Join:** Constructs a 4-stage timestamp chain:
+   - **Panoptesh Telemetry Join:** Constructs a 4-stage timestamp chain:
      - `T_gate`: Main security barrier ANPR camera capture of the auditor's vehicle license plate.
      - `T_bell_tag`: Bellboy mobile luggage tag scan at the lobby entrance.
      - `T_mrz_scan`: Optical MRZ passport/TCKN scan on the Front Desk `KimlikOkur` scanner (`FO-01`).
@@ -276,7 +276,7 @@ When the Mystery Shopper's report is uploaded into Panoptes, the **Digital Times
 
 3. **In-Room Dining (Room Service) 4-Point Chain (`LQA-IRD-01` to `LQA-IRD-22`):**
    - **LQA Standard:** Room service delivery within **30 minutes (1,800 seconds)** of order placement, within $\pm 5$ minutes of quoted time.
-   - **Panoptes Telemetry Join:**
+   - **Panoptesh Telemetry Join:**
      - `T_order`: SIP PBX call termination timestamp or QR in-room dining submission.
      - `T_pos_fire`: Order-taker POS check commit (`pos_checks.created_at`).
      - `T_kds_bump`: Chef bumps the completed tray on the Room Service KDS screen (`pos_kds_tickets.bumped_at`).
@@ -290,7 +290,7 @@ When the Mystery Shopper's report is uploaded into Panoptes, the **Digital Times
      - Unscrewing one vanity lightbulb by a quarter-turn so it appears burnt out (LQA standard: test all switches and restore/replace bulb).
      - Placing a small coin or peanut under the edge of the bed skirt or bathroom vanity.
      - Leaving an half-read book open face-down (LQA standard: insert a branded bookmark and close gently without losing the page).
-   - **Panoptes Telemetry Join:** Cross-references the auditor's pass/fail score on each trap item against `iot_smartlock_access_logs` (who entered the room and for how many minutes) and `hk_cleaning_tasks` (which checklist items the Room Attendant and Supervisor ticked off).
+   - **Panoptesh Telemetry Join:** Cross-references the auditor's pass/fail score on each trap item against `iot_smartlock_access_logs` (who entered the room and for how many minutes) and `hk_cleaning_tasks` (which checklist items the Room Attendant and Supervisor ticked off).
 
 5. **Thermal Spa & Valet Retrieval Verification (`LQA-SPA-01`, `LQA-VALET-01`):**
    - Cross-checks spa therapist greeting/treatment duration against locker/cabin RFID timestamps, and valet car retrieval time (`LQA standard: <= 5 minutes`) against the guest's digital valet ticket tap and driveway ANPR camera capture.
@@ -314,11 +314,11 @@ Operating at this level requires solving a seemingly impossible legal and operat
 
 ### 5.2 Cryptographic `INCOGNITO_ALIAS_MODE` (*Gizli Misafir / Kod İsim Modu*)
 
-Panoptes resolves this paradox via a **Split-Path Cryptographic Identity Vault (`pms_incognito_alias_vault`)** that strictly decouples **Statutory Law Enforcement Reporting (Jandarma KBS)** from **Internal Resort Operational Display**:
+Panoptesh resolves this paradox via a **Split-Path Cryptographic Identity Vault (`pms_incognito_alias_vault`)** that strictly decouples **Statutory Law Enforcement Reporting (Jandarma KBS)** from **Internal Resort Operational Display**:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│           PANOPTES CRYPTOGRAPHIC `INCOGNITO_ALIAS_MODE` & SPLIT-PATH JANDARMA KBS ENCLAVE                │
+│           PANOPTESH CRYPTOGRAPHIC `INCOGNITO_ALIAS_MODE` & SPLIT-PATH JANDARMA KBS ENCLAVE                │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
    [VIP Arrival: Private Villa / VIP Lounge Curbside Check-In by L3 GM or Security Chief]
@@ -347,7 +347,7 @@ Panoptes resolves this paradox via a **Split-Path Cryptographic Identity Vault (
 #### 5.2.1 Core Security Mechanics of `INCOGNITO_ALIAS_MODE`
 
 1. **Deterministic Yet Plausible Turkish Alias Generation:**
-   - When an authorized **L3 General Manager** or **Resort Security Director (*Güvenlik Müdürü*)** enables `INCOGNITO_ALIAS_MODE` on a reservation, Panoptes seals the guest's real `master_identity_id`, `tckn_encrypted`, `passport_encrypted`, and `real_full_name` inside `pms_incognito_alias_vault`.
+   - When an authorized **L3 General Manager** or **Resort Security Director (*Güvenlik Müdürü*)** enables `INCOGNITO_ALIAS_MODE` on a reservation, Panoptesh seals the guest's real `master_identity_id`, `tckn_encrypted`, `passport_encrypted`, and `real_full_name` inside `pms_incognito_alias_vault`.
    - The system generates (or allows the VIP's close-protection chief to specify) a culturally natural, unremarkable Turkish pseudonym (e.g., *"Sayın Demirhan Kaya"*, *"Sayın Selim Arslan"*, *"Sayın Elif Demir"*) and writes **only the alias** into the standard operational fields of `pms_reservations`, `fin_folios`, `pos_checks`, `hk_cleaning_tasks`, and `spa_appointments`.
 
 2. **Split-Path Jandarma KBS Enclave Transmission (`Law No. 1774` Compliance):**
@@ -355,7 +355,7 @@ Panoptes resolves this paradox via a **Split-Path Cryptographic Identity Vault (
    - The **KBS Enclave Daemon** reads the decrypted `real_tckn` directly from `pms_incognito_alias_vault`, transmits the statutory check-in/check-out payload to the **Jandarma KBS Web Service**, stores the cryptographic government receipt hash (`kbs_reference_uuid`), and displays `[KBS STATUTORY TRANSMISSION VERIFIED — PROTOCOL SEALED]` on `FO-01` so night auditors know the room is 100% legally compliant without ever seeing the guest's real TCKN or name!
 
 3. **Anti-Social-Engineering & Honeypot Search Trap:**
-   - If a curious receptionist, waiter, or external caller types the VIP's **real name** (e.g., searching for a famous footballer or politician) into the global search bar of `FO-01`, `POS-01`, `PBX-01`, or `GX-01`, Panoptes returns **`0 Records Found`**—identical to someone who has never visited the hotel.
+   - If a curious receptionist, waiter, or external caller types the VIP's **real name** (e.g., searching for a famous footballer or politician) into the global search bar of `FO-01`, `POS-01`, `PBX-01`, or `GX-01`, Panoptesh returns **`0 Records Found`**—identical to someone who has never visited the hotel.
    - Simultaneously, the search query triggers a **Silent Honeypot Security Alert (`SEC_HONEYPOT_VIP_SEARCH_ATTEMPT`)** to the Security Chief's dashboard, logging the exact `emp_id`, terminal IP, and timestamp of the employee who tried to look up the VIP!
 
 4. **E-Fatura / Tax Billing Corporate Shielding:**
@@ -371,23 +371,23 @@ State Protocol figures and high-risk VIPs never travel alone; they arrive with a
 - Every VIP Villa and Suite in `pms_physical_units` is mapped with a **Close-Protection Spatial Topology**:
   - `primary_vip_unit_id` (e.g., Presidential Thermal Villa `#VILLA-G08`).
   - `paired_security_unit_ids` (e.g., `#VILLA-G08-ANNEX` or the directly opposite/adjacent unit `#B1-102` that commands a line-of-sight over the primary stairwell and elevator landing).
-- When `gx_state_protocol_delegations` is activated for a Principal (`VIP_PRINCIPAL`), Panoptes places a **Hard Spatial Lock** on the paired security unit(s), preventing the Front Desk auto-assigner or OTA allotment engine from placing random tourists next door to the VIP.
+- When `gx_state_protocol_delegations` is activated for a Principal (`VIP_PRINCIPAL`), Panoptesh places a **Hard Spatial Lock** on the paired security unit(s), preventing the Front Desk auto-assigner or OTA allotment engine from placing random tourists next door to the VIP.
 - **Master/Shadow RFID Keycard Matrix:** Close-protection officers receive dual-zone Mifare DESFire EV3 keycards granting access to their own security room **plus** outer perimeter doors of the VIP's villa wing, while housekeeping and maintenance keycards are temporarily revoked from the VIP's lock cylinder (`VIP_LOCKOUT_MODE = TRUE`) so no staff member can enter without the Security Chief's physical escort.
 
 #### 5.3.2 Armed Escort Weapon-Safe Custody & Law No. 6136 Registry (*Silah Kasası ve Görev Silahı Kaydı*)
 In Turkey, handling firearms inside hospitality venues, thermal spas, and banquet halls is governed by **Law No. 6136 (*Ateşli Silahlar ve Bıçaklar Hakkında Kanun*)**:
 - **Sworn State Close-Protection Officers (*Polis / Jandarma / Cumhurbaşkanlığı / Bakanlık Korumaları*):** Legally authorized to carry their state-issued duty weapon (*Görev Silahı*) on premises while escorting the Principal, **except** inside high-humidity thermal wet zones, MRI/medical clinics, or specific disarmed summit rooms.
 - **Private Armed Bodyguards / Licensed Civilian Escorts (*Taşıma Ruhsatlı Özel Korumalar*):** Must deposit weapons into the resort's **Dual-Custody Ballistic Weapon Safe (*Çift Anahtarlı / Çift PIN'li Silah Kasası*)** or use in-room biometric gun safes during wet-area/banquet use.
-- Panoptes tracks every escort officer's status in `gx_state_protocol_delegations`:
+- Panoptesh tracks every escort officer's status in `gx_state_protocol_delegations`:
   - `weapon_custody_mode`: `'STATE_DUTY_CARRY_EXEMPT'` (*Görev Silahı Muafiyeti*), `'VAULTED_SECURITY_ARMORY'` (*Güvenlik Müdürlüğü Silah Kasası*), or `'UNARMED'`.
-  - When a weapon is deposited in the Security Armory Safe, Panoptes records the **Compartment ID**, **Weapon Make/Caliber**, **Masked Serial Number**, **Ammunition Magazine Count**, and requires **Dual Biometric/PIN Sign-Off** (Security Shift Supervisor + Protection Officer) at both deposit and retrieval, printing a timestamped *Silah Teslim ve İade Tutanağı*.
+  - When a weapon is deposited in the Security Armory Safe, Panoptesh records the **Compartment ID**, **Weapon Make/Caliber**, **Masked Serial Number**, **Ammunition Magazine Count**, and requires **Dual Biometric/PIN Sign-Off** (Security Shift Supervisor + Protection Officer) at both deposit and retrieval, printing a timestamped *Silah Teslim ve İade Tutanağı*.
 
 #### 5.3.3 Counter-Surveillance Sweep & 72-Hour F&B Toxicological Sample Retention (*Numune Saklama*)
 For Tier-1 State Protocol visits (Presidential, Ministerial, Foreign Heads of Mission):
 1. **Pre-Arrival Counter-Surveillance & K9/Bomb Sweep Sign-Off:**
    - Unit status transitions through a mandatory protocol state machine: `CLEANED` → `INSPECTED_HK` → `SWEPT_BY_PROTOCOL_SECURITY` → `SEALED_WITH_TAMPER_TAPE`. Once sealed, any smart-lock door opening prior to the Principal's arrival triggers an immediate red alarm to the Security Chief and Advance Team (*Öncü Ekip*).
 2. **72-Hour F&B Toxicological Witness Sample Retention (*72 Saatlik Şahit Numune Saklama*):**
-   - For all meals served to a Tier-1 State Protocol delegation, the Executive Chef and Ministry Food Inspector (*Gıda Kontrolörü*) must collect a **150-gram sterile witness sample (*Şahit Numune*)** of every dish and beverage lot, label it with a Panoptes barcode (`PROTOCOL-SAMPLE-UUID`), and lock it in the **+4°C Protocol Sample Refrigerator** for 72 hours post-consumption. Panoptes blocks KDS VIP ticket completion until the sample barcode is scanned!
+   - For all meals served to a Tier-1 State Protocol delegation, the Executive Chef and Ministry Food Inspector (*Gıda Kontrolörü*) must collect a **150-gram sterile witness sample (*Şahit Numune*)** of every dish and beverage lot, label it with a Panoptesh barcode (`PROTOCOL-SAMPLE-UUID`), and lock it in the **+4°C Protocol Sample Refrigerator** for 72 hours post-consumption. Panoptesh blocks KDS VIP ticket completion until the sample barcode is scanned!
 
 ---
 
@@ -395,7 +395,7 @@ For Tier-1 State Protocol visits (Presidential, Ministerial, Foreign Heads of Mi
 
 When Narven hosts official regional summits, ministerial dinners, or *Valilik* gala banquets in its congress center (`POS-11`), seating or greeting guests in the wrong order is a severe diplomatic faux pas.
 
-Panoptes embeds the official **Turkish State Protocol Precedence List (*Başkent ve İl Devlet Protokol Listesi Öncelik Sırası*)** directly into the `gx_state_protocol_delegations` and `POS-11` Banquet Seating Engine:
+Panoptesh embeds the official **Turkish State Protocol Precedence List (*Başkent ve İl Devlet Protokol Listesi Öncelik Sırası*)** directly into the `gx_state_protocol_delegations` and `POS-11` Banquet Seating Engine:
 
 1. **Automated Precedence Rank Resolution (`protocol_precedence_rank`):**
    - Maps official titles to exact statutory precedence weights (e.g., `TBMM Başkanı` → `Cumhurbaşkanı Yardımcısı` → `Anayasa Mahkemesi Başkanı` → `Bakanlar` → `Kuvvet Komutanları` → `Vali (İl Проtokolünde #1)` → `Milletvekilleri` → `Garnizon Komutanı` → `Belediye Başkanı` → `Cumhuriyet Başsavcısı` → `Üniversite Rektörü` → `Baro Başkanı` → `Kaymakam`).
@@ -409,9 +409,9 @@ Panoptes embeds the official **Turkish State Protocol Precedence List (*Başkent
 
 ### 5.5 Dynamic VIP Amenity & Welcome Matrix (`gx_vip_amenity_matrix`)
 
-To ensure zero missed touches across standard VIPs (`VIP-1` to `VIP-4`), *Devremülk* Platinum Owners, LQA Auditors (when unmasked post-stay), and State Protocol guests, Panoptes replaces chaotic WhatsApp instructions with a deterministic **Multi-Department VIP Amenity Dispatch Engine**:
+To ensure zero missed touches across standard VIPs (`VIP-1` to `VIP-4`), *Devremülk* Platinum Owners, LQA Auditors (when unmasked post-stay), and State Protocol guests, Panoptesh replaces chaotic WhatsApp instructions with a deterministic **Multi-Department VIP Amenity Dispatch Engine**:
 - **Trigger Conditions:** Evaluates `(vip_tier, protocol_level, stay_count_milestone, dietary_medical_flags, season)`.
-- **Dietary & Medical Safety Gate:** Before dispatching an amenity order to the Pastry Kitchen (`POS-KDS-PASTRY`) or Room Service, Panoptes checks the guest's `iam_master_identities` health/preference profile:
+- **Dietary & Medical Safety Gate:** Before dispatching an amenity order to the Pastry Kitchen (`POS-KDS-PASTRY`) or Room Service, Panoptesh checks the guest's `iam_master_identities` health/preference profile:
   - If `is_diabetic = TRUE` → Automatically swaps Baklava/Turkish Delight for a **Sugar-Free Chestnut & Walnut Artisanal Platter**.
   - If `alcohol_prohibited_halal = TRUE` (mandatory default for Turkish State Protocol and Conservative Family profiles) → Strictly blocks wine/champagne substitutions and dispatches **Bolu Pine Honey, Sparkling Pomegranate Juice, and Fresh Fig Platter**.
   - If `nut_allergy = TRUE` → Blocks all pistachio/hazelnut amenities and prints a **Red Allergen Warning Banner** on the KDS ticket.
@@ -424,7 +424,7 @@ The following production-grade PostgreSQL DDL defines the 7 core tables powering
 
 ```sql
 -- =============================================================================
--- PANOPTES ENTERPRISE HOSPITALITY & DEVREMÜLK ERP
+-- PANOPTESH ENTERPRISE HOSPITALITY & DEVREMÜLK ERP
 -- RESEARCH 042: REPUTATION, ŞİKAYETVAR, ROOT-CAUSE ATTRIBUTION, LQA & PROTOCOL
 -- =============================================================================
 
@@ -595,7 +595,7 @@ CREATE TABLE gx_lqa_mystery_shopper_audits (
     technical_execution_score_pct   NUMERIC(5,2),
     emotional_intelligence_pct      NUMERIC(5,2),
     
-    -- Digital Timestamp Cross-Verification (Auditor Stopwatch vs. Panoptes Telemetry)
+    -- Digital Timestamp Cross-Verification (Auditor Stopwatch vs. Panoptesh Telemetry)
     pbx_claimed_ring_count          SMALLINT,
     pbx_claimed_ring_sec            INTEGER,
     pbx_actual_cdr_ring_sec         NUMERIC(6,2),                           -- Joined from SIP PBX CDR
@@ -740,10 +740,10 @@ CREATE TABLE gx_vip_amenity_matrix (
 ## 7. Retrospective Architectural Reasoning & Edge-Case Hardening
 
 1. **Why *Şikayetvar* Must Trigger an Immediate Dunning Circuit-Breaker (`dunning_collection_paused = TRUE`):**
-   - In Turkish *Devremülk* operations, 40%+ of public Şikayetvar crises escalate into formal Ministry of Trade (*Ticaret Bakanlığı*) audits because an automated SMS dunning script sends a threatening legal collection text to a buyer **while** they are actively negotiating a resolution on Şikayetvar. By deterministically linking `gx_reputation_reviews_sikayetvar` to `iam_master_identities` and automatically freezing `DEV-03` automated dunning within 120 seconds of complaint ingestion, Panoptes prevents self-inflicted regulatory escalations.
+   - In Turkish *Devremülk* operations, 40%+ of public Şikayetvar crises escalate into formal Ministry of Trade (*Ticaret Bakanlığı*) audits because an automated SMS dunning script sends a threatening legal collection text to a buyer **while** they are actively negotiating a resolution on Şikayetvar. By deterministically linking `gx_reputation_reviews_sikayetvar` to `iam_master_identities` and automatically freezing `DEV-03` automated dunning within 120 seconds of complaint ingestion, Panoptesh prevents self-inflicted regulatory escalations.
 
 2. **Why Root-Cause Attribution Differentiates Systemic Engineering Faults from Human Negligence:**
-   - Traditional hospitality management punishes the Room Attendant whenever a guest complains about a bathroom odor, or punishes the Waiter whenever food arrives cold. By cross-referencing KDS prep duration (`kds_prep_duration_sec`) against runner pickup delay (`kds_runner_pickup_delay_sec`), and aggregating complaint spatial clusters along vertical plumbing risers (`attributed_plumbing_riser_id`), Panoptes ensures staff are only held accountable for true human errors while structural facility defects automatically generate **CMMS Preventive Work Orders**.
+   - Traditional hospitality management punishes the Room Attendant whenever a guest complains about a bathroom odor, or punishes the Waiter whenever food arrives cold. By cross-referencing KDS prep duration (`kds_prep_duration_sec`) against runner pickup delay (`kds_runner_pickup_delay_sec`), and aggregating complaint spatial clusters along vertical plumbing risers (`attributed_plumbing_riser_id`), Panoptesh ensures staff are only held accountable for true human errors while structural facility defects automatically generate **CMMS Preventive Work Orders**.
 
 3. **Why LQA Stealth Mode Uses Post-Stay GL Reversals Instead of Zero-Rate Codes:**
    - Hiding an `is_lqa_mystery_shopper` boolean column is insufficient if the reservation carries a `$0.00` room rate or a `COMP-LQA` rate code—because every experienced receptionist and night auditor recognizes a complimentary audit folio. Presenting a standard commercial rate (`BAR-THERMAL-HB`) on `FO-01` and executing the financial write-off silently 72 hours after checkout guarantees an authentic, unmanipulated audit.

@@ -1,5 +1,5 @@
 /**
- * @panoptes/db - Canonical Table Registry
+ * @panoptesh/db - Canonical Table Registry
  *
  * Exhaustive registry of all 153 PostgreSQL 16+ tables across all 20 departments:
  * - Part 1 (79 tables): Sections 1–6 (1.01..1.24, 2.01..2.14, 3.01..3.11, 4.01..4.14, 5.01..5.09, 6.01..6.07)

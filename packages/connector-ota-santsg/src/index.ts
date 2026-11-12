@@ -1,4 +1,4 @@
-import { Decimal, Money } from '@panoptes/kernel';
+import { Decimal, Money } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
 
 // =============================================================================

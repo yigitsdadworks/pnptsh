@@ -19,7 +19,7 @@ Guests expect a **100% cashless resort experience**—paying everywhere with a s
 ### 2.1 Model A — Independent Tenant VKN + Pass-Through Wristband Clearing (`Tahsilata Aracılık Modeli`)
 Used for independent retail shops (*Butik, Kuaför, Hediyelik Eşya*) operating their own GİB-registered YN ÖKC fiscal devices:
 1. **Point-of-Sale Tap:** Guest taps their Narven wristband for a `2,500 TRY` purchase at the *Kapalı Sokaklar* Boutique.
-2. **Real-Time Credit Authorization:** The Boutique's Panoptes-connected terminal verifies the guest's wristband PIN/spending limit in `<150ms`.
+2. **Real-Time Credit Authorization:** The Boutique's Panoptesh-connected terminal verifies the guest's wristband PIN/spending limit in `<150ms`.
 3. **Tenant Fiscal Receipt Generation:** The Boutique's own GMP-3 fiscal device prints the official tax receipt (`Fiş #0841`, `20% KDV`) under the **Boutique's own VKN**.
 4. **Folio Pass-Through Posting (`Non-VAT Clearing Line`):**
    * On the guest's Narven Folio (`Window 2: Incidentals`), the `2,500 TRY` posts with transaction code **`TENANT_PASS_THROUGH_CLEARING` (`GL 329.90 Kiracı Emanet Tahsilatları`)**.
@@ -29,7 +29,7 @@ Used for independent retail shops (*Butik, Kuaför, Hediyelik Eşya*) operating 
 Used for integrated resort services (e.g., Adventure Park Photography, Ski Lessons, External Aesthetics, Shisha):
 1. **Point-of-Sale Tap:** Guest purchases a `1,800 TRY` family photo package via wristband.
 2. **Narven Fiscal Invoice:** The charge posts as standard taxable revenue (`GL 600.45 Concession Revenue`, `20% KDV`) on the guest's Narven Folio and is invoiced by Narven at check-out.
-3. **Month-End Concessionaire *Hakediş* Statement:** On the 1st of the following month, Panoptes calculates the concessionaire's net share (`e.g., 65% of Net ex-VAT Revenue`), deducts any staff cafeteria meals, staff dormitory (*Lojman*) beds, and sub-metered utilities used by the concessionaire's team, and prompts the concessionaire to upload their matching GİB *e-Fatura* for release of payment.
+3. **Month-End Concessionaire *Hakediş* Statement:** On the 1st of the following month, Panoptesh calculates the concessionaire's net share (`e.g., 65% of Net ex-VAT Revenue`), deducts any staff cafeteria meals, staff dormitory (*Lojman*) beds, and sub-metered utilities used by the concessionaire's team, and prompts the concessionaire to upload their matching GİB *e-Fatura* for release of payment.
 
 ---
 
@@ -45,7 +45,7 @@ where:
 * $\text{Utilities}_{\text{SubMeter}, m}$: Exact shop electricity (`kWh`), cold/hot water (`m³`), and geothermal heating (`MWh`) read automatically via Modbus/M-Bus on the last night of the month.
 
 ### 3.2 Automated 5th-of-Month Netting & Settlement (*Mahsup & Net Ödeme*)
-Instead of chasing tenants for rent and utility bills, Panoptes automatically nets the tenant's rent, CAM, and sub-meter utility e-Fatura against the **Wristband Clearing Funds (`GL 329.90`)** collected by Narven on the tenant's behalf:
+Instead of chasing tenants for rent and utility bills, Panoptesh automatically nets the tenant's rent, CAM, and sub-meter utility e-Fatura against the **Wristband Clearing Funds (`GL 329.90`)** collected by Narven on the tenant's behalf:
 $$\text{NetPayoutToTenant}_m = \text{WristbandCollections}_m - \text{WristbandClearingFee (e.g., 2.5\%)} - \text{TotalRentAndUtilitiesInvoice}_m$$
 * Generates the automated **Mutual Offset Protocol (*Cari Hesap Mahsup Protokolü*)** and wires the net positive balance via bank EFT on the 5th business day of the month!
 
@@ -103,9 +103,9 @@ CREATE TABLE fin_tenant_monthly_settlements (
 
 ## 5. 35-Capability Commercial Town Leasing & Resort Concessionaire Competitor Matrix
 
-The matrix below benchmarks **Panoptes *Kapalı Sokaklar* Commercial Town & Clearinghouse Engine** against four industry benchmarks: **Yardi Voyager Retail / Mall Management**, **SAP RE-FX (Flexible Real Estate Management)**, **Oracle Simphony Concessionaire Module**, and **ElektraWeb POS / Hotel Retail**.
+The matrix below benchmarks **Panoptesh *Kapalı Sokaklar* Commercial Town & Clearinghouse Engine** against four industry benchmarks: **Yardi Voyager Retail / Mall Management**, **SAP RE-FX (Flexible Real Estate Management)**, **Oracle Simphony Concessionaire Module**, and **ElektraWeb POS / Hotel Retail**.
 
-| # | Capability / Architectural Feature | Yardi Voyager | SAP RE-FX | Oracle Simphony | ElektraWeb POS | **Panoptes (`Kapalı Sokaklar`)** |
+| # | Capability / Architectural Feature | Yardi Voyager | SAP RE-FX | Oracle Simphony | ElektraWeb POS | **Panoptesh (`Kapalı Sokaklar`)** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | **A.** | **VUK-Compliant Dual Wristband Clearinghouse Architecture** | | | | | |
 | 1 | `<150ms` MIFARE DESFire EV3 Wristband Tap Authorization at Independent Tenant Shops | ❌ | ❌ | ✅ | Partial | **Native Edge NFC + Room Limit Check** |
@@ -315,7 +315,7 @@ What happens when a guest purchases a `4,400.00 TRY` leather handbag at the *Kap
    * `GL 329.90.004` is debited for `4,400.00 TRY`, immediately reducing the November gross clearing payout pool.
 2. **After 5th-of-Month Settlement (Covered by `P3-01` 5% Escrow Holdback `GL 329.95`):**
    * If a bank credit-card chargeback (`Iyzico / Garanti BBVA POS Chargeback`) or post-checkout dispute arrives on **18 December** (after November's net cash has already been wired to the tenant on 5 December), Narven **never absorbs the loss**:
-   * Panoptes automatically deducts the `4,400.00 TRY` directly from the tenant's **`16,500.00 TRY` November 5% Holdback Reserve (`GL 329.95.004`)**, reducing the December reserve release from `16,500.00 TRY` to **`12,100.00 TRY`**!
+   * Panoptesh automatically deducts the `4,400.00 TRY` directly from the tenant's **`16,500.00 TRY` November 5% Holdback Reserve (`GL 329.95.004`)**, reducing the December reserve release from `16,500.00 TRY` to **`12,100.00 TRY`**!
 
 ```text
 -- JOURNAL: Deducting a Post-Settlement Guest Chargeback (4,400 TRY) from P3-01 5% Reserve
@@ -351,7 +351,7 @@ To ensure GİB tax auditors and corporate accounting departments see a crystal-c
 ```
 
 #### 3. Daily Tenant Z-Report Reconciliation & Footfall Conversion Anomaly SQL
-To prevent a *Ciro Kirası* tenant from failing to ring up cash sales on their fiscal register (which would artificially depress Narven's `12%` turnover rent), Panoptes cross-checks daily Z-Report uploads against optical overhead door-counter sensors (`people_in_count`):
+To prevent a *Ciro Kirası* tenant from failing to ring up cash sales on their fiscal register (which would artificially depress Narven's `12%` turnover rent), Panoptesh cross-checks daily Z-Report uploads against optical overhead door-counter sensors (`people_in_count`):
 
 ```sql
 -- 4. Daily Tenant Z-Report Audit & Footfall-to-Receipt Conversion Anomaly Detector
@@ -381,12 +381,12 @@ CREATE TABLE fin_tenant_daily_zreports (
 
 #### 4. Automated *Cari Hesap Mahsup Protokolü* (Mutual Offset Protocol) State Machine
 Before releasing the 5th-of-month bank EFT, every settlement record transitions through a 4-stage legal sign-off flow:
-1. **`DRAFT_GENERATED` (`1st of Month, 06:00`):** Panoptes aggregates all wristband clearing transactions (`GL 329.90`), daily YN ÖKC Z-Reports, Modbus/M-Bus utility sub-meter deltas, and staff cafeteria deductions, computing the `GREATEST(BaseRent, CiroKirasi)` rent and `5%` `P3-01` reserve holdback.
+1. **`DRAFT_GENERATED` (`1st of Month, 06:00`):** Panoptesh aggregates all wristband clearing transactions (`GL 329.90`), daily YN ÖKC Z-Reports, Modbus/M-Bus utility sub-meter deltas, and staff cafeteria deductions, computing the `GREATEST(BaseRent, CiroKirasi)` rent and `5%` `P3-01` reserve holdback.
 2. **`INVOICED_AND_SENT_TO_TENANT` (`2nd of Month`):**
    * For **Model A**, Narven issues its GİB *e-Fatura* (`Rent + CAM + Sub-Meter Utilities + 2.5% Clearing Fee`) and publishes the **Mutual Offset Protocol (*Cari Hesap Mahsup Protokolü*)** in the Tenant Portal.
-   * For **Model B**, the Concessionaire uploads its matching *Hakediş e-Fatura*, which Panoptes validates within $\pm 0.01\text{ TRY}$ (`ERR_CONCESSIONAIRE_EFATURA_MISMATCH`) while issuing Narven's counter-invoice for staff meals and utilities.
+   * For **Model B**, the Concessionaire uploads its matching *Hakediş e-Fatura*, which Panoptesh validates within $\pm 0.01\text{ TRY}$ (`ERR_CONCESSIONAIRE_EFATURA_MISMATCH`) while issuing Narven's counter-invoice for staff meals and utilities.
 3. **`MAHSUP_SIGNED_AND_APPROVED` (`3rd–4th of Month`):** Tenant clicks `[Approve & Sign Offset Protocol with e-İmza / OTP]` on the Tenant Portal (or auto-approves after 48 hours per Lease Article 14.3 if undisputed).
-4. **`OFFSET_SETTLED_EFT_DISPATCHED` (`5th Business Day`):** Panoptes posts the final `120 / 320 / 329.90 / 329.95` offset journal entry and transmits the pain.001 ISO 20022 EFT payout instruction to the bank.
+4. **`OFFSET_SETTLED_EFT_DISPATCHED` (`5th Business Day`):** Panoptesh posts the final `120 / 320 / 329.90 / 329.95` offset journal entry and transmits the pain.001 ISO 20022 EFT payout instruction to the bank.
 
 | Settlement Stage | Model A (`Tahsilata Aracılık`) Action | Model B (`Hakediş`) Action | System Gate / Blocking Error Code |
 | :--- | :--- | :--- | :--- |

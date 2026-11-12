@@ -1,7 +1,7 @@
 # Research 043: AI Total Revenue Management System (`Total-RMS`), Open Pricing, FPLOS Bid-Price Hurdles & Hybrid Timeshare-Hotel Midweek Yield Architecture
 
 **Document ID**: `research043`  
-**Subsystem**: Panoptes Total Revenue Management System (`Total-RMS`), Dynamic Open Pricing Engine, 14-Bit `FPLOS` Bid-Price Hurdle Generator, Midweek Thermal Cure Orphan-Night Solver & BlockBuster Group Displacement Calculator  
+**Subsystem**: Panoptesh Total Revenue Management System (`Total-RMS`), Dynamic Open Pricing Engine, 14-Bit `FPLOS` Bid-Price Hurdle Generator, Midweek Thermal Cure Orphan-Night Solver & BlockBuster Group Displacement Calculator  
 **Target Deployment**: Narven Termal Kasaba (Bolu, Turkey) — 1,200+ Mixed-Use Inventory Units (45,000+ Fractional `Devremülk` Deeds, Rental Pool Units, Hotel Suites, Villas, Ashvin Thermal Medical Spa & FTR Center, and Multi-Hall MICE Convention Complex)  
 **Compliance & Integration Perimeter**: Booking.com / Expedia ARI (`OTA_HotelAvailNotifRQ`, `OTA_HotelRateAmountNotifRQ`), Direct Web Booking Engine (`IBE`), Central Reservation Office (`CRO`), Lock-Off Physical Space DAG (`research041`), Timeshare Split-Week Remainder Ledger (`research042`), and M-Bus/BACnet Utility Telemetry (`research040`).
 
@@ -20,7 +20,7 @@ In a **Hybrid Timeshare (`Devremülk`), Rental Pool, and Thermal Medical Resort*
 
 ### 1.1 Exhaustive 48-Capability Competitive Teardown Matrix
 
-| # | Capability / Architectural Dimension | IDeaS G3 RMS | Duetto GameChanger & ScoreBoard | FLYR for Hospitality (Pace) | Atomize RMS | Lighthouse (OTA Insight) | ElektraWeb Yield / Native Rules | **Panoptes Native `Total-RMS`** |
+| # | Capability / Architectural Dimension | IDeaS G3 RMS | Duetto GameChanger & ScoreBoard | FLYR for Hospitality (Pace) | Atomize RMS | Lighthouse (OTA Insight) | ElektraWeb Yield / Native Rules | **Panoptesh Native `Total-RMS`** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A** | **Core Mathematical Optimization & Bid-Price Architecture** | | | | | | | |
 | 1 | **Primary Mathematical Objective Function** | Net RevPAR / Total Rev (Module) | Open Pricing Room Revenue | Deep-Learning RevPAR | Real-Time RevPAR | Rate Intelligence Only | Static Occupancy Tiers | **True Multi-Stream `GOPPAR` (Room + Spa/FTR + F&B - Variable Energy/HK/OTA Cost)** |
@@ -83,11 +83,11 @@ In a **Hybrid Timeshare (`Devremülk`), Rental Pool, and Thermal Medical Resort*
 
 A foundational failure in legacy hotel revenue management is training forecasting models directly on **observed historical bookings**. Whenever a room category sells out, or whenever a rate hurdle (`MinLOS = 3` or high `BAR`) closes out price-sensitive segments, observed bookings are **right-censored** at capacity $C_c$ and **price-censored** at hurdle $H_{c,t}$.
 
-To compute mathematically valid shadow prices, Panoptes `Total-RMS` first reconstructs **True Unconstrained Arrival Demand ($\Lambda_{c,s,t_a,L}$)** across every room class $c$, market segment $s$, arrival date $t_a$, and length of stay $L \in \{1,\dots,14\}$.
+To compute mathematically valid shadow prices, Panoptesh `Total-RMS` first reconstructs **True Unconstrained Arrival Demand ($\Lambda_{c,s,t_a,L}$)** across every room class $c$, market segment $s$, arrival date $t_a$, and length of stay $L \in \{1,\dots,14\}$.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                    PANOPTES TOTAL-RMS CLOSED-LOOP MATHEMATICAL PIPELINE                         │
+│                    PANOPTESH TOTAL-RMS CLOSED-LOOP MATHEMATICAL PIPELINE                         │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                 │
 │  [1. CENSORED TELEMETRY CAPTURE]                                                                │
@@ -118,12 +118,12 @@ To compute mathematically valid shadow prices, Panoptes `Total-RMS` first recons
 
 ### 2.1 Capturing Unconstrained Demand: Denials, Regrets, and `EM` Reconstruction
 
-Panoptes classifies every unfulfilled booking inquiry into two distinct microeconomic events:
+Panoptesh classifies every unfulfilled booking inquiry into two distinct microeconomic events:
 1. **Availability Denial (`Capacity / LOS Denial`)**: The prospective guest queried arrival date $t_a$ for $L$ nights in room class $c$ (via the Direct Web Booking Engine, Mobile App, or CRO Call Center), and the system returned **zero availability** either because physical inventory was exhausted ($n_{c,t} = 0$) or because an active restriction (`MinLOS`, `CTA`, or `FPLOS` bit = `0`) blocked the stay pattern.
 2. **Booking Regret (`Price / Value Regret`)**: The prospective guest was presented with an available rate quote $p_{r, t_a, L}$ (either on the Web IBE Step-2 Rate Selection screen or verbally by a CRO Reservation Agent on a `cro_quote_card`), inspected the rate for $\ge 4$ seconds (web) or discussed it on the call, and **abandoned without booking** while purchasing intent was confirmed.
 
 #### De-Duplication & Look-to-Book Normalization
-Raw web search logs contain bot traffic and repetitive date-shopping by the same user session. Before feeding denials/regrets into the unconstraining engine, Panoptes groups events by `(session_fingerprint_hash, guest_profile_id, caller_phone_e164)` within a rolling **24-hour attribution window**:
+Raw web search logs contain bot traffic and repetitive date-shopping by the same user session. Before feeding denials/regrets into the unconstraining engine, Panoptesh groups events by `(session_fingerprint_hash, guest_profile_id, caller_phone_e164)` within a rolling **24-hour attribution window**:
 - If a session performs 6 searches for Friday–Sunday and finally books one room, the prior 5 searches are flagged as **`converted_comparison_queries`** (`weight = 0.0`), not regrets.
 - If a session queries Friday–Sunday, receives an `FPLOS` denial on a 1-night stay, and abandons without booking any alternative, it records a single consolidated **Unbooked Denial Event** weighted by the baseline segment conversion probability $\alpha_{\text{channel}, \tau}$ at lead-time $\tau$ days before arrival:
   $$\tilde{d}_{c, s, t_a, L}^{(\text{obs\_regret})} = \sum_{k \in \text{AbandonedSessions}} \alpha_{\text{channel}(k), \tau(k)} \cdot \mathbb{P}(\text{TrueIntent}_{c, L} \mid \text{Query}_k)$$
@@ -192,7 +192,7 @@ At Narven Termal Kasaba, physical Lock-Off Villas (`Parent` $P$, e.g., `2+1 Gran
 
 Legacy PMS and channel managers rely on blunt instruments: `MinLOS = 3` (which blocks a lucrative 2-night suite booking even if those 2 nights sit inside a 2-night orphan gap!) or `CTA` (Closed to Arrival, which blocks a 7-night high-yield guest just because they arrive on Saturday).
 
-**Full-Pattern Length-of-Stay (`FPLOS`)** eliminates this bluntness. For every combination of `(Arrival Date t_a, Room Category c, Rate Plan r)`, Panoptes evaluates each candidate length of stay $L \in \{1, 2, \dots, 14\}$ independently against the sum of daily shadow bid prices $\pi_{c, t}$:
+**Full-Pattern Length-of-Stay (`FPLOS`)** eliminates this bluntness. For every combination of `(Arrival Date t_a, Room Category c, Rate Plan r)`, Panoptesh evaluates each candidate length of stay $L \in \{1, 2, \dots, 14\}$ independently against the sum of daily shadow bid prices $\pi_{c, t}$:
 
 $$\text{FPLOS}(t_a, L, r) = \mathbb{I}\left( \sum_{t=t_a}^{t_a + L - 1} \left(\text{NetRoomRate}_{r, t} + \mathbb{E}[\text{NetAncillaryMargin}_{r, t}] - \text{VariableTurnoverCost}_{c, L, t}\right) \ge \sum_{t=t_a}^{t_a + L - 1} \pi_{c, t} \right) \land \mathbb{I}\left( \min_{t \in [t_a, t_a+L-1]} x_{c,t} \ge 1 \right)$$
 
@@ -232,8 +232,8 @@ In legacy PMS/RMS platforms, all room types and rate plans are chained to a sing
 
 When weekend demand spikes to `98%`, if the Revenue Manager wants to shut off the `-20%` discount, they must manually close the rate plan (losing visibility on OTAs). Conversely, if `2+1 Family Villas` are 95% sold out during Turkish school break (`Ara Tatil`) while `Thermal Studios` are only 40% occupied, raising the base `BAR` to yield the Villas prices the Studios completely out of the solo/couple market.
 
-#### Panoptes Independent Open Pricing Formula
-Panoptes decouples every `(Room Class c, Rate Plan / Segment r, Distribution Channel k, Stay Date t)` cell so it floats dynamically between its **Shadow-Price Hurdle Floor** and its **Segment Willingness-to-Pay (`WTP`) Optimal Point**:
+#### Panoptesh Independent Open Pricing Formula
+Panoptesh decouples every `(Room Class c, Rate Plan / Segment r, Distribution Channel k, Stay Date t)` cell so it floats dynamically between its **Shadow-Price Hurdle Floor** and its **Segment Willingness-to-Pay (`WTP`) Optimal Point**:
 
 $$P_{c, r, k, t}^* = \text{Round}_{\text{Psych}}\left( \max\left\{ \frac{\pi_{c, t} + \text{VarCost}_{c, r, t} - \mathbb{E}[\text{AncillaryMargin}_{r, t}]}{1 - \kappa_k},\;\; P_{c, t}^{(\text{Anchor})} \cdot \left(1 + \delta_{c, t}^{(\text{ClassOcc})}\right) \cdot \left(1 - \theta_{r, k, t}^{(\text{OpenDiscount})}\right) \right\} \right)$$
 
@@ -271,7 +271,7 @@ Occ %
 
 ### 3.2 The Midweek Orphan-Night & Thermal Cure Yield Engine
 
-Rather than dumping public 1-night room-only rates on OTAs (which attracts zero incremental demand to Bolu on a Tuesday and merely erodes brand equity and corporate contracted rates), Panoptes `Total-RMS` runs a specialized **Midweek Orphan-Night & Thermal Cure Yield Solver** that transforms perishable Monday–Thursday room + spa capacity into four fenced, high-contribution packages:
+Rather than dumping public 1-night room-only rates on OTAs (which attracts zero incremental demand to Bolu on a Tuesday and merely erodes brand equity and corporate contracted rates), Panoptesh `Total-RMS` runs a specialized **Midweek Orphan-Night & Thermal Cure Yield Solver** that transforms perishable Monday–Thursday room + spa capacity into four fenced, high-contribution packages:
 
 #### Package Archetype 1: `4-Night Midweek Thermal & FTR Medical Cure Package` (`Pazartesi–Cuma 4 Gece Termal Kür & Fizik Tedavi Paketi`)
 - **Target Demographic**: Patients with chronic musculoskeletal conditions (lumbar/cervical disc herniation, osteoarthritis, fibromyalgia, post-op orthopedic rehabilitation) and preventive wellness guests.
@@ -425,7 +425,7 @@ A standard city hotel rate shopper scrapes 1-night Room-Only (`RO`) or Bed-and-B
    - *NG Sapanca Wellness & Convention*, *Elite World Grand Sapanca*, *NG Afyon Wellness & Convention*, *Akrones Thermal Spa Convention (Afyon)*, *İkbal Thermal Hotel & Spa*.
 
 #### Board-Basis & Occupancy Normalization Equation
-When comparing a competitor's scraped rate $P_{\text{comp}, j, t}$ (e.g., *Çam Thermal* selling on Half-Board `HB` with 2 free children under 12) against Narven's `1+1 Suite` sold on `BB` or `RO`, Panoptes computes the **Normalized Like-for-Like Effective Rate ($\hat{P}_{\text{comp}, j, t}^{(\text{norm})}$)**:
+When comparing a competitor's scraped rate $P_{\text{comp}, j, t}$ (e.g., *Çam Thermal* selling on Half-Board `HB` with 2 free children under 12) against Narven's `1+1 Suite` sold on `BB` or `RO`, Panoptesh computes the **Normalized Like-for-Like Effective Rate ($\hat{P}_{\text{comp}, j, t}^{(\text{norm})}$)**:
 
 $$\hat{P}_{\text{comp}, j, t}^{(\text{norm})} = P_{\text{comp}, j, t}^{(\text{scraped})} - \Delta V_{\text{Board}}\left(\text{Board}_j \to \text{Board}_{\text{Narven}}\right) - \Delta V_{\text{Sqm}}\left(\text{Sqm}_j \to \text{Sqm}_{\text{Narven}}\right) - \Delta V_{\text{ChildPolicy}}(j)$$
 
@@ -445,7 +445,7 @@ Wholesale tour operators (`ETS Tur`, `Jolly Tur`, `Setur`, `Tatilbudur`) and B2B
 
 ```sql
 -- =============================================================================
--- PANOPTES TOTAL-RMS: OPEN PRICING, 14-BIT FPLOS, MIDWEEK CURE & DISPLACEMENT
+-- PANOPTESH TOTAL-RMS: OPEN PRICING, 14-BIT FPLOS, MIDWEEK CURE & DISPLACEMENT
 -- Migration: 043_total_rms_fplos_open_pricing_displacement.sql
 -- Target Engine: PostgreSQL 16+ (Native Range Types, Bit Strings, JSONB)
 -- =============================================================================
@@ -741,7 +741,7 @@ CREATE INDEX idx_rms_parity_violations
 
 1. **Why 14-Bit `BIT(14)` Native PostgreSQL Bitmasks for `FPLOS` (`rms_fplos_hurdle_matrix`)?**
    - **Reasoning**: A 365-day horizon across 15 room classes and 12 rate plans produces `65,700` rate/availability cells per property. Storing `FPLOS` as a native PostgreSQL `BIT(14)` type (`B'10001111111111'`) enables single-instruction bitwise operations (`&`, `|`, `~`) directly inside SQL queries and guarantees 1:1 structural parity with the `OTA_HotelAvailNotifRQ -> LengthsOfStay -> LengthOfStay -> FullPatternLOS` XML/JSON string required by Booking.com, Expedia, and HotelRunner.
-   - **ARI Delta-Compression Advantage**: By hashing `(fplos_bitmask_14, published_gross_rate_try, closed_to_arrival_cta)` into `ari_push_content_hash`, Panoptes pushes **only mutated date/class/rate cells** when the intraday solver re-runs, reducing outbound OTA ARI webhook traffic by `94%` and preventing Booking.com rate-limit throttling.
+   - **ARI Delta-Compression Advantage**: By hashing `(fplos_bitmask_14, published_gross_rate_try, closed_to_arrival_cta)` into `ari_push_content_hash`, Panoptesh pushes **only mutated date/class/rate cells** when the intraday solver re-runs, reducing outbound OTA ARI webhook traffic by `94%` and preventing Booking.com rate-limit throttling.
 
 2. **Why Couple the Bid-Price Solver (`rms_bid_price_vectors`) Directly to the Lock-Off Physical Space DAG (`research041`) and Timeshare Split-Week Ledger (`research042`)?**
    - **Reasoning**: In a hybrid resort where `2+1 Family Villas` split into `1+1 Suites + Studios` and where `Devremülk` owners split 7-night weeks into `3N Weekend + 4N Midweek Remainders`, running an isolated hotel RMS causes catastrophic inventory corruption. By embedding `timeshare_split_remainders` and `lockoff_coupling_rule_applied` directly inside `rms_bid_price_vectors`, the shadow price $\pi_{c, t}$ automatically protects Parent units on compressed weekends (`CHILD_CANNIBALIZATION_GUARD`) while relaxing hurdles on Monday–Thursday orphan remainders.

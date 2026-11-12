@@ -1,10 +1,10 @@
 # Strategic Technical Specification: God View, Embedded Collaboration, Continuous AI Auditing & Data Hygiene
 
-**Document Reference:** `SPEC-PANOPTES-GODVIEW-003`  
+**Document Reference:** `SPEC-PANOPTESH-GODVIEW-003`  
 **Classification:** Core System Architecture & Operational Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research003_god_view_collaboration_bi.md)
+**Workspace Master Copy:** [`research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research003_god_view_collaboration_bi.md)
 
 ---
 
@@ -12,7 +12,7 @@
 
 Legacy hospitality and timeshare software (PMS/ERP) operate as static, rigid transaction recorders: they store what happened in the past but capture **zero operational context** about *how* or *why* decisions were made. The "crumbs" between departments—unstructured meeting discussions, shift-handover arguments, maintenance delays, guest complaint subtext—are lost in disconnected chat apps, paper notes, or verbal remarks.
 
-Panoptes is engineered as an **Omniscient Operational & Continuous Evolutionary System**:
+Panoptesh is engineered as an **Omniscient Operational & Continuous Evolutionary System**:
 1. **The "God View":** A comprehensive, real-time operational canvas aggregating live room inventory, timeshare week statuses, thermal spa slots, staff workloads, financial streams, and in-flight communication threads.
 2. **Built-in Collaboration Ecosystem (Slack + Confluence inside the PMS):** Screen-embedded discussion threads, `@mentions`, work delegation, team-based and personal Kanban boards ("Panom"), and interactive Gantt scheduling.
 3. **Continuous AI Micro-Optimization Engine:** Because all operational crumbs and discussions are retained inside the application boundary, frontier models (Gemini Pro, Claude Sonnet) can analyze the entire organizational corpus during scheduled runs. This discovers hidden friction points, labor inefficiencies, and operational lags, consistently unlocking **5% to 10% bottom-line performance gains**.
@@ -106,7 +106,7 @@ When an operator (front desk, reservations, timeshare sales) creates a record, t
 ## 3. Financial Gate Forwarder & The Historical Closure Cushion
 
 ### 3.1 Separation of Accounting Duties: The Gate Forwarder Model
-* **Core Principle:** The Panoptes PMS **does not** issue legal e-Faturas or e-Arşiv documents. Official fiscal invoicing, tax accounting, and E-Defter compliance remain strictly inside **Logo (Go/Tiger)** or **Mikro (Fly/Run/v16)**.
+* **Core Principle:** The Panoptesh PMS **does not** issue legal e-Faturas or e-Arşiv documents. Official fiscal invoicing, tax accounting, and E-Defter compliance remain strictly inside **Logo (Go/Tiger)** or **Mikro (Fly/Run/v16)**.
 * **PMS Responsibilities:**
   1. **Payment Capture:** Front-desk credit card, virtual POS, wire transfer/EFT, or cash collection.
   2. **Digital Transaction Receipt:** Generates a branded digital receipt / confirmation voucher (*Tahsilat Makbuzu / Rezervasyon Bilgi Fişi*) dispatched automatically to the guest's verified email and via SMS link.
@@ -177,7 +177,7 @@ sequenceDiagram
 
 ## 4. Built-in Collaboration, Task Delegation & Visual Workspaces
 
-Traditional PMS interfaces force employees to switch to external tools (WhatsApp, Slack, Excel, Trello) to coordinate daily work. This fractures institutional memory. Panoptes integrates communication directly into the operational canvas.
+Traditional PMS interfaces force employees to switch to external tools (WhatsApp, Slack, Excel, Trello) to coordinate daily work. This fractures institutional memory. Panoptesh integrates communication directly into the operational canvas.
 
 ### 4.1 Screen-Embedded Contextual Commenting Threads
 * **Contextual Anchoring:** Every core record—Folio, Reservation, Timeshare Share, Maintenance Ticket, DÖF Item, Guest Profile—contains an integrated sliding discussion drawer.

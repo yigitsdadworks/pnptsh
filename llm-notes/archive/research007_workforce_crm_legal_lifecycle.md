@@ -1,21 +1,21 @@
 # Strategic Technical Specification: Timeshare Sales CRM & Senet Lifecycle, Legal Enforcement Pipeline, Workforce PDKS (Labor Law 4857) & Legacy Data Cutover Engine
 
-**Document Reference:** `SPEC-PANOPTES-OPS-007`  
+**Document Reference:** `SPEC-PANOPTESH-OPS-007`  
 **Classification:** Core System Architecture & Operational Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research007_workforce_crm_legal_lifecycle.md)
+**Workspace Master Copy:** [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research007_workforce_crm_legal_lifecycle.md)
 
 ---
 
 ## 1. Executive Overview & Cross-Domain Architecture
 
-This specification establishes four mission-critical operational, legal, human-capital, and data-migration subsystems for the Panoptes Enterprise Platform, designed in strict compliance with the **13 Ironclad Architectural Rules**:
+This specification establishes four mission-critical operational, legal, human-capital, and data-migration subsystems for the Panoptesh Enterprise Platform, designed in strict compliance with the **13 Ironclad Architectural Rules**:
 
 1. **Timeshare Sales Tour CRM, Promissory Notes (*Senet*) & 14-Day Right of Withdrawal (*Cayma Hakkı*) Lifecycle:** End-to-end acquisition pipeline from telemarketing lead capture and on-site family preview tours (*Tanıtım Turu*) to contract execution under *6502 Sayılı Tüketicinin Korunması Hakkında Kanun*, enforcing the statutory cooling-off period (`COOLING_OFF_14D`), L4 AST-computed multi-tier sales commission escrow/clawbacks, physical/digital *Senet* portfolio management, and automated Title Deed Transfer (*Tapu Devri*) triggers at 100% collection.
 2. **Legal & Enforcement Pipeline (*Hukuk & İcra Takip Modülü*):** Deterministic state machine governing delinquent *Yıldat/Aidat* and defaulted *Senet* installments across five escalation tiers, integrated with a restricted ABAC External Law Firm Portal, segregated legal cost sub-ledgers (*Vekalet Ücreti & Dosya Masrafı*), and Maker-Checker structured debt settlement protocols (*Borç Yapılandırma Protokolü*).
 3. **Workforce Management, Shift Scheduling (PDKS), Staff Logistics & Turkish Labor Law (4857) Guardrails:** Multi-department shift scheduling across all 8 resort departments integrated with biometric/RFID turnstiles, L4-parameterized *4857 Sayılı İş Kanunu* rule validation, staff lodging (*Personel Lojmanı*), shuttle routing (*Personel Servisi*), RFID uniform/locker tracking, staff dining hall (*Personel Yemekhanesi*) meal-cost accounting, and Housekeeping/Technical task-point incentive engines.
-4. **Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptes):** A 5-stage deterministic and probabilistic ETL pipeline resolving real-world dirty legacy data (such as duplicate guest cards, shared phones/TCKNs, and `01.01.2000` placeholder birthdates observed in [`elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/elektra_guests.md)) into deduplicated `master_account_id` Golden Records with cryptographic cutover verification.
+4. **Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptesh):** A 5-stage deterministic and probabilistic ETL pipeline resolving real-world dirty legacy data (such as duplicate guest cards, shared phones/TCKNs, and `01.01.2000` placeholder birthdates observed in [`elektra_guests.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/elektra_guests.md)) into deduplicated `master_account_id` Golden Records with cryptographic cutover verification.
 
 ```mermaid
 flowchart TB
@@ -333,7 +333,7 @@ CREATE INDEX idx_legal_protocol_dossier_active ON legal_settlement_protocols (do
 ## 4. Workforce Management, Shift Scheduling (PDKS), Staff Logistics & Turkish Labor Law (4857) Guardrails
 
 ### 4.1 8-Department Shift Roster & Biometric/RFID PDKS Integration
-Panoptes orchestrates workforce scheduling across all **8 core operational departments** (`FRONT_OFFICE`, `HOUSEKEEPING`, `FB_KITCHEN_SERVICE`, `SPA_THERMAL_HEALTH`, `TECHNICAL_MAINTENANCE`, `TIMESHARE_SALES_CRM`, `SECURITY_LANDSCAPE`, `FINANCE_ADMIN_HR`). Staff clock-ins at biometric/RFID turnstiles (PDKS) stream real-time events via the Agnostic Hardware Adapter Layer (Rule 5), matching physical badge scans against published shift rosters to flag tardiness, unauthorized overtime, or ghost shifts.
+Panoptesh orchestrates workforce scheduling across all **8 core operational departments** (`FRONT_OFFICE`, `HOUSEKEEPING`, `FB_KITCHEN_SERVICE`, `SPA_THERMAL_HEALTH`, `TECHNICAL_MAINTENANCE`, `TIMESHARE_SALES_CRM`, `SECURITY_LANDSCAPE`, `FINANCE_ADMIN_HR`). Staff clock-ins at biometric/RFID turnstiles (PDKS) stream real-time events via the Agnostic Hardware Adapter Layer (Rule 5), matching physical badge scans against published shift rosters to flag tardiness, unauthorized overtime, or ghost shifts.
 
 ### 4.2 Statutory Turkish Labor Law (*4857 Sayılı İş Kanunu*) L4 Rule Validator
 When an L2 Department Chief drafts a weekly shift roster or approves overtime, the **L4 Labor Compliance Validator** evaluates the roster against dynamic parameters stored in the L4 Constant Panel (zero hardcoded thresholds):
@@ -438,10 +438,10 @@ CREATE TABLE staff_logistics_events (
 
 ---
 
-## 5. Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptes)
+## 5. Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptesh)
 
 ### 5.1 Forensic Anatomy of Real-World Legacy Data Contamination
-Inspection of live legacy extract [`elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/elektra_guests.md) (Hotel ID `29584`) exposes severe structural anomalies typical of legacy hospitality deployments:
+Inspection of live legacy extract [`elektra_guests.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/elektra_guests.md) (Hotel ID `29584`) exposes severe structural anomalies typical of legacy hospitality deployments:
 
 | Legacy Misafir ID | Ad | Soyadı | Unvan | Doğum Tarihi | Cinsiyeti | TC Kimlik No | Uyruk | Telefon | Contamination Diagnosis |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -451,7 +451,7 @@ Inspection of live legacy extract [`elektra_guests.md`](file:///Users/yigithurul
 | `64.639.166` | Uğur | Utku Kapoğlu | `Mr` | `01.01.2000` | `Erkek` | `56983838198` | *(null)* | `+905545734846` | Exact same TCKN (`56983838198`) and phone as `64.639.090`, full name now populated (`Uğur Utku Kapoğlu`), dummy `01.01.2000` DOB. |
 | `64.719.665` | ZEKİ | ÜNAL | *(null)* | `10.06.1965` | `Erkek` | `28243306086` | `Türkiye` | *(null)* | ALL-CAPS Turkish casing (`ZEKİ ÜNAL`), valid TCKN & DOB, missing phone. |
 
-Naive 1-to-1 row importing would pollute Panoptes with 3 separate accounts for **Uğur Utku Kapoğlu**, corrupt gender/salutation analytics for **Defne Kapoğlu**, and trigger false New Year birthday SMS campaigns on January 1st for thousands of `01.01.2000` records.
+Naive 1-to-1 row importing would pollute Panoptesh with 3 separate accounts for **Uğur Utku Kapoğlu**, corrupt gender/salutation analytics for **Defne Kapoğlu**, and trigger false New Year birthday SMS campaigns on January 1st for thousands of `01.01.2000` records.
 
 ### 5.2 The 5-Stage ETL & Golden Record Consolidation Pipeline
 
@@ -482,11 +482,11 @@ flowchart LR
 * Reconciles historical *Yıldat/Aidat* receivables and open *Senet* balances against Logo/Mikro General Ledger control accounts (`120 Alıcılar` / `121 Alacak Senetleri`), flagging any discrepancy $> 0.01\text{ TRY}$ into an L3/L4 exception queue before cutover.
 
 #### Stage 4: Active/Future Reservation & Open Folio Cutover Bridge (Shadow-Run Mode)
-* During the pilot transition window (`MIGRATION_SHADOW_RUN_DAYS`), an idempotent CDC bridge replicates ElektraWeb check-ins, room moves, and POS postings into Panoptes in near-real-time (`SHADOW_SYNC_ACTIVE`), allowing front-desk staff and night auditors to compare Night Audit trial balances side-by-side with zero guest disruption.
+* During the pilot transition window (`MIGRATION_SHADOW_RUN_DAYS`), an idempotent CDC bridge replicates ElektraWeb check-ins, room moves, and POS postings into Panoptesh in near-real-time (`SHADOW_SYNC_ACTIVE`), allowing front-desk staff and night auditors to compare Night Audit trial balances side-by-side with zero guest disruption.
 
 #### Stage 5: Cryptographic Cutover Verification & Multi-Signature Sign-Off
 * At cutover hour ($T_0$, 03:30 AM post-Night Audit), the engine computes deterministic SHA-256 Merkle digests across: (1) Total Open Folio Balances, (2) Total Unsettled *Aidat* Receivables, (3) Total Custody *Senet* Nominal Values, and (4) Deeded Share Count.
-* Requires cryptographic multi-signature approval from **L3 (CFO + General Manager)** and **L4 (Platform Super Admin)** to flip `TENANT_OPERATIONAL_MODE` from `SHADOW_PARALLEL` to `PANOPTES_PRIMARY_LIVE`.
+* Requires cryptographic multi-signature approval from **L3 (CFO + General Manager)** and **L4 (Platform Super Admin)** to flip `TENANT_OPERATIONAL_MODE` from `SHADOW_PARALLEL` to `PANOPTESH_PRIMARY_LIVE`.
 
 ### 5.3 PostgreSQL DDL: Legacy Lineage Map, Entity Resolution & Cutover Audit
 
@@ -497,8 +497,8 @@ CREATE TABLE legacy_reference_map (
     legacy_entity_type VARCHAR(32) NOT NULL, -- 'GUEST_CARD', 'RESERVATION', 'FOLIO', 'SHARE_DEED'
     legacy_raw_id VARCHAR(64) NOT NULL,      -- e.g. '64.639.166'
     legacy_normalized_id VARCHAR(64) NOT NULL, -- e.g. '64639166'
-    target_panoptes_table VARCHAR(64) NOT NULL,
-    target_panoptes_uuid UUID NOT NULL,
+    target_panoptesh_table VARCHAR(64) NOT NULL,
+    target_panoptesh_uuid UUID NOT NULL,
     merge_resolution_method VARCHAR(36) NOT NULL,
     -- 'EXACT_TCKN_MATCH', 'PHONE_PLUS_NAME_SUBSET_MERGE', 'DISTINCT_HOUSEHOLD_MEMBER', 'DIRECT_1TO1'
     jaro_winkler_score DECIMAL(6, 4),
@@ -513,7 +513,7 @@ CREATE TABLE legacy_reference_map (
 CREATE UNIQUE INDEX uq_legacy_ref_source_key ON legacy_reference_map (source_system, legacy_entity_type, legacy_normalized_id)
     WHERE deleted_at IS NULL;
 
-CREATE INDEX idx_legacy_ref_target_uuid ON legacy_reference_map (target_panoptes_uuid)
+CREATE INDEX idx_legacy_ref_target_uuid ON legacy_reference_map (target_panoptesh_uuid)
     WHERE deleted_at IS NULL;
 
 CREATE TABLE guest_identity_hygiene_flags (
@@ -545,9 +545,9 @@ CREATE TABLE migration_cutover_signoffs (
     golden_master_accounts_created INTEGER NOT NULL,
     duplicate_cards_collapsed INTEGER NOT NULL,
     open_folio_balance_legacy_try DECIMAL(18, 4) NOT NULL,
-    open_folio_balance_panoptes_try DECIMAL(18, 4) NOT NULL,
+    open_folio_balance_panoptesh_try DECIMAL(18, 4) NOT NULL,
     open_senet_nominal_legacy_try DECIMAL(18, 4) NOT NULL,
-    open_senet_nominal_panoptes_try DECIMAL(18, 4) NOT NULL,
+    open_senet_nominal_panoptesh_try DECIMAL(18, 4) NOT NULL,
     trial_balance_sha256_hash CHAR(64) NOT NULL,
     l3_cfo_signed_by UUID NOT NULL,
     l3_gm_signed_by UUID NOT NULL,

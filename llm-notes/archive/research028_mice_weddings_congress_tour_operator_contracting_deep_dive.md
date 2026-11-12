@@ -1,4 +1,4 @@
-# Panoptes Enterprise Hospitality ERP — Research 028: MICE, Medical/Pharma Congress (TİTCK), Turkish Wedding & B2B Tour Operator Contracting Deep Dive
+# Panoptesh Enterprise Hospitality ERP — Research 028: MICE, Medical/Pharma Congress (TİTCK), Turkish Wedding & B2B Tour Operator Contracting Deep Dive
 
 > **Document ID**: `RESEARCH-028`  
 > **Domain**: MICE Sales & Catering, Pharmaceutical & Medical Society Congress Compliance (*TİTCK / AİFD / EFPIA*), Turkish Social Galas & Weddings (*Düğün, Kına, Sünnet*), and B2B Domestic/Global Tour Operator Contracting (*ETS, Jolly, Setur, Tatilbudur, Coral/ODEON, TUI, Jet2, Anex*)  
@@ -23,9 +23,9 @@ Enterprise resorts operating in Turkey face a dual operational reality that neit
 - **Tripleseat**: Tripleseat Restaurant & Boutique Hotel Event Management
 - **SAN Sejour**: SAN TSG Sejour / Hotel2Sejour / Paximum B2B Tour Operator Suite
 - **ElektraWeb**: ElektraWeb PMS Banquet, Pos & Agency Contract Module
-- **Panoptes**: Panoptes Unified MICE, TİTCK Congress, Wedding & B2B Tour Operator Engine
+- **Panoptesh**: Panoptesh Unified MICE, TİTCK Congress, Wedding & B2B Tour Operator Engine
 
-| # | Capability / Feature Domain | Delphi.fdc | Opera S&C | Cvent | Tripleseat | SAN Sejour | ElektraWeb | **Panoptes Engine** |
+| # | Capability / Feature Domain | Delphi.fdc | Opera S&C | Cvent | Tripleseat | SAN Sejour | ElektraWeb | **Panoptesh Engine** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A.** | **MICE Space, Function Diary & BEO Management** | | | | | | | |
 | 1 | Divisible Ballroom Airwall Combinatorics (`Salon A + B + C = Grand Ballroom`) | Full | Full | Partial | Partial | None | Basic | **Native Graph DAG (Airwall + Foyer Acoustic Lock)** |
@@ -103,7 +103,7 @@ If a hotel or Professional Congress Organizer (PCO — e.g., *Figür Kongre*, *F
 
 ```
 ====================================================================================================
-                  PANOPTES TİTCK / EFPIA / AİFD COMPLIANCE FIREWALL ARCHITECTURE
+                  PANOPTESH TİTCK / EFPIA / AİFD COMPLIANCE FIREWALL ARCHITECTURE
 ====================================================================================================
 
   [INCOMING CHARGES: PMS Night Audit / Banquet POS / Minibar / Thermal Spa / Room Upgrade]
@@ -143,7 +143,7 @@ Let a Healthcare Professional (HCP — *Hekim*) attend a 3-night National Medica
    - Contracted Congress Double Standard FBP Rate (Doctor + Spouse): $R_{\text{DBL}} = 8,400\text{ TRY/night}$.
    - Room Category Upgrade Supplement (Standard to Corner Thermal Suite): $\Delta_{\text{UPG}} = 2,500\text{ TRY/night}$.
    - Total Nightly Room & Board Price: $10,900\text{ TRY/night}$.
-   - **Panoptes Night Audit Split Posting**:
+   - **Panoptesh Night Audit Split Posting**:
      - **Window 1 (Pharma Sponsor / PCO Master Folio)**: Posts **exact $R_{\text{SGL}} = 6,000\text{ TRY}$** (broken down into Single Accommodation + Scientific DDR Meal Component + 10% VAT + 2% Accommodation Tax).
      - **Window 2 (Doctor Personal Folio)**: Automatically posts:
        - `REFAKATCI_KONAKLAMA_FARKI`: $R_{\text{DBL}} - R_{\text{SGL}} = 2,400\text{ TRY/night}$
@@ -164,7 +164,7 @@ Let a Healthcare Professional (HCP — *Hekim*) attend a 3-night National Medica
 
 4. **GİB e-Fatura Nomenclature Enforcement**:
    - Pharmaceutical tax and compliance auditors reject invoices containing vague lines like `"Muhtelif Otel Harcaması"` (Miscellaneous Hotel Expense) or `"Paket Konaklama"`.
-   - Panoptes automatically formats the UBL-TR 2.1 XML invoice line items for Window 1 with explicit TİTCK metadata:
+   - Panoptesh automatically formats the UBL-TR 2.1 XML invoice line items for Window 1 with explicit TİTCK metadata:
      - `"TİTCK Bildirim No: [2026-KNG-99412] | Dr. [Ad Soyad] (T.C./ÜTS ID) | [Check-in] - [Check-out] (3 Gece) | Tek Kişilik Standart Bilimsel Kongre Konaklama Bedeli"`.
 
 ---
@@ -194,7 +194,7 @@ When a major medical society (e.g., *Türk Kardiyoloji Derneği*) contracts Narv
 └──────────────┘       └──────────────┘         └──────────────┘       └──────────────┘       └──────────────┘
 ```
 
-#### Key PCO Sub-Block Mechanics in Panoptes
+#### Key PCO Sub-Block Mechanics in Panoptesh
 
 1. **Elastic Sub-Block Borrowing & Return Rules (`Kaskad Kontenjan Havuzu`)**:
    - Each sub-block has an configured `release_destination`:
@@ -205,7 +205,7 @@ When a major medical society (e.g., *Türk Kardiyoloji Derneği*) contracts Narv
    - **Mode B (Direct Sponsor Tripartite Invoicing)**: Under a tripartite contract (*Üçlü Sözleşme*), the hotel bills the pharmaceutical company's tax ID (`VKN`) directly for their sub-block's Window 1 charges.
 3. **Rooming List Bulk Import & TİTCK Cross-Check**:
    - PCOs upload Excel/CSV or Cvent/Passkey XML rooming lists containing `Doctor Name, TC Kimlik No, Specialty, Sponsor Sub-Block Code, Check-In, Check-Out, Companion Name, Flight No`.
-   - Panoptes validates in real time:
+   - Panoptesh validates in real time:
      - Duplicate HCP detection across multiple sponsors (prevents a doctor from being double-booked by both Pfizer and Novartis for the same night — a major TİTCK audit red flag!).
      - Instant companion detection: if `Companion Name IS NOT NULL`, the reservation is automatically configured with `Room Occupancy = 2 Adults` and the `Refakatçi Farkı` split rule is armed on Window 2.
 
@@ -213,9 +213,9 @@ When a major medical society (e.g., *Türk Kardiyoloji Derneği*) contracts Narv
 
 ### 2.3 Speaker, Faculty & VIP Logistics Matrix (*Konuşmacı & Oturum Başkanı Operasyonu*)
 
-Medical congress success depends on flawless execution for the 40–80 scientific speakers (*Konuşmacılar*), session chairs (*Oturum Başkanları*), and society board members (*Dernek Yönetim Kurulu*). Panoptes provides a dedicated **Faculty & VIP Command Matrix**:
+Medical congress success depends on flawless execution for the 40–80 scientific speakers (*Konuşmacılar*), session chairs (*Oturum Başkanları*), and society board members (*Dernek Yönetim Kurulu*). Panoptesh provides a dedicated **Faculty & VIP Command Matrix**:
 
-| Logistics Stage | Operational Requirement | Panoptes Automated Execution |
+| Logistics Stage | Operational Requirement | Panoptesh Automated Execution |
 | :--- | :--- | :--- |
 | **1. Airport Transfer Clustering** | Faculty arriving at Esenboğa (ESB) or Sabiha Gökçen (SAW) for transport to Bolu (Narven) must be grouped by flight arrival window (`±30 min`) or assigned VIP Vito vans. | Flight API (`FlightAware / OAG`) tracks live landing times; automatically re-clusters shuttle manifests if a flight is delayed `>45 min` and alerts the Transfer Coordinator. |
 | **2. Express Curbside Check-In** | Speakers arriving 45 minutes before their session cannot wait in a 100-person reception queue. | Mobile Curbside Check-In tablet pre-encodes keycards inside a `VIP Speaker Welcome Envelope` + prints Congress Faculty Badge; luggage is tagged directly to room or stored in the **Speaker Lounge Cloakroom**. |
@@ -237,7 +237,7 @@ In legacy systems, sales managers either:
 - Forget to block the indoor ballroom (leading to catastrophic double-selling when another corporate group books the ballroom and it rains on the wedding day), OR
 - Block the indoor ballroom as a second standard event, artificially inflating revenue forecasts by `200%` and confusing the kitchen/banquet staff.
 
-#### Panoptes Weather Backup Dual-Hold State Machine
+#### Panoptesh Weather Backup Dual-Hold State Machine
 
 ```
                      ┌──────────────────────────────────────────────────────────┐
@@ -277,7 +277,7 @@ In legacy systems, sales managers either:
 
 1. **Zero Forecast Distortion**: Events in `WEATHER_SHADOW_HOLD` status lock the physical space in the Function Diary (`Hard Conflict` against any other definite or tentative booking) while contributing **`0.00 TRY` and `0 Pax`** to revenue, food purchase, and casual labor forecasts.
 2. **Pre-Engineered Dual Floor Plans**: Both the Outdoor Lawn layout (e.g., 45 tables of 10 around a grass dance floor) and the Indoor Ballroom layout (e.g., 45 tables of 10 around the central chandelier with pillar sightline avoidance) are mapped in advance so the Banquet Captain never improvises table numbering on wedding morning.
-3. **`T-24h` Statutory Cutoff & Force Majeure Waiver**: If the couple insists on keeping the Outdoor Lawn despite a `>60%` precipitation forecast at `T-24h`, Panoptes requires the couple's digital signature on the **Outdoor Weather Liability Addendum**, specifying the exact emergency teardown/relocation surcharge if the setup crew must move 450 chairs, linens, and sound arrays twice on event day.
+3. **`T-24h` Statutory Cutoff & Force Majeure Waiver**: If the couple insists on keeping the Outdoor Lawn despite a `>60%` precipitation forecast at `T-24h`, Panoptesh requires the couple's digital signature on the **Outdoor Weather Liability Addendum**, specifying the exact emergency teardown/relocation surcharge if the setup crew must move 450 chairs, linens, and sound arrays twice on event day.
 
 ---
 
@@ -296,7 +296,7 @@ Turkish weddings typically contract 6 to 10 months in advance, with a formal **M
      - E.g., *"Swap regular pilaf for almond inner pilaf (`Bademli İç Pilav`), reduce garlic in Haydari, keep Dana Antrikot at 220g cooked weight, sauce served on the side."*
    - High-resolution photos of the approved plates are captured and embedded directly into the **Master BEO Recipe Card**.
 3. **Multi-Depot BOM (Bill of Materials) Cost & Upcharge Calculation**:
-   - Each swap (e.g., replacing standard rice pilaf with pine-nut/almond pilaf) queries the **Panoptes Multi-Depot Recipe Engine** in real time:
+   - Each swap (e.g., replacing standard rice pilaf with pine-nut/almond pilaf) queries the **Panoptesh Multi-Depot Recipe Engine** in real time:
      - Calculates exact raw ingredient delta per plate (`+85.00 TRY/pax` cost, `+160.00 TRY/pax` sell price).
      - Generates an immediate **Tasting Upcharge Addendum** signed on the tablet by the couple before leaving the tasting table.
      - Locks the final BOM quantities into the Central Kitchen's procurement schedule for `T-5 days`.
@@ -307,11 +307,11 @@ Turkish weddings typically contract 6 to 10 months in advance, with a formal **M
 
 In Turkish wedding culture, the **Takı Merasimi** (pinning of gold coins — *Çeyrek, Yarım, Tam, Cumhuriyet Altını*, 22k gold bracelets *Bilezik*, and cash envelopes in TRY/EUR/USD) frequently accumulates **2,000,000 TRY to 15,000,000+ TRY** in liquid physical bearer assets inside the ballroom within a 45-minute window.
 
-Disputes, misplaced bags, or internal/external theft around the wedding gold bag (*Takı Kesesi / Takı Sandığı*) are the single highest-severity operational risk in Turkish hotel banqueting. Panoptes enforces a strict **Zero-Trust Dual-Custody Gold Safe Protocol**:
+Disputes, misplaced bags, or internal/external theft around the wedding gold bag (*Takı Kesesi / Takı Sandığı*) are the single highest-severity operational risk in Turkish hotel banqueting. Panoptesh enforces a strict **Zero-Trust Dual-Custody Gold Safe Protocol**:
 
 ```
 ====================================================================================================
-           PANOPTES DUAL-CUSTODY WEDDING JEWELRY & GOLD SAFE PROTOCOL (TAKI KASASI)
+           PANOPTESH DUAL-CUSTODY WEDDING JEWELRY & GOLD SAFE PROTOCOL (TAKI KASASI)
 ====================================================================================================
 
  [STEP 1: PRE-EVENT TRUSTEE NOMINATION (T-24h)]
@@ -325,7 +325,7 @@ Disputes, misplaced bags, or internal/external theft around the wedding gold bag
   • NOTE: The hotel NEVER counts individual gold coins or cash inside the bag (Strict "Sealed
     Container Custody / Kapalı Zarf ve Mühürlü Çanta Muhafazası" legal status).
   • Security Bag Barcode (e.g., ` SEAL-TR-2026-008941 `) + Gross Weight on Digital Scale (e.g., `4,185g`)
-    + Macro Photo of intact seal strip are recorded in Panoptes Mobile App.
+    + Macro Photo of intact seal strip are recorded in Panoptesh Mobile App.
           │
           ▼
  [STEP 3: ARMED ESCORT & DUAL-KEY VAULT DEPOSIT]
@@ -359,7 +359,7 @@ Weddings and galas routinely bring 15–40 external personnel onto the resort pr
      - **Crew Meal (*Ekip Yemeği*) Count**: Tracks exact number of vendor meals (`Kumanya / Personel Yemeği` vs. discounted BEO crew menu) billed to the couple's folio so external photographers and band members do not raid the main wedding buffet.
 2. **Music Copyright (*MESAM / MSG / MÜ-YAP / Müyorbir*) Compliance Tracker**:
    - Under Turkish Law No. 5846 (*Fikir ve Sanat Eserleri Kanunu*), venues and event organizers face police/municipal raids and criminal/civil penalties for unlicensed public performance of copyrighted music.
-   - Panoptes tracks both the **Venue Annual Blanket License** and any **External Orchestra/DJ Performance Clearance Certificate (*Telif Muvafakatnamesi*)**, holding event final check-in approval until the certificate or contract indemnity clause is archived.
+   - Panoptesh tracks both the **Venue Annual Blanket License** and any **External Orchestra/DJ Performance Clearance Certificate (*Telif Muvafakatnamesi*)**, holding event final check-in approval until the certificate or contract indemnity clause is archived.
 
 ---
 
@@ -438,9 +438,9 @@ The most frequent B2B operational dispute in Turkish hospitality occurs during h
 2. On Thursday, the tour operator pushes 8 new reservations for that exact room type and date range, claiming: *"Your Stop-Sale email went to spam / Our contracting specialist was on leave / According to our contract, Stop-Sales take effect 24 hours after written acknowledgement, and we never acknowledged it!"*
 3. The hotel is now 8 rooms overbooked and forced to "walk" guests or upgrade them for free to VIP villas.
 
-#### Panoptes Cryptographic Stop-Sale Broadcast & Grace-Window Engine
+#### Panoptesh Cryptographic Stop-Sale Broadcast & Grace-Window Engine
 
-Panoptes eliminates Stop-Sale disputes through a **4-Channel Deterministic Broadcast & Counter-Signature State Machine**:
+Panoptesh eliminates Stop-Sale disputes through a **4-Channel Deterministic Broadcast & Counter-Signature State Machine**:
 
 ```
   [REVENUE MANAGER ISSUES STOP-SALE: Standard Room | Aug 14-17 | Target: ETS, Jolly, Setur, TUI]
@@ -472,7 +472,7 @@ Panoptes eliminates Stop-Sale disputes through a **4-Channel Deterministic Broad
 ```
 
 1. **Per-Contract Grace Window & Buffer Cap**: Each tour operator contract specifies `stop_sale_grace_hours` (e.g., `0 hours` for direct API-connected operators, `4 hours` or `12 hours` for manual extranet operators) and `grace_window_max_rooms` (e.g., max `2 rooms` during grace window to prevent an agency from dumping 30 fake bookings the moment they receive a Stop-Sale alert!).
-2. **Retroactive Modification Guard**: If an agency takes a reservation booked *before* the Stop-Sale and attempts to change the guest name (`Name Change / İsim Değişikliği`) or extend the stay dates *after* the Stop-Sale effective timestamp, Panoptes detects the `original_guest_name_hash` mismatch and rejects the disguised new booking!
+2. **Retroactive Modification Guard**: If an agency takes a reservation booked *before* the Stop-Sale and attempts to change the guest name (`Name Change / İsim Değişikliği`) or extend the stay dates *after* the Stop-Sale effective timestamp, Panoptesh detects the `original_guest_name_hash` mismatch and rejects the disguised new booking!
 
 ---
 
@@ -482,7 +482,7 @@ Panoptes eliminates Stop-Sale disputes through a **4-Channel Deterministic Broad
 Cultural tours, thermal cure buses, and senior group tours arriving at Narven in 45-seater Mercedes Travego/Tourismo coaches require specific statutory and contractual handling for the **Bus Driver (*Kaptan*)** and **Licensed Tour Guide (*Rehber*)**:
 - **Quota Calculation**:
   - E.g., `"For every 20 paying adult guests, 1 Single Driver Room (Kaptan Odası) is 100% Free of Charge (FOC); for 35+ paying adults, 1 Single Driver + 1 Single Guide Room are FOC."`
-  - If the group drops to 16 paying adults at check-in, Panoptes automatically downgrades the Driver Room from `100% FOC` to the contracted `50% Discounted Crew Tariff` and posts the difference to the Agency Master or Tour Leader folio.
+  - If the group drops to 16 paying adults at check-in, Panoptesh automatically downgrades the Driver Room from `100% FOC` to the contracted `50% Discounted Crew Tariff` and posts the difference to the Agency Master or Tour Leader folio.
 - **Dedicated Crew Wing Assignment**: Automatically assigns `Kaptan Odası` from quiet ground/lower-floor crew rooms (`Kaptan Katı`) away from noisy wedding ballrooms so the driver gets legally mandated highway rest hours, while still registering the driver in the **Turkish National Police KBS (*Kimlik Bildirim Sistemi*)** as a staying guest.
 - **Statutory Tax Handling (`Konaklama Vergisi` & Self-Consumption VAT)**: Correctly flags whether the FOC crew room is bundled inside the commercial group package cost base (no separate invoice line) or treated as `Bedelsiz Hizmet`.
 
@@ -491,7 +491,7 @@ Turkish domestic operators price family rooms using fractional age brackets eval
 - `Baby (Bebek)`: `0.00 – 1.99 years` -> `100% Free` (Crib auto-dispatched to Housekeeping).
 - `1st Child (1. Çocuk)`: `2.00 – 12.99 years` -> `100% Free` when sharing with 2 paying adults.
 - `2nd Child (2. Çocuk)`: `2.00 – 5.99 years` -> `100% Free`; `6.00 – 12.99 years` -> `50% of Per-Person Adult Rate`.
-- **Age Misrepresentation Catch at Check-In (*Yaş Farkı Yakalama*)**: If an agency books a child as `11 years old` (Free), and at check-in the KBS ID scan reveals the child turned `13 years old` two months ago, Panoptes immediately calculates the **Child-to-Adult Rate Supplement (`Çocuk Yaş Farkı Faturası`)** and prompts the Front Desk agent to collect the difference from the guest or generate an instant Agency Debit Memo (`ADM`).
+- **Age Misrepresentation Catch at Check-In (*Yaş Farkı Yakalama*)**: If an agency books a child as `11 years old` (Free), and at check-in the KBS ID scan reveals the child turned `13 years old` two months ago, Panoptesh immediately calculates the **Child-to-Adult Rate Supplement (`Çocuk Yaş Farkı Faturası`)** and prompts the Front Desk agent to collect the difference from the guest or generate an instant Agency Debit Memo (`ADM`).
 
 #### 3. Stacked Spoil/Offer Combinability Matrix (*Aksiyon Birleştirme Matrisi*)
 A single reservation might qualify for:
@@ -499,7 +499,7 @@ A single reservation might qualify for:
 - `Long Stay (Uzun Konaklama)`: Stay 7 Nights, Pay 6 Nights (`7=6`)
 - `Thermal Repeat Guest`: 5% Loyalty Discount
 
-If applied naively as additive (`30% + 14.28% + 5% = 49.28%`), the hotel loses massive margin. Panoptes enforces an explicit **Combinability & Compounding DAG**:
+If applied naively as additive (`30% + 14.28% + 5% = 49.28%`), the hotel loses massive margin. Panoptesh enforces an explicit **Combinability & Compounding DAG**:
 - **Mutually Exclusive vs. Combinable Matrix**: Defines pairwise compatibility (`EB1` is combinable with `7=6`, but `7=6` is NOT combinable with `Senior Citizen 10%`).
 - **Sequential Compounding Formula**: Discounts apply multiplicatively in priority sequence after deducting the free night(s) from the lowest-rated season night:
   $$P_{\text{net}} = \left(\sum_{d \notin \text{FreeNights}} R_d\right) \times (1 - d_{\text{EB}}) \times (1 - d_{\text{Loyalty}})$$
@@ -508,11 +508,11 @@ If applied naively as additive (`30% + 14.28% + 5% = 49.28%`), the hotel loses m
 
 ## Section 5: 8 Production PostgreSQL Tables & Retrospective Architectural Reasoning
 
-Below is the complete, production-grade PostgreSQL DDL powering the Panoptes MICE, TİTCK Medical Congress, Turkish Wedding, and B2B Tour Operator Contracting engine.
+Below is the complete, production-grade PostgreSQL DDL powering the Panoptesh MICE, TİTCK Medical Congress, Turkish Wedding, and B2B Tour Operator Contracting engine.
 
 ```sql
 -- =============================================================================
--- PANOPTES ENTERPRISE ERP: MICE, TİTCK CONGRESS, WEDDING & B2B CONTRACTING DDL
+-- PANOPTESH ENTERPRISE ERP: MICE, TİTCK CONGRESS, WEDDING & B2B CONTRACTING DDL
 -- Target Engine: PostgreSQL 16+ (Strict Multi-Property & Audit-Compliant Schema)
 -- =============================================================================
 
@@ -844,13 +844,13 @@ CREATE INDEX idx_b2b_stopsale_lookup ON b2b_stopsale_acknowledgements(property_i
 
 1. **Zero-Leakage TİTCK Compliance by Construction**:
    - In legacy PMS/S&C stacks (Opera, ElektraWeb), TİTCK compliance relies on front-desk clerks remembering *not* to route a spouse supplement or minibar charge to a Pharma Master folio. Under check-out pressure with 350 doctors departing simultaneously after the Sunday closing session, human routing errors happen on every single congress, forcing the PCO and hotel accounting team to spend 2 weeks voiding and re-issuing GİB e-Fatura documents.
-   - By embedding `mice_titck_compliance_rules` and `mice_congress_subblocks` directly into the Night Audit and POS posting pipeline, Panoptes enforces a **deterministic mathematical split** (`Window 1: Single Scientific Rate` vs. `Window 2: Companion Delta + Room Upgrade + Blacklisted SKUs`) at transaction time.
+   - By embedding `mice_titck_compliance_rules` and `mice_congress_subblocks` directly into the Night Audit and POS posting pipeline, Panoptesh enforces a **deterministic mathematical split** (`Window 1: Single Scientific Rate` vs. `Window 2: Companion Delta + Room Upgrade + Blacklisted SKUs`) at transaction time.
 
 2. **Solving the Outdoor/Indoor Wedding Revenue & Inventory Paradox**:
    - Properties like **Narven Termal Kasaba** sell high-margin forest/lakeside weddings (`Kır Düğünü`) that always require an indoor ballroom backup (`B Planı`). By introducing `mice_weather_backup_holds` with a strict `CHECK (shadow_revenue_forecast_try = 0.00)` constraint and dual pre-built floor plans, the hotel prevents accidental double-booking of the indoor ballroom without polluting the CFO's revenue forecast or the Executive Chef's raw food purchase orders.
 
 3. **Eliminating Wedding Gold Safe Liability (`Çift Anahtarlı Takı Kasası`)**:
-   - By combining serialized tamper-evident bag barcodes, digital gram-scale verification (`release_gross_weight_grams = bag_gross_weight_grams`), dual OTP/biometric custody, and automatic ONVIF VMS camera bookmarking inside `mice_wedding_custody_safes`, Panoptes transforms the highest-liability moment of a Turkish wedding into an auditable, zero-dispute banking-grade custody workflow.
+   - By combining serialized tamper-evident bag barcodes, digital gram-scale verification (`release_gross_weight_grams = bag_gross_weight_grams`), dual OTP/biometric custody, and automatic ONVIF VMS camera bookmarking inside `mice_wedding_custody_safes`, Panoptesh transforms the highest-liability moment of a Turkish wedding into an auditable, zero-dispute banking-grade custody workflow.
 
 4. **Automating the Turkish Tour Operator Advance & Stop-Sale Lifecycle**:
    - Domestic tour operator contracting (`ETS, Jolly, Setur, Tatilbudur`) is a working-capital financing instrument as much as a distribution channel. `b2b_agency_advance_amortization` tracks the exact per-invoice recoupment equation ($\min(B_{t-1}, I_t \times \alpha)$) alongside GİB *Kur Farkı* (FX difference) invoicing, while `b2b_stopsale_acknowledgements` pairs instant Sejour/Paximum XML push hashes with portal counter-signatures and grace-window buffer caps — ending the era of disputed post-Stop-Sale overbookings.

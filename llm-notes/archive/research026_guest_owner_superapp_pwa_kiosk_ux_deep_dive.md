@@ -1,4 +1,4 @@
-# Research 026: Guest & Timeshare Owner Mobile Super-App (PWA + Native), Self-Service Check-In/Wristband Kiosk & In-Room Smart TV UX Deep-Dive (`Panoptes Campus Experience Layer`)
+# Research 026: Guest & Timeshare Owner Mobile Super-App (PWA + Native), Self-Service Check-In/Wristband Kiosk & In-Room Smart TV UX Deep-Dive (`Panoptesh Campus Experience Layer`)
 
 **Target Deployment**: Narven Termal Kasaba (Bolu, Turkey — 450,000 m² Forest & Thermal Resort Campus, 1,200+ Residential Apartments/Villas, 48,000+ Fractional Deed Owners, 3,500+ Peak Daily Campus Population)  
 **Architectural Scope**: Unified Multi-Persona Mobile Super-App (`Guest Mode`, `Devremülk Owner Mode`, `Thermal FTR Patient Mode`), Lobby Self-Service Kiosk (`KIOSK-01..04` with MRZ/NFC ID Scanner + DESFire EV3 Wristband Dispenser), and In-Room Smart TV / Villa Tablet UX (`IPTV-01..05`).
@@ -9,7 +9,7 @@
 
 No single off-the-shelf hospitality guest app, digital check-in wrapper, or timeshare portal handles the convergence of **high-density family resort operations**, **closed-loop NFC wristband wallets with child guardrails**, **450-hectare electric buggy hailing**, **variable-weight campus supermarket delivery**, **medical balneotherapy (`Termal Kür`) scheduling**, and **Turkish Condominium Law (`KMK 634`) fractional deed & sub-metered utility management**.
 
-| # | Capability / Feature Domain | Disney My Disney Experience (MagicBand+) | Canary / Duve / Akia | Marriott Bonvoy / Hilton Honors | MVC / DVC Owner Portals | ElektraWeb Guest App | **Panoptes Super-App, Kiosk & IPTV** |
+| # | Capability / Feature Domain | Disney My Disney Experience (MagicBand+) | Canary / Duve / Akia | Marriott Bonvoy / Hilton Honors | MVC / DVC Owner Portals | ElektraWeb Guest App | **Panoptesh Super-App, Kiosk & IPTV** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **A** | **IDENTITY, PRE-ARRIVAL & ACCESS** | | | | | | |
 | 1 | Multi-Persona Context Switcher (`Hotel Guest` ↔ `Devremülk Owner` ↔ `Thermal Patient`) | ❌ | ❌ | ⚠️ Basic | ⚠️ Web-only | ❌ | ✅ **Native 1-Tap Persona Switcher + Unified Family Graph** |
@@ -70,7 +70,7 @@ No single off-the-shelf hospitality guest app, digital check-in wrapper, or time
 
 ## 2. Mode A — Pre-Arrival, Mobile Check-In, Family Companion Onboarding & Gate ANPR Pass
 
- Mode A activates automatically via deep-link SMS/WhatsApp (`https://app.narven.com.tr/stay/{ulid}`) **72 hours before check-in** (or immediately upon booking for last-minute arrivals) and works seamlessly as an installable **PWA** (zero App Store friction for transient hotel guests) or inside the native **iOS/Android Panoptes Super-App** (preferred by returning *Devremülk* owners).
+ Mode A activates automatically via deep-link SMS/WhatsApp (`https://app.narven.com.tr/stay/{ulid}`) **72 hours before check-in** (or immediately upon booking for last-minute arrivals) and works seamlessly as an installable **PWA** (zero App Store friction for transient hotel guests) or inside the native **iOS/Android Panoptesh Super-App** (preferred by returning *Devremülk* owners).
 
 ### 2.1 Screen `APP-01`: Pre-Arrival Countdown & Smart Arrival Planner
 
@@ -109,7 +109,7 @@ No single off-the-shelf hospitality guest app, digital check-in wrapper, or time
 #### Field-Level Validation Rules & Edge Cases (`APP-01`)
 1. **Smart Arrival Planner & KNX Pre-Heat Trigger**:
    - **Fields**: `estimated_arrival_time` (`TIME`, 15-min increments from `08:00` to `23:45`), `target_hvac_temp_c` (`NUMERIC(3,1)`, step `0.5°C`, clamped strictly to `19.0°C .. 25.0°C`).
-   - **Automation Rule**: A background job evaluates `MIN(estimated_arrival_time - INTERVAL '90 minutes', actual_geofence_25km_crossing)`. If the room's housekeeping status in `pms_rooms` is `INSPECTED` or `CLEAN`, Panoptes publishes an MQTT command to `panoptes/knx/{block}/{unit}/hvac/setpoint` switching the room from `ECO_STANDBY (16.0°C)` to `COMFORT_PREHEAT (target_hvac_temp_c)`.
+   - **Automation Rule**: A background job evaluates `MIN(estimated_arrival_time - INTERVAL '90 minutes', actual_geofence_25km_crossing)`. If the room's housekeeping status in `pms_rooms` is `INSPECTED` or `CLEAN`, Panoptesh publishes an MQTT command to `panoptesh/knx/{block}/{unit}/hvac/setpoint` switching the room from `ECO_STANDBY (16.0°C)` to `COMFORT_PREHEAT (target_hvac_temp_c)`.
    - **Edge Case — Early Arrival (`< 15:00`)**: If the user selects an ETA prior to `14:00`, an inline banner warns: *"Standart daire teslim saatimiz 15:00'tir. Daireniz erken hazır olursa cep telefonunuza bildirim gönderilecektir. Bu sürede tesis havuzlarımızı ve sosyal alanlarımızı Dijital Giriş Kartınız ile hemen kullanabilirsiniz."*
 2. **Main Gate ANPR License Plate Registration**:
    - **Normalization & Validation**: Input strips whitespace and uppercases characters (`34 abc 123` → `34ABC123`). Validates against Turkish standard format (`^(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}[0-9]{2,4}$`) OR toggles a `Foreign Plate (Yabancı Plaka)` checkbox allowing `^[A-Z0-9-]{4,12}$`.
@@ -161,7 +161,7 @@ Under **Turkish Identity Notification Law No. 1774 (*Kimlik Bildirme Kanunu*)**,
    - **Step 2 (NFC Read on Native iOS/Android)**: Prompts user to hold their Turkish ID Card (*T.C. Kimlik Kartı*) or e-Passport to the back of the phone, reading `DG1` (biographic data) and `DG2` (high-res facial photo) and verifying the **Passive Authentication (`SOD`)** digital signature issued by the Republic of Turkey (`CSCA`).
    - **Step 3 (Mathematical & Registry Check)**: Executes `fn_tckn_is_valid(tckn)` (10th digit `((odd_sum * 7) - even_sum) % 10`, 11th digit `sum(first_10) % 10`, non-zero first digit) and caches verified companions in the encrypted **Family Identity Vault** (`app_family_companion_vault`) so returning *Devremülk* owners never have to re-scan their children's IDs on subsequent visits.
 2. **Automatic Child-Bracket Age Verification & Anti-Leakage Guardrail**:
-   - Upon scanning a child's ID, Panoptes computes exact age as of `check_in_date`:
+   - Upon scanning a child's ID, Panoptesh computes exact age as of `check_in_date`:
      $$\text{Age}_{\text{exact}} = \text{floor\_months}(\text{check\_in\_date} - \text{birth\_date}) / 12$$
    - If a booking was made claiming `2 Adults + 1 Infant (0-1.99 Free) + 1 Child (6-11.99 Free)`, and the scanned ID reveals the second child is actually **13.2 years old** (`Adult Rate Bracket`), the app **does not hard-crash check-in**. Instead, it presents a transparent **Rate Delta Resolution Modal**:
      - *"Taranan kimlik bilgisine göre Emir Hürulaş konaklama tarihinde 13 yaşındadır (Yetişkin Dilimi). Günlük 850 TRY yarım pansiyon farkı (Toplam: 3,400 TRY) oda folyonuza yansıtılarak işleminiz tamamlanacaktır."*
@@ -210,10 +210,10 @@ Every occupant wears a waterproof silicone **MIFARE DESFire EV3** wristband. Par
 
 #### Wristband Wallet Architecture & Security Guarantees (`APP-03`)
 - **Sub-Second Freeze / Unfreeze (`❄️ BİLEKLİĞİ ANINDA DONDUR`)**:
-  - Tapping **Freeze** invokes `PATCH /api/v1/wristbands/{wristband_uid}/status` (`FROZEN_BY_PARENT`), which writes immediately to PostgreSQL and broadcasts a high-priority Redis Pub/Sub invalidation event (`wristband:blacklist:{uid}`) to all Simpra/Panoptes POS terminals, Arcade readers, and Turnstile controllers across the campus in `<250ms`.
+  - Tapping **Freeze** invokes `PATCH /api/v1/wristbands/{wristband_uid}/status` (`FROZEN_BY_PARENT`), which writes immediately to PostgreSQL and broadcasts a high-priority Redis Pub/Sub invalidation event (`wristband:blacklist:{uid}`) to all Simpra/Panoptesh POS terminals, Arcade readers, and Turnstile controllers across the campus in `<250ms`.
   - **Door Lock Safety Rule**: Freezing a child's wristband immediately blocks **all monetary spending** (`POS`, `Arcade`, `Vending`, `Market`), **but preserves `Apartment Door Entry` and `Mini Club Custody Identification`** unless the parent explicitly selects *"Kalıcı Kayıp - Kapı Yetkisini de İptal Et"* (so a child who temporarily misplaced and found their wristband isn't locked out in the corridor in a bathrobe).
 - **Outlet Category Guardrails**:
-  - Every revenue center in Panoptes is tagged with a `campus_spend_category` (`ARCADE_GAMES`, `KASABA_MARKET`, `VITAMIN_CAFE`, `FINE_DINING`, `MEDICAL_SPA`, `EQUIPMENT_RENTAL`). When a child taps their wristband at an Arcade reader or POS terminal, the pre-authorization stored procedure checks:
+  - Every revenue center in Panoptesh is tagged with a `campus_spend_category` (`ARCADE_GAMES`, `KASABA_MARKET`, `VITAMIN_CAFE`, `FINE_DINING`, `MEDICAL_SPA`, `EQUIPMENT_RENTAL`). When a child taps their wristband at an Arcade reader or POS terminal, the pre-authorization stored procedure checks:
     1. `wristband.status = 'ACTIVE'`
     2. `outlet.campus_spend_category = ANY(wristband.allowed_categories)`
     3. `wristband.spent_today_try + tx_amount <= wristband.daily_limit_try`
@@ -338,7 +338,7 @@ Because Narven apartments and villas have full kitchens and dining tables, *Kasa
 
 #### Variable-Weight Settlement & Corridor Tray Clearance (`APP-06`)
 1. **Variable-Weight Butcher/Deli Mathematical Flow**:
-   - When a guest orders `0.500 kg` of *Bolu Köy Sucuğu* at `760 TRY/kg` (`380.00 TRY`), Panoptes places a **folio pre-authorization hold** for `380.00 * 1.15 = 437.00 TRY`.
+   - When a guest orders `0.500 kg` of *Bolu Köy Sucuğu* at `760 TRY/kg` (`380.00 TRY`), Panoptesh places a **folio pre-authorization hold** for `380.00 * 1.15 = 437.00 TRY`.
    - The Market Picker weighs the sliced package on the Bizerba/Digi network scale, printing a **GS1-128 weight-embedded barcode (`28iiiiiiwwwwc`)** for `0.486 kg`.
    - Scanning the barcode into the Picker Handheld App automatically releases the `437.00 TRY` hold and posts the exact fiscal charge (`0.486 * 760 = 369.36 TRY`) to the room folio and GİB e-Arşiv invoice.
 2. **Allergen Auto-Filter & 1-Tap *"Clear My Corridor Tray"***:
@@ -565,7 +565,7 @@ Located in the Narven Main Reception Lobby (`4 Dual-Screen 32" Portrait Touch Ki
 
 ### 5.2 In-Room Smart TV & Villa Tablet UX (`IPTV-01..05`)
 
-Every apartment living room features a **55" Samsung/LG Hospitality Smart TV** running the Panoptes WebOS/Tizen HTML5 Client:
+Every apartment living room features a **55" Samsung/LG Hospitality Smart TV** running the Panoptesh WebOS/Tizen HTML5 Client:
 
 | Screen ID | Screen Title | Core Functional Capabilities & Privacy Guardrails |
 | :--- | :--- | :--- |
@@ -581,7 +581,7 @@ Every apartment living room features a **55" Samsung/LG Hospitality Smart TV** r
 
 ```sql
 -- =============================================================================
--- PANOPTES SUPER-APP, KIOSK & OWNER PORTAL SCHEMA (PostgreSQL 16+)
+-- PANOPTESH SUPER-APP, KIOSK & OWNER PORTAL SCHEMA (PostgreSQL 16+)
 -- =============================================================================
 
 -- 1. Unified App Sessions & Multi-Persona Context Switcher

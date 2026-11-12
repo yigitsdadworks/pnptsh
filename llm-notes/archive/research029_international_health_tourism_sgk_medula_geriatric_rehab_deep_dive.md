@@ -1,6 +1,6 @@
 # Research 029: International Health Tourism (*USHAŞ / Ministry of Health USS*), SGK *Medula* FTR, Geriatric Long-Stay Rehabilitation & Bolu High-Altitude Professional Sports Team Camp Architecture
 
-**Target Platform**: Panoptes Enterprise Hospitality, Timeshare (`Devremülk`), Thermal Medical Spa & Multi-Depot ERP (**Ashvin Clinical, Health Tourism & Pro Sports Suite**)  
+**Target Platform**: Panoptesh Enterprise Hospitality, Timeshare (`Devremülk`), Thermal Medical Spa & Multi-Depot ERP (**Ashvin Clinical, Health Tourism & Pro Sports Suite**)  
 **Flagship Deployment**: **Narven Termal Kasaba (Bolu, Turkey)** — 450,000 m² Mixed-Use Thermal Resort, Physical Therapy & Rehabilitation (*Fizik Tedavi ve Rehabilitasyon — FTR*) Medical Center, Geriatric Assisted-Living Villas, and High-Altitude (`850m–1,400m`) FIFA-Standard Pro Sports Camp Complex.  
 **Regulatory & Technical Scope**:
 1. **International Health Tourism (*Uluslararası Sağlık Turizmi Yetki Belgesi*)**: Turkish VAT Exemption (`KDV Kanunu Madde 13/l` — `0% KDV` via GİB Exemption Code `351`), 80% Corporate Tax Deduction (`KVK Madde 10/1-ğ`), `P2-D02` Strict Medical vs. Hospitality Folio Split, and USHAŞ (*Uluslararası Sağlık Hizmetleri A.Ş.*) patient tracking.
@@ -15,7 +15,7 @@
 
 Existing software forces a hybrid destination like Narven Termal Kasaba to stitch together **five disconnected silos**: a generic clinic CRM (**Pabau**), an aesthetic spa manager (**Zenoti**), a European thermal scheduler (**TAC**), a monolithic Turkish hospital system (**Sisoft / Fonet / Mia-Med HBYS**), and an elite sports team platform (**Teamworks / Smartabase**). None of these natively link to the hotel PMS folio, Turkish GİB e-Invoice (`351 İstisna`), housekeeping laundry hardware, or kitchen KDS terminals.
 
-| # | Capability / Architectural Dimension | Pabau Clinic CRM | Zenoti Medical | TAC Reservation Assistant | Sisoft / Fonet / Mia-Med (Turkish HBYS) | Teamworks / Smartabase (Pro Sports Ops) | **Panoptes Ashvin Clinical, Health Tourism & Sports Suite** |
+| # | Capability / Architectural Dimension | Pabau Clinic CRM | Zenoti Medical | TAC Reservation Assistant | Sisoft / Fonet / Mia-Med (Turkish HBYS) | Teamworks / Smartabase (Pro Sports Ops) | **Panoptesh Ashvin Clinical, Health Tourism & Sports Suite** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A** | **International Health Tourism & Turkish Tax Compliance** | | | | | | |
 | 1 | `KDV Md. 13/l` (`0% VAT`) Foreign Patient Eligibility Gate Engine | ❌ None | ❌ None | ❌ None | ⚠️ Manual Flag | ❌ None | ✅ **Hard Document & Residency Gate (`>6m` abroad + Entry Stamp)** |
@@ -73,7 +73,7 @@ However, the Turkish Revenue Administration (*Gelir İdaresi Başkanlığı — 
 
 ### 2.1 `KDV Kanunu Madde 13/l` (`0% VAT` / GİB Code `351`) & `P2-D02` Compliance Engine
 
-Before the Panoptes Folio Engine permits any charge line item to be billed at **`0% KDV` under GİB Exemption Code `351` (*İstisna Olmayan Diğer / Yabancılara Verilen Sağlık Hizmetleri*)**, the **Health Tourism Compliance Gate** executes a deterministic **4-Point Verification Pipeline**:
+Before the Panoptesh Folio Engine permits any charge line item to be billed at **`0% KDV` under GİB Exemption Code `351` (*İstisna Olmayan Diğer / Yabancılara Verilen Sağlık Hizmetleri*)**, the **Health Tourism Compliance Gate** executes a deterministic **4-Point Verification Pipeline**:
 
 ```mermaid
 flowchart TD
@@ -93,14 +93,14 @@ flowchart TD
 #### The 4 Mandatory Statutory Gates (`P2-D02` Invariant)
 1. **Gate 1 — Foreign Nationality & Non-Resident Status (`Yabancı Uyruklu ve Türkiye'de Yerleşik Olmama`)**:
    - The patient must hold a non-Turkish passport (`passport_country_iso3 != 'TUR'`). Dual citizens holding a Turkish Republic ID (`TCKN`) or Blue Card (*Mavi Kart*) holders residing in Turkey are ineligible.
-   - Per the Income Tax Law (*Gelir Vergisi Kanunu Madde 4*), any individual who stays in Turkey continuously for **more than 6 months (`183 days`) within a calendar year** is deemed resident in Turkey (*Türkiye'de yerleşmiş sayılır*) unless present solely for temporary medical treatment or detention. Panoptes calculates cumulative stay days from passport entry/exit stamps and blocks `0% KDV` if non-medical residency exceeds 183 days.
+   - Per the Income Tax Law (*Gelir Vergisi Kanunu Madde 4*), any individual who stays in Turkey continuously for **more than 6 months (`183 days`) within a calendar year** is deemed resident in Turkey (*Türkiye'de yerleşmiş sayılır*) unless present solely for temporary medical treatment or detention. Panoptesh calculates cumulative stay days from passport entry/exit stamps and blocks `0% KDV` if non-medical residency exceeds 183 days.
 2. **Gate 2 — Passport Border Entry Verification (`Pasaport Giriş Kaşesi / Emniyet KBS Kaydı`)**:
    - A high-resolution scan of the passport biographical page **and** the Turkish Directorate General of Migration Management (*Göç İdaresi / Emniyet*) **border entry stamp (`Giriş Kaşesi`)** (or bilateral National ID entry slip `*Giriş-Çıkış Formu*` for eligible countries like Germany/Georgia) must be attached to `med_health_tourism_dossiers` with a SHA-256 document hash.
    - The system cross-checks `entry_date <= treatment_start_date` and ensures the entry timestamp matches the automated Police Identity Notification System (*KBS — Kimlik Bildirim Sistemi*) transmission.
 3. **Gate 3 — Active Ministry of Health *Uluslararası Sağlık Turizmi Yetki Belgesi* Check**:
    - The operating entity (e.g., *Narven Fizik Tedavi ve Rehabilitasyon Merkezi*) must hold an active `Yetki Belgesi` license number (`USHAS-YB-XXXX`) stored in the tenant configuration table. If `license_expiry_date < CURRENT_DATE` or `license_status != 'ACTIVE'`, the folio engine hard-blocks GİB Code `351` across all terminals.
 4. **Gate 4 — Mandatory Invoice Separation (`P2-D02`: Clinical `0% VAT` vs. Hospitality `10%/20% VAT`)**:
-   - When a foreign patient purchases a **14-Night All-Inclusive Post-Stroke Thermal Rehabilitation Package (`€4,200 EUR`)**, Panoptes **never** issues a single lump-sum `0% KDV` invoice.
+   - When a foreign patient purchases a **14-Night All-Inclusive Post-Stroke Thermal Rehabilitation Package (`€4,200 EUR`)**, Panoptesh **never** issues a single lump-sum `0% KDV` invoice.
    - Instead, the package engine decomposes the contract at booking into two strictly isolated sub-folios:
      - **Sub-Folio A (`CLINICAL_REHAB_351` — `0% KDV` / GİB Code `351`)**: Physical Medicine & Rehabilitation (*FTR*) specialist consultations, electrotherapy, robotic gait training, kinesiotherapy, physician-prescribed medical peloid/balneotherapy sessions, diagnostic lab/imaging, and inpatient nursing care. Recorded in General Ledger account **`601.80.001 — Uluslararası Sağlık Turizmi Klinik Hizmet İhracatı`** (eligible for **80% Corporate Tax Deduction** under `KVK Md. 10/1-ğ`).
      - **Sub-Folio B (`HOSPITALITY_STD` — `10%` or `20% KDV`)**: Thermal resort accommodation (`10% KDV` + `2% Konaklama Vergisi`), three daily clinical diet meals (`10% KDV`), companion (*Refakatçi*) room/board (`10% KDV`), and Istanbul/Ankara airport VIP transfer (`20% KDV`). Recorded in standard hospitality domestic revenue accounts (`600.01.*`), **excluded** from `KVK Md. 10/1-ğ`.
@@ -111,7 +111,7 @@ flowchart TD
 
 Every licensed health facility in Turkey is legally mandated to transmit clinical encounter data to the Ministry of Health **USS (*Ulusal Sağlık Sistemi*) / *E-Nabız*** central repository using **SKRS (*Sağlık Kodlama Referans Sunucusu*)** code sets. For foreign health tourists, failure to register the patient in USS invalidates both USHAŞ compliance and tax audit defensibility for `KDV Md. 13/l` and `KVK Md. 10/1-ğ`.
 
-Panoptes implements an **Idempotent Clinical Outbox (`med_uss_enabiz_outbox`)** supporting the mandatory USS data packages (*Veri Paketleri*):
+Panoptesh implements an **Idempotent Clinical Outbox (`med_uss_enabiz_outbox`)** supporting the mandatory USS data packages (*Veri Paketleri*):
 - **Package `101` — Hasta Kayıt & Muayene Veri Paketi**: Transmits patient demographics (using `Pasaport No` or temporary `99-prefix Yabancı Kimlik No`), attending physician `ÇKYS / Doktor Tescil No`, clinic SKRS code (`118 — Fiziksel Tıp ve Rehabilitasyon`), primary/secondary **ICD-10** diagnoses (e.g., `M51.1 — Lumbar and other intervertebral disc disorders with radiculopathy`, `I69.3 — Sequelae of cerebral infarction`), and vital signs.
 - **Package `268` — Uluslararası Sağlık Turizmi Veri Paketi**: Mandatory specialized payload linking the foreign patient's passport country (`SKRS Ülke Kodu`), arrival channel (`Aracı Kurum / Doğrudan Başvuru`), interpreter language, and treatment category (`Rehabilitasyon / Termal Tedavi`).
 - **Package `203 / FTR` — Fizik Tedavi ve Rehabilitasyon İşlem Paketi**: Logs every executed SUT procedure code (e.g., `P915030`, `P915031`, `P915032`, `P915033`), modality list (TENS, ultrasound, hot pack, therapeutic exercise, hydrotherapy), session start/end timestamps, and physiotherapist ID.
@@ -131,16 +131,16 @@ For Turkish citizens covered by the Social Security Institution (*Sosyal Güvenl
 | **C Grubu** | `P915031` | Cervical/Lumbar Disc Herniation (Radiculopathy), Frozen Shoulder, Severe Osteoarthritis (Kellgren-Lawrence III-IV) | FTR Specialist E-Rapor; >= 30–45 min/day electrotherapy + superficial/deep heat + therapeutic exercise | Max 1 session/day; max **30 sessions/year** per region (max 2 regions/year = 60 total) |
 | **D Grubu** | `P915030` | Localized Myofascial Pain, Tendinitis, Epicondylitis, Mild Mechanical Low Back Pain | Outpatient FTR Prescription | Max 1 session/day; max **15–20 sessions/year** |
 
-**Panoptes Medula Enforcement Mechanics**:
+**Panoptesh Medula Enforcement Mechanics**:
 - **Pre-Check**: Queries Medula Web Services (`HastaKabul`, `RaporBilgisiKaydet`, `HizmetKaydet`) using the patient's `TCKN` to verify active health coverage (`Müstehaklık`), retrieve existing `E-Rapor` numbers, and inspect remaining annual session quotas across other hospitals in Turkey.
-- **60-Minute Modality Timer & Physiotherapist Concurrency Lock**: Medula prohibits billing `A Grubu` or `B Grubu` sessions if the assigned physiotherapist exceeds the statutory concurrent patient ceiling or if the treatment duration is under 60 minutes. Panoptes locks the therapist's slot and stamps exact check-in/check-out via **biometric palm/fingerprint vein reader or SGK SMS OTP verification**.
+- **60-Minute Modality Timer & Physiotherapist Concurrency Lock**: Medula prohibits billing `A Grubu` or `B Grubu` sessions if the assigned physiotherapist exceeds the statutory concurrent patient ceiling or if the treatment duration is under 60 minutes. Panoptesh locks the therapist's slot and stamps exact check-in/check-out via **biometric palm/fingerprint vein reader or SGK SMS OTP verification**.
 
 #### 2. Private & International Insurance Direct Billing (`Provizyon & GOP — Guarantee of Payment`)
 Narven contracts with both **Turkish Private Health Insurers** (*Özel Sağlık Sigortası / Tamamlayıcı Sağlık Sigortası — TSS*: Allianz Türkiye, Bupa Acıbadem, AXA Sigorta, Türkiye Sigorta, Anadolu Sigorta) and **International Assistance / Expat Insurers** (SOS International, Allianz Partners, Cigna Global, ADAC, Bupa Global).
 - **Automated Provizyon & GOP Workflow (`med_insurance_gop_claims`)**:
   1. **Pre-Authorization Request**: Transmits policy number, ICD-10 codes, physician treatment plan, and requested session count/duration via insurer API (or structured EDI/portal).
   2. **GOP Cap & Exclusion Matrix**: Stores the approved `gop_reference_number`, monetary cap (`approved_amount_cap`), covered session count (`approved_sessions`), covered room category ceiling (`max_room_rate_per_diem`), co-payment percentage (`patient_copay_pct`, e.g., `20%`), and explicit exclusions (e.g., minibar, companion meals, cosmetic spa treatments).
-  3. **Real-Time Folio Split & Cap Watchdog**: As daily FTR sessions and room nights post, Panoptes routes the insurer's share (`80%`) to the **Corporate Insurance AR Master Folio** and the co-pay (`20%`) + excluded items to the **Guest Personal Folio**. The moment cumulative insurer charges reach `100%` of `approved_amount_cap` or `effective_end_date`, the folio engine automatically overflows subsequent charges to the guest folio and triggers a **GOP Extension Request (`Ek Provizyon`)** alert to the Medical Billing Desk.
+  3. **Real-Time Folio Split & Cap Watchdog**: As daily FTR sessions and room nights post, Panoptesh routes the insurer's share (`80%`) to the **Corporate Insurance AR Master Folio** and the co-pay (`20%`) + excluded items to the **Guest Personal Folio**. The moment cumulative insurer charges reach `100%` of `approved_amount_cap` or `effective_end_date`, the folio engine automatically overflows subsequent charges to the guest folio and triggers a **GOP Extension Request (`Ek Provizyon`)** alert to the Medical Billing Desk.
 
 ---
 
@@ -163,7 +163,7 @@ Upon pre-arrival tele-triage or clinical intake, the nursing team completes two 
    - **Dependency Tiers**: Independent (`80–100`), Minimally Dependent (`60–79`), Moderately Dependent (`40–59`), **Severely/Totally Dependent (`0–39`)**.
 
 #### Deterministic PMS Room Assignment Enforcement
-When `morse_total_score >= 45` OR `barthel_total_score <= 60`, Panoptes injects a **Hard Room Allocation Constraint** into the PMS Room Assigner:
+When `morse_total_score >= 45` OR `barthel_total_score <= 60`, Panoptesh injects a **Hard Room Allocation Constraint** into the PMS Room Assigner:
 - **Blocked Inventory**: Automatically hides all duplex villas, upper-floor apartments lacking stretcher-capable elevators, rooms with step-over bathtubs, and hillside blocks with steep outdoor gradients.
 - **Permitted Inventory (`ADA / Barrier-Free Geriatric Spec`)**: Restricts room assignment strictly to units tagged with:
   - `floor_level = 0` (Ground Floor) OR `distance_to_elevator_meters <= 25`,
@@ -178,7 +178,7 @@ When `morse_total_score >= 45` OR `barthel_total_score <= 60`, Panoptes injects 
 
 1. **Resort-Wide Electronic Medication Administration Record (`e-MAR`)**:
    - Elderly long-stay patients often take 6–12 daily medications (anticoagulants, antihypertensives, insulin, anti-Parkinsonian drugs).
-   - Nurses carry mobile Panoptes Clinical Tablets. Before administering any scheduled dose (whether in the guest's villa, at the clinical center, or before breakfast), the nurse scans the patient's **BLE/RFID wristband** and the **medication blister barcode** (`Five Rights of Medication Administration`: Right Patient, Right Drug, Right Dose, Right Route, Right Time).
+   - Nurses carry mobile Panoptesh Clinical Tablets. Before administering any scheduled dose (whether in the guest's villa, at the clinical center, or before breakfast), the nurse scans the patient's **BLE/RFID wristband** and the **medication blister barcode** (`Five Rights of Medication Administration`: Right Patient, Right Drug, Right Dose, Right Route, Right Time).
    - Drug-Thermal Interaction Alerts: If a patient takes vasodilators/nitrates or potent antihypertensives within 90 minutes of a scheduled hot thermal bath (`38°C–40°C`), the system flags **Orthostatic Hypotension / Syncope Risk**.
 
 2. **Pre-Thermal Bath Vital-Signs Tele-Monitoring & Turnstile Gate**:
@@ -237,14 +237,14 @@ flowchart LR
 
 1. **Double-Session Conflict-Free Slot Scheduler & Rival Visual Isolation**:
    - Clubs train twice daily: **Morning Conditioning (`09:30–11:30`)** and **Evening Tactical/Ball Session (`17:30–19:30`)**.
-   - **Exclusivity & Anti-Spying Rules**: When a marquee club reserves `Pitch #1` under an `EXCLUSIVE_CAMP` contract, no other club may touch `Pitch #1` for the entire 14-day block. For shared pitches (`Pitch #2–#4`), Panoptes enforces a mandatory **90-minute turf rest & divot-repair buffer** between sessions and prevents two rival clubs in the same league division from training concurrently on adjacent pitches without deploying motorized **`6-meter privacy windscreens`** and **anti-drone security patrols**.
+   - **Exclusivity & Anti-Spying Rules**: When a marquee club reserves `Pitch #1` under an `EXCLUSIVE_CAMP` contract, no other club may touch `Pitch #1` for the entire 14-day block. For shared pitches (`Pitch #2–#4`), Panoptesh enforces a mandatory **90-minute turf rest & divot-repair buffer** between sessions and prevents two rival clubs in the same league division from training concurrently on adjacent pitches without deploying motorized **`6-meter privacy windscreens`** and **anti-drone security patrols**.
 2. **Turf Agronomy & Surface Biomechanics Telemetry (`sports_pitch_bookings`)**:
    - Before every session, the Head Greenkeeper logs mandatory surface metrics requested by the club's Head of Performance:
      - **Grass Mowing Height (`Çim Kesim Yüksekliği`)**: Custom cut between **`22.0 mm` and `26.0 mm`** (e.g., pass-heavy teams demand a fast `22 mm` cut; rainy recovery days use `26 mm`).
      - **Pre-Session Pop-Up Irrigation (`Maç/Antrenman Öncesi Sulama`)**: Automated sprinkler cycle (`3–5 minutes` at `T-30 min` before team arrival, plus halftime watering during friendly matches) to reduce surface friction and increase ball speed.
      - **Surface Hardness & Traction (ACL Injury Prevention)**: Measured via **Clegg Impact Soil Tester (`target: 65–85 gravities`)**, **Volumetric Soil Moisture (`TDR target: 22%–28%`)**, and rotational traction torque (`Nm`). Hard or overly dry turf spikes non-contact ACL/ankle injury risk and triggers an alert to the club doctor.
 3. **Floodlight LUX Metering & Utility Cost Allocation**:
-   - Evening sessions or televised summer friendly matches require **`800–1,200 LUX`** floodlight illumination. Panoptes reads the pitch's smart electrical sub-meter (`floodlight_kwh_consumed`) from switch-on to switch-off and posts the exact floodlight hourly surcharge (or deducts from the contract allowance) on the **Club Master Folio**.
+   - Evening sessions or televised summer friendly matches require **`800–1,200 LUX`** floodlight illumination. Panoptesh reads the pitch's smart electrical sub-meter (`floodlight_kwh_consumed`) from switch-on to switch-off and posts the exact floodlight hourly surcharge (or deducts from the contract allowance) on the **Club Master Folio**.
 
 ---
 
@@ -256,14 +256,14 @@ During high-altitude pre-season camps, players sweat through **up to 4 distinct 
 3. **17:30 Evening Tactical Session Set**
 4. **Post-Training Gym / Travel / Coaching Staff Set**
 
-In a traditional hotel laundry, mixing 30 players' socks, compression shorts, jerseys, and expensive GPS vests (`Catapult Vector / STATSports Apex` neoprene harnesses) into bulk machines causes lost items and chaos for the club's Kit Manager (*Kulüp Malzemecisi*). Panoptes implements a dedicated **Squad-Number Express Mesh Bag Pipeline (`sports_player_kit_laundry`)**:
+In a traditional hotel laundry, mixing 30 players' socks, compression shorts, jerseys, and expensive GPS vests (`Catapult Vector / STATSports Apex` neoprene harnesses) into bulk machines causes lost items and chaos for the club's Kit Manager (*Kulüp Malzemecisi*). Panoptesh implements a dedicated **Squad-Number Express Mesh Bag Pipeline (`sports_player_kit_laundry`)**:
 
 - **Squad-Numbered Washable Mesh Bags (`Antrenman Filesi #1 – #99` + Staff `#S1–#S20`)**:
   - Every player is assigned two heat-resistant, UHF-RFID and waterproof-barcode tagged laundry mesh bags stamped with their **Club Code + Squad Number** (e.g., `BJK-09`, `GS-10`, `FB-07`, `TS-01`).
   - Immediately after the `11:30` morning session ends, each player drops their sweaty training kit inside their personal mesh bag (`Jersey`, `Shorts`, `2x Training Socks`, `Compression Base Layer`, `Towel`, `GPS Vest Pouch`) and seals the zipper lock.
 - **2-Hour Express Turnaround SLA (`12:00 Intake -> 14:00 Delivery to Kit Room`)**:
   - **Step 1 — Intake Scan & Piece Count (`11:45–12:00`)**: The Kit Manager and Resort Laundry Supervisor scan the batch of 35 mesh bags at the locker room chute. The tablet records `intake_timestamp`, expected piece count per bag, and checks that **electronic GPS pods have been removed from the neoprene vests** prior to washing (`gps_pod_removed_verified = true` — preventing €2,500 sensor destruction).
-  - **Step 2 — Technical Sport Wash Program (`30°C–40°C`, Zero Fabric Softener)**: Elastane/polyester performance fabrics and heat-pressed club sponsor logos degrade if washed above `40°C` or exposed to **fabric softener (`Yumuşatıcı Yasak`)**, which clogs moisture-wicking microfibers. Panoptes locks the industrial washer PLC to the **`SPORTS_TECH_35C_NO_SOFTENER`** cycle with ozone sanitization.
+  - **Step 2 — Technical Sport Wash Program (`30°C–40°C`, Zero Fabric Softener)**: Elastane/polyester performance fabrics and heat-pressed club sponsor logos degrade if washed above `40°C` or exposed to **fabric softener (`Yumuşatıcı Yasak`)**, which clogs moisture-wicking microfibers. Panoptesh locks the industrial washer PLC to the **`SPORTS_TECH_35C_NO_SOFTENER`** cycle with ozone sanitization.
   - **Step 3 — Low-Temp Tumble / Hang-Dry & Cubby Delivery (`13:45–14:00`)**: Bags are scanned out of the dryer, verified for zero missing items (`missing_item_flag = false`), and delivered directly to the Club Kit Room's numbered cubbies at least **2.5 hours before the `17:30` afternoon session**. If any bag is not scanned `DELIVERED` by `T-150 minutes` before the next training slot, an **Urgent SLA Breach Alert** fires to the Executive Housekeeper and Camp Liaison Officer.
 
 ---
@@ -272,20 +272,20 @@ In a traditional hotel laundry, mixing 30 players' socks, compression shorts, je
 
 1. **Club Nutritionist Custom Macro Buffet & Strict POS Contraband Block**:
    - The visiting club's Performance Nutritionist uploads the 14-day periodized menu matrix (`High-Carb Loading Days` before double sessions/friendlies vs. `Low-Carb Recovery Days`).
-   - **Smart Buffet E-Ink Macro Cards**: Every chafing dish in the **Exclusive Team Dining Room** displays live nutritional macros per 100g (`kcal`, `Protein g`, `Carbohydrate g`, `Fat g`, `Sodium mg`), glycemic index badge (`Low / Med / High GI`), and allergen icons synced from the Panoptes Recipe Engine.
+   - **Smart Buffet E-Ink Macro Cards**: Every chafing dish in the **Exclusive Team Dining Room** displays live nutritional macros per 100g (`kcal`, `Protein g`, `Carbohydrate g`, `Fat g`, `Sodium mg`), glycemic index badge (`Low / Med / High GI`), and allergen icons synced from the Panoptesh Recipe Engine.
    - **Individualized Player Supplement & Shake Station**: Pre- and post-training shakes (`Whey Isolate`, `Tart Cherry Concentrate` for sleep/inflammation, `Creatine`, `Beetroot Nitrate Shot` for altitude SpO2, `Electrolyte Mix`) are prepared in squad-numbered shakers (`#1–#99`) and staged at pitchside or locker room exits at the exact minute training ends.
    - **POS Contraband Lockdown**: If any player attempts to order carbonated sugary drinks, alcohol, fried fast food, shisha, or late-night pastries via In-Room Dining, the Lobby Café, or Minibar, the player's wristband/room number triggers a **Hard Club Dietary Block** on the POS terminal (configurable to either outright reject the order or silently notify the Club Head Nutritionist).
 
 2. **Post-Training Recovery Block (Simultaneous Ice-Bath Wave, Cryotherapy & Massage Grid)**:
    - When 28 players walk off the pitch at `19:30`, they cannot queue one-by-one for a single spa plunge pool.
-   - Panoptes schedules the **Team Recovery Zone** as a synchronized 60-minute wave:
+   - Panoptesh schedules the **Team Recovery Zone** as a synchronized 60-minute wave:
      - **Cold Water Immersion (`CWI` / Ice Baths)**: IoT chiller telemetry maintains the team plunge pools and mobile ice tubs at exactly **`8.0°C–10.0°C`** (verified 30 minutes prior to session end; automatic ice-flaker dump if water exceeds `11.5°C`).
      - **Contrast Hydrotherapy**: Alternates `9°C` cold plunge (`2 min`) with `38°C` Bolu thermal mineral pool (`2 min`) across 3 cycles under physiotherapist timer cues.
      - **Physiotherapy & Sports Massage Table Grid**: Reserves 6–8 adjacent treatment tables for club and resort therapists between `20:30` and `23:00` ( post-dinner window), tracking per-player soft-tissue treatment logs.
 
 3. **Exclusive Team Wing Media, Fan & Rival Scout Lockdown (`Security & Access Control`)**:
    - High-profile clubs require complete isolation from fans, sports journalists, autograph hunters, and rival scouts.
-   - **RFID Elevator & Corridor Zoning (`sports_camp_blocks`)**: Panoptes integrates with the resort's **Salto / Assa Abloy access control system** to place the entire assigned accommodation block (e.g., *Bolu Pine Wing Floors 2 & 3*) into **`TEAM_LOCKDOWN_MODE`**:
+   - **RFID Elevator & Corridor Zoning (`sports_camp_blocks`)**: Panoptesh integrates with the resort's **Salto / Assa Abloy access control system** to place the entire assigned accommodation block (e.g., *Bolu Pine Wing Floors 2 & 3*) into **`TEAM_LOCKDOWN_MODE`**:
      - Elevators require a verified **`TEAM_DELEGATION`** wristband to stop on Floors 2 and 3.
      - Housekeeping, maintenance, and room-service staff are restricted to a **pre-vetted, NDA-signed dedicated crew (`vetted_staff_ids[]`)** who may only enter the wing during approved windows when players are on the training pitch (`09:45–11:30` and `17:45–19:30`).
      - **DND / Sleep Protection (`14:00–16:00` Siesta & `23:00–08:00` Night)**: All corridor service doors, housekeeping carts, and room phones are electronically muted during mandatory afternoon nap and night sleep windows to maximize altitude HGH/melatonin recovery.
@@ -701,4 +701,4 @@ CREATE INDEX idx_kit_laundry_sla_watch ON sports_player_kit_laundry(laundry_stat
    - In legacy hospital systems (Sisoft, Fonet), fall risk scores and vital signs live as passive nursing PDFs that the hotel front desk and thermal spa turnstiles never see. At a 450,000 m² resort like Narven, assigning a guest with `morse_total_score = 55` to a second-floor duplex villa or allowing a patient with `BP = 175/105 mmHg` through the `40°C` thermal pool turnstile can result in a fatal syncope or hip fracture. Making `require_barrier_free_ground_rm` and `thermal_pool_entry_cleared` deterministic generated database columns allows the PMS Room Allocator and the thermal turnstile edge controller to enforce clinical safety in sub-millisecond hardware checks without human oversight failure.
 
 4. **Why Track Pro Sports Laundry at the Individual Squad-Number Mesh-Bag Level (`sports_player_kit_laundry`) with Hardware Check Constraints?**
-   - During a Süper Lig high-altitude camp in Bolu, losing a single compression sock, cooking elastane jerseys with fabric softener, or leaving a €2,500 `Catapult` GPS telemetry pod inside a washing drum is an operational catastrophe. By modeling each player's mesh bag (`#1–#99`) per daily cycle (`1..4`) with hard database `CHECK` constraints (`gps_electronic_pod_removed = TRUE` and `softener_lockout_verified = TRUE`) and a 120-minute `sla_due_in_kit_room_at` index, Panoptes transforms hotel laundry from a bulk kilogram utility into a deterministic, club-grade kit room logistics engine.
+   - During a Süper Lig high-altitude camp in Bolu, losing a single compression sock, cooking elastane jerseys with fabric softener, or leaving a €2,500 `Catapult` GPS telemetry pod inside a washing drum is an operational catastrophe. By modeling each player's mesh bag (`#1–#99`) per daily cycle (`1..4`) with hard database `CHECK` constraints (`gps_electronic_pod_removed = TRUE` and `softener_lockout_verified = TRUE`) and a 120-minute `sla_due_in_kit_room_at` index, Panoptesh transforms hotel laundry from a bulk kilogram utility into a deterministic, club-grade kit room logistics engine.

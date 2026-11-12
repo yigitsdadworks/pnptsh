@@ -1,17 +1,17 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Money, Decimal } from '@panoptes/kernel';
+import { Money, Decimal } from '@panoptesh/kernel';
 import {
   pushGlMahsupVoucher,
   pushSalesInvoiceWithKonaklamaTax,
   pushForeignOtaKdv2ReverseCharge,
   pullInboundBankWireAndEftPosBatch,
   sanitizeLogoAuxilCode,
-  normalizePanoptesDocNumber,
+  normalizePanopteshDocNumber,
   LogoApiClient,
   LogoRestVoucherResponse,
 } from '../index.js';
 
-describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', () => {
+describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', () => {
   // ===========================================================================
   // 1. 10-Character AUXIL_CODE (SPECODE) Truncation & Validation
   // ===========================================================================
@@ -28,10 +28,10 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
       expect(sanitizeLogoAuxilCode('1234567890')).toBe('1234567890');
     });
 
-    it('defaults to PANOPTES when auxil code is missing or empty', () => {
-      expect(sanitizeLogoAuxilCode(undefined)).toBe('PANOPTES');
-      expect(sanitizeLogoAuxilCode('')).toBe('PANOPTES');
-      expect(sanitizeLogoAuxilCode('   ')).toBe('PANOPTES');
+    it('defaults to PANOPTESH when auxil code is missing or empty', () => {
+      expect(sanitizeLogoAuxilCode(undefined)).toBe('PANOPTESH');
+      expect(sanitizeLogoAuxilCode('')).toBe('PANOPTESH');
+      expect(sanitizeLogoAuxilCode('   ')).toBe('PANOPTESH');
     });
   });
 
@@ -41,7 +41,7 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
   describe('2. HTTP 504 Query-Before-Retry Deduplication', () => {
     it('generates deterministic 32-character lowercase hex DOC_NUMBER from UUID', () => {
       const uuid = 'e1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c';
-      const docNum = normalizePanoptesDocNumber(uuid);
+      const docNum = normalizePanopteshDocNumber(uuid);
       expect(docNum).toHaveLength(32);
       expect(docNum).toBe('e1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c');
       expect(/^[0-9a-f]{32}$/.test(docNum)).toBe(true);
@@ -59,7 +59,7 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
 
       const result = await pushGlMahsupVoucher(
         {
-          panoptesExtRefUid: 'e1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c',
+          panopteshExtRefUid: 'e1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c',
           voucherDate: new Date('2026-11-12'),
           journalDescription: 'Daily Night Audit Revenue Journal',
           departmentCode: 'ROOMS',
@@ -109,7 +109,7 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
 
       const result = await pushGlMahsupVoucher(
         {
-          panoptesExtRefUid: 'a1b2c3d4-e5f6-a1b2-c3d4-e5f6a1b2c3d4',
+          panopteshExtRefUid: 'a1b2c3d4-e5f6-a1b2-c3d4-e5f6a1b2c3d4',
           voucherDate: new Date('2026-11-12'),
           journalDescription: 'F&B Outlet Daily Rollup',
           departmentCode: 'FB_ALLDAY',
@@ -233,7 +233,7 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
       const voucherDate = new Date('2026-10-15'); // Mid-October voucher attempting late post
 
       const result = await pushGlMahsupVoucher({
-        panoptesExtRefUid: 'late-october-voucher-001',
+        panopteshExtRefUid: 'late-october-voucher-001',
         voucherDate,
         journalDescription: 'Late Spa invoice received after month closure',
         departmentCode: 'SPA',
@@ -266,7 +266,7 @@ describe('@panoptes/connector-logo-rest: 2-Way Logo Tiger REST API Connector', (
       const openDate = new Date('2026-11-05');
 
       const result = await pushGlMahsupVoucher({
-        panoptesExtRefUid: 'current-november-voucher-002',
+        panopteshExtRefUid: 'current-november-voucher-002',
         voucherDate: openDate,
         journalDescription: 'Standard November Maintenance',
         departmentCode: 'MAINTENANCE',

@@ -1,5 +1,5 @@
 /**
- * @panoptes/station-usb-bridge
+ * @panoptesh/station-usb-bridge
  *
  * VLAN 20 Per-Workstation Localhost wss://127.0.0.1:9443 USB Daemon:
  * - Localhost wss://127.0.0.1:9443 mTLS workstation session binder (F12 / Alt+S < 200 ms staff badge tap + 4-digit PIN fast terminal switcher).
@@ -9,7 +9,7 @@
  */
 
 import crypto from 'node:crypto';
-import { Money, Decimal } from '@panoptes/kernel';
+import { Money, Decimal } from '@panoptesh/kernel';
 
 // ============================================================================
 // 1. Workstation Session Binder (F12 / Alt+S < 200 ms Fast Terminal Switcher)
@@ -307,7 +307,7 @@ export interface WristbandProvisionResult {
 export class MifareWristbandProvisioner {
   private masterHmacKey: Buffer;
 
-  constructor(hmacSecret = 'PANOPTES_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
+  constructor(hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
     this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
   }
 

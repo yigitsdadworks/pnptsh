@@ -24,7 +24,7 @@ import {
   ReadReplicaMutationForbiddenError,
   BaseTableAccessForbiddenError,
   PreconditionStateHashInvalidError,
-} from '@panoptes/db';
+} from '@panoptesh/db';
 
 describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcement.test.ts`)', () => {
   const ddlStatements = buildCanonicalConstraintsSql();

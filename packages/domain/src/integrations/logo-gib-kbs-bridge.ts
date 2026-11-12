@@ -1,5 +1,5 @@
-import { Decimal, toDecimal, Money } from '@panoptes/kernel';
-import { LogoOutboxStatus, KbsOutboxStatus } from '@panoptes/contracts';
+import { Decimal, toDecimal, Money } from '@panoptesh/kernel';
+import { LogoOutboxStatus, KbsOutboxStatus } from '@panoptesh/contracts';
 
 // =============================================================================
 // 1. Bidirectional Logo REST API Dispatch Builder & Deduplication
@@ -45,7 +45,7 @@ export interface LogoPurchaseInvoiceItem {
 
 export interface LogoVoucherBuildInput {
   readonly voucherType: 'GL_VOUCHER' | 'SALES_INVOICE' | 'PURCHASE_INVOICE_KDV2';
-  readonly panoptesExtRefUid: string; // UUID or 32-char hex
+  readonly panopteshExtRefUid: string; // UUID or 32-char hex
   readonly date: Date;
   readonly arpCode?: string; // Cari code (e.g. "120.02.ETS001", "320.09.BKG")
   readonly auxilCode?: string; // Max 10 chars (Logo SPECODE)
@@ -94,7 +94,7 @@ export interface LogoDispatchResult {
 /**
  * Normalizes UUID to 32-character lowercase hex string without hyphens.
  */
-export function normalizePanoptesDocNumber(refUid: string): string {
+export function normalizePanopteshDocNumber(refUid: string): string {
   const clean = refUid.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
   if (clean.length === 32) return clean;
   if (clean.length > 32) return clean.slice(0, 32);
@@ -105,7 +105,7 @@ export function normalizePanoptesDocNumber(refUid: string): string {
  * Enforces Logo Tiger strict 10-character AUXIL_CODE (SPECODE) limit.
  */
 export function sanitizeLogoAuxilCode(code?: string): string {
-  const val = code ?? 'PANOPTES';
+  const val = code ?? 'PANOPTESH';
   if (val.length > 10) {
     return val.slice(0, 10);
   }
@@ -120,7 +120,7 @@ export function buildLogoRestPayloadAndDeduplicate(
   input: LogoVoucherBuildInput,
   existingLogicalRef?: number,
 ): LogoDispatchResult {
-  const docNumber = normalizePanoptesDocNumber(input.panoptesExtRefUid);
+  const docNumber = normalizePanopteshDocNumber(input.panopteshExtRefUid);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode);
 
   // 1. Query-Before-Retry check: If already exists in Logo, return ACK_LOGICALREF_LINKED
@@ -325,7 +325,7 @@ export function buildDualJurisdictionKbsPayload(input: KbsDispatchInput): KbsDis
 <KBSKonaklamaBildirim kbsAuthority="${authorityTag}">
   <TesisKodu>${input.tesisKodu}</TesisKodu>
   <IslemTipi>${input.islemTipi}</IslemTipi>
-  <PanoptesStayId>${input.stayId}</PanoptesStayId>
+  <PanopteshStayId>${input.stayId}</PanopteshStayId>
   <OdaNumarasi>${input.roomNumber}</OdaNumarasi>
   <Konaklayanlar>
 ${guestXmlFragments}

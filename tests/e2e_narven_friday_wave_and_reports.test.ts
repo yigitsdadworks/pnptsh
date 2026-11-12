@@ -8,13 +8,13 @@ import {
   Quantity,
   computeThreeDateFxSplit,
   ActorContext,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 // Contracts imports
 import {
   HOSPITALITY_STRUCTURAL_ALLOWLIST,
   validateStructuralExportPayload,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 // Domain imports
 import {
@@ -46,12 +46,12 @@ import {
   executeScopedCopilotTool,
   computeThreeMarginAndSixComponentVariance,
   ThreeMarginVarianceInput,
-  PanoptesPlaneService,
+  PanopteshPlaneService,
   computeDomainSeparatedHmac,
   TurnState,
   StaffSessionContext,
   CopilotToolDescriptor,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 
 // Cutover CLI & Runbook imports
 import {
@@ -64,23 +64,23 @@ import {
   LegacyElektraTimeshareLedger,
   LegacyElektraLogoCrosswalk,
   ReplayDailyComparisonItem,
-} from '@panoptes/elektra-cutover-cli';
+} from '@panoptesh/elektra-cutover-cli';
 
 // HIL Hardware Simulators
 import {
   MockLogoRestServer,
   MockKaleLockAndTurnstileHardware,
-} from '@panoptes/hil-hardware-simulators';
+} from '@panoptesh/hil-hardware-simulators';
 
 // Web Enterprise & Front Desk Controller
 import {
   FrontDeskExpressCheckInController,
-} from '@panoptes/web-enterprise';
+} from '@panoptesh/web-enterprise';
 
 // Staff Mobile PWA & Housekeeping Controller
 import {
   HousekeepingMaidTaskController,
-} from '@panoptes/staff-mobile-pwa';
+} from '@panoptesh/staff-mobile-pwa';
 
 // POS & KDS Controllers
 import {
@@ -89,13 +89,13 @@ import {
   PosCustomerContext,
   PosOutletContext,
   PosPluItem,
-} from '@panoptes/pos-kds-terminal';
+} from '@panoptesh/pos-kds-terminal';
 
 // Edge API Server Nightly Sweep
 import {
   runNightlyAiLayer2Sweep,
   NightlySweepContext,
-} from '@panoptes/edge-api-server/solvers/hospitality-models-m01-to-m20.js';
+} from '@panoptesh/edge-api-server/solvers/hospitality-models-m01-to-m20.js';
 
 describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`tests/e2e_narven_friday_wave_and_reports.test.ts`)', () => {
   // ===========================================================================
@@ -231,21 +231,21 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
 
     it('proves 7-day shadow replay parity diff requires EXACT 0.00 TRY unexplained variance to unlock Beta Cutover', () => {
       function makeDay(businessDate: string, varianceTry: string = '0.00'): ReplayDailyComparisonItem {
-        const panoptesRoomRev = Money.from('450000.00', 'TRY').add(Money.from(varianceTry, 'TRY'));
+        const panopteshRoomRev = Money.from('450000.00', 'TRY').add(Money.from(varianceTry, 'TRY'));
         return {
           businessDate,
           legacyRoomRevenue: Money.from('450000.00', 'TRY'),
-          panoptesRoomRevenue: panoptesRoomRev,
+          panopteshRoomRevenue: panopteshRoomRev,
           legacyChildPricing: Money.from('35000.00', 'TRY'),
-          panoptesChildPricing: Money.from('35000.00', 'TRY'),
+          panopteshChildPricing: Money.from('35000.00', 'TRY'),
           legacyKdv: Money.from('48500.00', 'TRY'),
-          panoptesKdv: Money.from('48500.00', 'TRY'),
+          panopteshKdv: Money.from('48500.00', 'TRY'),
           legacyKv: Money.from('4850.00', 'TRY'),
-          panoptesKv: Money.from('4850.00', 'TRY'),
+          panopteshKv: Money.from('4850.00', 'TRY'),
           legacyLogoGlDebit: Money.from('538350.00', 'TRY'),
-          panoptesLogoGlDebit: Money.from('538350.00', 'TRY'),
+          panopteshLogoGlDebit: Money.from('538350.00', 'TRY'),
           legacyLogoGlCredit: Money.from('538350.00', 'TRY'),
-          panoptesLogoGlCredit: Money.from('538350.00', 'TRY'),
+          panopteshLogoGlCredit: Money.from('538350.00', 'TRY'),
         };
       }
 
@@ -290,7 +290,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
           openingDebits: Money.from('24500000.00', 'TRY'),
           openingCredits: Money.from('24500000.00', 'TRY'),
           elektraWebClosingBalance: Money.from('24500000.00', 'TRY'),
-          panoptesOpeningBalance: Money.from('24500000.00', 'TRY'),
+          panopteshOpeningBalance: Money.from('24500000.00', 'TRY'),
         },
         roomCountInHouseAndOtbParity: true,
         physicalKaleJoinCardTestPass: true,
@@ -307,7 +307,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
 
       // 5-Point Go/No-Go decision evaluated to GO
       expect(cutoverResult.goNoGoEvaluation.decision).toBe('GO');
-      expect(executor.isVlan20OnPanoptesEdge()).toBe(true);
+      expect(executor.isVlan20OnPanopteshEdge()).toBe(true);
       expect(executor.isElektraWebWriteDisabled()).toBe(true);
     });
   });
@@ -518,7 +518,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
           overridePreviousGuestKeys: true,
           doorActivationState: 'ACTIVE',
         },
-        panoptesMifareScopes: {
+        panopteshMifareScopes: {
           scope1TurnstileZones: ['SECTOR_B_VILLA_ENCLAVE', 'THERMAL_OUTDOOR_LAGOON'],
           scope2Wallet: {
             mode: 'POST_PAID_FOLIO',
@@ -806,7 +806,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       const badAuxilRes = logoServer.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-13',
-        AUXIL_CODE: 'PANOPTES_EXCEEDING_TEN',
+        AUXIL_CODE: 'PANOPTESH_EXCEEDING_TEN',
         DOC_NUMBER: 'doc-narven-001',
         NOTES1: 'Night Audit Mahsup voucher',
         TRANSACTIONS: { items: [] },
@@ -821,7 +821,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       const timeoutAttempt = logoServer.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-13',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: docNumber,
         NOTES1: 'Night Audit Mahsup voucher',
         TRANSACTIONS: { items: [] },
@@ -839,7 +839,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       const retryRes = logoServer.postGlVoucher({
         TYPE: 4,
         DATE: '2026-11-13',
-        AUXIL_CODE: 'PANOPTES',
+        AUXIL_CODE: 'PANOPTESH',
         DOC_NUMBER: docNumber,
         NOTES1: 'Night Audit Mahsup voucher',
         TRANSACTIONS: { items: [] },
@@ -1085,7 +1085,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       expect(fxSplit.logoGlAccountCode).toBe('601');
     });
 
-    it('runs AI Layer 2 nightly sweep and proves PanoptesPlaneService k >= 5 gate and EXEC-06A SHA-256 export sign-off', () => {
+    it('runs AI Layer 2 nightly sweep and proves PanopteshPlaneService k >= 5 gate and EXEC-06A SHA-256 export sign-off', () => {
       // 1. AI Layer 2 Nightly Sweep excludes reconstructed backfills
       const sweepCtx: NightlySweepContext = {
         propertyId: 'PROP-NARVEN-01',
@@ -1103,22 +1103,22 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       expect(sweepResult.status).toBe('COMPLETED');
       expect(sweepResult.filteredReconstructedRecordsCount).toBe(1);
 
-      // 2. PanoptesPlaneService: k >= 5 peer gate and (p, q) dominance gate
-      const resK4 = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      // 2. PanopteshPlaneService: k >= 5 peer gate and (p, q) dominance gate
+      const resK4 = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 4,
         peerVolumeShares: [0.3, 0.3, 0.2, 0.2],
       });
       expect(resK4.status).toBe('SUPPRESSED');
       expect(resK4.permitted).toBe(false);
 
-      const resDom52 = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const resDom52 = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.52, 0.15, 0.15, 0.10, 0.08],
       });
       expect(resDom52.status).toBe('SUPPRESSED');
       expect(resDom52.permitted).toBe(false);
 
-      const resApproved = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const resApproved = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.30, 0.25, 0.20, 0.15, 0.10],
       });
@@ -1147,7 +1147,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       expect(validation.valid).toBe(true);
 
       // 4. Daytime EXEC-06A human inspector sign-off and byte-for-byte SHA-256 wire verification
-      const stagedRow = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagedRow = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-NARVEN-001',
         installationId: 'INST-BOLU-NARVEN',
         payload,
@@ -1155,7 +1155,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       });
       expect(stagedRow.status).toBe('STAGED_FOR_INSPECTION');
 
-      const transmitRes = PanoptesPlaneService.approveAndTransmitStructuralExport(
+      const transmitRes = PanopteshPlaneService.approveAndTransmitStructuralExport(
         stagedRow,
         stagedRow.canonicalPayloadText,
         'usr-cpa-auditor-1',

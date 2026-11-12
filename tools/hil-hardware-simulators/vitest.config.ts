@@ -11,10 +11,10 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@panoptes/kernel': path.resolve(__dirname, '../../packages/kernel/src/index.ts'),
-      '@panoptes/contracts': path.resolve(__dirname, '../../packages/contracts/src/index.ts'),
-      '@panoptes/db': path.resolve(__dirname, '../../packages/db/src/index.ts'),
-      '@panoptes/domain': path.resolve(__dirname, '../../packages/domain/src/index.ts'),
+      '@panoptesh/kernel': path.resolve(__dirname, '../../packages/kernel/src/index.ts'),
+      '@panoptesh/contracts': path.resolve(__dirname, '../../packages/contracts/src/index.ts'),
+      '@panoptesh/db': path.resolve(__dirname, '../../packages/db/src/index.ts'),
+      '@panoptesh/domain': path.resolve(__dirname, '../../packages/domain/src/index.ts'),
     },
   },
 });

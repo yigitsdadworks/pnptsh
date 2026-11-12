@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/elektra-cutover-cli",
+  "name": "@panoptesh/elektra-cutover-cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,10 +11,10 @@
     "cutover:ingest": "node ./src/index.js"
   },
   "dependencies": {
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
-    "@panoptes/db": "workspace:*",
-    "@panoptes/domain": "workspace:*"
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
+    "@panoptesh/db": "workspace:*",
+    "@panoptesh/domain": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",

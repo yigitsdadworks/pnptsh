@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3A: Detailed Functional, Workflow & Screen Specification — Rooms, Revenue (`RMS`), Native Channel Manager, CRS, Tour Operator Contracting, MICE & Front Office (`Depts 02–06`)
 
 > **Scope of Step 3A (`47 Cataloged Screens across 5 Core Hospitality Departments`):**
@@ -23,13 +23,13 @@ $$\text{Parent } U_P = \{U_{C1}, U_{C2}, \dots, U_{Ck}\}$$
 4. **Connecting Door & Housekeeping Interlock:** Splitting a previously combined `Parent` unit into separate `Child` arrivals automatically spawns a **Mandatory Connecting-Door Double-Bolt Verification Task** in `OPS-01 / OPS-02` before either child room can transition to `VACANT_INSPECTED`.
 
 ### 1.2 Contiguous Completed-Month Child-Age Pricing (`0..215 Months`) & Contract Age Rules
-To eliminate the classic Turkish resort dispute between "0–6 / 7–12" integer years vs. birthdates, all Panoptes pricing engines (`PMS-12-AGE`, `PMS-02`, `PMS-14-INB`, `WEB-01`) evaluate each child's age in **completed calendar months** relative to the rate plan's or tour operator contract's reference date $d_{\text{ref}}$, with **month-end / leap-day clamping** ($d_{\text{dob,eff}} = \min(d_{\text{dob}}, \text{days\_in\_month}(Y_{\text{ref}}, m_{\text{ref}}))$ so a child born on Jan 31 or Feb 29 completes a full month on Feb 28/29):
+To eliminate the classic Turkish resort dispute between "0–6 / 7–12" integer years vs. birthdates, all Panoptesh pricing engines (`PMS-12-AGE`, `PMS-02`, `PMS-14-INB`, `WEB-01`) evaluate each child's age in **completed calendar months** relative to the rate plan's or tour operator contract's reference date $d_{\text{ref}}$, with **month-end / leap-day clamping** ($d_{\text{dob,eff}} = \min(d_{\text{dob}}, \text{days\_in\_month}(Y_{\text{ref}}, m_{\text{ref}}))$ so a child born on Jan 31 or Feb 29 completes a full month on Feb 28/29):
 $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}}) + (m_{\text{ref}} - m_{\text{dob}}) - \mathbb{I}(d_{\text{ref}} < d_{\text{dob,eff}})$$
 * **Contiguous Coverage (`[0, 215]` Months):** Every rate plan's child table is validated on save to ensure contiguous, non-overlapping coverage across $[0, 215]$ completed months (`0 months` through `17 years 11 months`; $\ge 216$ months is strictly `Adult`).
 * **Contract-Configurable Age Reference & Child Ordering (`PMS-12-AGE` & `PMS-14A`):**
   * `age_reference_rule`: `ARRIVAL_DATE` (default for BAR/Direct and most Turkish contracts), `BOOKING_DATE`, or `EACH_STAY_NIGHT` (automatically handling mid-stay 2nd/6th/12th birthday transitions without false `PMS-14-INB` discrepancies).
   * `child_ordering_rule`: `OLDEST_FIRST` (default) or `YOUNGEST_FIRST` when assigning multiple children across `1st Child`, `2nd Child`, and `3rd+ Child` brackets, plus **Single-Parent Occupancy (`1 Adult + 1 Child = Single Supplement`, `1 Adult + 2 Children = Double Rate + 2nd Child Bracket`)**.
-* **OTA Integer-Year / Unknown-Day Fallback (`dob_precision`):** When an inbound OTA or Tour Operator XML payload (`Booking.com / Expedia / SAN TSG`) transmits only an integer child age (`e.g., age = 6`) rather than a full `YYYY-MM-DD` birthdate, Panoptes records `dob_precision = YEAR_ONLY`, prices the reservation provisionally at $12 \times \text{age}$ completed months, and flags the reservation for exact optical `TCKK / Passport` birthdate scan at `PMS-03` check-in (`triggering the Policy-Toggled Child-Age Discrepancy Check`).
+* **OTA Integer-Year / Unknown-Day Fallback (`dob_precision`):** When an inbound OTA or Tour Operator XML payload (`Booking.com / Expedia / SAN TSG`) transmits only an integer child age (`e.g., age = 6`) rather than a full `YYYY-MM-DD` birthdate, Panoptesh records `dob_precision = YEAR_ONLY`, prices the reservation provisionally at $12 \times \text{age}$ completed months, and flags the reservation for exact optical `TCKK / Passport` birthdate scan at `PMS-03` check-in (`triggering the Policy-Toggled Child-Age Discrepancy Check`).
 
 ### 1.3 Orthogonal Reservation, Front Office Occupancy & Housekeeping Condition State Machines
 * **Reservation States:** `INQUIRY / QUOTE` $\rightarrow$ `OPTION_HOLD (with expiry timer)` $\rightarrow$ `CONFIRMED (Deposit / Voucher / Guarantee)` $\rightarrow$ `WAITLISTED` $\rightarrow$ `CHECKED_IN (IN_HOUSE)` $\rightarrow$ `CHECKED_OUT` | `CANCELLED` | `NO_SHOW`.
@@ -111,8 +111,8 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
   * **Turkish Domestic & Regional Switches:** `SAN TSG (Sejour / Paximum)`, `ETS Tur / Odamax`, `Jolly Tur`, `Setur`, `Tatilbudur`, `HalalBooking`.
 * **UI Layout & Key Functions:**
   1. **Channel Health, Monotonic `inventory_seq_no` & Sync Latency Matrix:** Real-time heartbeat status, average push latency (`ms`), queued delta count, and last reservation pull timestamp per channel. Every outbound ARI push (`Availability, Rates, Restrictions`) carries a strictly increasing per-category/date **`inventory_seq_no`** (`plus nightly full-horizon reconciliation sweeps`) so out-of-order HTTP responses can never overwrite newer availability on an OTA.
-  2. **Room & Rate Mapping Grid:** Maps internal Panoptes categories (`including composite Lock-Off Parent/Child SKUs evaluated by the Bipartite Max-Flow Solver`) and rate plans (`PMS-12-RTE`) to channel-specific IDs with per-channel markup/commission rules.
-  3. **Self-Hosted Isolated PCI-DSS Tokenization Vault & `VCC` Rule Engine:** Incoming OTA Virtual Credit Cards (`VCC`) and guest guarantee cards terminate at Panoptes' **Self-Hosted Isolated PCI-DSS Tokenization Vault** (`zero third-party card-proxy percentage fees`), storing only a non-sensitive vault token (`tok_vcc_...`), the exact `VCC Activation Date`, `Expiration Date`, and `Maximum Chargeable Amount`, and routing `VCC` settlement automatically to Folio Window 1 (`PMS-05`).
+  2. **Room & Rate Mapping Grid:** Maps internal Panoptesh categories (`including composite Lock-Off Parent/Child SKUs evaluated by the Bipartite Max-Flow Solver`) and rate plans (`PMS-12-RTE`) to channel-specific IDs with per-channel markup/commission rules.
+  3. **Self-Hosted Isolated PCI-DSS Tokenization Vault & `VCC` Rule Engine:** Incoming OTA Virtual Credit Cards (`VCC`) and guest guarantee cards terminate at Panoptesh' **Self-Hosted Isolated PCI-DSS Tokenization Vault** (`zero third-party card-proxy percentage fees`), storing only a non-sensitive vault token (`tok_vcc_...`), the exact `VCC Activation Date`, `Expiration Date`, and `Maximum Chargeable Amount`, and routing `VCC` settlement automatically to Folio Window 1 (`PMS-05`).
   4. **Overbooking & Unmapped Modification Queue:** Catches last-second simultaneous OTA race-condition bookings or unmapped room modifications for 1-click resolution (`Upgrade to Lock-Off Parent / Reallocate Allotment`).
 
 ---
@@ -133,14 +133,14 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
   * **Hosted 3-Option Quote Builder (`Good / Better / Best`):** Dispatches an interactive mobile-friendly quote link (`e.g., Standard Room vs. Family Suite vs. Thermal Villa`) via WhatsApp/SMS/Email where the guest can review the statutory **Distance Sales Pre-Information & Service Agreement (*Mesafeli Hizmet Satış Ön Bilgilendirme Formu*)**, select their preferred option, and pay their deposit immediately.
   * **Idempotent `3D Secure Pay-by-Link` & Post-Expiry Hold Guard:** Generates Turkish bank virtual POS payment links (supporting multi-bank credit card installments *Taksit* via `Payten / İyzico / Garanti / İş Bankası / Akbank`), bound to a single-use **`payment_intent_id`** and **`hold_generation_token`**:
     * Tracks live webhook states: `LINK_SENT` $\rightarrow$ `LINK_OPENED_BY_GUEST` $\rightarrow$ `3DS_IN_PROGRESS` (`automatically extending the option-hold timer by +15 minutes while the guest is actively on the bank 3DS challenge screen`) $\rightarrow$ `PAID_AND_DEPOSIT_POSTED` or `CARD_DECLINED`.
-    * **Late Webhook / Expired-Hold Protection:** If an option hold expires before `3DS` starts, the payment link is automatically revoked at the VPOS gateway; if an asynchronous bank settlement webhook arrives after hold expiry and the room category is still available, Panoptes re-confirms the reservation automatically—or, if the last unit was sold in the interim, triggers an immediate **`LATE_PAYMENT_OVERBOOK_OR_REFUND_ALERT`** for 1-click complimentary upgrade or instant VPOS void/refund.
+    * **Late Webhook / Expired-Hold Protection:** If an option hold expires before `3DS` starts, the payment link is automatically revoked at the VPOS gateway; if an asynchronous bank settlement webhook arrives after hold expiry and the room category is still available, Panoptesh re-confirms the reservation automatically—or, if the last unit was sold in the interim, triggers an immediate **`LATE_PAYMENT_OVERBOOK_OR_REFUND_ALERT`** for 1-click complimentary upgrade or instant VPOS void/refund.
   * **Abandoned Quote & Option-Expiry Callback Queue:** Prioritized outbound call list sorted by option expiry countdown and quote value, plus live agent conversion % and commission ticker.
 
 ### `PMS-14-INB` — Tour Operator (`TO`) Voucher Inbox & Contract Price-Check Queue (*Fiyat Kontrol*) (`Workspace`)
 * **Purpose:** Eliminates manual highlighter checking of B2B agency bookings (`ElektraWeb Acenta Fiyat Kontrol` upgrade).
 * **UI Layout & Workflow:**
   1. **Inbound Queue:** Receives new bookings, modifications, and cancellations automatically via `SAN TSG (Sejour / Paximum)` XML, B2B Extranet (`WEB-02`), or structured OCR/Excel voucher import.
-  2. **Automated 7-Layer Contract Price-Check Engine (*Fiyat Kontrol*):** For every voucher, Panoptes independently computes the expected net contract amount from `PMS-14A`:
+  2. **Automated 7-Layer Contract Price-Check Engine (*Fiyat Kontrol*):** For every voucher, Panoptesh independently computes the expected net contract amount from `PMS-14A`:
      $$\text{Expected Net} = \text{Contract Base}(d, \text{Cat}, \text{Board}) - \text{EB Tier}(d_{\text{sale}}) - \text{SPO}(d_{\text{stay}}, d_{\text{sale}}) - \text{LongStay}(7=6) + \text{ChildSupp}(M_{\text{child}})$$
   3. **Side-by-Side Discrepancy Inspector:**
      * `GREEN (Exact Match ±0.50 TRY/EUR):` Auto-approves and locks expected AR value on Folio Window 1.
@@ -155,7 +155,7 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
   * **Embedded Drawers:** Automated Folio Routing Rule Editor (`routing Room+Tax to Window 1 [Agency/Company] and Extras to Window 2 [Guest]`), Inter-Department Traces (`feeding PMS-17`), and Cancellation/No-Show Penalty Processor.
 
 ### `PMS-02-DEP` — Advance Deposit Due-Date & `Logo REST API` Bank-Wire Sync Queue (`Drawer / Mode in PMS-02 / PMS-15`)
-* **Purpose:** Tracks upcoming pre-arrival deposit milestones, triggers automated WhatsApp/SMS `Pay-by-Link` reminders at `T-48h` and `T-12h` before option expiry, and **pulls incoming reservation bank wire collections (`Cari Banka Havale / EFT Tahsilatları`) directly from `Logo REST API`** (`matching the Logo bank voucher description / PNR code to the guest's Advance Deposit ledger without requiring duplicate bank statement parsing inside Panoptes`).
+* **Purpose:** Tracks upcoming pre-arrival deposit milestones, triggers automated WhatsApp/SMS `Pay-by-Link` reminders at `T-48h` and `T-12h` before option expiry, and **pulls incoming reservation bank wire collections (`Cari Banka Havale / EFT Tahsilatları`) directly from `Logo REST API`** (`matching the Logo bank voucher description / PNR code to the guest's Advance Deposit ledger without requiring duplicate bank statement parsing inside Panoptesh`).
 
 ### `PMS-02-WL` — Waitlist, Option-Hold & Duplicate-Booking Resolver (`Drawer / Mode in PMS-02 / PMS-15`)
 * **Purpose:** Prioritizes waitlisted inquiries (`auto-alerting agents the second a matching cancellation or allotment release occurs`) and detects cross-channel duplicate bookings (`same guest name + overlapping dates across Booking.com and Direct Call Center`).
@@ -330,7 +330,7 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
   3. **Right Safety, Medical & Blacklist Guard Panel:**
      * **Synced Severe Allergies & Dietary Flags:** Propagates instantly to `FNB-01`, `FNB-02`, `FNB-10`, `GX-02`, and `APP-06`.
      * **Mobility / Evacuation Assistance & Clinical Thermal Flags:** Propagates to `SEC-05` (Emergency Muster) and `SPA-01/02`.
-     * **Policy-Toggled Do-Not-Rent / Blacklist Flag (*Kara Liste*):** Allows authorized managers to flag a profile as `BLACKLISTED / DO_NOT_RENT` or `WATCHLIST_VIP_CARE` with a **mandatory reason code and incident link (`SEC-01`)**. When a blacklisted profile attempts to book or check in (`PMS-02 / PMS-03 / PMS-14-INB`), Panoptes triggers the configured Policy Toggle (`Strict Block` or `GM/FOM Override Required`).
+     * **Policy-Toggled Do-Not-Rent / Blacklist Flag (*Kara Liste*):** Allows authorized managers to flag a profile as `BLACKLISTED / DO_NOT_RENT` or `WATCHLIST_VIP_CARE` with a **mandatory reason code and incident link (`SEC-01`)**. When a blacklisted profile attempts to book or check in (`PMS-02 / PMS-03 / PMS-14-INB`), Panoptesh triggers the configured Policy Toggle (`Strict Block` or `GM/FOM Override Required`).
   4. **Side-by-Side Fuzzy Duplicate Merge Drawer:** Compares suspected duplicate profiles and merges stay history, folios, loyalty points, and consents without data loss.
 
 ### `GX-01` — Unified Concierge & Omnichannel Guest Request Inbox (`Workspace`)
@@ -375,4 +375,4 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
 
 ## 7. Step 3A Verification Summary
 * **Total Screens Specified in Step 3A:** **47 / 47 Screens** (`Dept 02: 10`, `Dept 03: 6`, `Dept 04: 10`, `Dept 05: 13`, `Dept 06: 8`).
-* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).
+* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).

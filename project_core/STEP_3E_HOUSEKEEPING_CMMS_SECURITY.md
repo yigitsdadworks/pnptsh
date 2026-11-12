@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3E: Detailed Functional, Workflow & Screen Specification — Housekeeping (`HK`), *Demirbaş* Audits, Industrial Laundry, Technical Services (`CMMS`), Utilities, Security, Gate & Infirmary (`Depts 07, 08 & 19`)
 
 > **Scope of Step 3E (`22 Cataloged Screens across 3 Resort Operations, Engineering & Safety Departments`):**
@@ -31,7 +31,7 @@ In a multi-block resort combining compact hotel rooms (`28 m²`), `2+1` *Devrem�
      * If `fo_occupancy_status == VACANT` (`vacant/OOO room repair`): transitions `hk_condition_status` to **`VACANT + DIRTY (Post-Engineering Full Clean)`** and spawns a full turnover cleaning & supervisor inspection task in `OPS-01 / OPS-02`.
 
 ### 1.3 Offline LAN, `Kale Kilit` Smart Locks & Emergency Muster Resilience
-* `OPS-01`, `OPS-02`, `OPS-05`, `SEC-03` (Main Gate), `SEC-04` (`Kale Kilit` Master Key & Access Audit), and `SEC-05` (Emergency Muster) run directly against the on-site **Panoptes Facility Edge Server (`Active/Passive HA Pair, <2ms LAN`)** and queue offline mutations in browser `IndexedDB` when staff walk through basement plant rooms or forest villa dead zones.
+* `OPS-01`, `OPS-02`, `OPS-05`, `SEC-03` (Main Gate), `SEC-04` (`Kale Kilit` Master Key & Access Audit), and `SEC-05` (Emergency Muster) run directly against the on-site **Panoptesh Facility Edge Server (`Active/Passive HA Pair, <2ms LAN`)** and queue offline mutations in browser `IndexedDB` when staff walk through basement plant rooms or forest villa dead zones.
 
 ---
 
@@ -178,4 +178,4 @@ In a multi-block resort combining compact hotel rooms (`28 m²`), `2+1` *Devrem�
 
 ## 5. Step 3E Verification Summary
 * **Total Screens Specified in Step 3E:** **22 / 22 Screens** (`Dept 07: 7`, `Dept 08: 8`, `Dept 19: 7`).
-* **Next File in Sequence:** [`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md) (Executive Governance, Operational Finance, Automated `Logo REST API` Bridge, Multi-VKN E-Documents, HR / *Puantaj* / Tourism *Denkleştirme* / *Lojman*, Guest & Owner Digital Channels, and Direct Commerce & Property IT).
+* **Next File in Sequence:** [`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md) (Executive Governance, Operational Finance, Automated `Logo REST API` Bridge, Multi-VKN E-Documents, HR / *Puantaj* / Tourism *Denkleştirme* / *Lojman*, Guest & Owner Digital Channels, and Direct Commerce & Property IT).

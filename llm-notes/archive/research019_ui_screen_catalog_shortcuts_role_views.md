@@ -1,8 +1,8 @@
 # Strategic Functional & UX Specification: Complete Screen-by-Screen Application Catalog (95+ Screens), Tape Chart Iconography, Keyboard Shortcuts & Role Workbenches
 
-**Document Reference:** `SPEC-PANOPTES-UI-CATALOG-019`  
+**Document Reference:** `SPEC-PANOPTESH-UI-CATALOG-019`  
 **Classification:** Exhaustive Application Screen Inventory, Interaction Design & Operator Ergonomics  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — High-Speed Front Desk, Sales Pit, Spa Desk, POS Terminals, Mobile Staff PWAs & Executive God View  
 **Competitive Benchmarks:** Oracle OPERA Cloud (`Ctrl+F` Quick Launch / Function Keys), ElektraWeb (`Blokaj / Room Rack / Misafir Kartı`), Mews Timeline, Sedna PMS, TAC Reservation Assistant
 
@@ -13,7 +13,7 @@
 ### 1.1 Why High-Speed Keyboard & Context-Menu Ergonomics Matter in Hospitality
 * *Reasoning:* When 15 guests are standing in line at the Narven Front Desk during a snowy Friday check-in, or when a waiter at *Meşe Kafe* is punching in 12 drinks for a crowded table, clicking through 6 nested modal dialogs with a mouse destroys throughput.
 * In **Oracle OPERA** and **ElektraWeb**, experienced receptionists navigate 90% of daily workflows via **Global Hotkeys (`F1`–`F12`, `Cmd/Ctrl + K` Command Palette)** and **Single-Click / Right-Click Context Menus on the Interactive Tape Chart (*Blokaj Ekranı*)**.
-* Panoptes pairs modern, responsive web/PWA design with **zero-latency keyboard navigation**, **standardized status iconography**, and **contextual sliding drawers** (`Rule 8`) so operators never lose their place on the primary canvas.
+* Panoptesh pairs modern, responsive web/PWA design with **zero-latency keyboard navigation**, **standardized status iconography**, and **contextual sliding drawers** (`Rule 8`) so operators never lose their place on the primary canvas.
 
 ---
 

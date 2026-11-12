@@ -1,5 +1,5 @@
 /**
- * @panoptes/edge-lan-hardware-service
+ * @panoptesh/edge-lan-hardware-service
  *
  * VLAN 10 Active/Active LAN Hardware Daemon running on VIP 10.10.0.10:
  * - Dual-Node Active/Active failover coordinator (handlePatroniVipFailover < 3,000 ms zero-re-pair handoff).
@@ -9,7 +9,7 @@
  * - Main Gate ANPR license plate matcher (SEC-03 matching expected arrivals, VIPs, and blacklisted vehicles).
  */
 
-import { Money, Decimal } from '@panoptes/kernel';
+import { Money, Decimal } from '@panoptesh/kernel';
 
 // ============================================================================
 // 1. Dual-Node Active/Active Patroni VIP Failover Coordinator

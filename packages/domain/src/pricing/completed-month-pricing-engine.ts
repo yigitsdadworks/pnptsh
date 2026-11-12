@@ -3,7 +3,7 @@ import {
   Money,
   computeEightStepHospitalityWaterfall,
   HospitalityWaterfallResult,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 // ============================================================================
 // Types: Completed-Month Child Age & Occupancy Pricing

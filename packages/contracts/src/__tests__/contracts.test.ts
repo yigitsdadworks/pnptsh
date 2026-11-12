@@ -27,7 +27,7 @@ import {
   ExportEnvelopeSchema,
 } from '../structural-allowlist.js';
 
-describe('@panoptes/contracts Canonical Specifications', () => {
+describe('@panoptesh/contracts Canonical Specifications', () => {
   // ===========================================================================
   // 1. SCREEN_CATALOGUE Verification (192 Screens across Depts 01..20)
   // ===========================================================================

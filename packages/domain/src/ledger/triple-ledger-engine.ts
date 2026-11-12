@@ -3,8 +3,8 @@ import {
   Money,
   allocateKurusWaterfall,
   SupportedCurrency,
-} from '@panoptes/kernel';
-import { assertValidTransition, NightAuditStage } from '@panoptes/contracts';
+} from '@panoptesh/kernel';
+import { assertValidTransition, NightAuditStage } from '@panoptesh/contracts';
 import { createHash, randomUUID } from 'crypto';
 
 // ============================================================================
@@ -879,7 +879,7 @@ export function runNightAuditPipeline(input: NightAuditPipelineInput): NightAudi
 
     if (i > 0) {
       const prevStage = ALL_13_NIGHT_AUDIT_STAGES[i - 1]!;
-      // Enforce sequential transition guard from @panoptes/contracts
+      // Enforce sequential transition guard from @panoptesh/contracts
       assertValidTransition('night_audit_13_stage', prevStage, stage);
       currentStage = stage;
     }

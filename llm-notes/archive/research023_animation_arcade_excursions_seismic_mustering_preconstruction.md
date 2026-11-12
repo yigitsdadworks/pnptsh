@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Off-Plan Timeshare Construction (*Ön Ödemeli Satış*), Coinless RFID Arcade/Bowling, Bolu Nature Excursions, Emergency Seismic/Fire RFID Mustering & Insurance Claims
 
-**Document Reference:** `SPEC-PANOPTES-CAMPUS-MUSTER-023`  
+**Document Reference:** `SPEC-PANOPTESH-CAMPUS-MUSTER-023`  
 **Classification:** Core Functional, Life-Safety Mustering, Entertainment & Real Estate Development Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — Multi-Phase Estate Expansion, North Anatolian Fault Seismic Readiness, Family Game Center & Abant/Yedigöller/Kartalkaya Excursions  
 **Competitive Benchmarks:** Intercard / Embed Cashless Arcade, Intouch / Safety Mustering Systems, Procore Punch-List, Turkish *6502 Ön Ödemeli Devre Tatil Yönetmeliği*
 
@@ -11,7 +11,7 @@
 ## 1. Executive Overview & Retrospective Architectural Reasoning
 
 1. **Seismic & Fire Emergency RFID Mustering in Bolu (*Kuzey Anadolu Fay Hattı ve Acil Toplanma Yoklama Sistemi*):**
-   * *Reasoning:* Bolu is situated along the primary North Anatolian Fault Zone, and Narven accommodates up to 2,000+ people across multi-story apartment blocks, underground thermal baths, and forest villas, including elderly physical-therapy (FTR) patients and mobility-impaired guests. During a seismic event or fire evacuation, printing a paper "In-House Guest List" is useless because half the guests are in the pools or restaurants, not their bedrooms. Because Panoptes tracks **last-known zone taps (`last_seen_zone`, `P2-K05`)** and **ADA/Mobility-Impaired flags (`Suite 2`)**, pairing this with **Mobile Emergency Mustering Scanners at Outdoor Assembly Points (*Acil Toplanma Alanları*)** tells emergency responders in real time who is safe and which mobility-impaired rooms or basement spa cabins require immediate physical sweep.
+   * *Reasoning:* Bolu is situated along the primary North Anatolian Fault Zone, and Narven accommodates up to 2,000+ people across multi-story apartment blocks, underground thermal baths, and forest villas, including elderly physical-therapy (FTR) patients and mobility-impaired guests. During a seismic event or fire evacuation, printing a paper "In-House Guest List" is useless because half the guests are in the pools or restaurants, not their bedrooms. Because Panoptesh tracks **last-known zone taps (`last_seen_zone`, `P2-K05`)** and **ADA/Mobility-Impaired flags (`Suite 2`)**, pairing this with **Mobile Emergency Mustering Scanners at Outdoor Assembly Points (*Acil Toplanma Alanları*)** tells emergency responders in real time who is safe and which mobility-impaired rooms or basement spa cabins require immediate physical sweep.
 2. **Off-Plan Timeshare Development & *6502 Ön Ödemeli Satış* Compliance (*Maketten Satış ve Bina Tamamlama Sigortası*):**
    * *Reasoning:* Turkish timeshare resorts expand in phases (*Etap 1, Etap 2, Yeni Villa Etapları*). Under **6502 Sayılı TKHK Madde 50 & Ön Ödemeli Devre Tatil Yönetmeliği**, selling shares in an uncompleted block requires: (a) Ministry construction permit (*Yapı Ruhsatı*), (b) *Kat İrtifakı* registration, (c) mandatory **Building Completion Insurance (*Bina Tamamlama Sigortası*)** or Bank Guarantee Letter (*Teminat Mektubu*) per buyer, (d) a strict **36-month statutory delivery ceiling**, and (e) progressive withdrawal rules up to 24 months with statutory compensation caps.
 3. **Cashless RFID Game Center (Bowling, Arcade, VR, Billiards) & Excursion Desk (*Oyun Salonu ve Çevre Gezileri*):**
@@ -148,7 +148,7 @@ CREATE TABLE ts_offplan_construction_guarantees (
 
 ## 6. Family Entertainment Center (`FEC`), Excursions & Emergency Mustering Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | Semnox Parafait / Embed |Bokun / FareHarbor | TÜRSAB / U-ETDS Portals | ElektraWeb | Panoptes Arcade, Excursion & Mustering Engine |
+| Capability / Feature | Semnox Parafait / Embed |Bokun / FareHarbor | TÜRSAB / U-ETDS Portals | ElektraWeb | Panoptesh Arcade, Excursion & Mustering Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Coinless MIFARE DESFire EV3 Arcade Tap-to-Play (`Zero Plastic Card`)** | Separate Card | No | No | Basic | **Native (`Same Resort/Room/Pool Wristband`)** |
 | **2. Digital Redemption Ticket (`e-Ticket`) Accumulation & Prize Shop WMS** | Yes | No | No | No | **Native (`e-Tickets on Band -> Prize SKU Depletion`)** |
@@ -170,9 +170,9 @@ Under the **Turkish Road Transport Regulation (*Karayolu Taşıma Yönetmeliği 
 1. **Roadside Jandarma & Ministry Inspection:** Traffic and Jandarma checkpoints at the Bolu Highway exit, Abant toll gate, and Kartalkaya mountain road scan the vehicle's license plate against the **Ministry of Transport `U-ETDS` real-time database**.
 2. **Mandatory Payload (`uetdsSeferBildirimi`):** If the trip (`Sefer`), driver (`Şoför TCKN`), staff (`Rehber/Personel`), and exact passenger list (`Yolcu TCKN/Pasaport, Ad Soyad, Koltuk No`) have not been transmitted to `U-ETDS` prior to departure, the vehicle receives immediate administrative fines (*Uyarma / Para Cezası*) and roadside delay!
 
-### 7.2 Zero-Touch `U-ETDS` Manifest Compiler in Panoptes (`GX-07` & `OPS-12`)
-* Because Panoptes already holds the verified MRZ/NFC `TCKN / Passport` and `Full Name` of every guest in `pms_reservation_companions` and their selected bus seat (`Seat 1A..12D`) or wristband boarding tap:
-  1. At `T - 30 minutes` before departure (or immediately upon driver `[Lock Boarding & Depart]` tap at the Main Gate), Panoptes calls the official **`servis.turkiye.gov.tr` `U-ETDS` SOAP/REST API**.
+### 7.2 Zero-Touch `U-ETDS` Manifest Compiler in Panoptesh (`GX-07` & `OPS-12`)
+* Because Panoptesh already holds the verified MRZ/NFC `TCKN / Passport` and `Full Name` of every guest in `pms_reservation_companions` and their selected bus seat (`Seat 1A..12D`) or wristband boarding tap:
+  1. At `T - 30 minutes` before departure (or immediately upon driver `[Lock Boarding & Depart]` tap at the Main Gate), Panoptesh calls the official **`servis.turkiye.gov.tr` `U-ETDS` SOAP/REST API**.
   2. Receives the official **`uetdsSeferReferansNo`** (`e.g., UETDS-20261104-884912`), prints the QR-coded **U-ETDS + TÜRSAB Road Manifest** on the Main Gate printer for the driver's clipboard, and only then raises the Main Gate ANPR exit barrier!
 
 ---
@@ -218,7 +218,7 @@ CREATE TABLE gx_uetds_highway_manifests (
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES GX-07 / OPS-14 : EXCURSIONS (U-ETDS), COINLESS RFID ARCADE & AFAD SEISMIC MUSTERING COMMAND                 |
+| PANOPTESH GX-07 / OPS-14 : EXCURSIONS (U-ETDS), COINLESS RFID ARCADE & AFAD SEISMIC MUSTERING COMMAND                 |
 | Active Excursions: 2 Coaches | Arcade Active Players: 38 | Seismic Accelerometer (Bolu Fault): 0.001g [NORMAL GREEN] |
 +----------------------------------------------------------------------------------------------------------------------+
 | [A] HIGHWAY EXCURSION & TRANSFER COACH MANIFESTS (MINISTRY OF TRANSPORT U-ETDS & TÜRSAB LAW 1618 GATE)               |

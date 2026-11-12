@@ -1,10 +1,10 @@
 # Phase-2 Adversarial Red-Team Audit & Remediation Blueprints
-## Panoptes Hotel & Timeshare Enterprise Platform — Flagship: Narven Termal Kasaba (Bolu)
+## Panoptesh Hotel & Timeshare Enterprise Platform — Flagship: Narven Termal Kasaba (Bolu)
 
-**Document Reference:** `SPEC-PANOPTES-REDTEAM-008`
+**Document Reference:** `SPEC-PANOPTESH-REDTEAM-008`
 **Classification:** Adversarial Architecture Review (Phase 2) — Constructive Remediation
 **Audit Date:** 2026-11-04
-**Scope Audited:** [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md), [`handoff.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/handoff.md), [`research_redteam_critique.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research_redteam_critique.md), [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research005_thermal_pos_wristband_hardware.md), [`research006_crs_frontoffice_folio_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research006_crs_frontoffice_folio_engine.md), [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research007_workforce_crm_legal_lifecycle.md) (cross-referenced against `elektra_guests.md`, `research_timeshare.md`, `research001.md`, `research002_operations_bi_engine.md`).
+**Scope Audited:** [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/FINAL_PRODUCT_OUTLINE.md), [`handoff.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/handoff.md), [`research_redteam_critique.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research_redteam_critique.md), [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research005_thermal_pos_wristband_hardware.md), [`research006_crs_frontoffice_folio_engine.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research006_crs_frontoffice_folio_engine.md), [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research007_workforce_crm_legal_lifecycle.md) (cross-referenced against `elektra_guests.md`, `research_timeshare.md`, `research001.md`, `research002_operations_bi_engine.md`).
 
 > [!IMPORTANT]
 > **Legal/fiscal disclaimer.** This audit flags Turkish statutory edge cases (6502, KMK, 4857, KVKK 6698, VUK, KDV, 1774, TBK/TTK, İİK) from an architecture point of view. Items tagged **[VERIFY]** are based on our best reading of the law and **must be confirmed by Narven's Turkish legal counsel and YMM/mali müşavir** before they become L4 parameter defaults. Every rate, threshold, and deadline below stays a **parameter**, consistent with Rule 1. None is hardcoded.
@@ -419,7 +419,7 @@ CREATE TABLE fin_fiscal_invoice_lines (
 2. Whether a corporate payer must receive **e-Fatura** (GİB registered user) or **e-Arşiv** is decided at issue time against the GİB registered-user list. A guessed decision is a VUK violation.
 3. VUK requires invoices within the statutory period after delivery or service (7 days). A stuck forwarder queue silently breaches it.
 
-**Fix: Panoptes mints the ETTN (UUID) itself, so GİB's duplicate-ETTN rejection becomes the idempotency guarantee.**
+**Fix: Panoptesh mints the ETTN (UUID) itself, so GİB's duplicate-ETTN rejection becomes the idempotency guarantee.**
 ```sql
 CREATE TABLE fin_fiscal_documents (
     fiscal_document_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -449,7 +449,7 @@ A read-back reconciler compares ERP documents with `fin_fiscal_documents` daily.
 ### P2-B04 · Walk-in POS sales have no fiscal receipt path (ÖKC / e-Arşiv / e-Adisyon) — **S1**
 **Where:** research005 §6 (POS); Rule 6 ("digital receipts").
 
-**Blind spot.** A Panoptes "branded digital receipt" is **not a fiscal document**. Day visitors (*günübirlik*) and non-resident walk-ins at the Vitamin Bar, mini-market, or à-la-carte need a legal document **at the point of sale**: a Yeni Nesil ÖKC fiscal receipt or e-Arşiv, plus the **e-Adisyon** regime where applicable to F&B **[VERIFY current GİB scope and Narven's obligation]**. Mode-B wallet top-ups are **advances** (customer advances, no KDV until consumption). Consumption needs the fiscal document.
+**Blind spot.** A Panoptesh "branded digital receipt" is **not a fiscal document**. Day visitors (*günübirlik*) and non-resident walk-ins at the Vitamin Bar, mini-market, or à-la-carte need a legal document **at the point of sale**: a Yeni Nesil ÖKC fiscal receipt or e-Arşiv, plus the **e-Adisyon** regime where applicable to F&B **[VERIFY current GİB scope and Narven's obligation]**. Mode-B wallet top-ups are **advances** (customer advances, no KDV until consumption). Consumption needs the fiscal document.
 
 **Fix.**
 * Outlet attribute `fiscal_device_mode IN ('YN_OKC_INTEGRATED','E_ARSIV_PER_SALE','E_ADISYON','FOLIO_DEFERRED')`. `FOLIO_DEFERRED` is allowed only for in-house Mode-A postings.
@@ -845,7 +845,7 @@ CREATE TABLE edge_device_profiles (
 ### P2-C14 · The license heartbeat (`sys_app_license`) is a kill-switch in a life-safety system — **S1**
 **Where:** FINAL_PRODUCT_OUTLINE §1.1(2).
 
-**Blind spot.** If a missed cryptographic heartbeat degrades the platform, a vendor-side outage or billing dispute can lock villas, gates, and thermal valves. That exposes Panoptes to liability and is a hard objection in enterprise procurement.
+**Blind spot.** If a missed cryptographic heartbeat degrades the platform, a vendor-side outage or billing dispute can lock villas, gates, and thermal valves. That exposes Panoptesh to liability and is a hard objection in enterprise procurement.
 
 **Fix.** License enforcement may only restrict **administrative and growth features** (new users, BI exports, AI runs). Door, gate, fire, PLC, POS, check-in, KBS, and fiscal paths are **license-exempt** forever, with a 90-day grace mode and a signed offline license file. Write this into the contract (SLA annex).
 
@@ -1105,7 +1105,7 @@ The next receipt or transfer-in for that `(depot, sku)` **backflushes** pending 
 ---
 
 ### P2-E08 · Costing method mismatch with ERP — **S2**
-**Blind spot.** FEFO is a **physical picking** rule. Logo/Mikro typically values stock by **weighted average** (or FIFO) as the declared VUK costing method. Using lot cost for COGS in Panoptes while the ERP uses average cost makes the two P&Ls never reconcile.
+**Blind spot.** FEFO is a **physical picking** rule. Logo/Mikro typically values stock by **weighted average** (or FIFO) as the declared VUK costing method. Using lot cost for COGS in Panoptesh while the ERP uses average cost makes the two P&Ls never reconcile.
 
 **Fix.** Keep `theoretical_cogs_lot_try` (management) **and** `cogs_erp_method_try` (computed with the ERP's declared method, parameter `wms.erp_costing_method`). Only the latter is forwarded.
 
@@ -1599,17 +1599,17 @@ An invalid-checksum TCKN is **never** a merge key. It goes to `CONFLICT_REQUIRES
 ### P2-I03 · Shadow-run dual writers to external systems — **S1**
 **Where:** research007 §5.2 Stage 4 "bi-directional delta sync".
 
-**Blind spot.** During the parallel run, **both** ElektraWeb and Panoptes may (a) transmit to KBS (duplicate reports), (b) issue e-Arşiv documents (duplicate invoices), (c) push ARI to channel managers (conflicting inventory, so overbookings), and (d) encode door keys (key-sequence conflicts lock guests out). "Bi-directional" sync also creates write-write conflicts with no resolution rule.
+**Blind spot.** During the parallel run, **both** ElektraWeb and Panoptesh may (a) transmit to KBS (duplicate reports), (b) issue e-Arşiv documents (duplicate invoices), (c) push ARI to channel managers (conflicting inventory, so overbookings), and (d) encode door keys (key-sequence conflicts lock guests out). "Bi-directional" sync also creates write-write conflicts with no resolution rule.
 
 **Fix.**
 ```sql
 CREATE TABLE migration_integration_ownership (
     integration_code VARCHAR(32) PRIMARY KEY,   -- 'KBS','E_ARSIV','CHANNEL_MANAGER','LOCK_ENCODER','VPOS','IYS'
-    authoritative_system VARCHAR(16) NOT NULL CHECK (authoritative_system IN ('LEGACY','PANOPTES')),
+    authoritative_system VARCHAR(16) NOT NULL CHECK (authoritative_system IN ('LEGACY','PANOPTESH')),
     switched_at TIMESTAMPTZ, switched_by UUID);
 -- Every outbound adapter checks ownership before send; non-owner runs in DRY_RUN (payload logged, not sent).
 ```
-Shadow sync is **one-way (legacy → Panoptes)** until cutover. A reverse direction is allowed only for explicitly whitelisted entity types, with last-writer rules documented.
+Shadow sync is **one-way (legacy → Panoptesh)** until cutover. A reverse direction is allowed only for explicitly whitelisted entity types, with last-writer rules documented.
 
 ---
 
@@ -1652,7 +1652,7 @@ Consumers apply an event only when `seq = last_applied_seq + 1`. Gaps are parked
 ---
 
 ### P2-J03 · Maker-Checker can be satisfied by one human; L4 is ambiguous (vendor or hotel?) — **S1**
-**Blind spot.** Nothing prevents the maker and checker from being the **same person** holding two accounts (e.g. an FO Manager who is also acting GM on weekends), or prevents an approval that arrives after the proposal was edited. "L4 = Platform Owner/Super Admin" blurs whether a **Panoptes vendor engineer** commits Narven's tax parameters. That creates a controller/processor confusion under KVKK and a liability problem.
+**Blind spot.** Nothing prevents the maker and checker from being the **same person** holding two accounts (e.g. an FO Manager who is also acting GM on weekends), or prevents an approval that arrives after the proposal was edited. "L4 = Platform Owner/Super Admin" blurs whether a **Panoptesh vendor engineer** commits Narven's tax parameters. That creates a controller/processor confusion under KVKK and a liability problem.
 
 **Fix.**
 ```sql
@@ -1834,4 +1834,4 @@ flowchart LR
 
 ---
 
-*End of `SPEC-PANOPTES-REDTEAM-008`.*
+*End of `SPEC-PANOPTESH-REDTEAM-008`.*

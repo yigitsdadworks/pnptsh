@@ -9,9 +9,9 @@
 
 Legacy hotel GRMS and hospitality Wi-Fi/IPTV stacks operate as disconnected silos: the room thermostat (`Honeywell INNCOM` or `Schneider`) knows only local PIR motion and door contacts; the Wi-Fi captive portal (`Nonius` or `Hoist`) knows only basic FIAS check-in status; the IPTV system (`Nevotek` or `LG Pro:Centric`) runs isolated middleware; and the PMS (`Oracle Opera Cloud`) stalls or drops into a crippled basic workstation when rural fiber lines in Bolu are severed by blizzards or forestry excavations.
 
-**Panoptes Smart Campus, 5651 & Edge Mesh Architecture** unifies thermodynamic control, utility sub-metering, Turkish regulatory cryptography, per-apartment Personal Area Networks (`PAN`), and zero-downtime local edge survival into a single event-driven fabric (`NATS JetStream + KNXnet/IP + RADIUS CoA`).
+**Panoptesh Smart Campus, 5651 & Edge Mesh Architecture** unifies thermodynamic control, utility sub-metering, Turkish regulatory cryptography, per-apartment Personal Area Networks (`PAN`), and zero-downtime local edge survival into a single event-driven fabric (`NATS JetStream + KNXnet/IP + RADIUS CoA`).
 
-| # | Capability / Architectural Dimension | Schneider EcoStruxure Guest Room Expert / Interel | Siemens Desigo CC / KNX Hospitality | Honeywell INNCOM (e7 / Direct) | Nonius / Hoist Group (Wi-Fi, mDNS & IPTV) | Nevotek (Turkey IPTV & Voice) | Oracle Opera Cloud (Local Survival Mode) | **Panoptes Smart Campus, 5651 & Edge Mesh** |
+| # | Capability / Architectural Dimension | Schneider EcoStruxure Guest Room Expert / Interel | Siemens Desigo CC / KNX Hospitality | Honeywell INNCOM (e7 / Direct) | Nonius / Hoist Group (Wi-Fi, mDNS & IPTV) | Nevotek (Turkey IPTV & Voice) | Oracle Opera Cloud (Local Survival Mode) | **Panoptesh Smart Campus, 5651 & Edge Mesh** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A.** | **Smart Apartment GRMS (`KNX / BACnet / M-Bus`)** | | | | | | | |
 | 1 | Native `KNX TP1 / KNXnet/IP` Secure Routing | Partial (Gateway-bound) | Native (`KNX` + `BACnet`) | Proprietary (`RF/Wired`) + Gateway | None | None | None | **Native `KNXnet/IP Secure` + Block Edge Gateways** |
@@ -91,7 +91,7 @@ Each residential block (`Blok A1..G8`) contains a **Block Edge Aggregator** (`DI
        └───────────────┬───────────────┘                   └───────────────┬───────────────┘
                        └─────────────────────────┬─────────────────────────┘
                                                  ▼
-                           VLAN 50 (SCADA / KNX / BMS OT Core) ──► Panoptes Edge Cluster
+                           VLAN 50 (SCADA / KNX / BMS OT Core) ──► Panoptesh Edge Cluster
 ```
 
 #### Complete Apartment Datapoint Registry (`B3-204` Reference)
@@ -121,7 +121,7 @@ Each residential block (`Blok A1..G8`) contains a **Block Edge Aggregator** (`DI
 
 ### 2.2 The 8-State Occupancy, Thermodynamic & Water Safety State Machine
 
-Unlike city business hotels that use a naive keycard-slot contractor (`Key in = Power ON`, `Key out = Power OFF`—which causes guests to jam business cards into the slot and causes hydronic radiant floors with `2.5-hour` thermal lag to freeze in Bolu winters), Panoptes drives each apartment through an **8-State Deterministic State Machine** orchestrated by the local Edge BMS service.
+Unlike city business hotels that use a naive keycard-slot contractor (`Key in = Power ON`, `Key out = Power OFF`—which causes guests to jam business cards into the slot and causes hydronic radiant floors with `2.5-hour` thermal lag to freeze in Bolu winters), Panoptesh drives each apartment through an **8-State Deterministic State Machine** orchestrated by the local Edge BMS service.
 
 ```mermaid
 stateDiagram-v2
@@ -185,7 +185,7 @@ stateDiagram-v2
 
 5. **`S5: TEMPORARY_AWAY_AT_POOL_OR_BUFFET` (Cross-Campus Turnstile Presence $\rightarrow$ `-1.5°C` Mild Eco-Setback)**:
    - **Why Legacy PIR Setbacks Fail in Resorts**: In a standard hotel, if a guest sits quietly reading on the sofa or takes an afternoon nap, a 30-minute `PIR` timeout falsely drops the room into unrented setback, freezing the guest. Conversely, if a family of 4 leaves for a 4-hour excursion to the Thermal Pools (`Termal Havuzlar`) or Main Buffet (`Ana Restoran`), leaving the apartment at `24.5°C` wastes massive thermal energy across 1,200 units.
-   - **Panoptes Multi-Modal Presence Fusion**: State `S5` is entered **ONLY** when:
+   - **Panoptesh Multi-Modal Presence Fusion**: State `S5` is entered **ONLY** when:
      1. The apartment door (`Salto`) has seen an exit cycle and interior `PIR` sensors report `0 motion` for `15 minutes`, **AND**
      2. Every active wristband (`MIFARE DESFire EV3`) bound to the room's reservation has scanned **INTO** a remote campus zone (Thermal Spa Turnstiles, Ski Shuttle, Main Restaurant, or Kids Club) or exited the Main Gate `ANPR`.
    - **Actuation**: Applies a gentle **`-1.5°C` setback** from the guest's active setpoint (e.g., `22.5°C -> 21.0°C`) and switches off forgotten decorative lighting while keeping domestic water valves open and refrigerator/outlets live. The moment **any** family member taps out of the Thermal Spa turnstile (`Exit Reader`), the apartment immediately transitions back to `S4` (`22.5°C`) during their 7-minute walk back to the residential block!
@@ -208,7 +208,7 @@ stateDiagram-v2
      3. **Automated CMMS Ticket & HK Dispatch**: Creates an `EMERGENCY_P1` work order in `iot_flood_leak_incidents`, rings the duty plumber's mobile app with exact sensor zone (`B3-204 Bathroom Vanity`), and dispatches Housekeeping with wet-vac equipment.
 
 8. **`S8: CHECKED_OUT_HK_VENTILATION_TO_VACANT` (`30m` Fresh Air Purge + IPTV Wipe + Meter Finalization)**:
-   - **Trigger**: Fired upon `FOLIO_CHECKED_OUT` event from Panoptes PMS.
+   - **Trigger**: Fired upon `FOLIO_CHECKED_OUT` event from Panoptesh PMS.
    - **Actuation Sequence**:
      1. **Final M-Bus Meter Latch**: Reads `MBus:B3:04..07` to lock the check-out utility reading and posts any over-quota utility consumption (`Devremülk` excess kWh/MWh) before folio closure completes.
      2. **Mandatory IPTV & Wi-Fi Purge**: Fires the synchronous check-out credential wipe (`Section 3.3`) to the apartment's Smart TVs and rotates the apartment's Wi-Fi `PPSK`.
@@ -231,8 +231,8 @@ Every physical switch port (`802.1Q`), fiber GPON ONT port, and Wi-Fi SSID (`RAD
 | **`VLAN 10`** | **Guest Rooms & Public Wi-Fi** (`10.110.0.0/16`) | Guest smartphones, laptops, tablets via Wall-Plate APs (`802.11ax`) | **Client Isolation + Dynamic PVLAN (`Tunnel-Private-Group-Id`) per Room**; zero reach to other apartments | HTTP/S to Captive Portal (`VLAN 70:443`), Controlled `mDNS/Cast` proxy to room's own TV in `VLAN 30`, NAT to WAN via 5651 Logger |
 | **`VLAN 20`** | **Congress / MICE & Exhibitors** (`10.120.0.0/18`) | Ballroom delegates, conference speakers, live-stream encoders | Per-hall VLAN sub-segmentation; dedicated QoS bandwidth pipes | 5651 Event-Code Portal + WAN NAT; zero access to `VLAN 10, 30, 40, 50, 60, 70` |
 | **`VLAN 30`** | **Interactive IPTV & Cast Receivers** (`10.130.0.0/17`) | Apartment Smart TVs (`LG WebOS / Samsung Tizen / Android TV`), Digital Signage | Port-isolated at L2 switch (`Protected Port`); TVs cannot talk to other TVs | Receives Multicast DVB-IP TV stream + `mDNS/DIAL/AirPlay` from **only** matching apartment's `PVLAN` in `VLAN 10`; ADB/API control from `VLAN 70` |
-| **`VLAN 40`** | **POS & `ÖKC GMP-3` PCI-DSS Zone** (`10.140.0.0/20`) | Ingenico/Beko `ÖKC GMP-3` fiscal EFT-POS terminals, Pay-at-Table handhelds | **Strict PCI-DSS v4.0 Cardholder Data Environment (`CDE`)**; full L2 host isolation | `mTLS (TCP 8443)` **only** to Panoptes Fiscal Payment Proxy (`VLAN 70`) and Bank Acquirer/GİB gateways; zero general internet or guest access |
-| **`VLAN 50`** | **SCADA / KNX / BACnet / M-Bus OT** (`10.150.0.0/18`) | Block `KNXnet/IP` routers, `M-Bus` masters, geothermal boiler PLCs, pool dosing, Salto encoders | **Air-Gapped from Internet**; Deep Packet Inspection (`DPI`) whitelist for `KNX/BACnet/Modbus` | Reaches **only** Panoptes Edge BMS Broker (`VLAN 70`) via mutual-TLS NATS leaf nodes; zero inbound from `VLAN 10, 20, 30, 40, 60` |
+| **`VLAN 40`** | **POS & `ÖKC GMP-3` PCI-DSS Zone** (`10.140.0.0/20`) | Ingenico/Beko `ÖKC GMP-3` fiscal EFT-POS terminals, Pay-at-Table handhelds | **Strict PCI-DSS v4.0 Cardholder Data Environment (`CDE`)**; full L2 host isolation | `mTLS (TCP 8443)` **only** to Panoptesh Fiscal Payment Proxy (`VLAN 70`) and Bank Acquirer/GİB gateways; zero general internet or guest access |
+| **`VLAN 50`** | **SCADA / KNX / BACnet / M-Bus OT** (`10.150.0.0/18`) | Block `KNXnet/IP` routers, `M-Bus` masters, geothermal boiler PLCs, pool dosing, Salto encoders | **Air-Gapped from Internet**; Deep Packet Inspection (`DPI`) whitelist for `KNX/BACnet/Modbus` | Reaches **only** Panoptesh Edge BMS Broker (`VLAN 70`) via mutual-TLS NATS leaf nodes; zero inbound from `VLAN 10, 20, 30, 40, 60` |
 | **`VLAN 60`** | **ONVIF CCTV, ANPR & Fire Panels** (`10.160.0.0/18`) | Main Gate `ANPR` cameras, perimeter thermal cameras, `RTSP` NVRs, addressable fire panels | `802.1X` MAC-authenticated camera ports; zero internet breakout | Streams `RTSP/ONVIF` and `ANPR` webhooks solely to Physical Security NVR & Edge Event Bus (`VLAN 70`) |
 | **`VLAN 70`** | **Core ERP, Edge Cluster & Staff** (`10.170.0.0/18`) | `Patroni PG 17` cluster, `NATS` brokers, PMS/POS servers, Reception workstations, HK tablets | Role-based Zero-Trust access (`mTLS` client certs on staff devices) | Orchestrates mediated gateways into `VLAN 30, 40, 50, 60` and replicates encrypted snapshots to Cloud DR |
 
@@ -244,7 +244,7 @@ A classic failure in hospitality Wi-Fi occurs when either:
 1. **L2 Client Isolation is turned ON globally** $\rightarrow$ Guests cannot cast YouTube/Netflix or AirPlay photos to their apartment's Smart TV, generating daily front-desk complaints.
 2. **L2 Client Isolation is turned OFF** $\rightarrow$ A teenager in Apartment `B3-101` sees 400 TVs in their YouTube Cast menu and accidentally (or maliciously) casts videos at `02:00 AM` onto the bedroom TV of a family in Apartment `B3-204`.
 
-#### The Panoptes Per-Room Personal Area Network (`Room-PAN`) Architecture
+#### The Panoptesh Per-Room Personal Area Network (`Room-PAN`) Architecture
 
 ```
 Apartment B3-204 Guest Phones (VLAN 10, Dynamic PVLAN ID = 3204)
@@ -255,7 +255,7 @@ Apartment B3-204 Guest Phones (VLAN 10, Dynamic PVLAN ID = 3204)
    │  - Wired Eth1 Port (Untagged VLAN 30, Tagged Room-ID 3204) ──► Smart TV (TV-B3-204: 10.130.12.204)
    │  - Wireless Radio  (VLAN 10, Dynamic PVLAN 3204)           ──► Guest iPhone (10.110.44.89)
    ▼
-[Panoptes Stateful mDNS / SSDP / AirPlay Edge Reflector]
+[Panoptesh Stateful mDNS / SSDP / AirPlay Edge Reflector]
    │  - Intercepts UDP 5353 (mDNS: _googlecast._tcp, _airplay._tcp, _raop._tcp) & UDP 1900 (SSDP/DIAL)
    │  - Queries in-memory Room-PAN Routing Table:
    │      Source IP 10.110.44.89 belongs to Reservation Stay_ID=99412 (Room B3-204, PVLAN 3204)
@@ -269,7 +269,7 @@ Unicast L3 Firewall Pin-Hole Opened ONLY between [10.110.44.89/32] <──> [10.
    - **Method B (Per-Stay Private Pre-Shared Key `PPSK` for Timeshare Owners)**: Upon check-in, the apartment's TV and guest mobile app display an auto-generated 10-character Wi-Fi password unique to that stay. Any device (including smart baby monitors or Nintendo Switch consoles that lack web browsers for captive portals) connecting with that `PPSK` is automatically mapped by FreeRADIUS (`Tunnel-Private-Group-Id = 3204`) to the primary adult guest's verified 5651 identity and placed inside `B3-204`'s isolated `Room-PAN`.
 2. **Strict `mDNS / SSDP` Filtering**:
    - Multicast `224.0.0.251:5353` (`mDNS`) and `239.255.255.250:1900` (`SSDP`) are **blocked from flooding across VLANs**.
-   - The **Panoptes `mDNS` Edge Proxy** listens on `VLAN 10` and `VLAN 30`. When the guest's phone in `B3-204` sends an `mDNS PTR` query for `_googlecast._tcp.local` or `_airplay._tcp.local`, the proxy inspects the source IP's `room_code` in Redis/memory (`< 0.3 ms`) and synthesizes a unicast `mDNS` response advertising **ONLY** `B3-204 Salon TV` and `B3-204 Yatak Odası TV`.
+   - The **Panoptesh `mDNS` Edge Proxy** listens on `VLAN 10` and `VLAN 30`. When the guest's phone in `B3-204` sends an `mDNS PTR` query for `_googlecast._tcp.local` or `_airplay._tcp.local`, the proxy inspects the source IP's `room_code` in Redis/memory (`< 0.3 ms`) and synthesizes a unicast `mDNS` response advertising **ONLY** `B3-204 Salon TV` and `B3-204 Yatak Odası TV`.
    - Simultaneously, dynamic nftables/firewall set rules allow L3 casting traffic (`TCP 8008-8009`, `TCP 8443`, `TCP/UDP 7000-7100`, `UDP 32768-65535`) **strictly** between the authenticated devices of `B3-204` and the IP addresses of `B3-204`'s TVs. Neighboring apartments (`B3-203`, `B3-205`) are 100% invisible at both L2 and L3.
 
 ---
@@ -280,9 +280,9 @@ When a family checks out of Apartment `B3-204`, leaving their personal **Netflix
 
 ```mermaid
 sequenceDiagram
-    participant PMS as Panoptes PMS / Folio Engine
+    participant PMS as Panoptesh PMS / Folio Engine
     participant NATS as NATS JetStream (Edge Bus)
-    participant IPTV as Panoptes IPTV Controller (VLAN 70)
+    participant IPTV as Panoptesh IPTV Controller (VLAN 70)
     participant TV as Apartment Smart TV (VLAN 30)
     participant HK as Housekeeping Inspector App
 
@@ -308,7 +308,7 @@ sequenceDiagram
    - **LG webOS (`Pro:Centric Direct / IP`) & Samsung Tizen (`LYNK Cloud / H.Browser`)**: Sends the native `Checkout_Factory_App_Reset` JSON-RPC command over `mTLS`, purging all OTT app NVRAM partitions and resetting UI language and volume (`20%`) to default.
 2. **Fail-Safe Quarantine (`TV_WIPE_PENDING_HOLD`)**:
    - If a guest physically unplugged the TV power cord before checking out, the IPTV Controller marks `wipe_status = 'QUEUED_OFFLINE_HOLD'` in `net_iptv_credential_wipes`.
-   - **Hard PMS Interlock**: The Panoptes PMS **refuses** to let the apartment transition to `INSPECTED / READY FOR CHECK-IN` while `wipe_status != 'VERIFIED_WIPED'`.
+   - **Hard PMS Interlock**: The Panoptesh PMS **refuses** to let the apartment transition to `INSPECTED / READY FOR CHECK-IN` while `wipe_status != 'VERIFIED_WIPED'`.
    - The Housekeeping attendant's mobile checklist displays a mandatory step: *"TV fişi çekilmiş — Lütfen TV'yi prize takıp otomatik oturum temizliğini (15 sn) doğrulayın."* The instant the TV obtains DHCP on `VLAN 30`, the IPTV Controller detects its heartbeat, executes the queued wipe in `< 8 seconds`, logs the cryptographic ACK, and unlocks the room for the next guest.
 
 ---
@@ -324,8 +324,8 @@ Under **Turkish Law No. 5651** and the **Regulation on Commercial Public Interne
 
 | User Persona | Authentication Flow on Captive Portal (`portal.narven.com.tr`) | Backend Identity Verification & Binding |
 | :--- | :--- | :--- |
-| **Checked-In Turkish Citizen (`TCKN`)** | Enters `Apartment/Room Number` + `11-Digit T.C. Kimlik No` + `Birth Year` | Verified in `<5ms` against local Panoptes PMS in-house guest manifest (`Jandarma KBS` verified); zero external SMS cost |
-| **Checked-In Foreign National** | Enters `Apartment/Room Number` + `Passport / Foreign ID Number` + `Last Name` | Verified against local Panoptes PMS checked-in passport manifest |
+| **Checked-In Turkish Citizen (`TCKN`)** | Enters `Apartment/Room Number` + `11-Digit T.C. Kimlik No` + `Birth Year` | Verified in `<5ms` against local Panoptesh PMS in-house guest manifest (`Jandarma KBS` verified); zero external SMS cost |
+| **Checked-In Foreign National** | Enters `Apartment/Room Number` + `Passport / Foreign ID Number` + `Last Name` | Verified against local Panoptesh PMS checked-in passport manifest |
 | **Day-Use Spa Guest / Restaurant Visitor** | Enters `Mobile Phone Number` $\rightarrow$ receives `6-Digit SMS OTP` (`İYS`-exempt transactional security OTP) or scans `E-Devlet / Kimlik Kartı` | Logs verified MSISDN + OTP verification transaction ID + timestamp |
 | **Congress / MICE Delegate** | Enters `MICE Event Code` + `Full Name & TCKN/Mobile OTP` | Verified against MICE registration list + binds device to `VLAN 20` |
 
@@ -362,7 +362,7 @@ Under **Turkish Law No. 5651** and the **Regulation on Commercial Public Interne
 
 ### 4.1 Active-Passive On-Premise Edge Cluster Topology (`<10ms` Campus LAN Survival)
 
-Panoptes deploys a **Dual-Fire-Zone Active-Passive Edge Cluster** physically located on-premise at Narven, connected by dual-path underground single-mode fiber across two separate buildings:
+Panoptesh deploys a **Dual-Fire-Zone Active-Passive Edge Cluster** physically located on-premise at Narven, connected by dual-path underground single-mode fiber across two separate buildings:
 
 ```
 ┌───────────────────────────────────────────────┐         10GbE Dual-Path Underground Fiber        ┌───────────────────────────────────────────────┐
@@ -374,7 +374,7 @@ Panoptes deploys a **Dual-Fire-Zone Active-Passive Edge Cluster** physically loc
 │  │ - Patroni PostgreSQL 17 (Leader)        │──┼─────── Synchronous WAL Streaming (<0.4ms) ──────►│  │ - Patroni PostgreSQL 17 (Sync Standby)  │  │
 │  │ - etcd Raft Member 1                    │  │                                                  │  │ - etcd Raft Member 2                    │  │
 │  │ - NATS JetStream Clustered Broker 1     │  │                                                  │  │ - NATS JetStream Clustered Broker 2     │  │
-│  │ - Panoptes Core ERP / PMS / POS API     │  │                                                  │  │ - Panoptes Core ERP / PMS / POS API     │  │
+│  │ - Panoptesh Core ERP / PMS / POS API     │  │                                                  │  │ - Panoptesh Core ERP / PMS / POS API     │  │
 │  │ - FreeRADIUS + 5651 Logger + MinIO WORM │  │                                                  │  │ - FreeRADIUS + 5651 Logger + MinIO WORM │  │
 │  └─────────────────────────────────────────┘  │                                                  │  └─────────────────────────────────────────┘  │
 └───────────────────────┬───────────────────────┘                                                  └───────────────────────┬───────────────────────┘

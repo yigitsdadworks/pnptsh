@@ -1,4 +1,4 @@
-import { Decimal, Money } from '@panoptes/kernel';
+import { Decimal, Money } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
 
 // =============================================================================
@@ -176,7 +176,7 @@ export async function submitDualKbsNotification(
   <BildirimId>${submissionId}</BildirimId>
   <TesisKodu>${input.facilityCode}</TesisKodu>
   <IslemTipi>${input.operationType}</IslemTipi>
-  <PanoptesStayId>${input.stayId}</PanoptesStayId>
+  <PanopteshStayId>${input.stayId}</PanopteshStayId>
   <OdaNumarasi>${input.roomNumber}</OdaNumarasi>
   <Konaklayanlar>
 ${guestXmlFragments}

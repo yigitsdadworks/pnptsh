@@ -1,25 +1,25 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 4B: External API, 2-Way `Logo REST API`, `Kale Kilit` Hardware SDK, Zero-Middleman OTA & Turkish Statutory Wire Contracts
 
 > **Architectural Scope of Step 4B:**
-> Defines the exact JSON/XML wire contracts, sequence flows, idempotency protocols, and hardware bridge specifications connecting Panoptes with **`Logo REST API` (2-Way Push & Pull)**, **Narven's `Kale` Brand Smart Hotel Locks & MIFARE Wristbands**, **Direct Zero-Middleman OTAs / `SAN TSG` & the Self-Hosted PCI-DSS Vault**, **Turkish Statutory Gateways (`KBS`, GİB `UBL-TR 1.2`, `GMP-3 YN ÖKC`, `İYS`)**, and **`ElektraWeb` Alpha/Beta Cutover (`EXEC-10`)**.
+> Defines the exact JSON/XML wire contracts, sequence flows, idempotency protocols, and hardware bridge specifications connecting Panoptesh with **`Logo REST API` (2-Way Push & Pull)**, **Narven's `Kale` Brand Smart Hotel Locks & MIFARE Wristbands**, **Direct Zero-Middleman OTAs / `SAN TSG` & the Self-Hosted PCI-DSS Vault**, **Turkish Statutory Gateways (`KBS`, GİB `UBL-TR 1.2`, `GMP-3 YN ÖKC`, `İYS`)**, and **`ElektraWeb` Alpha/Beta Cutover (`EXEC-10`)**.
 
 ---
 
 ## 1. 2-Way `Logo REST API` Integration Contract (`FIN-01, FIN-05, FIN-12A, TS-05, TS-10, HR-03A`)
 
-### 1.1 Idempotency (`panoptes_ext_ref_uid`), Query-Before-Retry & `e-Defter` Period-Lock Protocol
+### 1.1 Idempotency (`panoptesh_ext_ref_uid`), Query-Before-Retry & `e-Defter` Period-Lock Protocol
 
 ```mermaid
 sequenceDiagram
-    participant P as Panoptes (FIN-01 / FIN-05 / TS-05)
+    participant P as Panoptesh (FIN-01 / FIN-05 / TS-05)
     participant L as Logo REST API Server (Tiger / Netsis / Bordro)
     Note over P,L: 1. Pre-Flight e-Defter Period Lock Verification
     P->>L: GET /api/v1/companyPeriods/{firmNr}/lockStatus
     L-->>P: 200 OK { "e_defter_locked_until": "2026-09-30" }
     Note over P: If trx_date <= 2026-09-30, route to 2026-10-01 Prior-Period Adjustment
     Note over P,L: 2. Idempotent Outbound Push (Query-Before-Retry via 32-Char Hex DOC_NUMBER / DOC_TRACK_NR)
-    P->>L: POST /api/v1/glVouchers (AUXIL_CODE = "PANOPTES", DOC_NUMBER = 32-char hex panoptes_ext_ref_uid)
+    P->>L: POST /api/v1/glVouchers (AUXIL_CODE = "PANOPTESH", DOC_NUMBER = 32-char hex panoptesh_ext_ref_uid)
     L-->>P: 200 OK { "INTERNAL_REFERENCE": 849201, "DOC_NUMBER": "9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d" }
     Note over P,L: 3. Inbound 2-Way Pull (Bank Wires, Overhead, Payroll & Advance Ceilings)
     P->>L: GET /api/v1/bankVouchers?since_logical_ref=410200&trcode_in=3,4
@@ -27,12 +27,12 @@ sequenceDiagram
     Note over P: Auto-matches to FIN-05 (AR), PMS-02-DEP (Deposits), TS-05 (Senet Recall), TS-08B (Aidat)
 ```
 
-> **Logo Tiger Column-Width Invariant (`10-Char SPECODE Guard`):** Because `Logo Tiger` truncates `AUXIL_CODE` (`SPECODE`) to **`10 usable characters` (`VARCHAR(11)`)**, Panoptes sets `"AUXIL_CODE": "PANOPTES"` (`8 chars`) and writes the 32-character hyphen-stripped hex `panoptes_ext_ref_uid` into **`"DOC_NUMBER"` (`BELGE_NO`, `VARCHAR(33)`)** and **`"DOC_TRACK_NR"`** (`plus "GUID" on glVouchers`). `EXEC-06A`'s **Query-Before-Retry** queries `GET /api/v1/glVouchers?q=DOC_NUMBER eq '9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d'`, guaranteeing 100% collision-free idempotency.
+> **Logo Tiger Column-Width Invariant (`10-Char SPECODE Guard`):** Because `Logo Tiger` truncates `AUXIL_CODE` (`SPECODE`) to **`10 usable characters` (`VARCHAR(11)`)**, Panoptesh sets `"AUXIL_CODE": "PANOPTESH"` (`8 chars`) and writes the 32-character hyphen-stripped hex `panoptesh_ext_ref_uid` into **`"DOC_NUMBER"` (`BELGE_NO`, `VARCHAR(33)`)** and **`"DOC_TRACK_NR"`** (`plus "GUID" on glVouchers`). `EXEC-06A`'s **Query-Before-Retry** queries `GET /api/v1/glVouchers?q=DOC_NUMBER eq '9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d'`, guaranteeing 100% collision-free idempotency.
 
 ---
 
 ### 1.2 Outbound Contract A: Daily Night Audit & Multi-VKN Clearing Voucher (`POST /api/v1/glVouchers`)
-Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries 32-char hex `panoptes_ext_ref_uid` in `DOC_NUMBER` and `GUID` for strict idempotency:
+Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries 32-char hex `panoptesh_ext_ref_uid` in `DOC_NUMBER` and `GUID` for strict idempotency:
 
 ```json
 {
@@ -40,10 +40,10 @@ Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries 32-char hex `p
   "NUMBER": "~",
   "DATE": "2026-11-11",
   "DOC_DATE": "2026-11-11",
-  "AUXIL_CODE": "PANOPTES",
+  "AUXIL_CODE": "PANOPTESH",
   "DOC_NUMBER": "9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d",
   "GUID": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-  "NOTES1": "Panoptes Night Audit Mahsup - Business Date 2026-11-11 (VKN: Hotel OpCo)",
+  "NOTES1": "Panoptesh Night Audit Mahsup - Business Date 2026-11-11 (VKN: Hotel OpCo)",
   "TRANSACTIONS": {
     "items": [
       {
@@ -98,7 +98,7 @@ Pushed after Morning Income Audit (`PMS-10-IA`) sign-off. Carries 32-char hex `p
 ---
 
 ### 1.3 Outbound Contract B: Formalized `e-Fatura / e-Arşiv` with Locked GİB `ETTN` & `0059 Konaklama Vergisi` (`POST /api/v1/salesInvoices`)
-Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to GİB, includes the statutory **`Konaklama Vergisi` (`GİB TaxTypeCode = 0059` / `Logo` `360.04`)** so `Logo` `120 Cari` (`111,000.00` or `112,000.00`) reconciles to the penny with the GİB `PayableAmount`, and supports gross-bucket *Kur Farkı* `KDV` (`KDVK Art. 24/c`) and Health Tourism `Exemption Code 325` (`KDVK Art. 13/l`):
+Prevents `Logo` from ever re-transmitting an already-issued Panoptesh invoice to GİB, includes the statutory **`Konaklama Vergisi` (`GİB TaxTypeCode = 0059` / `Logo` `360.04`)** so `Logo` `120 Cari` (`111,000.00` or `112,000.00`) reconciles to the penny with the GİB `PayableAmount`, and supports gross-bucket *Kur Farkı* `KDV` (`KDVK Art. 24/c`) and Health Tourism `Exemption Code 325` (`KDVK Art. 13/l`):
 
 ```json
 {
@@ -113,7 +113,7 @@ Prevents `Logo` from ever re-transmitting an already-issued Panoptes invoice to 
   "EINVOICE": 1,
   "ESTATUS": 10,
   "ALREADY_SENT_TO_GIB": true,
-  "AUXIL_CODE": "PANOPTES",
+  "AUXIL_CODE": "PANOPTESH",
   "CURR_INVOICE": 2,
   "TC_XRATE": 37.452000,
   "VAT_EXCEPT_CODE": "",
@@ -152,7 +152,7 @@ To prevent `Muhasebe (GL 320) <-> Cari (CLFLINE)` sub-ledger drift in `Logo`, fo
   "DATE": "2026-11-30",
   "DOC_DATE": "2026-11-30",
   "ARP_CODE": "320.09.BKG",
-  "AUXIL_CODE": "PANOPTES",
+  "AUXIL_CODE": "PANOPTESH",
   "NOTES1": "FIN-12A Foreign OTA Commission Reconciliation & Reverse-Charge KDV-2 (Booking.com BV)",
   "TRANSACTIONS": {
     "items": [
@@ -182,7 +182,7 @@ Ensures `Logo` has full per-owner `TCKN/VKN`, gross rental share, `GVK Art. 70/9
 
 ```json
 {
-  "panoptes_ext_ref_uid": "ts10-payout-2026-u402-p14",
+  "panoptesh_ext_ref_uid": "ts10-payout-2026-u402-p14",
   "fiscal_year": 2026,
   "unit_number": "RES-B-402",
   "annual_period_no": 14,
@@ -209,8 +209,8 @@ Ensures `Logo` has full per-owner `TCKN/VKN`, gross rental share, `GVK Art. 70/9
 
 ---
 
-### 1.6 Inbound 2-Way Pull Contract: Bank Wires, Overheads & Salary Advance Ceilings (`Logo -> Panoptes`)
-`Logo` is the single master of `102 Bankalar` and `MT940` bank statement reconciliation. Panoptes polls / receives webhooks from `Logo REST API` every 5 minutes:
+### 1.6 Inbound 2-Way Pull Contract: Bank Wires, Overheads & Salary Advance Ceilings (`Logo -> Panoptesh`)
+`Logo` is the single master of `102 Bankalar` and `MT940` bank statement reconciliation. Panoptesh polls / receives webhooks from `Logo REST API` every 5 minutes:
 
 ```json
 {
@@ -226,7 +226,7 @@ Ensures `Logo` has full per-owner `TCKN/VKN`, gross rental share, `GVK Art. 70/9
       "currency": "TRY",
       "amount": 18500.00,
       "bank_statement_description": "SENET 04/24 ERKEN ODEME SOZLESME NO TS-2026-0192",
-      "panoptes_routing_action": "MATCH_TS05_INSTALLMENT_AND_FIRE_URGENT_BANK_SENET_RECALL"
+      "panoptesh_routing_action": "MATCH_TS05_INSTALLMENT_AND_FIRE_URGENT_BANK_SENET_RECALL"
     },
     {
       "logo_bank_voucher_ref": 410287,
@@ -237,7 +237,7 @@ Ensures `Logo` has full per-owner `TCKN/VKN`, gross rental share, `GVK Art. 70/9
       "amount": 25000.00,
       "tcmb_buying_rate": 37.452000,
       "bank_statement_description": "INV EFO2026000001104 SETTLEMENT",
-      "panoptes_routing_action": "MATCH_FIN05_AR_AND_GENERATE_PRO_RATA_KUR_FARKI_E_FATURA"
+      "panoptesh_routing_action": "MATCH_FIN05_AR_AND_GENERATE_PRO_RATA_KUR_FARKI_E_FATURA"
     }
   ],
   "employee_advance_ceilings": [
@@ -254,8 +254,8 @@ Ensures `Logo` has full per-owner `TCKN/VKN`, gross rental share, `GVK Art. 70/9
 
 ## 2. Narven `Kale Kilit` Smart Lock & MIFARE `DESFire EV3` Hardware Contract (`PMS-04, PMS-07, SEC-04`)
 
-### 2.1 Local Facility Edge Hardware Bridge (`https://edge-local.panoptes.internal:9443/v1/hardware`)
-To guarantee `<2ms` LAN response and zero cloud dependency during internet outages, all USB/TCP `Kale Kilit` tabletop encoders, online turnstiles, and wall-mounted card updaters communicate with the **Panoptes Facility Edge Hardware Service**.
+### 2.1 Local Facility Edge Hardware Bridge (`https://edge-local.panoptesh.internal:9443/v1/hardware`)
+To guarantee `<2ms` LAN response and zero cloud dependency during internet outages, all USB/TCP `Kale Kilit` tabletop encoders, online turnstiles, and wall-mounted card updaters communicate with the **Panoptesh Facility Edge Hardware Service**.
 
 #### A. `Kale Kilit` Card & MIFARE `DESFire EV3` Multi-Scope Encoding Payload (`POST /v1/hardware/kale-encoder/encode`)
 ```json
@@ -275,7 +275,7 @@ To guarantee `<2ms` LAN response and zero cloud dependency during internet outag
     "override_previous_guest_keys": true,
     "door_activation_state": "HELD_UNTIL_ROOM_READY"
   },
-  "panoptes_mifare_scopes": {
+  "panoptesh_mifare_scopes": {
     "scope_1_turnstile_zones": ["THERMAL_MEN", "MIXED_AQUA_PARK", "MAIN_BUFFET"],
     "scope_2_wallet": {
       "mode": "POST_PAID_FOLIO",
@@ -301,8 +301,8 @@ When an early-arriving family checks in at `11:00 AM` while Room `B-204` is stil
 ## 3. Direct Zero-Middleman OTA, `SAN TSG` & Self-Hosted PCI-DSS Vault Contracts (`PMS-11, PMS-14-INB`)
 
 ### 3.1 Self-Hosted Isolated PCI-DSS Tokenization Vault (`Zero Proxy Fee Architecture`)
-* Inbound OTA reservations (`Booking.com, Expedia, Hotelbeds`) containing raw Primary Account Numbers (`PAN`) or Virtual Credit Cards (`VCC`) terminate inside a **dedicated, network-isolated PCI-DSS container (`panoptes-pci-vault`)**.
-* The vault strips the raw card number, encrypts it under an HSM/KMS master key, and forwards **only** the tokenized payload to core Panoptes (`PMS-11 / PMS-05`):
+* Inbound OTA reservations (`Booking.com, Expedia, Hotelbeds`) containing raw Primary Account Numbers (`PAN`) or Virtual Credit Cards (`VCC`) terminate inside a **dedicated, network-isolated PCI-DSS container (`panoptesh-pci-vault`)**.
+* The vault strips the raw card number, encrypts it under an HSM/KMS master key, and forwards **only** the tokenized payload to core Panoptesh (`PMS-11 / PMS-05`):
 
 ```json
 {
@@ -351,7 +351,7 @@ Queued per individual `stay_id` (`routing per campus_building_block.kbs_authorit
   <TesisKodu>14008921</TesisKodu>
   <IslemTipi>GIRIS_BILDIRIMI</IslemTipi>
   <KimlikKategorisi>TC_VATANDASI_VEYA_YABANCI</KimlikKategorisi>
-  <PanoptesStayId>6f9619ff-8b86-d011-b42d-00cf4fc964ff</PanoptesStayId>
+  <PanopteshStayId>6f9619ff-8b86-d011-b42d-00cf4fc964ff</PanopteshStayId>
   <OdaNumarasi>B-204</OdaNumarasi>
   <GirisTarihiSaati>2026-11-11T14:12:09+03:00</GirisTarihiSaati>
   <KimlikBilgisi>
@@ -405,5 +405,5 @@ Generated only when all 8 gates in `health_tourism_exemption_dossier` (`SPA-04`)
 ---
 
 ## 5. Step 4 Complete Verification Summary (`STEP_4A` + `STEP_4B`)
-* **[`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md):** Complete PostgreSQL 16+ canonical DDL, `GiST` exclusion constraints, integer rational share math, orthogonal FO $\times$ HK state enums, `1 Folio Window = 1 Seller VKN`, and `KVKK` crypto-shredding envelope keys.
-* **[`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md):** Complete 2-Way `Logo REST API` push/pull contracts, Narven `Kale Kilit` & MIFARE hardware encoder payloads, Self-Hosted PCI-DSS Vault & OTA ARI contracts, and `KBS` / `UBL-TR 1.2` statutory XML specifications.
+* **[`STEP_4A_DATABASE_SCHEMA_AND_ERD.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4A_DATABASE_SCHEMA_AND_ERD.md):** Complete PostgreSQL 16+ canonical DDL, `GiST` exclusion constraints, integer rational share math, orthogonal FO $\times$ HK state enums, `1 Folio Window = 1 Seller VKN`, and `KVKK` crypto-shredding envelope keys.
+* **[`STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4B_EXTERNAL_API_AND_HARDWARE_CONTRACTS.md):** Complete 2-Way `Logo REST API` push/pull contracts, Narven `Kale Kilit` & MIFARE hardware encoder payloads, Self-Hosted PCI-DSS Vault & OTA ARI contracts, and `KBS` / `UBL-TR 1.2` statutory XML specifications.

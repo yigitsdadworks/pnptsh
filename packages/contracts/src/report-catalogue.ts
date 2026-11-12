@@ -84,7 +84,7 @@ export const REPORT_CATALOGUE: readonly ReportFamilyDefinition[] = [
     viewCount: 4,
     views: ["Agency Voucher vs. Contract Price-Check Discrepancies", "Early Booking (EB) Cutoff Violation Exceptions", "Child Completed-Month Birthday Mismatch Queue", "Unconfirmed XML Booking Queue & Post-Cutoff Name-Swaps"],
     sourceTables: ["to_voucher_price_check_queue"],
-    description: "Voucher claimed net vs. Panoptes 7-layer computed net, EB cutoff violations, child completed-month mismatches, unconfirmed XML queue, and post-cutoff name-swap alerts.",
+    description: "Voucher claimed net vs. Panoptesh 7-layer computed net, EB cutoff violations, child completed-month mismatches, unconfirmed XML queue, and post-cutoff name-swap alerts.",
   },
   {
     code: "RPT-07",

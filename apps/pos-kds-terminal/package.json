@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/pos-kds-terminal",
+  "name": "@panoptesh/pos-kds-terminal",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,14 +10,14 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/db": "workspace:*",
-    "@panoptes/domain": "workspace:*",
-    "@panoptes/edge-api-server": "workspace:*",
-    "@panoptes/edge-lan-hardware-service": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
-    "@panoptes/station-usb-bridge": "workspace:*",
-    "@panoptes/ui": "workspace:*",
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
+    "@panoptesh/domain": "workspace:*",
+    "@panoptesh/edge-api-server": "workspace:*",
+    "@panoptesh/edge-lan-hardware-service": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
+    "@panoptesh/station-usb-bridge": "workspace:*",
+    "@panoptesh/ui": "workspace:*",
     "decimal.js": "^10.5.0",
     "zod": "^3.24.2"
   },

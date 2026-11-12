@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Money, Decimal, RationalShare } from '@panoptes/kernel';
+import { Money, Decimal, RationalShare } from '@panoptesh/kernel';
 import {
   DirectCommissionFreeIbeController,
   DevremulkOwnerPortalController,

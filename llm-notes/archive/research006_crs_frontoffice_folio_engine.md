@@ -1,10 +1,10 @@
 # Strategic Technical Specification: Central Reservation System (CRS), Hybrid Inventory Tensor, Multi-Window Split Folio & Front Office Hardware Engine
 
-**Document Reference:** `SPEC-PANOPTES-CRS-FO-006`  
+**Document Reference:** `SPEC-PANOPTESH-CRS-FO-006`  
 **Classification:** Core System Architecture & Operational Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`)  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`)  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research006_crs_frontoffice_folio_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research006_crs_frontoffice_folio_engine.md)
+**Workspace Master Copy:** [`research006_crs_frontoffice_folio_engine.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research006_crs_frontoffice_folio_engine.md)
 
 ---
 
@@ -62,7 +62,7 @@ graph TB
 
 ### 1.1 The Conflict-Free Hybrid Availability Tensor
 
-Standard hotel PMS engines model inventory either strictly by room category count (transient hotels) or strictly by fixed unit-week slots (legacy timeshare software). Panoptes eliminates synchronization race conditions by modeling physical accommodation as a **Directed Acyclic Graph (DAG) of Physical Inventory Nodes** intersected with a **Continuous Temporal Availability Tensor** at 1-day granularity.
+Standard hotel PMS engines model inventory either strictly by room category count (transient hotels) or strictly by fixed unit-week slots (legacy timeshare software). Panoptesh eliminates synchronization race conditions by modeling physical accommodation as a **Directed Acyclic Graph (DAG) of Physical Inventory Nodes** intersected with a **Continuous Temporal Availability Tensor** at 1-day granularity.
 
 Every physical space is represented as an `inv_physical_nodes` record. Availability is never stored as a mutable integer counter that can drift out of sync; instead, sellable category availability for any date range $[t_{\text{start}}, t_{\text{end}})$ is derived atomically from active allocation locks and materialized into high-speed, lock-free read views with PostgreSQL serializable/exclusion guarantees on write.
 
@@ -134,7 +134,7 @@ To guarantee **zero double-allocation** across parent and child nodes without ar
 
 ### 1.3 Dynamic Room Assignment Solver for the Tape Chart
 
-While transient guests book a **Virtual Room Category** (e.g., `APT_1P1_FOREST_VIEW`), physical unit assignment (`unit_id`) is deferred until pre-arrival batch assignment or check-in (except for fixed-unit deeded owners). The Panoptes **Tape Chart Solver** runs a weighted constraint-satisfaction and linear optimization pass governed by L4 weights:
+While transient guests book a **Virtual Room Category** (e.g., `APT_1P1_FOREST_VIEW`), physical unit assignment (`unit_id`) is deferred until pre-arrival batch assignment or check-in (except for fixed-unit deeded owners). The Panoptesh **Tape Chart Solver** runs a weighted constraint-satisfaction and linear optimization pass governed by L4 weights:
 
 $$\text{Score}(r, u) = w_{\text{gap}} \cdot \Phi_{\text{gap}}(r, u) + w_{\text{prox}} \cdot \Phi_{\text{prox}}(r, u) + w_{\text{wear}} \cdot \Phi_{\text{wear}}(u) + w_{\text{acc}} \cdot \Phi_{\text{acc}}(r, u) + w_{\text{vip}} \cdot \Phi_{\text{view}}(r, u)$$
 
@@ -224,7 +224,7 @@ CREATE INDEX idx_inv_allocations_daterange
 
 ### 2.1 Event-Driven Two-Way ARI Delta Push & Webhook Ingestion
 
-Panoptes operates an internal **Central Reservation System (CRS)** and native **Two-Way Channel Adapter Hub** interfacing with both global OTA aggregators (Booking.com, Expedia, Airbnb, Agoda, HotelRunner/SiteMinder XML bridges) and Turkish domestic B2B Tour Operator Extranets (**ETS Tur, Jolly Tur, Setur, Tatilbudur, Otelz**).
+Panoptesh operates an internal **Central Reservation System (CRS)** and native **Two-Way Channel Adapter Hub** interfacing with both global OTA aggregators (Booking.com, Expedia, Airbnb, Agoda, HotelRunner/SiteMinder XML bridges) and Turkish domestic B2B Tour Operator Extranets (**ETS Tur, Jolly Tur, Setur, Tatilbudur, Otelz**).
 
 ```mermaid
 sequenceDiagram
@@ -379,7 +379,7 @@ CREATE UNIQUE INDEX uq_crs_res_external_ref
 
 ### 3.1 Unlimited Split Folio Windows & Automated Charge Routing Matrix
 
-A single stay at Narven frequently involves multiple paying entities. Rather than limiting a reservation to a single bill or a rigid two-tab A/B folio, Panoptes supports **Unlimited Dynamic Folio Windows ($W_1, W_2, \dots, W_n$)** per reservation, governed by a **Rule-Based Automated Charge Routing Engine**:
+A single stay at Narven frequently involves multiple paying entities. Rather than limiting a reservation to a single bill or a rigid two-tab A/B folio, Panoptesh supports **Unlimited Dynamic Folio Windows ($W_1, W_2, \dots, W_n$)** per reservation, governed by a **Rule-Based Automated Charge Routing Engine**:
 
 | Folio Window | Typical Payer / Entity | Automated Routing Rules (Revenue Center / Transaction Code) | Invoicing / Gate Forwarder Target |
 | :--- | :--- | :--- | :--- |
@@ -416,7 +416,7 @@ International tourists (European, Gulf/MENA, Russian) and foreign-currency-pegge
 
 ### 3.3 The Night Audit State Machine (*Gece Raporu ve Gün Sonu Motoru*)
 
-Unlike legacy PMS platforms that freeze the entire hotel for 45 minutes during Night Audit, Panoptes executes a **Non-Blocking Atomic Night Audit State Machine** (typically triggered at 02:30 AM or manually initiated by the Night Auditor):
+Unlike legacy PMS platforms that freeze the entire hotel for 45 minutes during Night Audit, Panoptesh executes a **Non-Blocking Atomic Night Audit State Machine** (typically triggered at 02:30 AM or manually initiated by the Night Auditor):
 
 ```mermaid
 stateDiagram-v2
@@ -558,7 +558,7 @@ CREATE INDEX idx_fin_postings_window_date
 
 ### 4.1 Passport / TCKK OCR, Master Data Hygiene & KVKK Tablet Consent Flow
 
-During Friday/Sunday mass timeshare turnovers or peak hotel arrivals, front-desk check-in latency must be kept under **45 seconds per family**. Panoptes accomplishes this via its **Agnostic Hardware Adapter Layer (Rule 5)** coupled with **Master Identity Hygiene (Rule 7)**:
+During Friday/Sunday mass timeshare turnovers or peak hotel arrivals, front-desk check-in latency must be kept under **45 seconds per family**. Panoptesh accomplishes this via its **Agnostic Hardware Adapter Layer (Rule 5)** coupled with **Master Identity Hygiene (Rule 7)**:
 
 ```mermaid
 sequenceDiagram
@@ -566,7 +566,7 @@ sequenceDiagram
     participant Gate as Main Gate ANPR Camera
     participant Bus as Local Hardware Event Bus
     participant Desk as Front Desk Workstation & OCR Scanner
-    participant PMS as Panoptes Core (Identity & CRS)
+    participant PMS as Panoptesh Core (Identity & CRS)
     participant Pad as Countertop KVKK Tablet
     participant RFID as RFID Key/Wristband Encoder
     participant KBS as EGM / Jandarma AKBS Gateway
@@ -615,7 +615,7 @@ Narven Termal Kasaba spans a vast forested campus with controlled security perim
 
 ### 4.3 Group / MICE & Bus Tour Fast-Track Operations
 
-When a 45-person tour bus (e.g., ETS Tur Thermal Cultural Tour) or a 200-delegate corporate MICE group arrives simultaneously, individual counter check-in is unacceptable. Panoptes provides a **3-Stage Group Fast-Track Pipeline**:
+When a 45-person tour bus (e.g., ETS Tur Thermal Cultural Tour) or a 200-delegate corporate MICE group arrives simultaneously, individual counter check-in is unacceptable. Panoptesh provides a **3-Stage Group Fast-Track Pipeline**:
 
 1. **Automated Rooming List Ingestion & Pre-Validation:**
    * Group coordinators upload Excel/CSV manifests or sync via B2B Tour Operator API at $T-48\text{ hours}$.

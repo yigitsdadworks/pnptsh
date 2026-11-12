@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Omnichannel Guest Experience, CRM, Loyalty, Concierge, Kids Club, Adventure Park, Infirmary & Smart Room IoT/BMS
 
-**Document Reference:** `SPEC-PANOPTES-GX-IOT-013`  
+**Document Reference:** `SPEC-PANOPTESH-GX-IOT-013`  
 **Classification:** Core Functional, Guest Journey & IoT/Campus Operations Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — 450+ Residential/Hotel Units, *Mini Club*, *Macera Parkı* (Zipline, Ropes, ATV, Bikes), *Revir* (On-Site Clinic), *Kapalı Sokaklar*, EV Charging & Smart Heating/Thermal BMS  
 **Competitive Benchmarks:** ALICE by Actabl, Duve, Canary Technologies, Amadeus HotSOS, ElektraWeb CRM & Sadakat, Interel / Assa Abloy VingCard GRMS (KNX/BACnet/Modbus)
 
@@ -12,7 +12,7 @@
 
 A 450,000 $m^2$ forest-and-thermal town like **Narven Termal Kasaba** is not merely a building with bedrooms—it is a self-contained town (*Kasaba*) where families spend 7 to 14 days interacting with dozens of physical touchpoints:
 * **Why Standard PMS Guest Modules Fail at Resort Scale:**
-  1. **Child Safety in a 450,000 $m^2$ Forest Campus:** Families bring thousands of children to the *Mini Club*, indoor pools, and *Macera Parkı*. Checking a child into the Kids Club on a paper clipboard is a massive liability; if an unauthorized person or non-custodial relative picks up a child, it is catastrophic. Panoptes implements **Cryptographic Guardian-Child Dual-Wristband Handshake** at Mini Club gates.
+  1. **Child Safety in a 450,000 $m^2$ Forest Campus:** Families bring thousands of children to the *Mini Club*, indoor pools, and *Macera Parkı*. Checking a child into the Kids Club on a paper clipboard is a massive liability; if an unauthorized person or non-custodial relative picks up a child, it is catastrophic. Panoptesh implements **Cryptographic Guardian-Child Dual-Wristband Handshake** at Mini Club gates.
   2. **High-Risk Outdoor Adventure Operations (*Macera Parkı*):** Operating ziplines, high-rope courses, climbing walls, and forest ATV/UTV safaris requires binding **Digital Risk Waivers (*Sorumluluk Reddi ve Güvenlik Beyannamesi*)**, mandatory **Min/Max Weight & Height Interlocks**, and **Equipment Usage-Hour Safety Counters** (automatically locking out a climbing harness, carabiner, or ATV after $N$ hours of use until a certified technician signs off an inspection).
   3. **Bolu Winter Heating Costs & Empty-Unit Energy Waste:** In Bolu winters ($-10^\circ\text{C}$ to $-15^\circ\text{C}$), heating 400+ apartments and villas represents one of Narven's largest operating expenses. Leaving empty units at $24^\circ\text{C}$ burns millions of TRY in natural gas/geothermal energy; conversely, letting a guest walk into a freezing $12^\circ\text{C}$ villa ruins the arrival experience. Connecting the PMS reservation state machine directly to the **BMS / GRMS (KNX/Modbus thermostats & smart meters)** automatically pre-heats the unit $T-90$ minutes before arrival (or upon ANPR gate entry) and drops it to an anti-freeze setback ($15^\circ\text{C}$) 15 minutes after check-out.
 
@@ -140,7 +140,7 @@ Narven's *Macera Parkı* (Zipline, High Ropes, Climbing Wall, Giant Swing, ATV/U
 ## 5. Smart Room IoT / GRMS, BMS Energy Automation & Timeshare Sub-Metering
 
 ### 5.1 Event-Driven HVAC & Lighting Automation (KNX / BACnet / Modbus Bridge)
-The Local Edge Broker bridges Panoptes room states to each apartment/villa's room controller:
+The Local Edge Broker bridges Panoptesh room states to each apartment/villa's room controller:
 
 | Room / Reservation Event | Target HVAC Mode | Setpoint (Winter / Summer) | Lighting & Water Valve Action |
 | :--- | :--- | :--- | :--- |

@@ -14,12 +14,12 @@ import {
   canonicalizeJson,
   computeThreeDateFxSplit,
   ThreeDateFxSplitResult,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   validateStructuralExportPayload,
   StructuralExportAuditStatus,
   AiActionProposalStatus,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 // =============================================================================
 // 1. Local AI Layer 1 Scoped Copilot Execution Pipeline
@@ -435,7 +435,7 @@ export function computeThreeMarginAndSixComponentVariance(
 }
 
 // =============================================================================
-// 3. Panoptes Frontier Encoded Structural Plane Service
+// 3. Panoptesh Frontier Encoded Structural Plane Service
 // =============================================================================
 
 export interface CohortBenchmarkK5Input {
@@ -501,7 +501,7 @@ export function computeDomainSeparatedHmac(
   return `coh_${digest}`;
 }
 
-export class PanoptesPlaneService {
+export class PanopteshPlaneService {
   /**
    * Evaluates k >= 5 distinct installations & (p, q) dominance suppression gate.
    * Suppresses benchmarks if distinct_peer_installations < 5 or

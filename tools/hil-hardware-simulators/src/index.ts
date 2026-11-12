@@ -1,5 +1,5 @@
 /**
- * @panoptes/hil-hardware-simulators
+ * @panoptesh/hil-hardware-simulators
  *
  * Wave 4 Part B Hardware-in-the-Loop (HIL) Digital-Twin Simulators:
  * 1. MockLogoRestServer (STEP_5 §4.3.1): Logo Tiger / Netsis / Bordro REST API in-memory simulator
@@ -7,13 +7,13 @@
  * 3. MockGmp3YnOkcFiscalTerminal (STEP_5 §4.3.3): Wired TCP/IP GMP-3 YN ÖKC fiscal cash register / EFT-POS terminal
  */
 
-import { Money, Quantity, Decimal, toDecimal } from '@panoptes/kernel';
+import { Money, Quantity, Decimal, toDecimal } from '@panoptesh/kernel';
 import {
   reconcileOkcReceiptsOnFinalEFatura,
   OkcFinalReconciliationInput,
   OkcFinalReconciliationResult,
   PriorOkcReceipt,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 
 // =============================================================================
 // 1. MockLogoRestServer (STEP_5 §4.3.1)
@@ -82,7 +82,7 @@ export interface LogoBankWireWebhookEvent {
   readonly currency: 'TRY' | 'EUR' | 'USD' | 'GBP';
   readonly amount: Money;
   readonly bankStatementDescription: string;
-  readonly panoptesRoutingAction: string;
+  readonly panopteshRoutingAction: string;
 }
 
 export class MockLogoRestServer {
@@ -633,7 +633,7 @@ export interface KaleSectorPayload {
   readonly doorActivationState: DoorActivationState;
 }
 
-export interface PanoptesMifareScopes {
+export interface PanopteshMifareScopes {
   readonly scope1TurnstileZones: readonly string[];
   readonly scope2Wallet: {
     readonly mode: 'POST_PAID_FOLIO' | 'PRE_PAID';
@@ -652,7 +652,7 @@ export interface KaleEncodeCardRequest {
   readonly folioWindowId: string;
   readonly mediaType: 'MIFARE_DESFIRE_WRISTBAND_AND_KALE_CARD' | 'KALE_KEYCARD';
   readonly kaleLockPayload: KaleSectorPayload;
-  readonly panoptesMifareScopes: PanoptesMifareScopes;
+  readonly panopteshMifareScopes: PanopteshMifareScopes;
 }
 
 export interface EncodedCardState {
@@ -661,7 +661,7 @@ export interface EncodedCardState {
   readonly folioWindowId: string;
   readonly mediaType: 'MIFARE_DESFIRE_WRISTBAND_AND_KALE_CARD' | 'KALE_KEYCARD';
   kaleLockPayload: KaleSectorPayload;
-  readonly panoptesMifareScopes: PanoptesMifareScopes;
+  readonly panopteshMifareScopes: PanopteshMifareScopes;
   readonly encodedAt: Date;
   lastSectorWriteBackAt?: Date | undefined;
 }
@@ -751,7 +751,7 @@ export class MockKaleLockAndTurnstileHardware {
       folioWindowId: request.folioWindowId,
       mediaType: request.mediaType,
       kaleLockPayload: { ...request.kaleLockPayload },
-      panoptesMifareScopes: { ...request.panoptesMifareScopes },
+      panopteshMifareScopes: { ...request.panopteshMifareScopes },
       encodedAt: new Date(),
     };
 
@@ -796,7 +796,7 @@ export class MockKaleLockAndTurnstileHardware {
     }
 
     // 2. Turnstile zone authorization check
-    const isZoneAllowed = card.panoptesMifareScopes.scope1TurnstileZones.includes(request.zoneCode);
+    const isZoneAllowed = card.panopteshMifareScopes.scope1TurnstileZones.includes(request.zoneCode);
     if (!isZoneAllowed) {
       return {
         accessGranted: false,

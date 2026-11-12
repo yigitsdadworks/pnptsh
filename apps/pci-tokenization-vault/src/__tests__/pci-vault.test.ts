@@ -8,7 +8,7 @@ import {
   VccChargingBlockedError,
   VccLimitExceededError,
 } from '../index.js';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 
 describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', () => {
   // ==========================================================================

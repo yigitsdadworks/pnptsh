@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 4C: Edge-to-Cloud Mastership Matrix, Internal Event Bus, Real-Time WebSocket Topology, Failure-Recovery Sagas, Fast Terminal Auth & Cryptographic Key Hierarchy
 
 > **Architectural Scope of Step 4C:**
@@ -25,10 +25,10 @@ To prevent distributed write conflicts between the on-site **Local Facility Edge
 
 ### 1.2 Split-Horizon DNS Routing & `ACME DNS-01` Public TLS for the Guest & Owner SuperApp (`APP-01..08`)
 A critical hospitality failure occurs when an in-house guest sitting by the thermal pool connected to **Resort Campus Wi-Fi** tries to view their folio (`APP-03`), freeze a lost child wristband (`APP-03`), or order Cabana food (`APP-06`) during an external ISP fiber cut.
-* **Split-Horizon DNS Resolution & Automated `ACME DNS-01` Public TLS (`api.panoptes.narven.com`):**
-  1. **Public-CA TLS Certificate via `ACME DNS-01` (`Zero Self-Signed Cert Rejections`):** Because iOS Safari and Android Chrome PWAs strictly block Service Workers and API calls over self-signed certificates, Panoptes automates Let's Encrypt **`ACME DNS-01` wildcard/host certificate renewal** and replicates the valid public-CA certificate/key pair for `api.panoptes.narven.com` onto both Edge Node A and Edge Node B (`10.10.0.10:443`).
-  2. **On Resort Campus Wi-Fi (`VLAN 30`):** Campus DNS (`and DHCP option pushed on Wi-Fi association`) resolves `api.panoptes.narven.com` directly to the **Local Facility Edge Server DMZ Ingress (`10.10.0.10:443`)**. Even if external internet is completely severed, in-house guests on Resort Wi-Fi can check their live folio, freeze wristbands, summon their valet car (`OPS-03B`), and place QR orders (`APP-06`) at `< 5 ms` LAN speed.
-  3. **On External Cellular `4G / 5G` or Home Broadband (`Short 30-Second Public DNS TTL`):** Public DNS resolves `api.panoptes.narven.com` with `TTL = 30s` (preventing stale cellular IP caching when a guest switches onto Campus Wi-Fi) to the **Panoptes Cloud Gateway**, which serves cached owner/guest views and routes live mutations over the persistent mTLS WireGuard tunnel to the Facility Edge Server.
+* **Split-Horizon DNS Resolution & Automated `ACME DNS-01` Public TLS (`api.panoptesh.narven.com`):**
+  1. **Public-CA TLS Certificate via `ACME DNS-01` (`Zero Self-Signed Cert Rejections`):** Because iOS Safari and Android Chrome PWAs strictly block Service Workers and API calls over self-signed certificates, Panoptesh automates Let's Encrypt **`ACME DNS-01` wildcard/host certificate renewal** and replicates the valid public-CA certificate/key pair for `api.panoptesh.narven.com` onto both Edge Node A and Edge Node B (`10.10.0.10:443`).
+  2. **On Resort Campus Wi-Fi (`VLAN 30`):** Campus DNS (`and DHCP option pushed on Wi-Fi association`) resolves `api.panoptesh.narven.com` directly to the **Local Facility Edge Server DMZ Ingress (`10.10.0.10:443`)**. Even if external internet is completely severed, in-house guests on Resort Wi-Fi can check their live folio, freeze wristbands, summon their valet car (`OPS-03B`), and place QR orders (`APP-06`) at `< 5 ms` LAN speed.
+  3. **On External Cellular `4G / 5G` or Home Broadband (`Short 30-Second Public DNS TTL`):** Public DNS resolves `api.panoptesh.narven.com` with `TTL = 30s` (preventing stale cellular IP caching when a guest switches onto Campus Wi-Fi) to the **Panoptesh Cloud Gateway**, which serves cached owner/guest views and routes live mutations over the persistent mTLS WireGuard tunnel to the Facility Edge Server.
 
 ---
 
@@ -49,7 +49,7 @@ All cross-departmental side effects are driven by a PostgreSQL `LISTEN/NOTIFY` +
 ---
 
 ### 2.2 Real-Time WebSocket Channels & Reconnect Catch-Up Protocol
-Every live operational screen subscribes to a scoped WebSocket room (`wss://edge-local.panoptes.internal:9443/ws`) carrying a monotonic per-channel `ws_seq_id`:
+Every live operational screen subscribes to a scoped WebSocket room (`wss://edge-local.panoptesh.internal:9443/ws`) carrying a monotonic per-channel `ws_seq_id`:
 * `ws:campus:{id}:tape-chart` (`PMS-01`, `PMS-07`): Pushes room occupancy/HK pill diffs and Lock-Off exclusions in `< 50 ms`.
 * `ws:outlet:{id}:kds:{station}` (`FNB-02`, `FNB-05`, `SLS-02`): Pushes Course-Paced firing tickets, flashing crimson `ALLERGY_CLEAN_STATION` alerts, `86` portion countdowns, and `BEO` Redline diffs.
 * `ws:spa:aile-banyolari` (`SPA-05`): Pushes 6-state suite countdowns, `T-10m` warnings, and 5D Geothermal Refill queue slots.
@@ -61,7 +61,7 @@ Every live operational screen subscribes to a scoped WebSocket room (`wss://edge
 ## 3. Distributed Hardware & External API Failure-Recovery Sagas
 
 ### 3.1 Saga 1: `GMP-3 YN ÖKC / EFT-POS` Split-Brain Settlement Recovery (`PMS-06 / FNB-01`)
-**Failure Scenario:** A guest taps their credit card on the physical `YN ÖKC / EFT-POS` terminal for `12,500 TRY`. The bank approves the charge, **and then the receipt paper jams or the LAN cable drops before Panoptes receives the TCP/IP `GMP-3` completion packet**.
+**Failure Scenario:** A guest taps their credit card on the physical `YN ÖKC / EFT-POS` terminal for `12,500 TRY`. The bank approves the charge, **and then the receipt paper jams or the LAN cable drops before Panoptesh receives the TCP/IP `GMP-3` completion packet**.
 ```mermaid
 sequenceDiagram
     participant C as Cashier Screen (PMS-06 / FNB-01)
@@ -87,9 +87,9 @@ sequenceDiagram
 ### 3.2 Saga 2: `e-Fatura` Formalized at GİB (`ETTN` Locked), Rejected by `Logo REST API` (`FIN-01 / FIN-02`)
 **Failure Scenario:** At checkout (`PMS-06`) or batch agency billing (`FIN-05`), the Special Integrator formalizes `EFO2026000001482` with GİB (`ETTN` locked), and then `Logo REST API` returns HTTP 400 (`"GL Account 600.01.099 is blocked or Cari Tax Office name invalid"`).
 * **Compensating Recovery Rules:**
-  1. **Zero GİB Rollback:** Because the invoice is already legally registered with GİB, Panoptes **never** voids or re-issues the GİB invoice.
+  1. **Zero GİB Rollback:** Because the invoice is already legally registered with GİB, Panoptesh **never** voids or re-issues the GİB invoice.
   2. **`DEAD_LETTER_REPAIR_QUEUE` (`EXEC-06A / FIN-01`):** The voucher enters `logo_sync_status = RETRY_QUEUED`.
-  3. **1-Click Accounting Mapping Fix & Idempotent Replay:** The Chief Accountant opens `EXEC-06A`, corrects the GL account mapping or updates the `Cari` card via `POST /api/v1/Arps`, and clicks **`[Replay Voucher to Logo with Locked ETTN]`** (`sending the exact same panoptes_ext_ref_uid and ALREADY_SENT_TO_GIB = true`).
+  3. **1-Click Accounting Mapping Fix & Idempotent Replay:** The Chief Accountant opens `EXEC-06A`, corrects the GL account mapping or updates the `Cari` card via `POST /api/v1/Arps`, and clicks **`[Replay Voucher to Logo with Locked ETTN]`** (`sending the exact same panoptesh_ext_ref_uid and ALREADY_SENT_TO_GIB = true`).
 
 ---
 
@@ -126,9 +126,9 @@ sequenceDiagram
 
 ### 4.2 Three-Tier Cryptographic Key Hierarchy (`Zero Plaintext Secrets on Disk`)
 To protect cardholder data, `KVKK` personal data, and MIFARE cashless wallets on the Local Facility Edge Server:
-1. **Tier 1 — Self-Hosted Isolated PCI-DSS Vault Keys (`panoptes-pci-vault`):**
+1. **Tier 1 — Self-Hosted Isolated PCI-DSS Vault Keys (`panoptesh-pci-vault`):**
    * Runs in an isolated network namespace accessible only via internal mTLS from `PMS-11` (OTA `VCC` ingest) and `PMS-06` (card settlement).
-   * Encrypts `VCC` PANs using envelope encryption (`Master KEK held in Cloud KMS / local TPM 2.0 + per-card DEK`). Core Panoptes PostgreSQL tables store **only** `tok_vcc_...` tokens.
+   * Encrypts `VCC` PANs using envelope encryption (`Master KEK held in Cloud KMS / local TPM 2.0 + per-card DEK`). Core Panoptesh PostgreSQL tables store **only** `tok_vcc_...` tokens.
 2. **Tier 2 — Per-Subject `KVKK` Crypto-Shredding Keys (`subject_encryption_keys`):**
    * Every `golden_profile` receives a unique 256-bit `DEK` encrypted under the Tenant Master Key.
    * All PII snapshots inside `audit_trail_events.encrypted_pii_payload` are encrypted with that subject's `DEK`. Deleting `encrypted_dek` upon a `KVKK Art. 7` erasure request renders historical audit PII permanently unreadable across all backups while preserving `event_sha256` hash-chain verification.

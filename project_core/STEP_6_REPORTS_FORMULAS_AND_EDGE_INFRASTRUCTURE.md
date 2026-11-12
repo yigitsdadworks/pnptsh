@@ -1,8 +1,8 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 6: Complete 32 Report Family Formula Dictionary (`EXEC-08`), Offline Downtime Pack, Screen Keyboard/Touch Ergonomics & On-Site Edge Infrastructure Sizing
 
 > **Architectural Scope of Step 6:**
-> Completes the final operational and infrastructure specifications of the Panoptes System Architecture:
+> Completes the final operational and infrastructure specifications of the Panoptesh System Architecture:
 > 1. **Mathematical Formulas, Columns & Filters for All 32 Departmental Report Families (`EXEC-08`)**
 > 2. **The 15-Minute Auto-Cached Offline Downtime Report Pack (`Zero-Power / Zero-Network Continuity`)**
 > 3. **Screen-Level Keyboard Hotkeys (`F1–F12`), Touch Gestures & UI State Standards (`129 Workspaces + 63 Drawers`)**
@@ -56,7 +56,7 @@ Every report family in `EXEC-08` (`100% aligned 1:1 with Section 4.1 of FINAL_PR
 | `03` | **`RPT-RMS-PACE`** | `02` | **Pickup, Pace, `STLY`, Channel Production & Lock-Off Yield** | Daily OTB rooms, ADR & revenue vs. STLY (`1d / 7d / 30d net pickup`), OTA vs. Direct net contribution, and Lock-Off `DAG` Bipartite Max-Flow coupled suite utilization (`LOCKED_BY_PARENT` vs. `LOCKED_BY_CHILD`). (`rms_pace_forecast_snapshot`, `unit_inventory_day_lock`) |
 | `04` | **`RPT-RMS-PKG`** | `02` | **Package Allowance, Breakage & Tax Split** | Daily accrued vs. consumed vs. swept breakage allowances across `BB / HB / FB / AI / Cure` packages by USALI department & `KDV` bucket (`1%/10%/20%`), plus Completed-Month Child Bracket distribution (`0..215m`). (`package_allowance_ledger`, `rate_plan_child_age_bracket`) |
 | `05` | **`RPT-CRS-CRO`** | `03` | **Call Center (`CRO`) Conversion & Deposit Aging** | Agent quotes sent, `3DS Pay-by-Link` opened/paid/expired funnel, pre-arrival deposit due list, waitlist conversion %, and agent commission attribution (`HR-07`). (`pay_by_link_intent`, `reservation_master`) |
-| `06` | **`RPT-CRS-TO`** | `03` | **Tour Operator Voucher & *Fiyat Kontrol* Exceptions** | Voucher claimed net vs. Panoptes 7-layer computed net, `EB` cutoff violations, child completed-month mismatches, unconfirmed XML queue, and post-cutoff name-swap alerts. (`to_voucher_price_check_queue`) |
+| `06` | **`RPT-CRS-TO`** | `03` | **Tour Operator Voucher & *Fiyat Kontrol* Exceptions** | Voucher claimed net vs. Panoptesh 7-layer computed net, `EB` cutoff violations, child completed-month mismatches, unconfirmed XML queue, and post-cutoff name-swap alerts. (`to_voucher_price_check_queue`) |
 | `07` | **`RPT-SLS-B2B`** | `04` | **Tour Operator Production, Allotment & `EB` Burn-Down** | Tour Operator room nights, ADR, release wash %, and `PMS-14C` Early Booking pre-season cash advance pool depletion by operator. (`b2b_allotment_daily_block`, `b2b_eb_advance_cash_pool`) |
 | `08` | **`RPT-SLS-MICE`** | `04` | **Group Rooming, Free-Pax (`20+1`) & Banquet `BEO`** | Group pickup & master folio summary, Driver/Guide & `20+1` free-pax audit, per-event `BEO` hall rental, Guaranteed vs. Actual billed plates, recipe food cost (`WMS-05`), and casual labor cost (`SLS-02`). (`banquet_event_order_beo`) |
 | `09` | **`RPT-FO-ARRDEP`** | `05` | **Arrivals, Departures, In-House & `KBS` Police/Jandarma** | Expected arrivals/departures, VIP & Owner arrival manifest, In-House guest roster with staggered sharer dates, Day-Use (*Günübirlik*) list, and dual `EGM / Jandarma KBS` `TRANSMITTED_ACK` reconciliation (`zero missing IDs`). (`reservation_master`, `reservation_stay_occupant`) |
@@ -135,7 +135,7 @@ To ensure receptionists and cashiers operate faster than on legacy desktop PMS a
 ### 4.2 Campus Network VLAN Segregation
 1. **`VLAN 10 (EDGE_CORE_SERVERS)`:** `10.10.0.10` (`Patroni Virtual IP`), `edge-api-server`, `edge-lan-hardware-service` (`Active/Active TCP/IP daemon for GMP-3 YN ÖKC, turnstiles, ESC/POS printers & ANPR`), `pci-tokenization-vault`.
 2. **`VLAN 20 (STAFF_TERMINALS_AND_POS)`:** Front Desk & Spa PCs (`each running local station-usb-bridge for USB Kale Kilit card encoders, USB MIFARE DESFire EV3 wristband readers, and USB-HID Passport/TCKK OCR scanners`), `GMP-3 YN ÖKC` fiscal terminals, Kitchen KDS screens, Turnstile controllers, Main Gate ANPR (`isolated from guest traffic`).
-3. **`VLAN 30 (GUEST_CAMPUS_WIFI)`:** Captive-portal authenticated via Law `5651` webhook; allowed to reach **only** port `443` of the Split-Horizon Ingress (`api.panoptes.narven.com -> 10.10.0.10:443`, renewed automatically via Let's Encrypt `ACME DNS-01` public CA certificates) for Guest SuperApp (`APP-01..08`).
+3. **`VLAN 30 (GUEST_CAMPUS_WIFI)`:** Captive-portal authenticated via Law `5651` webhook; allowed to reach **only** port `443` of the Split-Horizon Ingress (`api.panoptesh.narven.com -> 10.10.0.10:443`, renewed automatically via Let's Encrypt `ACME DNS-01` public CA certificates) for Guest SuperApp (`APP-01..08`).
 
 ### 4.3 Backup, Recovery Point (`RPO`) & Recovery Time (`RTO`) Guarantees
 * **Local Node Failure (`RTO < 3 Seconds, RPO = 0 Bytes Lost`):** `Node A` replicates PostgreSQL WAL synchronously to `Node B` over a dedicated 10GbE crossover link. If `Node A` fails, `Patroni + keepalived` shifts Virtual IP `10.10.0.10` to `Node B` in `< 3 seconds`.

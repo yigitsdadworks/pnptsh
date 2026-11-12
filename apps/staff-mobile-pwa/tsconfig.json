@@ -3,9 +3,9 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
-      "@panoptes/kernel": ["../../packages/kernel/src/index.ts"],
-      "@panoptes/contracts": ["../../packages/contracts/src/index.ts"],
-      "@panoptes/domain": ["../../packages/domain/src/index.ts"],
+      "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
+      "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"],
+      "@panoptesh/domain": ["../../packages/domain/src/index.ts"],
       "zod": ["../../node_modules/.pnpm/node_modules/zod"],
       "decimal.js": ["../../node_modules/.pnpm/node_modules/decimal.js"]
     }

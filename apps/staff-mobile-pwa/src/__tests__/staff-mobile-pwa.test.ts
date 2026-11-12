@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Money, Decimal } from '@panoptes/kernel';
-import { InvalidStateTransitionError } from '@panoptes/contracts';
+import { Money, Decimal } from '@panoptesh/kernel';
+import { InvalidStateTransitionError } from '@panoptesh/contracts';
 import {
   OfflinePwaMutationOutbox,
   HousekeepingMaidTaskController,
@@ -238,7 +238,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         itemCode: 'NESPRESSO_VERTUO_CHROME',
         discrepancyType: 'DAMAGED',
         notes: 'Water container cracked on bottom, leaking onto counter',
-        photoUrl: 'https://cdn.panoptes.internal/damages/villa-404-nespresso.jpg',
+        photoUrl: 'https://cdn.panoptesh.internal/damages/villa-404-nespresso.jpg',
         reportedByStaffId: 'MAID-HILAL',
         timestamp: '2026-11-12T11:15:00.000Z',
       });

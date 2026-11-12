@@ -1,4 +1,4 @@
-# Panoptes Enterprise Hospitality ERP — Research 032: Materials Management, Multi-Depot WMS, Central Commissary Kitchen (`Cook-Chill`), Butchery/Fishery Yield Matrices, Bluetooth Bar Control & USALI Actual-vs-Theoretical (`AvT`) Cost Control Architecture
+# Panoptesh Enterprise Hospitality ERP — Research 032: Materials Management, Multi-Depot WMS, Central Commissary Kitchen (`Cook-Chill`), Butchery/Fishery Yield Matrices, Bluetooth Bar Control & USALI Actual-vs-Theoretical (`AvT`) Cost Control Architecture
 
 **Target Flagship Deployment**: **Narven Termal Kasaba (Bolu, Turkey)** — 450,000 m² mixed-use thermal resort, 1,200+ accommodation units (Hotel, Timeshare/`Devremülk` Villas, Apartments), 12+ F&B outlets, 3,500+ daily banquet/buffet covers, Central Commissary Kitchen (*Merkezi Hazırlık Mutfağı*), In-House Butchery (*Kasaphane*), Fishery (*Balıkhane*), Patisserie (*Pastane*), and 25+ physical & virtual storage sub-depots.
 
@@ -8,9 +8,9 @@
 
 Hospitality inventory and food cost control in a mega-resort differs fundamentally from retail or manufacturing ERP. A single raw material (e.g., a 240 kg whole beef carcass or 1,000 kg of Bolu potatoes) undergoes **multi-stage physical transformation**, **by-product co-generation**, **thermal cooking shrinkage**, **buffet batch-to-display transfers**, and **post-buffet culinary repurposing** before a single kuruş of revenue is recorded on a POS check or included in a Half-Board (*Yarım Pansiyon*) / Timeshare package allocation.
 
-The table below evaluates **Oracle Hospitality Materials Control (Fidelio MC)**, **BirchStreet Systems**, **CrunchTime!**, **Fourth Inventory (Adaco)**, **MarketMan / Apicbase**, and **Logo Tiger 3 + ElektraWeb Stock** against the **Panoptes WMS, Culinary Production & Cost Control Engine** across **55 enterprise capabilities**.
+The table below evaluates **Oracle Hospitality Materials Control (Fidelio MC)**, **BirchStreet Systems**, **CrunchTime!**, **Fourth Inventory (Adaco)**, **MarketMan / Apicbase**, and **Logo Tiger 3 + ElektraWeb Stock** against the **Panoptesh WMS, Culinary Production & Cost Control Engine** across **55 enterprise capabilities**.
 
-| # | Capability / Architectural Dimension | Oracle Fidelio MC | BirchStreet Systems | CrunchTime! | Fourth (Adaco) | MarketMan / Apicbase | Logo Tiger 3 + ElektraWeb | **Panoptes WMS & Cost Engine** |
+| # | Capability / Architectural Dimension | Oracle Fidelio MC | BirchStreet Systems | CrunchTime! | Fourth (Adaco) | MarketMan / Apicbase | Logo Tiger 3 + ElektraWeb | **Panoptesh WMS & Cost Engine** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1.1** | **Multi-Depot Topology & Cold-Chain WMS** | | | | | | | |
 | 1 | 30+ Hierarchical Depot & Sub-Depot Tree (`Ana Depo` → `Merkezi Mutfak` → `A La Carte` → `İstasyon`) | Full | Full | Full | Full | Partial (Flat outlets) | Full (Logo Warehouses) | **Full (Unlimited DAG Depot Graph + Station Bins)** |
@@ -79,7 +79,7 @@ The table below evaluates **Oracle Hospitality Materials Control (Fidelio MC)**,
 
 ## Section 2: Central Commissary Kitchen (*Merkezi Hazırlık Mutfağı*), Cook-Chill (`Blast Chiller`) ISO 22000 Traceability & Internal Requisitions
 
-At **Narven Termal Kasaba**, operating 12 independent kitchens from raw agricultural inputs would cause massive labor duplication, inconsistent taste, unmonitored trim waste, and severe cross-contamination risks. Instead, Panoptes enforces a **Hub-and-Spoke Central Commissary Architecture**:
+At **Narven Termal Kasaba**, operating 12 independent kitchens from raw agricultural inputs would cause massive labor duplication, inconsistent taste, unmonitored trim waste, and severe cross-contamination risks. Instead, Panoptesh enforces a **Hub-and-Spoke Central Commissary Architecture**:
 
 1. **Tier 0 — Central Receiving & Main Stores (`Ana Depolar`)**: Dry Store (`Kuru Gıda`), Cold Store +2°C (`Soğuk Hava`), Freezer -18°C (`Donuk Depo`), Root Cellar (`Sebze/Meyve Ön Soğutma`), Beverage Store (`İçecek Ana Depo`), Chemical/Stewarding Store (`Kimyasal ve Züccaciye Depo`).
 2. **Tier 1 — Central Commissary Prep Shops (`Merkezi Hazırlık Üniteleri`)**:
@@ -94,7 +94,7 @@ At **Narven Termal Kasaba**, operating 12 independent kitchens from raw agricult
 
 ```mermaid
 flowchart TD
-    A["12 Satellite Outlets Submit<br/>Internal Requisitions (by 21:00)"] --> B["Panoptes Nightly MRP Engine<br/>Aggregates Demand + Checks Par"]
+    A["12 Satellite Outlets Submit<br/>Internal Requisitions (by 21:00)"] --> B["Panoptesh Nightly MRP Engine<br/>Aggregates Demand + Checks Par"]
     B --> C["Generates Commissary Work Orders<br/>e.g. WO-2026-0891: 500L Bone Broth<br/>WO-2026-0892: 1,000x Sütlaç"]
     C --> D["Raw Material Pick from Main Store<br/>Mandatory FEFO Lot Barcode Scan"]
     D --> E["Cooking Phase in Central Kitchen<br/>Pasteurization Core Temp >= +75°C Logged"]
@@ -129,7 +129,7 @@ flowchart TD
 
 Under **ISO 22000:2018**, **Turkish Ministry of Agriculture Food Hygiene Regulation (*Gıda Hijyeni Yönetmeliği*)**, and **HACCP Critical Control Point (CCP-4)** rules, cooked food passes through the spore-germination danger zone (`+60°C` down to `+10°C`, especially *Clostridium perfringens* and *Bacillus cereus*) during cooling.
 
-Panoptes integrates directly with smart Blast Chillers (`İnoksan`, `Electrolux Professional SkyLine ChillS`, `Rational`, or retrofit RS-485 Modbus / BLE multi-point core probes) to enforce a **hard cryptographic printing lock**:
+Panoptesh integrates directly with smart Blast Chillers (`İnoksan`, `Electrolux Professional SkyLine ChillS`, `Rational`, or retrofit RS-485 Modbus / BLE multi-point core probes) to enforce a **hard cryptographic printing lock**:
 
 #### Mandatory Cooling Rules Enforced in Code
 1. **Pasteurization Entry Verification**: Core temperature at batch cooking completion must have reached $\ge +75.0^\circ\text{C}$ for at least 2 minutes.
@@ -141,7 +141,7 @@ Panoptes integrates directly with smart Blast Chillers (`İnoksan`, `Electrolux 
    - **Cook-Freeze (`Şoklanmış Donuk Yemek`)**: Core temperature must reach $\le -18.0^\circ\text{C}$ within a total elapsed time of $\le 240\text{ minutes}$, with thermal arrest through the maximum ice-crystallization zone (`-1°C` to `-5°C`) completed in $< 35\text{ minutes}$ to preserve cellular texture. Maximum shelf-life granted: **30 to 90 days** depending on SKU class.
 
 #### Gatekeeper State Machine & Failure Protocol
-- The Zebra ZT231 / ZD621 stainless-steel kitchen label printer receives **zero print jobs** directly from client tablets; the print payload is signed by the Panoptes Backend `CookChillGatekeeperService` only when the time-series telemetry array satisfies:
+- The Zebra ZT231 / ZD621 stainless-steel kitchen label printer receives **zero print jobs** directly from client tablets; the print payload is signed by the Panoptesh Backend `CookChillGatekeeperService` only when the time-series telemetry array satisfies:
   $$\forall \text{ batch } b: \quad \left(t_{T \le 10^\circ\text{C}} - t_{T \le 65^\circ\text{C}} \le 7200\text{ sec}\right) \land \left(T_{\text{final}} \le T_{\text{target}}\right) \land \left(\text{ProbeDisconnectSeconds} < 60\right)$$
 - **If the curve fails** (e.g., an overloaded blast chiller takes 155 minutes to drop from $+65^\circ\text{C}$ to $+10^\circ\text{C}$):
   1. The printer stays locked; the KDS screen flashes red (`CCP-4 COOLING VIOLATION`).
@@ -159,7 +159,7 @@ If Narven purchases a **250.00 kg Chilled Beef Carcass (`Karkas Dana Eti`)** at 
 
 ### 3.2 Market-Value Coefficient Relative Cost Allocation Model
 
-Panoptes solves this using the **Market-Value Coefficient Method (*Piyasa Değeri Katsayılı Maliyet Dağıtımı*)**:
+Panoptesh solves this using the **Market-Value Coefficient Method (*Piyasa Değeri Katsayılı Maliyet Dağıtımı*)**:
 
 Let:
 - $W_{\text{AP}}$ = Total As-Purchased Carcass Weight ($\text{kg}$)
@@ -197,7 +197,7 @@ Then for each cut $i$:
 | **TOTAL** | **Complete Carcass Reconciliation** | **73.2% Pure Meat + 19.4% Co-Product** | **`250.00 kg`** | **`100.00%`** | — | **`109,065.00 TRY`** | **`100.000%`** | **`90,000.00 TRY`** | $\kappa = \mathbf{0.8252}$ |
 
 > [!IMPORTANT]
-> **Key Architectural Insight**: Because $\kappa = \frac{90,000}{109,065} = 0.8252$, every single cut enters the inventory ledger at **17.48% below its external market price**, while preserving the exact relative price hierarchy (`Bonfile` at `1,114.00 TRY/kg` vs `Kıyma` at `321.82 TRY/kg`). Meanwhile, the `18.50 kg` (`7.40%`) of inedible sinew and evaporation loss is automatically absorbed across the salable cuts without manual journal entries. If an operator's unusable waste exceeds the standard tolerance (`> 8.50%`), Panoptes flags a **Butchery Yield Variance Alert** before the work order can be closed.
+> **Key Architectural Insight**: Because $\kappa = \frac{90,000}{109,065} = 0.8252$, every single cut enters the inventory ledger at **17.48% below its external market price**, while preserving the exact relative price hierarchy (`Bonfile` at `1,114.00 TRY/kg` vs `Kıyma` at `321.82 TRY/kg`). Meanwhile, the `18.50 kg` (`7.40%`) of inedible sinew and evaporation loss is automatically absorbed across the salable cuts without manual journal entries. If an operator's unusable waste exceeds the standard tolerance (`> 8.50%`), Panoptesh flags a **Butchery Yield Variance Alert** before the work order can be closed.
 
 ---
 
@@ -220,7 +220,7 @@ Then for each cut $i$:
 A recipe's true cost is governed by the **Cumulative Yield Factor ($\eta_{\text{total}}$)**:
 $$\eta_{\text{total}} = \eta_{\text{trim}} \times \eta_{\text{cook}} = \left(\frac{W_{\text{Raw EP}}}{W_{\text{AP}}}\right) \times \left(\frac{W_{\text{Cooked EP}}}{W_{\text{Raw EP}}}\right) \implies C_{\text{Cooked EP per kg}} = \frac{C_{\text{AP per kg}}}{\eta_{\text{total}}}$$
 
-Moreover, agricultural produce in Turkey exhibits sharp **seasonal trim variations** (e.g., Bolu winter storage potatoes have thicker skins and sprouting eyes vs fresh early-summer harvest; winter greenhouse tomatoes vs August field tomatoes). Panoptes maintains a **Season-Indexed 3-Stage Yield Matrix**:
+Moreover, agricultural produce in Turkey exhibits sharp **seasonal trim variations** (e.g., Bolu winter storage potatoes have thicker skins and sprouting eyes vs fresh early-summer harvest; winter greenhouse tomatoes vs August field tomatoes). Panoptesh maintains a **Season-Indexed 3-Stage Yield Matrix**:
 
 | Ingredient (Turkish / English) | Season Window | `AP` Unit Cost (TRY/kg) | Raw Prep Trim Loss (`Fire %`) | **Stage 1: Raw `EP` Yield ($\eta_{\text{trim}}$)** | Thermal Cooking Method | Thermal Moisture Loss (`Pişirme Firesi %`) | **Stage 2: Cooking Yield ($\eta_{\text{cook}}$)** | **Cumulative Plated Yield ($\eta_{\text{total}}$)** | **Effective Cost per Plated kg (TRY/kg)** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -239,7 +239,7 @@ Moreover, agricultural produce in Turkey exhibits sharp **seasonal trim variatio
 
 ### 3.4 Open Buffet (*Açık Büfe*) Pan Weighing & 2nd-Life Culinary Transformation Ledger
 
-In Turkish Resort & Thermal Hotel operations, the **Open Buffet** accounts for 65–80% of total food cost. Without pan-level weighing and transformation tracking, the buffet becomes an opaque black hole. Panoptes implements a **3-Point Buffet Scale Loop**:
+In Turkish Resort & Thermal Hotel operations, the **Open Buffet** accounts for 65–80% of total food cost. Without pan-level weighing and transformation tracking, the buffet becomes an opaque black hole. Panoptesh implements a **3-Point Buffet Scale Loop**:
 
 1. **Dispatch Weighing (`Büfe Çıkış Tartımı`)**: Every hot or cold Gastronorm pan (`GN 1/1`, `GN 1/2`, `Chafing Dish`) has a laser-etched QR code with its exact stainless-steel tare weight (`e.g., GN 1/1 100mm = 1,840g`). Before going to the buffet line, the runner places it on the kitchen dispatch scale:
    $$W_{\text{net issued}} = W_{\text{gross}} - W_{\text{GN tare}}$$
@@ -247,7 +247,7 @@ In Turkish Resort & Thermal Hotel operations, the **Open Buffet** accounts for 6
    - Items that sat on a heated chafing dish above $+63^\circ\text{C}$ for $> 2\text{ hours}$ **cannot** be returned to cold storage for re-service; they are weighed on the **Buffet Spoilage Scale (`Büfe Zayi Tartısı`)** and logged under `BUFFET_DISPLAY_LOSS`.
    - Unopened backup GN pans held in the pass-through refrigerator (`<= +4°C`) or whole uncut items (cheeses, cold cuts, whole fruits, packaged butter/honey) are scanned back into the sub-depot at **100% original cost**.
 3. **2nd-Life Culinary Transformation (`İkincil Üretim / Dönüşüm İş Emri`)**:
-   - When an item is culinarily safe (verified by the Food Safety Engineer) to be transformed into a secondary dish—for example, `6.00 kg` of untouched Cold Poached Chicken Breast (`original cost 210 TRY/kg = 1,260 TRY`) transformed into *Chicken Caesar Salad* or *Staff Meal Chicken Soup*—Panoptes executes a **Transformation Work Order**:
+   - When an item is culinarily safe (verified by the Food Safety Engineer) to be transformed into a secondary dish—for example, `6.00 kg` of untouched Cold Poached Chicken Breast (`original cost 210 TRY/kg = 1,260 TRY`) transformed into *Chicken Caesar Salad* or *Staff Meal Chicken Soup*—Panoptesh executes a **Transformation Work Order**:
      - **Credit to Evening Buffet**: `6.00 kg × 210 TRY/kg × 0.70 (70% Recovery Valuation Factor) = 882.00 TRY` credited back from Evening Buffet Cost.
      - **Markdown Loss (`Değer Düşüklüğü`)**: `30% (378.00 TRY)` remains charged to Evening Buffet as presentation markdown cost.
      - **Debit to Target Outlet (e.g., Next-Day Cold Kitchen or Staff Dining)**: Receives `6.00 kg` of `Transformed Cooked Chicken (LOT-TRN-...)` at `147.00 TRY/kg` (`882.00 TRY`), with a strict **24-hour hard expiry lock** (`re-transformation prohibited`: `transformation_generation = 1`, max allowed = `1`).
@@ -260,7 +260,7 @@ High-value spirits, liqueurs, wines, and draft beverages are the #1 target for b
 
 ### 4.1 3-Second Bluetooth Gram-Scale Open Bottle Inventory & Specific Gravity Physics
 
-Panoptes replaces visual guessing with a **3-Second Bluetooth Low Energy (BLE) Precision Gram Scale Workflow** (`0.1g` resolution, e.g., Acaia / Ohaus / Decent / custom HID BLE scale) paired with the Panoptes Mobile Inventory App.
+Panoptesh replaces visual guessing with a **3-Second Bluetooth Low Energy (BLE) Precision Gram Scale Workflow** (`0.1g` resolution, e.g., Acaia / Ohaus / Decent / custom HID BLE scale) paired with the Panoptesh Mobile Inventory App.
 
 #### Exact Gravimetric-to-Volumetric Conversion Formula
 Because ethyl alcohol ($\rho_{\text{ethanol}} = 0.7893\text{ g/ml}$ at $20^\circ\text{C}$) is lighter than water ($\rho_{\text{water}} = 0.9982\text{ g/ml}$) while sugar syrups and cream liqueurs are significantly heavier than water ($\rho = 1.040\text{–}1.320\text{ g/ml}$), 1 gram of liquid does **not** equal 1 milliliter!
@@ -269,7 +269,7 @@ For any open bottle $b$ with SKU specific gravity $\rho_{\text{spirit}}$ ($\text
 
 $$\text{Volume}_{\text{remaining (ml)}} = \text{clamp}\left(0,\; V_{\text{nominal (ml)}},\; \frac{W_{\text{gross (g)}} - W_{\text{tare empty bottle (g)}} - W_{\text{spout (g)}}}{\rho_{\text{spirit (g/ml)}}}\right)$$
 
-Where Specific Gravity $\rho_{\text{spirit}}$ is calculated from **ABV % (Alcohol by Volume)** and **Dissolved Sugar ($\text{g/L}$, Brix)** or looked up from the Panoptes Pre-Seeded 2,500+ Spirit Master Database:
+Where Specific Gravity $\rho_{\text{spirit}}$ is calculated from **ABV % (Alcohol by Volume)** and **Dissolved Sugar ($\text{g/L}$, Brix)** or looked up from the Panoptesh Pre-Seeded 2,500+ Spirit Master Database:
 
 | Beverage Category / Representative Brand | Nominal Bottle ($V_{\text{nominal}}$) | ABV (%) | Residual Sugar ($\text{g/L}$) | Specific Gravity ($\rho$, $\text{g/ml}$) | Empty Glass Tare ($W_{\text{tare}}$, $\text{g}$) | Full Unopened Gross Weight ($\text{g}$) | Observed Scale Gross ($W_{\text{gross}}$, $\text{g}$) | **Exact Remaining Volume ($\text{ml}$)** | **Remaining Standard 40ml Shots** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -287,7 +287,7 @@ At the end of every bar shift (or weekly audit):
 $$\text{Expected Depletion (ml)} = \sum_{k \in \text{POS Sold Checks}} \left(\text{Qty}_k \times \text{Recipe\_ml}_k\right) + \text{Approved\_Spillage\_Tutanak\_ml}$$
 $$\text{Actual Scale Depletion (ml)} = V_{\text{opening (ml)}} + V_{\text{issued full bottles (ml)}} - V_{\text{closing scale (ml)}}$$
 $$\text{Pour Variance (ml)} = \text{Actual Scale Depletion (ml)} - \text{Expected Depletion (ml)}$$
-- **Jigger Tolerance Corridor (`±1.5%`)**: Because liquid adheres to glass jiggers (`wetting loss ~0.4 ml/pour`), Panoptes allows a configurable `±1.5%` technical variance corridor. Any bottle exceeding `2.0%` unexplained depletion (> `14 ml` per 700 ml bottle) triggers an immediate **Bartender Shift Over-Pour / Missing Shot Flag**.
+- **Jigger Tolerance Corridor (`±1.5%`)**: Because liquid adheres to glass jiggers (`wetting loss ~0.4 ml/pour`), Panoptesh allows a configurable `±1.5%` technical variance corridor. Any bottle exceeding `2.0%` unexplained depletion (> `14 ml` per 700 ml bottle) triggers an immediate **Bartender Shift Over-Pour / Missing Shot Flag**.
 
 ---
 
@@ -295,7 +295,7 @@ $$\text{Pour Variance (ml)} = \text{Actual Scale Depletion (ml)} - \text{Expecte
 
 In Turkey, under Law No. 4733 and **GİB Ürün İzleme Sistemi (ÜİS / BÜİS)** regulations, possessing a single bottle of untaxed, counterfeit, or externally brought-in alcohol on licensed hotel premises can result in immediate license revocation and criminal prosecution. Furthermore, dishonest staff may bring an outside retail bottle into the bar, sell shots for cash, and leave the hotel's inventory untouched.
 
-Panoptes eliminates both risks through a **Closed-Loop Serialized Bottle Custody Protocol**:
+Panoptesh eliminates both risks through a **Closed-Loop Serialized Bottle Custody Protocol**:
 
 ```mermaid
 sequenceDiagram
@@ -307,7 +307,7 @@ sequenceDiagram
 
     Sup->>Rcv: Delivers Spirit Case with GİB/TAPDK Bandrol
     Rcv->>Rcv: Scans GİB Bandrol DataMatrix via BÜİS Validator App
-    Rcv->>Store: Prints & Applies Tamper-Evident Waterproof Panoptes QR Neck Seal (BTL-2026-009481)
+    Rcv->>Store: Prints & Applies Tamper-Evident Waterproof Panoptesh QR Neck Seal (BTL-2026-009481)
     Note over Store: Bottle Status = IN_MAIN_STORE (Sealed, 700ml)
     Bar->>Store: Requisitions 6x Yeni Rakı 700ml
     Store->>Store: Checks Bar Empty-Bottle Quota (Full-for-Empty Gate!)
@@ -325,7 +325,7 @@ sequenceDiagram
 1. **Serialized Waterproof QR Neck Stamp (`BTL-YYYY-NNNNNN`)**: Printed on destructive vinyl (`kırılgan etiket` — tears into pieces if peeled) and wrapped around the bottle neck adjacent to the official **GİB/TAPDK Bandrol** during Goods Receiving or Main Beverage Store issue.
 2. **Full-for-Empty Interlock (`Birebir Değişim Kuralı`)**:
    - If the Lobby Bar has a par level of `12 bottles` of *Chivas Regal 12 YO*, and currently holds `10 full/open bottles` on the backbar + `2 finished bottles`, the Main Beverage Store system **physically blocks** issuing 2 new bottles until the 2 empty bottles have their unique QR codes (`BTL-2026-004112`, `BTL-2026-004119`) scanned at the **Empty Bottle Return / Crush Station** and verified as empty ($\text{Gross Weight} \le W_{\text{tare}} + 15\text{g}$).
-3. **Spot Audit Mode (`Barkodlu Denetim`)**: The Cost Controller walks into any bar unannounced and scans 10 random bottles on the speed rail with a phone camera. If any bottle lacks an active `ACTIVE_AT_BAR` Panoptes QR seal assigned to *that specific bar*, an immediate **Class-1 Security & Fraud Incident** is dispatched to the General Manager and CFO.
+3. **Spot Audit Mode (`Barkodlu Denetim`)**: The Cost Controller walks into any bar unannounced and scans 10 random bottles on the speed rail with a phone camera. If any bottle lacks an active `ACTIVE_AT_BAR` Panoptesh QR seal assigned to *that specific bar*, an immediate **Class-1 Security & Fraud Incident** is dispatched to the General Manager and CFO.
 
 ---
 
@@ -333,7 +333,7 @@ sequenceDiagram
 
 In a 1,200-unit resort serving 3,500+ covers/day, **Operating Equipment (`OE`: Porcelain Plates, Crystal Stemware, 18/10 Stainless Cutlery, Chafing Dishes, Clay `Güveç` Bowls)** represents millions of TRY in circulating capital. Under **USALI 12th Edition**, CGS purchases and breakage write-offs are charged to `China, Glassware, Silverware, and Linen` under the F&B Department P&L.
 
-Panoptes tracks Stewarding CGS across **4 Custody Pools** and enforces a quantitative **Breakage Attribution & Par Replenishment Engine**:
+Panoptesh tracks Stewarding CGS across **4 Custody Pools** and enforces a quantitative **Breakage Attribution & Par Replenishment Engine**:
 
 1. **4 Custody States per SKU (`e.g., Bonna 28cm Banquet Flat Plate`)**:
    - `RESERVE_MAIN_STORE` (Unopened cartons in Central Stewarding Warehouse — valued at Moving Average Cost)
@@ -384,7 +384,7 @@ Below is a complete, worked end-of-month numerical reconciliation waterfall for 
 | **17** | **↳ UNEXPLAINED VARIANCE (`Açıklanamayan Fark`: Over-Portioning, Unrung Sales, Pilferage)** | $\text{Line 13} - (\text{Line 14} + \text{Line 15} + \text{Line 16})$ | **`214,500.00`** | **`0.44%` of Rev (`1.46%` of Theo)** |
 
 > [!TIP]
-> **Executive Actionability**: Instead of arguing at month-end over why Food Cost was `32.49%` vs a budget of `30.27%`, Panoptes decomposes the `1,079,000 TRY` gap into `418,500 TRY` of weighed Evening Buffet over-production on specific dishes, `284,000 TRY` of documented spoilage, `162,000 TRY` of winter potato/carcass trim drift, and isolates the exact `214,500 TRY` (`0.44%`) of unexplained portioning/pilferage down to individual items (e.g., `18.4 kg` of missing `Dana Bonfile` in Steakhouse and `112 liters` of missing Extra Virgin Olive Oil in Hot Kitchen).
+> **Executive Actionability**: Instead of arguing at month-end over why Food Cost was `32.49%` vs a budget of `30.27%`, Panoptesh decomposes the `1,079,000 TRY` gap into `418,500 TRY` of weighed Evening Buffet over-production on specific dishes, `284,000 TRY` of documented spoilage, `162,000 TRY` of winter potato/carcass trim drift, and isolates the exact `214,500 TRY` (`0.44%`) of unexplained portioning/pilferage down to individual items (e.g., `18.4 kg` of missing `Dana Bonfile` in Steakhouse and `112 liters` of missing Extra Virgin Olive Oil in Hot Kitchen).
 
 ---
 
@@ -546,7 +546,7 @@ CREATE TABLE bar_serialized_bottles (
     tenant_id               UUID NOT NULL,
     property_id             UUID NOT NULL,
     sku_id                  UUID NOT NULL,
-    panoptes_qr_seal_code   VARCHAR(48) NOT NULL UNIQUE,   -- 'BTL-2026-009481' (Tamper-evident neck label)
+    panoptesh_qr_seal_code   VARCHAR(48) NOT NULL UNIQUE,   -- 'BTL-2026-009481' (Tamper-evident neck label)
     gib_tapdk_bandrol_code  VARCHAR(64) NOT NULL,          -- Official Turkish GİB ÜİS/BÜİS Bandrol serial
     current_depot_id        UUID NOT NULL REFERENCES wms_depots(depot_id),
     nominal_volume_ml       NUMERIC(8,2) NOT NULL,         -- e.g., 700.00 or 1000.00

@@ -1,5 +1,5 @@
 /**
- * @panoptes/pos-kds-terminal
+ * @panoptesh/pos-kds-terminal
  *
  * Wave 6 Part A: < 2 ms LAN Touch POS, Course-Paced KDS & Turnstile Terminal
  *
@@ -25,14 +25,14 @@ import {
   Decimal,
   computeEightStepHospitalityWaterfall,
   type HospitalityWaterfallResult,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   Gmp3FiscalDispatcher,
   type Gmp3ReceiptItem,
   type Gmp3ReceiptRequest,
   type Gmp3ReceiptResponse,
   type Gmp3TenderType,
-} from '@panoptes/edge-lan-hardware-service';
+} from '@panoptesh/edge-lan-hardware-service';
 
 // ============================================================================
 // 1. TouchPosTerminalController (FNB-01 & FNB-03)
@@ -131,7 +131,7 @@ export class TouchPosTerminalController {
 
   constructor(
     terminalId = 'POS-TER-FNB-01',
-    hmacSecret = 'PANOPTES_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
+    hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
   ) {
     this.terminalId = terminalId;
     this.gmp3Dispatcher = new Gmp3FiscalDispatcher();

@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/edge-api-server",
+  "name": "@panoptesh/edge-api-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,13 +10,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@panoptes/connector-logo-rest": "workspace:*",
-    "@panoptes/connector-ota-santsg": "workspace:*",
-    "@panoptes/connector-tr-statutory": "workspace:*",
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/db": "workspace:*",
-    "@panoptes/domain": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
+    "@panoptesh/connector-logo-rest": "workspace:*",
+    "@panoptesh/connector-ota-santsg": "workspace:*",
+    "@panoptesh/connector-tr-statutory": "workspace:*",
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
+    "@panoptesh/domain": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
     "decimal.js": "^10.5.0",
     "zod": "^3.24.2"
   },

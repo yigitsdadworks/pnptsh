@@ -6,7 +6,7 @@ import {
   EscPosPrinterRouter,
   AnprGateMatcher,
 } from '../index.js';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 
 describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VIP 10.10.0.10)', () => {
   // ==========================================================================

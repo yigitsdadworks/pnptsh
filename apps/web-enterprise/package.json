@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/web-enterprise",
+  "name": "@panoptesh/web-enterprise",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,13 +10,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/db": "workspace:*",
-    "@panoptes/domain": "workspace:*",
-    "@panoptes/edge-api-server": "workspace:*",
-    "@panoptes/elektra-cutover-cli": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
-    "@panoptes/ui": "workspace:*",
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
+    "@panoptesh/domain": "workspace:*",
+    "@panoptesh/edge-api-server": "workspace:*",
+    "@panoptesh/elektra-cutover-cli": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
+    "@panoptesh/ui": "workspace:*",
     "decimal.js": "^10.5.0",
     "zod": "^3.24.2"
   },

@@ -22,7 +22,7 @@ Running construction subcontractor payments (*Taşeron Hakedişleri*) on externa
 For subcontractor contract $c$ in progress billing period $n$:
 $$\text{GrossWork}_{c, n} = \sum_{i \in \text{BoQ}} Q_{\text{verified}, i, n} \times P_{\text{unit}, i} + \text{PriceEscalation}_{\text{FiyatFarkı}, n}$$
 $$\text{CurrentPeriodGross}_{c, n} = \text{GrossWork}_{c, n} - \text{GrossWork}_{c, n-1}$$
-From $\text{CurrentPeriodGross}_{c, n}$, Panoptes automatically computes and deducts:
+From $\text{CurrentPeriodGross}_{c, n}$, Panoptesh automatically computes and deducts:
 1. **Advance Payment Amortization (*Avans Kesintisi*):** $\alpha_{\text{adv}} \times \text{CurrentPeriodGross}_{c, n}$ (until `advance_balance_try == 0.00`).
 2. **Performance Cash Retention (*Nakit Teminat Kesintisi* — e.g., `5%` or `10%`):** Held in `GL 326 / 426 Alınan Depozito ve Teminatlar` until the **12-Month Defects Liability Period (*Kesin Kabul*)** expires.
 3. **Owner-Supplied Material Over-Usage & Site Utilities (*Malzeme, Elektrik, Su, Yemek & Lojman Kesintisi*):** Deducts any Narven-supplied materials exceeding the BoQ wastage tolerance plus subcontractor worker meals at the staff cafeteria and site sub-meter kWh.
@@ -44,7 +44,7 @@ Before a newly constructed apartment or villa transitions from `CONSTRUCTION_SIT
 2. **Pin-on-Floorplan Snagging:** Any defect (e.g., *scratched parquet in bedroom, leaking balcony drain, uncalibrated thermostat*) is pinned on the apartment's 2D vector floorplan with photo proof and routed directly to the responsible subcontractor's mobile portal with a **7-day rectification timer** (locking the subcontractor's *Geçici Kabul* sign-off until fixed!).
 
 ### 3.2 Automatic Fixed-Asset Capitalization (`GL 258 -> GL 252 / 253 / 255`) & Warranty Tracker
-* Upon signed *Geçici Kabul*, Panoptes automatically generates the capitalization voucher transferring accumulated construction costs from **`258 Yapılmakta Olan Yatırımlar`** into:
+* Upon signed *Geçici Kabul*, Panoptesh automatically generates the capitalization voucher transferring accumulated construction costs from **`258 Yapılmakta Olan Yatırımlar`** into:
   * **`252 Binalar`** (Building shell & civil works, `50-year / 2%` VUK depreciation),
   * **`253 Tesis, Makine ve Cihazlar`** (Geothermal heat exchangers, elevators, generators, `10-year / 10%` VUK depreciation),
   * **`255 Demirbaşlar`** (Apartment appliances, TVs, beds, furniture with serialized QR tags and **Vendor Warranty Expiry Dates** — so if a newly installed fridge or boiler fails within 24 months, `OPS-08` flags **`UNDER_VENDOR_WARRANTY — DO NOT BUY SPARE PART, CALL VENDOR SERVICE`**!).
@@ -97,7 +97,7 @@ CREATE TABLE capex_unit_handover_snags (
 
 ## 5. Complete Worked Numerical Example of a Monthly Construction Subcontractor Progress Billing (*Taşeron Hakediş #4*)
 
-To demonstrate how Panoptes eliminates construction cost leakage, statutory tax withholding errors, and joint SGK liability (`5510 s. Kanun Art. 12`), consider **Progress Billing #4 (*4 No'lu Hakediş — Ekim 2026*)** for **Bolu Göknur Yapı İnşaat Taahhüt Ltd. Şti. (`VKN: 3890441209`)**, the reinforced-concrete & MEP subcontractor for **Narven Phase-3 Lakeside Residence Block C (24 Luxury Thermal Apartments)**:
+To demonstrate how Panoptesh eliminates construction cost leakage, statutory tax withholding errors, and joint SGK liability (`5510 s. Kanun Art. 12`), consider **Progress Billing #4 (*4 No'lu Hakediş — Ekim 2026*)** for **Bolu Göknur Yapı İnşaat Taahhüt Ltd. Şti. (`VKN: 3890441209`)**, the reinforced-concrete & MEP subcontractor for **Narven Phase-3 Lakeside Residence Block C (24 Luxury Thermal Apartments)**:
 
 ### 5.1 Contract & Regulatory Parameters (`capex_subcontractor_contracts`)
 * **Contract Scope:** *C-Blok Kaba Yapı, İnce İşler ve Mekanik Tesisat Yapım İşi* (`Contract Start: 2026-06-15`, `Scheduled Completion: 2027-04-30`).
@@ -165,7 +165,7 @@ During October 2026, Narven issued E-TUYS rebar from its central construction ya
 
 ### 5.5 Step 4 — Automated Turkish *Tekdüzen Hesap Planı (THP)* Double-Entry Accounting Journal (`FIN-01`)
 
-When L3 Finance Director approves *Hakediş #4* (after verifying `sgk_borcu_yoktur_verified = TRUE` and matching the 42 workers on the subcontractor's *SGK Hizmet Listesi* against `OPS-13` turnstile logs), Panoptes posts the balanced THP voucher (`Yevmiye Maddesi`):
+When L3 Finance Director approves *Hakediş #4* (after verifying `sgk_borcu_yoktur_verified = TRUE` and matching the 42 workers on the subcontractor's *SGK Hizmet Listesi* against `OPS-13` turnstile logs), Panoptesh posts the balanced THP voucher (`Yevmiye Maddesi`):
 
 | THP Account Code | Account Name (*Tekdüzen Hesap Planı*) | Debit (TRY) | Credit (TRY) | Statutory / Sub-Ledger Reference |
 | :--- | :--- | ---: | ---: | :--- |
@@ -237,7 +237,7 @@ Before any newly built apartment or villa in Narven Phase-3 can be capitalized (
 
 To ensure field engineers and housekeepers cannot "rubber-stamp" a newly built apartment without physical verification, the `OPS-09` tablet app enforces **mandatory sensor/photo/barcode evidence** for each of the 120 check items before unlocking unit capitalization:
 
-| Check Group | Point Range | Mandatory Tablet Evidence Type | Automated System Gate in Panoptes |
+| Check Group | Point Range | Mandatory Tablet Evidence Type | Automated System Gate in Panoptesh |
 | :--- | :---: | :--- | :--- |
 | **Underfloor Heating & Manifold** | `001–005` | Digital manometer photo (`>= 6.0 bar`) + Loop L/min log | Blocks MEP sign-off if pressure drop `> 0.1 bar` over 24h |
 | **Domestic Cold/Hot/Recirculation** | `006–010` | PT1000 temperature probe reading (`>= 50°C` in `<8s`) | Verifies anti-scald valve caps outlet at `<= 55.0°C` |
@@ -270,7 +270,7 @@ To ensure field engineers and housekeepers cannot "rubber-stamp" a newly built a
 
 Under **Social Insurance and General Health Insurance Law No. 5510 (Article 85 & Article 12)** and the **SGK Minimum Labor Ratios Communiqué (*Asgari İşçilik Oranları Tebliği*)**, Narven is legally prohibited from releasing the subcontractor's **10% Performance Cash Retention (`GL 326`)** or Performance Bond Letter (*Kesin Teminat Mektubu*) at project completion until the subcontractor delivers an official **SGK Clearance Certificate (*İlişiksizlik Belgesi*)**.
 
-Panoptes continuously calculates the subcontractor's live **SGK Minimum Labor Compliance Deficit (*Eksik İşçilik Matrahı*)** across every monthly *Hakediş* so there are zero surprises at *Kesin Kabul*:
+Panoptesh continuously calculates the subcontractor's live **SGK Minimum Labor Compliance Deficit (*Eksik İşçilik Matrahı*)** across every monthly *Hakediş* so there are zero surprises at *Kesin Kabul*:
 
 #### Mathematical Formula for SGK *Asgari İşçilik* Verification (`capex_sgk_labor_audit`)
 
@@ -288,7 +288,7 @@ Panoptes continuously calculates the subcontractor's live **SGK Minimum Labor Co
      $$\text{SPEK}_{\text{reported}} = \mathbf{3,180,000.00\text{ TRY}}$$
    * **Compliance Check:**
      $$\text{SPEK}_{\text{reported}} \,(3,180,000.00\text{ TRY}) \ge \text{SPEK}_{\text{required}} \,(3,037,500.00\text{ TRY}) \implies \mathbf{\text{SURPLUS: }+142,500.00\text{ TRY (PASS)}}$$
-   * *(If $\text{SPEK}_{\text{reported}} < \text{SPEK}_{\text{required}}$, Panoptes automatically freezes `GL 326` retention equal to $\text{Deficit} \times 37.75\%$ Employer+Employee SGK Premium Rate + Late Penalties!)*
+   * *(If $\text{SPEK}_{\text{reported}} < \text{SPEK}_{\text{required}}$, Panoptesh automatically freezes `GL 326` retention equal to $\text{Deficit} \times 37.75\%$ Employer+Employee SGK Premium Rate + Late Penalties!)*
 
 ---
 
@@ -296,7 +296,7 @@ Panoptes continuously calculates the subcontractor's live **SGK Minimum Labor Co
 
 Once all 24 apartments in **Lakeside Residence Block C** pass their 120-Point *Geçici Kabul* (`0` open `BLOCKER` or `MAJOR` snags), the Chief Financial Officer clicks **`[Aktifleştir — Capitalize Block C (`GL 258 -> 252/253/255`)]`** on `FIN-07`.
 
-Panoptes executes `fn_commission_and_capitalize_unit()`, splitting the accumulated `72,000,000.00 TRY` in `258 Yapılmakta Olan Yatırımlar` into VUK-compliant depreciable asset classes (`VUK Tebliğ No: 333 / 339 / 365 Amortisman Oranları`) and activating the 24 apartments in the PMS and Timeshare Deed Inventory:
+Panoptesh executes `fn_commission_and_capitalize_unit()`, splitting the accumulated `72,000,000.00 TRY` in `258 Yapılmakta Olan Yatırımlar` into VUK-compliant depreciable asset classes (`VUK Tebliğ No: 333 / 339 / 365 Amortisman Oranları`) and activating the 24 apartments in the PMS and Timeshare Deed Inventory:
 
 | THP Account Code | Account Name (*Tekdüzen Hesap Planı*) | VUK Useful Life / Depr. Rate | Debit (TRY) | Credit (TRY) | Asset Register / PMS Side-Effect |
 | :--- | :--- | :---: | ---: | ---: | :--- |

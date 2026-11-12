@@ -5,7 +5,7 @@
     "DATABASE_URL",
     "DIRECT_URL",
     "DATABASE_READ_REPLICA_URL",
-    "PANOPTES_TEST_DB",
+    "PANOPTESH_TEST_DB",
     "PLAYWRIGHT_PORT"
   ],
   "tasks": {

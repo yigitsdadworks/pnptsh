@@ -1,8 +1,8 @@
-import { Decimal, toDecimal, Money, Quantity, allocateKurusWaterfall } from '@panoptes/kernel';
+import { Decimal, toDecimal, Money, Quantity, allocateKurusWaterfall } from '@panoptesh/kernel';
 import {
   DevremulkContractStatus,
   SenetNoteStatus,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 // =============================================================================
 // 1. 5D Thermal Spa & Aile Banyoları Slot Solver

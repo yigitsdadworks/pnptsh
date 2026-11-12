@@ -1,5 +1,5 @@
 /**
- * @panoptes/db
+ * @panoptesh/db
  *
  * Milestone 1 Part C Canonical Database System Contracts & Constraints:
  * - 153-Table Canonical Schema Registry (CANONICAL_TABLE_REGISTRY) across Sections 1–14

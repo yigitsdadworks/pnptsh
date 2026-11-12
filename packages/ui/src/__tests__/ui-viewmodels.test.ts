@@ -5,7 +5,7 @@ import {
   NWindowFolioViewModel,
   GodViewTimeMachineViewModel,
 } from '../index.js';
-import { Money, type ActorContext } from '@panoptes/kernel';
+import { Money, type ActorContext } from '@panoptesh/kernel';
 
 describe('packages/ui (High-Density Hospitality UI View-Models & Command Jumper)', () => {
   // ==========================================================================

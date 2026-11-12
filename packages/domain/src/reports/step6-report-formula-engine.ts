@@ -1,5 +1,5 @@
 /**
- * @panoptes/domain - Step 6 Canonical Report Formula & Departmental KPI Engine (EXEC-08)
+ * @panoptesh/domain - Step 6 Canonical Report Formula & Departmental KPI Engine (EXEC-08)
  *
  * Implements the canonical mathematical formulas from STEP_6_REPORTS_FORMULAS_AND_EDGE_INFRASTRUCTURE.md:
  * 1. USALI 12th Ed. Departmental KPIs (computeUsaliPropertyKpis)
@@ -17,7 +17,7 @@ import {
   toDecimal,
   Money,
   Quantity,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 // ============================================================================
 // 1. USALI 12th Ed. Departmental KPIs & Profitability (EXEC-08 / FIN-01)

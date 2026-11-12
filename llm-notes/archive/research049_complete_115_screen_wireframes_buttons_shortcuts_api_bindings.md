@@ -1,7 +1,7 @@
 # Research 049: Complete 115-Screen UI Wireframe, Button-Action, Keyboard Shortcut (`F1`–`F12`) & Backend API/Trigger Binding Encyclopedia
 
 ## 1. Purpose & Architectural Scope
-This specification provides the definitive screen-by-screen UI functional specification, button-action inventory, keyboard shortcut (`F1`–`F12`, `Alt+Key`), backend REST/gRPC/WebSocket endpoint binding, PostgreSQL 17.11 trigger enforcement, and Maker-Checker (`Draft -> Approve`) guardrails across all **115 operational, financial, clinical, timeshare, and guest-facing screens** of the **Panoptes Hotel & Timeshare Enterprise Platform** (flagship deployment: **Narven Termal Kasaba, Bolu**).
+This specification provides the definitive screen-by-screen UI functional specification, button-action inventory, keyboard shortcut (`F1`–`F12`, `Alt+Key`), backend REST/gRPC/WebSocket endpoint binding, PostgreSQL 17.11 trigger enforcement, and Maker-Checker (`Draft -> Approve`) guardrails across all **115 operational, financial, clinical, timeshare, and guest-facing screens** of the **Panoptesh Hotel & Timeshare Enterprise Platform** (flagship deployment: **Narven Termal Kasaba, Bolu**).
 
 ---
 
@@ -95,7 +95,7 @@ Every front-office, CRO, accounting, and operations screen shares a deterministi
 ### 4.1 `PMS-01` & `PMS-05`: Hybrid Lock-Off Tape Chart & 4-Window Fiscal Split Folio Workbench
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES PMS-05 : 4-WINDOW SPLIT FOLIO, TAX FIREWALL & KDV 13/l / TİTCK SANITIZER (Stay #99412 - Apt B3-204 [3+1])   |
+| PANOPTESH PMS-05 : 4-WINDOW SPLIT FOLIO, TAX FIREWALL & KDV 13/l / TİTCK SANITIZER (Stay #99412 - Apt B3-204 [3+1])   |
 | Guest: Dr. Klaus Weber (DE Passport) + Spouse | Rate Plan: INTL_FTR_CURE + CONGRESS | 3-Ledger Delta: 0.00 TRY [OK]  |
 +----------------------------------------------------------------------------------------------------------------------+
 | WINDOW 1: SPONSOR / VCC     | WINDOW 2: PERSONAL EXTRAS  | WINDOW 3: KDV 13/l CLINICAL| WINDOW 4: DEEDED / HOA       |

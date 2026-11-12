@@ -1,7 +1,7 @@
 # Turkish ERP, Fiscal Systems, Regulatory Compliance & Payment Infrastructure Architecture
 ### Enterprise Technical Specification for Dual-Model Hotel & Timeshare Operations
 **Target Facility:** Narven Termal Kasaba (Bolu, Turkey) & Multi-Property Rollout  
-**Artifact Link:** [`research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research_erp_fiscal.md)  
+**Artifact Link:** [`research_erp_fiscal.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research_erp_fiscal.md)  
 **Classification:** Technical Architecture & Statutory Systems Specification  
 **Constraint Enforcement:** Strict Architectural & Protocol Specification (Zero Application Code)
 
@@ -17,7 +17,7 @@ Operating an enterprise-grade hybrid hospitality asset such as **Narven Termal K
 
 ```
 +-------------------------------------------------------------------------------------------------------+
-|                                      PANOPTES CLOUD PMS PLATFORM                                      |
+|                                      PANOPTESH CLOUD PMS PLATFORM                                      |
 |    [Folio Engine]   [Timeshare Engine]   [Front Desk Check-in]   [Night Audit]   [Wristband Engine]   |
 +---------------------------------------------------+---------------------------------------------------+
                                                     |
@@ -45,7 +45,7 @@ Logo ERP relies on a proprietary transactional data engine on Microsoft SQL Serv
 
 ```
 +----------------------------------------------------------------------------------------------------+
-|                                    PANOPTES CLOUD PMS PLATFORM                                     |
+|                                    PANOPTESH CLOUD PMS PLATFORM                                     |
 +-------------------------------------------------+--------------------------------------------------+
                                                   | HTTPS / TLS 1.3 (Signed Payload)
                                                   v
@@ -76,7 +76,7 @@ Logo ERP relies on a proprietary transactional data engine on Microsoft SQL Serv
                                   +-----------------------+
 ```
 
-| Integration Path | Architectural Mechanism | Suitability for Panoptes PMS | Concurrency & Throughput | Latency SLA | Risks & Mitigations |
+| Integration Path | Architectural Mechanism | Suitability for Panoptesh PMS | Concurrency & Throughput | Latency SLA | Risks & Mitigations |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Logo Objects (`UnityObjects.dll` / `LbsObject.dll`)** | Out-of-process COM / .NET runtime wrapper directly instantiating Logo business entities (`UnityApp.Login`, `DataObjects`). | **High** for transactional writes when LRS is not provisioned. | Single-Threaded Apartment (STA). High concurrency requires a pre-warmed COM connection pool. | 350ms – 1,200ms per voucher | Risk: COM unmanaged memory leaks. Mitigation: Worker process recycling every 1,000 transactions. |
 | **Logo REST Service (LRS)** | Native HTTP/JSON REST gateway installed as a Windows Service wrapping Logo Objects on port 32001. | **Optimal & Standard** for microservices and cloud PMS integration. | Asynchronous HTTP queue mapped to internal COM threads. Scalable across worker threads. | 150ms – 500ms per endpoint | Risk: Service freeze under bulk load. Mitigation: Systemd/Windows Service heartbeat monitor with auto-restart. |
@@ -147,7 +147,7 @@ Managing over 10,000 timeshare owners requires deterministic data synchronizatio
 
 #### Entity Relationship Mapping: Logo Database Schema (`LG_XXX_`)
 
-| Logo Table | Functional Mapping | Key Fields Synchronized from Panoptes | Integrity Constraints |
+| Logo Table | Functional Mapping | Key Fields Synchronized from Panoptesh | Integrity Constraints |
 | :--- | :--- | :--- | :--- |
 | `LG_XXX_CLCARD` | Cari Kart Master Record | `CODE`, `DEFINITION_`, `CARDTYPE` (1=Alıcı), `TAXNR`, `TCKNO`, `TAXOFFICE`, `ADDR1`, `CITY`, `POSTALCODE`, `TELNRS1`, `INVOICE_PRNT_CNT` | `LOGICALREF` (Surrogate PK), `CODE` must be globally unique. |
 | `LG_XXX_YY_CLFLINE` | Cari Hesap Hareket Satırları | `CLIENTREF`, `DATE_`, `TRCODE` (31=Satış Fat., 36=Tahsilat, 38=Virman), `AMOUNT`, `SIGN` (0=Borç, 1=Alacak), `SOURCEFREF` | Balanced across Debit/Credit. |
@@ -155,7 +155,7 @@ Managing over 10,000 timeshare owners requires deterministic data synchronizatio
 
 #### Data Flow: Idempotent Cari Provisioning Protocol
 ```
-[Panoptes Guest / Owner Service]
+[Panoptesh Guest / Owner Service]
             |
             | 1. Evaluates Identity & Tax ID (TCKN / VKN)
             v
@@ -193,7 +193,7 @@ Managing over 10,000 timeshare owners requires deterministic data synchronizatio
 
 ### 1.4 Daily Night Audit Journal Entries (Mahsup Fişi Engine)
 
-At the close of each hospitality business day (03:00 AM local time), the **Panoptes Night Audit Engine** executes automated revenue recognition, balancing accounts receivable, tax lines, and collection channels.
+At the close of each hospitality business day (03:00 AM local time), the **Panoptesh Night Audit Engine** executes automated revenue recognition, balancing accounts receivable, tax lines, and collection channels.
 
 #### Balancing Equation
 $$\sum \text{Borç (Debit)} \equiv \sum \text{Alacak (Credit)}$$
@@ -299,7 +299,7 @@ GROUP BY CLC.CODE, CLC.DEFINITION_, CLC.TCKNO, CLC.SPECODE;
 
 ```
 +----------------------------------------------------------------------------------------------------+
-|                                    PANOPTES CLOUD PMS PLATFORM                                     |
+|                                    PANOPTESH CLOUD PMS PLATFORM                                     |
 +-------------------------------------------------+--------------------------------------------------+
                                                   | JSON / mTLS
                                                   v
@@ -337,7 +337,7 @@ GROUP BY CLC.CODE, CLC.DEFINITION_, CLC.TCKNO, CLC.SPECODE;
 
 Mikro ERP architectures rely on **Microsoft SQL Server** as their native data store, with business logic embedded in desktop dynamic link libraries (`Mikro.DataEngine`, `VKOM`), the modern **Mikro Web API** (available in Mikro Fly / v16), or direct relational table operations.
 
-| Integration Mechanism | Technical Implementation | Pros & Cons for Panoptes Platform |
+| Integration Mechanism | Technical Implementation | Pros & Cons for Panoptesh Platform |
 | :--- | :--- | :--- |
 | **Mikro Web API (Mikro Kurumsal Servis)** | RESTful endpoints exposing JSON contracts for `CariKart`, `EvrakKaydet`, `Tahsilat`. | **Recommended Primary Protocol.** Validates document serials, executes balance checks, abstracts DB complexity. |
 | **Mikro VKOM / DLL (`Mikro.DataEngine`)** | COM / C++ unmanaged dynamic link library invoked via Win32 interop. | **High Performance, High Maintenance.** Extremely stable for high-volume transactions, but requires dedicated Windows host runtime. |
@@ -392,7 +392,7 @@ At the start of the fiscal year, Narven accrues annual maintenance dues for 10,0
 
 #### Guest Folio Closeout & Invoice Posting
 When a guest checks out of the hotel or settles extra charges:
-1. **Folio Finalization:** Panoptes closes all active folio windows (Room Charges, F&B, Thermal/SPA, Retail).
+1. **Folio Finalization:** Panoptesh closes all active folio windows (Room Charges, F&B, Thermal/SPA, Retail).
 2. **Tax Splitting:** Lines are split into KDV (%10, %20), %2 Konaklama Vergisi, and exempt charges.
 3. **Payment Reconciliation:** Direct payments (Cash, Credit Card, VPOS) generate matching credit entries in Mikro `CARI_HESAP_HAREKETLERI` offsetting the invoice debit.
 4. **Voucher Generation:** A completed `FATURA` record is instantiated in Mikro with automatic e-Arşiv / e-Fatura flags set based on recipient tax profile.
@@ -406,7 +406,7 @@ When a guest checks out of the hotel or settles extra charges:
                                                  |
                                                  v
                             +------------------------------------------+
-                            | Panoptes Core Identity Validation Engine |
+                            | Panoptesh Core Identity Validation Engine |
                             | - NVİ KPS Checksum Algorithm             |
                             | - ISO 3166-1 / Göç İdaresi Code Mapping  |
                             | - Vehicle Plate String Normalization     |
@@ -724,7 +724,7 @@ All electronic invoices (e-Fatura for registered tax entities, e-Arşiv Fatura f
                                    |
                                    v
              +-------------------------------------------+
-             | Panoptes Smart BIN Analyzer Engine        |
+             | Panoptesh Smart BIN Analyzer Engine        |
              | - Reads First 6-8 Digits of Card (PAN)    |
              | - Identifies Card Family & Issuer Bank    |
              | - Detects Commercial vs Consumer Card     |
@@ -832,7 +832,7 @@ The Turkish **Banking Regulation and Supervision Agency (BDDK - Bankacılık Dü
 
 ```
 +------------------+-------------------------+-------------------------+-------------------------+
-| Installment Step | Base Bank Commission    | Panoptes Surcharge Rule | Net Settlement Flow     |
+| Installment Step | Base Bank Commission    | Panoptesh Surcharge Rule | Net Settlement Flow     |
 | (Taksit Sayısı)  | (MDR % to Hotel)        | (Interest to Guest)     |                         |
 +------------------+-------------------------+-------------------------+-------------------------+
 | **Tek Çekim (1)**| 1.85% – 2.40%           | 0.00% (Vade Farksız)    | Guest pays 1,000 TL     |
@@ -859,7 +859,7 @@ The Turkish **Banking Regulation and Supervision Agency (BDDK - Bankacılık Dü
 Under **TCMB (Central Bank of the Republic of Turkey)** and **BKM** security mandates, 3D Secure is legally mandatory for all card-not-present (CNP) e-commerce transactions originating on domestic cards.
 
 ```
-Misafir Tarayıcı/Portal                Panoptes Backend                 Banka Sanal POS (MPI/ACS)
+Misafir Tarayıcı/Portal                Panoptesh Backend                 Banka Sanal POS (MPI/ACS)
        |                                      |                                      |
        | 1. Kart Bilgisi Gir (PAN, Exp, CVV)  |                                      |
        |------------------------------------->|                                      |

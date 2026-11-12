@@ -1,10 +1,10 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 7: Dual-Plane Intelligence Architecture — Local Zero-PII AI Copilot (`Layer 1 & 2`), Edge Node C Sidecar Isolation, Frontier Encoded Structural Plane (`STRUCTURAL_ALLOWLIST`), 20 Hospitality Optimization Models, Three-Margin Truth & Omniscient "God View" Flight Recorder (`EXEC-01B / EXEC-02`)
 
 > **Architectural Scope of Step 7:**
-> Adapts and refines the battle-tested **Panoptes Dual-Plane Intelligence Architecture (`@panoptes/domain/intelligence` & `@panoptes/domain/fulfilment`)** for **Panoptes Hospitality (`panoptes-hotel`, Flagship: Narven Thermal Resort & Residence)**:
-> 1. **The Local AI Model Plane (`AI Layer 1` Realtime Scoped Q&A + `AI Layer 2` Nightly Staging Sweep):** Runs on a dedicated **`Edge Node C` (`AI & OLAP Sidecar Node`)**, strictly isolating compute from the Tier-0 OLTP primary appliances (`Edge Node A & B`). Strictly enforces `@panoptes/kernel` `actionRegistry` ABAC permissions across all 157 roles, multi-row scan VKN isolation, byte-identical refusal for nonexistent vs. unauthorized records (`ENTITY_NOT_FOUND_OR_UNAUTHORIZED`), honest `MODEL_UNAVAILABLE` reporting (short-circuited before entity lookups), Zero-PII `security_barrier` views (`ai_ro_*`) owned by `ai_view_definer`, read-replica queries via `ai_copilot_ro`, and **45 Departmental Function-Calling Tools** that write **zero** domain records directly (`recordsWritten = 0`), staging all actions into `ai_action_proposal` via role `ai_stage_writer` for explicit human approval.
-> 2. **The Frontier Encoded Model Plane (`PanoptesPlaneService` & `CollectiveIntelligenceService`):** Enforces a **Default-Proprietary `HOSPITALITY_STRUCTURAL_ALLOWLIST`** (`any unregistered field cannot leave the local database; zero PII, zero TRY/FX prices, zero revenues/costs, and zero guest/owner/agency/supplier names ever depart`), **Header-Only `INSTALLATION_ID`**, **Daytime Line-by-Line Full JSON Pre-Send Inspection on `EXEC-06A`**, **Cohort Privacy with $k \ge 5$ Distinct Installations**, **6 Cloud Frontier Cohort Prior Models** returning dimensionless priors, and **14 Local `AI Layer 2` Edge Optimization Solvers** depositing into quarantined `ai_recommendation`.
+> Adapts and refines the battle-tested **Panoptesh Dual-Plane Intelligence Architecture (`@panoptesh/domain/intelligence` & `@panoptesh/domain/fulfilment`)** for **Panoptesh Hospitality (`panoptesh-hotel`, Flagship: Narven Thermal Resort & Residence)**:
+> 1. **The Local AI Model Plane (`AI Layer 1` Realtime Scoped Q&A + `AI Layer 2` Nightly Staging Sweep):** Runs on a dedicated **`Edge Node C` (`AI & OLAP Sidecar Node`)**, strictly isolating compute from the Tier-0 OLTP primary appliances (`Edge Node A & B`). Strictly enforces `@panoptesh/kernel` `actionRegistry` ABAC permissions across all 157 roles, multi-row scan VKN isolation, byte-identical refusal for nonexistent vs. unauthorized records (`ENTITY_NOT_FOUND_OR_UNAUTHORIZED`), honest `MODEL_UNAVAILABLE` reporting (short-circuited before entity lookups), Zero-PII `security_barrier` views (`ai_ro_*`) owned by `ai_view_definer`, read-replica queries via `ai_copilot_ro`, and **45 Departmental Function-Calling Tools** that write **zero** domain records directly (`recordsWritten = 0`), staging all actions into `ai_action_proposal` via role `ai_stage_writer` for explicit human approval.
+> 2. **The Frontier Encoded Model Plane (`PanopteshPlaneService` & `CollectiveIntelligenceService`):** Enforces a **Default-Proprietary `HOSPITALITY_STRUCTURAL_ALLOWLIST`** (`any unregistered field cannot leave the local database; zero PII, zero TRY/FX prices, zero revenues/costs, and zero guest/owner/agency/supplier names ever depart`), **Header-Only `INSTALLATION_ID`**, **Daytime Line-by-Line Full JSON Pre-Send Inspection on `EXEC-06A`**, **Cohort Privacy with $k \ge 5$ Distinct Installations**, **6 Cloud Frontier Cohort Prior Models** returning dimensionless priors, and **14 Local `AI Layer 2` Edge Optimization Solvers** depositing into quarantined `ai_recommendation`.
 > 3. **Versioned Database `MetricRegistry` (`V-003`), Three-Margin Snapshots (`Quoted / Current Standard / Realised Operations`), Isolated Two-Stage Currency Effects (`Commercial FX Drift` & `Accounting Kur Farkı`), Six-Component Variance Decomposition (`T-440 & T-441` with Exact 0.00 Kuruş Residual) & Corridor Analytics (`T-451`: Best / P10 / Median / Mean / P90 / Worst / Width).**
 > 4. **The Omniscient "God View" Executive Canvas (`EXEC-01B / EXEC-02`), 18 Synchronized Live Widgets, 1-Minute Flight Data Recorder Time-Machine & ClickHouse 24.8 LTS OLAP Star Schema on `Edge Node C`.**
 
@@ -34,7 +34,7 @@ flowchart TB
             Layer1["AI Layer 1: Realtime Scoped Copilot\n• Omnibox Ask Mode (Cmd/Ctrl+K) + 45 Dept Tools\n• actionRegistry RBAC (157 Roles) + Multi-VKN Scope\n• Byte-Identical Refusal Floor (50ms)\n• Honest MODEL_UNAVAILABLE (Zero Entity Oracle)"]
             Layer2["AI Layer 2: Local Nightly Proposal Sweep\n• OR-Tools 9.11 CP-SAT + LightGBM + local bge-m3\n• Runs Post-Night Audit (03:15 TRT)\n• Evaluates 14 Local Edge Solvers\n• Zero Domain Mutations (recordsWritten = 0)"]
             ClickHouse[("ClickHouse 24.8 LTS Local OLAP\n• 8 Conformed Dims + 7 Core Facts\n• 1-Min Flight Recorder Ring (ZSTD-6)\n• ReplacingMergeTree(cdc_lsn_version)")]
-            StructGate["Default-Proprietary Structural Serializer\n(PanoptesPlaneService / CollectiveIntelligenceService)\n• Enforces HOSPITALITY_STRUCTURAL_ALLOWLIST\n• Strips 100% PII, Prices, Costs & Names\n• Domain-Separated Epoch-Rotated HMAC Keys"]
+            StructGate["Default-Proprietary Structural Serializer\n(PanopteshPlaneService / CollectiveIntelligenceService)\n• Enforces HOSPITALITY_STRUCTURAL_ALLOWLIST\n• Strips 100% PII, Prices, Costs & Names\n• Domain-Separated Epoch-Rotated HMAC Keys"]
         end
 
         OLTP -.->|"Patroni Synchronous Streaming Replication"| ROReplica
@@ -66,10 +66,10 @@ flowchart TB
     ProposalInbox --> GodView
 ```
 
-### 1.1 The 7 Ironclad Laws of the Panoptes Dual-Plane AI Architecture
+### 1.1 The 7 Ironclad Laws of the Panoptesh Dual-Plane AI Architecture
 
 1. **Law 1 — Strict Actor Scope, Multi-Row Intersect & Byte-Identical Refusal (`V-011 / W-011`):**
-   * **AI Layer 1** (`PanoptesPlaneService.queryAiLayer1`) evaluates `@panoptes/kernel` permissions by binding every tool directly to concrete `actionRegistry` bitmasks across the 157 positions (never coarse departmental labels), checks active employment (`iam_staff_user.is_active = TRUE`), and verifies Sworn CPA (`YMM`) external read-only expiry (`NOT is_readonly_ymm_auditor OR (tool.mode === 'READ_ONLY' AND auditor_access_until > clock_timestamp())`).
+   * **AI Layer 1** (`PanopteshPlaneService.queryAiLayer1`) evaluates `@panoptesh/kernel` permissions by binding every tool directly to concrete `actionRegistry` bitmasks across the 157 positions (never coarse departmental labels), checks active employment (`iam_staff_user.is_active = TRUE`), and verifies Sworn CPA (`YMM`) external read-only expiry (`NOT is_readonly_ymm_auditor OR (tool.mode === 'READ_ONLY' AND auditor_access_until > clock_timestamp())`).
    * **Single-Entity Point Tools:** Target entities (`RES-88412`, `B3-204`) are resolved strictly on the server against `ai_ro_*` security-barrier views. If an entity does not exist or falls outside the caller's authorized scope, the engine pads execution to a 50ms constant-time floor and returns a **byte-identical refusal payload**:
      ```json
      {
@@ -141,11 +141,11 @@ To guarantee that AI inference and heavy analytical rollups never impact sub-mil
 
 ## 2. The Frontier Encoded Model Side: `HOSPITALITY_STRUCTURAL_ALLOWLIST`, $k$-Anonymity & Serializer (`W8-034`)
 
-To allow the **Frontier Encoded Model Plane** to run cross-resort structural optimization, physics-informed thermal modeling, and anonymous cohort benchmarking without exposing commercial secrets, financial figures, or guest/owner identities, `@panoptes/domain/intelligence` enforces the **`HOSPITALITY_STRUCTURAL_ALLOWLIST`**:
+To allow the **Frontier Encoded Model Plane** to run cross-resort structural optimization, physics-informed thermal modeling, and anonymous cohort benchmarking without exposing commercial secrets, financial figures, or guest/owner identities, `@panoptesh/domain/intelligence` enforces the **`HOSPITALITY_STRUCTURAL_ALLOWLIST`**:
 
 ```typescript
-// packages/domain/src/intelligence/panoptes-plane-service.ts
-import { INSTALLATION_ID } from '@panoptes/kernel/installation';
+// packages/domain/src/intelligence/panoptesh-plane-service.ts
+import { INSTALLATION_ID } from '@panoptesh/kernel/installation';
 
 /**
  * Default for EVERY field in the 153-table schema is PROPRIETARY.
@@ -233,7 +233,7 @@ Before transmission, `CollectiveIntelligenceService.generatePreSendReview(envelo
 
 ## 3. Three-Margin Truth (`T-440`), Six-Component Variance Decomposition (`T-441`) & Corridor Analytics (`T-451`)
 
-To prevent baseline margin corruption when food prices, labor rates, or currency pairs fluctuate, `@panoptes/domain` (`IntelligenceService`) enforces three immutable margin snapshots and isolates currency drift across **Banquet BEOs (`PMS-13B`), Tour Operator Contracts (`PMS-14A`), and Kitchen Recipe AvT (`WMS-08`)**:
+To prevent baseline margin corruption when food prices, labor rates, or currency pairs fluctuate, `@panoptesh/domain` (`IntelligenceService`) enforces three immutable margin snapshots and isolates currency drift across **Banquet BEOs (`PMS-13B`), Tour Operator Contracts (`PMS-14A`), and Kitchen Recipe AvT (`WMS-08`)**:
 
 ### 3.1 Three Margin Snapshots & Two-Stage Currency Effect (`T-440`)
 
@@ -278,7 +278,7 @@ Where:
 
 ### 3.3 Cycle-Time Corridor Calculation (`Best / P10 / Median / Mean / P90 / Worst / Width`, `T-451`)
 
-For operational turnaround workflows (`Housekeeping Room Clean`, `Aile Banyosu Drain-Clean-Refill`, `Kitchen KDS Course Prep`, `Bell Luggage Delivery`), Panoptes computes the **Operational Corridor**:
+For operational turnaround workflows (`Housekeeping Room Clean`, `Aile Banyosu Drain-Clean-Refill`, `Kitchen KDS Course Prep`, `Bell Luggage Delivery`), Panoptesh computes the **Operational Corridor**:
 * **Corridor Metrics:** `best` ($\min$), `p10` ($10^{\text{th}}$ percentile), `medianP50`, `mean` ($\mu$), `p90` ($90^{\text{th}}$ percentile), `worst` ($\max$), `corridorWidthMaxMin` ($\max - \min$), `interdecileWidthP90P10` ($P_{90} - P_{10}$), and `observationCount` ($N$).
 * **Filtering Invariants (`Acceptance 6 & 8`):** Calculations default to `includeExperiments: false` and `includeReconstructed: false`. Corridors rely on $P_{90} - P_{10}$ interdecile widths to maintain statistical robustness against single forgotten tablet timers.
 
@@ -656,7 +656,7 @@ CREATE TABLE metric_definition (
     display_name_i18n_key   VARCHAR(128) NOT NULL,
     unit_code               VARCHAR(24) NOT NULL CHECK (unit_code IN ('TRY', 'PCT', 'MINUTES', 'KWH_PER_POR', 'LITERS_PER_POR', 'RATIO', 'COUNT')),
     grain_entity            VARCHAR(64) NOT NULL,
-    required_permission_key VARCHAR(64) NOT NULL,               -- Bound 1:1 to @panoptes/kernel actionRegistry
+    required_permission_key VARCHAR(64) NOT NULL,               -- Bound 1:1 to @panoptesh/kernel actionRegistry
     active_version_no       INT NOT NULL DEFAULT 1,
     pg_sql_ast_template     TEXT NOT NULL,                      -- AST-verified SELECT-only template (:tenant_id, :allowed_vkn_ids)
     ch_sql_ast_template     TEXT,                               -- AST-verified SELECT-only ClickHouse 24.8 template

@@ -1,14 +1,14 @@
-# PANOPTES HOSPITALITY, RESORT, WELLNESS & TIMESHARE ENTERPRISE OS
+# PANOPTESH HOSPITALITY, RESORT, WELLNESS & TIMESHARE ENTERPRISE OS
 ## Master Product, Modular Sub-Facility & Commercial SaaS/Edge Architecture Outline (v3.0 — Universal Multi-Tenant & Seat-Based Commercial Edition)
 **Commercial Model:** Multi-Tenant B2B SaaS + Hybrid Edge Hospitality OS (Seat-Based + Concurrent Terminal + Add-On Sub-Facility Module Licensing)  
 **Supported Property Archetypes:** Boutique & City Hotels • All-Inclusive Beach Resorts • Thermal & Medical Rehabilitation Resorts • Ski & Mountain Resorts • Deeded/Points Timeshare Villages • Mixed-Use Mega-Campuses (*Beta Validation Tenant #1: Narven Thermal Town*)  
-**Earlier Chronological Draft & Research Archive:** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) & [`llm-notes/archive/`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive)
+**Earlier Chronological Draft & Research Archive:** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) & [`llm-notes/archive/`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive)
 
 ---
 
 ## How This Document Is Organized (Reader's Guide)
 
-Panoptes is a **universal, one-fits-all modular Hospitality & Resort Operating System** designed to be sold across domestic and international hospitality markets via **Seat-Based & Sub-Facility Subscription Licensing** (following initial beta testing at *Narven*). Nothing in the platform is hardcoded to a single property's brand names, venues, or geography:
+Panoptesh is a **universal, one-fits-all modular Hospitality & Resort Operating System** designed to be sold across domestic and international hospitality markets via **Seat-Based & Sub-Facility Subscription Licensing** (following initial beta testing at *Narven*). Nothing in the platform is hardcoded to a single property's brand names, venues, or geography:
 * **Dynamic Sub-Facility Engine (`tenant_sub_facilities`):** Any hotel or resort can instantiate `0..N` custom-named sub-facilities—such as a *Day Spa*, *Medical FTR Clinic*, *Private Family Bath Suites*, *Kids Club*, *Adventure Park*, *Ski/Equipment Rental Room*, *Minimarket*, or *Leased Retail Arcade*—by selecting a **Sub-Facility Logic Archetype (`FACILITY_ARCHETYPE_ENUM`)** and toggling its operational rules.
 * **Department-Aligned Structure:** Unrelated domains (such as *Housekeeping*, *Engineering/SCADA*, and *HR/Payroll*) are strictly separated into their own departmental chapters.
 
@@ -61,7 +61,7 @@ Every Departmental Chapter (**Chapters 2 through 19**) follows the exact same **
 ## Chapter 1: Universal Product Vision, Seat-Based Commercial Licensing, Composable Sub-Facility Engine & The 21 Architectural Laws
 
 ### 1.1 Commercial Product Vision: One Platform Across Every Hospitality Archetype
-Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort Enterprise Platform** that scales from a single 50-room boutique hotel to a 1,500-unit multi-facility resort town (*with Narven serving as Beta Testing Tenant #1*). Instead of hardcoding property-specific venues (such as a specific spa brand, adventure park, ski room, or market), Panoptes separates **Core Platform Capabilities** from **Addable Sub-Facility Archetypes** and **Commercial Module Packs**:
+Panoptesh is architected as a **universal, multi-tenant B2B Hospitality & Resort Enterprise Platform** that scales from a single 50-room boutique hotel to a 1,500-unit multi-facility resort town (*with Narven serving as Beta Testing Tenant #1*). Instead of hardcoding property-specific venues (such as a specific spa brand, adventure park, ski room, or market), Panoptesh separates **Core Platform Capabilities** from **Addable Sub-Facility Archetypes** and **Commercial Module Packs**:
 
 1. **Seat-Based + Terminal + Module-Pack Subscription Licensing (`lic_tenant_subscriptions`):**
    * **Named Staff Seats (`Back-Office / Management`):** Per-seat monthly/annual subscription for Finance, HR, Revenue Management, Sales, Call Center (`CRO`), Cost Control, and Executive users (`with concurrent session enforcement and role-based seat pools`).
@@ -132,7 +132,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
 
 ### 2.2 Step-by-Step Executive, Sub-Facility Onboarding & Governance Workflows
 1. **No-Code Tenant Onboarding, Seat Allocation & Sub-Facility Instantiation (`EXEC-04`):**
-   * When a new hotel or resort subscribes to Panoptes, the administrator selects a **Base Property Blueprint** (`Boutique Hotel`, `All-Inclusive Resort`, `Thermal/Medical Resort`, `Timeshare Village`, or `Custom Hybrid`), allocates **Named User Seats** and **Terminal Licenses**, and adds custom **Sub-Facilities** (`e.g., adding 2 Spa Wings, 1 Kids Club, 1 Zipline Adventure Park, 1 Ski Rental Room, and 8 Restaurants`)—automatically provisioning their USALI profit centers, turnstile rules, and reporting hierarchies in under 15 minutes!
+   * When a new hotel or resort subscribes to Panoptesh, the administrator selects a **Base Property Blueprint** (`Boutique Hotel`, `All-Inclusive Resort`, `Thermal/Medical Resort`, `Timeshare Village`, or `Custom Hybrid`), allocates **Named User Seats** and **Terminal Licenses**, and adds custom **Sub-Facilities** (`e.g., adding 2 Spa Wings, 1 Kids Club, 1 Zipline Adventure Park, 1 Ski Rental Room, and 8 Restaurants`)—automatically provisioning their USALI profit centers, turnstile rules, and reporting hierarchies in under 15 minutes!
 2. **Morning 60-Second Executive Briefing (`EXEC-01` & `EXEC-02`):**
    * At `08:00 AM`, the GM opens `EXEC-01` (**Omniscient God View**): reviews the 3D/2D property digital twin, overnight 3-Ledger Trial Balance (`0.00` variance), live `ADR / RevPAR / TRevPAR / GOPPAR` across active sub-facilities, utility telemetry, and AI-flagged operational anomalies (`M01`–`M20`).
 3. **Maker-Checker Proposal Deliberation (`EXEC-03`):**
@@ -156,7 +156,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
     $$\text{ComplianceScore}_{\text{Property}} = 100 - \sum_{a \in \text{ActiveAssertions}} w_a \cdot \mathbb{I}(\text{Assertion}_a = \text{FAIL})$$
 
 ### 2.4 Statutory, Security & Red-Team Guardrails
-* **`S0` Guardrail — Zero Direct AI Database Mutation:** AI Copilot runs under the `panoptes_ai_readonly` PostgreSQL role (`SET default_transaction_read_only = on`); any recommended action must be staged as a human-approved Maker-Checker proposal (`EXEC-03`).
+* **`S0` Guardrail — Zero Direct AI Database Mutation:** AI Copilot runs under the `panoptesh_ai_readonly` PostgreSQL role (`SET default_transaction_read_only = on`); any recommended action must be staged as a human-approved Maker-Checker proposal (`EXEC-03`).
 * **`S0` Guardrail — Self-Approval Prohibition (`trg_enforce_maker_checker_dual_control`):** Database trigger blocks `approved_by == created_by` on all proposals.
 * **`S0` Guardrail — Seat & Module-Pack Entitlement Gate:** API gateway and RLS policies verify active seat tokens and enabled module packs (`lic_tenant_subscriptions`) without ever locking existing historical ledger data if an add-on pack is downgraded (`Read-Only Archive Preservation`).
 
@@ -481,7 +481,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
    * Parents open `APP-03` to set individual daily spending caps and Teen E-Sports screen-time limits (`90 mins/day`) on each child's wristband, view live Kids Club custody status, book slots at any enabled `ARCHETYPE_SPA_WELLNESS` or `ARCHETYPE_RECREATION` sub-facility, and navigate 3D campus footpaths.
 3. **Smart TV (`IPTV`) Express Check-Out & Automatic Privacy Credential Wipe (`TV-01`):**
    * On departure morning, guest reviews their 4-Window Folio on the room TV (`TV-01`), approves settlement with their saved 3DS card, and taps `[Express Check-Out]`.
-   * **Mandatory Privacy Wipe Gate (`it_iptv_room_terminals`):** Within `3 seconds` of checkout, Panoptes sends an encrypted `SAMSUNG_LYNK / LG_PROCENTRIC / ADB` command that wipes all Netflix, YouTube, Spotify, and browser session tokens from the Smart TV before the next guest enters!
+   * **Mandatory Privacy Wipe Gate (`it_iptv_room_terminals`):** Within `3 seconds` of checkout, Panoptesh sends an encrypted `SAMSUNG_LYNK / LG_PROCENTRIC / ADB` command that wipes all Netflix, YouTube, Spotify, and browser session tokens from the Smart TV before the next guest enters!
 
 ### 8.3 Department Screens & Interfaces (`GX-12` to `GX-19`)
 * **`GX-12` (`APP-01`)** White-Label Home & 3D/2D Property Wayfinding Map.
@@ -586,7 +586,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
    * Following the KMK Annual General Assembly (*Genel Kurul*), `TS-08` posts annual *Aidat* accruals per fraction (`1/26` or `1/52`).
    * If an owner has overdue *Aidat*, `TS-08` places an automatic **`AIDAT_ARREARS_HOLD`** on `TS-06` / `PMS-03`: the owner cannot check in, bank to RCI, or consign to the Rental Pool until arrears are settled or a formal installment plan is signed at the Member Services desk.
 3. **Checkout M-Bus Utility Sub-Meter Billing (*Sayaç Paylaşım*, `TS-09`):**
-   * At check-in (`t_in`) and check-out (`t_out`), Panoptes automatically reads the unit's ultrasonic **EN 13757 M-Bus Heating (`kWh`), Hot Water (`m³`), and Cold Water (`m³`)** meters and posts the exact consumption delta to `Window 4` (capped at the KMK Daily Climate Ceiling if sharing a Lock-Off meter `P3-09`).
+   * At check-in (`t_in`) and check-out (`t_out`), Panoptesh automatically reads the unit's ultrasonic **EN 13757 M-Bus Heating (`kWh`), Hot Water (`m³`), and Cold Water (`m³`)** meters and posts the exact consumption delta to `Window 4` (capped at the KMK Daily Climate Ceiling if sharing a Lock-Off meter `P3-09`).
 4. **Owner Rental Pool (*Kiralama Havuzu*) Payout & `20% GVK Art. 70` Tax Withholding (`TS-10`):**
    * When a consigned owner week is rented to a transient guest, `TS-10` calculates the monthly net payout waterfall, withholds statutory **`20% GVK Art. 70` Rental Income Stopaj** (for individual owners; `0%` + `20% KDV` invoice for corporate owners), exports the `MUHSGK Code 041` XML declaration, and wires net proceeds to the owner's IBAN.
 5. **Event-Driven *Hukuk / İcra* Recovery Pipeline (`TS-12`):**
@@ -1134,7 +1134,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
 # PART IX: SYSTEM-WIDE CONSOLIDATED MATRICES, RED-TEAM GUARANTEES & MIGRATION PLAYBOOK
 
 ## Chapter 20: Consolidated 115-Screen Directory & Global Hotkey Grammar (`F1`–`F12`)
-*(Full button-by-button and API-endpoint specification archived in [`llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md))*
+*(Full button-by-button and API-endpoint specification archived in [`llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md))*
 
 | Screen Range | Department / Commercial Module Suite | Count | Screen IDs & Titles |
 | :--- | :--- | :---: | :--- |
@@ -1152,7 +1152,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
 ---
 
 ## Chapter 21: Consolidated 255-Report Index & 15 Real-Time Reconciliation Materialized Views (`MV-01`..`MV-15`)
-*(Complete column-by-column definitions and SQL/ClickHouse formulas archived in [`llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md))*
+*(Complete column-by-column definitions and SQL/ClickHouse formulas archived in [`llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md))*
 
 * **Category A (`RPT-001`..`RPT-035`):** Front Office, Occupancy, Lock-Off Yield, `KBS` Police Reconciliation (`MV-02`) & Cashier Shift Reports (35 Reports).
 * **Category B (`RPT-036`..`RPT-060`):** Three-Ledger Trial Balance (`MV-01`), 4-Window Folio Routing, Foreign Currency & City Ledger Aging Reports (25 Reports).
@@ -1169,7 +1169,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
 ---
 
 ## Chapter 22: Consolidated 165-Table Multi-Tenant Database Architecture (`150 PostgreSQL 17.11 OLTP + 15 ClickHouse 24.8 OLAP`), Zero-PII Vault & 65 Webhooks
-*(Complete table-by-table DDL, Mermaid ERDs, foreign keys, GiST exclusion constraints, and RLS policies archived in [`llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md))*
+*(Complete table-by-table DDL, Mermaid ERDs, foreign keys, GiST exclusion constraints, and RLS policies archived in [`llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md))*
 
 1. **Multi-Tenant & Composable Sub-Facility Foundation (`lic_tenant_subscriptions` & `tenant_sub_facilities`):** Every table enforces `tenant_id` and `property_id` isolation via PostgreSQL `FORCE ROW LEVEL SECURITY`, while `tenant_sub_facilities` dynamically binds operational records (`appointments, POS checks, turnstiles, waivers, SCADA sensors, USALI schedules`) to tenant-created sub-facility instances.
 2. **Isolated `pii_vault.*` Schema (10 Tables):** Holds all AES-256-GCM encrypted personal identifiers (`pii_subject_keys`, `guest_pii_records`, `employee_pii_records`, `guest_identity_graph`, `clinical_anamnesis_vault`, `ring0_protocol_aliases`).
@@ -1180,7 +1180,7 @@ Panoptes is architected as a **universal, multi-tenant B2B Hospitality & Resort 
 ---
 
 ## Chapter 23: Consolidated Red-Team Remediation Registry (`158 Fixes`), 40 Chaos Scenarios (`T-01`..`T-40`), 32 Nightly Invariants (`INV-01`..`INV-32`), 18 `HIL` Emulators & Legacy Migration Playbook
-*(Full red-team proofs and SQL test suites archived in [`research008`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research008_opus_redteam_phase2.md), [`research040`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research040_opus_redteam_phase3.md), [`research046`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md), and [`research050`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md))*
+*(Full red-team proofs and SQL test suites archived in [`research008`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research008_opus_redteam_phase2.md), [`research040`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research040_opus_redteam_phase3.md), [`research046`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md), and [`research050`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md))*
 
 ### 23.1 Summary of the 32 Nightly Mathematical & Statutory Invariants (`INV-01`..`INV-32`)
 Executed automatically at `03:00 AM` during every Online Night Audit (`fn_run_nightly_32_invariants()`, dynamically scoped to the tenant's enabled Module Packs and Sub-Facilities):

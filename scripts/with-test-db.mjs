@@ -4,8 +4,8 @@
  * Ephemeral Test Database Runner (`scripts/with-test-db.mjs`)
  *
  * Implements STEP_5 §1.2 & §4.1 Test Database Safety Guard:
- * Parses DATABASE_URL (defaulting to postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test)
- * and strictly asserts that the target database name ends with '_test' (e.g. 'panoptes_test').
+ * Parses DATABASE_URL (defaulting to postgresql://postgres:postgres@127.0.0.1:5432/panoptesh_test)
+ * and strictly asserts that the target database name ends with '_test' (e.g. 'panoptesh_test').
  * Test runs can NEVER accidentally connect to, mutate, or drop a production or staging database.
  */
 
@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_TEST_DATABASE_URL =
-  'postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test';
+  'postgresql://postgres:postgres@127.0.0.1:5432/panoptesh_test';
 
 /**
  * Validates that the given database URL targets a database ending with '_test'.
@@ -35,7 +35,7 @@ export function parseAndValidateTestDbUrl(
     throw new Error(`Invalid DATABASE_URL format: ${rawUrl}`);
   }
 
-  // Extract database name from pathname: e.g. "/panoptes_test" -> "panoptes_test"
+  // Extract database name from pathname: e.g. "/panoptesh_test" -> "panoptesh_test"
   const cleanPath = parsed.pathname.replace(/^\/+/, '');
   const dbName = cleanPath.split('/')[0] || '';
 
@@ -63,7 +63,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { dbName } = parseAndValidateTestDbUrl(targetUrl);
 
   process.env.DATABASE_URL = targetUrl;
-  process.env.PANOPTES_TEST_DB = dbName;
+  process.env.PANOPTESH_TEST_DB = dbName;
 
   const commandArgs = process.argv.slice(2);
   if (commandArgs.length === 0) {
@@ -79,7 +79,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     env: {
       ...process.env,
       DATABASE_URL: targetUrl,
-      PANOPTES_TEST_DB: dbName,
+      PANOPTESH_TEST_DB: dbName,
     },
     shell: true,
   });

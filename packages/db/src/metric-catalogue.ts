@@ -1,5 +1,5 @@
 /**
- * @panoptes/db - Canonical Hospitality Metric Catalogue (Step 7)
+ * @panoptesh/db - Canonical Hospitality Metric Catalogue (Step 7)
  *
  * Defines the 24 canonical, versioned hospitality metrics backing:
  * - Table 1.16 metric_definition & Table 1.17 metric_definition_version

@@ -1,5 +1,5 @@
 /**
- * @panoptes/kernel Policy Engine & ABAC Action Registry
+ * @panoptesh/kernel Policy Engine & ABAC Action Registry
  * Implements 192-bit (3 x 64-bit BigInt) ABAC Bitmask evaluation across all
  * 157 Hospitality Staff Positions + 58 Step 7 AI Copilot Tool Permission Keys.
  */

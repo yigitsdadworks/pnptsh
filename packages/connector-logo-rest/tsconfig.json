@@ -3,9 +3,9 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
-      "@panoptes/kernel": ["../kernel/src/index.ts"],
-      "@panoptes/contracts": ["../contracts/src/index.ts"],
-      "@panoptes/domain": ["../domain/src/index.ts"]
+      "@panoptesh/kernel": ["../kernel/src/index.ts"],
+      "@panoptesh/contracts": ["../contracts/src/index.ts"],
+      "@panoptesh/domain": ["../domain/src/index.ts"]
     }
   },
   "include": ["src/**/*"]

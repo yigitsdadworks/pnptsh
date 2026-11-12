@@ -1,4 +1,4 @@
-# Research 046: The 365-Day Synthetic Digital Twin Simulator (`Panoptes-Sim`), Hardware-in-the-Loop (`HIL`) Emulator Suite & 14-Day ElektraWeb Parallel Shadow Cutover Playbook
+# Research 046: The 365-Day Synthetic Digital Twin Simulator (`Panoptesh-Sim`), Hardware-in-the-Loop (`HIL`) Emulator Suite & 14-Day ElektraWeb Parallel Shadow Cutover Playbook
 **Target Deployment**: Narven Termal Kasaba (Bolu, Turkey — Zero-Defect Verification & Go-Live Engineering)  
 
 ---
@@ -7,17 +7,17 @@
 
 In a complex hybrid resort where a single guest action (e.g., an early departure on a Lock-Off `2+1` apartment paid partly via OTA VCC, partly via EUR cash, and partly via *Kapalı Sokaklar* wristband credits) simultaneously mutates CRS inventory, KNX HVAC, M-Bus sub-meters, Housekeeping maid credits, OTA commission ledgers, GİB *e-Arşiv / e-Fatura*, and the Three-Ledger Night Audit, isolated unit tests miss multi-day emergent drift.
 
-To guarantee **100% mathematical, fiscal, and operational determinism** before going live at Narven Termal Kasaba, Panoptes incorporates three verification engines:
-1. **`Panoptes-Sim` (365-Day Discrete-Event Digital Twin Simulator):** Replays a full year of peak/off-peak resort operations (`52 Friday/Sunday 450-unit mass turnovers`, `Ramadan/Bayram surges`, `Kartalkaya winter blizzards`, and `365 Night Audits`) in `< 45 minutes`, asserting **32 hard invariants** after every simulated business date.
-2. **`Panoptes-HIL` (Hardware-in-the-Loop Protocol Emulator):** Emulates every physical device on campus (MIFARE DESFire EV3 readers, Salto encoders, GİB GMP-3 fiscal cash registers, Desko NFC passport scanners, KNX/M-Bus meters, and Geothermal/Pool Modbus PLCs) including adversarial hardware faults.
+To guarantee **100% mathematical, fiscal, and operational determinism** before going live at Narven Termal Kasaba, Panoptesh incorporates three verification engines:
+1. **`Panoptesh-Sim` (365-Day Discrete-Event Digital Twin Simulator):** Replays a full year of peak/off-peak resort operations (`52 Friday/Sunday 450-unit mass turnovers`, `Ramadan/Bayram surges`, `Kartalkaya winter blizzards`, and `365 Night Audits`) in `< 45 minutes`, asserting **32 hard invariants** after every simulated business date.
+2. **`Panoptesh-HIL` (Hardware-in-the-Loop Protocol Emulator):** Emulates every physical device on campus (MIFARE DESFire EV3 readers, Salto encoders, GİB GMP-3 fiscal cash registers, Desko NFC passport scanners, KNX/M-Bus meters, and Geothermal/Pool Modbus PLCs) including adversarial hardware faults.
 3. **The 14-Day ElektraWeb Parallel Shadow Run & Thursday `03:00 AM` Atomic Cutover Engine.**
 
 ---
 
-## 2. `Panoptes-Sim`: The 365-Day Synthetic Digital Twin & 32-Invariant Property Checker
+## 2. `Panoptesh-Sim`: The 365-Day Synthetic Digital Twin & 32-Invariant Property Checker
 
 ### 2.1 Synthetic Agent Population Simulating 1 Full Year of Narven Bolu
-`Panoptes-Sim` spawns 12 classes of stochastic & adversarial virtual actors across 365 simulated business days:
+`Panoptesh-Sim` spawns 12 classes of stochastic & adversarial virtual actors across 365 simulated business days:
 * **3,200 Deeded *Devremülk* Owner Families:** Making annual elections (`Occupy`, `Split-Week 3+4`, `ClubPoints`, `Rental Pool`, `RCI`), paying/defaulting on *Aidat* and *Nama Yazılı Senet* notes, and reading `kWh/m³` stay sub-meters.
 * **45,000 Transient Hotel, OTA (`Booking/Expedia/Airbnb`) & Tour Operator (`ETS/Jolly`) Reservations:** Including companion staggered arrivals, undeclared child-age mismatches (`WF-03`), Saturday-Night stay-shortening modifications (`WF-04`), and Lock-Off `3+1 <-> 2+1 + 1+0` splits (`WF-01`).
 * **18,000 Ashvin Medical SPA, FTR & *Aile Banyosu* Sessions:** Including `KDV 13/l` (`0% VAT`) foreign health-tourism patients, high-BP contraindication turnstile blocks, and 28-suite PLC drain/sanitize/fill cycles.
@@ -40,7 +40,7 @@ If any invariant deviates by even **`0.01 TRY`** or **`1 unit`**, the simulation
 
 ---
 
-## 3. Hardware-in-the-Loop (`Panoptes-HIL`) Fault-Injection Matrix
+## 3. Hardware-in-the-Loop (`Panoptesh-HIL`) Fault-Injection Matrix
 
 | Emulated Hardware Subsystem | Protocol | Fault Scenarios Injected Automatically in CI/CD |
 | :--- | :--- | :--- |
@@ -57,11 +57,11 @@ If any invariant deviates by even **`0.01 TRY`** or **`1 unit`**, the simulation
 1. **Why Wednesday/Thursday `03:00 AM` Is the Mandatory Cutover Window:**
    * At Narven Termal Kasaba, Friday (`Cuma`) and Sunday (`Pazar`) are 450-unit mass timeshare turnover days, and Saturday is peak 98% occupancy. **Wednesday night into Thursday `03:00 AM` (immediately after Night Audit)** has the lowest arrival/departure velocity of the week.
 2. **14-Day Automated Shadow Reconciliation (`D-14` to `D-0`):**
-   * Every night for 14 days prior to cutover, the **One-Way Shadow Sync Daemon** ingests ElektraWeb's daily transactions, runs Panoptes Night Audit in parallel, and outputs the **Shadow Parity Diff Report** (`reconciling In-House Room Rack, Guest/Deposit/City Ledgers, Timeshare Aidat/Senet balances, and Warehouse Stock to 0.00 TRY variance`).
+   * Every night for 14 days prior to cutover, the **One-Way Shadow Sync Daemon** ingests ElektraWeb's daily transactions, runs Panoptesh Night Audit in parallel, and outputs the **Shadow Parity Diff Report** (`reconciling In-House Room Rack, Guest/Deposit/City Ledgers, Timeshare Aidat/Senet balances, and Warehouse Stock to 0.00 TRY variance`).
 3. **60-Minute Atomic Cutover Checklist (`Thursday 02:30 AM – 03:30 AM`):**
    * `02:30 AM`: Complete final ElektraWeb Night Audit; lock ElektraWeb into `READ_ONLY_ARCHIVE` mode.
    * `02:45 AM`: Run final delta import + verify `0.00 TRY` Trial Balance parity + seal Genesis Merkle Root (`GENESIS_CUTOVER_SEAL`).
-   * `03:00 AM`: Switch `panoptes-hald` hardware daemon (Salto Locks, KBS Outbox, GMP-3 POS, Turnstiles, PBX, Channel Manager ARI) to Panoptes Production Primary.
+   * `03:00 AM`: Switch `panoptesh-hald` hardware daemon (Salto Locks, KBS Outbox, GMP-3 POS, Turnstiles, PBX, Channel Manager ARI) to Panoptesh Production Primary.
    * `03:15 AM`: Run live test check-in, wristband encode, `1.00 TRY` POS fiscal test receipt, and KBS ping $\rightarrow$ **Go-Live Complete**.
 
 
@@ -69,7 +69,7 @@ If any invariant deviates by even **`0.01 TRY`** or **`1 unit`**, the simulation
 
 ## 5. Complete 32-Invariant Mathematical & Statutory Verification Catalog (`INV-01` to `INV-32`)
 
-In addition to `INV-01` through `INV-12` in Section 2.2, `Panoptes-Sim` asserts invariants `INV-13` through `INV-32` after every simulated tick:
+In addition to `INV-01` through `INV-12` in Section 2.2, `Panoptesh-Sim` asserts invariants `INV-13` through `INV-32` after every simulated tick:
 
 | Invariant ID | Bounded Context | Formal Mathematical / SQL Invariant Expression Asserted (`0 Tolerance`) |
 | :--- | :--- | :--- |
@@ -119,7 +119,7 @@ CREATE TABLE gov_nightly_invariant_audit_runs (
 
 ## 7. Hardware-in-the-Loop (`HIL`) Virtual Campus Emulator Architecture (18 Simulated Hardware Protocols)
 
-To prevent unverified firmware updates or network edge cases from breaking physical resort operations at Narven Termal Kasaba, Panoptes includes a containerized **Hardware-in-the-Loop (`HIL`) Virtual Campus Emulator (`sim_campus_hil_cluster`)** that emulates every physical hardware bus and Turkish government gateway with deterministic latency, packet loss, and fault-injection hooks:
+To prevent unverified firmware updates or network edge cases from breaking physical resort operations at Narven Termal Kasaba, Panoptesh includes a containerized **Hardware-in-the-Loop (`HIL`) Virtual Campus Emulator (`sim_campus_hil_cluster`)** that emulates every physical hardware bus and Turkish government gateway with deterministic latency, packet loss, and fault-injection hooks:
 
 | Emulator ID | Emulated Hardware / Statutory Gateway | Protocol / Transport | Determinism & Fault-Injection Capabilities (`Chaos T-01`..`T-40`) |
 | :--- | :--- | :--- | :--- |
@@ -144,16 +144,16 @@ To prevent unverified firmware updates or network edge cases from breaking physi
 
 ---
 
-## 8. 30-Day Parallel Shadow-Cutover & Automated Daily Parity Auditor (`ElektraWeb + Netsis + Riser -> Panoptes`)
+## 8. 30-Day Parallel Shadow-Cutover & Automated Daily Parity Auditor (`ElektraWeb + Netsis + Riser -> Panoptesh`)
 
-Before decommissioning legacy software at Narven Termal Kasaba, Panoptes executes a **30-Day Live Parallel Shadow Run** governed by 5 strict Go/No-Go gates:
+Before decommissioning legacy software at Narven Termal Kasaba, Panoptesh executes a **30-Day Live Parallel Shadow Run** governed by 5 strict Go/No-Go gates:
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES SHADOW-CUTOVER PARITY DASHBOARD (30-DAY PARALLEL RUN: ELEKTRAWEB + NETSIS + RISER <-> PANOPTES)             |
+| PANOPTESH SHADOW-CUTOVER PARITY DASHBOARD (30-DAY PARALLEL RUN: ELEKTRAWEB + NETSIS + RISER <-> PANOPTESH)             |
 | Parallel Day: Day 28 of 30 (Target Cutover: Tuesday 03:00 AM Low-Occupancy Window) | Overall Parity: 100.000% [PASS] |
 +----------------------------------------------------------------------------------------------------------------------+
-| Parity Dimension                        | Legacy Source (Elektra/Netsis/Riser) | Panoptes Shadow Engine | Delta      |
+| Parity Dimension                        | Legacy Source (Elektra/Netsis/Riser) | Panoptesh Shadow Engine | Delta      |
 | ----------------------------------------+--------------------------------------+------------------------+------------|
 | 1. In-House Occupied Units & Pax Count  | 842 Units / 2,614 Guests             | 842 Units / 2,614 Pax  | 0          |
 | 2. Guest Ledger Closing Balance (TRY)   | 14,892,410.50 TRY                    | 14,892,410.50 TRY      | 0.00 TRY   |
@@ -168,8 +168,8 @@ Before decommissioning legacy software at Narven Termal Kasaba, Panoptes execute
 +----------------------------------------------------------------------------------------------------------------------+
 ```
 
-1. **Automated Legacy-Bug Quarantine (`legacy_reconciliation_adjustments`):** Whenever the Shadow Parity Auditor detects that legacy ElektraWeb or Netsis produced a mathematically invalid state (e.g., an unlinked deposit or a `1 Kuruş` VAT rounding drift), Panoptes logs the exact diff into `legacy_reconciliation_adjustments` for CFO review so Panoptes's strict `0.00 TRY` invariant is never compromised while still reconciling `100%` to the legacy trial balance.
+1. **Automated Legacy-Bug Quarantine (`legacy_reconciliation_adjustments`):** Whenever the Shadow Parity Auditor detects that legacy ElektraWeb or Netsis produced a mathematically invalid state (e.g., an unlinked deposit or a `1 Kuruş` VAT rounding drift), Panoptesh logs the exact diff into `legacy_reconciliation_adjustments` for CFO review so Panoptesh's strict `0.00 TRY` invariant is never compromised while still reconciling `100%` to the legacy trial balance.
 2. **Zero-Downtime Tuesday `03:00 AM` Cutover Choreography (`15 Minutes Total`):**
    * `02:45 AM`: Final Night Audit completes on legacy systems; final CDC snapshot ingested and verified (`Delta == 0.00 TRY`).
-   * `02:50 AM`: DNS / VLAN switchover points all 35 Beko ØKC terminals, 450 SALTO locks, 24 turnstiles, and 18 KDS screens from theHIL shadow collector to the live Panoptes On-Premise Edge Cluster.
+   * `02:50 AM`: DNS / VLAN switchover points all 35 Beko ØKC terminals, 450 SALTO locks, 24 turnstiles, and 18 KDS screens from theHIL shadow collector to the live Panoptesh On-Premise Edge Cluster.
    * `03:00 AM`: Front desk, security gate, and 24/7 F&B outlets confirm live wristband tap and fiscal receipt printing; legacy systems are flipped to **Read-Only Archival Mode (`10-Year VUK Retention`)**.

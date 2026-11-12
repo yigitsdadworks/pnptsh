@@ -8,9 +8,9 @@
 
 ## 1. Family-Concept & Halal-Conscious Resort Competitor Matrix (48 Capabilities)
 
-Turkish conservative family resorts (*Muhafazakâr Aile Otelleri* & *Termal Kasabalar*) face physical, operational, and religious-compliance challenges that standard Western PMS/ERP platforms (Opera Cloud, Protel, Mews) and local Turkish PMS tools (ElektraWeb, Sedna) treat as manual workarounds. Below is an exhaustive 48-capability teardown comparing **HalalBooking.com Partner Extranet**, **Turkish Coastal Family Leaders (Wome Deluxe, Adenya, Angel's Marmaris)**, **Afyon Thermal Leaders (Akrones, Korel, İkbal)**, and **ElektraWeb** against the **Panoptes Family-Privacy, SMIIC-9 & Ramadan/Bayram Engine**.
+Turkish conservative family resorts (*Muhafazakâr Aile Otelleri* & *Termal Kasabalar*) face physical, operational, and religious-compliance challenges that standard Western PMS/ERP platforms (Opera Cloud, Protel, Mews) and local Turkish PMS tools (ElektraWeb, Sedna) treat as manual workarounds. Below is an exhaustive 48-capability teardown comparing **HalalBooking.com Partner Extranet**, **Turkish Coastal Family Leaders (Wome Deluxe, Adenya, Angel's Marmaris)**, **Afyon Thermal Leaders (Akrones, Korel, İkbal)**, and **ElektraWeb** against the **Panoptesh Family-Privacy, SMIIC-9 & Ramadan/Bayram Engine**.
 
-| # | Capability / Architectural Dimension | HalalBooking.com Extranet | Coastal Family Leaders (Wome / Adenya) | Afyon Thermal Resorts (Akrones / Korel) | ElektraWeb PMS + POS | Panoptes Enterprise (Narven Flagship) |
+| # | Capability / Architectural Dimension | HalalBooking.com Extranet | Coastal Family Leaders (Wome / Adenya) | Afyon Thermal Resorts (Akrones / Korel) | ElektraWeb PMS + POS | Panoptesh Enterprise (Narven Flagship) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1.1** | **Gender-Privacy Hardware & Sightline Engineering** | | | | | |
 | 1 | Double-Door Mantrap Sightline PLC (`D1`/`D2` magnetic interlock at Women's Pool/Hammam) | Static badge ("100% Privacy") | Physical curtain or manual vestibule | Uninterlocked double doors (risk of simultaneous open) | No hardware awareness | **Native Modbus/TCP Mantrap PLC interlock (`D2` locked until `D1` reed switch = CLOSED; fire override)** |
@@ -71,7 +71,7 @@ Turkish conservative family resorts (*Muhafazakâr Aile Otelleri* & *Termal Kasa
 
 ## 2. Gender-Privacy Hardware Interlocks, Sightline Protection & Gender-Aware Staff Dispatch
 
-In conservative family hospitality (regulated under **TS OIC/SMIIC 9:2019 Clause 5.3 — Privacy in Recreational and Wellness Facilities** and audited by **HalalBooking.com**), a single privacy breach—such as both doors of a vestibule opening simultaneously so a male passerby in the main corridor sees into the Women's Thermal Pool, or an unannounced male plumber walking into the Women's Hammam—causes catastrophic brand damage, immediate guest check-outs, and loss of HalalBooking "100% Privacy" certification. Panoptes enforces privacy through deterministic **hardware PLC interlocks** rather than human vigilance.
+In conservative family hospitality (regulated under **TS OIC/SMIIC 9:2019 Clause 5.3 — Privacy in Recreational and Wellness Facilities** and audited by **HalalBooking.com**), a single privacy breach—such as both doors of a vestibule opening simultaneously so a male passerby in the main corridor sees into the Women's Thermal Pool, or an unannounced male plumber walking into the Women's Hammam—causes catastrophic brand damage, immediate guest check-outs, and loss of HalalBooking "100% Privacy" certification. Panoptesh enforces privacy through deterministic **hardware PLC interlocks** rather than human vigilance.
 
 ### 2.1 Double-Door Airlock Sightline Interlock (*Çift Kapılı Görüş Korumalı Giriş — Mantrap PLC*)
 
@@ -120,7 +120,7 @@ stateDiagram-v2
 ### 2.2 KPS-Verified Child Age-Cutoff Turnstile Enforcement (`Boys < 6.00 Years`)
 
 A major friction point in Turkish conservative resorts is mothers bringing 7-to-9-year-old sons into the Women's Thermal Pool or Hammam, causing distress and complaints from other female guests. Verbal enforcement by young female spa receptionists leads to heated lobby arguments.
-- **Automated KPS Birthdate Gate**: Because Turkish law (*Kimlik Bildirme Kanunu No. 1774*) mandates scanning every child's Turkish ID (`TC Kimlik`) or Passport at check-in, Panoptes knows the exact date of birth of every child to the day.
+- **Automated KPS Birthdate Gate**: Because Turkish law (*Kimlik Bildirme Kanunu No. 1774*) mandates scanning every child's Turkish ID (`TC Kimlik`) or Passport at check-in, Panoptesh knows the exact date of birth of every child to the day.
 - When a child's RFID wristband is tapped at the Women's Wing turnstile:
   $$\text{Age in Days} = (\text{Current Date} - \text{KPS Birthdate})$$
   - If `child.gender == 'MALE'` and $\text{Age in Days} \ge 2190$ (`6.00 years`), the turnstile **hard-blocks entry**, illuminates an amber indicator, and displays on the screen: *"Tesis mahremiyet kuralları gereği 6 yaş ve üzeri erkek misafirlerimiz Kadınlar Kompleksine giriş yapamamaktadır. Aile Banyolarımızı veya Erkekler Kompleksini kullanabilirsiniz."* (Per resort privacy rules, male guests aged 6 and above cannot enter the Women's Complex).
@@ -186,7 +186,7 @@ Operating a 5,000-bed thermal resort during Ramadan turns standard hotel food-an
 
 ### 3.1 Diyanet Astronomical Prayer-Time API Sync (`Bolu: 40.7395° N, 31.6116° E`)
 
-Panoptes maintains an offline-resilient **Diyanet İşleri Başkanlığı *İmsakiye* Table** (`fnb_ramadan_imsakiye_schedules`) for Bolu (`District ID: 9315`), synchronized daily via NTP with the resort's master clock:
+Panoptesh maintains an offline-resilient **Diyanet İşleri Başkanlığı *İmsakiye* Table** (`fnb_ramadan_imsakiye_schedules`) for Bolu (`District ID: 9315`), synchronized daily via NTP with the resort's master clock:
 - **Dynamic Anchor Variables**:
   - $T_{\text{imsak}}(d)$: Exact minute of *İmsak* (pre-dawn fasting start / *Sahur* cutoff) on date $d$.
   - $T_{\text{aksam}}(d)$: Exact minute of *Akşam* (*İftar* fast-breaking moment) on date $d$.
@@ -195,7 +195,7 @@ Panoptes maintains an offline-resilient **Diyanet İşleri Başkanlığı *İmsa
 
 ### 3.2 The Simultaneous 1,800-Cover *İftar* Wave Solver (`FNB-04`)
 
-To serve 1,800 guests simultaneously across Narven's Main Banquet Hall, A-la-Carte Restaurants, and Ballroom Overflow without cold soup, empty buffets, or kitchen gridlock, Panoptes orchestrates a **4-Phase Relative Countdown Engine** anchored to $T_{\text{aksam}}$:
+To serve 1,800 guests simultaneously across Narven's Main Banquet Hall, A-la-Carte Restaurants, and Ballroom Overflow without cold soup, empty buffets, or kitchen gridlock, Panoptesh orchestrates a **4-Phase Relative Countdown Engine** anchored to $T_{\text{aksam}}$:
 
 ```mermaid
 flowchart LR
@@ -226,7 +226,7 @@ flowchart LR
    - Cold fast-breaking platters (*Medine Hurması, Gemlik Zeytini, Ezine Peyniri, Tereyağı, Karakovan Balı, Ceviz, Domates-Salatalık, kapalı su ve demleme çay/şerbet*) are placed directly on every reserved table so guests have **zero buffet queue at the moment of *Ezan***.
    - Each Zone Captain (`Z01–Z18`, ~100 covers per zone) must scan the zone completion barcode on their handheld terminal by $T_{\text{aksam}} - 25\text{m}$. Any unverified zone flashes red on the F&B Director's master dashboard.
 3. **`T_aksam - 8m` (Hot Soup Tureen & *Ramazan Pidesi* Dispatch)**:
-   - If 1,800 guests stand up to ladle soup from 6 buffet kettles, the last guest waits 28 minutes. Instead, Panoptes calculates exact cover counts per table and dispatches **18 mobile heated soup carts (`85°C` holding) + hot brick-oven *Susuz/Yumurtalı Ramazan Pidesi* runners** to the 18 dining sub-zones at $T_{\text{aksam}} - 10\text{m}$.
+   - If 1,800 guests stand up to ladle soup from 6 buffet kettles, the last guest waits 28 minutes. Instead, Panoptesh calculates exact cover counts per table and dispatches **18 mobile heated soup carts (`85°C` holding) + hot brick-oven *Susuz/Yumurtalı Ramazan Pidesi* runners** to the 18 dining sub-zones at $T_{\text{aksam}} - 10\text{m}$.
    - For families of 4+, porcelain soup tureens (*ปorselen Çorba Kâsesi / Servis Tenceresi*) are placed directly on the table at $T_{\text{aksam}} - 5\text{m}$ so the family serves steaming soup (`> 72°C`) the instant the *Ezan* sounds.
 4. **`T_aksam + 8m` to `+ 26m` (4-Wave Staggered Main Course KDS & Prayer-Pause Synchronization)**:
    - During table check-in or on the mobile app, families indicate their dining cadence:
@@ -236,7 +236,7 @@ flowchart LR
 
 ### 3.3 Pre-Dawn *Sahur* (`02:30–04:30 AM`) Wake-Up, Buffet & In-Apartment *Sahur Tepsisi* Engine
 
-In a family resort with apartments spread across a forested town (*Termal Kasaba*), many families with young children or elderly grandparents prefer not to dress up and walk 400 meters in cold Bolu night air (`2°C` in spring/winter Ramadans) to the restaurant at `03:00 AM`. Panoptes offers a dual **Restaurant *Sahur* Buffet + Silent In-Apartment *Sahur Kahvaltı Paketi*** architecture:
+In a family resort with apartments spread across a forested town (*Termal Kasaba*), many families with young children or elderly grandparents prefer not to dress up and walk 400 meters in cold Bolu night air (`2°C` in spring/winter Ramadans) to the restaurant at `03:00 AM`. Panoptesh offers a dual **Restaurant *Sahur* Buffet + Silent In-Apartment *Sahur Kahvaltı Paketi*** architecture:
 
 1. **Precision Astronomical Wake-Up & Drummer (*Ramazan Davulcusu*) Zoning**:
    - Guests configure their *Sahur* preferences on the in-room IPTV or WhatsApp concierge before `22:00`:
@@ -317,7 +317,7 @@ During the 4-day **Ramazan Bayramı** and 5-day **Kurban Bayramı** national hol
    - **Post-Prayer *Bayramlaşma* & Traditional Breakfast**: Immediately following the *Bayram Hutbesi* (`~06:45 AM`), the town square (*Kasaba Meydanı*) opens with traditional *Bayramlaşma* hospitality (Turkish coffee, *Kolonya*, *Bayram Şekeri*, handmade *Baklava*, and during *Kurban Bayramı*, early-morning *Kurban Kavurması* & pilaf stations).
 3. ***Kurban Bayramı* Raw Meat Cold-Storage Custody Vault (`Kurban Eti Emanet Sistemi`)**:
    - A unique operational hazard in Turkish timeshare resorts during *Kurban Bayramı* is owners slaughtering their sacrificial animal (*Kurban*) in Bolu or bringing 15–25 kg of fresh *Kurban* meat in car coolers and stuffing it into their apartment's small domestic refrigerator—causing blood drips in elevators, overloaded domestic freezers, raw-meat odors in apartments, and severe HACCP cross-contamination risks.
-   - **Panoptes Solution**: At the resort entrance gate and bell-desk, any guest or `Devremülk` owner arriving with *Kurban* meat is issued a tamper-evident **HACCP Food-Grade Insulated Crate + Thermal Barcode Label** (`owner_id`, `apartment_no`, `weight_kg`, `intake_temp_c`).
+   - **Panoptesh Solution**: At the resort entrance gate and bell-desk, any guest or `Devremülk` owner arriving with *Kurban* meat is issued a tamper-evident **HACCP Food-Grade Insulated Crate + Thermal Barcode Label** (`owner_id`, `apartment_no`, `weight_kg`, `intake_temp_c`).
    - The crate is stored in a dedicated **`0°C` / `-18°C` Commercial Kurban Custody Cold Room (`Kurban Eti Emanet Soğuk Hava Deposu`)** outside the main kitchen's HACCP perimeter (so uncertified outside meat never crosses paths with hotel kitchen inventory, preserving **TS OIC/SMIIC 1** separation!). Owners can request portion retrieval for the outdoor picnic barbecue parks (*Mesire Alanı Mangal Üniteleri*) or take their frozen/chilled crates home at check-out.
 
 ---

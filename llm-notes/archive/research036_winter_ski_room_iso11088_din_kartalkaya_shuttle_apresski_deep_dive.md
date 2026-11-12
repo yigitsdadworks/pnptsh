@@ -20,7 +20,7 @@ Operating a high-volume **Ski & Winter Sports Equipment Center (*Kayak ve Kış 
 2. **Connected Floor Scale Verification:** At the Ski Room counter, the guest steps onto the connected floor scale (with ski jacket/boots tare adjustment) to capture verified physical weight.
 
 ### 2.2 Deterministic ISO 11088 Skier Code (`A–P`) & DIN Torque ($Z$-Value) Solver
-Panoptes implements the official **ISO 11088** lookup matrix inside the database and edge terminal:
+Panoptesh implements the official **ISO 11088** lookup matrix inside the database and edge terminal:
 1. **Step 1 — Base Skier Code (`A` through `M`) from Weight & Height:**
    * Determines the weight-based row and height-based row; if they differ, selects the **higher letter closer to the top of the table (lower release torque)** to protect the tibia and knee ligaments.
 2. **Step 2 — Skier Type & Age Step-Up / Step-Down Adjustment:**
@@ -107,7 +107,7 @@ CREATE TABLE ski_mountain_shuttle_manifest (
 
 ## 5. Complete ISO 11088 Lookup Table (`Skier Codes A–M × Boot Sole Length 210mm–360mm` $\rightarrow$ Exact DIN $Z$-Value) & Worked Pediatric/Senior Edge Cases
 
-To eliminate human lookup errors at the **Narven Ski Room (*Kayak Odası*)** during high-volume morning dispatches (`07:30–09:00`), Panoptes embeds the complete **ISO 11088 Alpine Ski-Binding-Boot (S-B-B) Release Torque Table** directly in PostgreSQL (`ski_iso11088_lookup_matrix`) and the offline-capable Ski Technician Tablet (`SKI-01`).
+To eliminate human lookup errors at the **Narven Ski Room (*Kayak Odası*)** during high-volume morning dispatches (`07:30–09:00`), Panoptesh embeds the complete **ISO 11088 Alpine Ski-Binding-Boot (S-B-B) Release Torque Table** directly in PostgreSQL (`ski_iso11088_lookup_matrix`) and the offline-capable Ski Technician Tablet (`SKI-01`).
 
 ### 5.1 Complete ISO 11088 Reference Matrix (Skier Codes `A` through `M`)
 
@@ -149,7 +149,7 @@ To eliminate human lookup errors at the **Narven Ski Room (*Kayak Odası*)** dur
   4. **Pediatric Age Adjustment (`Age = 8 <= 9 years`):** Move **up 1 row** (`F` $\rightarrow$ **`E`**). *(The Type II step-down and Pediatric step-up cancel out, protecting the child's growth plates!)*
   5. **Boot Sole Intersection (`Row E` $\times$ `Col 2: 231–250 mm` for `245 mm`):**
      $$\text{Exact Calculated DIN } (Z) = \mathbf{2.25}$$
-* **Junior vs Adult Binding Hardware Check:** Because $Z = 2.25$, Panoptes verifies that the scanned ski barcode carries an **ISO 9462 Junior/Adult binding rated `0.75–4.5 DIN`** (and blocks issuing an adult `4.0–12.0 DIN` race binding whose minimum spring threshold exceeds `2.25`!).
+* **Junior vs Adult Binding Hardware Check:** Because $Z = 2.25$, Panoptesh verifies that the scanned ski barcode carries an **ISO 9462 Junior/Adult binding rated `0.75–4.5 DIN`** (and blocks issuing an adult `4.0–12.0 DIN` race binding whose minimum spring threshold exceeds `2.25`!).
 
 #### Edge Case 2: Pediatric 6-Year-Old Lightweight Beginner at Top of Table (`Row A` Floor Boundary)
 * **Guest Profile:** Zeynep A. (`Age: 6 years`, `Weight: 13.0 kg`, `Height: 112 cm`, `Skier Type: Type I — Cautious Beginner`, `Boot Sole Length: 215 mm`).
@@ -271,12 +271,12 @@ Rental skis and snowboards subjected to icy morning grooming and afternoon slush
 
 ### 6.2 Kartalkaya Blizzard Stranded-Skier Rescue & Escalation Protocol (*Tipide Dağda Misafir Arama-Kurtarma Protokolü*)
 
-Kartalkaya sits at `1,850m–2,200m` elevation in the Köroğlu Mountains, where sudden Black Sea snow squalls (*tipi*), dense fog (*sis*), and `-15°C` windchill regularly drop visibility below `5 meters` around lift-closing time (`16:15–16:45`). To guarantee **zero guests are ever left behind on the mountain**, Panoptes enforces a **4-Stage Cryptographic Roll-Call & Rescue Protocol**:
+Kartalkaya sits at `1,850m–2,200m` elevation in the Köroğlu Mountains, where sudden Black Sea snow squalls (*tipi*), dense fog (*sis*), and `-15°C` windchill regularly drop visibility below `5 meters` around lift-closing time (`16:15–16:45`). To guarantee **zero guests are ever left behind on the mountain**, Panoptesh enforces a **4-Stage Cryptographic Roll-Call & Rescue Protocol**:
 
 ```
   ┌──────────────────────────────────────────────────────────────────────────────────────┐
   │ 16:00 — STAGE 0: PRE-DEPARTURE PUSH & COACH STAGING AT KARTALKAYA PARKING            │
-  │ • Panoptes sends push + SMS to all `ON_MOUNTAIN` skiers:                             │
+  │ • Panoptesh sends push + SMS to all `ON_MOUNTAIN` skiers:                             │
   │   "Bus #1–#4 boarding at West Drop-Off Zone at 16:15; final departure 16:45."        │
   │ • Guests returning by private car/taxi tap [Log Early/Self-Return] in Super-App      │
   │   (requires GPS verification outside Kartalkaya or Front Desk phone confirmation).   │
@@ -296,7 +296,7 @@ Kartalkaya sits at `1,850m–2,200m` elevation in the Köroğlu Mountains, where
                                              ▼
   ┌──────────────────────────────────────────────────────────────────────────────────────┐
   │ 16:50 — STAGE 2: SKIPASS LAST-TURNSTILE QUERY & MOUNTAIN CAFÉ SWEEP                  │
-  │ • Panoptes queries the Kartalkaya Lift Turnstile API for `skipass_card_serial`:      │
+  │ • Panoptesh queries the Kartalkaya Lift Turnstile API for `skipass_card_serial`:      │
   │   identifies exact last chairlift boarded & timestamp (e.g., "Çamçukuru Chairlift    │
   │   at 15:52 — North Bowl Sector").                                                    │
   │ • Narven Mountain Liaison Officer checks Kartalkaya summit/base cafés and ski        │
@@ -365,12 +365,12 @@ CREATE TABLE ski_workshop_maintenance_logs (
 ### 6.3 Heated Ski Locker Ozone Cycle, Unreturned Gear Checkout Interlock & Replacement Fee Matrix
 
 #### 1. Heated Boot-Dryer Ski Locker (`Isıtmalı & Ozonlu Kayak Dolabı`) Automation
-* When a guest rents ski/snowboard equipment (or brings privately owned skis stored in the Ski Room), Panoptes assigns a dedicated **Heated Ski Locker (`Locker #SL-001..#SL-240`)** bound to the family's MIFARE DESFire EV3 wristbands.
+* When a guest rents ski/snowboard equipment (or brings privately owned skis stored in the Ski Room), Panoptesh assigns a dedicated **Heated Ski Locker (`Locker #SL-001..#SL-240`)** bound to the family's MIFARE DESFire EV3 wristbands.
 * **Post-Return Drying & Sanitization Cycle (`17:30–21:30`):**
   * As soon as the return shuttle arrives from Kartalkaya and the guest taps their wristband to close their ski locker, the locker PLC automatically triggers a **180-minute `42°C` forced-air boot drying cycle** followed by a **15-minute low-concentration ozone deodorization pulse** so boots and gloves are bone-dry, warm, and odor-free at `07:30` the next morning.
 
 #### 2. Hard Checkout Interlock (`FO-06`) & Automated Damaged/Unreturned Gear Fee Schedule
-* If a guest attempts to check out at the Front Desk, Kiosk, or Mobile Express Check-Out while any `ski_equipment_rentals` row for their `reservation_id` is still in `status = 'OUT_ON_SLOPE'`, Panoptes blocks checkout with **`ERR_UNRETURNED_SKI_EQUIPMENT_HOLD`**, listing the exact unreturned barcodes (`e.g., Alpine Ski #SK-1042, Helmet #HM-088`).
+* If a guest attempts to check out at the Front Desk, Kiosk, or Mobile Express Check-Out while any `ski_equipment_rentals` row for their `reservation_id` is still in `status = 'OUT_ON_SLOPE'`, Panoptesh blocks checkout with **`ERR_UNRETURNED_SKI_EQUIPMENT_HOLD`**, listing the exact unreturned barcodes (`e.g., Alpine Ski #SK-1042, Helmet #HM-088`).
 * If gear is returned with severe rock/asphalt abuse (`EDGE_BASE_DAMAGE` requiring core P-Tex weld) or is lost (`LOST_UNRETURNED`), the Ski Room terminal posts the pre-agreed **Contractual Repair / Replacement Tariff** directly to Guest Folio Window 2:
 
 | Equipment Category | Normal Snow Wear (Light Scratches) | Core-Shot / Edge Abuse Repair (`EDGE_BASE_DAMAGE`) | Unreturned / Total Loss Replacement (`LOST_UNRETURNED`) | Turkish THP Revenue / Recovery GL |

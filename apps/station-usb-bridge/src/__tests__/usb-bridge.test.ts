@@ -5,7 +5,7 @@ import {
   MifareWristbandProvisioner,
   MrzDocumentParser,
 } from '../index.js';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 
 describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Daemon)', () => {
   // ==========================================================================

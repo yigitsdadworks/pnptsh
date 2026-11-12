@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3C: Detailed Functional, Workflow & Screen Specification — Food & Beverage (`F&B`) Service, POS, Culinary, Kitchen (`KDS`), Butchery, Procurement (`WMS`) & Cost Control (`Depts 09, 10 & 14`)
 
 > **Scope of Step 3C (`27 Cataloged Screens across 3 Integrated F&B, Culinary & Supply-Chain Departments`):**
@@ -11,7 +11,7 @@
 ## 1. Cross-Cluster Domain Rules, Costing Formulas & Ledger Boundaries
 
 ### 1.1 Closed-Loop Recipe, Stock & `AvT` Cost Equation
-Unlike standalone POS systems (`Adisyo, SambaPOS`) that remain disconnected from warehouse lots, buffet pans, and staff cafeteria meals, Panoptes connects `Dept 09 (POS)` + `Dept 10 (Kitchen & Butchery)` + `Dept 14 (WMS)` in a single closed loop:
+Unlike standalone POS systems (`Adisyo, SambaPOS`) that remain disconnected from warehouse lots, buffet pans, and staff cafeteria meals, Panoptesh connects `Dept 09 (POS)` + `Dept 10 (Kitchen & Butchery)` + `Dept 14 (WMS)` in a single closed loop:
 $$\text{Theoretical Consumption}(s) = \underbrace{\sum_{p} Q_{\text{sold}}(p) \cdot \text{BOM}(p,s)}_{\text{POS & Room Service}} + \underbrace{\sum_{b} Q_{\text{pan}}(b) \cdot \text{BOM}(b,s)}_{\text{Buffet & Banquets (FNB-05/BEO)}} + \underbrace{Q_{\text{staff}}(s)}_{\text{Staff Meals}} + \underbrace{Q_{\text{ikram}}(s)}_{\text{Officer & OPC Gifts}} + \underbrace{Q_{\text{waste}}(s)}_{\text{Post-Fire & Spoilage}}$$
 * **Actual Consumption ($A_s$):**
   $$A_s = \text{OpeningInventory}(s) + \text{NetPurchases}(s) \pm \text{InterDepotTransfers}(s) - \text{ClosingPhysicalCount}(s)$$
@@ -29,7 +29,7 @@ $$\text{Theoretical Consumption}(s) = \underbrace{\sum_{p} Q_{\text{sold}}(p) \c
 * **Strict Separation of Physical Shelf Picking (`FEFO`) from Financial Cost Valuation (`VUK Art. 274`):**
   * **Physical Picking Order (`FEFO`):** In `WMS-04`, warehouse pickers and kitchen stores always issue the physical lot with the **earliest expiration date (`SKT`) first (`First-Expired, First-Out`)** to prevent food spoilage.
   * **Accounting Cost Valuation (`Weighted Average Cost [Hareketli Ağırlıklı Ortalama]` or `FIFO`):** For financial costing (`WMS-05` recipe cost, `WMS-08` `AvT`, and `Logo` GL exports), inventory depletion is valued using the resort's statutory valuation method configured in `EXEC-04C` (**default: Moving Weighted Average Cost [*Hareketli Ağırlıklı Ortalama Maliyet*] or `FIFO`**, matching `Logo`'s statutory setting).
-* **Sub-Ledger Boundary with `Logo REST API`:** Panoptes `WMS-04` is the sole physical SKU/lot/expiry sub-ledger (`handling Case -> Kg -> Liter -> Gram -> Portion conversions`). To prevent unit-conversion rounding errors inside `Logo e-Defter`, Panoptes pushes **3-Way Matched Purchase Invoices (`WMS-03`)** mapped to `Logo` `150` main/sub-group GL accounts and exports **Monthly Consumption & Cost-of-Sales (`150 -> 740`) Summary Vouchers (`from WMS-08`)** via `Logo REST API`.
+* **Sub-Ledger Boundary with `Logo REST API`:** Panoptesh `WMS-04` is the sole physical SKU/lot/expiry sub-ledger (`handling Case -> Kg -> Liter -> Gram -> Portion conversions`). To prevent unit-conversion rounding errors inside `Logo e-Defter`, Panoptesh pushes **3-Way Matched Purchase Invoices (`WMS-03`)** mapped to `Logo` `150` main/sub-group GL accounts and exports **Monthly Consumption & Cost-of-Sales (`150 -> 740`) Summary Vouchers (`from WMS-08`)** via `Logo REST API`.
 
 ---
 
@@ -214,4 +214,4 @@ $$\text{Theoretical Consumption}(s) = \underbrace{\sum_{p} Q_{\text{sold}}(p) \c
 
 ## 5. Step 3C Verification Summary
 * **Total Screens Specified in Step 3C:** **27 / 27 Screens** (`Dept 09: 9`, `Dept 10: 7`, `Dept 14: 11`).
-* **Next File in Sequence:** [`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md) (Thermal Spa, *Aile Banyoları* Turnaround Board, Gender-Segregated Turnstiles, Medical/FTR Cure Clinic, Health Tourism `KDV` Exemption Unbundling, Kids Club Custody, Waivers & Bike/ATV/Sports Rentals).
+* **Next File in Sequence:** [`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md) (Thermal Spa, *Aile Banyoları* Turnaround Board, Gender-Segregated Turnstiles, Medical/FTR Cure Clinic, Health Tourism `KDV` Exemption Unbundling, Kids Club Custody, Waivers & Bike/ATV/Sports Rentals).

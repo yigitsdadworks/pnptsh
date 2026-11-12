@@ -3,8 +3,8 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
-      "@panoptes/kernel": ["../../packages/kernel/src/index.ts"],
-      "@panoptes/contracts": ["../../packages/contracts/src/index.ts"]
+      "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
+      "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"]
     }
   },
   "include": ["src/**/*"]

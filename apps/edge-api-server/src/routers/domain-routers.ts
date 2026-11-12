@@ -4,7 +4,7 @@ import {
   PolicyEvaluationContext,
   computeAuditChainHash,
   canonicalizeJson,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 // =============================================================================
 // Canonical 31 Domain Router Keys & Types
@@ -1029,7 +1029,7 @@ let rpcCounter = 0;
  * Deterministic Edge RPC Dispatcher
  * Enforces:
  * 1. Mandatory idempotencyKey deduplication cache for all mutations
- * 2. Pre-execution @panoptes/kernel can(actor, permissionKey, context) ABAC + SGK + YMM + Multi-VKN/Block/Outlet gates
+ * 2. Pre-execution @panoptesh/kernel can(actor, permissionKey, context) ABAC + SGK + YMM + Multi-VKN/Block/Outlet gates
  * 3. RFC 6962 computeAuditChainHash event emission into the 16-partitioned audit trail
  */
 export async function executeEdgeRpcCall<TInput = Record<string, unknown>, TData = unknown>(

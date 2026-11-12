@@ -1,7 +1,7 @@
 import {
   isValidTckn,
   canonicalizeJson,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import { createHash, randomUUID } from 'crypto';
 
 // ============================================================================

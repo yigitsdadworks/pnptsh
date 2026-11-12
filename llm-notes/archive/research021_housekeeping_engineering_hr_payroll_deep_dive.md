@@ -1,6 +1,6 @@
 # Research 021: Predictive Housekeeping, Resort Engineering & Geothermal SCADA, and Turkish HR/Payroll (*SGK / Bordro / PDKS*) Deep-Dive Specification
 
-**Target Platform:** Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`, Flagship: *Narven Termal Kasaba*, Bolu — 450,000 $\text{m}^2$ forested mountain resort, multi-bedroom residential timeshare apartments `1+1`, `2+1`, `3+1`, luxury forest `Villas`, hotel blocks, and *Ashvin Health & Thermal SPA*)  
+**Target Platform:** Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`, Flagship: *Narven Termal Kasaba*, Bolu — 450,000 $\text{m}^2$ forested mountain resort, multi-bedroom residential timeshare apartments `1+1`, `2+1`, `3+1`, luxury forest `Villas`, hotel blocks, and *Ashvin Health & Thermal SPA*)  
 **Benchmarks Synthesized:** Optii Housekeeping, Flexkeeping, Amadeus HotSOS, Knowcross, ElektraWeb Kat Hizmetleri & Teknik Servis, Logo Bordro Plus, Kolay İK, and Turkish Statutory Labor/SGK/Ministry of Health Frameworks (*4857 Sayılı İş Kanunu, 5510 Sayılı SGK Kanunu, 3308 Sayılı Mesleki Eğitim Kanunu, 6735 Sayılı Uluslararası İşgücü Kanunu, Yüzme Havuzlarının Tabi Olacağı Sağlık Esasları Hakkında Yönetmelik, Lejyoner Hastalığı Kontrol Usul ve Esasları Hakkında Yönetmelik*).
 
 ---
@@ -14,7 +14,7 @@ Traditional hotel PMS housekeeping modules assign Room Attendants (*Kat Görevli
 - Furthermore, timeshare operations introduce **Split-Week Mid-Stay Turnovers** (where an RCI/interval guest checks out Thursday and another checks in Friday, or a 7-night owner splits usage $4+3$ nights) and mandatory **Quarterly Deep Cleans (*Detaylı Bahar Temizliği*)** during maintenance weeks (*Bakım Haftası*).
 
 ### 1.2 Dynamic Maid Credit / Point Balancing Matrix & Travel-Time Optimization
-Panoptes replaces flat room counts with an **Optii-style Dynamic Credit & Minute Engine (`HK_CREDIT_ENGINE`)**. Every shift has a configurable target capacity (default **L4 Parameter**: `HK_SHIFT_MAX_CREDITS = 16.00 credits`, equivalent to $420\text{ net working minutes}$ out of a $480\text{-minute}$ shift after subtracting $30\text{ min}$ meal break and $30\text{ min}$ morning briefing/trolley loading).
+Panoptesh replaces flat room counts with an **Optii-style Dynamic Credit & Minute Engine (`HK_CREDIT_ENGINE`)**. Every shift has a configurable target capacity (default **L4 Parameter**: `HK_SHIFT_MAX_CREDITS = 16.00 credits`, equivalent to $420\text{ net working minutes}$ out of a $480\text{-minute}$ shift after subtracting $30\text{ min}$ meal break and $30\text{ min}$ morning briefing/trolley loading).
 
 | Unit Typology | Floor Area ($\text{m}^2$) | Bed / Bath Count | Stayover (*Ara Temizlik*) Credits (Min) | Split-Week Mid-Stay Clean Credits (Min) | Departure Turnover (*Çıkış Temizliği*) Credits (Min) | Quarterly Deep Clean (*Bahar Temizliği*) Credits (Min) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -41,7 +41,7 @@ In Turkish thermal resorts, two failure modes occur around `DND`:
 1. **The "Skipped Room" Dispute:** A family leaves their mechanical DND hanger on the door (or presses the GRMS electronic DND switch) until `15:30`, removes it at `16:00`, and calls Guest Relations claiming *"Housekeeping never came to clean our apartment today; we demand compensation."* Conversely, a dishonest or overburdened attendant might falsely mark a room `DND` at `13:30` without visiting the door to shave credits off their shift.
 2. **Medical / Safety Welfare Risk:** Elderly guests with cardiovascular sensitivity using high-temperature geothermal baths ($38^\circ\text{C}\text{--}41^\circ\text{C}$) are at elevated risk of syncope or medical emergencies inside residences. An unverified multi-day DND can mask a critical medical incident.
 
-#### Step-by-Step Panoptes DND & Welfare State Machine
+#### Step-by-Step Panoptesh DND & Welfare State Machine
 ```
 [09:00 Shift Start]
        │
@@ -101,7 +101,7 @@ Every residential unit is tracked on a **90-day Deep Clean Cycle** (`hk_unit_car
 
 #### B. Licensed Pest Control (*Biyosidal Ürün Uygulama*) & Mandatory 4-Hour Ventilation Lockout
 Under the Turkish Ministry of Health **Biyosidal Ürünlerin Kullanım Usul ve Esasları Hakkında Yönetmelik**, pest control spraying inside guest apartments requires strict chemical traceability and human-exposure lockouts:
-1. **Pre-Spray Registration:** The certified pest control technician (or contracted provider) logs the intervention in Panoptes before entering the room:
+1. **Pre-Spray Registration:** The certified pest control technician (or contracted provider) logs the intervention in Panoptesh before entering the room:
    - **Active Ingredient & Ministry License No:** e.g., *Alpha-Cypermethrin $100\text{ g/L}$ SC* or *Deltamethrin*, SDS (*Güvenlik Bilgi Formu*) reference, dilution ratio, and technician's *Biyosidal Ürün Uygulayıcı Sertifikası* ID.
 2. **Automatic `PEST_CONTROL_VENTILATION_HOLD` Interlock (Hard Check-In Block):**
    - The instant the technician marks `SPRAY_COMPLETED` at $t_0$ (e.g., `11:15`), the room status transitions to `OOO_PEST_QUARANTINE` (*İlaçlama Karantinası*) with two hard countdown timers:
@@ -117,15 +117,15 @@ Under the Turkish Ministry of Health **Biyosidal Ürünlerin Kullanım Usul ve E
 *Narven Termal Kasaba* operates a dedicated geothermal district heating and balneological distribution network fed by deep extraction wells (*Üretim Kuyuları*) and reinjection wells (*Reenjeksiyon Kuyuları*). Because thermal water in the Bolu graben is rich in dissolved calcium bicarbonate ($\text{Ca(HCO}_3)_2$), silica, and dissolved gases ($\text{CO}_2, \text{H}_2\text{S}$), pressure drops or temperature shifts cause rapid **calcium carbonate ($\text{CaCO}_3$) scaling (travertine deposition)** inside pipes and titanium plate heat exchangers.
 
 #### Real-Time Modbus TCP / OPC-UA Telemetry & Predictive Fouling Math
-Panoptes polls the geothermal mechanical room PLCs every $15\text{ seconds}$ and aggregates 5-minute rollups:
+Panoptesh polls the geothermal mechanical room PLCs every $15\text{ seconds}$ and aggregates 5-minute rollups:
 1. **Extraction Wellhead (*Üretim Kuyusu*) Telemetry:**
    - Submersible pump (*Dalgıç Pompa*) VFD frequency ($\text{Hz}$), motor winding temperature ($^\circ\text{C}$), current draw ($\text{Amps}$), dynamic water level (*Dinamik Su Seviyesi*, meters below wellhead), wellhead extraction temperature $T_{\text{well}}$ ($52^\circ\text{C}\text{--}68^\circ\text{C}$), wellhead pressure $P_{\text{well}}$ ($\text{bar}$), and electromagnetic flow rate $\dot{V}_{\text{geo}}$ ($\text{m}^3/\text{h}$).
    - **Degassing & $\text{CO}_2$ Bubble Point Guard:** If wellhead pressure $P_{\text{well}}$ drops below the $\text{CO}_2$ saturation pressure ($P_{\text{sat}} \approx 2.8\text{ bar}$), $\text{CO}_2$ flashes out of solution, raising pH and precipitating massive $\text{CaCO}_3$ scale inside the wellhead valves. SCADA fires an immediate `P1_WELLHEAD_FLASHING_RISK` alarm if $P_{\text{well}} < 3.0\text{ bar}$.
 2. **Plate Heat-Exchanger ($\text{PHE}$) Logarithmic Mean Temperature Difference ($\text{LMTD}$) & Fouling Index ($R_f$):**
-   - For each Titanium Plate Heat Exchanger transferring heat from the primary geothermal loop ($T_{h,\text{in}}, T_{h,\text{out}}$) to the secondary clean domestic/pool loop ($T_{c,\text{in}}, T_{c,\text{out}}$), Panoptes continuously computes the heat duty $\dot{Q}$, the $\Delta T_{\text{LMTD}}$, and the overall heat transfer coefficient $U_{\text{actual}}$:
+   - For each Titanium Plate Heat Exchanger transferring heat from the primary geothermal loop ($T_{h,\text{in}}, T_{h,\text{out}}$) to the secondary clean domestic/pool loop ($T_{c,\text{in}}, T_{c,\text{out}}$), Panoptesh continuously computes the heat duty $\dot{Q}$, the $\Delta T_{\text{LMTD}}$, and the overall heat transfer coefficient $U_{\text{actual}}$:
      $$\dot{Q} = \dot{m}_c \cdot c_p \cdot (T_{c,\text{out}} - T_{c,\text{in}}), \quad \Delta T_{\text{LMTD}} = \frac{(T_{h,\text{in}} - T_{c,\text{out}}) - (T_{h,\text{out}} - T_{c,\text{in}})}{\ln\left(\frac{T_{h,\text{in}} - T_{c,\text{out}}}{T_{h,\text{out}} - T_{c,\text{in}}}\right)}$$
      $$U_{\text{actual}} = \frac{\dot{Q}}{A_{\text{plate}} \cdot \Delta T_{\text{LMTD}}}, \quad R_f\text{ (Fouling Resistance)} = \frac{1}{U_{\text{actual}}} - \frac{1}{U_{\text{clean\_baseline}}}$$
-   - **Predictive Acid CIP (*Clean-In-Place*) Trigger:** Combine $R_f$ with primary-side differential pressure $\Delta P_{\text{PHE}} = P_{h,\text{in}} - P_{h,\text{out}}$. When $R_f > 0.00025\text{ m}^2\cdot\text{K/W}$ OR $\Delta P_{\text{PHE}}$ exceeds clean baseline at normalized flow by $+0.45\text{ bar}$ ($45\text{ kPa}$), Panoptes auto-generates a preventive work order: **`WO_PHE_ACID_CIP_FLUSH`** (switch duty to Standby PHE #2, circulate inhibited sulfamic/citric acid descaling loop for $4\text{ hours}$).
+   - **Predictive Acid CIP (*Clean-In-Place*) Trigger:** Combine $R_f$ with primary-side differential pressure $\Delta P_{\text{PHE}} = P_{h,\text{in}} - P_{h,\text{out}}$. When $R_f > 0.00025\text{ m}^2\cdot\text{K/W}$ OR $\Delta P_{\text{PHE}}$ exceeds clean baseline at normalized flow by $+0.45\text{ bar}$ ($45\text{ kPa}$), Panoptesh auto-generates a preventive work order: **`WO_PHE_ACID_CIP_FLUSH`** (switch duty to Standby PHE #2, circulate inhibited sulfamic/citric acid descaling loop for $4\text{ hours}$).
 3. **Anti-Scalant (*Kabuklaşma Önleyici Polimer*) Dosing Tank Telemetry:**
    - Ultrasonic level sensor on the phosphonate/polyacrylate anti-scalant chemical drum ($0\text{--}100\%$).
    - Dosing pump pulse-feedback verification (verifies chemical flow matches $\dot{V}_{\text{geo}}$ at $5\text{ ppm}$ target ratio). Triggers `P2_ANTISCALANT_LOW_LEVEL` at $< 20\%$ (72-hour reserve) and `P1_ANTISCALANT_DOSING_FAULT` if flow pulses stop while the well pump is running.
@@ -139,7 +139,7 @@ Panoptes polls the geothermal mechanical room PLCs every $15\text{ seconds}$ and
 Narven operates multiple distinct aquatic zones inside *Ashvin SPA* and outdoor terraces: Indoor Swimming Pools, Outdoor Heated Pools, Kids' Splash Pools, and Natural Mineral Thermal Pools (*Kaplıca Havuzları*).
 
 #### A. Regulatory Parameter Matrix & Automatic Pool Closure Interlock
-Panoptes enforces dual statutory compliance under the **Yüzme Havuzlarının Tabi Olacağı Sağlık Esasları Hakkında Yönetmelik** and the **Lejyoner Hastalığı Kontrol Usul ve Esasları Hakkında Yönetmelik**:
+Panoptesh enforces dual statutory compliance under the **Yüzme Havuzlarının Tabi Olacağı Sağlık Esasları Hakkında Yönetmelik** and the **Lejyoner Hastalığı Kontrol Usul ve Esasları Hakkında Yönetmelik**:
 
 | Parameter | Indoor Chlorinated Pool | Outdoor Chlorinated Pool | Kids Pool (*Çocuk Havuzu*) | Thermal / Mineral Pool (*Termal Havuz*) | Hard Auto-Closure Interlock Bound |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -152,7 +152,7 @@ Panoptes enforces dual statutory compliance under the **Yüzme Havuzlarının Ta
 1. **Live Modbus PLC Ingestion + 3x/Day Manual Photometer Cross-Check (*DPD-1 / DPD-3 / Phenol Red*):**
    - Online amperometric/potentiometric probes (e.g., ProMinent Dulcomarin / BWT) stream `pH`, `ORP (mV)`, `Free Chlorine (ppm)`, and `Temp` every $60\text{ seconds}$.
    - However, high mineral conductivity in thermal water causes electrode drift! Therefore, the system enforces a mandatory **3x/Day Manual Photometer Verification** at **`07:30` (Pre-Opening), `13:30` (Peak Bather Load), and `19:30` (Evening)** using a Bluetooth-connected digital photometer (e.g., Lovibond Scuba / Palintest).
-   - **Sensor Drift Calibration Trigger:** If $|\text{Cl}_{\text{PLC}} - \text{Cl}_{\text{Photometer}}| > 0.25\text{ mg/L}$ or $|\text{pH}_{\text{PLC}} - \text{pH}_{\text{Photometer}}| > 0.20$, Panoptes automatically flags the online probe as `PROBE_CALIBRATION_REQUIRED` and generates an urgent technician calibration ticket.
+   - **Sensor Drift Calibration Trigger:** If $|\text{Cl}_{\text{PLC}} - \text{Cl}_{\text{Photometer}}| > 0.25\text{ mg/L}$ or $|\text{pH}_{\text{PLC}} - \text{pH}_{\text{Photometer}}| > 0.20$, Panoptesh automatically flags the online probe as `PROBE_CALIBRATION_REQUIRED` and generates an urgent technician calibration ticket.
 2. **Automatic Pool Closure Interlock (`POOL_BIO_CHEMICAL_CLOSURE_INTERLOCK`):**
    - If Free Chlorine drops below statutory minimum ($< 0.80\text{ mg/L}$), spikes above safe respiratory/mucosa threshold ($> 3.50\text{ mg/L}$ due to dosing pump runaway), or pH breaches $[6.5, 7.8]$ continuously for $> 15\text{ minutes}$ (or on manual photometer entry):
      1. Chemical dosing pumps are interlocked if over-dosing (`Cl > 3.50`).
@@ -162,12 +162,12 @@ Panoptes enforces dual statutory compliance under the **Yüzme Havuzlarının Ta
 #### B. Sand-Filter Differential Pressure ($\Delta P$) Backwash (*Ters Yıkama*) Engine
 - Each multilayer quartz sand & anthracite filter (*Kuvars Kum Filtresi*) has inlet ($P_{\text{in}}$) and outlet ($P_{\text{out}}$) pressure transducers.
 - **Clean Filter Baseline:** $\Delta P_{\text{clean}} \approx 0.20\text{--}0.35\text{ bar}$.
-- **Automated Backwash Trigger:** When $\Delta P = P_{\text{in}} - P_{\text{out}} \ge 0.50\text{ bar}$ ($50\text{ kPa}$) OR time since last backwash exceeds $72\text{ hours}$ (or $24\text{ hours}$ for high-bather-load thermal pools), Panoptes schedules a **`BACKWASH_SEQUENCE`** during the `22:30` post-closing window (4 min Backwash $\to$ 1 min Rinse $\to$ Balance Tank Refill + Flocculant dosing) and logs the exact $\text{m}^3$ of wastewater discharged.
+- **Automated Backwash Trigger:** When $\Delta P = P_{\text{in}} - P_{\text{out}} \ge 0.50\text{ bar}$ ($50\text{ kPa}$) OR time since last backwash exceeds $72\text{ hours}$ (or $24\text{ hours}$ for high-bather-load thermal pools), Panoptesh schedules a **`BACKWASH_SEQUENCE`** during the `22:30` post-closing window (4 min Backwash $\to$ 1 min Rinse $\to$ Balance Tank Refill + Flocculant dosing) and logs the exact $\text{m}^3$ of wastewater discharged.
 
 #### C. Monthly *Legionella pneumophila* Lab Sample Chain-of-Custody
 Under the **Lejyoner Hastalığı Kontrol Usul ve Esasları Hakkında Yönetmelik**, thermal hotels must maintain a certified *Su Yönetim Planı* and Responsibility Officer (*Sorumlu Kişi* with an 8-hour Ministry certificate):
 1. **Domestic Hot Water Thermal Barriers:** Boiler storage tanks (*Boyler*) must remain $\ge 60^\circ\text{C}$, and the return circulation loop (*irkülasyon dönüş hattı*) must never stay below $50^\circ\text{C}$ (`SCADA_BOILER_LEGIONELLA_PASTEURIZATION_CYCLE`: weekly automated $70^\circ\text{C}$ thermal shock for $60\text{ min}$ at `03:00 AM` on Mondays).
-2. **Monthly Accredited Lab Sampling Ledger:** Every 30 days, Panoptes generates a random + fixed sampling route covering: (a) all thermal pools and jacuzzis, (b) balance tanks (*Denge Tankları*), (c) boiler bottoms, and (d) the farthest apartment showerheads (*En Uzak Uç Nokta Duş Başlıkları*) in each residential block.
+2. **Monthly Accredited Lab Sampling Ledger:** Every 30 days, Panoptesh generates a random + fixed sampling route covering: (a) all thermal pools and jacuzzis, (b) balance tanks (*Denge Tankları*), (c) boiler bottoms, and (d) the farthest apartment showerheads (*En Uzak Uç Nokta Duş Başlıkları*) in each residential block.
 3. **Chain-of-Custody & CFU/L Escalation:** Tracks bottle barcode, sodium thiosulfate neutralization, cold-chain courier handoff to Public Health Laboratory (*Halk Sağlığı Laboratuvarı*), and result ingestion ($\text{CFU/L}$). Any non-zero *Legionella* detection ($\ge 100\text{ CFU/L}$ in domestic water or $> 0\text{ CFU/L}$ in thermal spa pools) immediately triggers statutory decontamination protocols (`HYPERCHLORINATION_50PPM` + showerhead acid descaling + mandatory re-sampling after 48 hours).
 
 ---
@@ -189,7 +189,7 @@ Located at ~$850\text{ meters}$ elevation in the forested Bolu mountains, Narven
      - `Zone 4`: Heated Pedestrian Bridges & Outdoor Pool Decks.
      - `Zone 5`: Guest Parking Lots & Golf-Buggy Charging Stations.
      - `Zone 6`: Roof Icicle Knockdown (*Saçak Buz Kırma*) & Heat-Trace Cable (*Kar Eritme Kablosu*) amperage verification.
-   - **Chemical De-Icer Differentiation (Rock Salt vs. Eco-Friendly Urea/Calcium Magnesium Acetate):** Standard rock salt ($\text{NaCl}$) corrodes decorative stamped concrete (*Baskı Beton*), kills Bolu pine tree roots (*Sarıçam / Göknar*), and damages travertine stairs. Therefore, Panoptes enforces material accounting by zone: **Road Rock Salt (*Kaya Tuzu*)** is permitted only on asphalt vehicle roads (`Zone 1 & 5`), while **Urea (*Üre Granülü*) / CMA** is strictly required on pedestrian stone plazas, wooden bridges, and near pine trees (`Zone 2, 3, 4`). Every tractor/spreader run logs kg consumed per zone and updates warehouse inventory.
+   - **Chemical De-Icer Differentiation (Rock Salt vs. Eco-Friendly Urea/Calcium Magnesium Acetate):** Standard rock salt ($\text{NaCl}$) corrodes decorative stamped concrete (*Baskı Beton*), kills Bolu pine tree roots (*Sarıçam / Göknar*), and damages travertine stairs. Therefore, Panoptesh enforces material accounting by zone: **Road Rock Salt (*Kaya Tuzu*)** is permitted only on asphalt vehicle roads (`Zone 1 & 5`), while **Urea (*Üre Granülü*) / CMA** is strictly required on pedestrian stone plazas, wooden bridges, and near pine trees (`Zone 2, 3, 4`). Every tractor/spreader run logs kg consumed per zone and updates warehouse inventory.
 
 ---
 
@@ -209,7 +209,7 @@ Under **5510 Sayılı Sosyal Sigortalar ve Genel Sağlık Sigortası Kanunu**, f
 Bolu thermal and mountain resorts experience massive seasonal peaks during **Sömestr (January–February winter school break)**, **Ramazan/Kurban Bayramı**, and **Summer Highland Season (June–August)**:
 - Under Turkish Labor Law, a seasonal worker's contract is **suspended (*askıda*)** rather than terminated at the end of the season (`SGK Kod 19: Mevsim Bitimi`). While suspended, the worker does not accrue wages or annual leave, **but retains their cumulative seniority (*kıdem süresi*)** across seasons.
 - **Automated Recall Priority & Severance Risk Engine:**
-  - 30 days before peak season starts, Panoptes generates the **Seasonal Recall Roster (*Mevsimlik İşçi Davet Listesi*)** ranked by historical performance score and department.
+  - 30 days before peak season starts, Panoptesh generates the **Seasonal Recall Roster (*Mevsimlik İşçi Davet Listesi*)** ranked by historical performance score and department.
   - Sends registered KEP / SMS / WhatsApp recall notices (*İşe Davet Bildirimi*).
   - **Legal Rule:** If the resort fails to recall a suspended seasonal worker at the start of the new season without a valid downsize justification, the contract is deemed terminated by the employer, triggering immediate **Severance Pay (*Kıdem Tazminatı*)** liability if the worker's cumulative active working days across all seasons total $\ge 365\text{ days}$! Conversely, if a recalled worker fails to report within the statutory window, their status flips to `FORFEITED_RECALL_NO_SEVERANCE`.
 
@@ -218,7 +218,7 @@ Under **3308 Sayılı Mesleki Eğitim Kanunu (Md. 18 & Md. 25)**:
 1. **5% — 10% Statutory Intern Quota Enforcement:** Enterprises employing $\ge 10$ staff (Narven employs $350\text{--}500+$ staff) are legally obligated to provide practical training (*Beceri Eğitimi / Staj*) to vocational high school and tourism faculty students at a ratio of **not less than $5\%$ and not more than $10\%$** of total prior-January SGK headcount.
 2. **Tax-Exempt Stipend & Ministry State Subsidy (*Devlet Katkısı*) Ledger:**
    - Interns receive at least **$30\%$ of the Net Minimum Wage** (exempt from Income Tax *Gelir Vergisi* and Stamp Tax *Damga Vergisi* under *GVK Md. 23/12*).
-   - For tourism high school interns (*Turizm Meslek Lisesi — Konaklama, المutfak, Kat Hizmetleri*), Panoptes automatically tracks school attendance vs. hotel shift days and prepares the monthly **MEB e-Mesem Devlet Katkısı İcmali** so the resort recovers the statutory state reimbursement.
+   - For tourism high school interns (*Turizm Meslek Lisesi — Konaklama, المutfak, Kat Hizmetleri*), Panoptesh automatically tracks school attendance vs. hotel shift days and prepares the monthly **MEB e-Mesem Devlet Katkısı İcmali** so the resort recovers the statutory state reimbursement.
    - **Child/Youth Labor Shift Guard (*4857 Md. 71 & 73*):** Interns under age 18 are hard-blocked by the PDKS shift scheduler from being assigned to **Night Shifts (`20:00 – 06:00`)**, boiler rooms, or overtime (`> 7.5 hours/day` or `> 37.5 hours/week`).
 
 #### D. Foreign Worker Permit (*Yabancı Çalışma İzni*) Expiry Radar — Ashvin SPA Balinese & Thai Therapists
@@ -234,7 +234,7 @@ Under **3308 Sayılı Mesleki Eğitim Kanunu (Md. 18 & Md. 25)**:
 ### 3.2 Mandatory Certification Gatekeeper (*Sertifika & Belge Blokaj Motoru*)
 In a Turkish thermal resort, an expired employee certificate during an unannounced inspection by the **Ministry of Health (*İl Sağlık Müdürlüğü*)**, **Ministry of Tourism (*Kültür ve Turizm Bakanlığı*)**, or **Ministry of Labor (*İş Müfettişleri*)** triggers immediate administrative fines or facility closure.
 
-Panoptes embeds a hard **Shift Scheduling & PDKS Gatekeeper (`HR_CERT_GATEKEEPER`)** that evaluates employee credentials before a department manager can publish a weekly shift roster (*Vardiya Çizelgesi*):
+Panoptesh embeds a hard **Shift Scheduling & PDKS Gatekeeper (`HR_CERT_GATEKEEPER`)** that evaluates employee credentials before a department manager can publish a weekly shift roster (*Vardiya Çizelgesi*):
 
 | Role / Department | Mandatory Statutory Certificate | Issuing Authority & Legal Basis | Expiry / Renewal Rule | System Enforcement Action on Expiry |
 | :--- | :--- | :--- | :--- | :--- |
@@ -250,14 +250,14 @@ Panoptes embeds a hard **Shift Scheduling & PDKS Gatekeeper (`HR_CERT_GATEKEEPER
 ### 3.3 Turkish Payroll (*Bordro*) Bridge, BES, Garnishments (*İcra*), Tip Pool & Severance Ledger
 
 #### A. Gross-to-Net (*Brütten Nete*) & Net-to-Gross (*Netten Brüte*) Statutory Engine
-In Turkish hospitality, executive/office contracts are often negotiated **Net-to-Gross (*Net Maaş Anlaşmalı*)** while union/seasonal operational staff are negotiated **Gross-to-Net (*Brüt / Asgari Ücret Endeksli*)**. Panoptes computes the exact statutory cascade and exports bidirectional journal/payroll batches to **Logo Bordro Plus** and **Mikro**:
+In Turkish hospitality, executive/office contracts are often negotiated **Net-to-Gross (*Net Maaş Anlaşmalı*)** while union/seasonal operational staff are negotiated **Gross-to-Net (*Brüt / Asgari Ücret Endeksli*)**. Panoptesh computes the exact statutory cascade and exports bidirectional journal/payroll batches to **Logo Bordro Plus** and **Mikro**:
 1. **Statutory Deductions Cascade (Employee Share):**
    - **SGK Employee Premium (*SGK İşçi Payı*):** $14\%$ of Gross Insurable Earnings (*Prime Esas Kazanç — PEK*, bounded between the statutory floor $1.0\times \text{Asgari Ücret}$ and ceiling $7.5\times \text{Asgari Ücret}$). *(For retired staff working under **SGDP — Sosyal Güvenlik Destek Primi**, the employee share is $7.5\%$ with $0\%$ unemployment insurance).*
    - **Unemployment Insurance (*İşsizlik Sigortası İşçi Payı*):** $1\%$ of PEK.
    - **Income Tax Base (*Gelir Vergisi Matrahı*):** $\text{Gross} - (\text{SGK } 14\% + \text{Unemployment } 1\%) - \text{Disability Exemption (\textit{Engellilik İndirimi}, if applicable)}$.
    - **Cumulative Income Tax Brackets (*Kümülatif Gelir Vergisi Dilimleri*):** Applies progressive Turkish tax brackets ($15\% \to 20\% \to 27\% \to 35\% \to 40\%$) across the employee's year-to-date cumulative tax base (*Kümülatif Vergi Matrahı*). During onboarding of mid-year hires, HR inputs the employee's **Prior Employer Cumulative Tax Certificate (*Önceki İşveren Kümülatif Vergi Matrahı Yazısı*)** so tax bracket transitions are exact.
    - **Minimum Wage Tax Exemption (*Asgari Ücret Gelir ve Damga Vergisi İstisnası — GVK Md. 23/18*):** Automatically deducts the statutory monthly income tax and stamp tax ($0.759\%$) exemption equivalent to the minimum wage from calculated tax liabilities.
-   - **Net-to-Gross Iterative Solver (*Netten Brüte Newton-Raphson Çözücü*):** When an employee has a guaranteed Net Salary (e.g., $45,000\text{ TRY Net}$) and enters the $20\%$ or $27\%$ cumulative tax bracket in July/September, Panoptes automatically grosses up the headline gross wage so the net payout remains exact to the penny ($0.01\text{ TRY}$ precision).
+   - **Net-to-Gross Iterative Solver (*Netten Brüte Newton-Raphson Çözücü*):** When an employee has a guaranteed Net Salary (e.g., $45,000\text{ TRY Net}$) and enters the $20\%$ or $27\%$ cumulative tax bracket in July/September, Panoptesh automatically grosses up the headline gross wage so the net payout remains exact to the penny ($0.01\text{ TRY}$ precision).
 2. **SGK Employer Incentives (*Teşvikler*):** Computes **5510 Sayılı Kanun 5 Puanlık Hazine İndirimi (`05510`)**, **6111 Genç & Kadın İstihdam Teşviki (`06111`)**, and Tourism/Regional incentives to give management a real-time **Total Employer Cost (*İşverene Toplam Maliyet*)** per department and per occupied room night!
 
 #### B. BES (*Otomatik Katılım Bireysel Emeklilik Sistemi*) Lifecycle
@@ -272,11 +272,11 @@ Hospitality HR teams frequently receive physical or UYAP e-Tebligat wage garnish
 2. **Multi-Tier Priority Queue Engine (Alimony First, then Ordinary Debts by Arrival Date FIFO):**
    - **Tier 1 — Alimony Garnishments (*Nafaka Alacakları*):** Under *İİK Md. 83*, ongoing monthly alimony (*Cari Nafaka*) has **absolute first priority** and is deducted in full from net wages regardless of the $1/4$ cap!
    - **Tier 2 — Statutory $1/4$ ($25\%$) Garnishment Cap on Remaining Net Wage:** After deducting any ongoing alimony, ordinary enforcement files (*Adi İcra Dosyaları*) are queued strictly by **Execution Office Notification Date (`teblig_tarihi` FIFO)**. Only the **Active #1 File (`SIRADA_1_AKTIF`)** receives the **$25\%$ ($1/4$) deduction** of the employee's Net Wage (including overtime and bonuses; note that *Severance Pay / Kıdem Tazminatı* has no $1/4$ protection limit and is $100\%$ attachable up to the remaining debt balance!).
-   - **Automatic Queue Promotion:** The moment File #1's `remaining_balance_try` reaches `0.00 TRY`, Panoptes generates the **File Closure Notice (*Dosya İnfaz/Kapak Yazısı*)**, promotes File #2 (`SIRADA_2_BEKLEYEN`) to `SIRADA_1_AKTIF` within the same payroll cycle if residual $1/4$ quota remains, and outputs the **IBAN Bulk EFT file** keyed by each *İcra Dairesi Dosya Numarası*.
+   - **Automatic Queue Promotion:** The moment File #1's `remaining_balance_try` reaches `0.00 TRY`, Panoptesh generates the **File Closure Notice (*Dosya İnfaz/Kapak Yazısı*)**, promotes File #2 (`SIRADA_2_BEKLEYEN`) to `SIRADA_1_AKTIF` within the same payroll cycle if residual $1/4$ quota remains, and outputs the **IBAN Bulk EFT file** keyed by each *İcra Dairesi Dosya Numarası*.
 
 #### D. Salary Advances (*Maaş Avansı*) & Earned-Wage Access Guard
 - Employees can request an advance via the Staff Mobile App.
-- **Automated Earned-Wage Cap (*Hak Ediş Kontrolü*):** Panoptes queries the live PDKS attendance ledger for the current month (`worked_days_mtd`), subtracts any active **Alimony + $1/4$ İcra Garnishment + BES**, and caps the maximum allowable mid-month advance at **$50\%$ of net accrued unencumbered wages month-to-date** (`max_advance = 0.50 * net_earned_mtd_after_icra`). This prevents an employee from taking an advance on the 15th and quitting on the 16th with a negative payroll balance!
+- **Automated Earned-Wage Cap (*Hak Ediş Kontrolü*):** Panoptesh queries the live PDKS attendance ledger for the current month (`worked_days_mtd`), subtracts any active **Alimony + $1/4$ İcra Garnishment + BES**, and caps the maximum allowable mid-month advance at **$50\%$ of net accrued unencumbered wages month-to-date** (`max_advance = 0.50 * net_earned_mtd_after_icra`). This prevents an employee from taking an advance on the 15th and quitting on the 16th with a negative payroll balance!
 
 #### E. Tip & Service Charge Pool (*Bahşiş & Garsoniye Puan Dağıtım Motoru — 4857 Md. 51*)
 Under **4857 Sayılı İş Kanunu Md. 51** (*Yüzde Usulünün Uygulanması*) and the *Yüzdelerden Toplanan Paraların İşçilere Dağıtılması Hakkında Yönetmelik*:
@@ -288,7 +288,7 @@ Under **4857 Sayılı İş Kanunu Md. 51** (*Yüzde Usulünün Uygulanması*) an
    - **Audit Transparency:** Publishes a signed monthly *Yüzde ve Bahşiş Dağıtım Cetveli* accessible to staff representatives as required by Labor Law Article 51.
 
 #### F. Severance & Notice Pay (*Kıdem & İhbar Tazminatı*) Liability Accrual Ledger
-For IFRS / TFRS (*TMS 19 — Çalışanlara Sağlanan Faydalar*) financial reporting and cash-flow planning, Panoptes computes real-time termination liability for every employee at month-end:
+For IFRS / TFRS (*TMS 19 — Çalışanlara Sağlanan Faydalar*) financial reporting and cash-flow planning, Panoptesh computes real-time termination liability for every employee at month-end:
 1. **Severance Pay (*Kıdem Tazminatı — 1475 Sayılı Kanun Md. 14*):**
    - Accrues for employees with $\ge 365\text{ days}$ of seniority (including aggregated active days for seasonal staff).
    - **Dressed Gross Wage (*Giydirilmiş Brüt Ücret*):** Automatically sums Base Gross Salary + regularized monthly equivalents of continuous cash/in-kind benefits: **Hot Meal Cost (*Yemek Yardımı*)**, **Staff Shuttle Cost (*Servis Yardımı*)**, **Annual Fuel/Ramazan/Holiday Bonuses (*İkramiye / Yakacak Yardımı* divided by 12)**.

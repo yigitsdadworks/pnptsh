@@ -1,5 +1,5 @@
 /**
- * @panoptes/guest-owner-superapp
+ * @panoptesh/guest-owner-superapp
  *
  * Guest & Devremülk Owner SuperApp (APP-01..08), Lobby Kiosk (KSK-01), and Direct IBE (WEB-01..03):
  * - DirectCommissionFreeIbeController: Completed-Month child-age pricing (0..215m), 8-step hospitality waterfall, and WAN Cloud inventory lease clamping (80%).
@@ -16,10 +16,10 @@ import {
   allocateKurusWaterfall,
   HospitalityWaterfallResult,
   HospitalityWaterfallInput,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   computeCompletedMonthsAge,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 
 // ============================================================================
 // 1. DirectCommissionFreeIbeController (WEB-01..03)

@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3D: Detailed Functional, Workflow & Screen Specification — Thermal Spa, *Aile Banyoları*, Medical/FTR Clinic, Health Tourism & Recreation / Kids Club (`Depts 11, 12 & 13`)
 
 > **Scope of Step 3D (`23 Cataloged Screens across 3 Resort Wellness, Medical & Recreation Departments`):**
@@ -111,7 +111,7 @@ $$\text{State} \in \{\text{WOMEN\_ONLY}, \ \text{TRANSITION\_SWEEP\_LOCKED}, \ \
   2. **High-Temperature (`>40°C`) Thermal Contraindication Safety Flag:**
      * Allows the physician to set a `CARDIAC_HYPERTENSION_THERMAL_WARNING` flag on the patient's `PMS-09` profile/wristband, alerting lifeguards or restricting turnstile entry to extreme-heat (`>40°C`) thermal pools and saunas (`governed by EXEC-04C Policy Toggle`).
   3. **Certified External Hospital `HBYS` Adapter (`Meddata / Bizmed / e-Nabız`):**
-     * Keeps Panoptes lightweight and out of heavy hospital ERP maintenance by syncing statutory clinical diagnoses (`ICD-10`) and ministry reporting with the clinic's certified `HBYS` software via HL7/REST while Panoptes manages resort scheduling, wristbands, and folio unbundling.
+     * Keeps Panoptesh lightweight and out of heavy hospital ERP maintenance by syncing statutory clinical diagnoses (`ICD-10`) and ministry reporting with the clinic's certified `HBYS` software via HL7/REST while Panoptesh manages resort scheduling, wristbands, and folio unbundling.
 
 ### `SPA-03` — Physiotherapy & Hydrotherapy Session Execution Tablet (`Workspace`)
 * **Purpose:** Point-of-care tablet for Physiotherapists and Hydrotherapy Technicians.
@@ -189,4 +189,4 @@ $$\text{State} \in \{\text{WOMEN\_ONLY}, \ \text{TRANSITION\_SWEEP\_LOCKED}, \ \
 
 ## 5. Step 3D Verification Summary
 * **Total Screens Specified in Step 3D:** **23 / 23 Screens** (`Dept 11: 11`, `Dept 12: 4`, `Dept 13: 8`).
-* **Next File in Sequence:** [`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md) (Housekeeping Effort-Credit Dispatch, Mobile Room Execution & Configurable *Demirbaş* Audits, Industrial Laundry, Technical Services `CMMS`, Utilities, Security, Main Gate ANPR, Emergency Muster & Resort Infirmary *Revir*).
+* **Next File in Sequence:** [`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md) (Housekeeping Effort-Credit Dispatch, Mobile Room Execution & Configurable *Demirbaş* Audits, Industrial Laundry, Technical Services `CMMS`, Utilities, Security, Main Gate ANPR, Emergency Muster & Resort Infirmary *Revir*).

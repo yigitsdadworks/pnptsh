@@ -1,5 +1,5 @@
 /**
- * @panoptes/edge-api-server
+ * @panoptesh/edge-api-server
  *
  * Wave 5 Part A: Canonical Edge API Server:
  * - 31 Canonical Domain Routers with Deterministic RPC Dispatcher, Idempotency Deduplication,

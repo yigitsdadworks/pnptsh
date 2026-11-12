@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Campus Security, NFC Guard Patrols, CCTV Event Bookmarking, Electric Buggy Dispatch, Vehicle Fleet & Mandatory GSTC Stage-3 Sustainability (ESG) Engine
 
-**Document Reference:** `SPEC-PANOPTES-SEC-FLEET-ESG-018`  
+**Document Reference:** `SPEC-PANOPTESH-SEC-FLEET-ESG-018`  
 **Classification:** Core Functional, Physical Security, Campus Mobility & Environmental Compliance Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — 450,000 $m^2$ Forest Perimeter, Electric Club-Car/Buggy Fleet, VIP Transfer Vans, Snowplow Equipment & TGA/GSTC Stage-3 Sustainable Tourism Certification  
 **Competitive Benchmarks:** Guardso / TrackTik Guard Tour, ONVIF Profile S/G VMS Bookmarking, GSTC Hotel Criteria (Türkiye Sürdürülebilir Turizm Programı), Çevre Bakanlığı MoTAT / Sıfır Atık
 
@@ -13,7 +13,7 @@
 1. **Securing a 450,000 $m^2$ Forest & Thermal Campus (*Bekçi Tur, Taşeron İSG ve CCTV İşaretleme*):**
    * *Reasoning:* Narven sits inside a vast pine forest with remote geothermal pump stations, boiler houses, villa blocks, and perimeter gates. Night security guards must patrol critical checkpoints in $-10^\circ\text{C}$ winter weather; if a guard slips on ice or skips a remote thermal well house, management must know immediately. Furthermore, external maintenance contractors entering the site to service elevators or high-pressure steam boilers pose severe **6331 Sayılı İş Sağlığı ve Güvenliği (İSG)** liability if allowed into technical zones without verified SGK entry, OHS training certificates, and Work Permits (*İş İzin Belgesi*).
 2. **Campus Mobility: The Electric Buggy / Club-Car Dispatch Problem (*Kampüs İçi Ring ve Buggy Çağrı Sistemi*):**
-   * *Reasoning:* Because Narven restricts internal road traffic to preserve a pedestrian-friendly, quiet forest town environment (*Kapalı Sokaklar* & forest paths), guests checking into distant Apartment Blocks or Villas with 6 suitcases, elderly thermal cure patients, and VIPs depend on a fleet of **Electric Club-Cars / Buggies**. Relying on walkie-talkie shouting (*"Buggy 4, go to Villa 12!"*) results in 25-minute guest waits and dead buggy batteries during Friday mass turnovers. Panoptes implements an **Uber-Style Campus Buggy Dispatch & Battery Rotation Engine**.
+   * *Reasoning:* Because Narven restricts internal road traffic to preserve a pedestrian-friendly, quiet forest town environment (*Kapalı Sokaklar* & forest paths), guests checking into distant Apartment Blocks or Villas with 6 suitcases, elderly thermal cure patients, and VIPs depend on a fleet of **Electric Club-Cars / Buggies**. Relying on walkie-talkie shouting (*"Buggy 4, go to Villa 12!"*) results in 25-minute guest waits and dead buggy batteries during Friday mass turnovers. Panoptesh implements an **Uber-Style Campus Buggy Dispatch & Battery Rotation Engine**.
 3. **Mandatory Turkish GSTC Stage-3 Sustainable Tourism Certification (*Türkiye Sürdürülebilir Turizm Belgesi Zorunluluğu*):**
    * *Reasoning:* The Ministry of Culture and Tourism and TGA require all 4–5 star resorts and holiday villages to maintain **Stage-3 GSTC Sustainable Tourism Certification** as a condition of their Tourism Operating License (*Turizm İşletme Belgesi*). Auditors require auditable, per-occupied-room and per-guest-night logs of **Scope 1 & 2 Carbon Emissions ($\text{kg CO}_2\text{e}$)**, **Water Intensity ($\text{Liters / Guest-Night}$)**, **Geothermal Reinjection Ratios**, **Food Waste per Cover** (linked from Suite 8's Buffet Waste scale!), and **Zero-Waste (*Sıfır Atık*) / MoTAT Hazardous Waste Manifests**.
 
@@ -59,13 +59,13 @@ Before Security can print a temporary contractor badge or open the service barri
 2. **Digital Work Permit (*İş İzin Formu*):** High-risk tasks (`HOT_WORK_WELDING` / *Sıcak Çalışma*, `CONFINED_SPACE` / *Kapalı Alan*, `WORK_AT_HEIGHT` / *Yüksekte Çalışma*, `ELECTRICAL_LOCKOUT_TAGOUT` / *EKED*) require digital sign-off from the Technical Chief (`L2`) and OHS Specialist (*İSG Uzmanı*) on tablet before zone access is enabled on the contractor's RFID badge.
 
 ### 2.3 ONVIF / RTSP CCTV Audit-Log Video Bookmarking
-* Panoptes integrates with the resort's Network Video Recorders (NVRs) via **ONVIF Profile S / Profile G** metadata streams.
+* Panoptesh integrates with the resort's Network Video Recorders (NVRs) via **ONVIF Profile S / Profile G** metadata streams.
 * Whenever a sensitive event occurs:
   * Cashier opens physical cash drawer via `NO_SALE` or performs a `POST_FIRE_VOID`,
   * Security overrides an ANPR barrier manually (`GATE_MANUAL_OPEN`),
   * Staff opens the High-Value Lost & Found or Promissory Note (*Senet*) Vault,
   * Mini Club executes a `SECURITY_OVERRIDE_RELEASE`,
-* Panoptes writes an immutable **NVR Bookmark (`camera_id`, `event_timestamp - 15s`, `event_timestamp + 30s`)** directly into the audit log row so L3/L4 auditors can replay the exact 45-second video clip with 1 click inside the God View!
+* Panoptesh writes an immutable **NVR Bookmark (`camera_id`, `event_timestamp - 15s`, `event_timestamp + 30s`)** directly into the audit log row so L3/L4 auditors can replay the exact 45-second video clip with 1 click inside the God View!
 
 ---
 
@@ -182,7 +182,7 @@ CREATE TABLE esg_daily_sustainability_metrics (
 
 ## 6. Campus Security, Contractor *6331 İSG*, Buggy Fleet & GSTC Stage-3 ESG Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | TrackTik / GuardTek | Samsara / Uber Fleet | GreenView / EarthCheck | ElektraWeb | Panoptes Security, *6331 İSG* & GSTC ESG Engine |
+| Capability / Feature | TrackTik / GuardTek | Samsara / Uber Fleet | GreenView / EarthCheck | ElektraWeb | Panoptesh Security, *6331 İSG* & GSTC ESG Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. 450-Ha Forest/Perimeter NFC Guard Tour Checkpoint Tracking** | Yes | No | No | No | **Native (`Weatherproof NFC + Randomized Route Order`)** |
 | **2. 90-Second Accelerometer "Man-Down" Guard Immobility Alarm** | Premium Add-on | No | No | No | **Native (`Auto-Alerts Security Command + Last GPS/NFC`)** |

@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: PBX / FIAS Telephony, Call Center (CRO), Self-Service Wristband Kiosks, Apple/Google Wallet NFC Keys & Direct Booking Engine
 
-**Document Reference:** `SPEC-PANOPTES-TELEPHONY-KIOSK-015`  
+**Document Reference:** `SPEC-PANOPTESH-TELEPHONY-KIOSK-015`  
 **Classification:** Core Functional, Hardware Interface & Direct Distribution Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — Friday Mass-Turnover Lobby Kiosks, 450+ Room IP/Analog Extensions, Central Reservation & Owner Call Center  
 **Competitive Benchmarks:** Oracle FIAS (Fidelio Interface Application Specification), 3CX Hotel Module / Asterisk AMI, TAC|Wrist Kiosk, Assa Abloy Seos / Dormakaba Ambiance Apple Wallet Keys, SynXis / D-Edge Direct Booking Engine
 
@@ -77,7 +77,7 @@ The Local Edge Broker implements a native **FIAS TCP/IP & SIP AMI Server** suppo
 2. **Automated Wake-Up Calls (`WK`, `WA`, `WC`) & Safety Escalation:**
    * Guest sets wake-up time via PWA, Front Desk, or room phone IVR (`*55 + HHMM`).
    * At target time, PBX rings room and plays localized weather + thermal pool schedule greeting.
-   * **Unanswered Escalation (`Wakeup No-Answer`):** If unanswered after 60 seconds, PBX retries in 3 minutes. If the 2nd attempt fails (`WC|AS=N`), Panoptes automatically opens an **Urgent Front Desk / Bellboy Welfare Check Ticket** (*"Room 408 failed to answer 07:00 wake-up call twice — verify guest welfare"*).
+   * **Unanswered Escalation (`Wakeup No-Answer`):** If unanswered after 60 seconds, PBX retries in 3 minutes. If the 2nd attempt fails (`WC|AS=N`), Panoptesh automatically opens an **Urgent Front Desk / Bellboy Welfare Check Ticket** (*"Room 408 failed to answer 07:00 wake-up call twice — verify guest welfare"*).
 3. **Housekeeping Keypad Codes (`RU` Room Update & `PR` Minibar Posting):**
    * Maids can dial from the room phone:
      * `*901` $\rightarrow$ `CLEAN_AWAITING_INSPECTION`
@@ -155,7 +155,7 @@ CREATE TABLE pbx_wakeup_calls (
 
 ## 6. Lobby Kiosk, Digital Key, FIAS IP-PBX & Direct Booking Engine Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | Ariane / Alliants Kiosk | Assa Abloy / Salto Wallet | Mitel / Nec / Karel FIAS PBX | SynXis / D-Edge IBE | Panoptes Kiosk, Wallet, PBX & IBE Engine |
+| Capability / Feature | Ariane / Alliants Kiosk | Assa Abloy / Salto Wallet | Mitel / Nec / Karel FIAS PBX | SynXis / D-Edge IBE | Panoptesh Kiosk, Wallet, PBX & IBE Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Dual-Hopper Motorized MIFARE DESFire EV3 Wristband Dispenser** | Keycard Only | Keycard Only | No | No | **Native (`Hopper A: Adult Band, Hopper B: Child Band`)** |
 | **2. Optical MRZ + NFC Chip (`ICAO 9303`) Kiosk Identity Verification** | Yes | No | No | No | **Native (`Desko/Regula + fn_tckn_is_valid + Face Match`)**|
@@ -173,7 +173,7 @@ CREATE TABLE pbx_wakeup_calls (
 1. **`EVENT_CHECKIN` $\rightarrow$ `FIAS GI (Guest In)`:** Unlocks internal campus dialing, sets room display name (`or Pseudonym if INCOGNITO_ALIAS_MODE`), and schedules welcome voicemail/screen greeting.
 2. **`EVENT_WAKEUP_SCHEDULED` $\rightarrow$ `FIAS WR (Wakeup Request)`:**
    * Attempt 1 (`T = 00:00`): Rings room SIP extension for 45 seconds + plays localized weather/breakfast audio prompt.
-   * Attempt 2 (`T + 03:00`): If unanswered, rings room extension + triggers parallel push alarm on `Panoptes Super-App`.
+   * Attempt 2 (`T + 03:00`): If unanswered, rings room extension + triggers parallel push alarm on `Panoptesh Super-App`.
    * Attempt 3 (`T + 06:00`): If still unanswered, **automatically spawns a High-Priority `WAKEUP_NO_ANSWER_WELFARE_CHECK` task (`OPS-03`)** on the nearest Bellboy / Floor Supervisor's mobile device (critical for elderly FTR patients or guests catching early flights!).
 3. **`EVENT_EMERGENCY_DIAL` (`112 / 911 / 999 / 7777 Revir`):**
    * SIP B2BUA connects the call with zero delay while simultaneously firing a flashing red popup on `OPS-12` (Security Command) and `GX-04` (*Revir* Nurse Station) showing `Caller Apartment #B3-204`, `Occupant Names & Ages`, and `Known Medical Conditions`, and automatically holding the building elevator at the ground floor for the stretcher team!

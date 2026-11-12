@@ -2,21 +2,21 @@ import { describe, it, expect } from 'vitest';
 import {
   computeThreeMarginAndSixComponentVariance,
   ThreeMarginVarianceInput,
-  PanoptesPlaneService,
+  PanopteshPlaneService,
   computeDomainSeparatedHmac,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 import {
   Decimal,
   toDecimal,
   Money,
   computeThreeDateFxSplit,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 import {
   HOSPITALITY_STRUCTURAL_ALLOWLIST,
   PROHIBITED_EXPORT_KEYWORDS,
   validateStructuralExportPayload,
   extractKeyTokens,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-Margin Variance (`tests/wave_8_intelligence_planes.test.ts`)', () => {
   // ===========================================================================
@@ -196,11 +196,11 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
   });
 
   // ===========================================================================
-  // 3. Panoptes Frontier Encoded Structural Plane: k >= 5 & Dominance Suppression
+  // 3. Panoptesh Frontier Encoded Structural Plane: k >= 5 & Dominance Suppression
   // ===========================================================================
   describe('Frontier Encoded Plane: Cohort Benchmark k >= 5 & (p, q) Dominance Gate', () => {
     it('suppresses cohort benchmark when distinct peer installations < 5', () => {
-      const res = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const res = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 4,
         peerVolumeShares: [0.3, 0.3, 0.2, 0.2],
       });
@@ -212,7 +212,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('suppresses cohort benchmark when single property contributes > 50% volume', () => {
-      const res = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const res = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.52, 0.15, 0.15, 0.10, 0.08],
       });
@@ -224,7 +224,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('suppresses cohort benchmark when top-2 properties contribute > 75% volume', () => {
-      const res = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const res = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.45, 0.35, 0.10, 0.05, 0.05], // 0.45 + 0.35 = 0.80 > 0.75
       });
@@ -236,7 +236,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('approves cohort benchmark when k >= 5 and no property violates (p, q) dominance', () => {
-      const res = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const res = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.30, 0.25, 0.20, 0.15, 0.10], // top 1 = 0.30 <= 0.50, top 2 = 0.55 <= 0.75
       });
@@ -316,7 +316,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
         },
       };
 
-      const stageRes = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stageRes = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-TEST-001',
         installationId: 'INST-BOLU-NARVEN',
         payload: validPayload,
@@ -342,7 +342,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
         },
       };
 
-      const stageRes = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stageRes = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-POISON-001',
         installationId: 'INST-BOLU-NARVEN',
         payload: poisonedPayload,
@@ -373,7 +373,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
         },
       };
 
-      const stageRes = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stageRes = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-UNREG-001',
         installationId: 'INST-BOLU-NARVEN',
         payload: unregisteredPayload,
@@ -391,7 +391,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
   // ===========================================================================
   describe('Byte-for-Byte SHA256 Approval & Wire Transmission', () => {
     it('refuses transmission if human inspector sign-off is missing', () => {
-      const stagedRow = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagedRow = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-APPR-001',
         installationId: 'INST-BOLU-NARVEN',
         payload: {
@@ -410,7 +410,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
         stagedAt: new Date(),
       });
 
-      const transmitRes = PanoptesPlaneService.approveAndTransmitStructuralExport(
+      const transmitRes = PanopteshPlaneService.approveAndTransmitStructuralExport(
         stagedRow,
         stagedRow.canonicalPayloadText,
         null, // No inspector!
@@ -421,7 +421,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('aborts transmission if wire payload differs from staged SHA256 by even a single byte', () => {
-      const stagedRow = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagedRow = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-APPR-002',
         installationId: 'INST-BOLU-NARVEN',
         payload: {
@@ -443,7 +443,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
       // Tampered wire payload (e.g. appended space or altered value)
       const tamperedWirePayload = stagedRow.canonicalPayloadText + ' ';
 
-      const transmitRes = PanoptesPlaneService.approveAndTransmitStructuralExport(
+      const transmitRes = PanopteshPlaneService.approveAndTransmitStructuralExport(
         stagedRow,
         tamperedWirePayload,
         'usr-cpa-auditor-1',
@@ -455,7 +455,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('approves and transmits when byte-for-byte SHA256 matches and inspector signs off', () => {
-      const stagedRow = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagedRow = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-APPR-003',
         installationId: 'INST-BOLU-NARVEN',
         payload: {
@@ -474,7 +474,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
         stagedAt: new Date(),
       });
 
-      const transmitRes = PanoptesPlaneService.approveAndTransmitStructuralExport(
+      const transmitRes = PanopteshPlaneService.approveAndTransmitStructuralExport(
         stagedRow,
         stagedRow.canonicalPayloadText,
         'usr-cpa-auditor-1',
@@ -492,7 +492,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
   describe('Two-Hop Quarantine & Maker-Checker Isolation', () => {
     it('blocks self-approval when requestedByUserId equals reviewedByUserId', () => {
       expect(() => {
-        PanoptesPlaneService.convertRecommendationToProposal({
+        PanopteshPlaneService.convertRecommendationToProposal({
           recommendationId: 'REC-REV-001',
           proposalActionKey: 'PRICING_PUBLISH_RATE',
           requestedByUserId: 'usr-revenue-manager-1',
@@ -504,7 +504,7 @@ describe('Root Step 7 Verification Suite 2: Wave 8 Intelligence Planes & Three-M
     });
 
     it('converts recommendation to proposal with PENDING_HUMAN_APPROVAL under distinct Maker-Checker actors', () => {
-      const proposal = PanoptesPlaneService.convertRecommendationToProposal({
+      const proposal = PanopteshPlaneService.convertRecommendationToProposal({
         recommendationId: 'REC-REV-002',
         proposalActionKey: 'PRICING_PUBLISH_RATE',
         requestedByUserId: 'usr-analyst-1',

@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3F: Detailed Functional, Workflow & Screen Specification — Executive Governance, Operational Finance (`Logo REST API` Bridge), Workforce / *Puantaj*, Guest & Owner Digital Channels & Direct Commerce (`Depts 01, 16, 17, 18 & 20`)
 
 > **Scope of Step 3F (`59 Cataloged Screens across 5 Enterprise, Financial, Workforce & Digital Departments`):**
@@ -12,14 +12,14 @@
 
 ## 1. Cross-Cluster Architectural Rules (`Logo REST API`, Multi-VKN & Cutover Physics)
 
-### 1.1 The 5 Ironclad `Panoptes <-> Logo REST API` 2-Way Integration Laws
+### 1.1 The 5 Ironclad `Panoptesh <-> Logo REST API` 2-Way Integration Laws
 Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhasebe`, `e-Defter`, official bank statement reconciliation, monthly tax declarations) and official statutory payroll remain in **`Logo`** indefinitely, `FIN-01`, `FIN-02`, `FIN-05`, `FIN-12A`, `WMS-03/08`, and `HR-03A` communicate with `Logo` automatically over the **2-Way `Logo REST API`** (`zero manual XML/Excel file shuffling`) under five strict invariants:
 1. **Idempotent Operational Voucher Push + 2-Way `Logo` Bank-Wire, Overhead & Advance-Ceiling Pull:**
-   * Every outbound Panoptes accounting voucher (`Mahsup Fişi`), invoice, or `Cari` mutation carries a deterministic **`panoptes_ext_ref_uid`** idempotency key (`using Query-Before-Retry if an HTTP timeout occurs so network retries never create duplicate vouchers in Logo`).
-   * Before pushing any adjustment voucher, `FIN-01` queries `Logo`'s **`e-Defter` Closed-Period Lock Timestamp (`e_defter_locked_until_date`)**; if the original transaction date falls inside a locked `e-Defter` month, Panoptes automatically posts the adjustment into the earliest open accounting period as a statutory Prior-Period Adjustment Voucher.
-   * **2-Way Pull from `Logo REST API`:** Because `Logo` owns official bank accounts (`102 Bankalar`) and bank statement (`MT940 / CAMT.053`) reconciliation, Panoptes **pulls verified incoming bank wire collections (`Cari Banka Havale / EFT Tahsilatları`) directly from `Logo REST API`** into `FIN-05` (City Ledger), `PMS-02-DEP` (Reservation Deposits), `TS-05` (*Senet* Early Wire Recall), and `TS-08B` (HOA *Aidat*), alongside summarized `Logo`-only overhead expenses, monthly `Bordro Tahakkuk` departmental payroll totals, and employee `max_advance_limit_try` ceilings (`for HR-03A`).
+   * Every outbound Panoptesh accounting voucher (`Mahsup Fişi`), invoice, or `Cari` mutation carries a deterministic **`panoptesh_ext_ref_uid`** idempotency key (`using Query-Before-Retry if an HTTP timeout occurs so network retries never create duplicate vouchers in Logo`).
+   * Before pushing any adjustment voucher, `FIN-01` queries `Logo`'s **`e-Defter` Closed-Period Lock Timestamp (`e_defter_locked_until_date`)**; if the original transaction date falls inside a locked `e-Defter` month, Panoptesh automatically posts the adjustment into the earliest open accounting period as a statutory Prior-Period Adjustment Voucher.
+   * **2-Way Pull from `Logo REST API`:** Because `Logo` owns official bank accounts (`102 Bankalar`) and bank statement (`MT940 / CAMT.053`) reconciliation, Panoptesh **pulls verified incoming bank wire collections (`Cari Banka Havale / EFT Tahsilatları`) directly from `Logo REST API`** into `FIN-05` (City Ledger), `PMS-02-DEP` (Reservation Deposits), `TS-05` (*Senet* Early Wire Recall), and `TS-08B` (HOA *Aidat*), alongside summarized `Logo`-only overhead expenses, monthly `Bordro Tahakkuk` departmental payroll totals, and employee `max_advance_limit_try` ceilings (`for HR-03A`).
 2. **Single E-Document Issuer (`ETTN` Lock & Gapless 3-Character Fiscal Series Partitioning):**
-   * Operational sales documents (`e-Fatura, e-Arşiv, e-Adisyon, e-İrsaliye`) issued by Panoptes at Front Desk (`PMS-06`), POS (`FNB-01`), or City Ledger (`FIN-05`) are formalized once with GİB/Special Integrator using **dedicated 3-character GİB fiscal series prefixes per channel and VKN** (`e.g., EFO2026... for Facility Edge Front Desk, WEB2026... for Online Direct IBE, LGO2026... reserved exclusively for Logo-issued back-office invoices`) so series numbers never collide.
+   * Operational sales documents (`e-Fatura, e-Arşiv, e-Adisyon, e-İrsaliye`) issued by Panoptesh at Front Desk (`PMS-06`), POS (`FNB-01`), or City Ledger (`FIN-05`) are formalized once with GİB/Special Integrator using **dedicated 3-character GİB fiscal series prefixes per channel and VKN** (`e.g., EFO2026... for Facility Edge Front Desk, WEB2026... for Online Direct IBE, LGO2026... reserved exclusively for Logo-issued back-office invoices`) so series numbers never collide.
    * Every formalized document is pushed to `Logo REST API` carrying its locked 36-character **`GİB ETTN UUID`** and `ALREADY_SENT_TO_GIB = TRUE` flag so `Logo` posts the accounting voucher without ever re-transmitting a duplicate invoice to GİB.
 3. **Clean `Cari` Master Boundary:**
    * Transient B2C hotel guests and Day-Pass visitors never bloat `Logo` with hundreds of thousands of one-time `120` cards; they map to consolidated *Muhtelif Müşteriler* accounts (`by currency/segment`).
@@ -96,13 +96,13 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 * **Purpose:** Visual WYSIWYG template designer for Registration Cards, Folios, `e-Fatura / e-Arşiv` layouts, *Devremülk* Pre-Information & Contracts (`TS-03`), Activity Waivers (`GX-03`), `BEO` sheets (`PMS-13B`), and WhatsApp/SMS/Email notifications across `TR, EN, DE, RU, and AR (RTL)`.
 
 ### `EXEC-10` — Legacy Data Import, Alpha Shadow-Replay & Beta Cutover Studio (`Workspace`)
-* **Purpose:** Orchestrates the risk-free transition from `ElektraWeb` to Panoptes at **Narven** (and future hotel clients).
+* **Purpose:** Orchestrates the risk-free transition from `ElektraWeb` to Panoptesh at **Narven** (and future hotel clients).
 * **3-Phase Cutover Engine:**
   1. **`Phase 1 — Master Crosswalk & Historical Import`:** Imports `ElektraWeb` room/category codes, rate plans, B2B Tour Operator contracts, Golden Guest & *Devremülk* Owner profiles, future OTB reservations, open City Ledger (`AR`) invoices, and warehouse stock lots; maps GL accounts to `Logo REST API`.
-  2. **`Phase 2 — Alpha Shadow-Replay Parity Verifier`:** Replays historical/daily `ElektraWeb` reservations, TO vouchers (`Fiyat Kontrol`), package splits, and Night Audit runs inside Panoptes, outputting an automated **Penny-by-Penny Parity Diff Report** until discrepancy $= 0.00$.
+  2. **`Phase 2 — Alpha Shadow-Replay Parity Verifier`:** Replays historical/daily `ElektraWeb` reservations, TO vouchers (`Fiyat Kontrol`), package splits, and Night Audit runs inside Panoptesh, outputting an automated **Penny-by-Penny Parity Diff Report** until discrepancy $= 0.00$.
   3. **`Phase 3 — Overnight Beta Cutover & Mid-Stay (IN-HOUSE) Folio Transfer`:**
      * On Beta Cutover Night (`immediately after the final ElektraWeb Night Audit`), ingests all currently checked-in **`IN-HOUSE` Reservations**:
-     * Transfers accumulated pre-cutover folio charges as a verified `Brought-Forward Opening Balance Line` per window (`preserving prior ÖKC / deposit references`), adopts active `KBS` arrival states (`so checkout on Day+2 sends a valid KBS departure notice without re-sending arrival`), and reconciles the **Cutover Trial Balance (`ElektraWeb Closing Guest + City + Deposit Ledger == Panoptes Opening Ledger`)**.
+     * Transfers accumulated pre-cutover folio charges as a verified `Brought-Forward Opening Balance Line` per window (`preserving prior ÖKC / deposit references`), adopts active `KBS` arrival states (`so checkout on Day+2 sends a valid KBS departure notice without re-sending arrival`), and reconciles the **Cutover Trial Balance (`ElektraWeb Closing Guest + City + Deposit Ledger == Panoptesh Opening Ledger`)**.
 
 ### `EXEC-11` — `KVKK / GDPR` Privacy, `VERBİS`, Crypto-Shredding & Retention Console (`Workspace`)
 * **Purpose:** Manages `VERBİS` data-processing inventories, Turkish-region data residency compliance (`KVKK Art. 9`), Data Subject Access / Anonymization Requests (`DSAR`, destroying the subject's `EXEC-05` envelope encryption key to crypto-shred personal PII while preserving immutable statutory tax/KBS records for their `VUK 5-year / TTK 10-year` retention period), and `İYS` consent synchronization.
@@ -130,14 +130,14 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
      * Displays real-time departmental revenue, direct payroll (`from HR-03B + Logo pull`), cost of sales (`from WMS-08`), controllable expenses, and Undistributed Operating Expenses (`A&G, IT, Sales & Marketing, Property Ops & Maintenance, Utilities`) down to **`GOP` and `GOPPAR`**, with 1-click drill-down to source folios/vouchers.
   2. **Daily `TCMB` FX Rate Manager:** Automatically fetches Central Bank (`TCMB`) daily exchange rates at `15:30` (`applying the prior business day's 15:30 TCMB buying rate for current-day statutory invoicing`), maintains historical FX tables for *Kur Farkı* calculations, and pushes approved daily rates to `PMS-06`.
   3. **Automated 2-Way `Logo REST API` Sync Monitor:**
-     * **Outbound Push Queue (`Idempotent via panoptes_ext_ref_uid & e-Defter Lock Verified`):** Daily Night Audit revenue/collection vouchers (`post PMS-10-IA sign-off`), **Month-End Straddle-Stay Revenue Accruals** (`accruing earned nights up to Month-End 23:59:59 with automatic Day-1 Ters Kayıt reversal`), and `150/740` stock summary vouchers.
+     * **Outbound Push Queue (`Idempotent via panoptesh_ext_ref_uid & e-Defter Lock Verified`):** Daily Night Audit revenue/collection vouchers (`post PMS-10-IA sign-off`), **Month-End Straddle-Stay Revenue Accruals** (`accruing earned nights up to Month-End 23:59:59 with automatic Day-1 Ters Kayıt reversal`), and `150/740` stock summary vouchers.
      * **Inbound 2-Way Pull from `Logo REST API`:** Pulls verified **`Cari` Bank Wire Collections (`102 Banka Havale / EFT Tahsilatları`)**, `Logo`-only overhead expenses, monthly `Bordro Tahakkuk` statutory payroll totals per department cost center, and employee `max_advance_limit_try` ceilings.
 
 ### `FIN-02` — E-Document (`e-Fatura, e-Arşiv, e-İrsaliye, e-Adisyon`) & Multi-VKN Routing Hub (`Workspace`)
 * **Purpose:** Central fiscal document router and Special Integrator monitor (`Sovos, Uyumsoft, Logo e-Logo, QNB eFinans, EDM`).
 * **Core Capabilities:**
   * **Multi-VKN Routing & Gapless Fiscal Series Matrix:** Maps each resort profit center/outlet to its owning legal entity tax ID (`Hotel OpCo VKN, Devremülk Co VKN, 634 KMK Site Yönetimi / Mgmt Co, Clinic VKN, Commercial Tenant VKN`), enforces distinct 3-character GİB series prefixes (`Edge vs. Cloud vs. Logo Direct`), and automatically generates **`136 <-> 336` Inter-Company Clearing Vouchers** whenever a guest charges another VKN's outlet to a dedicate folio window.
-  * **Locked GİB `ETTN` Export to `Logo REST API`:** Every outbound `e-Fatura / e-Arşiv` formalized by Panoptes is pushed to `Logo REST API` with its locked GİB `ETTN` so `Logo` posts the ledger entry without duplicate GİB transmission.
+  * **Locked GİB `ETTN` Export to `Logo REST API`:** Every outbound `e-Fatura / e-Arşiv` formalized by Panoptesh is pushed to `Logo REST API` with its locked GİB `ETTN` so `Logo` posts the ledger entry without duplicate GİB transmission.
   * **Inbound Commercial `e-Fatura` 8-Day & `e-İrsaliye Yanıtı` 7-Day Workbench:** Lists incoming vendor/corporate `Ticari e-Fatura` and `e-İrsaliye` documents (`routing supplier invoices to WMS-03 for 3-Way Match, dock delivery notes to WMS-02 for e-İrsaliye Yanıtı, and buyer return e-İade invoices to PMS-05-HIST`), with countdown alerts before the statutory GİB auto-acceptance window expires.
 
 ### `FIN-12` — General Cashier (*Ana Kasa*): House Floats, Shift Drop Verification & Bank Deposit (`Workspace`)
@@ -184,7 +184,7 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 
 ### `FIN-17` — Commercial Retail Tenant Leasing (`Models A / B / C`) & Clearing Console (`Workspace`)
 * **Purpose:** Manages third-party shops, hair salons, photo studios, markets, and boutiques operating along the resort's retail arcade (*Kapalı Sokaklar / Çarşı*):
-  * **`Model A (Independent Tenant VKN + Room-Charge Clearing)`:** Guest taps their hotel wristband at a third-party shop; the shop issues its own fiscal receipt under its own VKN while Panoptes records the guest folio entry strictly as a non-fiscal financial collection pass-through (`is_non_fiscal_passthrough = TRUE`, `window_purpose = 'TENANT_VKN_PASS_THROUGH'`, `0% KDV` so `Hotel OpCo` never double-taxes revenue) and settles with the tenant (`minus a configured clearing/handling fee %`) via `136 / 336`.
+  * **`Model A (Independent Tenant VKN + Room-Charge Clearing)`:** Guest taps their hotel wristband at a third-party shop; the shop issues its own fiscal receipt under its own VKN while Panoptesh records the guest folio entry strictly as a non-fiscal financial collection pass-through (`is_non_fiscal_passthrough = TRUE`, `window_purpose = 'TENANT_VKN_PASS_THROUGH'`, `0% KDV` so `Hotel OpCo` never double-taxes revenue) and settles with the tenant (`minus a configured clearing/handling fee %`) via `136 / 336`.
   * **`Model B (Resort VKN Consignment / Concession)`:** Resort rings the sale under the Resort VKN and credits the operator their revenue-share % upon incoming commission invoice.
   * **`Model C (Base Minimum Rent vs. % Turnover Rent + TS-09 Utilities)`:** Bills monthly fixed lease rent (`CPI/TÜFE indexed`), compares against declared/POS turnover % rent, appends `TS-09` electricity/water/heating sub-meter charges (`via utility_sub_meter_reading.lease_id`), and pushes the tenant `e-Fatura` to `Logo REST API`.
 
@@ -214,7 +214,7 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
   * Flags late arrivals, early departures, missed punches, and unapproved post-shift stays; routes overtime requests to the Department Head for explicit sign-off (`Carry to Denkleştirme Hour Bank` vs. `Approve Paid Overtime`), and feeds live on-property staff presence to **`SEC-05` Emergency Evacuation Muster**.
 
 ### `HR-03A` — Monthly Payroll Input, Salary Advance (*Avans*) & `Logo Bordro` Export (`Workspace`)
-* **Purpose:** Month-end payroll preparation console bridging Panoptes operational HR with **`Logo Bordro Plus / Mikro`** via `Logo REST API`.
+* **Purpose:** Month-end payroll preparation console bridging Panoptesh operational HR with **`Logo Bordro Plus / Mikro`** via `Logo REST API`.
 * **Core Capabilities:**
   * Consolidates locked monthly *Puantaj* (`Normal Days, Weekend Working, Public/Bayram Holiday Working, Approved Overtime Hours, Paid/Unpaid Leaves, and SGK Sick-Leave e-Rapor deductions`).
   * **Zero-Salary-PII Mid-Month Advance (*Maaş Avansı*) Ceiling Pulled from `Logo REST API`:** To keep individual employee base salaries strictly inside `Logo Bordro`, `HR-03A` **pulls only the pre-computed `max_advance_limit_try` ceiling per employee (`e.g., 50% of earned-to-date net pay net of statutory İcra garnishments`) from `Logo REST API`**, allowing employees to request advances (`via HR-12 ESS App`) and disbursing approved advances via bank/cash (`FIN-12`).
@@ -251,7 +251,7 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
     3. **Spa Therapist Treatment & Retail Commissions (`from SPA-06`)**
     4. **Timeshare Sales Rep & OPC Commissions (`from TS-14`)**
     5. **F&B Outlet Tip-Pool Point Distributions (`from FNB-07` — funded from the non-KDV `TIP_LIABILITY` clearing account and distributed by role point weights: Captain, Waiter, Komi, Kitchen, Steward)**
-  * **Clean Boundary with `Logo Bordro` (`Zero Tax-Bracket Duplication`):** Panoptes never computes progressive Turkish income-tax brackets (`15%..40%`), cumulative tax bases, or Stamp Tax inside `HR-07`; instead, `HR-07` exports each employee's validated variable pay as a structured **`(Employee TCKN, Logo Earning Code, Amount, Basis = GROSS | NET_TO_GROSS)`** line via `Logo REST API` so `Logo Bordro` executes all statutory gross-up (*Netten Brüte*), `SGK`, and `Muhtasar` calculations.
+  * **Clean Boundary with `Logo Bordro` (`Zero Tax-Bracket Duplication`):** Panoptesh never computes progressive Turkish income-tax brackets (`15%..40%`), cumulative tax bases, or Stamp Tax inside `HR-07`; instead, `HR-07` exports each employee's validated variable pay as a structured **`(Employee TCKN, Logo Earning Code, Amount, Basis = GROSS | NET_TO_GROSS)`** line via `Logo REST API` so `Logo Bordro` executes all statutory gross-up (*Netten Brüte*), `SGK`, and `Muhtasar` calculations.
 
 ### `HR-12` — Employee Self-Service (`ESS`) & Micro-Training (`LMS`) Mobile App (`Drawer / Mode in HR-01 & HR-10`)
 * **Purpose:** Smartphone PWA for all resort staff to view their weekly shift schedule (`HR-01`), shuttle bus times (`HR-04`), *Denkleştirme* & annual leave balances (`HR-11`), transparent tip/commission statements (`HR-07`), submit mid-month Salary Advance requests (`HR-03A`), and complete 3-minute video SOP onboarding quizzes.
@@ -259,7 +259,7 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 ### `HR-08` — Employee Exit, Access Revocation & Asset Clearance Console (`Drawer / Mode in HR-10`)
 * **Purpose:** Decouples immediate operational security/asset clearance from statutory severance calculation in `Logo Bordro`.
 * **1-Click Parallel Exit Workflow:**
-  1. **Instant Access Kill-Switch:** Immediately revokes Panoptes login (`EXEC-07`), POS PIN (`FNB-01`), and staff MIFARE door/turnstile/`Kale Kilit` badge (`SEC-04`).
+  1. **Instant Access Kill-Switch:** Immediately revokes Panoptesh login (`EXEC-07`), POS PIN (`FNB-01`), and staff MIFARE door/turnstile/`Kale Kilit` badge (`SEC-04`).
   2. **Departmental Clearance Checklist:** Verifies return of physical Master Keys (`SEC-04`), Uniforms (`OPS-04`), Staff Tablet/Radio (`HR-10`), and *Lojman* Room Key & Bed Inspection (`HR-04`).
   3. **`Logo Bordro` Final Settlement Handoff:** Pushes final worked hours, unused annual leave balance, and unreturned asset deductions to `Logo REST API` for statutory *Kıdem / İhbar Tazminatı* and *İbraname* calculation.
 
@@ -341,20 +341,20 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 * **Key Functions:** Sends personalized 1-tap web/WhatsApp offers (`APP-07`) for **Paid Room/Villa Category Upgrades (`checking live Lock-Off availability on PMS-01`)**, **Early Check-In / Late Check-Out**, **Private Family Bath Suite (*Aile Banyosu*) Pre-Booking (`SPA-05`)**, **VIP Cabanas (`GX-06`)**, and **Airport Transfers (`GX-11`)**, routing accepted requests directly into the respective operational queues.
 
 ### Property IT Operations & Law No. `5651` Check-In Auth Webhook (`Integrated in EXEC-06A/B`)
-* **Clean Boundary:** Rather than reinventing a standalone cryptographic network firewall, Panoptes provides a real-time **Check-In / Checkout Authentication Webhook & Captive Portal Bridge** into the resort's existing **Law No. `5651` Hotspot Appliance (`Ruijie / FortiGate / Mikrotik / GlassWire / Coslat`)**, authenticating guests seamlessly via `Room Number + Birthdate/Passport` or `Day-Pass QR` and immediately revoking Wi-Fi sessions upon `PMS-03-OUT` checkout.
+* **Clean Boundary:** Rather than reinventing a standalone cryptographic network firewall, Panoptesh provides a real-time **Check-In / Checkout Authentication Webhook & Captive Portal Bridge** into the resort's existing **Law No. `5651` Hotspot Appliance (`Ruijie / FortiGate / Mikrotik / GlassWire / Coslat`)**, authenticating guests seamlessly via `Room Number + Birthdate/Passport` or `Day-Pass QR` and immediately revoking Wi-Fi sessions upon `PMS-03-OUT` checkout.
 
 ---
 
 ## 7. Complete Step 3 Master Verification Summary (`STEP_3A` through `STEP_3F`)
 
-Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
+Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
 
 | Specification File | Covered Departments | Total Screens Detailed |
 | :--- | :--- | :--- |
-| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
-| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
-| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
-| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
-| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
-| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
+| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
+| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
+| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
+| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
+| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
+| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
 | **TOTAL ACROSS STEP 3 (`3A–3F`)** | **All 20 Departments (`Depts 01–20`)** | **`192 / 192 Cataloged Screens` (`100% Coverage`)** |

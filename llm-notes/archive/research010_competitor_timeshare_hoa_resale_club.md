@@ -1,6 +1,6 @@
 # Research 010: Global & Turkish Timeshare, Vacation Club, Secondary Resale, HOA General Assembly & Sales Floor Functional Specification
 
-**Platform:** Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`)  
+**Platform:** Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`)  
 **Flagship Deployment Target:** Narven Termal Kasaba (Bolu, Türkiye) — Mixed-Use Thermal Resort, Deeded Devremülk (1/52 & 1/26 Fractional Shares), Vacation Club Points Overlay, and Toplu Yapı Site Management  
 **Document Scope:** Exhaustive functional architecture, data models, statutory Turkish compliance (*634 Sayılı Kat Mülkiyeti Kanunu* & *6502 Sayılı Tüketicinin Korunması Hakkında Kanun*), mathematical calculation engines, screen-by-screen operational workflows, edge-case rules, and reporting catalogs across 6 core enterprise domains.
 
@@ -34,7 +34,7 @@ Legend:
 - **◐ Partial / Workaround:** Basic table support or requires manual overrides/custom scripts.
 - **❌ Absent:** Not supported natively.
 
-| # | Capability / Functional Domain | SPI Orange | RDP | Viewpoint | Merlin | ElektraWeb Devremülk | Apsiyon / Senyonet | **Panoptes Target** |
+| # | Capability / Functional Domain | SPI Orange | RDP | Viewpoint | Merlin | ElektraWeb Devremülk | Apsiyon / Senyonet | **Panoptesh Target** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A** | **Ownership & Inventory Structures** | | | | | | | |
 | 1 | Fixed Week (`Sabit Dönem` 1–52 + 53rd Leap Week) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | **✅ Native** |
@@ -107,7 +107,7 @@ Legend:
 
 ### 2.1 Core Ownership & Inventory Typologies
 
-Panoptes supports a hybrid multi-layered inventory architecture where a single physical villa/apartment (`Bağımsız Bölüm`) at Narven Termal Kasaba can simultaneously host traditional deeded fixed-week owners, floating seasonal owners, and Vacation Club Points members.
+Panoptesh supports a hybrid multi-layered inventory architecture where a single physical villa/apartment (`Bağımsız Bölüm`) at Narven Termal Kasaba can simultaneously host traditional deeded fixed-week owners, floating seasonal owners, and Vacation Club Points members.
 
 ```mermaid
 flowchart TD
@@ -143,7 +143,7 @@ flowchart TD
   - **Red / High Season (`Kırmızı Dönem`):** Summer July–August + Peak Autumn/Winter Thermal Weeks.
   - **White / Shoulder Season (`Beyaz Dönem`):** May–June, September–October.
   - **Blue / Value Season (`Mavi Dönem`):** November (non-holiday), March–April.
-- **Dynamic Hijri Holiday Calendar Engine:** Because Ramazan and Kurban Bayramı shift backward by ~11 days each Gregorian year, a fixed ISO week (e.g., Week 24) may coincide with Kurban Bayramı one year and ordinary summer two years later. Panoptes includes a **Hijri Holiday Overlay Engine** that flags whether a specific Week $W$ in Year $Y$ intersects an official Turkish religious/national holiday, adjusting Floating Band eligibility and Points charts automatically.
+- **Dynamic Hijri Holiday Calendar Engine:** Because Ramazan and Kurban Bayramı shift backward by ~11 days each Gregorian year, a fixed ISO week (e.g., Week 24) may coincide with Kurban Bayramı one year and ordinary summer two years later. Panoptesh includes a **Hijri Holiday Overlay Engine** that flags whether a specific Week $W$ in Year $Y$ intersects an official Turkish religious/national holiday, adjusting Floating Band eligibility and Points charts automatically.
 
 #### 2.1.3 Biennial (`İki Yılda Bir`) & Triennial (`Üç Yılda Bir`) Ownerships
 - **Biennial Odd-Year (`Tek Yıl Devremülk`):** Owner holds a `1/104` title deed share (or `0.5` week equivalent) granting usage rights only in odd calendar years ($2025, 2027, 2029\dots$).
@@ -157,7 +157,7 @@ flowchart TD
 
 ### 2.2 Points-Based Vacation Club Overlay & Valuation Grid
 
-Drawing from **Hilton Grand Vacations (HGV ClubPoints)**, **Marriott Vacation Club (Abound Club Points)**, and **Disney Vacation Club (DVC Vacation Points)**, Panoptes implements a **Dual-Ledger Deeded + Points Architecture**. Every owner retains their underlying legal Turkish title deed share (`Tapu Hissesi`), while opting into the **Narven Vacation Club Overlay**.
+Drawing from **Hilton Grand Vacations (HGV ClubPoints)**, **Marriott Vacation Club (Abound Club Points)**, and **Disney Vacation Club (DVC Vacation Points)**, Panoptesh implements a **Dual-Ledger Deeded + Points Architecture**. Every owner retains their underlying legal Turkish title deed share (`Tapu Hissesi`), while opting into the **Narven Vacation Club Overlay**.
 
 #### 2.2.1 Annual Points Conversion Formula & Seasonal Unit Chart
 Each physical unit type $u$, view/location category $v$, and season band $s$ has an established **Weekly Points Value** $P_{\text{week}}(u, v, s)$, broken down across the 7 nights of the week into daily weights $w_d$ (where $\sum_{d=1}^{7} w_d = 1.00$):
@@ -253,7 +253,7 @@ Every Club member's point ledger is partitioned into discrete **Point Buckets** 
 5. **`CURRENT_YEAR_POINTS` (`Cari Yıl Puanları`):** Standard annual allocation for Use Year $Y$.
 
 #### 2.4.2 Banking (`Puan Erteleme / Gelecek Yıla Aktarma`) Rules & Deadlines
-To prevent all owners from dumping unused points in December when no calendar weeks remain to absorb them, Panoptes enforces a **Tiered Banking Cutoff Schedule** (modeled on DVC/HGV):
+To prevent all owners from dumping unused points in December when no calendar weeks remain to absorb them, Panoptesh enforces a **Tiered Banking Cutoff Schedule** (modeled on DVC/HGV):
 
 | Window Before End of Use Year | Max % of Annual Allotment Bankable | Banking Fee (Standard / Silver / Gold / Platinum) |
 | :--- | :---: | :--- |
@@ -300,7 +300,7 @@ Modeled directly on **HGV Open Season** and **RDP Bonus Time**:
   - **Owner Must Occupy (`Bizzat Konaklama Şartı`):** Guest Certificates are strictly prohibited on Open Season cash bookings to prevent owners from arbitraging discounted rooms onto Airbnb/Sahibinden.
 
 #### 2.5.2 Guest Certificates (`Misafir Sertifikası`) & Anti-Commercial Enforcement
-Under **KMK Madde 59**, deeded owners have the statutory right to let third parties use their deeded period unless restricted by club rules on non-deeded points/bonus stays. Panoptes separates **Deeded Home Week Guest Usage** from **Club Points / Exchange Guest Usage**:
+Under **KMK Madde 59**, deeded owners have the statutory right to let third parties use their deeded period unless restricted by club rules on non-deeded points/bonus stays. Panoptesh separates **Deeded Home Week Guest Usage** from **Club Points / Exchange Guest Usage**:
 - **Workflow (`Misafir Sertifikası Düzenleme`):**
   1. Owner selects an existing confirmed reservation in the Owner Portal or Mobile App and clicks **"Assign Guest (`Misafir Tanımla`)"**.
   2. Owner enters Primary Guest's Full Name, T.C. Kimlik / Passport Number, Mobile Phone, Email, and accompanying family members.
@@ -323,25 +323,25 @@ Narven Termal Kasaba connects to global exchange clearinghouses—primarily **RC
 ```mermaid
 sequenceDiagram
     participant Owner as Timeshare Owner (Portal/App)
-    participant Panoptes as Panoptes Exchange Gate Engine
+    participant Panoptesh as Panoptesh Exchange Gate Engine
     participant Accounting as HOA Yıldat & Senet Ledger
     participant RCI as RCI / II / 7Across API (B2B)
-    participant PMS as Panoptes Front Office PMS
+    participant PMS as Panoptesh Front Office PMS
 
-    Owner->>Panoptes: Request Spacebank Deposit (Contract #10492, Year 2027 Week 30)
-    Panoptes->>Accounting: Check 4-Point Financial & Legal Clearance
-    Accounting-->>Panoptes: 1. Year 2027 Yıldat Paid? (YES)<br/>2. Overdue Senet/Mortgage? (NO)<br/>3. Existing Reservation/Lock? (NO)<br/>4. Legal Lien/İcra? (NO)
-    Panoptes->>PMS: Place Inventory Hold (Status: SPACEBANK_DEPOSITED_RCI)
-    Panoptes->>RCI: Transmit Deposit Payload (ResortID, UnitType, Week 30, CheckInDate, MemberRCI_ID)
-    RCI-->>Panoptes: Confirm Deposit + Return Assigned TPU (e.g., 32 Trading Power Units)
-    Panoptes->>Owner: Update Portal with RCI Deposit Confirmation & 32 TPU Balance
+    Owner->>Panoptesh: Request Spacebank Deposit (Contract #10492, Year 2027 Week 30)
+    Panoptesh->>Accounting: Check 4-Point Financial & Legal Clearance
+    Accounting-->>Panoptesh: 1. Year 2027 Yıldat Paid? (YES)<br/>2. Overdue Senet/Mortgage? (NO)<br/>3. Existing Reservation/Lock? (NO)<br/>4. Legal Lien/İcra? (NO)
+    Panoptesh->>PMS: Place Inventory Hold (Status: SPACEBANK_DEPOSITED_RCI)
+    Panoptesh->>RCI: Transmit Deposit Payload (ResortID, UnitType, Week 30, CheckInDate, MemberRCI_ID)
+    RCI-->>Panoptesh: Confirm Deposit + Return Assigned TPU (e.g., 32 Trading Power Units)
+    Panoptesh->>Owner: Update Portal with RCI Deposit Confirmation & 32 TPU Balance
     Note over RCI,PMS: Later: Inbound RCI Guest Books Week 30 at Narven
-    RCI->>Panoptes: Inbound Exchange Manifest Webhook / Batch XML (Guest Name, RCI Cert #)
-    Panoptes->>PMS: Auto-Create Reservation Mapped to Spacebanked Inventory + Attach Utility/Energy Fee Folio
+    RCI->>Panoptesh: Inbound Exchange Manifest Webhook / Batch XML (Guest Name, RCI Cert #)
+    Panoptesh->>PMS: Auto-Create Reservation Mapped to Spacebanked Inventory + Attach Utility/Energy Fee Folio
 ```
 
 #### 3.1.1 The 5-Point Spacebanking Verification Gate (`RCI/II Depozito Onay Kalkanı`)
-When an owner initiates a deposit of their week into RCI, Interval International, or 7Across (either via the Owner Portal or requested through RCI's call center via B2B verification feed), Panoptes executes an automated **5-Point Validation Gate** before releasing the week:
+When an owner initiates a deposit of their week into RCI, Interval International, or 7Across (either via the Owner Portal or requested through RCI's call center via B2B verification feed), Panoptesh executes an automated **5-Point Validation Gate** before releasing the week:
 1. **Maintenance Fee Clearance (`Yıldat Ödeme Kontrolü`):** The annual maintenance fee (*Yıldat*) for the specific usage year being deposited **must be 100% paid in full**. If depositing a future year (e.g., depositing 2028 week in 2026), the owner must pay an **Estimated Advance *Yıldat*** just like Points Borrowing.
 2. **Mortgage / *Senet* Delinquency Check (`Vadesi Geçmiş Senet Kontrolü`):** Owner must have zero overdue promissory notes (*vadesi geçmiş protestolu/gecikmiş senet*) > 15 days past due.
 3. **Unencumbered Usage Right Check:** The interval must not already be converted to ClubPoints, split, rented in the Rental Pool, or listed on the Secondary Resale Marketplace.
@@ -358,7 +358,7 @@ In RCI Weeks, every deposited week is assigned **Deposit Trading Power (`Depozit
 2. **Unit Size & Private Thermal Amenities:** A `3+1 Thermal Villa` carries higher TPU than a `1+0 Studio`.
 3. **Resort Crown Rating:** RCI Gold Crown / Silver Crown status and guest comment-card housekeeping/hospitality scores.
 4. **RCI Time-of-Deposit Sliding Scale (`Erken Yatırma Çarpanı`):**
-   Panoptes displays an interactive **TPU Retention Countdown Bar** in the Owner Portal so owners see exactly how much trading power they lose by waiting to deposit:
+   Panoptesh displays an interactive **TPU Retention Countdown Bar** in the Owner Portal so owners see exactly how much trading power they lose by waiting to deposit:
 
 | Days Prior to Check-In Date | % of Maximum Deposit Trading Power Retained | Operational Status |
 | :--- | :---: | :--- |
@@ -369,28 +369,28 @@ In RCI Weeks, every deposited week is assigned **Deposit Trading Power (`Depozit
 | **30 Days to 15 Days** | **60%** of Base TPU | Distressed Short-Notice Deposit |
 | **14 Days or Less** | **45%** of Base TPU (or Blocked by Resort) | Emergency Deposit Only |
 
-- **TPU Back-Loading (Viewpoint-Style Integration):** When RCI returns the confirmed deposit webhook, Panoptes stores `assigned_tpu`, `deposit_credit_remaining`, and `deposit_expiration_date` directly inside the Owner Profile so Front Desk and Owner Relations agents can advise the owner on combined deposits (`TPU Birleştirme`) and exchange power.
+- **TPU Back-Loading (Viewpoint-Style Integration):** When RCI returns the confirmed deposit webhook, Panoptesh stores `assigned_tpu`, `deposit_credit_remaining`, and `deposit_expiration_date` directly inside the Owner Profile so Front Desk and Owner Relations agents can advise the owner on combined deposits (`TPU Birleştirme`) and exchange power.
 
 #### 3.2.2 Interval International (II) Travel Demand Index (TDI) & Request-First vs Deposit-First
-Unlike RCI's pure Deposit-First model, Interval International supports two distinct workflows in Panoptes:
+Unlike RCI's pure Deposit-First model, Interval International supports two distinct workflows in Panoptesh:
 - **Deposit-First (`Önce Yatır Sonra Ara`):** Inventory immediately transfers to II (`STATUS = SPACEBANK_DEPOSITED_II`), and the owner receives a 2-year replacement certificate.
 - **Request-First (`Önce Talep Et Eşleşince Yatır`):**
   - The owner places an ongoing exchange search request with II *without* surrendering their Narven week yet.
-  - Panoptes places a **Soft Exchange Hold (`STATUS = II_REQUEST_FIRST_SOFT_HOLD`)** on the owner's Narven week.
-  - If II finds a match 90+ days before check-in, II calls the Panoptes API to convert the Soft Hold into a Hard Deposit (`SPACEBANK_DEPOSITED_II`). If no match is found by the cutoff date, the Soft Hold automatically releases and the owner retains their Narven stay.
+  - Panoptesh places a **Soft Exchange Hold (`STATUS = II_REQUEST_FIRST_SOFT_HOLD`)** on the owner's Narven week.
+  - If II finds a match 90+ days before check-in, II calls the Panoptesh API to convert the Soft Hold into a Hard Deposit (`SPACEBANK_DEPOSITED_II`). If no match is found by the cutoff date, the Soft Hold automatically releases and the owner retains their Narven stay.
 
 #### 3.2.3 Bulk Spacebanking (`Toplu Envanter Depozitosu`)
 For floating weeks or Developer/HOA-owned inventory, Resort Management can execute a **Bulk Spacebank Allocation** 12–18 months in advance:
 - Management selects 50 floating intervals across specific week numbers and pushes them to RCI/II in bulk.
-- When individual floating-week owners later request to deposit their week into RCI, Panoptes automatically **assigns the owner to one of the pre-deposited Bulk Bank slots**, giving the owner 100% early-deposit TPU even if the owner requested the deposit at 6 months out!
+- When individual floating-week owners later request to deposit their week into RCI, Panoptesh automatically **assigns the owner to one of the pre-deposited Bulk Bank slots**, giving the owner 100% early-deposit TPU even if the owner requested the deposit at 6 months out!
 
 ---
 
 ### 3.3 Inbound Exchange Guest Manifest & On-Site Fee Collection
 
 #### 3.3.1 Automated Inbound Exchange Manifest Import (`Gelen Değişim Misafiri Aktarımı`)
-- Panoptes polls and receives webhook feeds from RCI, II, and 7Across every 15 minutes (plus supports manual CSV/XML manifest upload for offline partner clubs).
-- For every inbound confirmation, Panoptes:
+- Panoptesh polls and receives webhook feeds from RCI, II, and 7Across every 15 minutes (plus supports manual CSV/XML manifest upload for offline partner clubs).
+- For every inbound confirmation, Panoptesh:
   1. Matches the inbound confirmation against the underlying `spacebank_deposit_id` (ensuring 1-to-1 inventory reconciliation so an RCI guest never overbooks owner inventory).
   2. Creates or updates a Guest Profile tagged as `GUEST_TYPE = INBOUND_EXCHANGE_RCI / II / 7ACROSS`.
   3. Sends an automated bilingual (TR/EN/DE/RU) **Pre-Arrival Welcome & Resort Rules Packet** with thermal pool dress-code/health rules and online check-in link.
@@ -406,7 +406,7 @@ For floating weeks or Developer/HOA-owned inventory, Resort Management can execu
 
 ### 3.4 Internal Member-to-Member Direct Swap Engine (`Kulüp İçi Doğrudan Dönem Takas Pazarı`)
 
-Why should two Narven owners pay RCI $299\text{ USD}$ in exchange fees each ($598\text{ USD}$ total) when Owner A (who owns Week 28 in July) simply wants to swap with Owner B (who owns Week 6 in February)? Panoptes includes a native **Internal Direct Swap Bulletin Board & Matching Engine**:
+Why should two Narven owners pay RCI $299\text{ USD}$ in exchange fees each ($598\text{ USD}$ total) when Owner A (who owns Week 28 in July) simply wants to swap with Owner B (who owns Week 6 in February)? Panoptesh includes a native **Internal Direct Swap Bulletin Board & Matching Engine**:
 
 1. **Swap Request Posting (`Takas İlanı Oluşturma`):**
    - Owner A selects their upcoming confirmed week (`2027 Week 28, 2+1 Suite, Red Season`) and posts a Swap Request specifying desired target criteria:
@@ -415,13 +415,13 @@ Why should two Narven owners pay RCI $299\text{ USD}$ in exchange fees each ($59
      - *Swap Mode:* **Instant Auto-Match (`Otomatik Eşleşme`)** or **Offer & Approval (`Teklif Usulü`)**.
 2. **Double-Coincidence & Triangular Matching Algorithm (`İkili ve Üçlü Takas Eşleştirme Motoru`):**
    - **Direct 2-Way Match ($A \leftrightarrow B$):** Owner A wants Week 6 and offers Week 28; Owner B owns Week 6 and wants Week 28.
-   - **Triangular 3-Way Match ($A \rightarrow B \rightarrow C \rightarrow A$):** When direct 2-way matches don't exist, Panoptes runs a daily directed-graph cycle detection algorithm (depth $\le 3$):
+   - **Triangular 3-Way Match ($A \rightarrow B \rightarrow C \rightarrow A$):** When direct 2-way matches don't exist, Panoptesh runs a daily directed-graph cycle detection algorithm (depth $\le 3$):
      - Owner A gives Week 28 to Owner B;
      - Owner B gives Week 6 to Owner C;
      - Owner C gives Week 34 to Owner A!
 3. **Escrow Execution & Internal Swap Fee (`Takas Kesinleştirme`):**
    - Both/all parties must have **100% paid *Yıldat*** for the swapped year.
-   - Upon mutual digital confirmation (via OTP), Panoptes atomically swaps the `occupant_owner_id` on the reservations (leaving the underlying title deeds untouched—only the *single-year usage right* is swapped) and charges a modest **Internal Club Swap Fee** (e.g., $1,200\text{ TRY}$ per party—85% cheaper than external exchange networks, while generating 100% high-margin fee revenue for Narven!).
+   - Upon mutual digital confirmation (via OTP), Panoptesh atomically swaps the `occupant_owner_id` on the reservations (leaving the underlying title deeds untouched—only the *single-year usage right* is swapped) and charges a modest **Internal Club Swap Fee** (e.g., $1,200\text{ TRY}$ per party—85% cheaper than external exchange networks, while generating 100% high-margin fee revenue for Narven!).
    - If swapping across unequal Season Bands or Unit Sizes (e.g., White Season `1+1` swapping into Red Season `2+1`), the system calculates the **ClubPoints Delta** and requires the upgrading owner to transfer the exact point difference (or pay the official per-point cash equalization tariff) as part of the atomic transaction.
 
 ---
@@ -435,7 +435,7 @@ In both the US/European timeshare industry and the Turkish *devremülk* sector (
 2. **Price Floor Collapse & Sales Floor Cannibalization:** Owners listing distressed weeks on unregulated classified sites (*Sahibinden.com*, Facebook groups) at 30% of developer retail price undercut the resort's active front-line sales gallery.
 3. **Uncollected HOA Arrears on Title Transfers (`Borçlu Tapu Devri Riski`):** Under Turkish land registry (*Tapu Sicil Müdürlüğü*) practice, a deeded fractional share (`Müşterek Mülkiyet Payı + Devremülk İrtifakı`) can theoretically be transferred at the Tapu office between Seller and Buyer without the Land Registry officer checking the resort's internal HOA *Yıldat* ledger—leaving the resort chasing the former owner or litigating joint liability with the new owner.
 
-Panoptes solves all three problems via a **Resort-Controlled Secondary Resale Marketplace, Automated *Borcu Yoktur* Clearance Gate, Right of First Refusal (ROFR) Engine, and Statutory Inheritance (*Veraset*) Workflow**.
+Panoptesh solves all three problems via a **Resort-Controlled Secondary Resale Marketplace, Automated *Borcu Yoktur* Clearance Gate, Right of First Refusal (ROFR) Engine, and Statutory Inheritance (*Veraset*) Workflow**.
 
 ---
 
@@ -471,7 +471,7 @@ flowchart LR
 ### 4.3 Contract & Title Deed Transfer Workflow (`İkinci El Tapu ve Sözleşme Devir Süreci`)
 
 #### Step 1: Automated *Borcu Yoktur* (No-Debt Clearance Certificate) Gate
-Before a transfer file (`Devir Dosyası`) can advance to contract signing or Tapu transfer, the **Panoptes Clearance Engine** executes a mandatory 7-ledger sweep on the Seller's account:
+Before a transfer file (`Devir Dosyası`) can advance to contract signing or Tapu transfer, the **Panoptesh Clearance Engine** executes a mandatory 7-ledger sweep on the Seller's account:
 1. **HOA Operating Maintenance Fee Ledger (`Cari İşletme Aidatı / Yıldat`):** Balance must be $0.00\text{ TRY}$ (including any accrued KMK 5%/month late penalties).
 2. **HOA Reserve / Capital Assessment Ledger (`Demirbaş ve Yatırım Avansı`):** All accrued capital installments must be paid.
 3. **Sub-Metered Stay Utility Ledger (`Konaklama Elektrik/Su/Isınma Sayaç Borcu`):** Zero unpaid meter balances.
@@ -482,21 +482,21 @@ Before a transfer file (`Devir Dosyası`) can advance to contract signing or Tap
    - If the Seller has already borrowed next year's points or deposited next year's week into RCI, the system flags `ENCUMBERED_FUTURE_USAGE` and forces an automatic **Usage Proration Adjustment** in the closing settlement statement.
 7. **Legal / Execution Lien Check (`Haciz / İhtiyati Tedbir / İcra Dosyası Kontrolü`):** Must have no active legal freeze.
 
-Once all 7 checks pass, Panoptes generates a **Time-Stamped, QR-Verifiable *Borcu Yoktur ve Devir Uygunluk Belgesi*** valid for **15 calendar days**.
+Once all 7 checks pass, Panoptesh generates a **Time-Stamped, QR-Verifiable *Borcu Yoktur ve Devir Uygunluk Belgesi*** valid for **15 calendar days**.
 
 #### Step 2: Right of First Refusal (`Önalım / Şufa Hakkı`) Evaluation Timer
 - **Legal Nuance in Turkish Devremülk Law (KMK Madde 63 & TMK Madde 732):**
   - Because Turkish *devremülk* is established as an easement (*devremülk irtifakı*) tied to a co-ownership share (*müşterek mülkiyet payı*) of an independent unit, statutory co-owner pre-emption (*yasal önalım / şufa hakkı* under TMK m. 732) among the 52 co-owners of the same unit would create chaos if any of the other 51 owners sued every time a week was sold.
   - Therefore, best-practice Turkish *Devremülk Sözleşmesi* (recorded in the Tapu *Beyanlar Hanesi* per KMK m. 60–61) **waives individual co-owner statutory şufa claims** among the 52 fractional co-owners, while establishing a **Contractual Right of First Refusal (`Sözleşmesel Önalım Hakkı - ROFR`)** in favor of the Resort Developer / Management Company for Club Membership and Inventory Integrity!
-- **Panoptes ROFR Workflow & Countdown Timer:**
-  1. When Seller and Buyer submit a signed Resale Purchase Agreement (`İkinci El Satış Ön Protokolü`) with declared price $P_{\text{resale}}$, Panoptes starts a **15-Business-Day ROFR Countdown Timer** on the Inventory Director's dashboard.
+- **Panoptesh ROFR Workflow & Countdown Timer:**
+  1. When Seller and Buyer submit a signed Resale Purchase Agreement (`İkinci El Satış Ön Protokolü`) with declared price $P_{\text{resale}}$, Panoptesh starts a **15-Business-Day ROFR Countdown Timer** on the Inventory Director's dashboard.
   2. **Automated ROFR Decision Matrix:**
      - System compares $P_{\text{resale}}$ against the **Current Net Inventory Buyback Threshold** $V_{\text{ROFR}}(u, s)$ (typically $35\%–45\%$ of current retail sales floor price for high-demand Red/Super-Red weeks, or $15\%–25\%$ for Blue weeks).
      - **If $P_{\text{resale}} \le V_{\text{ROFR}}(u, s)$:** System highlights **`RECOMMEND_EXERCISE_ROFR (BUY BACK)`** in green, showing the instant arbitrage margin if bought back at $P_{\text{resale}}$ and resold on the Sales Floor at retail!
      - **If $P_{\text{resale}} > V_{\text{ROFR}}(u, s)$:** System highlights **`RECOMMEND_WAIVE_ROFR`** and generates the **ROFR Waiver Certificate (`Önalım Hakkından Feragat Belgesi`)**.
 
 #### Step 3: *Tapu Harcı*, Administrative Transfer Fee & Settlement Ledger (`Devir Masraf ve Harç Hesaplama`)
-Panoptes calculates and tracks the complete closing settlement sheet between Seller, Buyer, Resort, and Government:
+Panoptesh calculates and tracks the complete closing settlement sheet between Seller, Buyer, Resort, and Government:
 - **Statutory Turkish Title Deed Fee (`Tapu Harcı`):**
   - Current statutory rate: **$4\%$ of declared transfer value** ($2\%$ Seller + $2\%$ Buyer, or $4\%$ Buyer by agreement), assured to be not less than the Municipal Property Tax Value (`Belediye Emlak Vergisi Rayiç Değeri` pro-rated by the `1/52` share).
   - Plus **Tapu Döner Sermaye Harcı** (revolving fund fee per transaction).
@@ -504,7 +504,7 @@ Panoptes calculates and tracks the complete closing settlement sheet between Sel
   - Billed by Resort Management to cover contract re-issuance, smart-card re-encoding, welcome kit, and legal archive registration (configurable, e.g., $7,500\text{ TRY} + \text{KDV}$, or waived if purchased through the Official Resort Resale Desk where the resort earns a $10\%–15\%$ brokerage commission).
 - **WebTapu Integration Packet:**
   - Generates the exact step-by-step **WebTapu (`webtapu.tkgm.gov.tr`) Application Guide** for the Seller, pre-filling the exact `Taşınmaz Numarası (TAKBiS ID)`, `Hisse Pay/Payda` (e.g., `1/52` or `7/364`), declared price, and Buyer T.C. Kimlik Number.
-  - Once the new *Tapu Senedi* (with QR verification) is uploaded, Panoptes atomically:
+  - Once the new *Tapu Senedi* (with QR verification) is uploaded, Panoptesh atomically:
     1. Terminates the Seller's active contract (`STATUS = TRANSFERRED_OUT_RESALE`),
     2. Creates the Buyer's new contract (`STATUS = ACTIVE_SECONDARY_OWNER`) linked to the historical unit/period chain,
     3. Re-assigns all future reservations/points from the effective transfer date.
@@ -532,10 +532,10 @@ flowchart TD
 2. **Joint Liability vs Practical Usage (`Müteselsil Sorumluluk ve Ortak Temsilci`):**
    - **Legal Rule (TMK m. 641 & KMK):** Under *Elbirliği Mülkiyeti*, heirs are **jointly and severally liable (`müteselsilen sorumlu`)** for HOA *Yıldat* debts, and cannot exercise individual rights without unanimous consent or an appointed representative.
    - **Mandatory Common Representative Appointment (`Ortak Temsilci Atama` — KMK Madde 31):**
-     - Panoptes sends an automated digital signature packet to all $k$ heirs requesting them to designate **one (1) Common Representative (`Miras Ortaklığı Temsilcisi`)** among themselves.
+     - Panoptesh sends an automated digital signature packet to all $k$ heirs requesting them to designate **one (1) Common Representative (`Miras Ortaklığı Temsilcisi`)** among themselves.
      - Once signed by the heirs, only the designated Common Representative can book the week, issue Guest Certificates, or vote the unit's share at the HOA General Assembly.
 3. **Co-Heir Usage Rotation & Split Billing Option (`Mirasçılar Arası Yıllık Rotasyon ve Paylı Faturalama`):**
-   - If the heirs convert to shared ownership (*Paylı Mülkiyet*) and wish to share the devremülk across years (e.g., 3 siblings inheriting a 1-week Red Season `2+1`), Panoptes supports a **Co-Heir Multi-Year Rotation Schedule**:
+   - If the heirs convert to shared ownership (*Paylı Mülkiyet*) and wish to share the devremülk across years (e.g., 3 siblings inheriting a 1-week Red Season `2+1`), Panoptesh supports a **Co-Heir Multi-Year Rotation Schedule**:
      - Year 2026 assigned to Sibling 1; Year 2027 assigned to Sibling 2; Year 2028 assigned to Sibling 3.
      - Billing can be configured either as **100% Billed to Active Year Occupant Heir** or **Split Pro-Rata ($1/3$ each annually)** while retaining joint legal liability notification on overdue balances.
 
@@ -544,13 +544,13 @@ flowchart TD
 ### 4.5 Deedback / Graceful Exit (`İade / Tasfiye`) & Contract Upgrade / Reload (`Üst Tipe Geçiş`)
 
 #### 4.5.1 Contract Upgrade / Trade-In Equity Calculator (`Üst Tipe / Üst Döneme Geçiş Hesaplama Motoru`)
-When an existing owner upgrades (e.g., trading in a `1+1 White Season` week purchased 4 years ago to buy a `3+1 Red Season Thermal Villa`), Panoptes provides an auditable **Upgrade Equity Migration Calculator**:
+When an existing owner upgrades (e.g., trading in a `1+1 White Season` week purchased 4 years ago to buy a `3+1 Red Season Thermal Villa`), Panoptesh provides an auditable **Upgrade Equity Migration Calculator**:
 
 $$\text{Net Upgrade Payable} = P_{\text{NewRetail}} - \text{ UpgradePromotionalDiscount} - E_{\text{TradeInCredit}} + B_{\text{RemainingOldLoan}} + D_{\text{UnpaidYıldat}}$$
 
 Where the **Trade-In Equity Credit ($E_{\text{TradeInCredit}}$)** is configurable by Sales Management under one of three valuation policies:
 1. **Nominal TRY Paid-In Equity Policy (`Ödenen TL Ana Para Mahsubu`):** Credits $100\%$ of principal paid on the original contract.
-2. **Inflation / Gold / USD-Indexed Equity Policy (`TÜFE veya Döviz Endeksli Değer Koruma`):** Critical in high-inflation Turkish macroeconomic environments! Because a contract bought in 2020 for $80,000\text{ TRY}$ has appreciated significantly in nominal TRY terms, Panoptes indexes the original principal paid by a configurable **Loyalty Appreciation Multiplier** (e.g., $75\%$ of the current Developer List Price of the traded-in `1+1 White Season` unit), making the owner feel rewarded for their early investment while requiring a minimum **Net New Cash Injection (`Minimum Ek Nakit Katkı Oranı`, e.g., $\ge 35\%$ of new contract price)** to qualify for the upgrade!
+2. **Inflation / Gold / USD-Indexed Equity Policy (`TÜFE veya Döviz Endeksli Değer Koruma`):** Critical in high-inflation Turkish macroeconomic environments! Because a contract bought in 2020 for $80,000\text{ TRY}$ has appreciated significantly in nominal TRY terms, Panoptesh indexes the original principal paid by a configurable **Loyalty Appreciation Multiplier** (e.g., $75\%$ of the current Developer List Price of the traded-in `1+1 White Season` unit), making the owner feel rewarded for their early investment while requiring a minimum **Net New Cash Injection (`Minimum Ek Nakit Katkı Oranı`, e.g., $\ge 35\%$ of new contract price)** to qualify for the upgrade!
 3. **Simultaneous Title Swap (`Eşzamanlı Tapu Takas / İade ve Yeni Tescil`):** The old contract is placed in `UPGRADE_PENDING_SURRENDER` status and returns to Developer Sellable Inventory the moment the deed swap is completed.
 
 #### 4.5.2 Hardship Deedback / Graceful Exit Program (`Zorunlu Hallerde Sözleşme İade / Tasfiye Programı`)
@@ -574,7 +574,7 @@ In a normal 100-unit residential apartment building, there are 100 owners (`Kat 
 - Under KMK Madde 31, **each independent unit (`Bağımsız Bölüm`) has one (1) full vote** in the General Assembly (or weight proportional to *Arsa Payı* where applicable), and the 52 co-owners of a single unit (`Paydaşlar`) must either:
   1. Vote via a **Unit/Period Representative (`Bağımsız Bölüm / Dönem Temsilcisi`)**, OR
   2. Cast fractional votes ($1/52$ vote per weekly share) that aggregate at the `Bağımsız Bölüm` and `Blok` level into the **Toplu Yapı Temsilciler Kurulu (Master Assembly of Representatives)** per KMK Madde 69!
-- Panoptes natively models **both** direct fractional *Arsa Payı* voting AND two-tier **Blok / Ünite Temsilcisi $\rightarrow$ Toplu Yapı Temsilciler Kurulu** governance.
+- Panoptesh natively models **both** direct fractional *Arsa Payı* voting AND two-tier **Blok / Ünite Temsilcisi $\rightarrow$ Toplu Yapı Temsilciler Kurulu** governance.
 
 ---
 
@@ -594,19 +594,19 @@ flowchart TD
 #### 5.2.1 Notice Dispatch (`Çağrı Mektubu ve Gündem Tebligatı`)
 - **Statutory Deadlines (KMK Madde 29):**
   - Must be dispatched at least **15 days prior** to the meeting date, stating the exact Agenda (`Gündem`), Date, Hour, and Location of the **First Meeting (`Birinci Toplantı`)**, AND—in case quorum is not reached—the exact Date, Hour, and Location of the **Second Meeting (`İkinci Toplantı`)**.
-  - **Statutory Interval Rule:** The time between the First Meeting and the Second Meeting **cannot be less than 7 days** and cannot exceed 15 days. Panoptes validates `second_meeting_date - first_meeting_date BETWEEN 7 AND 15 DAYS` at creation.
+  - **Statutory Interval Rule:** The time between the First Meeting and the Second Meeting **cannot be less than 7 days** and cannot exceed 15 days. Panoptesh validates `second_meeting_date - first_meeting_date BETWEEN 7 AND 15 DAYS` at creation.
 - **Multi-Channel Proof-of-Delivery Tracking (`Tebligat İspat Takibi`):**
   - Generates merged PDFs with PTT Barcode integration (`PTT İadeli Taahhütlü Posta Listesi`), Registered Electronic Mail (`KEP`), wet-signature hand-delivery manifest (`İmza Karşılığı Elden Tebliğ Listesi`), and informational SMS/Email/App push notifications.
 
 #### 5.2.2 Digital & Physical Proxy (`Vekaletname`) Registration & Statutory KMK Madde 31 Cap Engine
-When an owner cannot attend in person and appoints a proxy (`Vekil`), Panoptes enforces every clause of **634 Sayılı KMK Madde 31** in real time:
+When an owner cannot attend in person and appoints a proxy (`Vekil`), Panoptesh enforces every clause of **634 Sayılı KMK Madde 31** in real time:
 
 1. **Statutory Proxy Cap Calculation (`KMK m.31 Vekalet Sınırı Motoru`):**
    - Let $N_{\text{total}}$ be the total number of voting units/shares in the assembly:
    - **Case 1 ($N_{\text{total}} \le 40$):** One person may act as proxy for **at most 2 owners** (`MAX_PROXY_VOTES = 2`).
    - **Case 2 ($N_{\text{total}} > 40$):** One person may not represent more than **$5\%$ ($1/20$) of the total votes** via proxy:
      $$\text{Max Proxy Votes per Person} = \left\lfloor 0.05 \times N_{\text{total}} \right\rfloor$$
-   - **Real-Time Hard Block (`Aşım Engelleme`):** As proxies are scanned at the registration desk or uploaded via the Owner Portal (with e-Devlet/OTP verification or wet-signature scan), Panoptes maintains a live counter `proxy_votes_held[person_tc_id]`. The moment assigning one more proxy to `person_tc_id` would exceed $\lfloor 0.05 \times N_{\text{total}} \rfloor$, the system throws **`KMK_MADDE_31_PROXY_CAP_EXCEEDED`** and requires designating an alternate proxy holder!
+   - **Real-Time Hard Block (`Aşım Engelleme`):** As proxies are scanned at the registration desk or uploaded via the Owner Portal (with e-Devlet/OTP verification or wet-signature scan), Panoptesh maintains a live counter `proxy_votes_held[person_tc_id]`. The moment assigning one more proxy to `person_tc_id` would exceed $\lfloor 0.05 \times N_{\text{total}} \rfloor$, the system throws **`KMK_MADDE_31_PROXY_CAP_EXCEEDED`** and requires designating an alternate proxy holder!
 
 2. **Statutory Self-Ownership Vote Cap (`KMK m.31 1/3 Öz Mülkiyet Oy Sınırı`):**
    - When the Developer or an institutional investor still owns a large block of unsold intervals (e.g., $45\%$ of the resort), KMK Madde 31 dictates that regardless of how many units a single owner owns, **no single owner may cast more than one-third ($1/3 \approx 33.33\%$) of all votes** based on their own ownership (`Kesirler göz önüne alınmaz` — fractions disregarded):
@@ -614,10 +614,10 @@ When an owner cannot attend in person and appoints a proxy (`Vekil`), Panoptes e
 
 3. **Conflict-of-Interest Vote Disqualification (`KMK m.31 Oydan Yoksunluk Kuralı`):**
    - On agenda items concerning the **Release of Management (`Yönetim Kurulunun İbrası`)**, Audit Report approval, or filing a lawsuit against a specific Board Member/Owner, KMK Madde 31 strictly prohibits the Manager/Board Members (and their proxies) from voting on their own discharge.
-   - When the Assembly Chair switches the active ballot to an `IBRA_VOTE` agenda item, Panoptes **automatically zeroes out the voting weight of the Board Members' self-owned shares** for that specific resolution!
+   - When the Assembly Chair switches the active ballot to an `IBRA_VOTE` agenda item, Panoptesh **automatically zeroes out the voting weight of the Board Members' self-owned shares** for that specific resolution!
 
 #### 5.2.3 Quorum & Resolution Majority Rules (`Toplantı ve Karar Yeter Sayıları`)
-Panoptes automatically selects the required statutory threshold based on the Resolution Type (`Karar Türü`):
+Panoptesh automatically selects the required statutory threshold based on the Resolution Type (`Karar Türü`):
 
 | Resolution Category (`Karar Konusu`) | Statutory KMK Basis | Required Quorum / Majority Formula |
 | :--- | :--- | :--- |
@@ -630,7 +630,7 @@ Panoptes automatically selects the required statutory threshold based on the Res
 | **Change of Building Purpose / Addition of New Floors** | KMK Madde 24 & 44 | **$100\%$ Unanimity (`Oybirliği`)** of all owners |
 
 #### 5.2.4 Digital *Karar Defteri* (Resolution Book), Dissenting Opinions & *Denetim Kurulu* Portal
-- **Live Dissenting Vote Capture (`Muhalefet Şerhi Kaydı`):** Under KMK Madde 33, only an owner who attended the meeting and voted **Against (`Red / Muhalif`)** a resolution within 1 month (or an absent owner within 1 month of notification / 6 months max) has standing to file an annulment suit (`Kararın İptali Davası`). Panoptes records the exact timestamp, voter identity, and written *Muhalefet Şerhi* text for every `NO` vote onto the *Hazirun ve Oylama Cetveli*.
+- **Live Dissenting Vote Capture (`Muhalefet Şerhi Kaydı`):** Under KMK Madde 33, only an owner who attended the meeting and voted **Against (`Red / Muhalif`)** a resolution within 1 month (or an absent owner within 1 month of notification / 6 months max) has standing to file an annulment suit (`Kararın İptali Davası`). Panoptesh records the exact timestamp, voter identity, and written *Muhalefet Şerhi* text for every `NO` vote onto the *Hazirun ve Oylama Cetveli*.
 - **Notarized *Karar Defteri* Print & e-Signature Integration:** Generates the formal General Assembly Minutes (`Genel Kurul Toplantı Tutanağı`) formatted for pasting/printing into the notarized physical *Karar Defteri* or signing via Turkish Qualified Electronic Signature (`Nitelikli Elektronik İmza - NES`).
 - ***Denetim Kurulu* (Audit Board) Read-Only Portal:** Elected HOA Auditors (`Denetçiler`) receive a dedicated read-only audit dashboard with drill-down access to every bank transaction, vendor invoice PDF, procurement tender comparison, and *Yıldat* collection aging report to prepare their quarterly/annual *Denetim Raporu* (KMK m. 41).
 
@@ -638,7 +638,7 @@ Panoptes automatically selects the required statutory threshold based on the Res
 
 ### 5.3 Operating Budget (*İşletme Projesi*) vs Reserve Fund (*Demirbaş / Yenileme Fonu*) Accounting
 
-Under **KMK Madde 20 & 37** and Turkish Uniform Chart of Accounts (*Tek Düzen Hesap Planı*), Panoptes enforces strict dual-fund accounting between operational expenses and capital reserve funds:
+Under **KMK Madde 20 & 37** and Turkish Uniform Chart of Accounts (*Tek Düzen Hesap Planı*), Panoptesh enforces strict dual-fund accounting between operational expenses and capital reserve funds:
 
 | Accounting Dimension | Operating Budget (`İşletme Projesi / Cari Yıldat`) | Capital Reserve & Renovation Fund (`Demirbaş / Yenileme Fonu`) |
 | :--- | :--- | :--- |
@@ -660,12 +660,12 @@ In a thermal resort town like **Narven Termal Kasaba** (located in Bolu, where w
 - If all stay utilities are socialized 100% into the fixed annual *Yıldat*, responsible owners subsidize wasteful owners, and total resort energy costs skyrocket by 35%–50%.
 - Conversely, in Türkiye's devremülk sector, many contracts specify that **Common Area Utilities (`Ortak Alan Giderleri`) are covered by *Yıldat***, while **In-Unit Stay Consumption (`Daire İçi Elektrik, Soğuk Su, Termal Sıcak Su ve Kalorimetre Isınma Tüketimi`)** is billed based on **actual meter readings between Check-In and Check-Out** (or billed for usage exceeding a complimentary baseline quota)!
 
-#### 5.4.2 Panoptes Stay-Based Sub-Metering Architecture (Smart M-Bus/AMR + Mobile OCR Manual Fallback)
+#### 5.4.2 Panoptesh Stay-Based Sub-Metering Architecture (Smart M-Bus/AMR + Mobile OCR Manual Fallback)
 
 ```mermaid
 sequenceDiagram
     participant FrontDesk as Front Desk / Self Check-In
-    participant PMS as Panoptes Reservation & Folio Engine
+    participant PMS as Panoptesh Reservation & Folio Engine
     participant MeterHub as Smart Meter Gateway (M-Bus / LoRaWAN / Modbus)
     participant HKApp as Housekeeping / Technical Mobile App (OCR)
     participant Folio as Guest/Owner Stay Folio (Window 2)
@@ -692,7 +692,7 @@ For any stay $s$ in unit $u$ from check-in timestamp $t_{\text{in}}$ to check-ou
 
 $$\Delta Q_m = \text{Index}_{m}(t_{\text{out}}) - \text{Index}_{m}(t_{\text{in}})$$
 
-Panoptes supports **4 Configurable Contract Utility Billing Modes (`Sözleşme Enerji Faturalama Modelleri`)** selectable per contract series/vintage:
+Panoptesh supports **4 Configurable Contract Utility Billing Modes (`Sözleşme Enerji Faturalama Modelleri`)** selectable per contract series/vintage:
 
 1. **Mode 1 — Pure Pass-Through Consumption (`Tam Sayaç Tüketim Modeli`):**
    - Occupant pays exact consumption $\Delta Q_m \times \text{UnitTariff}_m$ for all 4 meters at check-out.
@@ -707,7 +707,7 @@ Panoptes supports **4 Configurable Contract Utility Billing Modes (`Sözleşme E
 
 #### 5.4.4 Vacant-Period / Turnover Consumption Attribution (`Boş Dönem ve Temizlik Tüketimi Ayrıştırması`)
 - **Critical Edge Case:** What happens to the electricity and heating consumed *between* Owner A checking out on Saturday at 11:00 and Owner B checking in on Saturday at 15:00 (while Housekeeping vacuums, tests the jacuzzi, and keeps frost-protection heating at $16^\circ\text{C}$), or when a unit sits vacant for 4 days?
-- **Panoptes Solution:**
+- **Panoptesh Solution:**
   - Owner B's starting index $\text{Index}_m(t_{\text{in}, B})$ is **never** assumed to equal Owner A's ending index $\text{Index}_m(t_{\text{out}, A})$!
   - Instead, a fresh reading is taken at $t_{\text{in}, B}$, and the gap consumption $\Delta Q_{\text{gap}} = \text{Index}_m(t_{\text{in}, B}) - \text{Index}_m(t_{\text{out}, A})$ is automatically posted to the **HOA Common Turnover / Frost-Protection Energy Cost Center (`Boş Oda & Temizlik Enerji Gider Merkezi`)**, ensuring no owner ever pays a single kilowatt-hour consumed before they received their room key!
 
@@ -718,9 +718,9 @@ Panoptes supports **4 Configurable Contract Utility Billing Modes (`Sözleşme E
 - **Legal Problem:** Because a fixed-week unit has 52 distinct owners arriving back-to-back, if Owner #14 refuses to vacate Unit C2-14 at 11:00 AM on Saturday when Owner #15's deeded period begins at 15:00 PM, standard court eviction lawsuits take months—destroying Owner #15's vacation.
 - **Statutory Solution (634 Sayılı KMK Madde 64):**
   - *"Süresinin bitiminde meskeni boşaltmayan devre mülk hak sahibi, yöneticinin veya yeni dönem hak sahibinin tapu senedi ve sözleşmeyle başvurusu üzerine, **mahallin en büyük mülki amirinin (Vali / Kaymakam) emri ile, başkaca bir işlem ve tebligata gerek kalmaksızın, zabıta (Polis / Jandarma) kuvvetiyle derhal boşalttırılır.** İdare veya yargı organlarına yapılacak başvuru bu boşaltma işlemini durdurmaz."*
-- **Panoptes 1-Click KMK Madde 64 Eviction Packet Generator:**
+- **Panoptesh 1-Click KMK Madde 64 Eviction Packet Generator:**
   - If a room remains occupied past `CheckOutTime + GracePeriod` and Front Office flags `REFUSED_TO_VACATE_HOLDOVER`:
-  - Panoptes immediately deactivates the holdover occupant's electronic door keycards and vehicle gate pass, places the replacement arriving owner in a temporary courtesy lounge/bridge room, and **1-click generates the Official KMK Madde 64 *Kaymakamlık Zabıta Tahliye Başvuru Dosyası*** containing:
+  - Panoptesh immediately deactivates the holdover occupant's electronic door keycards and vehicle gate pass, places the replacement arriving owner in a temporary courtesy lounge/bridge room, and **1-click generates the Official KMK Madde 64 *Kaymakamlık Zabıta Tahliye Başvuru Dosyası*** containing:
     1. Formal Petition to Bolu Valiliği / İlçe Kaymakamlığı citing KMK Madde 64,
     2. Certified copy of the recorded *Devremülk Sözleşmesi* and Period Table showing Period #14 ended at 11:00,
     3. Outgoing Owner #14 and Incoming Owner #15 *Tapu Kayıt Örneği*,
@@ -774,7 +774,7 @@ flowchart LR
   - Collects a small refundable booking deposit or discounted 1-night "Mini-Vac Thermal Preview Stay" fee, linked to the prospect's digital Tour Boarding Pass QR code.
 
 #### 6.2.2 In-House Guest & Owner Referral Conversion (`Otel İçi Misafir & Malik Referans Motoru`)
-- **In-House PMS Scanner:** Every morning at 07:00, Panoptes scans all checked-in transient hotel guests (OTA/Direct bookings) and inbound RCI/II exchange guests, filtering out existing Narven owners and flagging high-spend families (`Folio Spend > Threshold` or `2+1 Family Room`) for the **In-House Concierge Desk** to invite to a VIP Breakfast & Thermal Town Tour in exchange for an immediate **Thermal Spa Massage Voucher or $2,000\text{ TRY}$ Resort Credit**.
+- **In-House PMS Scanner:** Every morning at 07:00, Panoptesh scans all checked-in transient hotel guests (OTA/Direct bookings) and inbound RCI/II exchange guests, filtering out existing Narven owners and flagging high-spend families (`Folio Spend > Threshold` or `2+1 Family Room`) for the **In-House Concierge Desk** to invite to a VIP Breakfast & Thermal Town Tour in exchange for an immediate **Thermal Spa Massage Voucher or $2,000\text{ TRY}$ Resort Credit**.
 - **Owner Referral Program (`Dostunu davet Et — Yıldat İndirimi Kazan`):**
   - Existing owners submit friend referrals via the Owner Portal/App.
   - **Tier 1 Reward (When Friend Completes Qualified Tour):** Referring Owner receives **$1,500\text{ TRY}$ Resort Wallet Credit** or **1,500 Bonus ClubPoints**.
@@ -847,7 +847,7 @@ The Sales Director views a real-time visual floor map of all 40 sales tables sho
    - *Why this is mission-critical:* Under *6502 Sayılı Kanun Madde 50*, if the seller fails to prove delivery of the *Ön Bilgilendirme Formu*, the consumer's 14-day rescission period **automatically extends to 1 full year (365 days)** without penalty!
 2. **Hard 14-Day Rescission Payment & *Senet* Lockout (`14 Günlük Cayma Süresi Tahsilat ve Senet Yasağı Kalkanı`):**
    - Under *6502 Sayılı Kanun Madde 50/6* and *Yönetmelik Madde 10*, the developer is **strictly forbidden by law from accepting any down payment (`peşinat / kapora`), credit card charge, or promissory note (`bono / senet / çek`) from the consumer before the 14-day withdrawal period expires!**
-   - **Panoptes Compliance Enforcement:**
+   - **Panoptesh Compliance Enforcement:**
      - Contracts signed on Day $T_0$ enter **`STATUS = COOLING_OFF_14_DAY_LOCK`** until Day $T_0 + 15\text{ days}$ (accounting for official holidays).
      - During this 14-day window, the Cashier/POS/Senet module **blocks posting any payment or printing any executable *Senet* dated or received inside the cooling-off period**.
      - On Day $T_0 + 15$, if no cancellation notice (*Cayma Bildirimi* — written/email for personal right *devre tatil*, or via Notary for title-deed *devremülk*) has been logged, the contract automatically transitions to **`STATUS = ACTIVE_EXECUTABLE`**, triggering the Down Payment collection link and *Senet* issuance workflow!
@@ -873,7 +873,7 @@ Because Turkish banks rarely issue 36-to-60 month consumer mortgages for fractio
 
 #### 6.6.1 Statutory *Nama Yazılı Senet* Rule (*6502 Sayılı Kanun Madde 4/5*)
 - **Critical Turkish Legal Requirement:** Under *6502 Sayılı Tüketicinin Korunması Hakkında Kanun Madde 4/5*, promissory notes (*senetler*) taken from a consumer in an installment sale **must be issued separately for each individual installment** and **must strictly be registered to the named party (`Nama Yazılı Senet`), NOT negotiable to order (`Emre Yazılı Değil`)**! If a developer prints standard *Emre Muharrer Senet* forms for a consumer timeshare sale, the notes are **legally invalid against the consumer (`tüketici yönünden geçersizdir`)**!
-- **Panoptes Compliant *Senet* Generator:**
+- **Panoptesh Compliant *Senet* Generator:**
   - Automatically prints **6502-Compliant *Nama Yazılı Tüketici Senetleri*** with:
     1. Explicit `"NAMA YAZILIDIR — CİRO EDİLEMEZ (6502 S.K. m. 4/5)"` watermark and legal clause,
     2. Unique 2D DataMatrix / QR Barcode encoding `ContractID + InstallmentNo (e.g., 14/36) + MaturityDate + Amount + Currency`,
@@ -881,7 +881,7 @@ Because Turkish banks rarely issue 36-to-60 month consumer mortgages for fractio
     4. Principal (`Anapara`) vs Contractual Financing Rate (`Vade Farkı`) breakdown per installment.
 
 #### 6.6.2 Physical *Senet* Vault & Bank Collection Lifecycle (`Senet Portföy ve Banka Tahsil/Teminat Döngüsü`)
-Each promissory note in Panoptes transitions through a strict state machine:
+Each promissory note in Panoptesh transitions through a strict state machine:
 - `PRINTED_PENDING_SIGNATURE` $\rightarrow$ `IN_PORTFOLIO_VAULT` (`Portföyde / Kasada`) $\rightarrow$ `AT_BANK_FOR_COLLECTION` (`Bankada Tahsilde`) or `AT_BANK_AS_COLLATERAL` (`Bankada Teminatta`) $\rightarrow$ `PAID_RETURNED_TO_BUYER` (`Ödendi / Müşteriye Teslim`) OR `OVERDUE_IN_GRACE` (`Vadesi Geçti`) $\rightarrow$ `PROTESTED` (`Protestolu`) $\rightarrow$ `IN_LEGAL_EXECUTION` (`Avukatta / İcrada`).
 
 #### 6.6.3 Early Payoff Discount Calculator (`6502 S.K. Erken Kapama İndirimi Hesaplama Motoru`)
@@ -891,7 +891,7 @@ $$\text{Early Payoff Amount}(t_{\text{payoff}}) = \sum_{k=m}^{N} \frac{\text{Ins
 
 - **Screen Workflow:**
   1. Owner or Cashier selects future installments $k = m \dots N$ to pay off early as of date $t_{\text{payoff}}$.
-  2. Panoptes calculates the exact **Unearned Financing Charge Rebate (`İndirilecek Vade Farkı Tutarı`)** using the contract's implied monthly internal rate of return $r_{\text{monthly}}$ (or statutory Central Bank rate if contract was packaged with embedded financing).
+  2. Panoptesh calculates the exact **Unearned Financing Charge Rebate (`İndirilecek Vade Farkı Tutarı`)** using the contract's implied monthly internal rate of return $r_{\text{monthly}}$ (or statutory Central Bank rate if contract was packaged with embedded financing).
   3. Generates the **Early Payoff Settlement Protocol (`Erken Kapama ve İbra Tutanağı`)** and marks the corresponding physical *Senetler* for immediate physical retrieval from the vault/bank and handover to the buyer.
 
 #### 6.6.4 Default Cure, *Muacceliyet İhbarnamesi* & Deed-in-Lieu (`Temerrüt, İhtarname ve İade`)
@@ -899,9 +899,9 @@ $$\text{Early Payoff Amount}(t_{\text{payoff}}) = \sum_{k=m}^{N} \frac{\text{Ins
   - Even if a contract contains an acceleration clause (`muacceliyet kaydı`), the developer **cannot** accelerate all future installments unless:
     1. The buyer is in default on **at least two (2) consecutive installments (`en az iki ardışık taksit`)** whose combined sum equals at least **$1/10$ ($10\%$) of the total contract price** (or one installment equaling $\ge 1/4$ of total price), AND
     2. The developer serves a formal **30-Day Cure Notice (`En Az 30 Gün Süreli Muacceliyet İhbarnamesi`)** giving the buyer 30 days to cure the overdue installments!
-- **Panoptes Automated Default Engine:**
+- **Panoptesh Automated Default Engine:**
   - Tracks consecutive missed installments and calculates the $10\%$ contract price ratio in real time.
-  - Only when both statutory conditions are met does Panoptes unlock the **"Generate 30-Day Notary Acceleration Notice (`Noter Muacceliyet İhtarname Paketi Oluştur`)"** action.
+  - Only when both statutory conditions are met does Panoptesh unlock the **"Generate 30-Day Notary Acceleration Notice (`Noter Muacceliyet İhtarname Paketi Oluştur`)"** action.
   - **Deed-in-Lieu / Friendly Cancellation (`İkale ve İade Protokolü`):** Before escalating to costly court execution (*İcra*), the Collections module offers a structured **Restructuring (`Yeniden Yapılandırma`)** or **Deed-in-Lieu Surrender (`Karşılıklı Fesih / İkale`)** workflow that recovers the sellable inventory week immediately without multi-year litigation.
 
 ---
@@ -1025,14 +1025,14 @@ CREATE TABLE hoa_assembly_proxies (
 
 ### 8.1 Critical Edge Cases & Deterministic System Behaviors
 
-| # | Edge Case Scenario | Naive System Failure Mode | Panoptes Deterministic Resolution |
+| # | Edge Case Scenario | Naive System Failure Mode | Panoptesh Deterministic Resolution |
 | :--- | :--- | :--- | :--- |
 | **EC-01** | **Hijri Holiday Shift Across Fixed Weeks:** An owner owns Fixed Week 24, which coincided with *Kurban Bayramı* in 2024, and expects *Kurban Bayramı* every year, OR a Floating Super-Red owner wants to book *Ramazan Bayramı* when it shifts from May to March. | Fixed calendar tables hardcode Summer = Red and March = Blue, underpricing March religious holidays and breaking Floating Holiday entitlements. | **Dynamic Hijri-Gregorian Holiday Overlay:** Each Use Year's calendar generation pass overlays official *Diyanet* religious holiday dates and *MEB* school semester break dates *before* assigning Floating Season Bands and ClubPoints daily weights, while preserving Fixed Deeded owners' exact ISO week numbers per their Tapu. |
 | **EC-02** | **Owner Deposits Week to RCI, Then Defaults on Installment *Senet* 60 Days Later:** An owner pays their annual *Yıldat*, deposits their week into RCI, and then stops paying their Developer mortgage *Senetler*. | Resort loses the physical room to an inbound RCI guest while the owner lives rent-free on an unpaid contract. | **Dual-Ledger Spacebank Policy:** For contracts still under active Developer financing (`ACTIVE_FINANCED`), the Spacebank Gate requires **both** 100% current *Yıldat* paid **and** at least 35% of contract principal paid with zero overdue *Senetler* (or requires a Spacebank Collateral Deposit). |
 | **EC-03** | **Smart Meter Offline at Check-In or Check-Out:** An M-Bus/LoRaWAN gateway in Block C2 loses network connectivity right as a guest checks out at Reception at 10:45 AM. | Front Desk cannot close the folio or lets the guest leave without billing $3,000\text{ TRY}$ of winter thermal heating and electricity. | **3-Tier Fallback Protocol:** (1) Automatic retry to local block concentrator cache; (2) Instant push task to Bellboy/Housekeeping mobile app with AI OCR camera meter reading (`< 90 sec` SLA); (3) Weather-adjusted historical unit-type daily average estimate with owner reconciliation option. |
 | **EC-04** | **Co-Heirs in Dispute (*Mirasçı Uyuşmazlığı*):** Deceased owner leaves 4 children; Sibling A calls to book the week, while Sibling B calls to demand the week be deposited to RCI. | Reservations staff gets caught in family legal disputes and risks liability for unauthorized usage. | **Strict KMK Madde 31 / TMK m. 640 Estate Lock:** Account remains in `DECEASED_ESTATE_PENDING_REP` status. Individual heirs can pay overdue *Yıldat* to prevent *İcra*, but **no reservation, banking, swap, or resale** can be executed until a majority/unanimous *Ortak Temsilci Atama Belgesi* or court appointment is uploaded. |
 | **EC-05** | **Proxy Hoarding at General Assembly:** A rogue broker or dissident group collects 450 paper proxies at a 5,000-share assembly and demands to vote all 450 shares under one person's name. | Manual Excel tables miss the KMK Madde 31 cap, causing the entire General Assembly resolution book (*Karar Defteri*) to be annulled in *Sulh Hukuk Mahkemesi*! | **Hard Mathematical Gate at Registration:** System caps any single proxy holder (`T.C. Kimlik No`) at $\lfloor 0.05 \times N_{\text{total}} \rfloor$ votes (or max 2 if $\le 40$ units) and caps any single owner's self-votes at $\lfloor N_{\text{total}} / 3 \rfloor$. Excess proxies are flagged `REJECTED_OVER_STATUTORY_CAP` before the *Hazirun Cetveli* is locked. |
-| **EC-06** | **Sales Rep Takes "Informal Cash Deposit" on Day 1:** An aggressive Closer tries to take $20,000\text{ TRY}$ cash or swipe a credit card on tour day by logging it as a "Spa Voucher" or "Hotel Deposit" to bypass the 14-day cooling-off ban. | Violates *6502 Sayılı Kanun Madde 50/6*, exposing the resort to Ministry of Trade (*Ticaret Bakanlığı*) administrative fines and automatic 1-year contract rescission. | **Cross-Module Buyer Identity Lock:** Once a T.C. Kimlik No signs a timeshare contract in `COOLING_OFF_14_DAY_LOCK`, Panoptes places a **Global Cashier Warning & Block** across Sales, Front Desk, and Accounting preventing any high-value advance deposit or *Senet* entry tied to that buyer or spouse until Day 15! |
+| **EC-06** | **Sales Rep Takes "Informal Cash Deposit" on Day 1:** An aggressive Closer tries to take $20,000\text{ TRY}$ cash or swipe a credit card on tour day by logging it as a "Spa Voucher" or "Hotel Deposit" to bypass the 14-day cooling-off ban. | Violates *6502 Sayılı Kanun Madde 50/6*, exposing the resort to Ministry of Trade (*Ticaret Bakanlığı*) administrative fines and automatic 1-year contract rescission. | **Cross-Module Buyer Identity Lock:** Once a T.C. Kimlik No signs a timeshare contract in `COOLING_OFF_14_DAY_LOCK`, Panoptesh places a **Global Cashier Warning & Block** across Sales, Front Desk, and Accounting preventing any high-value advance deposit or *Senet* entry tied to that buyer or spouse until Day 15! |
 | **EC-07** | **Split-Week Double Weekend Abuse:** A Floating Red Week owner splits their 7-night week and tries to book **two separate Friday–Sunday weekends** (6 weekend nights total) instead of 1 weekend (3 nights) + 1 midweek (4 nights). | Depletes all Friday/Saturday inventory, leaving 400 units empty Monday–Thursday so other Red Week owners cannot book their entitled weeks! | **Strict Split-Composition & Points Parity Rule:** A 7-night week split strictly decomposes into `1 Weekend Segment (Fri–Sun, 3N)` + `1 Midweek Segment (Mon–Thu, 4N)`. If booking via ClubPoints, Fri/Sat nights cost $2.0\times$ the daily points of Mon–Thu nights ($20\%$ per night vs $10\%$ per night), automatically pricing a 2-weekend stay at $120\%$ of a weekly allotment. |
 
 ---
@@ -1040,8 +1040,8 @@ CREATE TABLE hoa_assembly_proxies (
 ### 8.2 Retrospective Summary of Architectural Decisions
 
 1. **Why Dual-Ledger Deeded + Points (`Tapu Hissesi + Kulüp Puanı`) Beats Pure Points Trusts in Türkiye:**
-   - Turkish buyers strongly demand a tangible, inheritable **Title Deed (`Kat Mülkiyeti / Devremülk Tapusu`)** backed by *634 Sayılı KMK Madde 59–65*. Pure right-to-use (*şahsi hakka dayalı devre tatil*) contracts suffer much higher buyer skepticism and lower price realization. By anchoring every membership on a real `Ada/Parsel/Bağımsız Bölüm/Dönem` title deed while providing a seamless **HGV/MVC/DVC-grade Vacation Club Points overlay**, Panoptes gives Turkish families the security of a title deed *and* the flexibility of split-weeks, unit upgrades, banking, borrowing, and global RCI/II exchange.
+   - Turkish buyers strongly demand a tangible, inheritable **Title Deed (`Kat Mülkiyeti / Devremülk Tapusu`)** backed by *634 Sayılı KMK Madde 59–65*. Pure right-to-use (*şahsi hakka dayalı devre tatil*) contracts suffer much higher buyer skepticism and lower price realization. By anchoring every membership on a real `Ada/Parsel/Bağımsız Bölüm/Dönem` title deed while providing a seamless **HGV/MVC/DVC-grade Vacation Club Points overlay**, Panoptesh gives Turkish families the security of a title deed *and* the flexibility of split-weeks, unit upgrades, banking, borrowing, and global RCI/II exchange.
 2. **Why Stay-Based Sub-Metering (`Konaklama Bazlı Sayaç Okuma`) Must Live Inside the PMS Core:**
    - External site-management tools (Apsiyon/Senyonet) read meters once a month on the 1st of the month. Timeshare guests check in and out every Friday, Saturday, Sunday, and Monday (or midweek on split stays). Embedding M-Bus/AMR smart meter polling and mobile OCR directly into the **Front Desk Check-In / Check-Out Folio Pipeline** eliminates monthly billing disputes and collects utility consumption before the guest departs the property.
 3. **Why Statutory *634 Sayılı KMK* & *6502 Sayılı TKHK* Guardrails Are Hardcoded as State-Machine Invariants:**
-   - Rather than relying on staff training to remember the 14-day payment/senet ban, the *Ön Bilgilendirme Formu* sequence, the *Nama Yazılı Senet* requirement, the 2-consecutive-installment / 10% *Muacceliyet* rule, or the KMK Madde 31 5% proxy cap, Panoptes enforces every Turkish statutory mandate at the database transaction layer—making non-compliance mathematically impossible.
+   - Rather than relying on staff training to remember the 14-day payment/senet ban, the *Ön Bilgilendirme Formu* sequence, the *Nama Yazılı Senet* requirement, the 2-consecutive-installment / 10% *Muacceliyet* rule, or the KMK Madde 31 5% proxy cap, Panoptesh enforces every Turkish statutory mandate at the database transaction layer—making non-compliance mathematically impossible.

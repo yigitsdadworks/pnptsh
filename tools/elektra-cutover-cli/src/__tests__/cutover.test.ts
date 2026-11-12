@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 import {
   importElektraMasterCrosswalk,
   filterSlaCorridorRecords,
@@ -150,17 +150,17 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       return {
         businessDate,
         legacyRoomRevenue: Money.from('300000.00', 'TRY'),
-        panoptesRoomRevenue: Money.from('300000.00', 'TRY'),
+        panopteshRoomRevenue: Money.from('300000.00', 'TRY'),
         legacyChildPricing: Money.from('25000.00', 'TRY'),
-        panoptesChildPricing: Money.from('25000.00', 'TRY'),
+        panopteshChildPricing: Money.from('25000.00', 'TRY'),
         legacyKdv: Money.from('32500.00', 'TRY'),
-        panoptesKdv: Money.from('32500.00', 'TRY'),
+        panopteshKdv: Money.from('32500.00', 'TRY'),
         legacyKv: Money.from('3250.00', 'TRY'),
-        panoptesKv: Money.from('3250.00', 'TRY'),
+        panopteshKv: Money.from('3250.00', 'TRY'),
         legacyLogoGlDebit: Money.from('360750.00', 'TRY'),
-        panoptesLogoGlDebit: Money.from('360750.00', 'TRY'),
+        panopteshLogoGlDebit: Money.from('360750.00', 'TRY'),
         legacyLogoGlCredit: Money.from('360750.00', 'TRY'),
-        panoptesLogoGlCredit: Money.from('360750.00', 'TRY'),
+        panopteshLogoGlCredit: Money.from('360750.00', 'TRY'),
       };
     }
 
@@ -195,7 +195,7 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
         {
           ...createBitExactDay('2026-11-10'),
           // 0.01 TRY (1 kuruş) variance in child pricing
-          panoptesChildPricing: Money.from('25000.01', 'TRY'),
+          panopteshChildPricing: Money.from('25000.01', 'TRY'),
         },
       ];
 
@@ -236,7 +236,7 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
           openingDebits: Money.from('12500000.00', 'TRY'),
           openingCredits: Money.from('12500000.00', 'TRY'),
           elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
-          panoptesOpeningBalance: Money.from('12500000.00', 'TRY'),
+          panopteshOpeningBalance: Money.from('12500000.00', 'TRY'),
         },
         roomCountInHouseAndOtbParity: true,
         physicalKaleJoinCardTestPass: true,
@@ -251,8 +251,8 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       expect(result.adminPolicyToggles['AI_LAYER2_NIGHTLY_SWEEP']).toBe('DISABLED');
       expect(executor.getPolicyToggles()['AI_LAYER2_NIGHTLY_SWEEP']).toBe('DISABLED');
 
-      // Verify VLAN 20 switched to Panoptes Edge and Elektra write disabled
-      expect(executor.isVlan20OnPanoptesEdge()).toBe(true);
+      // Verify VLAN 20 switched to Panoptesh Edge and Elektra write disabled
+      expect(executor.isVlan20OnPanopteshEdge()).toBe(true);
       expect(executor.isElektraWebWriteDisabled()).toBe(true);
       expect(executor.isHoldQueueActive()).toBe(false); // Drained at 02:00
 
@@ -273,7 +273,7 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
           openingDebits: Money.from('12500000.00', 'TRY'),
           openingCredits: Money.from('12500000.00', 'TRY'),
           elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
-          panoptesOpeningBalance: Money.from('12500050.00', 'TRY'), // 50.00 TRY discrepancy!
+          panopteshOpeningBalance: Money.from('12500050.00', 'TRY'), // 50.00 TRY discrepancy!
         },
         roomCountInHouseAndOtbParity: true,
         physicalKaleJoinCardTestPass: true,
@@ -286,7 +286,7 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       expect(result.goNoGoEvaluation.checkpoint1TrialBalanceDiffZero).toBe(false);
 
       // Terminals NOT switched to Edge
-      expect(executor.isVlan20OnPanoptesEdge()).toBe(false);
+      expect(executor.isVlan20OnPanopteshEdge()).toBe(false);
     });
 
     it('triggers immediate NO-GO abort if physical Kale Kilit join card door test fails', () => {
@@ -297,7 +297,7 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
           openingDebits: Money.from('12500000.00', 'TRY'),
           openingCredits: Money.from('12500000.00', 'TRY'),
           elektraWebClosingBalance: Money.from('12500000.00', 'TRY'),
-          panoptesOpeningBalance: Money.from('12500000.00', 'TRY'),
+          panopteshOpeningBalance: Money.from('12500000.00', 'TRY'),
         },
         roomCountInHouseAndOtbParity: true,
         physicalKaleJoinCardTestPass: false, // Physical lock failed to accept duplicate key

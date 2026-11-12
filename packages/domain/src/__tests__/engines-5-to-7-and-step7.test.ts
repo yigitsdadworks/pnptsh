@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Decimal, Money, Quantity } from '@panoptes/kernel';
+import { Decimal, Money, Quantity } from '@panoptesh/kernel';
 import {
   // Engine 5
   validateFiveDimensionalSpaBooking,
@@ -23,7 +23,7 @@ import {
   buildDualJurisdictionKbsPayload,
   reconcileOkcReceiptsOnFinalEFatura,
   sanitizeLogoAuxilCode,
-  normalizePanoptesDocNumber,
+  normalizePanopteshDocNumber,
   LogoVoucherBuildInput,
   KbsDispatchInput,
   OkcFinalReconciliationInput,
@@ -32,7 +32,7 @@ import {
   executeScopedCopilotTool,
   scrubCopilotOutputPii,
   computeThreeMarginAndSixComponentVariance,
-  PanoptesPlaneService,
+  PanopteshPlaneService,
   computeDomainSeparatedHmac,
   StaffSessionContext,
   CopilotToolDescriptor,
@@ -460,16 +460,16 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
     it('enforces Logo Tiger 10-char AUXIL_CODE limit and Query-Before-Retry idempotency', () => {
       // 1. Auxil code length limit
       expect(sanitizeLogoAuxilCode('OVER_TEN_CHARACTERS')).toBe('OVER_TEN_C');
-      expect(sanitizeLogoAuxilCode('PANOPTES')).toBe('PANOPTES');
+      expect(sanitizeLogoAuxilCode('PANOPTESH')).toBe('PANOPTESH');
 
       // 2. Normalizes 32-char hex DOC_NUMBER
       const uid = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
-      expect(normalizePanoptesDocNumber(uid)).toBe('9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d');
+      expect(normalizePanopteshDocNumber(uid)).toBe('9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d');
 
       // 3. Query-Before-Retry: Existing logical reference returns ACK_LOGICALREF_LINKED
       const glInput: LogoVoucherBuildInput = {
         voucherType: 'GL_VOUCHER',
-        panoptesExtRefUid: uid,
+        panopteshExtRefUid: uid,
         date: new Date('2026-11-12Z'),
         notes1: 'Night Audit voucher',
         glTransactions: [
@@ -490,12 +490,12 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       const resFresh = buildLogoRestPayloadAndDeduplicate(glInput);
       expect(resFresh.status).toBe('QUERY_BEFORE_RETRY_CHECK');
       expect(resFresh.payload?.DOC_NUMBER).toBe('9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d');
-      expect(resFresh.payload?.AUXIL_CODE).toBe('PANOPTES');
+      expect(resFresh.payload?.AUXIL_CODE).toBe('PANOPTESH');
 
       // 5. Sales Invoice carries 0059_KONAKLAMA add tax and ALREADY_SENT_TO_GIB
       const salesInput: LogoVoucherBuildInput = {
         voucherType: 'SALES_INVOICE',
-        panoptesExtRefUid: 'e4d909c2-90d0-43f6-8f8b-9f12c9411201',
+        panopteshExtRefUid: 'e4d909c2-90d0-43f6-8f8b-9f12c9411201',
         date: new Date('2026-11-12Z'),
         arpCode: '120.02.ETS001',
         notes1: 'Batch Invoicing',
@@ -713,9 +713,9 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       expect(varianceRes.threeDateFxSplit.accountingKurFarkiNetTry.isPositive()).toBe(true);
     });
 
-    it('enforces PanoptesPlaneService k >= 5 gate, (p, q) dominance suppression, HMAC tokens & Two-Hop Quarantine', () => {
+    it('enforces PanopteshPlaneService k >= 5 gate, (p, q) dominance suppression, HMAC tokens & Two-Hop Quarantine', () => {
       // 1. Cohort k >= 5 gate: k = 4 is suppressed
-      const resK4 = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const resK4 = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 4,
         peerVolumeShares: [0.25, 0.25, 0.25, 0.25],
       });
@@ -723,7 +723,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       expect(resK4.reasonKey).toBe('metric.empty.cohort_below_k5_threshold');
 
       // 2. Dominance suppression: single peer > 50%
-      const resDominance = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const resDominance = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 5,
         peerVolumeShares: [0.55, 0.15, 0.10, 0.10, 0.10],
       });
@@ -731,7 +731,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       expect(resDominance.reasonKey).toBe('metric.empty.cohort_dominance_suppressed');
 
       // 3. Clean cohort k = 6 passes
-      const resK6 = PanoptesPlaneService.evaluateCohortBenchmarkK5Gate({
+      const resK6 = PanopteshPlaneService.evaluateCohortBenchmarkK5Gate({
         distinctPeerInstallations: 6,
         peerVolumeShares: [0.20, 0.20, 0.18, 0.16, 0.14, 0.12],
       });
@@ -754,7 +754,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
           },
         ],
       };
-      const stagingInvalid = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagingInvalid = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-001',
         installationId: 'INST-BOLU-01',
         payload: invalidPayload,
@@ -777,7 +777,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
           },
         ],
       };
-      const stagingValid = PanoptesPlaneService.stageStructuralExportEnvelope({
+      const stagingValid = PanopteshPlaneService.stageStructuralExportEnvelope({
         envelopeId: 'ENV-002',
         installationId: 'INST-BOLU-01',
         payload: validPayload,
@@ -787,7 +787,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       expect(stagingValid.isValid).toBe(true);
 
       // 7. Approve and Transmit with byte-exact match and human sign-off
-      const transmitRes = PanoptesPlaneService.approveAndTransmitStructuralExport(
+      const transmitRes = PanopteshPlaneService.approveAndTransmitStructuralExport(
         stagingValid,
         stagingValid.canonicalPayloadText,
         'usr-compliance-officer-1',
@@ -797,7 +797,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
 
       // 8. Two-Hop Quarantine: Maker-Checker Non-Self-Approval
       expect(() => {
-        PanoptesPlaneService.convertRecommendationToProposal({
+        PanopteshPlaneService.convertRecommendationToProposal({
           recommendationId: 'REC-901',
           proposalActionKey: 'FO_PROPOSE_SWAP',
           requestedByUserId: 'usr-analyst-1',
@@ -807,7 +807,7 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
         });
       }).toThrow('Self-approval violation');
 
-      const proposal = PanoptesPlaneService.convertRecommendationToProposal({
+      const proposal = PanopteshPlaneService.convertRecommendationToProposal({
         recommendationId: 'REC-901',
         proposalActionKey: 'FO_PROPOSE_SWAP',
         requestedByUserId: 'usr-analyst-1',

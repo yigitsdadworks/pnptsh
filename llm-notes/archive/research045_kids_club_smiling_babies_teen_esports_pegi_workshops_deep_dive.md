@@ -7,7 +7,7 @@
 ## 1. Executive Rationale: Why the Kids & Teen Ecosystem Is the #1 Driver of Parent Spa Spend & Family Repeat Stays
 
 In a family thermal resort like **Narven Termal Kasaba**, parents cannot book a 2-hour Ashvin balneotherapy cure, couples' *Aile Banyosu*, or clinical FTR session unless their children (`ages 0 to 17`) are safely, happily, and verifiably engaged.
-Benchmarking Turkey's ultra-luxury family leaders (*Maxxiland*, *Rixy*, *Everland Q*) and Disney's *Oceaneer* RFID architecture reveals 5 critical functional pillars that Panoptes natively unifies:
+Benchmarking Turkey's ultra-luxury family leaders (*Maxxiland*, *Rixy*, *Everland Q*) and Disney's *Oceaneer* RFID architecture reveals 5 critical functional pillars that Panoptesh natively unifies:
 1. **Cryptographic Dual-RFID Guardian Custody & Indoor Zone Micro-Location (`Mini & Junior Club`):** Zero possibility of a child wandering out or being picked up by an unauthorized adult (including restricted non-custodial parents under court order).
 2. ***Smiling Babies (`0–36 Months`)* 24/7 *Mamahane* (Baby Formula/Puree Kitchen) & Stroller/Sterilizer Kit Provisioning.**
 3. **Craft & Kiln Workshop Artifact Tracking (*Seramik Fırını & Atölye Eser Takibi*):** When a child paints a ceramic mug or bakes cookies on Tuesday, tracking that artifact through kiln firing/glazing so it is delivered to the family's apartment before Friday check-out.
@@ -120,7 +120,7 @@ CREATE TABLE gx_esports_gaming_sessions (
 
 ## 6. Family Entertainment, Kids Club & Teen Lounge Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | Disney *Oceaneer* Band | Rixos *Rixy* / Maxx *Maxxiland* | Center Parcs Workshops | ElektraWeb Mini Club | Panoptes 4-Tier Kids & Teen Engine |
+| Capability / Feature | Disney *Oceaneer* Band | Rixos *Rixy* / Maxx *Maxxiland* | Center Parcs Workshops | ElektraWeb Mini Club | Panoptesh 4-Tier Kids & Teen Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Cryptographic Dual-RFID Child + Guardian Turnstile Custody** | Yes (MagicBand+) | Barcode / Band | Manual | Basic List | **Native (`DESFire EV3 Dual-Tap + Photo Verify`)** |
 | **2. Non-Custodial / Court-Restricted Adult Pick-Up Hard Block** | Manual Note | Manual Note | No | No | **Native (`chk_valid_pickup_guardian` Magnet Lock)** |
@@ -150,7 +150,7 @@ CREATE TABLE gx_esports_gaming_sessions (
 ## 8. Mathematical & Operational Rules for Educator-to-Child Staffing Ratios, Babysitter Billing & Kiln Craft Logistics
 
 ### 8.1 Mandatory Age-Bracket Educator Staffing Ratio Formula (*T.C. MEB / Aile Bakanlığı & LQA Standards*)
-Before `GX-02` allows a new child check-in at the Mini Club turnstile, Panoptes evaluates the real-time **Active Child-to-Certified-Educator Ratio** inside each age zone:
+Before `GX-02` allows a new child check-in at the Mini Club turnstile, Panoptesh evaluates the real-time **Active Child-to-Certified-Educator Ratio** inside each age zone:
 $$\text{MaxCapacity}_{\text{Zone } z}(t) = N_{\text{ActiveEducators}, z}(t) \times R_{\max, z}$$
 where the maximum children per on-duty certified educator $R_{\max, z}$ is configured in the Constant Panel (`EXEC-04`):
 1. **Tier 1 (*Smiling Babies*, `0–35 months`):** $R_{\max, 1} = \mathbf{3\text{ infants per certified caregiver}}$ (or $1:1$ for private in-room babysitting).
@@ -194,7 +194,7 @@ BEGIN
         END;
 
         -- Count currently clocked-in certified educators assigned to this tier
-        SELECT COALESCE( NULLIF(current_setting('panoptes.active_educators_' || lower(NEW.club_tier), true), '')::INTEGER, 3 )
+        SELECT COALESCE( NULLIF(current_setting('panoptesh.active_educators_' || lower(NEW.club_tier), true), '')::INTEGER, 3 )
         INTO v_on_duty_educators;
 
         IF v_active_children >= (v_on_duty_educators * v_max_ratio) THEN
@@ -217,7 +217,7 @@ FOR EACH ROW EXECUTE FUNCTION fn_enforce_miniclub_educator_ratio();
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES GX-02 : KIDS CLUB CUSTODY, SMILING BABIES (MAMAHANE), CERAMIC KILN & TEEN E-SPORTS CONSOLE                  |
+| PANOPTESH GX-02 : KIDS CLUB CUSTODY, SMILING BABIES (MAMAHANE), CERAMIC KILN & TEEN E-SPORTS CONSOLE                  |
 | Active Inside: Babies (0-3y): 5/6 [2 Educ] | Mini (3-6y): 19/24 [3 Educ] | Junior (7-11y): 14/24 [2 Educ] | Teen: 11 |
 +----------------------------------------------------------------------------------------------------------------------+
 | [A] LIVE CUSTODY ROSTER & SEVERE ALLERGY / GUARDIAN PICK-UP INTERLOCKS                                               |

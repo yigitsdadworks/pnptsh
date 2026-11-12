@@ -32,7 +32,7 @@ In a forest resort located outside city-center public transit lines (such as Nar
 * **Home Stop Geocoding (`hr_employee_shuttle_stops`):**
   * Every commuting employee's profile stores their designated Bolu pickup/drop-off stop (`e.g., Kalıcı Konutlar Meydan, İzzet Baysal Cad., Beşkavaklar, Karacasu Kavşağı`).
 * **Automatic Shift-to-Bus Manifest Compilation:**
-  * Every day at `14:00` (once next-day shift rosters and approved leaves are locked in `OPS-10`), Panoptes aggregates exact passenger counts per stop for each shift wave (`07:00 Arrival`, `15:00 Arrival / 15:15 Departure`, `23:00 Arrival / 23:15 Departure`).
+  * Every day at `14:00` (once next-day shift rosters and approved leaves are locked in `OPS-10`), Panoptesh aggregates exact passenger counts per stop for each shift wave (`07:00 Arrival`, `15:00 Arrival / 15:15 Departure`, `23:00 Arrival / 23:15 Departure`).
   * Recommends optimal vehicle sizing (`16-Pax Minibus` vs `27-Pax Midibus` vs `45-Pax Coach`) and sends the route manifest to shuttle drivers' mobile tablets.
 * **Employee Live Bus Tracker & Boarding Tap (`PDKS Servis Biniş`):**
   * Staff view live shuttle GPS ETA on the Employee Portal so they don't wait outdoors in `-10°C` Bolu winter snow.
@@ -51,7 +51,7 @@ In a forest resort located outside city-center public transit lines (such as Nar
 ### 4.2 Mandatory 6-Point Exit Clearance Gate (*İşten Çıkış & Zimmet İbra Kapısı*)
 When an employee resigns or is terminated, HR cannot finalize the **Severance / Final Settlement Payment (*Kıdem / İhbar & Son Maaş Ödemesi*)** until all 6 digital clearance gates turn `GREEN`:
 1. **Wardrobe Gate:** All UHF-RFID uniforms and protective PPE (*6331 İSG KKD*) returned or deducted at depreciated cost.
-2. **IT & Access Gate:** Staff DESFire badge, walkie-talkie/earpiece, tablet, and Active Directory/Panoptes login revoked (`<1s` propagation).
+2. **IT & Access Gate:** Staff DESFire badge, walkie-talkie/earpiece, tablet, and Active Directory/Panoptesh login revoked (`<1s` propagation).
 3. **Key & Master Card Gate:** Salto/Assa Abloy departmental master keycards and mechanical keys returned to Security Vault.
 4. **Lojman Gate (if resident):** Dormitory bed inspected, locker padlock cleared, and KBS dormitory departure transmitted.
 5. **Finance Gate:** Zero open staff cash-advance (*İş Avansı / Maaş Avansı*) or staff-account balance.
@@ -112,7 +112,7 @@ CREATE TABLE hr_employee_zimmet_items (
 
 ## 6. Workforce Logistics, Lojman & Uniform Management Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | Infinium / Fourth Workforce | SAP SuccessFactors + RE | Jarrison Time / Kronos | ElektraWeb HR & Lojman | Panoptes Workforce, Lojman & *Zimmet* Engine |
+| Capability / Feature | Infinium / Fourth Workforce | SAP SuccessFactors + RE | Jarrison Time / Kronos | ElektraWeb HR & Lojman | Panoptesh Workforce, Lojman & *Zimmet* Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Bed-Level Staff Dormitory (*Lojman*) Hierarchy** | No | Building Only | No | Basic Room List | **Native (`Building -> Wing -> Room -> Bed A..D`)** |
 | **2. Anti-Sleep-Clash Shift Compatibility Solver (`SHIFT_SLEEP_CLASH_GUARD`)** | No | No | No | No | **Native (`Blocks Night 23–07 + Morning 07–15 Mix`)** |
@@ -143,7 +143,7 @@ Suppose on **Tuesday (Midweek — 52% Occupancy)** vs **Friday (`Cuma` Mass Turn
 ### 7.2 `T - 30 Minute` Missed-Shuttle Operational Early Warning
 1. At `06:22 AM`, the `RT-01` shuttle departs the `İzzet Baysal Cad.` stop.
 2. Scheduled Breakfast Egg Chef `Ahmet Y.` (`rostered for 07:00 Main Buffet Omelette Station`) did not tap his DESFire EV3 staff badge on the `RT-01` bus reader (`and has not tapped into the Main Gate turnstile`).
-3. At `06:25 AM` (`35 minutes before shift start!`), Panoptes sends an automated alert to the Sous Chef's tablet:
+3. At `06:25 AM` (`35 minutes before shift start!`), Panoptesh sends an automated alert to the Sous Chef's tablet:
    * **`[ATTENDANCE EARLY WARNING]: Ahmet Y. (Breakfast Hot Line) missed the 06:22 RT-01 shuttle. Tap [Call Employee] or [Reassign Standby Lojman Cook]`.**
 4. Because the Sous Chef knows 35 minutes early (instead of discovering at `07:15 AM` when guests are waiting for omelettes!), a resident *Lojman* cook is called in immediately.
 
@@ -209,7 +209,7 @@ $$;
 
 ## 9. Employee Housing (*Lojman*), Commuter Shuttle (*Servis*) & UHF Uniform/Asset *Zimmet* Competitor Matrix
 
-| Capability / Feature | Generic HRIS (Logo Bordro / Kolay İK) | Standalone Shuttle App (Volt Lines) | UHF Laundry Cabinet (InvoTech / Polytex) | ElektraWeb HR Module | Panoptes Workforce Life-Support Engine |
+| Capability / Feature | Generic HRIS (Logo Bordro / Kolay İK) | Standalone Shuttle App (Volt Lines) | UHF Laundry Cabinet (InvoTech / Polytex) | ElektraWeb HR Module | Panoptesh Workforce Life-Support Engine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **1. Bed-Level *Lojman* Matrix with Anti-Sleep-Clash (`NIGHT` vs. `MORNING`)** | No | No | No | Basic Room Note | **Native (`fn_prevent_lojman_shift_sleep_clash` Hard Block)** |
 | **2. *Lojman* M-Bus Sub-Meter Quota & *4857 Art. 32* Written-Consent Gate** | Manual Entry | No | No | No | **Native (`Free 120 kWh Quota + Signed Consent Gate P3-17`)** |
@@ -229,7 +229,7 @@ Under Yargıtay 9. Hukuk Dairesi precedent, an employer cannot deduct the full "
 1. A verified **Written Deduction Consent (`kesinti_muvafakatnamesi_signed = TRUE`)** on file; and
 2. Strict **Pro-Rata Residual Value (*Kıstelyevm*)** calculation:
    $$\text{DeductibleResidualValue}_i = \text{OriginalPurchaseCost}_i \times \max\left(0.10,\; 1 - \min\left(\frac{\text{MonthsElapsed}_i}{\text{UsefulLifeMonths}_i},\; \frac{\text{WashCyclesLogged}_i}{\text{MaxRatedWashCycles}_i}\right)\right)$$
-   * **Concrete Example:** A housekeeping tunic costs `1,800 TRY` new (`Rated for 150 industrial washes or 18 months`). If an employee loses it after `100 washes` (`66.7% consumed`), Panoptes caps the lawful deduction at **`1,800 × (1 - 100/150) = 600.00 TRY`** and blocks any manual payroll override above `600.00 TRY`!
+   * **Concrete Example:** A housekeeping tunic costs `1,800 TRY` new (`Rated for 150 industrial washes or 18 months`). If an employee loses it after `100 washes` (`66.7% consumed`), Panoptesh caps the lawful deduction at **`1,800 × (1 - 100/150) = 600.00 TRY`** and blocks any manual payroll override above `600.00 TRY`!
 
 ### 10.2 Shared *Lojman* Room M-Bus Utility Overage Proration (`Bed-Days Occupied`)
 When 4 employees share *Lojman* Room `L-B-204` (`Total Free Quota = 4 × 120 kWh = 480 kWh/month`), and one roommate joined mid-month (`occupied 15 of 30 days`):
@@ -241,7 +241,7 @@ $$\text{EmployeeOverageShare}_e = \max\left(0,\; \text{RoomTotal\_kWh} - \text{R
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES HR-04 : EMPLOYEE HOUSING (LOJMAN), BOLU COMMUTER SHUTTLE (SERVİS) & UHF UNIFORM / ZİMMET CONSOLE            |
+| PANOPTESH HR-04 : EMPLOYEE HOUSING (LOJMAN), BOLU COMMUTER SHUTTLE (SERVİS) & UHF UNIFORM / ZİMMET CONSOLE            |
 | Lojman Beds: 228 / 240 Occupied (95.0%) | Active Shuttles: 8 Routes (98.4% On-Time) | Uniform UHF Cabinet: ONLINE    |
 +----------------------------------------------------------------------------------------------------------------------+
 | [A] LOJMAN DORMITORY BED MATRIX, SHIFT-SLEEP-CLASH GUARD & M-BUS SUB-METER QUOTA                                     |

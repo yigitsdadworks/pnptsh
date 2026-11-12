@@ -40,7 +40,7 @@ While speaking with the guest on the phone, the CRO agent selects dates and fami
 
 ### 3.2 Time-Bounded Inventory Option Holds (*Opsiyonlu Rezervasyon — Otomatik Düşen Blokaj*)
 * Agents can place a reservation on **`OPTION_HOLD`** for `4 hours`, `24 hours`, or `48 hours` (bounded by Constant Panel rules based on days-to-arrival).
-* At `T - 2 hours` before expiry, Panoptes sends an automated WhatsApp reminder: *"Sayın Kapoğlu, 2+1 Göl Manzaralı daire opsiyonunuz 2 saat içinde sona erecektir. Tek tıkla onaylamak için..."*
+* At `T - 2 hours` before expiry, Panoptesh sends an automated WhatsApp reminder: *"Sayın Kapoğlu, 2+1 Göl Manzaralı daire opsiyonunuz 2 saat içinde sona erecektir. Tek tıkla onaylamak için..."*
 * If unpaid at expiry, the hold automatically releases back to sellable CRS inventory (`or escalates to the agent's follow-up queue`).
 
 ### 3.3 Zero-Voice-PAN PCI-DSS Level 1 Payment Capture (`3DS Link` + `DTMF IVR Masking`)
@@ -112,9 +112,9 @@ CREATE TABLE cro_quote_cards (
 
 ## 6. 40-Capability Hospitality Call Center & Conversational Commerce Competitor Matrix
 
-To benchmark **Panoptes CRO (`FO-02` / `TS-01` / `SPA-03`)** against global hospitality voice-sales leaders and Turkish cloud PBX platforms, the matrix below evaluates **40 critical capabilities** across **Revinate Reservation Sales (formerly Navis)**, **Genesys Cloud CX**, **Alotech / CallCenterStudio**, **Karel IP PBX**, **ElektraWeb Call Center Module**, and **Panoptes Native CRO Engine**.
+To benchmark **Panoptesh CRO (`FO-02` / `TS-01` / `SPA-03`)** against global hospitality voice-sales leaders and Turkish cloud PBX platforms, the matrix below evaluates **40 critical capabilities** across **Revinate Reservation Sales (formerly Navis)**, **Genesys Cloud CX**, **Alotech / CallCenterStudio**, **Karel IP PBX**, **ElektraWeb Call Center Module**, and **Panoptesh Native CRO Engine**.
 
-| # | Capability / Feature Domain | Revinate (Navis) | Genesys Cloud CX | Alotech (Turkey) | Karel IP PBX | ElektraWeb Call Center | **Panoptes CRO Engine** |
+| # | Capability / Feature Domain | Revinate (Navis) | Genesys Cloud CX | Alotech (Turkey) | Karel IP PBX | ElektraWeb Call Center | **Panoptesh CRO Engine** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **1** | **WebRTC Browser Softphone (`Zero Desktop App`)** | ✅ | ✅ | ✅ | ⚠️ Add-on | ⚠️ External | **✅ Native WebRTC + SIP (`<200ms` Pop)** |
 | **2** | **Pre-Ring 5-Cohort Caller Classification** | ⚠️ Hotel only | ⚠️ Custom API | ❌ | ❌ | ⚠️ Basic Guest | **✅ In-House / Owner / Quote / FTR / Lead** |
@@ -196,7 +196,7 @@ stateDiagram-v2
 
 ### 7.2 Production WhatsApp Business Cloud API Interactive JSON Payload (`Good / Better / Best` Carousel + Turkish Bank *Taksit* Table)
 
-When the CRO agent clicks **`[Send 3-Tier WhatsApp Quote]`** on `FO-02`, Panoptes dispatches the following **Meta WhatsApp Cloud API (`v21.0`) Interactive Carousel Template** (`cro_3tier_family_quote_tr_v3`) populated with live child-bracket pricing and Turkish bank credit card installment (*Taksit*) schedules:
+When the CRO agent clicks **`[Send 3-Tier WhatsApp Quote]`** on `FO-02`, Panoptesh dispatches the following **Meta WhatsApp Cloud API (`v21.0`) Interactive Carousel Template** (`cro_3tier_family_quote_tr_v3`) populated with live child-bracket pricing and Turkish bank credit card installment (*Taksit*) schedules:
 
 ```json
 {
@@ -341,13 +341,13 @@ Let $R_{\text{net}}$ be the **Net Realized Accommodation & Package Revenue (excl
 
 $$\text{TotalCommissionPool } (C_{\text{pool}}) = R_{\text{net}} \times \beta_{\text{tier}} \times \mu_{\text{QA}}$$
 
-Panoptes distributes $C_{\text{pool}}$ across participating agents $(A_1, \dots, A_k)$ within the **7-Day Attribution Lookback Window** using a **Role-Weighted + Talk-Time-Bounded Split Formula**:
+Panoptesh distributes $C_{\text{pool}}$ across participating agents $(A_1, \dots, A_k)$ within the **7-Day Attribution Lookback Window** using a **Role-Weighted + Talk-Time-Bounded Split Formula**:
 
 $$C(A_i) = C_{\text{pool}} \times \left( w_{\text{origin}} \cdot \mathbb{I}(A_i = A_{\text{quote}}) + w_{\text{assist}} \cdot \frac{\min(\tau_i, 900)}{\sum_{j} \min(\tau_j, 900)} + w_{\text{closer}} \cdot \mathbb{I}(A_i = A_{\text{close}}) \right)$$
 
 Where the three attribution weights sum to $1.00$ under two distinct conversion topologies:
 
-| Conversion Scenario | Originator / Quote Creator Weight ($w_{\text{origin}}$) | Qualifying Talk-Time Assist Weight ($w_{\text{assist}}$) | Live Payment Closer Weight ($w_{\text{closer}}$) | Anti-Gaming / Fairness Rule Enforced by Panoptes |
+| Conversion Scenario | Originator / Quote Creator Weight ($w_{\text{origin}}$) | Qualifying Talk-Time Assist Weight ($w_{\text{assist}}$) | Live Payment Closer Weight ($w_{\text{closer}}$) | Anti-Gaming / Fairness Rule Enforced by Panoptesh |
 | :--- | :---: | :---: | :---: | :--- |
 | **Scenario A — Single Agent + Async Self-Service WhatsApp 3DS Checkout** | **`100.0%`** (`1.00`) | `0.0%` | `0.0%` | Agent who built and pushed the converted WhatsApp Quote Card earns **100% of the commission** even if the guest pays at `02:00 AM` while the agent is asleep! |
 | **Scenario B — Multi-Agent Assisted Conversion (`Originator != Closer`)** | **`50.0%`** (`0.50`) | **`20.0%`** (`0.20`) | **`30.0%`** (`0.30`) | Second agent ($A_{\text{close}}$) ONLY qualifies for the `30%` Closer share if their call duration $\tau_{\text{close}} \ge \mathbf{90\text{ seconds}}$ AND they actively re-sent the 3DS link or modified the quote (prevents "link-sniping" where a second agent merely re-sends an existing link in 15 seconds to steal commission!). |
@@ -390,7 +390,7 @@ Consider the 4-night `2+1 Göl Manzaralı Geniş Daire` quote (`Option 2 — Rec
 
 2. **Step 2 — Tier Commission Rate ($\beta_{\text{tier}}$) & AI Call QA Rubric Score ($\mu_{\text{QA}}$):**
    * Because the guest selected **Option 2 (`Recommended Upsell Tier — 2+1 Half Board + Free Aile Banyosu`)**, the tier commission rate is $\beta_2 = \mathbf{1.75\%}$ (vs. `1.25%` on Option 1).
-   * Panoptes's local Whisper/LLM post-call evaluator scored Originator Agent Ayşe's 14-minute call (`840 sec`) at **`94 / 100`** on the 10-point Hospitality Sales Rubric (verified child birth dates in months, pitched `1+1 -> 2+1` upsell, pitched *Aile Banyosu*, pushed 3-Tier WhatsApp card), yielding a QA multiplier of $\mu_{\text{QA}} = \mathbf{1.15}$ (`+15%` quality bonus):
+   * Panoptesh's local Whisper/LLM post-call evaluator scored Originator Agent Ayşe's 14-minute call (`840 sec`) at **`94 / 100`** on the 10-point Hospitality Sales Rubric (verified child birth dates in months, pitched `1+1 -> 2+1` upsell, pitched *Aile Banyosu*, pushed 3-Tier WhatsApp card), yielding a QA multiplier of $\mu_{\text{QA}} = \mathbf{1.15}$ (`+15%` quality bonus):
      $$C_{\text{pool}} = 34,732.14\text{ TRY} \times 0.0175 \times 1.15 = \mathbf{699.03\text{ TRY}}$$
 
 3. **Step 3 — Multi-Agent Attribution Split (`Originator Ayşe` + `Evening Closer Burak`):**

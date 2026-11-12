@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/hil-hardware-simulators",
+  "name": "@panoptesh/hil-hardware-simulators",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,9 +10,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
-    "@panoptes/domain": "workspace:*"
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
+    "@panoptesh/domain": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",

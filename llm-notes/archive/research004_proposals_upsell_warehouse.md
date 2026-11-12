@@ -1,16 +1,16 @@
 # Strategic Technical Specification: Strategic Pricing Proposals, Dynamic Board Matrix, Multi-Location WMS & SKT Engine
 
-**Document Reference:** `SPEC-PANOPTES-OPS-004`  
+**Document Reference:** `SPEC-PANOPTESH-OPS-004`  
 **Classification:** Core System Architecture & Operational Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research004_proposals_upsell_warehouse.md)
+**Workspace Master Copy:** [`research004_proposals_upsell_warehouse.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research004_proposals_upsell_warehouse.md)
 
 ---
 
 ## 1. Executive Overview
 
-This specification establishes three expansive operational pillars for the Panoptes enterprise platform, engineered with complete administrative flexibility:
+This specification establishes three expansive operational pillars for the Panoptesh enterprise platform, engineered with complete administrative flexibility:
 1. **Strategic Pricing & Proposal Workspace:** A unified negotiation, simulation, and approval canvas for both **Yıldat (Annual Maintenance Fees)** and **Dynamic Seasonal/Holiday Room Tariffs** (e.g., Ramazan/Kurban Bayramı, winter thermal peak, school breaks). Includes proactive system triggers prompting L2 directors to initiate proposals before key deadlines.
 2. **Universal Board & Meal Plan Matrix (Total Dining Flexibility):** A decoupled board-type engine supporting standard regimes (RO, BB, HB, FB, AI, UAI) as well as arbitrary composite packages (e.g., Dinner-Only Group Packages, Ramadan Iftar+Sahur plans, Conference Lunches) with automated revenue unbundling and RFID entitlement tracking.
 3. **Timeshare Resident Pre-Arrival Lifecycle & Parameterized Consignment:** Automated multi-channel engagement prompting deeded owners ahead of their stay to confirm occupancy or release into the Rental Pool (*Kiralama Havuzu*), with cutoffs and revenue shares managed dynamically in the L4 Constant Panel.
@@ -107,7 +107,7 @@ The platform establishes an arbitrary, multi-level warehouse hierarchy:
 
 ## 3. Universal Board & Meal Plan Matrix (Total Dining Flexibility)
 
-Standard PMS platforms hardcode meal plans into rigid enumerations (e.g., Bed & Breakfast, Half Board). Panoptes treats dining regimes as **decoupled, dynamic composite entities**.
+Standard PMS platforms hardcode meal plans into rigid enumerations (e.g., Bed & Breakfast, Half Board). Panoptesh treats dining regimes as **decoupled, dynamic composite entities**.
 
 ### 3.1 Composite Board Engine Architecture
 Every board type is constructed as a bundle of meal privileges, each with its own internal financial valuation and access window:

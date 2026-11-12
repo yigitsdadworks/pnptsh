@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 import {
   buildMonotonicAriDeltaPush,
   validateMonotonicSeqNo,
@@ -13,7 +13,7 @@ import {
   OtaChannelCode,
 } from '../index.js';
 
-describe('@panoptes/connector-ota-santsg: Channel Manager & SAN TSG Tour Operator Connector', () => {
+describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operator Connector', () => {
   // ===========================================================================
   // 1. Monotonic ARI Delta Push & Out-of-Order Webhook Rejection
   // ===========================================================================

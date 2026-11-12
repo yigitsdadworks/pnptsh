@@ -43,7 +43,7 @@ import { parseAndValidateTestDbUrl, DEFAULT_TEST_DATABASE_URL } from '../../../.
 // @ts-expect-error - .mjs script imports in root
 import { verifyCurrentDatabase, rebuildTestDatabase } from '../../../../scripts/rebuild-test-db.mjs';
 
-describe('@panoptes/db Canonical Database Layer', () => {
+describe('@panoptesh/db Canonical Database Layer', () => {
   describe('Canonical Table Registry (153 Tables)', () => {
     it('contains exactly 153 tables: 79 in Part 1 and 74 in Part 2', () => {
       expect(TOTAL_TABLE_COUNT).toBe(153);
@@ -642,17 +642,17 @@ describe('@panoptes/db Canonical Database Layer', () => {
   // 6. Test Database Safety Runner (scripts/with-test-db.mjs & scripts/rebuild-test-db.mjs)
   // ===========================================================================
   describe('6. Test Database Safety Guard (scripts/with-test-db.mjs & scripts/rebuild-test-db.mjs)', () => {
-    it('verifies DEFAULT_TEST_DATABASE_URL strictly targets panoptes_test', () => {
+    it('verifies DEFAULT_TEST_DATABASE_URL strictly targets panoptesh_test', () => {
       expect(DEFAULT_TEST_DATABASE_URL).toBe(
-        'postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test',
+        'postgresql://postgres:postgres@127.0.0.1:5432/panoptesh_test',
       );
       const validated = parseAndValidateTestDbUrl(DEFAULT_TEST_DATABASE_URL);
-      expect(validated.dbName).toBe('panoptes_test');
+      expect(validated.dbName).toBe('panoptesh_test');
     });
 
     it('accepts valid test database URLs ending with _test', () => {
       const validUrls = [
-        'postgresql://postgres:postgres@127.0.0.1:5432/panoptes_test',
+        'postgresql://postgres:postgres@127.0.0.1:5432/panoptesh_test',
         'postgresql://usr:pwd@db.host.internal:5432/hotel_unit_test?schema=public',
         'postgres://root@localhost:5433/ephemeral_e2e_test',
         'postgresql://app:pass@narven-cluster:5432/ci_regression_test',
@@ -666,9 +666,9 @@ describe('@panoptes/db Canonical Database Layer', () => {
 
     it('strictly rejects non-_test database URLs to prevent touching production or staging databases', () => {
       const dangerousUrls = [
-        'postgresql://admin:secret@prod.narven.com:5432/panoptes_production',
-        'postgresql://admin:secret@staging.narven.com:5432/panoptes_staging',
-        'postgresql://localhost:5432/panoptes',
+        'postgresql://admin:secret@prod.narven.com:5432/panoptesh_production',
+        'postgresql://admin:secret@staging.narven.com:5432/panoptesh_staging',
+        'postgresql://localhost:5432/panoptesh',
         'postgresql://localhost:5432/narven_hotel',
         'postgresql://localhost:5432/master',
         'postgresql://localhost:5432/postgres',
@@ -694,20 +694,20 @@ describe('@panoptes/db Canonical Database Layer', () => {
       );
     });
 
-    it('verifies rebuild-test-db current_database() assertion strictly requires panoptes_test', () => {
-      expect(verifyCurrentDatabase('panoptes_test')).toBe(true);
+    it('verifies rebuild-test-db current_database() assertion strictly requires panoptesh_test', () => {
+      expect(verifyCurrentDatabase('panoptesh_test')).toBe(true);
 
-      expect(() => verifyCurrentDatabase('panoptes_prod')).toThrow(
-        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes_prod'/,
+      expect(() => verifyCurrentDatabase('panoptesh_prod')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptesh_test', got 'panoptesh_prod'/,
       );
-      expect(() => verifyCurrentDatabase('panoptes_staging')).toThrow(
-        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes_staging'/,
+      expect(() => verifyCurrentDatabase('panoptesh_staging')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptesh_test', got 'panoptesh_staging'/,
       );
-      expect(() => verifyCurrentDatabase('panoptes')).toThrow(
-        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'panoptes'/,
+      expect(() => verifyCurrentDatabase('panoptesh')).toThrow(
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptesh_test', got 'panoptesh'/,
       );
       expect(() => verifyCurrentDatabase('postgres')).toThrow(
-        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptes_test', got 'postgres'/,
+        /SAFETY VIOLATION: Expected current_database\(\) === 'panoptesh_test', got 'postgres'/,
       );
     });
 
@@ -716,7 +716,7 @@ describe('@panoptes/db Canonical Database Layer', () => {
       const mockExecutor = {
         query: vi.fn().mockImplementation((sql: string) => {
           if (sql.includes('current_database()')) {
-            return Promise.resolve({ rows: [{ current_db: 'panoptes_test' }] });
+            return Promise.resolve({ rows: [{ current_db: 'panoptesh_test' }] });
           }
           executedStatements.push(sql);
           return Promise.resolve({ rows: [] });
@@ -724,7 +724,7 @@ describe('@panoptes/db Canonical Database Layer', () => {
       };
 
       const result = await rebuildTestDatabase(mockExecutor);
-      expect(result.targetDb).toBe('panoptes_test');
+      expect(result.targetDb).toBe('panoptesh_test');
       expect(result.statementsCount).toBeGreaterThan(700);
       expect(executedStatements.length).toBe(result.statementsCount);
       expect(mockExecutor.query).toHaveBeenCalledWith('SELECT current_database() AS current_db;');

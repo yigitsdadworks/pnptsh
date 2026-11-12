@@ -1,5 +1,5 @@
 /**
- * @panoptes/db - PostgreSQL 16+ DDL & Constraints Engine
+ * @panoptesh/db - PostgreSQL 16+ DDL & Constraints Engine
  *
  * Implements canonical schema migration & post-migration constraint provisioning:
  * - PostgreSQL Extensions (pgcrypto, btree_gist, pg_trgm, unaccent, vector)

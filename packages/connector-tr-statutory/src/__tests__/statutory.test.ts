@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Money, Decimal } from '@panoptes/kernel';
+import { Money, Decimal } from '@panoptesh/kernel';
 import {
   validateTcknChecksum,
   validatePassport,
@@ -15,7 +15,7 @@ import {
   HealthTourismDocuments,
 } from '../index.js';
 
-describe('@panoptes/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
+describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
   // ===========================================================================
   // 1. Dual KBS Routing, TCKN Checksum & Passport Validation
   // ===========================================================================

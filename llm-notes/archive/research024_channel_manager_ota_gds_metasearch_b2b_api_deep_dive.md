@@ -1,6 +1,6 @@
 # Research 024: Channel Manager (CRS), OTA Connectivity, GDS, Metasearch & B2B Tour Operator XML API Deep Dive
 
-**Target Platform**: Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`, Flagship Deployment: Narven Termal Kasaba, Bolu — 450+ Timeshare Apartments/Villas, Cash Transient Rental Pool, Thermal Spa & Convention Center)  
+**Target Platform**: Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`, Flagship Deployment: Narven Termal Kasaba, Bolu — 450+ Timeshare Apartments/Villas, Cash Transient Rental Pool, Thermal Spa & Convention Center)  
 **Architectural Scope**: Native Zero-Latency Channel Manager & Central Reservation System (CRS), OTA Virtual Credit Card (VCC) Lifecycle & Folio Routing Guardrails, Monthly OTA Commission Reconciliation Workbench, Geo/Mobile/Loyalty Promotion Stacking Firewall, Inbound Modification Hurdle Enforcement, PCI-DSS Level 1 Token Vault Proxy, Airbnb/Vrbo Villa & Timeshare Rental Pool Sync, Google Hotel Ads / Free Booking Links (ARI Feed), and Turkish Domestic Tour Operator / Paximum (SAN TSG) B2B XML API.
 
 ---
@@ -14,11 +14,11 @@ Furthermore, third-party channel managers treat a reservation as a simple "Room 
 2. **Folio Routing Split Rules** (routing OTA Virtual Credit Cards strictly to Window 1 Room+Board while locking Window 2 for Guest Extras).
 3. **Turkish Domestic Tour Operator Child-Age Bracket Pricing** (where ETS, Jolly, Setur, and Tatilbudur price 1st Child 0–6.99 Free, 2nd Child 0–11.99 at 50% multiplier on an Adult Per-Person base rate).
 
-Panoptes eliminates the external Channel Manager bridge by embedding an **In-Memory Native CRS & Channel Distribution Engine** directly on top of the PostgreSQL + Redis Availability Ledger (`sub-500ms` event-driven delta push).
+Panoptesh eliminates the external Channel Manager bridge by embedding an **In-Memory Native CRS & Channel Distribution Engine** directly on top of the PostgreSQL + Redis Availability Ledger (`sub-500ms` event-driven delta push).
 
 ### 1.1 Comprehensive Competitor Capability Benchmark (55 Capabilities)
 
-| # | Capability / Architectural Feature | SiteMinder | HotelRunner | D-Edge CRS | Sabre SynXis | RateGain | Paximum / Otelz | ElektraWeb CM | **Panoptes Native CRS & CM** |
+| # | Capability / Architectural Feature | SiteMinder | HotelRunner | D-Edge CRS | Sabre SynXis | RateGain | Paximum / Otelz | ElektraWeb CM | **Panoptesh Native CRS & CM** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A.** | **Core ARI Sync & Inventory Engine** | | | | | | | | |
 | 1 | Native In-PMS Shared Database (Zero-Hop Sync) | ❌ (External) | ❌ (External) | ❌ (External) | ❌ (External) | ❌ (External) | ❌ (Extranet) | ✅ Native | ✅ **Native Event-Sourced Ledger** |
@@ -124,7 +124,7 @@ Unlike a guest's personal credit card, an OTA Virtual Credit Card is governed by
 
 ### 2.2 Automated `08:00 AM` Morning Batch Charging of Active Arrival VCCs
 At a high-volume resort like Narven Termal Kasaba with 120+ Friday check-ins, having front desk agents manually charge 60 OTA Virtual Credit Cards at the reception desk creates massive check-in queues and human errors.
-* **The `08:00 AM` VCC Batch Daemon**: Every morning at `08:00:00 Europe/Istanbul`, Panoptes executes an idempotent background job scanning all reservations where:
+* **The `08:00 AM` VCC Batch Daemon**: Every morning at `08:00:00 Europe/Istanbul`, Panoptesh executes an idempotent background job scanning all reservations where:
   1. `vcc_status = 'SCHEDULED_LOCKED'`
   2. `vcc_activation_date <= CURRENT_DATE`
   3. `reservation_status IN ('CONFIRMED', 'IN_HOUSE')` (or `CANCELLED` / `NO_SHOW` where a penalty fee is authorized on the VCC).
@@ -136,7 +136,7 @@ At a high-volume resort like Narven Termal Kasaba with 120+ Friday check-ins, ha
 ### 2.3 Hard-Blocking Receptionists from Charging Minibar/Spa Extras to the OTA VCC
 One of the most catastrophic operational errors in hotel front desks occurs when a receptionist checks out an OTA guest who ordered `₺3,500` of Thermal Spa massages and room service:
 * **The Trap**: If the guest's extra charges sit in the same folio window as the room charge—or if the OTA VCC token is visible as a general payment method on the reservation—the receptionist clicks **"Settle Balance to Card on File"**, charging the guest's spa massage to the OTA's Virtual Credit Card (which fails if the VCC was already drained, or illegally drains the room balance if the VCC hadn't been charged for the room yet!), OR even worse, prints the Net VCC rate on the guest's receipt, violating OTA rate confidentiality agreements!
-* **Panoptes Architectural Guardrail (Mandatory Dual-Window Isolation)**:
+* **Panoptesh Architectural Guardrail (Mandatory Dual-Window Isolation)**:
   1. **Automatic Dual-Folio Split at Reservation Creation**: Every `OTA_COLLECT` / `VCC` reservation automatically spawns **Folio Window 1 (`OTA_MASTER_CONFIDENTIAL`)** and **Folio Window 2 (`GUEST_INCIDENTALS`)**.
   2. **Transaction Code Routing Matrix**: Only `ROOM_REVENUE`, `PACKAGE_BOARD` (Breakfast/Half-Board included in the OTA rate), and `INCLUDED_TAXES` can post to Window 1. All POS outlets (Thermal Spa, À La Carte Restaurants, Minibar, Laundry, Extra Bed added at desk, Late Check-Out fee) are **hard-routed to Window 2**.
   3. **Token Scope Binding (`allowed_folio_window = 1`)**: The PCI Vault Token for the OTA VCC carries a cryptographic metadata constraint: `is_ota_vcc = true`, `allowed_window_id = window_1_id`, `max_capture_amount = vcc_exact_authorized_balance`.
@@ -145,8 +145,8 @@ One of the most catastrophic operational errors in hotel front desks occurs when
 
 ### 2.4 Hard-Blocking Accidental Refunds of Guest Personal Payments onto the OTA VCC
 A second notorious front-desk disaster happens when a guest pays a `₺5,000` security deposit or spa pre-payment on their personal Visa card at check-in, and at check-out a junior receptionist clicks **"Refund Credit Balance"** and selects the first card on file—accidentally pushing a `₺5,000` credit refund onto the **Booking.com / Expedia Virtual Credit Card**! Once refunded to a single-use OTA VCC, those funds vanish into the OTA's corporate settlement pool and take months of accounting tickets to recover.
-* **Panoptes Origin-Token Refund Lock**:
-  1. **Strict Parent-Transaction Linkage**: Every `REFUND` or `VOID` operation in Panoptes must reference a specific `parent_payment_transaction_id`. Unreferenced ("blind") credit card refunds are structurally impossible in the API.
+* **Panoptesh Origin-Token Refund Lock**:
+  1. **Strict Parent-Transaction Linkage**: Every `REFUND` or `VOID` operation in Panoptesh must reference a specific `parent_payment_transaction_id`. Unreferenced ("blind") credit card refunds are structurally impossible in the API.
   2. **VCC Refund Block**: Any payment token flagged `is_ota_vcc = true` is **hard-blocked** from receiving a `REFUND` transaction unless an explicit `OTA_MODIFICATION_DOWNGRADE_EVENT` has reduced `vcc_exact_authorized_balance` *after* the `08:00 AM` batch capture occurred, and even then requires a dual-signature `FINANCE_CONTROLLER` override.
   3. **Cross-Card Refund Firewall**: A payment captured on `Guest Personal Card Token A` (`4543-XXXX-1122`) can **ONLY** be refunded back to `Token A` (`4543-XXXX-1122`). Attempting to route a refund from Window 2 to the Window 1 VCC token is blocked at the database constraint and payment gateway level (`ERR_CROSS_INSTRUMENT_REFUND_FORBIDDEN`).
 
@@ -157,11 +157,11 @@ Every month, between the **1st and the 4th/5th of the following month**, Booking
   * **Case B (Shortened Stay at Front Desk)**: The guest checked in for 5 nights (`€1,000`), had a family emergency on Day 2, and the front desk let them check out after 2 nights, charging only `€400`. If this stay-shortening is not reported to the OTA API before the cutoff, the OTA bills `15%` commission on the original `€1,000` (`€150`) instead of `€400` (`€60`), overcharging the hotel by **`€90`**!
   * **Case C (Invalid Credit Card Cancellation)**: A Hotel-Collect reservation arrives with a fraudulent or zero-balance card. Instead of using the OTA's **Report Invalid Credit Card API** (which gives the guest 12–24 hours to update the card and then allows a commission-free cancellation), a receptionist manually cancels the reservation in the PMS—leaving the booking "Active" on the OTA extranet and incurring full commission!
 
-* **Panoptes Automated OTA Commission Reconciliation Workbench**:
-  1. **Real-Time Night-Audit Reporting API Sync**: When Night Audit flips a reservation to `NO_SHOW`, Panoptes immediately prompts (or auto-triggers based on rule):
+* **Panoptesh Automated OTA Commission Reconciliation Workbench**:
+  1. **Real-Time Night-Audit Reporting API Sync**: When Night Audit flips a reservation to `NO_SHOW`, Panoptesh immediately prompts (or auto-triggers based on rule):
      * Push `OTA_NotifReportRQ` (`NoShow = true`, `WaivePenalty = true/false`) to Booking.com / Expedia / Otelz API.
-     * If a No-Show penalty *was* successfully collected (e.g., 1st night `€200`), Panoptes reports the collected penalty amount so commission is calculated *only* on the `€200` penalty (`€30`), not the `€1,000` full stay.
-  2. **Early Check-Out / Stay-Shortening Delta Detector**: Whenever an in-house OTA reservation's `check_out_date` is moved earlier or its total room revenue in Window 1 differs from `ota_reported_gross_amount`, Panoptes flags the reservation as **`PENDING_OTA_RECONCILIATION`** and queues an automated `ModifyStayDatesAndPrice` API call to Booking.com/Expedia Connectivity API.
+     * If a No-Show penalty *was* successfully collected (e.g., 1st night `€200`), Panoptesh reports the collected penalty amount so commission is calculated *only* on the `€200` penalty (`€30`), not the `€1,000` full stay.
+  2. **Early Check-Out / Stay-Shortening Delta Detector**: Whenever an in-house OTA reservation's `check_out_date` is moved earlier or its total room revenue in Window 1 differs from `ota_reported_gross_amount`, Panoptesh flags the reservation as **`PENDING_OTA_RECONCILIATION`** and queues an automated `ModifyStayDatesAndPrice` API call to Booking.com/Expedia Connectivity API.
   3. **The 1st-to-4th Monthly Reconciliation Workbench UI**:
      * Pulls the draft OTA Monthly Statement via API (or CSV/XML import) on the 1st of the month.
      * Runs an automated 3-way match across every reservation: **`PMS Actual Room Revenue Collected`** vs **`OTA Reported Gross Stay Value`** vs **`OTA Billed Commission`**.
@@ -179,13 +179,13 @@ OTAs aggressively nudge hotel revenue managers to activate multiple targeted dis
   $$\text{Price} = €200 \times 0.80 \times 0.85 \times 0.90 \times 0.85 = €104.04 \quad (\text{a } \mathbf{47.98\%} \text{ discount!})$$
   After deducting `18%` OTA commission (`€18.73`), the hotel nets **`€85.31`**—below the variable housekeeping and thermal utility cost of a Narven 2+1 Villa!
 
-* **Panoptes Promotion Stacking Simulator & Floor Firewall**:
-  1. **Extranet Promotion Sync & Mutually Exclusive Buckets**: Panoptes pulls all active promotions via the **Booking.com Promotions API** and **Expedia Promotions API** and categorizes them into three stacking classes:
+* **Panoptesh Promotion Stacking Simulator & Floor Firewall**:
+  1. **Extranet Promotion Sync & Mutually Exclusive Buckets**: Panoptesh pulls all active promotions via the **Booking.com Promotions API** and **Expedia Promotions API** and categorizes them into three stacking classes:
      * **Class 1 (Base Campaign)**: Early Bird, Last Minute, Multi-Night Deal (Strictly Mutually Exclusive — only 1 can apply).
-     * **Class 2 (Channel/Device/Geo Fence)**: Mobile Rate (`10%`) OR Country Geo-Rate (`10-15%`). Panoptes configures the API `stacking_rules` so Mobile and Geo-Rates **never stack with each other**.
+     * **Class 2 (Channel/Device/Geo Fence)**: Mobile Rate (`10%`) OR Country Geo-Rate (`10-15%`). Panoptesh configures the API `stacking_rules` so Mobile and Geo-Rates **never stack with each other**.
      * **Class 3 (Loyalty)**: Genius / OneKey Member (`10-15%`).
-  2. **Worst-Case Effective Rate Simulator**: Before any rate or promotion is pushed to an OTA, the Panoptes Pricing Grid displays an inline **"Worst-Case Stacked OTA Price"** column alongside the BAR rate, showing the exact final price if a Genius 3 + Mobile + Campaign guest books, plus the post-commission **Net ADR**.
-  3. **Hard Rate Floor Guardrail (`min_acceptable_net_adr`)**: Every room type and season has a hard floor (e.g., `1+1 Villa Floor = €110 Gross / €92 Net`). If a combination of OTA promotions would push the worst-case stacked price below `€110`, Panoptes **automatically inflates the channel's Base Rate push** or disables promotion stacking via API for those dates (`ERR_STACKED_RATE_BELOW_FLOOR`).
+  2. **Worst-Case Effective Rate Simulator**: Before any rate or promotion is pushed to an OTA, the Panoptesh Pricing Grid displays an inline **"Worst-Case Stacked OTA Price"** column alongside the BAR rate, showing the exact final price if a Genius 3 + Mobile + Campaign guest books, plus the post-commission **Net ADR**.
+  3. **Hard Rate Floor Guardrail (`min_acceptable_net_adr`)**: Every room type and season has a hard floor (e.g., `1+1 Villa Floor = €110 Gross / €92 Net`). If a combination of OTA promotions would push the worst-case stacked price below `€110`, Panoptesh **automatically inflates the channel's Base Rate push** or disables promotion stacking via API for those dates (`ERR_STACKED_RATE_BELOW_FLOOR`).
 
 ### 3.2 Inbound OTA Reservation Modifications That Violate MinLOS Hurdles (The "Saturday Night Loophole")
 A notorious guest gaming tactic at weekend thermal/mountain resorts like Narven Termal Kasaba (where Friday/Saturday nights have high demand and a strict **`MinLOS = 3 Nights`** hurdle, or where a `4-Night Stay-Pay Discount` reduces the nightly rate by `20%`):
@@ -195,32 +195,32 @@ A notorious guest gaming tactic at weekend thermal/mountain resorts like Narven 
   3. Ten minutes later (or 2 days before arrival), the guest uses the OTA app to **Modify the Reservation**, shortening the stay to **1 night (Saturday only)**!
   4. Because standard channel managers blindly ingest `OTA_HotelResModifyNotifRQ` messages as authoritative truth without re-validating historical yield hurdles, the PMS overwrites the reservation to 1 Saturday night at `€150`—bypassing both the `MinLOS = 3` restriction and stealing the 4-night LOS discount!
 
-* **Panoptes Inbound Modification Hurdle & Re-Pricing Firewall**:
-  1. **Full-Pattern LOS Pricing (Booking.com / Expedia LOS Strings)**: First, instead of sending a single nightly price + MinLOS flag, Panoptes pushes **Full-Pattern Length-of-Stay (LOS) Pricing Strings** (`LOS_1 = Closed or €260`, `LOS_2 = €210/nt`, `LOS_3 = €175/nt`, `LOS_4 = €150/nt`) so the OTA's own modification engine knows the exact price for a 1-night vs 4-night stay.
-  2. **Pre-Commit Modification Validation Engine**: When an inbound `OTA_HotelResModifyNotifRQ` arrives reducing `nights_count` or shifting `check_in_date` / `check_out_date`, Panoptes intercepts the payload before updating the core room ledger and checks:
+* **Panoptesh Inbound Modification Hurdle & Re-Pricing Firewall**:
+  1. **Full-Pattern LOS Pricing (Booking.com / Expedia LOS Strings)**: First, instead of sending a single nightly price + MinLOS flag, Panoptesh pushes **Full-Pattern Length-of-Stay (LOS) Pricing Strings** (`LOS_1 = Closed or €260`, `LOS_2 = €210/nt`, `LOS_3 = €175/nt`, `LOS_4 = €150/nt`) so the OTA's own modification engine knows the exact price for a 1-night vs 4-night stay.
+  2. **Pre-Commit Modification Validation Engine**: When an inbound `OTA_HotelResModifyNotifRQ` arrives reducing `nights_count` or shifting `check_in_date` / `check_out_date`, Panoptesh intercepts the payload before updating the core room ledger and checks:
      * **Check 1 (MinLOS / CTA / CTD Hurdle Violation)**: Does the new stay pattern violate the active `MinLOS`, `Closed to Arrival (CTA)`, or `Closed to Departure (CTD)` restriction that was in effect on `original_booking_timestamp` OR `current_timestamp`?
      * **Check 2 (LOS Discount / Promotion Forfeiture)**: Did the original booking include a multi-night discount (`MinNights >= 3`) that the shortened stay no longer qualifies for, while the OTA payload failed to re-price the nightly ADR upward?
   3. **Automated Quarantine (`HURDLE_VIOLATION_MODIFICATION_QUEUE`)**:
-     * If a violation is detected, Panoptes **does NOT overwrite the original reservation dates/rates silently**.
+     * If a violation is detected, Panoptesh **does NOT overwrite the original reservation dates/rates silently**.
      * Instead, it holds the modification delta in `HURDLE_VIOLATION_MODIFICATION_QUEUE`, locks the original room inventory so it cannot be double-sold during review, and triggers an automated **OTA Guest Message via Messaging API**:
        > *"Dear Guest, we received your request to shorten your reservation to 1 night (Saturday). Please note that Saturday arrivals require a minimum 3-night stay (or are subject to our 1-night weekend rate of €260/night rather than the 4-night package rate of €150/night). Please confirm within 4 hours if you wish to keep your original dates or accept the revised rate."*
-     * Simultaneously, if the OTA is a B2B/Extranet pull channel where the hotel controls modification acceptance, Panoptes returns an XML `Error / ModificationRejected: MinLOS Restriction Violated` response.
+     * Simultaneously, if the OTA is a B2B/Extranet pull channel where the hotel controls modification acceptance, Panoptesh returns an XML `Error / ModificationRejected: MinLOS Restriction Violated` response.
 
 ### 3.3 Handling Inbound Child-Count & Child-Age Modifications
 At family-centric resorts like Narven Termal Kasaba (where thermal pools, kids' clubs, and half-board buffets depend heavily on exact headcount and child ages), guests frequently book on Booking.com or Otelz as **`2 Adults`** (to get the lowest room rate) and then either:
 * Send an OTA modification changing occupancy to **`2 Adults + 2 Children (Ages 9 and 13)`** at the same `2-Adult` rate, OR
 * Write in the free-text `SpecialRequests / GuestComments`: *"We will arrive with our two children aged 8 and 14, please prepare extra beds."*
 
-* **Panoptes Child-Count & Child-Age Surcharge Engine**:
-  1. **Structured Occupancy Delta Re-Pricer**: When an inbound modification alters `adult_count`, `child_count`, or the `child_ages[]` array, Panoptes runs the property's **Child Age Bracket Pricing Tree** (e.g., *Child 1 aged 0–6.99 = Free; Child 1 aged 7–11.99 = +€35/night; Any guest aged 12+ = Adult Rate +€65/night*).
-  2. **Discrepancy Detection**: If the OTA modification payload increased occupancy/ages *without* increasing the `total_amount` by the required `€100/night` board/extra-bed supplement, Panoptes flags the reservation with **`OCCUPANCY_RATE_MISMATCH`**, posts the unpaid child supplement as a pending charge in **Folio Window 2 (Payable by Guest at Check-in)**, and notifies the guest via the OTA Messaging API of the exact child policy supplement.
+* **Panoptesh Child-Count & Child-Age Surcharge Engine**:
+  1. **Structured Occupancy Delta Re-Pricer**: When an inbound modification alters `adult_count`, `child_count`, or the `child_ages[]` array, Panoptesh runs the property's **Child Age Bracket Pricing Tree** (e.g., *Child 1 aged 0–6.99 = Free; Child 1 aged 7–11.99 = +€35/night; Any guest aged 12+ = Adult Rate +€65/night*).
+  2. **Discrepancy Detection**: If the OTA modification payload increased occupancy/ages *without* increasing the `total_amount` by the required `€100/night` board/extra-bed supplement, Panoptesh flags the reservation with **`OCCUPANCY_RATE_MISMATCH`**, posts the unpaid child supplement as a pending charge in **Folio Window 2 (Payable by Guest at Check-in)**, and notifies the guest via the OTA Messaging API of the exact child policy supplement.
   3. **NLP Special-Request Scanner**: An NLP/regex classifier scans all inbound `guest_comments` for keywords (`child`, `kids`, `baby`, `extra bed`, `crib`, `çocuk`, `bebek`, `ek yatak`, `yaşında`). If `child_count == 0` in the structured XML but the comment mentions bringing children, the reservation is flagged in the **`UNDECLARED_CHILD_ARRIVAL_QUEUE`** for Reservations follow-up prior to arrival.
 
 ### 3.4 PCI-DSS Level 1 Token Vault Integration for Hotel-Collect & VCC Raw Card Numbers
-Because OTA XML payloads (`OTA_HotelResNotifRQ`) deliver raw 16-digit Primary Account Numbers (`CardNumber`), expiration dates (`ExpireDate`), and 3-digit CVVs (`SeriesCode`) in clear XML over HTTPS, storing or logging that XML inside the PMS database would drag the entire Panoptes application and PostgreSQL cluster into **PCI-DSS Level 1 Cardholder Data Environment (CDE)** scope.
+Because OTA XML payloads (`OTA_HotelResNotifRQ`) deliver raw 16-digit Primary Account Numbers (`CardNumber`), expiration dates (`ExpireDate`), and 3-digit CVVs (`SeriesCode`) in clear XML over HTTPS, storing or logging that XML inside the PMS database would drag the entire Panoptesh application and PostgreSQL cluster into **PCI-DSS Level 1 Cardholder Data Environment (CDE)** scope.
 * **Zero-PAN Edge Proxy Architecture**:
-  1. **Inbound Edge Interception**: All inbound webhooks from Booking.com, Expedia, Sabre GDS, and Paximum terminate first at an isolated **PCI-DSS Level 1 Tokenization Proxy Vault** (e.g., PCI Booking / Spreedly / Panoptes Isolated CDE Enclave).
-  2. **XML/JSON Scrubbing & Token Substitution**: Before the payload ever reaches the Panoptes CRS/PMS application server, the proxy extracts `<PaymentCard CardNumber="541275XXXXXX1234" SeriesCode="987" />`, vaults it under an AES-256-GCM hardware-HSM key, and replaces the XML attribute with `<PaymentCard CardToken="tok_vcc_9981234a" MaskedPAN="541275******1234" BIN="541275" CardType="MC_VIRTUAL" />`.
+  1. **Inbound Edge Interception**: All inbound webhooks from Booking.com, Expedia, Sabre GDS, and Paximum terminate first at an isolated **PCI-DSS Level 1 Tokenization Proxy Vault** (e.g., PCI Booking / Spreedly / Panoptesh Isolated CDE Enclave).
+  2. **XML/JSON Scrubbing & Token Substitution**: Before the payload ever reaches the Panoptesh CRS/PMS application server, the proxy extracts `<PaymentCard CardNumber="541275XXXXXX1234" SeriesCode="987" />`, vaults it under an AES-256-GCM hardware-HSM key, and replaces the XML attribute with `<PaymentCard CardToken="tok_vcc_9981234a" MaskedPAN="541275******1234" BIN="541275" CardType="MC_VIRTUAL" />`.
   3. **CVV Auto-Purge Rule**: Per PCI-DSS 4.0 standards, for **Hotel Collect** personal cards, the `SeriesCode (CVV)` is permitted to be held in volatile encrypted vault storage *only* until the initial pre-authorization is executed (or maximum 48 hours / check-in completion), after which the CVV is cryptographically shredded while the reusable payment token remains valid for check-out settlement.
 
 ---
@@ -232,7 +232,7 @@ Narven Termal Kasaba operates a hybrid inventory of **1+1, 2+1, and 3+1 Timeshar
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│           PANOPTES VILLA & TIMESHARE RENTAL POOL ENGINE                    │
+│           PANOPTESH VILLA & TIMESHARE RENTAL POOL ENGINE                    │
 │                                                                            │
 │  1. Unit-Type vs Multi-Unit Listing Sync (1+1, 2+1, 3+1, Forest Villa)     │
 │  2. Per-Stay Fees: Cleaning Fee (₺2,500) + Extra Guest Fee (>4 pax)        │
@@ -255,24 +255,24 @@ Narven Termal Kasaba operates a hybrid inventory of **1+1, 2+1, and 3+1 Timeshar
      * Signature VIP Forest Villas with unique views/jacuzzis are synced as **`single_unit` individual listings**, mapped 1-to-1 to a specific physical room number (`Villa #402`) with hard-locked room assignment in the PMS tape chart.
   2. **Per-Stay Cleaning Fees & Folio Split Accounting**:
      * Pushing a per-stay `cleaning_fee` (e.g., `₺2,500 / stay` for a 3+1 Villa) via the Airbnb Pricing API ensures 1-to-2 night stays cover heavy villa turnaround laundry/cleaning costs without inflating the base nightly rate for 10-night stays.
-     * **Accounting & Owner Rental Pool Protection**: When an Airbnb booking drops into Panoptes, the parser splits `room_Accommodation_fare` from `cleaning_fee`. If the unit belongs to a **Timeshare Owner in the Rental Pool**, the `cleaning_fee` is routed directly to **`HOUSEKEEPING_COST_RECOVERY_GL`** rather than the Owner's Commissionable Room Revenue pool—preventing the hotel from accidentally paying the timeshare owner a 60% revenue share on the housekeeping cleaning fee!
+     * **Accounting & Owner Rental Pool Protection**: When an Airbnb booking drops into Panoptesh, the parser splits `room_Accommodation_fare` from `cleaning_fee`. If the unit belongs to a **Timeshare Owner in the Rental Pool**, the `cleaning_fee` is routed directly to **`HOUSEKEEPING_COST_RECOVERY_GL`** rather than the Owner's Commissionable Room Revenue pool—preventing the hotel from accidentally paying the timeshare owner a 60% revenue share on the housekeeping cleaning fee!
   3. **Length-of-Stay (Weekly / Monthly) Rules & Custom Promotional Rulesets**:
      * Native sync of `weekly_price_factor` (e.g., `0.88` = 12% off for 7+ nights) and `monthly_price_factor` (e.g., `0.75` = 25% off for 28+ nights), plus seasonal custom rulesets pushed directly to Airbnb's Calendar Rules API.
   4. **Security Deposit Holds & Damage Resolution**:
-     * Since Airbnb prohibits charging arbitrary off-platform security deposits unless declared in the API **`security_deposit` fee field** (for API-connected software hosts), Panoptes syncs the explicit `security_deposit` disclosure parameter to Airbnb/Vrbo.
-     * Upon check-in (or 24h prior via online check-in link), Panoptes places a **Pre-Authorization Hold** on the guest's card (for Vrbo/Direct) or logs timestamped **Housekeeping Check-Out Inspection Photos** directly convertible into an **Airbnb Resolution Center / AirCover Reimbursement Claim packet** via API.
+     * Since Airbnb prohibits charging arbitrary off-platform security deposits unless declared in the API **`security_deposit` fee field** (for API-connected software hosts), Panoptesh syncs the explicit `security_deposit` disclosure parameter to Airbnb/Vrbo.
+     * Upon check-in (or 24h prior via online check-in link), Panoptesh places a **Pre-Authorization Hold** on the guest's card (for Vrbo/Direct) or logs timestamped **Housekeeping Check-Out Inspection Photos** directly convertible into an **Airbnb Resolution Center / AirCover Reimbursement Claim packet** via API.
   5. **Unified Omnichannel Messaging Inbox (Airbnb + Booking.com + Expedia + WhatsApp)**:
-     * Integrates the **Airbnb Messaging API (Webhooks)**, **Booking.com Messaging API**, and **Expedia Guest Messaging API** directly into the Panoptes Front Desk & Reservations Unified Inbox.
+     * Integrates the **Airbnb Messaging API (Webhooks)**, **Booking.com Messaging API**, and **Expedia Guest Messaging API** directly into the Panoptesh Front Desk & Reservations Unified Inbox.
      * Agents reply to Airbnb pre-booking inquiries, send automated thermal pool rules, share gate QR codes, and answer modification requests from a single screen without ever logging into the Airbnb Host app or sharing personal phone numbers.
 
 ### 4.2 Google Hotel Ads & Free Booking Links (Metasearch Live ARI Feed)
 Why pay `15%–18%` commission to an OTA when a guest searches **"Narven Termal Kasaba"** by name on Google Search or Google Maps?
 * **Native Google Travel Partner ARI Integration**:
-  1. **Push/Delta ARI Feed (Transaction Messages)**: Panoptes acts as a direct **Google Hotel Center Connectivity Partner**, pushing real-time XML/Protobuf `<Transaction>` messages containing live availability, occupancy-based pricing, taxes, cancellation policies, and room photos for the property's direct booking engine.
-  2. **Google Free Booking Links (Zero-Commission Organic Listings)**: By maintaining `< 1%` price accuracy variance between the Google ARI cache and the Panoptes Direct Booking Engine landing page, the hotel appears organically in the **"All Options / Official Site"** block on Google Search and Google Maps at **`0%` commission**.
+  1. **Push/Delta ARI Feed (Transaction Messages)**: Panoptesh acts as a direct **Google Hotel Center Connectivity Partner**, pushing real-time XML/Protobuf `<Transaction>` messages containing live availability, occupancy-based pricing, taxes, cancellation policies, and room photos for the property's direct booking engine.
+  2. **Google Free Booking Links (Zero-Commission Organic Listings)**: By maintaining `< 1%` price accuracy variance between the Google ARI cache and the Panoptesh Direct Booking Engine landing page, the hotel appears organically in the **"All Options / Official Site"** block on Google Search and Google Maps at **`0%` commission**.
   3. **Paid Metasearch Bidding (Google Hotel Ads, TripAdvisor, Trivago)**:
      * Supports **Cost-Per-Click (CPC)**, **Return-on-Ad-Spend (ROAS)**, and **Pay-Per-Stay (CPA — e.g., 8% to 10% commission ONLY on completed stays after check-out, zero risk on cancellations)**.
-     * **Automated Parity Guardrail on Metasearch**: If the Panoptes Parity Scraper detects that an OTA is undercutting the direct website on Google Hotel Ads (by sacrificing part of its own commission on an Opaque/Mobile rate), Panoptes automatically triggers a **Direct Booking Engine Member Promo Match (`-5% Direct Club Discount`)** injected into the Google ARI feed so the "Official Site" badge always wins the price comparison auction.
+     * **Automated Parity Guardrail on Metasearch**: If the Panoptesh Parity Scraper detects that an OTA is undercutting the direct website on Google Hotel Ads (by sacrificing part of its own commission on an Opaque/Mobile rate), Panoptesh automatically triggers a **Direct Booking Engine Member Promo Match (`-5% Direct Club Discount`)** injected into the Google ARI feed so the "Official Site" badge always wins the price comparison auction.
 
 ### 4.3 Paximum (SAN TSG), Otelz & Domestic Turkish Tour Operator B2B XML API
 In the Turkish hospitality market, international channel managers (like SiteMinder or D-Edge) fail to address the dominant domestic distribution ecosystem: **ETS Tur, Jolly Tur, Setur, Tatilbudur, Otelz.com**, and the **SAN TSG (Sejour / Paximum)** B2B travel agency backbone.
@@ -291,10 +291,10 @@ In the Turkish hospitality market, international channel managers (like SiteMind
   4. **Actionable EB (Early Booking / `Erken Rezervasyon`) Rolling Tiers**:
      * Domestic agencies sell summer/winter inventory in rolling Early Booking waves (e.g., *EB Tier 1: Book by Jan 31 = 35% Off; EB Tier 2: Book by Feb 28 = 25% Off*), requiring the PMS to verify that the booking's `sale_date` falls inside the valid EB window and automatically split the **Agency Commission / Kickback (`Teşvik`)** ledger.
 
-* **Panoptes Native Turkish B2B & Paximum / Otelz XML Connectors**:
-  * **Paximum / SAN TSG (Sejour) Two-Way XML Bridge**: Native implementation of SAN TSG's `HotelSejour` / `Paximum` XML/JSON specification, allowing 3,000+ global and Turkish B2B agencies on the Paximum marketplace to pull real-time availability, calculate multi-child age brackets accurately, and push instant vouchers directly into Panoptes.
+* **Panoptesh Native Turkish B2B & Paximum / Otelz XML Connectors**:
+  * **Paximum / SAN TSG (Sejour) Two-Way XML Bridge**: Native implementation of SAN TSG's `HotelSejour` / `Paximum` XML/JSON specification, allowing 3,000+ global and Turkish B2B agencies on the Paximum marketplace to pull real-time availability, calculate multi-child age brackets accurately, and push instant vouchers directly into Panoptesh.
   * **Otelz.com Direct Two-Way API**: Full integration with Otelz (Turkey's largest zero-prepayment/pay-at-hotel and prepaid domestic OTA), including **Instant No-Show / Cancellation Reporting API** so Otelz commissions are automatically reconciled before monthly invoicing.
-  * **ETS, Jolly, Setur & Tatilbudur Extranet Connectors**: Bi-directional sync supporting contracted allotment pools (`Kontenjan`), `Stop-Sell` pushes, `Sor-Sat (On-Request)` approval queues inside the Panoptes Reservations desk, and automated **B2B Agency AR Ledger (`Cari Hesap`)** voucher matching against incoming tour operator bank wire statements.
+  * **ETS, Jolly, Setur & Tatilbudur Extranet Connectors**: Bi-directional sync supporting contracted allotment pools (`Kontenjan`), `Stop-Sell` pushes, `Sor-Sat (On-Request)` approval queues inside the Panoptesh Reservations desk, and automated **B2B Agency AR Ledger (`Cari Hesap`)** voucher matching against incoming tour operator bank wire statements.
 
 ---
 
@@ -339,7 +339,7 @@ In the Turkish hospitality market, international channel managers (like SiteMind
 
 ```sql
 -- =============================================================================
--- PANOPTES NATIVE CRS, CHANNEL MANAGER, OTA VCC & RECONCILIATION SCHEMA
+-- PANOPTESH NATIVE CRS, CHANNEL MANAGER, OTA VCC & RECONCILIATION SCHEMA
 -- =============================================================================
 
 CREATE TYPE channel_payment_model AS ENUM ('HOTEL_COLLECT', 'OTA_COLLECT_NET_VCC', 'OTA_COLLECT_GROSS_VCC', 'B2B_AR_VOUCHER');

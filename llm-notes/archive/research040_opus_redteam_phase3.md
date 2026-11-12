@@ -60,7 +60,7 @@ We identified **20 Cross-Domain Findings (8 `S0` Critical Blockers, 9 `S1` High-
 * **Architectural Fix Enforced:**
   * Hard database & terminal check: whenever `fn_age_completed_months(companion_dob, CURRENT_DATE) < 216`, the local tablet signature pad locks (`ERR_MINOR_REQUIRES_GUARDIAN_WAIVER_SIGNATURE`) and requires either:
     1. Simultaneous physical NFC tap of the linked **Parent/Guardian DESFire EV3 Wristband** + parent signature at the desk, OR
-    2. Remote push-notification waiver signature by the parent inside `Panoptes Super-App` (`APP-03 / APP-08`) authenticated via device biometrics/OTP!
+    2. Remote push-notification waiver signature by the parent inside `Panoptesh Super-App` (`APP-03 / APP-08`) authenticated via device biometrics/OTP!
 
 ---
 
@@ -94,7 +94,7 @@ We identified **20 Cross-Domain Findings (8 `S0` Critical Blockers, 9 `S1` High-
 
 ### `P3-09` through `P3-20` [S1 HIGH-SEVERITY] Cross-Domain Operational & Hardware Remediations
 
-| ID | Severity | Cross-Domain Edge Case | Production Fix Enforced in Panoptes |
+| ID | Severity | Cross-Domain Edge Case | Production Fix Enforced in Panoptesh |
 | :--- | :---: | :--- | :--- |
 | **`P3-09`** | **S1** | **Lock-Off Shared Utility Meter (`2+1 Owner` + `1+0 Transient Hotel Guest`)** | If `has_independent_child_submeters = FALSE`, applies heated floor-area (`m²`) $\times$ occupied-hour pro-rata formula capped at KMK daily utility ceiling so owners never pay for hotel guests' usage. |
 | **`P3-10`** | **S1** | **Women's Thermal Wing Maintenance vs Unbadged Guest Inside Hammam** | Requires Female Supervisor to tap **3 sequential wall NFC terminals (`SWEEP-1 -> SWEEP-2 -> SWEEP-3`)** from farthest cabin to entrance within 4 minutes before the service door unlocks for an escorted technician. |
@@ -430,7 +430,7 @@ $$;
 * **Turkish Statutory / Financial Citation:** **Türk Gıda Kodeksi Gıda Etiketleme ve Tüketicileri Bilgilendirme Yönetmeliği (RG: 29960 — 14 Major Allergens)**.
 * **Exact Architectural / SQL Fix:**
   1. **Zero-Touch POS/KDS Injection:** Because the guest's `companion_id` (via NFC wristband tap or Room/Table assignment) carries `critical_allergens TEXT[]`, every `POS-01` or `APP-06` order placed by or for that guest **automatically injects a flashing red `ALLERGY_ANAPHYLAXIS_LOCK` header** onto `KDS-01` (`Kitchen Display System`) and **hard-blocks** selecting menu items whose `fnb_recipes.allergen_mask` intersects with `guest.critical_allergens` unless the Executive Chef taps their NFC badge (`CHEF_CLEAN_PAN_OVERRIDE`)!
-  2. **Open-Buffet Turnstile & E-Ink Dish Alert:** When a wristband with `critical_allergens IS NOT NULL` taps into the Open Buffet (`POS-06`), the turnstile alerts the **Floor Sous-Chef / Dietitian Tablet** with the guest's photo/name and pushes the exact real-time **Safe Buffet Dish Map (`Filtered by Tonight's Active Buffet Lineup`)** directly to the guest's `Panoptes Super-App`!
+  2. **Open-Buffet Turnstile & E-Ink Dish Alert:** When a wristband with `critical_allergens IS NOT NULL` taps into the Open Buffet (`POS-06`), the turnstile alerts the **Floor Sous-Chef / Dietitian Tablet** with the guest's photo/name and pushes the exact real-time **Safe Buffet Dish Map (`Filtered by Tonight's Active Buffet Lineup`)** directly to the guest's `Panoptesh Super-App`!
 
 #### `P3-49` [S1 HIGH] Zero-Alcohol Halal Resort Policy vs Culinary Extracts, Kombucha/Fermented Sauces & Third-Party Tenant Shop Merchandising (`OIC/SMIIC-1 & TSE Helal`)
 * **Cross-Domain Collision (`research030` × `research012` × `research035`):**
@@ -547,7 +547,7 @@ $$;
   * **Attack / Failure Vector:** Many Turkish hotels still use fingerprint (`Parmak İzi`) or facial recognition terminals for staff time-and-attendance (`PDKS`). However, in multiple landmark rulings (**KVKK Kurul Kararı 2020/167 & 2020/404; Danıştay / AYM Kararları**), Turkish authorities ruled that processing biometric data (`Özel Nitelikli Kişisel Veri — KVKK Art. 6`) for routine employee shift attendance violates the **Principle of Proportionality (*Ölçülülük İlkesi — KVKK Art. 4/2-ç*)** even if the employee signed a consent form, imposing heavy administrative fines!
 * **Turkish Statutory / Financial Citation:** **6698 Sayılı KVKK Madde 4/2-ç & Madde 6** & **KVK Kurulu 2020/167 Sayılı İlke Kararı**.
 * **Exact Architectural / SQL Fix:**
-  * Strictly prohibited biometric templates in `hr_pdks_attendance_logs`: `PDKS-01` operates exclusively on **Cryptographic MIFARE DESFire EV3 Staff Smartcards + Dynamic TOTP QR (`Panoptes Staff App`) + Turnstile Anti-Passback Snapshot Verification** (storing zero biometric templates in the database), eliminating KVKK Art. 6 workplace biometric fine exposure!
+  * Strictly prohibited biometric templates in `hr_pdks_attendance_logs`: `PDKS-01` operates exclusively on **Cryptographic MIFARE DESFire EV3 Staff Smartcards + Dynamic TOTP QR (`Panoptesh Staff App`) + Turnstile Anti-Passback Snapshot Verification** (storing zero biometric templates in the database), eliminating KVKK Art. 6 workplace biometric fine exposure!
 
 ---
 
@@ -561,7 +561,7 @@ Building upon the 15 scenarios in Phase-2 (`T-01` through `T-15`), the following
 | **`T-17`** | Foreign FTR patient checks out of 14-day All-Inclusive Medical Cure (`3,500 EUR`); receptionist tries to bill 100% at `0% KDV (Code 351)`. | `FO-06` × `SPA-01` × `FIN-02` | System forces statutory split: clinical FTR procedures to `Window 3 (0% KDV Code 351)`, room/board to `Window 1 (10% KDV + 2% Konaklama)`. | `trg_unbundle_health_tourism_package` |
 | **`T-18`** | Physician checks into Pharma Congress (`TİTCK`) room with spouse; `Window 1` e-Fatura is generated for Pharma Sponsor. | `FO-02` × `B2B-02` × `FIN-02` | `Window 1` billed strictly at `SGL` rate; `fn_sanitize_titck_ubl_xml()` strips spouse name from Sponsor UBL XML while reporting both to KBS. | `trg_enforce_titck_sgl_and_xml_sanitization` |
 | **`T-19`** | Tour Operator (`ETS`) deducts `35%` winter EUR advance on an August invoice after EUR/TRY rose by `18%`. | `B2B-01` × `FIN-01` × `FIN-08` | Generates exact `GL 340` historical FX amortization line + statutory **Advance FX Valuation Adjustment (*Kur Farkı*)** line. | `fn_amortize_b2b_fx_advance_tranche` |
-| **`T-20`** | 15-year-old guest taps wristband at *Macera Parkı* Zipline tablet and tries to sign liability waiver alone. | Minor Guest × `ACT-02` × `APP-03` | Tablet locks (`ERR_TMK_ART16_MINOR_WAIVER_INVALID`); dispatches biometric push-waiver request to parent's `Panoptes Super-App`. | `fn_enforce_minor_guardian_waiver` |
+| **`T-20`** | 15-year-old guest taps wristband at *Macera Parkı* Zipline tablet and tries to sign liability waiver alone. | Minor Guest × `ACT-02` × `APP-03` | Tablet locks (`ERR_TMK_ART16_MINOR_WAIVER_INVALID`); dispatches biometric push-waiver request to parent's `Panoptesh Super-App`. | `fn_enforce_minor_guardian_waiver` |
 | **`T-21`** | Finance activates a `5,000,000 TRY` *Kapalı Sokaklar* shop lease with a joint surety (*Müteselsil Kefil*). | `FIN-01` × `OPS-11` | Logs sequential entry in `fin_stamp_tax_register` at `1.89‰` base + `9.48‰` surety (capped at annual statutory ceiling). | `trg_auto_register_contract_stamp_tax` |
 | **`T-22`** | Parent taps `[Freeze Lost Wristband]` on `APP-03` at `14:02:10` while child's band was tapped at offline kiosk at `14:01:40`. | `APP-03` × Edge Kiosk × `SEC-01` | Local UDP multicast blocks new taps in `<50ms`; `14:01:40` tap is honored via monotonic AES-CMAC `ATC` counter verification. | `fn_verify_desfire_offline_atc_window` |
 | **`T-23`** | Male plumber tries to unlock Women's Hammam service door while 1 female guest is still inside the steam room. | `OPS-03` × `SPA-08` × `SEC-01` | Door remains hardware-locked (`ERR_GENDER_SWEEP_INCOMPLETE`); requires Female Supervisor `SWEEP-1 -> SWEEP-2 -> SWEEP-3` NFC walk. | `trg_enforce_gender_zone_3point_sweep` |

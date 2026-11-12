@@ -1,4 +1,4 @@
-import { canonicalizeJson } from '@panoptes/kernel';
+import { canonicalizeJson } from '@panoptesh/kernel';
 
 // =============================================================================
 // The 18 Synchronized God View Widgets on EXEC-01B

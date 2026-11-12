@@ -1,23 +1,23 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 1: Master Catalog of Departments, Positions, Competitor Mapping, Operational Tools & Screens
 
 ---
 
 ## 1. Purpose, Scope & Core Architectural Principles
 
-Before detailing screen wireframes, user flows, or database schemas in subsequent steps, this document establishes the **complete big-picture operational inventory** of the Panoptes platform across **20 Hospitality, Resort & Enterprise Departments**.
+Before detailing screen wireframes, user flows, or database schemas in subsequent steps, this document establishes the **complete big-picture operational inventory** of the Panoptesh platform across **20 Hospitality, Resort & Enterprise Departments**.
 
 ### 1.1 Rollout & System Boundary Principles
 1. **Complete `ElektraWeb` Replacement (Alpha Validation $\rightarrow$ Beta Full Cutover):**
-   * Panoptes is designed as a **full-scope replacement and functional upgrade for `ElektraWeb`** (covering Core PMS, CRS, Tour Operator Contracting & Price-Check, Native 2-Way Channel Manager for global OTAs & core Turkish B2B/OTA channels, RMS, Front Office, Cashiering, Night Audit, Housekeeping, Technical Services/CMMS, Multi-Concept POS, Kitchen KDS, Thermal Spa & *Aile Banyoları*, Kids Club & Recreation, Purchasing/Warehouse/Cost Control, Guest/Owner App, and Deeded Timeshare / *Devremülk* & *Site Yönetimi*).
-   * Rather than running side-by-side with `ElektraWeb` in production, Panoptes will be validated during **Alpha testing** with our anchor resort partner (**Narven Thermal Resort & Residence**)—using shadow transaction replay and dry-run migration rehearsals (`EXEC-10`) to prove 100% penny parity—and will **take over completely from `ElektraWeb` in Beta** (including seamless overnight transfer of mid-stay `IN-HOUSE` open folios and active `KBS` arrival states).
+   * Panoptesh is designed as a **full-scope replacement and functional upgrade for `ElektraWeb`** (covering Core PMS, CRS, Tour Operator Contracting & Price-Check, Native 2-Way Channel Manager for global OTAs & core Turkish B2B/OTA channels, RMS, Front Office, Cashiering, Night Audit, Housekeeping, Technical Services/CMMS, Multi-Concept POS, Kitchen KDS, Thermal Spa & *Aile Banyoları*, Kids Club & Recreation, Purchasing/Warehouse/Cost Control, Guest/Owner App, and Deeded Timeshare / *Devremülk* & *Site Yönetimi*).
+   * Rather than running side-by-side with `ElektraWeb` in production, Panoptesh will be validated during **Alpha testing** with our anchor resort partner (**Narven Thermal Resort & Residence**)—using shadow transaction replay and dry-run migration rehearsals (`EXEC-10`) to prove 100% penny parity—and will **take over completely from `ElektraWeb` in Beta** (including seamless overnight transfer of mid-stay `IN-HOUSE` open folios and active `KBS` arrival states).
 2. **Statutory Accounting & Payroll Boundary (`Logo / Mikro` Integration Contract):**
    * Statutory tax accounting (`Tekdüzen Hesap Planı / Resmi Muhasebe`, `e-Defter`, monthly tax declarations, AP payment execution) and official statutory payroll filing remain in **`Logo / Mikro / Netsis`**.
-   * Panoptes owns 100% of **operational sub-ledgers and management reporting** (Guest Folios, City Ledger `AR`, Tour Operator Reconciliation, Purchasing & Physical Stock/Lot Sub-Ledger, Recipe/F&B Costing, USALI 12th Ed. Departmental P&Ls, Time & Attendance *Puantaj*, Staff Salary Advances, and Tip/Commission Pools) under five strict integration rules:
-     1. **2-Way `Logo REST API` Integration (Operational Voucher Push + Reverse Cost/Bank/Payroll Pull):** Panoptes pushes balanced operational vouchers one-way to `Logo` (with idempotent external reference keys; corrections are made via reversal vouchers in Panoptes respecting `Logo` `e-Defter` period locks) and pulls back summarized `Logo`-only overhead expenses, statutory payroll totals (`Bordro Tahakkuk` + per-employee salary advance ceilings, without raw salary PII), and **bank wire collections (`Cari Banka Tahsilatları` matched in `Logo`)** so Panoptes computes accurate `GOP / GOPPAR` and updates AR/Owner ledgers automatically.
-     2. **Single E-Document Issuer (`ETTN` Lock & Gapless Fiscal Series Registry):** Operational sales e-documents (`e-Fatura, e-Arşiv, e-Adisyon, e-İrsaliye`) issued by Panoptes use dedicated gapless series prefixes per `VKN` (`separate from Logo and offline Edge series`) and carry a locked GİB `ETTN` when exported to `Logo` so `Logo` records the accounting entry without ever re-sending a duplicate document to GİB.
+   * Panoptesh owns 100% of **operational sub-ledgers and management reporting** (Guest Folios, City Ledger `AR`, Tour Operator Reconciliation, Purchasing & Physical Stock/Lot Sub-Ledger, Recipe/F&B Costing, USALI 12th Ed. Departmental P&Ls, Time & Attendance *Puantaj*, Staff Salary Advances, and Tip/Commission Pools) under five strict integration rules:
+     1. **2-Way `Logo REST API` Integration (Operational Voucher Push + Reverse Cost/Bank/Payroll Pull):** Panoptesh pushes balanced operational vouchers one-way to `Logo` (with idempotent external reference keys; corrections are made via reversal vouchers in Panoptesh respecting `Logo` `e-Defter` period locks) and pulls back summarized `Logo`-only overhead expenses, statutory payroll totals (`Bordro Tahakkuk` + per-employee salary advance ceilings, without raw salary PII), and **bank wire collections (`Cari Banka Tahsilatları` matched in `Logo`)** so Panoptesh computes accurate `GOP / GOPPAR` and updates AR/Owner ledgers automatically.
+     2. **Single E-Document Issuer (`ETTN` Lock & Gapless Fiscal Series Registry):** Operational sales e-documents (`e-Fatura, e-Arşiv, e-Adisyon, e-İrsaliye`) issued by Panoptesh use dedicated gapless series prefixes per `VKN` (`separate from Logo and offline Edge series`) and carry a locked GİB `ETTN` when exported to `Logo` so `Logo` records the accounting entry without ever re-sending a duplicate document to GİB.
      3. **Clean `Cari` Master Boundary:** Transient B2C guests post to consolidated *Muhtelif Müşteriler* accounts in `Logo`, while 1:1 `Cari` cards are synced only for B2B Agencies, Corporates, Suppliers, Commercial Tenants, and *Devremülk* Owners.
-     4. **Stock Sub-Ledger Boundary:** Panoptes (`WMS-04`) is the sole physical SKU/lot sub-ledger (`using FEFO for physical picking and Weighted-Average / FIFO consistent with Logo for costing`) and exports GL-summarized purchase (`150`) and monthly consumption (`740`) vouchers to `Logo` (preventing unit-conversion rounding drift in `e-Defter`).
+     4. **Stock Sub-Ledger Boundary:** Panoptesh (`WMS-04`) is the sole physical SKU/lot sub-ledger (`using FEFO for physical picking and Weighted-Average / FIFO consistent with Logo for costing`) and exports GL-summarized purchase (`150`) and monthly consumption (`740`) vouchers to `Logo` (preventing unit-conversion rounding drift in `e-Defter`).
      5. **Multi-VKN Inter-Company Clearing & Month-End Straddle Accruals:** Binds `1 Folio Window = 1 Seller VKN`, supports automatic inter-company clearing vouchers (`136 <-> 336`) when a guest charges another VKN's outlet to their room folio, and posts month-end straddle-stay revenue accruals with Day-1 auto-reversal (*Ters Kayıt*).
 3. **Two-Tier Policy Toggles (Operational Toggles vs. Protected Statutory Guards):**
    * **Operational Policy Toggles:** Every operational lock or validation gate (check-in child-age mismatches, POS severe allergy alerts, blind receiving dock, housekeeping *Demirbaş* room checks, credit-limit blocks, blind cash drops, and approval thresholds) is freely configurable by the Administrator (`Strict Block`, `Supervisor PIN Override`, `Warning + Audit Queue`, or `Disabled`).
@@ -35,9 +35,9 @@ Before detailing screen wireframes, user flows, or database schemas in subsequen
 
 ## 2. High-Level Competitor Ecosystem Map
 
-Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnected software systems—and how Panoptes unifies them while connecting to `Logo / Mikro`:
+Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnected software systems—and how Panoptesh unifies them while connecting to `Logo / Mikro`:
 
-| Operational Domain | Global Competitors | Turkish Market Competitors | What Competitors Provide vs. What Panoptes Unifies |
+| Operational Domain | Global Competitors | Turkish Market Competitors | What Competitors Provide vs. What Panoptesh Unifies |
 | :--- | :--- | :--- | :--- |
 | **Core PMS & Front Office** | Oracle Opera Cloud, Mews, Protel, Cloudbeds, Infor HMS | ElektraWeb, Sedna, ModHotel, Sistem Otel, RMOS | Provide Room Rack, Check-In/Out, and Folios. Struggle with multi-level Lock-Off suites, multi-scope family wristbands, peak turnover wave coordination, and multi-facility resort scheduling. |
 | **CRS, TO Vouchers & Channel Mgr** | SiteMinder, SynXis, Amadeus iHotelier, Revinate | ElektraWeb, HotelRunner, Paximum, Sejour, Reseliva | Separate portals for OTA sync, Tour Operator voucher entry, and call-center quotes; agents must switch between phones, WhatsApp, payment links, and manual contract price-checking (*Fiyat Kontrol*). |
@@ -47,7 +47,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 | **Recreation, Kids & Rentals** | Rentrax, Roller, KidCheck, Smartwaiver | Paper clipboards, standalone Excel sheets | Largely unserved by hotel PMS vendors; resorts rely on paper waivers, paper Mini Club sign-in sheets, and disconnected equipment rental tools. |
 | **Procurement, Stock & Cost (`WMS`)** | Oracle Materials Control (`MC`), BirchStreet, Fourth | ElektraWeb Stock, Logo Malzeme, Netsis | Often expose PO quantities at the receiving dock, lack sub-cut butchery yield costing, and omit buffet/staff meals from Actual vs. Theoretical (`AvT`) variance. |
 | **Timeshare (*Devremülk*) & HOA** | Riser, SPI Software, Emphasys | Custom SQL/Excel trackers, Apsiyon (urban HOA) | Disconnected from the live hotel PMS Room Rack, OTA Rental Pool (*Kiralama Havuzu*), utility sub-meters, `TKHK` consumer cooling-off/installment rules, and `634 KMK` General Assembly voting caps. |
-| **Finance (`ERP`) & HR / Payroll** | SAP S/4HANA, SunSystems, Workday, UKG | Logo Tiger/Netsis, Mikro, Dia, Luca, Kolay İK | Statutory accounting and payroll systems (`Logo / Mikro`) remain the system of record for tax filings and `e-Defter`, while Panoptes automates all operational hotel sub-ledgers, USALI departmental P&Ls, and `Logo / Mikro` voucher sync. |
+| **Finance (`ERP`) & HR / Payroll** | SAP S/4HANA, SunSystems, Workday, UKG | Logo Tiger/Netsis, Mikro, Dia, Luca, Kolay İK | Statutory accounting and payroll systems (`Logo / Mikro`) remain the system of record for tax filings and `e-Defter`, while Panoptesh automates all operational hotel sub-ledgers, USALI departmental P&Ls, and `Logo / Mikro` voucher sync. |
 
 ---
 
@@ -80,7 +80,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **ElektraWeb Migration Studio & `Logo / Mikro` Connector Hub:** Imports legacy `ElektraWeb` profiles, reservations, contracts, and balances for Alpha/Beta cutover, and monitors ongoing accounting/e-document synchronization with `Logo / Mikro`.
 
 #### 1.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`EXEC-01A`** | `Workspace` | **Executive Morning Flash & Daily Comparison Dashboard** | Opera *Manager Flash* / ElektraWeb *Yönetim Özeti* | GM, Board, Resident Mgr, CFO | Web / Mobile / Scheduled PDF | Yesterday Actual vs. Budget vs. STLY (`Occupancy, ADR, RevPAR, TRevPAR, GOPPAR`), department revenue breakdown, and automated morning email/WhatsApp distribution. |
 | **`EXEC-01B`** | `Workspace` | **Live Campus Command Wall & Bottleneck Radar** | Custom NOC dashboards | GM, Resident Mgr, Rooms Div Dir, EAM | Web / Wall Screen | Real-time arrival/departure wave progress, live outlet cover flow, spa/private-bath occupancy, gate queue, and active SLA alerts. |
@@ -122,7 +122,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Pickup/Pace Forecaster & Hurdle Engine:** Tracks On-The-Books (`OTB`) pace vs. Same-Time-Last-Year (`STLY`) and recommends rate tiers and stay restrictions (`MinLOS, CTA, CTD`).
 
 #### 2.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`PMS-01-CFG`** | `Workspace` | **Physical Unit & Lock-Off Topology Builder** | Opera *Component Rooms* / ElektraWeb *Oda Tanımları* | Platform Admin, Revenue Dir, FOM | Web Visual Graph | Building/Floor/Unit hierarchy, Lock-Off Parent-Child composer, bed/accessibility attributes, HK effort credits, and *Demirbaş* template binding. |
 | **`PMS-12`** | `Workspace` | **Revenue Management (`RMS`) Rate, Restriction & Hurdle Matrix** | IDeaS *G3* / Duetto / ElektraWeb *Fiyat Matrisi* | Revenue Dir, Revenue Analyst | Web Full-Canvas | 365-day grid with **4 View Modes** (`Rates`, `Restrictions [CTA/CTD/MinLOS]`, `Hurdles`, `Effective Lock-Off Availability`) and comp-set rate ribbon. |
@@ -155,7 +155,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **CTI Caller Screen-Pop, Hosted 3-Option Quote & `3DS Pay-by-Link` Tracker:** Connects via CTI webhook (`3CX, Alotech, Bulutfon, Karel`) to pop the caller's Golden Profile (`PMS-09`), dispatches a hosted 3-tier (`Good / Better / Best`) quote link over WhatsApp/SMS/Email, and tracks bank `3D Secure` payment link completion (`Link Opened -> Paid`).
 
 #### 3.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`PMS-02`** | `Workspace` | **Unified Fast-Quote & Family Availability Workbench** | Opera *Look to Book* / ElektraWeb *Hızlı Rezervasyon* | CRO Agent, Res Spec, Receptionist | Web 3-Column Full-Canvas | Flexible date matrix (`±3d`), child birthdate completed-month calculator, Lock-Off & category comparison, itemized package/tax breakdown, and CTI screen-pop bar. |
 | **`PMS-15`** | `Workspace` | **Call Center (`CRO`) Quote-to-Close & `Pay-by-Link` Console** | Revinate *Reservation Sales* / ElektraWeb *Çağrı Merkezi* | CRO Agent, CRO Team Lead, CRO Mgr | Web Full-Canvas | Hosted 3-option (`Good/Better/Best`) quote sender, **`3D Secure Pay-by-Link` installment tracker**, abandoned-quote callback queue, and agent commission ticker. |
@@ -189,7 +189,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Divisible Ballroom Gantt & Live Redline `BEO` Broadcaster:** Schedules combinable function spaces (`Grand Ballroom = Hall A + Hall B + Hall C`) with setup/teardown buffers and broadcasts live redline cover/menu/AV modifications to Kitchen KDS (`FNB-02`) and Banquet Captain tablets (`SLS-02`).
 
 #### 4.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`SLS-01`** | `Workspace` | **B2B, Corporate & MICE Sales `CRM` Pipeline** | Amadeus *Delphi* / Opera *S&C Accounts* | DOSM, Corporate/MICE/Wedding Sales Mgrs | Web + Mobile | Account/agency hierarchy, contact log, site-inspection calendar, RFP opportunity pipeline, lost-business reason tracker, and annual contract targets. |
 | **`PMS-14A`** | `Workspace` | **B2B Tour Operator Contract & Tariff Studio** | ElektraWeb *Acenta Kontrat* | Contracting Mgr, B2B Mgr, Sales Coord | Web Full-Canvas | Seasonal rate grids, meal-plan/child supplements, free-night (`7=6, 14=12`) rules, **Tour Driver/Guide (*Şoför/Rehber*) & Group Free-Pax (`20+1`) rules**, and configurable **Anti-Name-Swap Cutoff Guard**. |
@@ -227,7 +227,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Morning Income Audit Workbench (`PMS-10-IA`):** Reconciles daily room/package postings against POS Z-reports, audits all rebates, voids, comps, and manual rate overrides, and signs off daily revenue before exporting journals to `Logo / Mikro`.
 
 #### 5.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`PMS-01`** | `Workspace` | **Interactive Hybrid & Lock-Off Tape Chart (`Room Rack`)** | Opera *Room Plan* / Mews *Timeline* / ElektraWeb *Oda Rack* | Receptionist, FOM, Duty Mgr, Night Mgr | Web Full-Canvas | Hierarchical Block/Floor/Lock-Off timeline, drag-and-drop room assignment, live HK status pills, `SLEEP/SKIP` discrepancy bar, and 4-step **Mid-Stay Room Move & Paid Upsell vs. Comp Upgrade Drawer**. |
 | **`PMS-03`** | `Workspace` | **Express Family, Staggered-Sharer & Day-Use (*Günübirlik*) Check-In Console** | Opera *Arrivals* / ElektraWeb *Check-In* | Receptionist, Shift Leader, Lobby Greeter | Web Split-View | Single-grid family, staggered-sharer & **Day-Use (*Günübirlik*)** check-in, Passport/ID scan, **policy-toggled child-age discrepancy check**, async per-person `KBS` transmission, and individual early sharer checkout. |
@@ -266,7 +266,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Separated Bell Luggage Custody (`OPS-03A`) vs. Valet Key-Safe (`OPS-03B`):** Links curb-tagged luggage to waiting arrivals and **auto-dispatches the bellman the second `OPS-02` marks the unit `VACANT_INSPECTED`**, while Valet manages vehicle walk-around photos, Key Safe hooks, and Guest App `"Summon My Car"` requests.
 
 #### 6.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`PMS-09`** | `Workspace` | **Guest & Owner 360° Golden Profile, Blacklist & Merge Workbench** | Opera *Profile* / ElektraWeb *Misafir Kartı & Kara Liste* | GRM, CRO Agent, FOM, Sales, Owner Svcs | Web Full-Canvas | Golden profile card, lifetime stay/spend history, household & authorized guardian graph, **synced severe allergy & accessibility flags**, **policy-toggled Do-Not-Rent / Blacklist Flag (with mandatory reason code)**, `KVKK/İYS` consent switches, and duplicate profile merge. |
 | **`GX-01`** | `Workspace` | **Unified Concierge & Omnichannel Guest Request Inbox** | Kipsu / Revinate *Ivy* / Alice | GRO, Concierge, PBX Operator | Web + Tablet Split-View | Live WhatsApp/App/Room-QR request stream with configurable **SLA countdown timers** and 1-click task dispatch to Housekeeping (`OPS-01`), CMMS (`OPS-05`), Bell (`OPS-03A`), or Room Service (`FNB-09`). |
@@ -301,7 +301,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Policy-Configurable Residence *Demirbaş* Audit (`OPS-02`):** Tab 3 (*Demirbaş* checklist) is governed by an **Admin Policy Toggle** (e.g., mandatory on *Devremülk* / residence villa checkouts, sampled or disabled on standard transient hotel rooms). Missing/damaged items are photographed and routed to Front Office / Owner Services according to property policy.
 
 #### 7.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`OPS-01`** | `Workspace` | **Housekeeping Supervisor Dispatch & Effort-Credit Gantt** | Opera *HK Mgmt* / Optii / ElektraWeb *Housekeeping* | Exec Housekeeper, Asst Exec HK, Floor Sup | Web / Tablet Full-Canvas | Live departure/dirty/clean/inspected counters, attendant effort-credit bars, route-stable priority bump (`locks Current + Next 1 room`), and `SLEEP/SKIP` discrepancy handshake. |
 | **`OPS-02`** | `Workspace` | **Maid & Runner Mobile Room Execution App** | Mews *HK App* / ElektraWeb *Mobil HK* | Room Attendant, Houseman, Minibar/Demirbaş Runner, Floor Sup | Mobile Touch PWA | Prioritized room queue + 4-tab card (`1. Cleaning & Allergy/Baby Kit Check`, `2. Minibar [Priced or AI Free Mode]`, `3. Policy-Configurable Unit Demirbaş Checklist + Photo`, `4. 1-Tap CMMS Fault Report`). |
@@ -336,7 +336,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Apartment & Commercial Utility Sub-Meter Billing Console (`TS-09`):** Calculates check-in vs. check-out heating (`kWh`), cooling, and hot/cold water (`m³`) sub-meter deltas for *Devremülk* / residence stays and commercial tenants (supporting both automated meter imports and manual photo-verified readings).
 
 #### 8.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`OPS-05`** | `Workspace` | **Technical Services (`CMMS`) Work-Order, Asset & `OOO/OOS` Console** | HotSOS / MaintainX / ElektraWeb *Teknik Servis* | Chief Engineer, Shift Sup, Technician | Web Kanban/Grid + Mobile PWA | Work-order dispatch board (`Reported -> Assigned -> Spare Part Reserved -> In Repair -> Verified`), direct `PMS-01` `OOO/OOS` hold toggle, asset QR history, and spare-part stock drawdown (`WMS-04`). |
 | **`OPS-05-PM`** | `Workspace` | **Preventive Maintenance (`PM`) & Statutory Inspection Calendar** | Fiix / UpKeep / ElektraWeb *Periyodik Bakım* | Chief Engineer, Shift Sup | Web Full-Canvas | Annual/quarterly room & plant PM calendar, elevator/boiler/pressure-vessel/fire statutory inspection tracker, and vendor service certificates. |
@@ -373,7 +373,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **All-Inclusive / Buffet EntitleCheck & À-la-Carte Quota Tracker (`FNB-10 / FNB-13`):** Validates guest meal plans (`BB, HB, FB, AI`) at restaurant entrances, enforces à-la-carte stay quotas (`e.g., 1 free visit per 7 nights`), and logs zero-priced AI consumption for accurate cost-per-guest analytics.
 
 #### 9.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`FNB-01`** | `Workspace` | **Multi-Concept Touch Table & Counter POS** | Oracle *Simphony* / Adisyo / ElektraWeb *POS* | Captain, Waiter, Bartender, Outlet Cashier | Touch POS + Handheld | Interactive floorplan map, touch PLU grid (with live portion countdowns), Course 1/2/3 grouping, Package Allowance drawdown, Policy-Toggled Allergy Guard, split check (`by seat/item/1-N`), and `ÖKC` + `e-Adisyon` settlement. |
 | **`FNB-10`** | `Workspace` | **Restaurant Host Reservation, Meal-Plan Check & À-la-Carte Quota Console** | SevenRooms / ElektraWeb *Restoran Rezervasyon* | Host / Hostess, Outlet Mgr | Touch Tablet Shell | 15-minute turn-time pacing grid, wristband tap **Meal-Plan (`BB/HB/AI`) entitlement check**, **À-la-Carte free-visit quota validator**, VIP/Allergy banner from `PMS-09`, and walk-in waitlist notifier. |
@@ -411,7 +411,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Butchery Yield & Sub-Cut Cost Allocator (`WMS-06`):** Breaks carcass or primal meat lots into weighed sub-cuts (`Bonfile, Antrikot, Kıyma, Trim`) and allocates cost by relative market value so prime steaks and ground meat reflect true cost in kitchen recipes and deli retail.
 
 #### 10.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`FNB-02`** | `Workspace` | **Multi-Station Kitchen Display (`KDS`) & Pass Expo** | Oracle *Simphony KDS* / Toast *KDS* | Outlet Sous Chef, Line Cook, Expo, Pastry Chef | Touch / Bump-Bar Wall Screen | Station prep cards (`Grill, Fish, Cold, Pastry, Expo`), course hold/fire timers, recipe photo pop-up, and flashing red **`ALLERGY CLEAN-STATION`** protocol tickets. |
 | **`WMS-10`** | `Workspace` | **Forecast-Driven Kitchen Production & Daily Prep-List Planner** | CrunchTime / Apicbase *Production* | Exec Chef, Exec Sous Chef, Commissary Chef | Web + Kitchen Tablet | Translates tomorrow's PMS occupancy, meal-plan mix (`BB/HB/AI`), and confirmed Banquet `BEO` covers into station-by-station prep quantities and warehouse pull requisitions. |
@@ -446,7 +446,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Gender-Schedule Turnstile Policy Switcher (`GX-04`):** Manages shared thermal pools/hammams that alternate between `Women-Only`, `Men-Only`, and `Mixed Family` hours, with configurable transition sweep verification and supervisor remote sign-off.
 
 #### 11.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`SPA-01`** | `Workspace` | **4D Multi-Venue Spa & Treatment Scheduling Gantt** | Book4Time / TAC / ElektraWeb *Spa* | Spa Receptionist, Spa Dir, Concierge | Web Full-Canvas | Pivotable Gantt (`by Cabin, Therapist, or Equipment`), shaded turnaround buffer tails, **Couples / Multi-Therapist booking**, **Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund**, and Package Allowance drawdown. |
 | **`SPA-05`** | `Workspace` | **Private Family Bath Suites (*Aile Banyoları*) Turnaround Board** | *Manual timers / walkie-talkies* | Spa Receptionist, Suite Attendant, Spa Sup | Web + Waterproof Tablet | Live card grid for private thermal suites with session countdowns, **policy-toggled walk-in guest ID / `KBS` check**, drain/clean/refill state progression, attendant cleaning checklist, and supervisor override. |
@@ -480,7 +480,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Health Tourism `KDV` Exemption & Folio Unbundling Gate (`SPA-04`):** Enforces the documentary checklist (`Foreign Passport + Non-Residency, MoH Health Tourism Authorization, Qualifying Clinical Service, Separation of Accommodation/F&B onto standard KDV Folio Windows`) before unlocking tax-exempt medical invoicing on the clinical folio window for `Logo / Mikro` export.
 
 #### 12.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`SPA-02`** | `Workspace` | **Cure Plan Scheduler, Thermal Safety Flag & `HBYS` Bridge** | Hospital `HBYS` (*Meddata / Bizmed*) | Physician, Medical Sec, Physiotherapist | Web / Tablet Full-Canvas | Multi-day recurring FTR/hydrotherapy session generator (`pushed to SPA-01`), high-temp thermal contraindication flag, and two-way patient sync with external certified `HBYS`. |
 | **`SPA-03`** | `Workspace` | **Physiotherapy & Hydrotherapy Session Execution Tablet** | Standalone clinic tablets | Physiotherapist, Hydrotherapy Tech | Touch Tablet Shell | Daily patient queue, pre/post session vital-sign check (`BP, HR`), session completion sign-off, and automatic charge routing to the guest's Clinical Folio Window. |
@@ -511,7 +511,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Barcoded Bike, ATV & Sports Equipment Rental Desk (`GX-09`):** Tracks serialized gear checkouts (`Bikes, E-Bikes, ATVs, Helmets, Sports Gear`), links digital waivers (`GX-03`), and flags unreturned gear prior to guest checkout.
 
 #### 13.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`GX-02`** | `Workspace` | **Multi-Tier Kids Club Custody, Allergy & Educator Ratio Console** | KidCheck / ElektraWeb *Mini Club* | Kids Club Mgr, Educator | Tablet + Wristband Reader | Live age-tier headcount vs. staff ratio bar, child photo & severe allergy banner, authorized guardian gallery, and policy-toggled Guardian Wristband / Photo pick-up verification. |
 | **`GX-03`** | `Workspace` | **Adventure Park & Activity Risk Acknowledgement Console** | Smartwaiver / Roller | Adventure Safety Master, Instructor | Rugged Tablet Shell | Activity slot capacity grid (`Zipline, ATV, Climbing, Archery`), participant weight/age check, and digital signature pad with automatic `< 216 months` Parent/Guardian Co-Signature gate. |
@@ -544,7 +544,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Multi-Depot `FEFO` Stock & Monthly `AvT` Engine (`WMS-04 / WMS-08`):** Tracks lot expiration dates across `1..N` depots and compares monthly physical stock counts (`Actual`) against `POS Sold Recipes + Buffet + Banquets + Post-Fire Waste + Staff Meals` (`Theoretical`).
 
 #### 14.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`WMS-01A`** | `Workspace` | **Departmental Purchase Requisition & Store Pull Request Console** | Materials Control / ElektraWeb *Talep Fişi* | All Dept Heads, Exec Chef, Housekeeper, Chief Eng | Web + Mobile | Allows departments to request stock from the Central Warehouse (`Store Transfer`) or request external purchasing (`Purchase Requisition`) against budget pars. |
 | **`WMS-01B`** | `Workspace` | **Purchasing RFQ, 3-Quote Bid Matrix & Purchase Order (`PO`) Studio** | Materials Control / BirchStreet / ElektraWeb *Satınalma* | Purchasing Dir, Category Buyer | Web Full-Canvas | Consolidates approved requisitions, collects supplier bids, normalizes cash vs. credit payment terms, and issues approved Purchase Orders. |
@@ -584,7 +584,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Dual-Mode `634 KMK` HOA *Aidat* & General Assembly Quorum/Proxy Calculator (`TS-08 / TS-12`):** Supports both **Non-KDV *Site Yönetimi* (`Aidat Tahsilat Makbuzu`)** and **Commercial Management Company (`KDV e-Fatura`)** modes, apportions annual HOA budgets (`with 7-day İşletme Projesi finality tracking`), calculates statutory `KMK Art. 20` delay compensation, and verifies General Assembly quorum and proxy caps (`1/3 [33.33%]` single-owner cap and `5%` / `2-owner` representation caps under `KMK Art. 31`).
 
 #### 15.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`TS-01`** | `Workspace` | **4D Fractional Deed Inventory & Period Calendar (*Dönem Takvimi*) Matrix** | Riser / SPI *Timeshare Inventory* | Sales Dir, Contract Officer, Owner Services | Web + Tablet Full-Canvas | Visual `Block -> Unit -> Annual Periods` matrix, **Annual Period Calendar (*Dönem Takvimi*) with `KMK Art. 59 >= 15-day` deed validation, Maintenance Weeks (*Bakım Haftası*), 53rd-week rules & staggered `Fri/Sat/Sun` changeover days**, integer-fraction share validator ($\sum \le 1.0$), and *Tapu* parcel/permit registry. |
 | **`TS-13`** | `Drawer / Mode` | **OPC Lead Qualification, Tour Invitation & Gift Voucher Desk** | SPI *Marketing / OPC* | OPC Mgr, Sales Host | Web/Tablet Mode in `TS-02` | Logs in-house/local tour prospects, schedules tour slots, issues tour attendance gift vouchers (`Spa/Dining` with **Marketing *İkram* cost-center & tax chargeback**), and tracks lead-to-tour conversion. |
@@ -621,12 +621,12 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 | **Commercial Leasing & Treasury Specialist** | Reconciles bank POS settlement (*Valör*) calendars, defends credit card chargebacks, and bills on-property commercial retail tenants. | `Named Desk Seat` |
 
 #### 16.2 Operational Tools & Utilities
-* **USALI 12th Ed. Operational P&L, Daily `TCMB` FX Sync & `Logo / Mikro` Voucher Bridge (`FIN-01`):** Maps every operational posting (Rooms, F&B, Spa, Recreation, *Devremülk*, HOA, Stock) to **USALI 12th Revised Edition (`Schedules 1–16 + All-Inclusive Metrics`)**, syncs daily **`TCMB` FX exchange rates (`15:30` feed + manual override)**, pushes balanced operational journals (`Mahsup Fişleri`, month-end straddle accruals with Day-1 *Ters Kayıt*, and GL-summarized stock `150/740` vouchers) one-way to **`Logo / Mikro`**, and pulls back summarized `Logo` overhead and statutory payroll cost totals (`Bordro Tahakkuk`) so Panoptes computes true `GOP / GOPPAR`.
+* **USALI 12th Ed. Operational P&L, Daily `TCMB` FX Sync & `Logo / Mikro` Voucher Bridge (`FIN-01`):** Maps every operational posting (Rooms, F&B, Spa, Recreation, *Devremülk*, HOA, Stock) to **USALI 12th Revised Edition (`Schedules 1–16 + All-Inclusive Metrics`)**, syncs daily **`TCMB` FX exchange rates (`15:30` feed + manual override)**, pushes balanced operational journals (`Mahsup Fişleri`, month-end straddle accruals with Day-1 *Ters Kayıt*, and GL-summarized stock `150/740` vouchers) one-way to **`Logo / Mikro`**, and pulls back summarized `Logo` overhead and statutory payroll cost totals (`Bordro Tahakkuk`) so Panoptesh computes true `GOP / GOPPAR`.
 * **Multi-Legal-Entity (`Multi-VKN`) Fiscal Routing & `ETTN`-Locked E-Document Matrix (`FIN-02`):** Routes folios, `EFT-POS` payments, and e-documents across multiple legal entities (`Hotel OpCo, Devremülk Co, 634 KMK HOA, Clinic, Leased Shops`), exports pre-formalized sales invoices to `Logo / Mikro` with a **locked GİB `ETTN`** (preventing duplicate GİB transmission), and generates automatic inter-company clearing vouchers (`136 <-> 336`) for cross-VKN room charges.
 * **Tour Operator & OTA Reconciliation (*Acenta & OTA Mutabakat*), `VUK 231/5` Batch Invoicing & City Ledger `Kur Farkı` Engine (`FIN-05 / FIN-12A`):** Converts checked-out agency vouchers into **Batch Agency `e-Fatura` (*Toplu Acenta Faturası* within the statutory `VUK 231/5` 7-day window)**, posts transient B2C guests to consolidated *Muhtelif Müşteriler* accounts while syncing 1:1 `Cari` cards for B2B/Suppliers/Owners, **pulls bank wire collections (`Cari Banka Tahsilatları`) directly from `Logo REST API`**, reconciles foreign OTA commission invoices (`with Reverse-Charge KDV-2`), and calculates FX Difference (*Kur Farkı*) `e-Fatura` drafts at the underlying supply's tax rate for `Logo`.
 
 #### 16.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`FIN-01`** | `Workspace` | **USALI 12th Ed. Departmental P&L, `TCMB` FX & `Logo REST API` Sync Hub** | SunSystems / PMI + ElektraWeb *Muhasebe Entegrasyonu* | CFO, Controller, Chief Accountant | Web Full-Canvas | Live **USALI 12th Ed. P&L (`Schedules 1–16 + All-Inclusive`)** with source-folio drill-down, **Daily `TCMB` FX Rate Manager**, GL mapping table, **idempotent operational voucher push** (`respecting Logo e-Defter period locks`), and **reverse `Logo` overhead/payroll/bank-collection pull**. |
 | **`FIN-02`** | `Workspace` | **E-Document (`e-Fatura, e-Arşiv, e-İrsaliye, e-Adisyon`), Series & Multi-VKN Hub** | Sovos / Logo / Uyumsoft / QNB eFinans Bridge | Chief Accountant, Income Auditor, AR/AP | Web Full-Canvas | **Gapless Fiscal Series Registry (`per VKN × Edge/Cloud/Logo`)**, Multi-VKN routing & `136 <-> 336` clearing, outbound/inbound e-document queue (`exported to Logo with locked GİB ETTN`), commercial 8-day `Accept/Reject` controls, and buyer `e-İade` matching. |
@@ -665,7 +665,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Decoupled Employee Exit & Asset Clearance (`HR-08`):** Separates statutory final wage/severance settlement in `Logo / Mikro` from parallel operational asset recovery (`IT account revocation, staff badge deactivation, Lojman key return, uniform handback`).
 
 #### 17.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`HR-01`** | `Workspace` | **Demand-Driven Shift Roster & Tourism *Denkleştirme* Guard** | UKG / Fourth / Kolay İK *Vardiya* | Dept Heads, HR Roster Spec | Web Full-Canvas | Weekly drag-and-drop shift planner, occupancy-based staffing demand bar, policy-toggled **`4–6 Month Tourism Denkleştirme` (`Law 4857 Art. 63`) / `11h rest` / `7.5h night`** alerts, and expired `İSG` certificate guard. |
 | **`HR-02`** | `Workspace` | **Time & Attendance (*PDKS Puantaj*) & Overtime Approval Console** | Meyer / Polimek *PDKS* | Timekeeper (`Puantaj`), Dept Heads | Web Data Grid | Planned shift (`HR-01`) vs. actual turnstile clock-in/out comparison, late/absent exception queue, *Denkleştirme* hour bank ledger, and department-head overtime sign-off workflow. |
@@ -698,7 +698,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 | **External Sworn CPA (`YMM`) / Independent Auditor** | Reviews read-only operational ledgers, tax worksheets, and audit logs under a time-boxed RBAC role (`EXEC-07`). | `Web Portal` |
 
 #### 18.2 Screens, Apps & Touchpoints
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Users | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Users | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`APP-01`** | `Workspace` | **White-Label Resort Home, Interactive Campus Map & Valet Summon** | Duve / Canary / ElektraWeb *Misafir Uygulaması* | All Guests & Owners | Mobile PWA / iOS / Android | Pre-arrival countdown, interactive campus map, daily entertainment schedule (`from GX-05`), WhatsApp/Chat concierge link (`GX-01`), and 1-tap **`[Summon My Valet Car]` (`OPS-03B`)**. |
 | **`APP-02`** | `Workspace` | **Mobile Express Pre-Check-In, ID Scan & Vehicle Plate Entry** | Mews *Online Check-In* / Duve | Arriving Guests & Families | Mobile Smartphone | Smartphone camera passport/ID scan, family companion details, digital registration signature, and vehicle license-plate entry for Main Gate (`SEC-03`) arrival recognition. |
@@ -731,7 +731,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Live Emergency Building Evacuation & Muster Roster (`SEC-05`):** Combines live in-house guest occupancy (`PMS-01`), Kids Club checked-in children (`GX-02`), staff turnstile presence (`HR-02`), and guest mobility/accessibility assistance flags (`PMS-09`) into an instant building-by-building emergency roll-call list.
 
 #### 19.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`SEC-01`** | `Workspace` | **Security Incident, Accident, Witness & Insurance Claim Register** | Industrial EHS / Incident tools | Security Mgr, Shift Sup, Duty Mgr, GM | Web + Mobile | Structured incident intake (`Time, Location, Persons Involved, Photos, Witness Statements, CCTV Clip Ref, Corrective Action`) with restricted legal access. |
 | **`SEC-02`** | `Drawer / Mode` | **NFC/QR Guard Tour & Night Patrol Checkpoint Console** | Guard tour apps | Patrol Guard, Security Shift Sup | Mobile App + Web Mode in `SEC-01` | Guides guards through timed night patrol checkpoints across villa blocks, forest trails, thermal plant rooms, and perimeter fences; flags missed checkpoints. |
@@ -762,7 +762,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 * **Law No. `5651` Guest Wi-Fi Captive Portal & Check-In Authentication Hook:** Provides real-time `PMS-01` Room / Passport / Day-Pass authentication webhooks into the property's existing Law No. `5651` hotspot log appliance so checked-in guests and owners authenticate seamlessly while statutory cryptographic log signing remains with the dedicated firewall/hotspot provider.
 
 #### 20.3 Screens, Drawers & Report Packs
-| Screen ID | UI Surface | Panoptes Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
+| Screen ID | UI Surface | Panoptesh Screen Name | Competitor Equivalent | Target Positions | Form Factor | Core Functions & Operational Rules |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`WEB-01`** | `Workspace` | **Direct Internet Booking Engine (`IBE`) & Corporate Booking Portal** | SynXis / HotelRunner / ElektraWeb *Online Rezervasyon* | Direct Guests, Corporate Bookers, E-Com Spec | Responsive Web Storefront | Family completed-month child age calculator, Lock-Off & package comparison, promo/corporate rate code unlock, add-on cart (`Spa, Transfers`), and `3D Secure` bank installment checkout. |
 | **`WEB-02`** | `Drawer / Mode` | **B2B Tour Operator & Travel Agency Extranet Portal (`= SLS-03`)** | Sejour / Paximum B2B Portal | Partner Travel Agents, B2B Mgr | Partner Web Portal | Lets contracted agencies book against their allotment (`PMS-14B`), view active `SPO` & Stop-Sale notices (`PMS-14-SPO`), and download reconciled proforma statements (`FIN-12A`). |
@@ -774,7 +774,7 @@ Why hotels and multi-facility resorts currently end up buying 6 to 10 disconnect
 
 ---
 
-## 4. Master Summary Count of the Panoptes Step 1 Inventory
+## 4. Master Summary Count of the Panoptesh Step 1 Inventory
 
 All counts below are 100% reconciled against the tables in Section 3:
 

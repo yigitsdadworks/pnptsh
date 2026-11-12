@@ -1,10 +1,10 @@
 # Strategic Technical Specification: Medical SPA & FTR Engine, Private Family Baths & Turnstile Controller, Cashless RFID Wristband Ecosystem & Multi-Outlet POS/BOM Depletion
 
-**Document Reference:** `SPEC-PANOPTES-OPS-005`  
+**Document Reference:** `SPEC-PANOPTESH-OPS-005`  
 **Classification:** Core System Architecture & Operational Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research005_thermal_pos_wristband_hardware.md)
+**Workspace Master Copy:** [`research005_thermal_pos_wristband_hardware.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research005_thermal_pos_wristband_hardware.md)
 
 ---
 
@@ -293,7 +293,7 @@ EXCLUDE USING gist (
 ## 5. Cashless RFID/NFC Smart Wristband (*Akıllı Bileklik*) & Agnostic Hardware Adapter Layer
 
 ### 5.1 Cryptographic Mutual Authentication & Instant Hot-Swapping
-Cheap MIFARE Classic 1K wristbands rely on static UIDs that can be cloned in seconds using a \$30 handheld cloner. Panoptes mandates **MIFARE DESFire EV3** or **NXP NTAG424 DNA** silicone wristbands operating over ISO/IEC 14443A:
+Cheap MIFARE Classic 1K wristbands rely on static UIDs that can be cloned in seconds using a \$30 handheld cloner. Panoptesh mandates **MIFARE DESFire EV3** or **NXP NTAG424 DNA** silicone wristbands operating over ISO/IEC 14443A:
 * **AES-128 3-Pass Mutual Authentication:** Every reader/turnstile contains a Secure Access Module (SAM AV3) or edge HSM key vault. Tapping a wristband executes a diversified AES-128 challenge-response handshake using the band's hardware UID and an encrypted application file storing `wristband_token_id` and `key_version`. Static UID-only reads are rejected across all readers.
 * **Lost/Damaged Wristband Hot-Swap Flow:**
   1. When a guest reports a lost wristband at Reception, Spa Desk, or via the Guest PWA, an L1/L2 operator triggers `HOT_SWAP_WRISTBAND`.
@@ -334,7 +334,7 @@ sequenceDiagram
 * **Parental Spending Controls:** From the Guest/Owner PWA or reception desk, parents can toggle child wristband charging privileges (`ENABLED` / `DISABLED`), set a `max_single_tx_try` cap, a `max_daily_spend_try` ceiling, and restrict specific product categories (e.g., permitting Vitamin Bar smoothies while blocking arcade tokens or retail shops).
 
 ### 5.3 Offline-First Agnostic Hardware Adapter Layer
-Under **Rule 5 (Agnostic Hardware Adapter Layer)**, application services never communicate directly with proprietary vendor SDKs. A standardized **Local Edge Hardware Broker** (running on redundant on-premise industrial nodes) translates canonical Panoptes domain events (`GrantDoorAccess`, `RevokeWristband`, `OpenTurnstile`) into vendor-specific protocols:
+Under **Rule 5 (Agnostic Hardware Adapter Layer)**, application services never communicate directly with proprietary vendor SDKs. A standardized **Local Edge Hardware Broker** (running on redundant on-premise industrial nodes) translates canonical Panoptesh domain events (`GrantDoorAccess`, `RevokeWristband`, `OpenTurnstile`) into vendor-specific protocols:
 * **Supported Lock & Turnstile Drivers:** Häfele Dialock, Assa Abloy Visionline, Dormakaba Ambiance, Tesa Hotel, and RS485/Modbus TCP tripod/wing turnstiles.
 * **Zero-Lockout Offline Resilience:**
   * Online door locks and turnstile controllers maintain a locally cached **Cryptographic Whitelist & Entitlement Bloom Filter** synced every 15 seconds (`wristband.edge_whitelist_sync_interval_secs`).
@@ -419,7 +419,7 @@ CREATE TABLE wristband_wallet_transactions (
 ## 6. Multi-Outlet Touch POS, Kitchen Display System (KDS) & Real-Time Recipe (BOM) Depletion Engine
 
 ### 6.1 High-Velocity Multi-Outlet POS & Universal Board Integration
-Panoptes powers unified touch POS terminals and handheld waiter tablets across all resort revenue centers: Main Open-Buffet Restaurant, Fine-Dining A La Carte (*Nazende*), Thermal Vitamin Bars, Patisserie & Bakery, Pool Snack Bars, and the Narven Mini-Market.
+Panoptesh powers unified touch POS terminals and handheld waiter tablets across all resort revenue centers: Main Open-Buffet Restaurant, Fine-Dining A La Carte (*Nazende*), Thermal Vitamin Bars, Patisserie & Bakery, Pool Snack Bars, and the Narven Mini-Market.
 * **Rule 13 Universal Board Matrix Resolution:**
   * When a guest orders at any outlet and taps their wristband, the POS queries the guest's active composite board plan (`RO`, `BB`, `HB`, `FB`, `AI`, `UAI`, or custom group plan) for that exact calendar date and meal window.
   * Included items automatically post at `₺0.00` guest charge while crediting the internal unbundled departmental revenue allocation (Rule 13).
@@ -427,7 +427,7 @@ Panoptes powers unified touch POS terminals and handheld waiter tablets across a
 * **Maker-Checker Void & Comp Governance (Rule 2 & Rule 6):** L1 cashiers/waitstaff cannot void a fired KDS item or apply arbitrary complimentary discounts. Post-fire voids require an L2 Outlet Manager RFID tap + reason code, automatically generating a Kitchen Wastage Slip (*Zayi Fişi*) if preparation has already begun.
 
 ### 6.2 KDS Routing & Real-Time Bill of Materials (BOM) FEFO Depletion
-To eliminate the blind gap between POS sales and warehouse inventory, Panoptes couples KDS order firing directly to **Rule 12's Multi-Depot FEFO/SKT Warehouse Engine**:
+To eliminate the blind gap between POS sales and warehouse inventory, Panoptesh couples KDS order firing directly to **Rule 12's Multi-Depot FEFO/SKT Warehouse Engine**:
 
 ```mermaid
 flowchart LR
@@ -540,7 +540,7 @@ CREATE TABLE pos_bom_fefo_depletion_logs (
 
 ## 7. Cross-Rule Compliance & Verification Matrix
 
-| Ironclad Rule | Architectural Enforcement in `SPEC-PANOPTES-OPS-005` |
+| Ironclad Rule | Architectural Enforcement in `SPEC-PANOPTESH-OPS-005` |
 | :--- | :--- |
 | **Rule 1: Zero Hardcoded Constants & L4 AST** | All pool temperature gates, cabin sanitization buffers, therapist commission formulas, child gender/age cutoffs, hydro-cycle timers, and POS discount tiers reside in `sys_calculation_parameters` with immutable transactional snapshotting. |
 | **Rule 2: 4-Tiered RBAC & Maker-Checker** | L1 attendants operate turnstiles, POS, and cabin sanitization taps; L2 clinicians/managers record medical intakes and approve post-fire POS voids; L3 reviews COGS variance DÖFs; L4 governs the Constant Panel and Revocation Vault. |

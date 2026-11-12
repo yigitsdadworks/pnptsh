@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Revenue Management (RMS), Fixed Assets & Apartment Furnishings (*Demirbaş*), UHF-RFID Laundry, Concessionaire Retail (*Kapalı Sokaklar*) & Reputation Hub
 
-**Document Reference:** `SPEC-PANOPTES-RMS-ASSET-014`  
+**Document Reference:** `SPEC-PANOPTESH-RMS-ASSET-014`  
 **Classification:** Core Functional, Revenue Optimization & Asset Lifecycle Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — 450+ Furnished Timeshare Apartments & Villas, Thermal Bathrobe/Linen Laundry, *Kapalı Sokaklar* Commercial Shops & Thermal Competitor Rate Shopping  
 **Competitive Benchmarks:** IDeaS G3 RMS, Duetto (GameChanger / BlockBuster), ReviewPro (Shiji), TrustYou, Amadeus HotSOS / Maximo CMMS, Infor Hospitality
 
@@ -16,7 +16,7 @@ Why are these five operational subsystems essential for a complete hybrid resort
 2. **The Thermal Resort Bathrobe & Towel Velocity Problem (*Termal Bornoz ve Havlu Sirkülasyonu*):**
    * *Reasoning:* In a standard city hotel, a guest uses 1 towel per day. In a thermal resort with indoor/outdoor pools, *Hamam*, saunas, and private family baths, a family of 4 uses **8 to 12 heavy towels and 4 bathrobes (*bornoz*) per day**! Losing or over-washing textiles is a massive hidden cost. Embedding washable **UHF-RFID tags** into every bathrobe, sheet, and thermal towel allows bulk portal scanning at laundry chutes, floor carts, and spa towel desks.
 3. **The *Kapalı Sokaklar* Concessionaire / Tenant Shop Economy (*Ciro Kirası ve Bileklik Tahsilatı*):**
-   * *Reasoning:* Narven's indoor covered streets (*Kapalı Sokaklar*) feature third-party leased shops (barber/hairdresser, photography studio, boutique clothing, local Bolu gourmet shop, toy store). Guests want to pay everywhere with their **cashless Narven RFID wristband**, even in leased shops! Panoptes acts as the **Campus Clearinghouse**: the tenant shop accepts wristband taps via a Panoptes Merchant Terminal, the charge posts to the guest's folio, and Panoptes settles the net payout to the tenant after deducting contracted base rent, utilities, and **Turnover Rent % (*Ciro Kirası*)**.
+   * *Reasoning:* Narven's indoor covered streets (*Kapalı Sokaklar*) feature third-party leased shops (barber/hairdresser, photography studio, boutique clothing, local Bolu gourmet shop, toy store). Guests want to pay everywhere with their **cashless Narven RFID wristband**, even in leased shops! Panoptesh acts as the **Campus Clearinghouse**: the tenant shop accepts wristband taps via a Panoptesh Merchant Terminal, the charge posts to the guest's folio, and Panoptesh settles the net payout to the tenant after deducting contracted base rent, utilities, and **Turnover Rent % (*Ciro Kirası*)**.
 
 ```mermaid
 graph TB
@@ -114,12 +114,12 @@ Every bathrobe, thermal towel, bedsheet, duvet cover, and staff uniform carries 
   2. `TURNOVER_PCT_RENT` (*Ciro Kirası* — e.g., 12% of gross sales).
   3. `HYBRID_MAX_OR_ADDITIVE` (*Asgari Sabit Kira + Ciro Farkı* — `MAX(FixedRent, Sales * Pct)`).
 * **Frictionless Guest Wristband Spend at Leased Shops:**
-  * Leased shops (hairdresser, photo studio, souvenir boutique) use a restricted **Panoptes Concessionaire POS Terminal**.
+  * Leased shops (hairdresser, photo studio, souvenir boutique) use a restricted **Panoptesh Concessionaire POS Terminal**.
   * Guest taps wristband $\rightarrow$ Charge posts to Guest Folio (`CONCESSION_PASS_THROUGH_LIABILITY`, **0% resort revenue distortion**) $\rightarrow$ End-of-month settlement statement automatically nets out the shop's owed Rent, Common Area Maintenance (*Ortak Alan Gider Payı*), and Sub-Metered Shop Electricity/Water before forwarding the net payable voucher to Logo/Mikro!
 
 ### 5.2 Online Reputation Management & Root-Cause Attribution (ReviewPro / TrustYou Superset)
 * Aggregates post-stay surveys + public reviews (Google, Booking.com, TripAdvisor, Otelpuan, Şikayetvar, ETS Tur).
-* **Deterministic Operational Attribution:** When a verified guest leaves a review complaining about *"slow dinner check-in"* or *"lukewarm room radiator"*, Panoptes automatically attaches the metadata of that stay: **Unit Number (`Block C-302`), Housekeeper Assigned, BMS Room Temperature Log (`20.1°C`), and Buffet Turnstile Tap Timestamp (`19:42`)**, converting vague complaints into hard engineering DÖF actions!
+* **Deterministic Operational Attribution:** When a verified guest leaves a review complaining about *"slow dinner check-in"* or *"lukewarm room radiator"*, Panoptesh automatically attaches the metadata of that stay: **Unit Number (`Block C-302`), Housekeeper Assigned, BMS Room Temperature Log (`20.1°C`), and Buffet Turnstile Tap Timestamp (`19:42`)**, converting vague complaints into hard engineering DÖF actions!
 
 ---
 

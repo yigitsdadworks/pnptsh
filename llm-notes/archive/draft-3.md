@@ -1,13 +1,13 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Top-Down System Architecture, Competitor Screen Mechanics, UI Delivery & Backend Execution Specification (v5.0 — Post-Architect & Red-Team Validated Edition)
 
 **Document Lineage & Red-Team Audit Trail:**
-* **Chronological Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md)
-* **Departmental Hardware/Edge-Case Draft (`v3.0`):** [`draft-2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/draft-2.md)
-* **Round 1 Multi-Model Red-Team Audits:** [`out-redteam/gpt.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/gpt.txt), [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-cleancontext.txt), [`out-redteam/sonnet.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/sonnet.txt)
+* **Chronological Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md)
+* **Departmental Hardware/Edge-Case Draft (`v3.0`):** [`draft-2.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/draft-2.md)
+* **Round 1 Multi-Model Red-Team Audits:** [`out-redteam/gpt.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/gpt.txt), [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-cleancontext.txt), [`out-redteam/sonnet.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/sonnet.txt)
 * **Round 2 System Architect & Hospitality UX/Backend Red-Team Audits (`v4.0 -> v5.0`):**
-  * **Principal System Architect Red-Team (`Argon`):** [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-v4-architect-redteam.md)
-  * **Hospitality Screen & Backend Red-Team (`Flash 3.8`):** [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/flash-v4-architect-redteam.md)
+  * **Principal System Architect Red-Team (`Argon`):** [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-v4-architect-redteam.md)
+  * **Hospitality Screen & Backend Red-Team (`Flash 3.8`):** [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/flash-v4-architect-redteam.md)
 
 ---
 
@@ -30,7 +30,7 @@ This **`v5.0` Definitive Engineering & Product Specification** resolves every ga
 ### 1.1 Core Architectural Thesis: A Property as a Composable Graph of Capabilities
 Standard hotel PMS platforms (*Mews, Cloudbeds, standard Opera*) assume a hotel is simply a list of **Rooms** and **Reservations**, forcing properties to bolt on 5–8 disconnected third-party databases for POS, Spa, Kids Club, Timeshare/HOA, Warehouse, and Accounting.
 
-Panoptes models any hospitality property—from a **50-room boutique city hotel** to a **1,500-unit thermal, ski, or timeshare resort (*Beta Validation Tenant #1: Narven*)**—as a **unified graph of Typed Composable Capabilities** sharing one identity layer, one financial sub-ledger, and one real-time event bus:
+Panoptesh models any hospitality property—from a **50-room boutique city hotel** to a **1,500-unit thermal, ski, or timeshare resort (*Beta Validation Tenant #1: Narven*)**—as a **unified graph of Typed Composable Capabilities** sharing one identity layer, one financial sub-ledger, and one real-time event bus:
 
 ```mermaid
 flowchart TB
@@ -65,7 +65,7 @@ flowchart TB
         CH["ClickHouse OLAP Analytics & Reporting Cubes"]
     end
 
-    subgraph IntegrationEdge["5. Adapter Hub & On-Premise Hardware Bridge (Panoptes Bridge)"]
+    subgraph IntegrationEdge["5. Adapter Hub & On-Premise Hardware Bridge (Panoptesh Bridge)"]
         CloudIntegrations["Cloud Integrators\nOTA Channel Mgr • E-Invoice (Özel Entegratör) • KBS/U-ETDS • Payment Gateway"]
         EdgeBridge["Local Property Bridge Daemon\nDoor Locks (SALTO) • Fiscal EFT-POS (GMP3) • MRZ Scanners • Turnstiles • BMS Read-Only/Intent"]
     end
@@ -77,11 +77,11 @@ flowchart TB
 ```
 
 ### 1.2 The 5 Successive Product & Commercial Layers
-Panoptes is architected and commercially packaged in **5 decoupled product layers** so that a 50-room hotel never sees timeshare or commissary complexity, and engineering delivery progresses cleanly from a rock-solid core to specialist extensions:
+Panoptesh is architected and commercially packaged in **5 decoupled product layers** so that a 50-room hotel never sees timeshare or commissary complexity, and engineering delivery progresses cleanly from a rock-solid core to specialist extensions:
 
 | Product Layer | Commercial Package | Included Functional Modules | Target Customer |
 | :--- | :--- | :--- | :--- |
-| **Layer 1: Panoptes Foundation** | `CORE-PLATFORM` *(Mandatory)* | Multi-tenant organization/property management, Named-Seat & Shift-Terminal licensing engine, Role-Based Access Control (`RBAC`), Composable Sub-Facility Registry, Audit Trail, Maker-Checker Approval Engine, and Integration Adapter Framework. | All Tenants |
+| **Layer 1: Panoptesh Foundation** | `CORE-PLATFORM` *(Mandatory)* | Multi-tenant organization/property management, Named-Seat & Shift-Terminal licensing engine, Role-Based Access Control (`RBAC`), Composable Sub-Facility Registry, Audit Trail, Maker-Checker Approval Engine, and Integration Adapter Framework. | All Tenants |
 | **Layer 2: Hospitality PMS Core** | `PACK-PMS-CORE` *(Core MVP)* | Room/Unit & Lock-Off Inventory, Rate/Package Wrapper & Allowance Engine, Reservations, Group Rooming Lists, Tape Chart, Check-In/Out, Sharers, Routing Codes, `KBS` Police Reporting, 4-Window Folio & Fiscal Cashiering, Housekeeping & CMMS Task Board, and Core Financial Sub-Ledger (`USALI + Local GAAP/THP`). | Boutique Hotels, City Hotels, Standard Resorts |
 | **Layer 3: Resort, POS & Guest Experience** | `PACK-RESORT-OPS` *(Add-On)* | Multi-Concept F&B Touch POS & KDS, 4D Spa/Hammam & Private Bath Suite Scheduling, Multi-Scope Wristband/Card Credentialing, Kids Club & Activity Booking, and White-Label Guest App/Kiosk. | All-Inclusive, Thermal, Beach & Mountain Resorts |
 | **Layer 4: Enterprise & Specialist Extensions** | `PACK-TIMESHARE-HOA` `PACK-WMS-ERP` `PACK-CLINIC` | Deeded Timeshare (*Devremülk*) & Vacation Club, KMK HOA (*Aidat*, Sub-Meters & Owner Rental Pool), Multi-Depot Warehouse (`WMS`) & Recipe Cost Control, Retail Tenant Leasing, Workforce Rostering, and Medical/FTR Clinic Billing. | Timeshare Villages, Mixed-Use Mega-Resorts, Medical Spa Hotels |
@@ -182,7 +182,7 @@ Per **Argon Red-Team (`Dimension 1.2`)**, cross-module calls never guess between
 | **`FolioFinSvc` $\rightarrow$ `CloudIntegrations` (`GİB Özel Entegratör / KBS`)** | **Async Durable Outbox (`fin_edoc_outbox` / `kbs_transmission_log`)** | `< 3s` online; queued offline | Retries with exponential backoff + jitter. Fiscal invoice row receives an immutable local sequence/UUID immediately; external GİB acknowledgment updates status `QUEUED -> GIB_ACCEPTED`. |
 
 ### 1.5 Dual-Mode Seat & Shift-Terminal Fast-Switch Licensing Architecture
-Per **Argon Red-Team (`Dimension 1.3`)**, hospitality properties have two distinct staff patterns: back-office knowledge workers (`Accountants, Sales, Revenue Managers`) and high-turnover shared shift terminals (`Waiters, Bartenders, Maids, Reception Terminals`). Panoptes supports both without friction:
+Per **Argon Red-Team (`Dimension 1.3`)**, hospitality properties have two distinct staff patterns: back-office knowledge workers (`Accountants, Sales, Revenue Managers`) and high-turnover shared shift terminals (`Waiters, Bartenders, Maids, Reception Terminals`). Panoptesh supports both without friction:
 1. **`NamedUserSeat` (`Back-Office / Management`):** Bound to an individual employee identity (`JWT + WebAuthn/SSO`) with concurrent session limits (`max 2 active browser tabs/devices per user`).
 2. **`SharedTerminalSeat` (`Front-Desk / POS / KDS / HK / Gate Devices`):** Bound to a registered hardware terminal via an `mTLS Client Certificate / Device Enrollment Token`.
    * **Sub-150ms Staff Fast-Switch:** Multiple waiters or receptionists do **not** run full OAuth login/logout cycles between orders. Tapping an employee NFC badge or entering a 4-digit PIN on a registered `SharedTerminalSeat` swaps the active `operator_user_id` context in `< 150ms` using a locally cached, cryptographically signed **Shift Roster Credential Map**, stamping every POS line or folio posting with the exact individual's `user_id`.
@@ -190,11 +190,11 @@ Per **Argon Red-Team (`Dimension 1.3`)**, hospitality properties have two distin
 
 ---
 
-## Chapter 2: Competitor Screen Benchmark & Panoptes 3-Tier Viewport Shell
+## Chapter 2: Competitor Screen Benchmark & Panoptesh 3-Tier Viewport Shell
 
 ### 2.1 How Our Competitors Function on Their Screens (And Why Users Struggle)
 
-| Competitor Platform | How Their Screens & Navigation Function | Key UX & Backend Pain Points Panoptes Solves |
+| Competitor Platform | How Their Screens & Navigation Function | Key UX & Backend Pain Points Panoptesh Solves |
 | :--- | :--- | :--- |
 | **Oracle Opera Cloud** | **Search-First Modal Maze:** Users navigate a deep top mega-menu (`Bookings -> Reservations -> Look to Book` or `Front Desk -> Arrivals`). Opening a guest profile, routing rules, fixed charges, or traces opens **4 to 6 stacked modal popups** on top of each other. | • **Context Loss:** Receptionists lose sight of the Tape Chart while buried 5 modals deep.<br>• **Lock-Off Blindness:** Connecting suites (`Parent/Child`) rely on fragile background component-room batch jobs.<br>• **Weak Local Compliance:** Needs third-party middleware bridges for Turkish `e-Fatura`, `KBS`, `GMP3 ØKC`, and `USALI <-> THP` dual accounting. |
 | **ElektraWeb (Turkish Market Leader)** | **Dense ERP-Style Ribbon + Multi-Tab Data Grids:** Uses a collapsible left tree menu and dense top icon ribbons (`Add, Edit, Delete, Print, Excel, Actions`). Almost every screen is a multi-column DevExpress/Ag-Grid table with 20+ filter fields at the top and a 12-tab popup dialog for editing a reservation or folio. | • **Fragmented Silos:** Hotel PMS, Restaurant POS, Spa, and ERP/Accounting behave like separate sub-apps with inconsistent grids; **no native *Devremülk / KMK Aidat / Rental Pool* or multi-facility capability graph**.<br>• **Manual Folio Splits:** Splitting `KDV 13/l` medical lines, *TİTCK* congress companion differences, or OTA Virtual Credit Cards requires error-prone manual line dragging by cashiers. |
@@ -202,14 +202,14 @@ Per **Argon Red-Team (`Dimension 1.3`)**, hospitality properties have two distin
 | **Oracle Simphony / Protel POS** | **Fixed-Button Grid Terminals:** Separate back-office configuration (`EMC`) and front-line touchscreen grids with hardcoded PLU buttons. | • **Disconnected Stock & Allergens:** Waiters cannot see live guest allergies from the PMS reservation, automated Half-Board package allowance drawdowns, or real-time FEFO recipe BOM stock depletion. |
 | **Riser / SPI / Legacy Timeshare CRMs** | **Standalone Contract & Installment Tables:** Built like a basic real-estate installment tracker (`Customer -> Contract -> Senet List -> Aidat Table`). | • **Disconnected from Live Hotel PMS:** When a timeshare owner elects a Split-Week, banks to Points, or consigns their week to the Rental Pool, staff must manually re-key reservations into the hotel PMS, causing physical room collisions and *Aidat* arrears leakage at reception. |
 
-### 2.2 Panoptes 3-Tier Contextual Viewport Architecture (Fixing the "Single-Drawer" Fallacy)
+### 2.2 Panoptesh 3-Tier Contextual Viewport Architecture (Fixing the "Single-Drawer" Fallacy)
 Per the **Flash 3.8 UX Red-Team (`Area 3`)**, `v4.0`'s claim that *every* inspection happens inside a single 450px right-hand drawer was a critical UI flaw: cramming a **4-Window Split Folio (`PMS-05`)**, a **Tour Operator Contract Matrix (`PMS-14`)**, or a **3-Way Match Receiving Worksheet (`WMS-02`)** into a 450px drawer gives each column `< 115px` of width (unusable on a `1920x1080` monitor), while banning all modals breaks blocking hardware handshakes (`GMP3 EFT-POS` card tap wait).
 
-Panoptes replaces that with the **3-Tier Contextual Viewport Architecture** inside a persistent **Application Shell (`Top Context Bar + Collapsible Left Role Navigation`)**:
+Panoptesh replaces that with the **3-Tier Contextual Viewport Architecture** inside a persistent **Application Shell (`Top Context Bar + Collapsible Left Role Navigation`)**:
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [Panoptes] [Property: Narven Resort ▾] [Venue: All ▾] [Breadcrumbs: Front Desk > Tape Chart] [🔍 Cmd+K] [👤PIN]│ <- TOP SHELL BAR
+│ [Panoptesh] [Property: Narven Resort ▾] [Venue: All ▾] [Breadcrumbs: Front Desk > Tape Chart] [🔍 Cmd+K] [👤PIN]│ <- TOP SHELL BAR
 ├──────────────┬─────────────────────────────────────────────────────────────────────┬───────────────────────────┤
 │ LEFT NAV     │ TIER 2: PRIMARY FULL-CANVAS WORKSPACE (1080px–1720px Fluid Grid)    │ TIER 1: CONTEXTUAL        │
 │ (200px/56px) │ • Used for Tape Chart (PMS-01), 4-Window Split Folio (PMS-05),      │ INSPECTOR DRAWER          │
@@ -262,7 +262,7 @@ To ensure every screen in Modules 1–13 is unambiguous and engineering-ready, e
 ### 1.1 Competitor Comparison
 * **Opera Cloud / Protel:** Adding a new outlet, spa, or revenue center requires dozens of cryptic transaction codes (`Trx Codes`), package wrappers, and specialist consultant configuration across legacy setup tables.
 * **ElektraWeb:** Configuration is spread across flat parameter tables; legal/tax changes require manual updates across hundreds of rate definitions.
-* **Panoptes Approach:** A guided **Sub-Facility Studio (`EXEC-04B`)** that instantiates the 6 Typed Domain Capabilities (`ProfitCenter + BookableResource + POSCatalog + AccessControl + TaskWorkflow + TelemetryAdapter`) in one wizard, backed by a versioned **Legal & Parameter Rule Registry (`EXEC-04C`)** and **Maker-Checker Inbox (`EXEC-03`)**.
+* **Panoptesh Approach:** A guided **Sub-Facility Studio (`EXEC-04B`)** that instantiates the 6 Typed Domain Capabilities (`ProfitCenter + BookableResource + POSCatalog + AccessControl + TaskWorkflow + TelemetryAdapter`) in one wizard, backed by a versioned **Legal & Parameter Rule Registry (`EXEC-04C`)** and **Maker-Checker Inbox (`EXEC-03`)**.
 
 ### 1.2 Screen-by-Screen Delivery (`EXEC-03`, `EXEC-04A`, `EXEC-04B`, `EXEC-04C`, `EXEC-05`)
 
@@ -362,10 +362,10 @@ CREATE TABLE gov_maker_checker_proposals (
 ### 2.1 Competitor Comparison
 * **Opera Cloud (`Component Rooms` vs. `Packages`):** Opera's component-room availability batch lags under high concurrency, and while Opera has strong Package Codes (`Allowance / Profit / Loss`), configuring them requires dozens of arcane transaction codes.
 * **ElektraWeb:** Connecting rooms rely on manual linked blocks, and package rates (`Half-Board`, `Thermal Cure`) often dump 100% of revenue into Rooms (`GL 600.01`) while discounting restaurant POS checks to `0.00`, distorting departmental USALI P&Ls and misapplying `10% KDV` to `20% KDV` spa services.
-* **Panoptes Approach:** Database-enforced **Lock-Off Directed Acyclic Graph (`DAG`)** + **Opera-Grade Package Wrapper & Internal Allowance Sub-Ledger (`GL 380.09`)** + **Total-Profit Open-Pricing RMS (`PMS-12`)**.
+* **Panoptesh Approach:** Database-enforced **Lock-Off Directed Acyclic Graph (`DAG`)** + **Opera-Grade Package Wrapper & Internal Allowance Sub-Ledger (`GL 380.09`)** + **Total-Profit Open-Pricing RMS (`PMS-12`)**.
 
 ### 2.2 Operational Deep-Dive: Cross-Facility Package Wrapper & USALI Allowance Engine (`Argon Dim 4.2` & `Flash 2.1.2 Fix`)
-When a guest books a bundled package—such as **`Half-Board (HB)`**, **`All-Inclusive (AI)`**, or a **`5-Night Thermal & Spa Cure Package`**—Panoptes **never** simply "discounts POS or Spa items to `0.00`" on the folio. Instead, it executes deterministic **Package Wrapper & Allowance Accounting**:
+When a guest books a bundled package—such as **`Half-Board (HB)`**, **`All-Inclusive (AI)`**, or a **`5-Night Thermal & Spa Cure Package`**—Panoptesh **never** simply "discounts POS or Spa items to `0.00`" on the folio. Instead, it executes deterministic **Package Wrapper & Allowance Accounting**:
 1. **Rate Decomposition Formula on the Package Code (`rms_package_wrappers`):**
    Every package rate (`e.g., 10,000 TRY/night Gross`) is decomposed by a versioned formula into:
    * **Core Accommodation Component (`SCH_1_ROOMS`, `10% KDV + 2% Konaklama Vergisi`)**
@@ -461,7 +461,7 @@ CREATE TABLE pms_package_allowance_ledgers (
 
 ### 3.1 Competitor Comparison
 * **ElektraWeb / Opera Cloud:** Reservation agents fill out a 40-field form while talking to the caller on the phone; quotes require slow PDFs; external OTA race conditions either drop webhooks or silently overbook without a structured resolution workflow.
-* **Panoptes Approach:** A **3-Column Call Center (`CRO`) Quote-to-Close Workbench (`PMS-02 / PMS-15`)** with `<200ms` SIP CTI screen-pop, 1-click **WhatsApp Interactive Quote Carousels**, live **3D Secure `Pay-by-Link` telemetry**, **Automated Group Master & Contract Routing**, and an **Accept-Then-Resolve** Channel Manager (`PMS-11`).
+* **Panoptesh Approach:** A **3-Column Call Center (`CRO`) Quote-to-Close Workbench (`PMS-02 / PMS-15`)** with `<200ms` SIP CTI screen-pop, 1-click **WhatsApp Interactive Quote Carousels**, live **3D Secure `Pay-by-Link` telemetry**, **Automated Group Master & Contract Routing**, and an **Accept-Then-Resolve** Channel Manager (`PMS-11`).
 
 ### 3.2 Screen-by-Screen Delivery (`PMS-02`, `PMS-08`, `PMS-11`, `PMS-13`, `PMS-14`, `PMS-15`)
 
@@ -520,7 +520,7 @@ stateDiagram-v2
 ### 4.1 Competitor Comparison
 * **Opera Cloud / Protel:** Check-in for a family of 4 requires opening each sharer profile one by one, scanning passports in a popup, clicking "Send to Police (`KBS`)", and encoding keycards individually. Mid-stay room moves, staggered sharer arrivals, or Sleep/Skip discrepancies require navigating 5 different menus.
 * **ElektraWeb:** Good visual Room Rack and `KBS` integration, but Lock-Off parent/child visibility on the Tape Chart is clunky, and wristband/keycard encoding is not separated into independent server-evaluated scopes (`Access vs. Payment vs. Custody`).
-* **Panoptes Approach:** **Interactive Lock-Off Tape Chart (`PMS-01`)** + **Single-Screen Family & Staggered-Sharer Check-In (`PMS-03`)** + **4-Scope Credential Encoder (`PMS-04`)** + **Guided Mid-Stay Room Move & Upsell Drawer** + **Unified Guest Golden Profile (`PMS-09`)**.
+* **Panoptesh Approach:** **Interactive Lock-Off Tape Chart (`PMS-01`)** + **Single-Screen Family & Staggered-Sharer Check-In (`PMS-03`)** + **4-Scope Credential Encoder (`PMS-04`)** + **Guided Mid-Stay Room Move & Upsell Drawer** + **Unified Guest Golden Profile (`PMS-09`)**.
 
 ### 4.2 Everyday Front-Office Operational Workflows (`Argon Dim 2.2–2.4` & `Flash Area 2.1.3–2.1.6`)
 
@@ -585,7 +585,7 @@ stateDiagram-v2
 ### 5.1 Competitor Comparison
 * **Opera Cloud:** Strong multi-window folios (`Windows 1–8`) and routing codes, but lacks native Turkish **GİB `e-Fatura / e-Arşiv` UBL-TR tax exemption codes (`KDV 13/l Code 351`)**, ***TİTCK* pharmaceutical congress sanitization**, **mid-stay `GMP3 ØKC` fiscal receipt deduction (*ÖKC Bilgi Fişi mahsubu*)**, and statutory **`e-İade Faturası` / `Gider Pusulası`** post-invoice refund workflows.
 * **ElektraWeb:** Supports Turkish `e-Fatura`, `KBS`, and `ØKC`, but splitting a complex resort stay across an OTA Virtual Credit Card (`Window 1`), Personal Extras (`Window 2`), Foreign Medical Exemption (`Window 3`), and Corporate Sponsor / HOA Sub-Meters (`Window 4`) requires manual line dragging where cashiers frequently mix tax bases.
-* **Panoptes Approach:** **Full-Canvas 4-Window Split Folio (`PMS-05`)** + **Automated Rule-Driven Transaction Routing (`Routing Codes`)** + **Incremental Pre-Auth Credit Guard** + **Statutory VUK/GİB Invoice & Refund Engine**.
+* **Panoptesh Approach:** **Full-Canvas 4-Window Split Folio (`PMS-05`)** + **Automated Rule-Driven Transaction Routing (`Routing Codes`)** + **Incremental Pre-Auth Credit Guard** + **Statutory VUK/GİB Invoice & Refund Engine**.
 
 ### 5.2 Everyday Cashiering & Accounting Workflows (`Argon Dim 2.1, 2.5, 2.6` & `Flash Area 2.1.1, 2.1.4, 2.1.5`)
 
@@ -613,7 +613,7 @@ stateDiagram-v2
 
 4. **24/7 Outlet Business-Date Partitioning During Online Night Audit (`PMS-10`, `Argon Dim 2.6 Fix`):**
    * Resorts run 24-hour Lobby Bars, Room Service, and Night Spas while Night Audit executes around `02:00–03:30 AM`.
-   * Panoptes decouples **`outlet_shift_business_date`** from the instantaneous wall clock:
+   * Panoptesh decouples **`outlet_shift_business_date`** from the instantaneous wall clock:
      * When the Night Auditor clicks `[Start Business-Date Rollover (D -> D+1)]` on `PMS-10`, any POS check already open at `02:30 AM` (or any outlet shift not yet closed) is deterministically stamped with either `Business Date D (Pre-Cutoff Batch)` or `Business Date D+1 (Post-Cutoff Batch)` at the moment of the atomic rollover marker (`rollover_cutoff_timestamptz`), **never locking POS terminals and never leaving orphan checks between dates**.
 
 ### 5.3 Screen-by-Screen Delivery (`PMS-05`, `PMS-06`, `PMS-10`)
@@ -707,7 +707,7 @@ CREATE TABLE pms_folio_postings (
 
 ### 6.1 Competitor Comparison
 * **Opera Cloud / ElektraWeb:** Paper-oriented morning room lists that go stale by mid-morning; no native Bell Desk luggage custody scan (`OPS-03`), no configurable 68-item residence fixture checklist (*Daire Demirbaş*), and no automated Sleep/Skip discrepancy handshake.
-* **Panoptes Approach:** **Live Effort-Credit HK Dispatch (`OPS-01`)** + **Maid Mobile Tablet (`OPS-02`)** + **Bell Desk, Valet & Luggage Tagging Console (`OPS-03`)** + **RFID/Batch Laundry (`OPS-04`)** + **CMMS Engineering (`OPS-05`)**.
+* **Panoptesh Approach:** **Live Effort-Credit HK Dispatch (`OPS-01`)** + **Maid Mobile Tablet (`OPS-02`)** + **Bell Desk, Valet & Luggage Tagging Console (`OPS-03`)** + **RFID/Batch Laundry (`OPS-04`)** + **CMMS Engineering (`OPS-05`)**.
 
 ### 6.2 Screen-by-Screen Delivery (`OPS-01`, `OPS-02`, `OPS-03`, `OPS-04`, `OPS-05`)
 
@@ -760,11 +760,11 @@ stateDiagram-v2
 
 ### 7.1 Competitor Comparison
 * **TAC Reservation Assistant / Book4Time:** Schedule **Therapist** and **Room** in separate 2D views without simultaneous 4D equipment/buffer locking; struggle with **Couples Massages (`1 Cabin × 2 Therapists`)**; and lack native Turkish `KDV Art. 13/l` health-tourism compliance dossiers or private thermal suite turnaround boards.
-* **Panoptes Approach:** **Unified 4D Resource Gantt (`SPA-01`) supporting Multi-Therapist/Couples & Walk-In Day-Pass bookings** + **Private Family Bath Turnaround Board (`SPA-05`)** + **Complete `SPA-01..10` & `GX-04` Operational Suite**.
+* **Panoptesh Approach:** **Unified 4D Resource Gantt (`SPA-01`) supporting Multi-Therapist/Couples & Walk-In Day-Pass bookings** + **Private Family Bath Turnaround Board (`SPA-05`)** + **Complete `SPA-01..10` & `GX-04` Operational Suite**.
 
 ### 7.2 Everyday Spa Operational Workflows (`Argon Dim 4.1` & `Flash Area 1.1, 2.3.1 Fix`)
 1. **Multi-Therapist / Couples Appointments (`1 Cabin × 2+ Therapists`):**
-   * Instead of a single `therapist_id` column on the appointment header, Panoptes models therapist assignments via a `1-to-N` junction table **`spa_appointment_therapists`** where each therapist row carries its own PostgreSQL `EXCLUDE USING gist (therapist_id WITH =, occupied_tstzrange WITH &&)` constraint!
+   * Instead of a single `therapist_id` column on the appointment header, Panoptesh models therapist assignments via a `1-to-N` junction table **`spa_appointment_therapists`** where each therapist row carries its own PostgreSQL `EXCLUDE USING gist (therapist_id WITH =, occupied_tstzrange WITH &&)` constraint!
    * When booking a **Couples Massage** (`or 4-Hand Sultan Hamam Ritual`) on `SPA-01`, the 4D solver atomically locks `1 Double Cabin` + `Therapist A` + `Therapist B` + `Clean Buffer` in a single transaction, and splits therapist commission attribution (`50% / 50%` or role-weighted) automatically on `SPA-06`.
 2. **Non-Resident Walk-In / Day-Pass Guests (`reservation_id = NULL`):**
    * Local day visitors who are not staying overnight in the hotel are checked in via `SPA-01` or `SPA-07` using a **Walk-In Day-Pass Folio (`pms_folios.reservation_id IS NULL`)**, issued a temporary Day-Pass Wristband (`valid until 22:00 today`), and settled directly on the Spa Desk `GMP3 EFT-POS` terminal (`PMS-06`).
@@ -871,7 +871,7 @@ CREATE TABLE spa_appointment_therapists (
 
 ### 8.1 Competitor Comparison
 * **Opera / ElektraWeb / Mews:** Have zero native screens for Kids Club dual-guardian custody, Adventure Park minor waivers, Ski/Bike serialized rentals, Cabana maps, or `U-ETDS` excursion bus manifests.
-* **Panoptes Approach:** Complete **`GX-02`, `GX-03`, `GX-05` to `GX-09`** recreation suite plugged directly into the guest's wristband and folio.
+* **Panoptesh Approach:** Complete **`GX-02`, `GX-03`, `GX-05` to `GX-09`** recreation suite plugged directly into the guest's wristband and folio.
 
 ### 8.2 Complete Screen-by-Screen Delivery (`GX-02`, `GX-03`, `GX-05`, `GX-06`, `GX-07`, `GX-08`, `GX-09` — Zero Omitted Screens)
 
@@ -905,7 +905,7 @@ CREATE TABLE spa_appointment_therapists (
 
 ### 9.1 Competitor Comparison
 * **Oracle Simphony / Protel POS / Adisyo:** Waiters cannot see live PMS guest allergies or automated Half-Board allowance drawdowns; KDS fires fast and slow dishes simultaneously; and Pre-Fire vs. Post-Fire voids aren't distinguished in real-time FEFO stock depletion.
-* **Panoptes Approach:** Complete **`FNB-01` to `FNB-10`** suite with **Package Allowance Drawdown (`GL 380.09.FNB`)**, **Hard Anaphylactic Allergy Shield**, **Pre-Fire vs. Post-Fire Waste Accounting (`GL 689`)**, and **Waiter Blind Cash Drop (`FNB-07`)**.
+* **Panoptesh Approach:** Complete **`FNB-01` to `FNB-10`** suite with **Package Allowance Drawdown (`GL 380.09.FNB`)**, **Hard Anaphylactic Allergy Shield**, **Pre-Fire vs. Post-Fire Waste Accounting (`GL 689`)**, and **Waiter Blind Cash Drop (`FNB-07`)**.
 
 ### 9.2 Everyday POS Operational Workflows (`Flash Area 1.1, 2.2.1, 2.2.2 Fix`)
 1. **Course Management, Hold/Fire, Table Transfer & Check Merge (`FNB-01`):**
@@ -979,7 +979,7 @@ stateDiagram-v2
 
 ### 10.1 Competitor Comparison
 * **Oracle Materials Control (`MC`) / ElektraWeb Stock:** Receiving clerks see PO quantities on screen (inviting rubber-stamp receiving fraud); carcass breakdown divides cost equally per kg or leaves rounding remainders; and GİB `e-İrsaliye / e-Fatura` 3-way matching is manual.
-* **Panoptes Approach:** Complete **`WMS-01` to `WMS-09`** suite with **Blind Dock Receiving (`WMS-02`)**, **Automated 3-Way Match (`WMS-03`)**, **Relative Market-Value Butchery Allocation (`WMS-06`)**, and **Live FEFO Recipe BOM Depletion**.
+* **Panoptesh Approach:** Complete **`WMS-01` to `WMS-09`** suite with **Blind Dock Receiving (`WMS-02`)**, **Automated 3-Way Match (`WMS-03`)**, **Relative Market-Value Butchery Allocation (`WMS-06`)**, and **Live FEFO Recipe BOM Depletion**.
 
 ### 10.2 Complete Screen-by-Screen Delivery (`WMS-01` to `WMS-09` — Zero Omitted Screens)
 
@@ -1033,7 +1033,7 @@ stateDiagram-v2
 
 ### 11.1 Competitor Comparison & Statutory Compliance (`CRITICAL-01`, `CRITICAL-05`, `RT-08..10`)
 * **Riser / SPI / Legacy Timeshare CRMs:** Disconnected from the live hotel PMS (causing manual re-entry collisions on Split-Weeks and Rental Pool consignments) and frequently violate *Law No. 6502 Art. 50(6)* by collecting down payments or issuing *Senet* notes inside the 14-day withdrawal period.
-* **Panoptes Approach:** Complete **`TS-01` to `TS-12`** suite integrated directly into `inv_unit_leaf_allocations` and enforcing the **strict 14-Day Zero-Collection & Zero-*Senet* Cooling-Off Gate (`SIGNED_COOLING_OFF_NO_PAYMENT_ALLOWED`)**.
+* **Panoptesh Approach:** Complete **`TS-01` to `TS-12`** suite integrated directly into `inv_unit_leaf_allocations` and enforcing the **strict 14-Day Zero-Collection & Zero-*Senet* Cooling-Off Gate (`SIGNED_COOLING_OFF_NO_PAYMENT_ALLOWED`)**.
 
 ### 11.2 Complete Screen-by-Screen Delivery (`TS-01` to `TS-12` — Zero Omitted Screens)
 
@@ -1084,7 +1084,7 @@ stateDiagram-v2
 
 ### 12.1 Competitor Comparison
 * **Logo Netsis / Tiger / SAP / Mikro:** Pure general-purpose accounting systems that require manual month-end Excel mapping to produce **USALI 12th Revised Edition** hotel P&Ls, and struggle with automated tour-operator bank wire reconciliation (`MT940`) and foreign-currency *Kur Farkı* (FX Difference) `e-Fatura` calculation.
-* **Panoptes Approach:** Complete **`FIN-01` to `FIN-11`** and **`HR-01` to `HR-08`** back-office ERP suite built natively on the same database as the PMS, POS, Spa, WMS, and Timeshare modules.
+* **Panoptesh Approach:** Complete **`FIN-01` to `FIN-11`** and **`HR-01` to `HR-08`** back-office ERP suite built natively on the same database as the PMS, POS, Spa, WMS, and Timeshare modules.
 
 ### 12.2 Everyday Finance & AR Operational Workflows (`Flash Area 1.1 & 2.4.1 Fix`)
 * **City Ledger (`AR`) Aging, `MT940 / CAMT.053` Bank Auto-Reconciliation & *Kur Farkı* `e-Fatura` (`FIN-05`):**
@@ -1189,7 +1189,7 @@ stateDiagram-v2
 
 ## Chapter 4: Core REST API Endpoint & Payload Reference (`Engineering Contract`)
 
-Every mutating endpoint requires `Authorization: Bearer <JWT>`, `X-Panoptes-Terminal-Cert` (for shift terminals), and `Idempotency-Key: <UUIDv7>`. Tenant context (`tenant_id, property_id`) is extracted strictly from the verified token claims.
+Every mutating endpoint requires `Authorization: Bearer <JWT>`, `X-Panoptesh-Terminal-Cert` (for shift terminals), and `Idempotency-Key: <UUIDv7>`. Tenant context (`tenant_id, property_id`) is extracted strictly from the verified token claims.
 
 | Domain | HTTP Method & Endpoint Path | Primary Request Payload | Deterministic Backend Execution & Response |
 | :--- | :--- | :--- | :--- |
@@ -1223,7 +1223,7 @@ Every mutating endpoint requires `Authorization: Bearer <JWT>`, `X-Panoptes-Term
 | **`RT-11` & `RT-12`** | *Unreturned ski/room gear blocked airport checkouts; independent guest return blocked mountain ski shuttles.* | Replaced hard checkout blocks with a **24h Contingent Pre-Auth Hold**, and linked shuttle roll-calls to **Live Campus Presence**. | **Module 8 (`GX-07/09`)** |
 
 ### 5.2 Round 2 System Architect (`Argon`) & Hospitality UX/Backend (`Flash 3.8`) Remediation Matrix (`v4.0 -> v5.0`)
-Every finding from [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-v4-architect-redteam.md) and [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/flash-v4-architect-redteam.md) has been resolved in this `v5.0` specification:
+Every finding from [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-v4-architect-redteam.md) and [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/flash-v4-architect-redteam.md) has been resolved in this `v5.0` specification:
 
 | Round 2 Finding ID | Critique Summary (`Argon` & `Flash 3.8` Red-Team Audits of `v4.0`) | Exact Architectural & Screen Resolution in `v5.0` | Target Section |
 | :--- | :--- | :--- | :--- |

@@ -16,7 +16,7 @@ import {
   PROHIBITED_EXPORT_KEYWORDS,
   validateStructuralExportPayload,
   extractKeyTokens,
-} from '@panoptes/contracts';
+} from '@panoptesh/contracts';
 
 // Kernel imports
 import {
@@ -25,7 +25,7 @@ import {
   can,
   ActorContext,
   REGISTERED_PII_FIELDS,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const PACKAGES_DIR = path.join(ROOT_DIR, 'packages');
@@ -98,28 +98,28 @@ export function checkPackageDagImports(filePath: string, content: string): strin
   function checkSpecifier(specifier: string, node: ts.Node) {
     if (isKernel) {
       if (
-        specifier.startsWith('@panoptes/contracts') ||
-        specifier.startsWith('@panoptes/db') ||
-        specifier.startsWith('@panoptes/domain') ||
+        specifier.startsWith('@panoptesh/contracts') ||
+        specifier.startsWith('@panoptesh/db') ||
+        specifier.startsWith('@panoptesh/domain') ||
         specifier.includes('../contracts') ||
         specifier.includes('../db') ||
         specifier.includes('../domain')
       ) {
         const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
         violations.push(
-          `Arch Rule 1 violation in ${filePath}:${line + 1}: @panoptes/kernel must NEVER import from @panoptes/contracts, @panoptes/db, or @panoptes/domain. Detected import: '${specifier}'`,
+          `Arch Rule 1 violation in ${filePath}:${line + 1}: @panoptesh/kernel must NEVER import from @panoptesh/contracts, @panoptesh/db, or @panoptesh/domain. Detected import: '${specifier}'`,
         );
       }
     } else if (isContracts) {
       if (
-        specifier.startsWith('@panoptes/db') ||
-        specifier.startsWith('@panoptes/domain') ||
+        specifier.startsWith('@panoptesh/db') ||
+        specifier.startsWith('@panoptesh/domain') ||
         specifier.includes('../db') ||
         specifier.includes('../domain')
       ) {
         const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
         violations.push(
-          `Arch Rule 1 violation in ${filePath}:${line + 1}: @panoptes/contracts may ONLY import from @panoptes/kernel (never @panoptes/db or @panoptes/domain). Detected import: '${specifier}'`,
+          `Arch Rule 1 violation in ${filePath}:${line + 1}: @panoptesh/contracts may ONLY import from @panoptesh/kernel (never @panoptesh/db or @panoptesh/domain). Detected import: '${specifier}'`,
         );
       }
     }
@@ -300,7 +300,7 @@ describe('Milestone 1 Part D: Static AST & Architecture Gate', () => {
   // Arch Rule 1 (Strict Package Dependency DAG)
   // ==========================================================================
   describe('Arch Rule 1: Strict Package Dependency DAG', () => {
-    it('enforces that @panoptes/kernel NEVER imports from @panoptes/contracts, @panoptes/db, or @panoptes/domain', () => {
+    it('enforces that @panoptesh/kernel NEVER imports from @panoptesh/contracts, @panoptesh/db, or @panoptesh/domain', () => {
       const kernelFiles = findSourceFiles(path.join(PACKAGES_DIR, 'kernel/src'));
       expect(kernelFiles.length).toBeGreaterThan(0);
 
@@ -313,11 +313,11 @@ describe('Milestone 1 Part D: Static AST & Architecture Gate', () => {
 
       expect(
         allViolations,
-        `Detected DAG violations in @panoptes/kernel:\n${allViolations.join('\n')}`,
+        `Detected DAG violations in @panoptesh/kernel:\n${allViolations.join('\n')}`,
       ).toEqual([]);
     });
 
-    it('enforces that @panoptes/contracts may ONLY import from @panoptes/kernel (never @panoptes/db or @panoptes/domain)', () => {
+    it('enforces that @panoptesh/contracts may ONLY import from @panoptesh/kernel (never @panoptesh/db or @panoptesh/domain)', () => {
       const contractsFiles = findSourceFiles(path.join(PACKAGES_DIR, 'contracts/src'));
       expect(contractsFiles.length).toBeGreaterThan(0);
 
@@ -330,37 +330,37 @@ describe('Milestone 1 Part D: Static AST & Architecture Gate', () => {
 
       expect(
         allViolations,
-        `Detected DAG violations in @panoptes/contracts:\n${allViolations.join('\n')}`,
+        `Detected DAG violations in @panoptesh/contracts:\n${allViolations.join('\n')}`,
       ).toEqual([]);
     });
 
     it('proves fail-closed detection with synthetic DAG counter-cases', () => {
       // Negative control 1: kernel importing contracts
-      const kernelImportingContracts = `import { SCREEN_CATALOGUE } from '@panoptes/contracts';`;
+      const kernelImportingContracts = `import { SCREEN_CATALOGUE } from '@panoptesh/contracts';`;
       const v1 = checkPackageDagImports('/packages/kernel/src/leak.ts', kernelImportingContracts);
       expect(v1.length).toBe(1);
-      expect(v1[0]).toContain('@panoptes/kernel must NEVER import from @panoptes/contracts');
+      expect(v1[0]).toContain('@panoptesh/kernel must NEVER import from @panoptesh/contracts');
 
       // Negative control 2: kernel importing domain
-      const kernelImportingDomain = `import { folioEngine } from '@panoptes/domain';`;
+      const kernelImportingDomain = `import { folioEngine } from '@panoptesh/domain';`;
       const v2 = checkPackageDagImports('/packages/kernel/src/leak.ts', kernelImportingDomain);
       expect(v2.length).toBe(1);
-      expect(v2[0]).toContain('@panoptes/kernel must NEVER import');
+      expect(v2[0]).toContain('@panoptesh/kernel must NEVER import');
 
       // Negative control 3: kernel importing db
-      const kernelImportingDb = `import { prisma } from '@panoptes/db';`;
+      const kernelImportingDb = `import { prisma } from '@panoptesh/db';`;
       const v3 = checkPackageDagImports('/packages/kernel/src/leak.ts', kernelImportingDb);
       expect(v3.length).toBe(1);
-      expect(v3[0]).toContain('@panoptes/kernel must NEVER import');
+      expect(v3[0]).toContain('@panoptesh/kernel must NEVER import');
 
       // Negative control 4: contracts importing domain
-      const contractsImportingDomain = `import { FolioEngine } from '@panoptes/domain';`;
+      const contractsImportingDomain = `import { FolioEngine } from '@panoptesh/domain';`;
       const v4 = checkPackageDagImports('/packages/contracts/src/leak.ts', contractsImportingDomain);
       expect(v4.length).toBe(1);
-      expect(v4[0]).toContain('@panoptes/contracts may ONLY import from @panoptes/kernel');
+      expect(v4[0]).toContain('@panoptesh/contracts may ONLY import from @panoptesh/kernel');
 
       // Positive control: contracts importing kernel
-      const contractsImportingKernel = `import { Money, ACTION_REGISTRY } from '@panoptes/kernel';`;
+      const contractsImportingKernel = `import { Money, ACTION_REGISTRY } from '@panoptesh/kernel';`;
       const vOk = checkPackageDagImports('/packages/contracts/src/valid.ts', contractsImportingKernel);
       expect(vOk).toEqual([]);
     });

@@ -1,6 +1,6 @@
 # Research 033: Hospitality Financial Accounting, USALI 12th Revised Edition, Turkish THP (`100–799`), GİB Full e-Transformation, Inflation Accounting (`VUK 298-Ç` / `TMS 29`) & Rolling Treasury FinOps Architecture
 
-**Target Deployment:** Panoptes Enterprise Hospitality, Timeshare (*Devremülk*), Thermal Medical Spa & Multi-Depot ERP Platform (Flagship: **Narven Termal Kasaba, Bolu, Turkey** — 450,000 m² integrated thermal resort, 1,200+ accommodation units, 29,000+ fractional timeshare owners, 18 F&B outlets, thermal clinic, retail markets, laundry & bakery production plants).
+**Target Deployment:** Panoptesh Enterprise Hospitality, Timeshare (*Devremülk*), Thermal Medical Spa & Multi-Depot ERP Platform (Flagship: **Narven Termal Kasaba, Bolu, Turkey** — 450,000 m² integrated thermal resort, 1,200+ accommodation units, 29,000+ fractional timeshare owners, 18 F&B outlets, thermal clinic, retail markets, laundry & bakery production plants).
 
 ---
 
@@ -8,7 +8,7 @@
 
 Hospitality financial operations in Turkey suffer from a severe **"Split-Brain Ledger Problem"**: global hospitality accounting systems (**M3**, **Infor SunSystems**, **Oracle Opera + SAP**) understand **USALI 12th Revised Edition** departmental P&Ls and statistical ratios (POR — *Per Occupied Room*, PAR — *Per Available Room*), but fail at Turkish statutory compliance (**Tekdüzen Hesap Planı `100–799`**, **7/A Cost Reflection `740->741->622`**, **GİB e-Defter Schematron validation**, **e-Gider Pusulası**, and **VUK Mükerrer 298-Ç Inflation Accounting**). Conversely, domestic Turkish ERPs (**Logo Tiger 3 / Netsis**, **Mikro Fly**, **Dia**, **ElektraWeb Accounting**) handle Turkish tax mechanics but cannot natively produce real-time USALI 12th Ed. Departmental Schedules (`Schedules 1–14`), timeshare deferred revenue recognition (`TFRS 15`), or driver-based rolling hospitality budgets without fragile Excel exports.
 
-| # | Capability / Architectural Dimension | M3 Hospitality Accounting | Infor SunSystems Hospitality | SAP S/4HANA + Opera Connector | Logo Tiger 3 Enterprise / Netsis | Mikro Fly / Dia ERP | ElektraWeb ERP Accounting | **Panoptes Native Dual-Ledger FinOps Engine** |
+| # | Capability / Architectural Dimension | M3 Hospitality Accounting | Infor SunSystems Hospitality | SAP S/4HANA + Opera Connector | Logo Tiger 3 Enterprise / Netsis | Mikro Fly / Dia ERP | ElektraWeb ERP Accounting | **Panoptesh Native Dual-Ledger FinOps Engine** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A.** | **Core Ledger & Dual-Chart Architecture** | | | | | | | |
 | 1 | Native Single-Transaction Dual Posting (USALI 12th Ed. + Turkish THP `100–799`) | USALI Only (No Turkish THP) | Via T-Codes / Manual Mapping | Custom FI/CO Bridge Required | THP Only (Custom Aux Codes for USALI) | THP Only | THP + Basic Dept Centers | **Native Bi-Directional Dual-Ledger (`USALI 12` <-> `THP 100–799` + Cost Center + Statistical Driver in 1 atomic journal)** |
@@ -69,7 +69,7 @@ In Turkish statutory accounting (**Tekdüzen Hesap Planı — THP**, governed by
 
 In contrast, the **Uniform System of Accounts for the Lodging Industry (USALI 12th Revised Edition, effective 2026)** organizes the P&L strictly by **Operated Departments (`Schedules 1–4`)**, **Undistributed Operating Departments (`Schedules 5–9`)**, **Management Fees (`Schedule 10`)**, and **Non-Operating Income & Expenses (`Schedule 11`)**.
 
-Panoptes resolves this structural conflict without duplicate journal entries by enforcing a **4-Tuple Ledger Coordinate** on every general ledger posting line:
+Panoptesh resolves this structural conflict without duplicate journal entries by enforcing a **4-Tuple Ledger Coordinate** on every general ledger posting line:
 1. **`thp_account_code`**: Exact Turkish Uniform Chart of Accounts code (`e.g., 740.01.004`).
 2. **`usali_schedule_code` & `usali_line_code`**: Exact USALI 12th Ed. Schedule and Line (`e.g., SCH01.EXP.LAUNDRY`).
 3. **`cost_center_id`**: Physical operational profit/cost center (`e.g., CC-ROOMS-HOTEL`, `CC-ROOMS-THERMAL-TOWERS`, `CC-FNB-MAIN-REST`, `CC-SPA-BALNEO`).
@@ -147,7 +147,7 @@ In Turkish hospitality accounting, closing a monthly period requires a determini
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│             PANOPTES 10-STEP AUTOMATED MONTH-END CLOSING & REFLECTION ENGINE                    │
+│             PANOPTESH 10-STEP AUTOMATED MONTH-END CLOSING & REFLECTION ENGINE                    │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  Step 1: Sub-Ledger Reconciliation Guard (Guest Ledger 108/120 == GL, Inventory 150/153 == GL)  │
 │  Step 2: Support Plant Step-Down Allocation (Central Laundry 740.80 & Bakery 740.85 -> Depts)   │
@@ -170,7 +170,7 @@ Suppose during November 2026 at Narven Termal Kasaba, operating departments accu
 - **`770 Genel Yönetim Giderleri`** (A&G Payroll, POS Commissions, IT/SaaS, Property Tax, Admin Depreciation): **5,180,000.00 TRY**
 - **`780 Finansman Giderleri`** (Short/Long-Term Bank Loan Interest): **1,950,000.00 TRY**
 
-Panoptes automatically generates **Journal Voucher #1 (`Yansıtma Fişi — 7xx -> 7x1 -> 6xx`)** preserving every sub-account and USALI cost center:
+Panoptesh automatically generates **Journal Voucher #1 (`Yansıtma Fişi — 7xx -> 7x1 -> 6xx`)** preserving every sub-account and USALI cost center:
 
 | Line | THP Account Code | THP Account Name (`Hesap Adı`) | Cost Center | USALI Schedule | Debit (`Borç TRY`) | Credit (`Alacak TRY`) |
 | :--- | :--- | :--- | :--- | :--- | ---: | ---: |
@@ -196,7 +196,7 @@ Immediately following (or at period/year-end close), **Journal Voucher #2 (`7xx 
 
 ### 3.1 Unified GİB e-Document Orchestration Matrix for Integrated Resorts & Timeshare
 
-| GİB Document Type | Statutory Basis & UBL-TR Schema | Hospitality & *Devremülk* Trigger Scenarios at Narven | Mandatory Tax / Document Rules Enforced by Panoptes |
+| GİB Document Type | Statutory Basis & UBL-TR Schema | Hospitality & *Devremülk* Trigger Scenarios at Narven | Mandatory Tax / Document Rules Enforced by Panoptesh |
 | :--- | :--- | :--- | :--- |
 | **`e-Fatura`** (`Temel / Ticari / Kamu / İhracat`) | VUK 509, UBL-TR 1.2.1 (`efatura.gov.tr`) | B2B Corporate Group stays, Travel Agency (`TÜRSAB`) allotments, Corporate MICE/Banquet billing, RCI Corporate settlement, Commercial tenant rent. | Real-time GİB `Mükellef Listesi` lookup via VKN/TCKN; automatic separation of `0059 Konaklama Vergisi (2%)` from `10%` Accommodation VAT and `20%` Spa/F&B VAT; 8-day commercial rejection window tracker. |
 | **`e-Arşiv Fatura`** | VUK 509 (`earsiv`) | B2C Transient Guest checkouts, OTA Hotel-Collect guests, Individual *Devremülk* `Tapu` deed delivery invoices, Annual *Aidat* invoices, Online direct bookings (`mesafeli satış`). | Mandatory `11111111111` Masking for foreign passport holders (`Yabancı Turist`); `İnternet Satışı` node (`Web URL, Ödeme Şekli, Ödeme Tarihi`) for web bookings; instant PDF + QR + SMS/Email delivery. |
@@ -216,7 +216,7 @@ Under **Turkish Tax Procedure Law (VUK Art. 234)** and **GİB VUK 509**, wheneve
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                      PANOPTES AUTOMATED e-GİDER PUSULASI WORKFLOW ENGINE                          │
+│                      PANOPTESH AUTOMATED e-GİDER PUSULASI WORKFLOW ENGINE                          │
 └─────────────────────────────────────────────────┬─────────────────────────────────────────────────┘
                                                   │
         ┌─────────────────────────┬───────────────┴───────────────┬─────────────────────────┐
@@ -249,7 +249,7 @@ Under **Turkish Tax Procedure Law (VUK Art. 234)** and **GİB VUK 509**, wheneve
 #### Accounting & Withholding (`Stopaj`) Rules per Scenario
 1. **Scenario A — Post-Checkout `e-Arşiv` Guest Refund (`Konaklama İadesi`)**:
    - Suppose a guest checked out and received `e-Arşiv` Invoice `NAR2026000014820` for **11,200 TRY** (`10,000 TRY` Room Base + `1,000 TRY` 10% VAT + `200 TRY` 2% Accommodation Tax), then shortened their stay or won a dispute for 1 night (**2,800 TRY** gross: `2,500 TRY` base + `250 TRY` VAT + `50 TRY` Accommodation Tax).
-   - Panoptes generates an `e-Gider Pusulası` referencing `NAR2026000014820`:
+   - Panoptesh generates an `e-Gider Pusulası` referencing `NAR2026000014820`:
      - **Debit `610.01.001 Satıştan İadeler`**: `2,500.00 TRY` (`USALI SCH01.REV.ALW`)
      - **Debit `191.02 Satış İadeleri İndirilecek KDV`**: `250.00 TRY`
      - **Debit `360.02 Ödenecek Konaklama Vergisi`** (or `740` adjustment if period closed): `50.00 TRY`
@@ -267,10 +267,10 @@ Under **Turkish Tax Procedure Law (VUK Art. 234)** and **GİB VUK 509**, wheneve
 
 Turkish `e-Defter` regulations (**VUK 219 & Elektronik Defter Genel Tebliği**) impose draconian technical rules: once a monthly `Berat` is signed and uploaded to GİB, **no journal entry in that month can ever be edited**, and any Schematron violation rejects the entire company's ledger upload.
 
-Panoptes embeds a **Continuous Real-Time `e-Defter` Pre-Flight Validator** that evaluates every GL voucher at creation time and executes a full **T-5 Day Pre-Flight Simulation** on the 5th day prior to the statutory GİB upload deadline (e.g., the 10th/14th of the 3rd following month, or quarterly provisional tax deadline):
+Panoptesh embeds a **Continuous Real-Time `e-Defter` Pre-Flight Validator** that evaluates every GL voucher at creation time and executes a full **T-5 Day Pre-Flight Simulation** on the 5th day prior to the statutory GİB upload deadline (e.g., the 10th/14th of the 3rd following month, or quarterly provisional tax deadline):
 
 1. **Strict Single-Source-Document Per Journal Entry Rule (`Her Belgeye Ayrı Yevmiye Maddesi`)**:
-   - GİB Schematron forbids combining multiple invoices, checks, or bank receipts with different document numbers (`belgeNo`) inside a single `<gl-cor:entryHeader>` (`Yevmiye Maddesi`). Panoptes automatically splits multi-invoice batch runs (such as Night Audit or Supplier AP batches) into individual `<entryHeader>` blocks while linking them via a shared `batch_run_id`.
+   - GİB Schematron forbids combining multiple invoices, checks, or bank receipts with different document numbers (`belgeNo`) inside a single `<gl-cor:entryHeader>` (`Yevmiye Maddesi`). Panoptesh automatically splits multi-invoice batch runs (such as Night Audit or Supplier AP batches) into individual `<entryHeader>` blocks while linking them via a shared `batch_run_id`.
 2. **Mandatory `belgeTuru` (Document Type) & `belgeNo` / `belgeTarihi` Enforcement**:
    - Every `<entryHeader>` must carry one of GİB's exact enumerated `<gl-bus:documentType>` tags:
      - `fatura` (for `e-Fatura`, `e-Arşiv`, paper invoices — requires exact 16-char GİB Invoice No + Date)
@@ -280,9 +280,9 @@ Panoptes embeds a **Continuous Real-Time `e-Defter` Pre-Flight Validator** that 
      - `navlun` (for freight bills)
      - `other` (`diğer` — strictly restricted; requires mandatory `<gl-bus:documentTypeDescription>`, e.g., `" Bordro Tahakkuku"`, `"Ay Sonu Yansıtma Fişi"`, `"Amortisman Listesi"`). Only pure internal closing/reflection entries (`Yansıtma`, `Açılış`, `Kapanış`, `Enflasyon Düzeltmesi`) may omit `belgeTuru`.
 3. **Mandatory `odemeYontemi` (Payment Method) Tagging**:
-   - Whenever an entry touches cash (`100`), banks (`102`), credit card POS (`108`), checks (`101/103`), promissory notes (`121/321`), or invoices settled immediately, Panoptes enforces a valid GİB `<odemeYontemi>` (`Nakit`, `Banka / EFT / Havale`, `Kredi Kartı`, `Çek`, `Senet`, `Açık Hesap / Vadeli`) and blocks cash payments above the **VUK `Tevsik Zorunluluğu` threshold (30,000 TRY)** without a bank/POS instrument.
+   - Whenever an entry touches cash (`100`), banks (`102`), credit card POS (`108`), checks (`101/103`), promissory notes (`121/321`), or invoices settled immediately, Panoptesh enforces a valid GİB `<odemeYontemi>` (`Nakit`, `Banka / EFT / Havale`, `Kredi Kartı`, `Çek`, `Senet`, `Açık Hesap / Vadeli`) and blocks cash payments above the **VUK `Tevsik Zorunluluğu` threshold (30,000 TRY)** without a bank/POS instrument.
 4. **Gapless Chronological Sequencing (`Yevmiye Madde No` & `Satır No`) & 200 MB Chunk Splitting**:
-   - At period lock, Panoptes assigns gapless, strictly non-decreasing `entryNumberCounter` (`1..N`) and `lineNumberCounter` (`1..M`) ordered by `enteredDate`, splits XML files cleanly at GİB's size boundary without breaking an `<entryHeader>`, signs the `Yevmiye`, `Kebir`, `Yevmiye Berat`, and `Kebir Berat` via PKCS#11 Hardware Security Module (`Mali Mühür` / `NES`), uploads to GİB, polls for the counter-signed **`GİB Onaylı Berat`**, and replicates the encrypted `.zip` bundle to **GİB Secondary Storage (`İkincil Saklama`)** and immutable WORM S3 storage for 10 years (VUK 253).
+   - At period lock, Panoptesh assigns gapless, strictly non-decreasing `entryNumberCounter` (`1..N`) and `lineNumberCounter` (`1..M`) ordered by `enteredDate`, splits XML files cleanly at GİB's size boundary without breaking an `<entryHeader>`, signs the `Yevmiye`, `Kebir`, `Yevmiye Berat`, and `Kebir Berat` via PKCS#11 Hardware Security Module (`Mali Mühür` / `NES`), uploads to GİB, polls for the counter-signed **`GİB Onaylı Berat`**, and replicates the encrypted `.zip` bundle to **GİB Secondary Storage (`İkincil Saklama`)** and immutable WORM S3 storage for 10 years (VUK 253).
 
 ---
 
@@ -310,7 +310,7 @@ When Narven sells an off-plan *Devremülk* unit for **500,000 TRY** before const
 
 1. **At Quarter-End Inflation Adjustment (while still in `340`)**:
    - Suppose `Yİ-ÜFE` rose by **18%** ($K = 1.18000$) since collection.
-   - Panoptes posts:
+   - Panoptesh posts:
      - **Debit `698 Enflasyon Düzeltme Hesabı`**: `90,000.00 TRY`
      - **Credit `340.99 Alınan Sipariş Avansları Enflasyon Farkları`**: `90,000.00 TRY`
    - At period close, the debit in `698` flows into **`658 Enflasyon Düzeltmesi Zararları`**, shielding the resort from paying fictional inflation taxes on its uncompleted buildings (`258`).
@@ -321,7 +321,7 @@ When Narven sells an off-plan *Devremülk* unit for **500,000 TRY** before const
 
 ### 4.2 Driver-Based Hospitality Budgeting & 18-Month Rolling Forecast (`USALI Zero-Based Budget`)
 
-Static annual budgets become obsolete in Turkey within 60 days due to wage adjustments (`Asgari Ücret`), energy tariff shifts, and FX volatility. Panoptes implements a **Live Driver-Based Rolling 18-Month Forecast Engine** where every USALI 12th Ed. line item is defined by an explicit mathematical formula binding **Operational Volume Drivers ($V$)**, **Physical Consumption Standards ($Q$)**, and **Macro-Economic Price Indices ($P$)**:
+Static annual budgets become obsolete in Turkey within 60 days due to wage adjustments (`Asgari Ücret`), energy tariff shifts, and FX volatility. Panoptesh implements a **Live Driver-Based Rolling 18-Month Forecast Engine** where every USALI 12th Ed. line item is defined by an explicit mathematical formula binding **Operational Volume Drivers ($V$)**, **Physical Consumption Standards ($Q$)**, and **Macro-Economic Price Indices ($P$)**:
 
 $$\text{Budget}_{d, a, m} = V_{d, m} \times Q_{d, a} \times P_{a, m} \times \left(1 + \pi_{\text{sector}, m}\right)$$
 
@@ -339,7 +339,7 @@ $$\text{Budget}_{d, a, m} = V_{d, m} \times Q_{d, a} \times P_{a, m} \times \lef
 
 ```sql
 -- =========================================================================================
--- PANOPTES ENTERPRISE HOSPITALITY & TIMESHARE FINOPS ENGINE (POSTGRESQL 16+ DDL)
+-- PANOPTESH ENTERPRISE HOSPITALITY & TIMESHARE FINOPS ENGINE (POSTGRESQL 16+ DDL)
 -- =========================================================================================
 
 -- 1. MASTER DUAL-CHART MAPPING: USALI 12TH REVISED EDITION <-> TURKISH THP (100-799)
@@ -577,10 +577,10 @@ CREATE TABLE fin_timeshare_senet_portfolio (
 ### 5.2 Retrospective Architectural Reasoning: Why This Dual-Ledger Architecture Eliminates the Turkish Hospitality FinOps Bottleneck
 
 1. **Zero Reconciliation Drift Between USALI 12th Ed. and Turkish THP (`100–799`)**:
-   In legacy setups (e.g., Opera + Logo Tiger or ElektraWeb + Excel), finance teams spend 8 to 12 days after month-end exporting `740/760/770` trial balances (`Mizan`) into spreadsheets to reconstruct USALI Departmental P&Ls for hotel owners and banks. By embedding `fin_usali_thp_chart_mapping` directly into the atomic journal posting pipeline—and coupling it with an automated 10-step `fin_month_end_reflection_runs` engine—Panoptes produces **both** an auditable Turkish Statutory Trial Balance (`740->741->622`) and a real-time **USALI 12th Revised Edition Schedule 1–14 GOP/EBITDA Statement** by 06:00 AM every morning.
+   In legacy setups (e.g., Opera + Logo Tiger or ElektraWeb + Excel), finance teams spend 8 to 12 days after month-end exporting `740/760/770` trial balances (`Mizan`) into spreadsheets to reconstruct USALI Departmental P&Ls for hotel owners and banks. By embedding `fin_usali_thp_chart_mapping` directly into the atomic journal posting pipeline—and coupling it with an automated 10-step `fin_month_end_reflection_runs` engine—Panoptesh produces **both** an auditable Turkish Statutory Trial Balance (`740->741->622`) and a real-time **USALI 12th Revised Edition Schedule 1–14 GOP/EBITDA Statement** by 06:00 AM every morning.
 2. **Audit-Proof Consumer Refunds & Timeshare Payouts via Native `e-Gider Pusulası`**:
-   Large thermal resorts and *Devremülk* operators face frequent tax audit penalties (`Vergi Ziyaı Cezası`) when refunding post-checkout guests or paying individual timeshare owners from the Rental Pool without a valid consumer-signed `e-Gider Pusulası`. By automating SMS OTP consumer verification, `0059 Konaklama Vergisi` (`2%`) reversal, and `GVK 94/5` (`20%`) Rental Pool withholding inside `fin_gib_egider_pusulasi`, Panoptes turns a high-risk manual bottleneck into a 30-second self-service digital flow.
+   Large thermal resorts and *Devremülk* operators face frequent tax audit penalties (`Vergi Ziyaı Cezası`) when refunding post-checkout guests or paying individual timeshare owners from the Rental Pool without a valid consumer-signed `e-Gider Pusulası`. By automating SMS OTP consumer verification, `0059 Konaklama Vergisi` (`2%`) reversal, and `GVK 94/5` (`20%`) Rental Pool withholding inside `fin_gib_egider_pusulasi`, Panoptesh turns a high-risk manual bottleneck into a 30-second self-service digital flow.
 3. **First-Class Inflation Accounting (`VUK 298-Ç`) for Timeshare Deferred Advances (`340/440`)**:
    Generic ERPs treat `340 Alınan Sipariş Avansları` as purely monetary or fail to link the accumulated `340.99 Enflasyon Farkı` back to the specific *Devremülk* unit contract when the `Tapu` is delivered years later. `fin_inflation_accounting_adjustments` tracks the exact acquisition/collection `Yİ-ÜFE` index per contract (`source_subledger_id`) and cleanly reverses `340.99` upon deed transfer.
 4. **Flex-Budgeting Variance Isolation (`Volume Variance` vs. `Efficiency/Price Variance`)**:
-   Because `fin_driver_based_budgets` stores both `driver_forecast_volume` and `physical_std_per_unit`, Panoptes automatically calculates a **Flex Budget (`flex_budget_try`)** at month-end using *actual* occupied rooms, covers, and Bolu heating degree-days—allowing the General Manager and CFO to immediately distinguish whether a utility or housekeeping overrun was caused by higher guest occupancy (`Volume Variance`), excessive linen/kWh usage per room (`Efficiency Variance`), or supplier inflation (`Rate Variance`).
+   Because `fin_driver_based_budgets` stores both `driver_forecast_volume` and `physical_std_per_unit`, Panoptesh automatically calculates a **Flex Budget (`flex_budget_try`)** at month-end using *actual* occupied rooms, covers, and Bolu heating degree-days—allowing the General Manager and CFO to immediately distinguish whether a utility or housekeeping overrun was caused by higher guest occupancy (`Volume Variance`), excessive linen/kWh usage per room (`Efficiency Variance`), or supplier inflation (`Rate Variance`).

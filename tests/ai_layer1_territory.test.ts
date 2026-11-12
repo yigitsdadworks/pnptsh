@@ -2,11 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   executeScopedCopilotTool,
   scrubCopilotOutputPii,
-  PanoptesPlaneService,
+  PanopteshPlaneService,
   StaffSessionContext,
   CopilotToolDescriptor,
   TurnState,
-} from '@panoptes/domain';
+} from '@panoptesh/domain';
 import {
   AI_COPILOT_TOOL_KEYS,
   ACTION_REGISTRY,
@@ -14,7 +14,7 @@ import {
   isValidVkn,
   isValidIban,
   isValidLuhnPan,
-} from '@panoptes/kernel';
+} from '@panoptesh/kernel';
 
 describe('Root Step 7 Verification Suite 1: AI Layer 1 Territory & Local Copilot Gate (`tests/ai_layer1_territory.test.ts`)', () => {
   // ===========================================================================
@@ -247,7 +247,7 @@ describe('Root Step 7 Verification Suite 1: AI Layer 1 Territory & Local Copilot
     it('blocks self-approval when requestedByUserId === reviewedByUserId and assigns proposal ID on Maker-Checker pairing', () => {
       // 1. Self-approval violation
       expect(() => {
-        PanoptesPlaneService.convertRecommendationToProposal({
+        PanopteshPlaneService.convertRecommendationToProposal({
           recommendationId: 'REC-ENG-001',
           proposalActionKey: 'FO_PROPOSE_SWAP',
           requestedByUserId: 'usr-analyst-1',
@@ -258,7 +258,7 @@ describe('Root Step 7 Verification Suite 1: AI Layer 1 Territory & Local Copilot
       }).toThrow('Self-approval violation');
 
       // 2. Dual-maker-checker pairing succeeds
-      const result = PanoptesPlaneService.convertRecommendationToProposal({
+      const result = PanopteshPlaneService.convertRecommendationToProposal({
         recommendationId: 'REC-ENG-001',
         proposalActionKey: 'FO_PROPOSE_SWAP',
         requestedByUserId: 'usr-analyst-1',

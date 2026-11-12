@@ -1,7 +1,7 @@
 # Research 027: Multi-Property Enterprise Operations, Holding Financial Consolidation, Internal ClubPoints Clearinghouse, White-Label Property Onboarding & Open API / Universal Edge Hardware Ecosystem
 
 **Target Deployment**: **Narven Termal Kasaba (Bolu, Turkey)** Flagship Campus + Sister Urban Ashvin Medical Spa Clinics, Partner Coastal Resorts, and Regional Sales Offices  
-**Architecture Tier**: Panoptes Enterprise Multi-Property Holding Core, Inter-Company Clearinghouse, Zero-Code Provisioning Launchpad, Open Integration Hub (OHIP-Grade REST/GraphQL + 65 Signed Webhooks), and Edge Hardware Abstraction Layer (HAL)  
+**Architecture Tier**: Panoptesh Enterprise Multi-Property Holding Core, Inter-Company Clearinghouse, Zero-Code Provisioning Launchpad, Open Integration Hub (OHIP-Grade REST/GraphQL + 65 Signed Webhooks), and Edge Hardware Abstraction Layer (HAL)  
 **Compliance Baseline**: KVKK Cross-Entity Consent Boundaries, Turkish Uniform Chart of Accounts (*Tekdüzen Hesap Planı - THP*), USALI 12th Revised Edition, GİB e-Fatura / e-Arşiv / e-İrsaliye / YN ÖKC GMP-3, TFRS/IFRS 10 Consolidated Financial Statements
 
 ---
@@ -10,7 +10,7 @@
 
 Modern hospitality, timeshare (*Devremülk*), and medical wellness holdings operate across heterogeneous legal entities (`A.Ş.` and `Ltd. Şti.`), physical resorts, urban satellite clinics, and regional sales offices. Legacy PMS vendors either force isolated per-property databases with brittle batch exports or provide surface-level multi-property switching without inter-company accounting (`Due-To / Due-From`), Turkish fiscal hardware drivers (GMP-3), or deeded timeshare clearinghouses.
 
-| # | Capability / Architectural Dimension | Oracle Opera Cloud + OHIP | Apaleo API-First PMS | Mews Multi-Property & Marketplace | Protel Air / Planet | Zenoti Multi-Center Enterprise | ElektraWeb Group Hotel | **Panoptes Enterprise Multi-Property & Integration Hub** |
+| # | Capability / Architectural Dimension | Oracle Opera Cloud + OHIP | Apaleo API-First PMS | Mews Multi-Property & Marketplace | Protel Air / Planet | Zenoti Multi-Center Enterprise | ElektraWeb Group Hotel | **Panoptesh Enterprise Multi-Property & Integration Hub** |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1.1** | **Multi-Tenant Hierarchy (Holding → Legal Entity → Brand → Property → Profit Center)** | Partial (Enterprise / Chain / Property, weak multi-tax-ID ERP coupling) | Account → Property (No native Legal Entity tax consolidation) | Enterprise → Chain → Property (Weak legal entity ledger boundary) | Multi-Property HQ Server (Shared DB, weak legal separation) | Organization → Zone → Center (Strong franchise, no hotel PMS) | Group → Hotel (Separate DBs per hotel with central reporting) | **Native 6-Tier Graph**: Holding → Legal Entity (`VKN/MERSİS`) → Brand → Property → Building/Zone → Dept/Profit Center |
 | **1.2** | **Cross-Property Master Guest & Owner Golden Record (MDM)** | OCIS (Opera Customer Information System) | Custom via external CRM / webhook apps | Mews Multi-Property Profile (Basic guest fields) | Protel Central Profile (Legacy sync lags) | Zenoti Global Guest Profile (Strong spa/med-aesthetic history) | Central Guest Card (Basic ID + repeat stay count) | **Federated MDM Golden Record**: Real-time deterministic + probabilistic merge across Resort, Deeded Owner, Clinic Patient & Lead |
@@ -39,8 +39,8 @@ Modern hospitality, timeshare (*Devremülk*), and medical wellness holdings oper
 | **1.25** | **Strict Idempotency Keys (`Idempotency-Key` UUID) on Mutations** | Supported on select OHIP endpoints | Supported on booking/payment POSTs | Partial support | Weak / endpoint-specific | Partial support | Not standard | **Mandatory Redis-Backed Idempotency Engine**: 72-hour payload fingerprint + response caching across all financial, booking & fiscal mutations |
 | **1.26** | **Signed Webhook Event Catalog & Granular Topic Subscriptions** | OHIP Business Events (Polling or Streaming Push) | ~25 Webhook event types | ~15 Webhook + WebSocket events | Limited event hooks | ~20 Webhook events | Basic reservation webhook | **65 Cryptographically Signed Webhook Events (`HMAC-SHA256`)**: Covering PMS, Folio, POS, Spa, WMS, Deeded Timeshare & BMS/IoT |
 | **1.27** | **Dead-Letter Queue (DLQ) & Self-Service Webhook Replay Workbench** | OHIP Developer Portal (Basic error logs) | Webhook logs with basic retry | No self-service DLQ replay UI | Vendor support ticket required | Basic webhook retry | None | **Interactive DLQ Replay Workbench**: Exponential backoff (`1s → 24h`), payload inspection, circuit-breaker status & 1-click bulk replay |
-| **1.28** | **App Marketplace & 1-Click Sandboxed Partner Installation** | Oracle Cloud Marketplace (Requires OHIP provisioning) | **Apaleo Store** (1-click OAuth install) | **Mews Marketplace** (1-click connector activation) | Protel Services Marketplace | Zenoti Marketplace | Integration partner list (Manual setup) | **Panoptes Partner Marketplace**: 1-click OAuth 2.1 consent, property scope selector, sandbox testing & automated webhook registration |
-| **1.29** | **Universal Edge Hardware Abstraction Layer (Local Go/Rust Daemon)** | OPI (Oracle Payment Interface) + IFC8 (Heavy Windows/Java stack) | Relies 100% on 3rd-party cloud bridges | Mews Open API Connector (Windows service for printers/locks) | Protel Air Box / Planet Edge | Zenoti Hardware Connector (Payments/Printers) | ElektraWeb Local Device Bridge (Windows `.exe`) | **Panoptes Edge Bridge (`panoptes-hald`)**: Lightweight cross-platform Go/Rust daemon with offline SQLite queue & mTLS cloud tunnel |
+| **1.28** | **App Marketplace & 1-Click Sandboxed Partner Installation** | Oracle Cloud Marketplace (Requires OHIP provisioning) | **Apaleo Store** (1-click OAuth install) | **Mews Marketplace** (1-click connector activation) | Protel Services Marketplace | Zenoti Marketplace | Integration partner list (Manual setup) | **Panoptesh Partner Marketplace**: 1-click OAuth 2.1 consent, property scope selector, sandbox testing & automated webhook registration |
+| **1.29** | **Universal Edge Hardware Abstraction Layer (Local Go/Rust Daemon)** | OPI (Oracle Payment Interface) + IFC8 (Heavy Windows/Java stack) | Relies 100% on 3rd-party cloud bridges | Mews Open API Connector (Windows service for printers/locks) | Protel Air Box / Planet Edge | Zenoti Hardware Connector (Payments/Printers) | ElektraWeb Local Device Bridge (Windows `.exe`) | **Panoptesh Edge Bridge (`panoptesh-hald`)**: Lightweight cross-platform Go/Rust daemon with offline SQLite queue & mTLS cloud tunnel |
 | **1.30** | **Offline LAN Survival Mode (Locks, Fiscal POS, Turnstiles)** | Requires local Opera/Simphony workstations | Fails if internet drops (Cloud-only bridges) | Fails if cloud connector loses internet | Partial offline POS | Offline POS caching | Fails on cloud disconnect for most locks | **Zero-Downtime Local LAN Mesh**: Edge daemon encodes keycards, prints GMP-3 fiscal receipts & validates turnstiles during WAN blackouts |
 | **1.31** | **Electronic Door Locks: Salto Space / ProAccess (`SHIP` Protocol)** | Certified via IFC8 | Via 3rd-party marketplace app | Certified via Mews Connector | Certified | None | Supported via Windows utility | **Native `SHIP` TCP/IP & Mobile BLE Driver**: Instant room move, family suite multi-door encoding, wristband RFID UID sync |
 | **1.32** | **Electronic Door Locks: Assa Abloy Visionline / Dormakaba / Häfele** | Certified via IFC8 | Via 3rd-party app | Certified via Mews Connector | Certified | None | Supported | **Native Unified Lock Trait (`DoorLockDriver`)**: Supports Visionline REST/SOAP, Dormakaba Ambiance, and Häfele Dialock (`TLI`) |
@@ -81,7 +81,7 @@ Modern hospitality, timeshare (*Devremülk*), and medical wellness holdings oper
 
 ### 2.1 Cross-Property Master Identity & Household Federation (KVKK-Compliant MDM)
 
-When a guest interacts with any node in the Holding ecosystem—buying a *Devremülk* deed at a regional Istanbul sales office, staying at **Narven Termal Kasaba (Bolu)**, or receiving physical therapy at an urban **Ashvin Clinic** in Ankara—they resolve to a single **Panoptes Golden Record (`master_profile_id`)** while enforcing strict cryptographic boundaries for sensitive data and legal-entity marketing consent.
+When a guest interacts with any node in the Holding ecosystem—buying a *Devremülk* deed at a regional Istanbul sales office, staying at **Narven Termal Kasaba (Bolu)**, or receiving physical therapy at an urban **Ashvin Clinic** in Ankara—they resolve to a single **Panoptesh Golden Record (`master_profile_id`)** while enforcing strict cryptographic boundaries for sensitive data and legal-entity marketing consent.
 
 #### 1. Deterministic & Probabilistic Identity Resolution Pipeline
 1. **Tier-1 Deterministic Match (Auto-Merge, Confidence `1.00`)**:
@@ -99,7 +99,7 @@ When a guest interacts with any node in the Holding ecosystem—buying a *Devrem
 
 #### 3. Cross-Entity KVKK & Turkish İYS (*İleti Yönetim Sistemi*) Partitioning
 - Under Turkish KVKK Law No. 6698, marketing consent granted to **Narven Termal A.Ş. (`VKN: 629...`)** does **not** automatically grant commercial electronic message (`ETK`) consent to **Ashvin Sağlık Hizmetleri Ltd. Şti. (`VKN: 086...`)** unless explicitly executed via a Holding Joint Consent Text (*Açık Rıza Metni*).
-- Panoptes partitions the Golden Record into four visibility rings:
+- Panoptesh partitions the Golden Record into four visibility rings:
   1. **Ring 0 — Core Identity & Operational Safety (Shared Across All Properties under Legitimate Interest)**: Name, masked TCKN/Passport for KBS, VIP tier, blacklisted/security flags, and life-safety dietary allergies (e.g., severe peanut/celiac allergy visible to all F&B POS terminals).
   2. **Ring 1 — Hospitality Preferences (Shared with Guest Opt-In)**: Pillow type, room temperature preference (`22.5°C`), preferred newspaper, minibar setup, housekeeping time window.
   3. **Ring 2 — Commercial & Marketing Consent (Strictly Per-Legal-Entity `VKN` + Brand + Channel)**: Every `VKN` maintains its own `iys_code` and real-time webhook sync with `iys.org.tr` for `SMS`, `EMAIL`, and `CALL`.
@@ -114,7 +114,7 @@ In a hybrid hospitality and timeshare holding, points and stored-value liabiliti
 #### 1. Exact Mathematical Valuation & Reimbursement Formulas
 
 ##### Step A — Deeded Week (*Devremülk Haftası*) to ClubPoints Conversion at Issuing Entity ($E_{\text{issue}}$)
-When a Narven Bolu owner deposits their deeded week $w$ (with season multiplier $S_w$, unit capacity factor $U_w$, and paid annual maintenance fee $\text{Aidat}_w$) into the **Panoptes Exchange Pool**:
+When a Narven Bolu owner deposits their deeded week $w$ (with season multiplier $S_w$, unit capacity factor $U_w$, and paid annual maintenance fee $\text{Aidat}_w$) into the **Panoptesh Exchange Pool**:
 $$\text{Points}_{\text{minted}}(w) = \text{BasePoints}(U_w) \times S_w \times \kappa_{\text{early\_deposit}}$$
 The monetary book value per point ($\text{BV}_{\text{pt}}$) backed by deferred maintenance fee or loyalty reserve at $E_{\text{issue}}$ is:
 $$\text{BV}_{\text{pt}} = \frac{\text{NetDeferredValue}(w)}{\text{Points}_{\text{minted}}(w)} \quad (\text{in TRY})$$
@@ -165,7 +165,7 @@ BORÇ (DR)  136.01 Grup İçi Cari Hesap - Narven A.Ş. (Due-From Sister Co)    
 ```
 
 **4. Automated Month-End Inter-Company Netting & GİB e-Fatura Settlement (*Ay Sonu Mahsuplaşma*):**
-On the last day of each month at `23:55`, the **Panoptes Inter-Company Clearing Engine** nets all bilateral transactions between `Narven A.Ş.` and `Ashvin Ltd. Şti.`, generates the itemized **GİB Ticari e-Fatura** XML with full KDV breakdown (`20%` for Spa/FTR, `10%` for Accommodation + `2%` Konaklama Vergisi where applicable), and posts the final settlement *Mahsup Fişi*:
+On the last day of each month at `23:55`, the **Panoptesh Inter-Company Clearing Engine** nets all bilateral transactions between `Narven A.Ş.` and `Ashvin Ltd. Şti.`, generates the itemized **GİB Ticari e-Fatura** XML with full KDV breakdown (`20%` for Spa/FTR, `10%` for Accommodation + `2%` Konaklama Vergisi where applicable), and posts the final settlement *Mahsup Fişi*:
 ```text
 -- At Ashvin Ltd. Şti. (Issuing the Monthly Inter-Company Settlement e-Fatura):
 BORÇ (DR)  120.99 Grup Şirketleri Alacakları - Narven A.Ş.                   10,800.00 TRY
@@ -186,7 +186,7 @@ When a call center agent or web booking engine queries dates/unit types that are
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│  PANOPTES CRO UNIFIED MULTI-PROPERTY SPILLOVER & ALTERNATE MATRIX  |  Query: 14–18 Aug (4N) | 2 Adults, 2Ch │
+│  PANOPTESH CRO UNIFIED MULTI-PROPERTY SPILLOVER & ALTERNATE MATRIX  |  Query: 14–18 Aug (4N) | 2 Adults, 2Ch │
 ├──────────────────────────┬──────────────────┬──────────────┬─────────────────┬──────────────┬──────────────┤
 │ Property & Unit Option   │ Status           │ Cash Rate    │ ClubPoints      │ Match Score  │ Agent Incentive│
 ├──────────────────────────┼──────────────────┼──────────────┼─────────────────┼──────────────┼──────────────┤
@@ -221,7 +221,7 @@ $$M_k = w_1 \cdot \text{AttributeParity}_k + w_2 \cdot \text{GeoProximity}_k + w
     - Tier 2 (`5,000,001 – 12,000,000 TRY`): `4.5%` retroactive rebate on **all** volume from TRY 1.
     - Tier 3 (`> 12,000,000 TRY`): `7.0%` retroactive rebate.
 - **Automated Quarter-End *Ciro Primi* Accrual & Allocation**:
-  - Panoptes aggregates all posted supplier e-Faturas across every property's `VKN`. When a tier threshold is crossed, the engine calculates the retroactive rebate, generates the outgoing **Hizmet / Ciro Primi e-Faturası** (+ 20% KDV) to the vendor, and distributes the credit across each property's USALI Cost of Goods Sold (`710/740`) strictly proportional to each property's purchase share:
+  - Panoptesh aggregates all posted supplier e-Faturas across every property's `VKN`. When a tier threshold is crossed, the engine calculates the retroactive rebate, generates the outgoing **Hizmet / Ciro Primi e-Faturası** (+ 20% KDV) to the vendor, and distributes the credit across each property's USALI Cost of Goods Sold (`710/740`) strictly proportional to each property's purchase share:
     $$\text{RebateCredit}_{\text{prop } i} = \text{TotalRebateEarned} \times \frac{\text{NetPurchases}_{\text{prop } i}}{\sum_{j=1}^{N} \text{NetPurchases}_{\text{prop } j}}$$
 
 #### 2. Inter-Property Stock & Asset Transfers (*Şubeler Arası Sevk*)
@@ -234,7 +234,7 @@ $$M_k = w_1 \cdot \text{AttributeParity}_k + w_2 \cdot \text{GeoProximity}_k + w
 
 ### 2.5 Holding Financial Consolidation Engine (Multi-Entity USALI 12 + Turkish THP)
 
-The **Panoptes Holding Consolidation Engine** produces real-time and period-end consolidated financial statements across $N$ legal entities (`A.Ş.`, `Ltd. Şti.`, and foreign subsidiaries) in dual accounting standards: **Turkish Uniform Chart of Accounts (*THP / VUK*)** and **USALI 12th Revised Edition / IFRS 10**.
+The **Panoptesh Holding Consolidation Engine** produces real-time and period-end consolidated financial statements across $N$ legal entities (`A.Ş.`, `Ltd. Şti.`, and foreign subsidiaries) in dual accounting standards: **Turkish Uniform Chart of Accounts (*THP / VUK*)** and **USALI 12th Revised Edition / IFRS 10**.
 
 #### 5-Step Automated Consolidation Pipeline
 1. **Chart of Accounts Harmonization**: Every property transaction carries a deterministic tuple: `(legal_entity_id, property_id, cost_center_id, thp_account_code, usali_department_code, usali_line_code, counterparty_entity_id)`.
@@ -253,7 +253,7 @@ The **Panoptes Holding Consolidation Engine** produces real-time and period-end 
 
 ## Section 3: Zero-Code Property Provisioning Wizard & 4 Industry Templates ("Hotel-in-a-Box")
 
-Opening a new hotel, clinic, or resort traditionally requires 6–12 weeks of database scripting, chart-of-accounts mapping, tax setup, and hardware wiring. Panoptes compresses this into a **< 4-Hour Zero-Code Property Launchpad**.
+Opening a new hotel, clinic, or resort traditionally requires 6–12 weeks of database scripting, chart-of-accounts mapping, tax setup, and hardware wiring. Panoptesh compresses this into a **< 4-Hour Zero-Code Property Launchpad**.
 
 ### 3.1 The 12-Step Autonomous Property Launchpad (`< 240 Minutes` End-to-End)
 
@@ -267,7 +267,7 @@ Opening a new hotel, clinic, or resort traditionally requires 6–12 weeks of da
 | **06** | **Outlets, Menus, Warehouses & Cost Centers** | `30 min` | Scaffolds Main Depot, Cold Storage, Floor Sub-Depots, Restaurant/Bar POS outlets, KDS stations, and imports standard recipe cards (*Reçete Kartları*) from Holding Master Catalog. |
 | **07** | **Spa, Thermal & Clinical Resource Matrix** | `20 min` | Provisions gender-segregated/mixed thermal zones, turnstile capacity limits, FTR doctor rooms, hydrotherapy equipment interlocks, and therapist skill matrices. |
 | **08** | **RBAC Security Roles, Approval Limits & Sod** | `15 min` | Seeds 28 standard job roles (GM, Front Office Manager, Night Auditor, Cost Controller, Chief Physician, Deed Consultant) with Segregation of Duties (SoD) and discount/rebate limits. |
-| **09** | **Edge Hardware Discovery & Driver Pairing** | `35 min` | Launches local `panoptes-hald` container; runs mDNS/ARP sweep to auto-discover Salto encoders, GMP-3 Ingenico/Beko terminals, Desko passport readers, Epson kitchen printers, and KNX gateways. |
+| **09** | **Edge Hardware Discovery & Driver Pairing** | `35 min` | Launches local `panoptesh-hald` container; runs mDNS/ARP sweep to auto-discover Salto encoders, GMP-3 Ingenico/Beko terminals, Desko passport readers, Epson kitchen printers, and KNX gateways. |
 | **10** | **Channel Manager, OTA & Payment Gateway Bind** | `20 min` | Connects Booking/Expedia/HotelRunner/SiteMinder room/rate mappings, Turkish bank Virtual POS (Garanti, İşbank, Akbank, Yapı Kredi 3D Secure), and İYS consent hooks. |
 | **11** | **Night Audit Checklist & Cutover Simulation** | `20 min` | Configures the property's Night Audit sequence; executes an automated **Synthetic 48-Hour Simulation** (50 virtual check-ins, POS sales, Spa bookings, e-Fatura mocks, and 2 Night Audits). |
 | **12** | **Go-Live Certification & Cutover Seal** | `15 min` | Verifies 100% green checks across Fiscal, KBS, Hardware, and GL balance invariants; wipes synthetic test data; switches property status to `LIVE_PRODUCTION`. |
@@ -288,9 +288,9 @@ Opening a new hotel, clinic, or resort traditionally requires 6–12 weeks of da
 
 ---
 
-## Section 4: Panoptes Open Integration Platform (OHIP-Grade REST/GraphQL API + 65 Signed Webhook Events)
+## Section 4: Panoptesh Open Integration Platform (OHIP-Grade REST/GraphQL API + 65 Signed Webhook Events)
 
-Unlike legacy hospitality platforms that charge punitive per-call API fees or require proprietary Windows middleware, **Panoptes Open Integration Hub** exposes 100% of platform capabilities via an **OpenAPI 3.1 REST API**, a **Federated GraphQL Gateway**, and an **Asynchronous Signed Webhook Event Mesh** with zero per-call tax for property owners.
+Unlike legacy hospitality platforms that charge punitive per-call API fees or require proprietary Windows middleware, **Panoptesh Open Integration Hub** exposes 100% of platform capabilities via an **OpenAPI 3.1 REST API**, a **Federated GraphQL Gateway**, and an **Asynchronous Signed Webhook Event Mesh** with zero per-call tax for property owners.
 
 ### 4.1 Partner Security, Rate-Limiting, Idempotency & DLQ Replay Architecture
 
@@ -318,10 +318,10 @@ Unlike legacy hospitality platforms that charge punitive per-call API fees or re
 #### 4. Cryptographically Signed Webhooks & Self-Service Dead-Letter Queue (DLQ) Workbench
 - **Webhook Envelope & HMAC-SHA256 Signature**:
   - Every webhook delivery includes headers:
-    - `X-Panoptes-Event-Id`: Globally unique UUIDv7 (`evt_0192f4...`)
-    - `X-Panoptes-Event-Type`: e.g., `folio.charge.posted.v1`
-    - `X-Panoptes-Timestamp`: Unix epoch seconds (`1762246000`)
-    - `X-Panoptes-Signature`: `t=1762246000,v1=hex(HMAC_SHA256(webhook_secret, timestamp + "." + raw_json_body))`
+    - `X-Panoptesh-Event-Id`: Globally unique UUIDv7 (`evt_0192f4...`)
+    - `X-Panoptesh-Event-Type`: e.g., `folio.charge.posted.v1`
+    - `X-Panoptesh-Timestamp`: Unix epoch seconds (`1762246000`)
+    - `X-Panoptesh-Signature`: `t=1762246000,v1=hex(HMAC_SHA256(webhook_secret, timestamp + "." + raw_json_body))`
   - **Dual-Secret Zero-Downtime Rotation**: Partners can roll secrets with an overlap window (`v1` primary, `v2` secondary signature emitted simultaneously during rotation).
 - **Exponential Backoff, Circuit Breaker & DLQ Replay UI**:
   - Delivery timeout = `5,000ms`. Non-`2xx` responses trigger 10 retries with full-jitter exponential backoff: `5s → 15s → 1m → 5m → 15m → 1h → 3h → 6h → 12h → 24h`.
@@ -453,15 +453,15 @@ Unlike legacy hospitality platforms that charge punitive per-call API fees or re
 
 Cloud-only hospitality systems fail catastrophically when a resort's fiber internet line is severed by roadwork or winter storms in Bolu: guests cannot unlock doors, bars cannot print Turkish fiscal receipts, and thermal turnstiles freeze.
 
-Panoptes solves this via **`panoptes-hald` (Panoptes Universal Edge Hardware Daemon)**—a zero-dependency, memory-safe **Rust/Go daemon** deployed on two redundant local mini-servers (Active/Passive VRRP cluster) inside each property's LAN. `panoptes-hald` maintains persistent mTLS WebSockets to Panoptes Cloud while housing an embedded **SQLite WAL Offline Survival Queue** and local drivers for all 5 hardware classes.
+Panoptesh solves this via **`panoptesh-hald` (Panoptesh Universal Edge Hardware Daemon)**—a zero-dependency, memory-safe **Rust/Go daemon** deployed on two redundant local mini-servers (Active/Passive VRRP cluster) inside each property's LAN. `panoptesh-hald` maintains persistent mTLS WebSockets to Panoptesh Cloud while housing an embedded **SQLite WAL Offline Survival Queue** and local drivers for all 5 hardware classes.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                       PANOPTES CLOUD CORE (mTLS / WSS)                                   │
+│                                       PANOPTESH CLOUD CORE (mTLS / WSS)                                   │
 └────────────────────────────────────────────────────┬─────────────────────────────────────────────────────┘
                                                      │ (Survives WAN Cutover via Local SQLite WAL Queue)
 ┌────────────────────────────────────────────────────▼─────────────────────────────────────────────────────┐
-│                     PANOPTES EDGE HARDWARE DAEMON (`panoptes-hald` Active/Passive HA)                    │
+│                     PANOPTESH EDGE HARDWARE DAEMON (`panoptesh-hald` Active/Passive HA)                    │
 │   ┌──────────────────┬────────────────────┬────────────────────┬───────────────────┬─────────────────┐   │
 │   │  Lock & Access   │  Turkish Fiscal    │  ID / Passport     │  Smart Room GRMS  │  POS Scales,    │   │
 │   │  Driver Trait    │  GMP-3 Trait       │  OCR + NFC Trait   │  & SCADA Trait    │  KDS & ESL Trait│   │
@@ -476,13 +476,13 @@ Panoptes solves this via **`panoptes-hald` (Panoptes Universal Edge Hardware Dae
 
 | Hardware Category | Vendor & Models | Wire Protocol & Transport | Core Operations Supported | Offline / Degraded Fallback Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **1A. Electronic Door Locks** | **Salto** Space / ProAccess<br>**Assa Abloy** Visionline<br>**Dormakaba** Ambiance<br>**Häfele** Dialock | Salto `SHIP` (XML/TCP `8100`), Visionline REST/PMI SOAP, Dialock `TLI` TCP, BLE Mobile Key SDK | • New Check-In Key (`CN`)<br>• Duplicate/Joiner Key (`CC`)<br>• One-Shot / Checkout Extend<br>• Instant Key Revocation (`CA`)<br>• Multi-Door Villa + Thermal Zone Matrix | If Cloud WAN is down, Front Desk PWA talks directly to local `panoptes-hald` over LAN (`https://edge.local:8443`) to encode Mifare DESFire EV3 cards/wristbands; syncs audit log on WAN restore. |
-| **1B. Optical & Tripod Turnstiles** | **Özdisan**, **Tansa**, **Boon Edam** (Spa, Thermal Pools, Kids Club, Staff Dining) | Wiegand 26/34-bit, OSDP v2 (`RS-485` AES-128), Modbus TCP Dry-Contact Relay (`< 150ms` budget) | • Read Wristband UID<br>• Check Age/Gender/Medical/Aidat Debt<br>• Decrement Package Session<br>• Fire Green Relay (`500ms`) + RGB LED / Buzzer | `panoptes-hald` caches an encrypted **Local Entitlement Bloom Filter + SQLite Replica** refreshed every 30s; turnstile decisions take `< 45ms` locally even with zero internet. |
-| **2. Turkish Fiscal Cash Registers (YN ÖKC)** | **Ingenico** Move/Desk 5000<br>**Beko** 300TR / X30TR<br>**Hugin** Tiger T300<br>**Paygo** / **Profilo** | GİB **GMP-3** Wired USB/RS-232 & Ethernet TCP/IP (`TLV` Frame + `SHA-256` + `3DES/AES` Session Pairing) | • Cryptographic Terminal Pairing<br>• Dept Tax Mapping (`10%/20%`)<br>• Split Payment (`Credit + Cash + Multinet/Sodexo`)<br>• e-Fatura Info Slip (*Bilgi Fişi*)<br>• Auto Z-Report Reconciliation | If primary terminal jams or loses battery, `panoptes-hald` transparently reroutes the POS basket to the declared `backup_device_id` at the same bar counter within `1.5s`. |
-| **3. Passport & Turkish ID Scanners** | **Desko** Penta Scanner<br>**Regula** 7024M<br>**Thales Gemalto** CR5400 | USB HID / WebUSB / Local `panoptes-hald` WebSocket (`WSS` on `localhost:9220`) | • Visible/IR/UV Optical Capture<br>• ICAO 9303 MRZ Parsing<br>• NFC Chip (`BAC/PACE`) Read<br>• Auto-Masking (`KVKK` stamp) & KBS XML Packaging | If NFC chip is damaged, falls back seamlessly to Optical MRZ + VIZ OCR; if WAN to Police/Jandarma KBS is down, queues encrypted KBS payload in local SQLite for automatic retry every 60s. |
+| **1A. Electronic Door Locks** | **Salto** Space / ProAccess<br>**Assa Abloy** Visionline<br>**Dormakaba** Ambiance<br>**Häfele** Dialock | Salto `SHIP` (XML/TCP `8100`), Visionline REST/PMI SOAP, Dialock `TLI` TCP, BLE Mobile Key SDK | • New Check-In Key (`CN`)<br>• Duplicate/Joiner Key (`CC`)<br>• One-Shot / Checkout Extend<br>• Instant Key Revocation (`CA`)<br>• Multi-Door Villa + Thermal Zone Matrix | If Cloud WAN is down, Front Desk PWA talks directly to local `panoptesh-hald` over LAN (`https://edge.local:8443`) to encode Mifare DESFire EV3 cards/wristbands; syncs audit log on WAN restore. |
+| **1B. Optical & Tripod Turnstiles** | **Özdisan**, **Tansa**, **Boon Edam** (Spa, Thermal Pools, Kids Club, Staff Dining) | Wiegand 26/34-bit, OSDP v2 (`RS-485` AES-128), Modbus TCP Dry-Contact Relay (`< 150ms` budget) | • Read Wristband UID<br>• Check Age/Gender/Medical/Aidat Debt<br>• Decrement Package Session<br>• Fire Green Relay (`500ms`) + RGB LED / Buzzer | `panoptesh-hald` caches an encrypted **Local Entitlement Bloom Filter + SQLite Replica** refreshed every 30s; turnstile decisions take `< 45ms` locally even with zero internet. |
+| **2. Turkish Fiscal Cash Registers (YN ÖKC)** | **Ingenico** Move/Desk 5000<br>**Beko** 300TR / X30TR<br>**Hugin** Tiger T300<br>**Paygo** / **Profilo** | GİB **GMP-3** Wired USB/RS-232 & Ethernet TCP/IP (`TLV` Frame + `SHA-256` + `3DES/AES` Session Pairing) | • Cryptographic Terminal Pairing<br>• Dept Tax Mapping (`10%/20%`)<br>• Split Payment (`Credit + Cash + Multinet/Sodexo`)<br>• e-Fatura Info Slip (*Bilgi Fişi*)<br>• Auto Z-Report Reconciliation | If primary terminal jams or loses battery, `panoptesh-hald` transparently reroutes the POS basket to the declared `backup_device_id` at the same bar counter within `1.5s`. |
+| **3. Passport & Turkish ID Scanners** | **Desko** Penta Scanner<br>**Regula** 7024M<br>**Thales Gemalto** CR5400 | USB HID / WebUSB / Local `panoptesh-hald` WebSocket (`WSS` on `localhost:9220`) | • Visible/IR/UV Optical Capture<br>• ICAO 9303 MRZ Parsing<br>• NFC Chip (`BAC/PACE`) Read<br>• Auto-Masking (`KVKK` stamp) & KBS XML Packaging | If NFC chip is damaged, falls back seamlessly to Optical MRZ + VIZ OCR; if WAN to Police/Jandarma KBS is down, queues encrypted KBS payload in local SQLite for automatic retry every 60s. |
 | **4A. Smart Room GRMS & Villa Metering** | **Siemens** Gamma KNX<br>**Schneider** EcoStruxure<br>**ABB** i-bus KNX<br>**Kamstrup / Baylan** M-Bus | KNXnet/IP Routing/Tunneling (`UDP 3671`), BACnet/IP (`UDP 47808`), Wired/Wireless M-Bus (`EN 13757`) | • Check-In Welcome Scene (`22°C`)<br>• Unoccupied Eco Setback (`18°C/26°C`)<br>• Balcony Door Open HVAC Cut-off<br>• Live DND/MUR & Bathroom SOS<br>• Villa Electric/Water/Heat Pulse Read | KNX room controllers execute local autonomous logic (balcony door cut-off, master card switch, SOS local corridor siren) in hardware even if LAN switch fails. |
-| **4B. Pool Chemistry & Geothermal SCADA** | **Prominent** Dulcomarin 3<br>**Grundfos** CUE / MPC<br>**Siemens** S7-1500 PLC | Modbus TCP (`TCP 502`), OPC-UA (`TCP 4840`) | • 60-second poll of Pool pH (`7.2–7.6`), Free Chlorine (`1.0–3.0 ppm`), ORP (`>= 700 mV`), Temp<br>• Geothermal Well Extraction vs Re-injection Flow & Pressure | If pH or chlorine crosses safety bounds, PLC triggers hardware dosing interlock immediately and `panoptes-hald` fires local SMS/siren + `iot.pool.water_quality_alert.v1`. |
-| **5. POS Scales, Kitchen Printers & E-Ink Buffet Tags** | **Bizerba / Digi / CAS** Scales<br>**Epson** TM-T88 / **Bixolon**<br>**Pricer / Hanshow** 4-Color ESL | RS-232/TCP Weight Stream + EAN-13 (`27-29` prefix); ESC/POS (`TCP 9100`); Pricer Optical/Sub-GHz Base Station API | • Live Tare + Stable Weight capture<br>• Weighted Barcode Parse (`27 + SKU(5) + Weight_g(5) + Check(1)`)<br>• Kitchen Printer Auto-Failover<br>• Buffet E-Ink Allergen/Calorie Sync | If Kitchen Hot-Line Printer #1 reports `PAPER_OUT` or `OFFLINE`, `panoptes-hald` immediately reprints the ticket on Kitchen Printer #2 with a bold `*** REROUTED FROM HOT-LINE #1 ***` banner. |
+| **4B. Pool Chemistry & Geothermal SCADA** | **Prominent** Dulcomarin 3<br>**Grundfos** CUE / MPC<br>**Siemens** S7-1500 PLC | Modbus TCP (`TCP 502`), OPC-UA (`TCP 4840`) | • 60-second poll of Pool pH (`7.2–7.6`), Free Chlorine (`1.0–3.0 ppm`), ORP (`>= 700 mV`), Temp<br>• Geothermal Well Extraction vs Re-injection Flow & Pressure | If pH or chlorine crosses safety bounds, PLC triggers hardware dosing interlock immediately and `panoptesh-hald` fires local SMS/siren + `iot.pool.water_quality_alert.v1`. |
+| **5. POS Scales, Kitchen Printers & E-Ink Buffet Tags** | **Bizerba / Digi / CAS** Scales<br>**Epson** TM-T88 / **Bixolon**<br>**Pricer / Hanshow** 4-Color ESL | RS-232/TCP Weight Stream + EAN-13 (`27-29` prefix); ESC/POS (`TCP 9100`); Pricer Optical/Sub-GHz Base Station API | • Live Tare + Stable Weight capture<br>• Weighted Barcode Parse (`27 + SKU(5) + Weight_g(5) + Check(1)`)<br>• Kitchen Printer Auto-Failover<br>• Buffet E-Ink Allergen/Calorie Sync | If Kitchen Hot-Line Printer #1 reports `PAPER_OUT` or `OFFLINE`, `panoptesh-hald` immediately reprints the ticket on Kitchen Printer #2 with a bold `*** REROUTED FROM HOT-LINE #1 ***` banner. |
 
 ---
 
@@ -675,5 +675,5 @@ CREATE INDEX idx_edge_hal_property_cat ON edge_hal_devices(property_id, device_c
 
 1. **Why Arm's-Length Dynamic Inter-Company Reimbursement ($R_{\text{inter}} = \max(C_{\text{floor}}, \alpha \cdot \text{BAR}_t)$) is Non-Negotiable**:
    - In Turkish hospitality holdings where *Devremülk* sales and maintenance fees reside in Entity A (`Narven A.Ş.`) while urban wellness clinics or partner coastal hotels reside in Entity B (`Ashvin Ltd. Şti.`), arbitrary or zero-cost point redemptions violate **Turkish Corporate Tax Law (KVK Art. 13 — *Transfer Fiyatlandırması Yoluyla Örtülü Kazanç Dağıtımı*)**. By enforcing a Departmental Variable Cost Floor ($C_{\text{floor}}$) plus an occupancy-sensitive BAR multiplier and automating the monthly net **GİB e-Fatura** and `136/336` *Mahsup Fişi*, both legal entities maintain audit-proof statutory books while the Holding Consolidation Engine eliminates internal margins at the group level in one click.
-2. **Why `panoptes-hald` Uses a Local LAN Survival Architecture**:
-   - Resort campuses spanning hundreds of acres of forest (like Narven Bolu) require sub-150ms turnstile actuation, uninterrupted GMP-3 fiscal printing, and keycard encoding even during regional telecom outages. Deploying the lightweight Rust/Go `panoptes-hald` daemon with a local SQLite WAL queue and Bloom filter entitlement cache guarantees zero guest-facing disruption during WAN blackouts.
+2. **Why `panoptesh-hald` Uses a Local LAN Survival Architecture**:
+   - Resort campuses spanning hundreds of acres of forest (like Narven Bolu) require sub-150ms turnstile actuation, uninterrupted GMP-3 fiscal printing, and keycard encoding even during regional telecom outages. Deploying the lightweight Rust/Go `panoptesh-hald` daemon with a local SQLite WAL queue and Bloom filter entitlement cache guarantees zero guest-facing disruption during WAN blackouts.

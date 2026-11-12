@@ -1,4 +1,4 @@
-# Panoptes Enterprise Reporting & BI Architecture (`research047`)
+# Panoptesh Enterprise Reporting & BI Architecture (`research047`)
 ## Complete 255-Report Column-Level Specification, Mathematical Formula, SQL/ClickHouse Query Logic, Filter Parameter & USALI 12th Ed. / Turkish THP Cross-Reconciliation Encyclopedia (`RPT-001` to `RPT-255`)
 
 **Target Flagship Deployment:** Narven Termal Kasaba (Bolu, Turkey — 450,000 $\text{m}^2$ Hybrid Resort, 7,200+ Deeded *Devremülk* Shares, Transient Hotel, Ashvin Medical SPA & FTR Clinic, *Kapalı Sokaklar* Commercial Town, MICE & Multi-Depot WMS)  
@@ -9,7 +9,7 @@
 
 ## 1. Universal Reporting Engine Invariants, Export Formats & Cross-Reconciliation Rules
 
-Every report in the Panoptes 255-Report Encyclopedia (`RPT-001` through `RPT-255`) inherits four architectural guarantees:
+Every report in the Panoptesh 255-Report Encyclopedia (`RPT-001` through `RPT-255`) inherits four architectural guarantees:
 
 1. **Temporal Cushion Point-in-Time Replay (`Rule 12`):**
    - Every report accepts `@as_of_timestamp TIMESTAMPTZ` and `@ledger_layer ENUM('LIVE_OPERATIONAL', 'SOFT_CLOSE_INCLUDED', 'HARD_CLOSED_MERKLE_SEALED')`.
@@ -234,7 +234,7 @@ Every report in the Panoptes 255-Report Encyclopedia (`RPT-001` through `RPT-255
 
 ---
 
-### Category M & N: Multi-Property Holding Consolidation, AI Frontier Models (`M01–M20`), Digital Twin (`Panoptes-Sim`) & Migration (`RPT-243` to `RPT-255`)
+### Category M & N: Multi-Property Holding Consolidation, AI Frontier Models (`M01–M20`), Digital Twin (`Panoptesh-Sim`) & Migration (`RPT-243` to `RPT-255`)
 
 | Report ID & Name | Key Columns (Exact Schema Projections) | Mathematical Formulas & Business Logic | Source Tables (`PG 17` / `ClickHouse`) | Filter Parameters | Export Formats | USALI 12th / THP Reconciliation |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -242,7 +242,7 @@ Every report in the Panoptes 255-Report Encyclopedia (`RPT-001` through `RPT-255
 | **`RPT-244` Arm's-Length Inter-Company ClubPoints Due-To / Due-From Clearing Statement (`KVK Art. 13`)** | `settlement_month`, `home_property_id`, `host_property_id`, `redeemed_points`, `occupancy_tier_alpha`, `host_bar_try`, `mvc_cost_floor_try`, `computed_transfer_price_try`, `due_to_336_try`, `due_from_136_try`, `net_settlement_efatura_uuid` | **Transfer Pricing Formula:** $R_{\text{inter}}(t) = \max(C_{\text{floor}}, \; \alpha_{\text{occ}}(t) \times \text{BAR}_t)$ | `mp_intercompany_clearing_ledger`, `ts_clubpoints_ledger`, `fin_gib_einvoice_outbox` | `@settlement_month`, `@property_pair` | `PDF`, `XLSX`, `CSV`, `UBL-TR XML` | THP `136` (*Diğer Çeşitli Alacaklar*) $\leftrightarrow$ `336` (*Diğer Çeşitli Borçlar*) |
 | **`RPT-245` AI Frontier Models (`M01–M20`) Forecast Accuracy (`MAPE`) & Accepted-Proposal ROI Ledger** | `model_code` (`M01..M20`), `model_name`, `proposals_generated`, `accepted_by_human_cnt`, `rejected_cnt`, `forecast_mape_pct`, `verified_incremental_rev_try`, `verified_cost_savings_try`, `net_ai_roi_try` | $\text{MAPE} = \frac{1}{n}\sum_{t=1}^n \left|\frac{A_t - F_t}{A_t}\right|$; tracks actual financial lift of human-approved AI proposals | `ai_action_proposals`, `ai_recommendations`, `gov_maker_checker_proposals` | `@date_range`, `@model_code`, `@accepted_only` | `PDF`, `XLSX`, `CSV` | AI Governance & Value Attribution Ledger |
 | **`RPT-246` Zero-PII AI Copilot (`T01–T45`) Query Audit & Redaction Security Log (`P2-J05`)** | `tool_call_id`, `timestamp`, `user_id`, `user_role_tier`, `tool_code` (`T01..T45`), `security_barrier_view_queried`, `rows_returned`, `pii_redaction_triggered_cnt`, `blocked_unauthorized_scope_flag`, `execution_ms` | Verifies every AI Copilot tool call executed strictly under `ai_copilot_ro` with zero TCKN/Phone/EMR leakage (`P2-J05`) | `gov_immutable_audit_trail`, `ai_action_proposals` | `@date_range`, `@tool_code`, `@user_id` | `PDF`, `XLSX`, `CSV` | KVKK Art. 12 Technical Security & Zero-PII AI Audit |
-| **`RPT-247`..`RPT-255` God View Replay, Webhook Health, KVKK Cold Vault, `Panoptes-Sim` & ElektraWeb Cutover Reports** | *Includes:* **`RPT-247`** *God View 1-Minute Flight-Recorder Anomaly & Crisis Replay Log (`fact_godview_state_1m`)*; **`RPT-248`** *Open API & 65 Signed Webhook (`WH-01..65`) Delivery SLA & DLQ Retry Report*; **`RPT-249`** *Universal Hardware HAL (`panoptes-hald`) Device Heartbeat & Edge Offline Mesh Survival Audit*; **`RPT-250`** *KVKK Art. 7/11 Crypto-Shredding Certificate & Statutory Cold Vault (`ROLE_TAX_AUDITOR_ONLY`) Register (`P3-59`)*; **`RPT-251`** *ISO 9001/14001/22000/45001/50001 `DÖF` (CAPA) Root-Cause & Recurring Defect Matrix*; **`RPT-252`** *Shift Handover (*Vardiya Devir Defteri*) Counter-Signature Compliance*; **`RPT-253`** *`Panoptes-Sim` 365-Day Digital Twin 12-Invariant (`INV-01..12`) Verification Certificate*; **`RPT-254`** *Legacy ElektraWeb Golden Record Deduplication (`HOUSEHOLD_LINKED` `P2-I02` & `TCKN_INVALID_LEGACY` `P2-I01`) Audit*; **`RPT-255`** *14-Day Parallel Shadow Run & Thursday `03:00 AM` `GENESIS_CUTOVER_SEAL` Reconciliation Certificate*. | Complete platform governance, cutover, and observability verification | `gov_*`, `iam_*`, `collab_*`, `ch.fact_godview_state_1m` | `@date_range`, `@invariant_id`, `@cutover_batch` | `PDF`, `XLSX`, `CSV` | Enterprise Audit & Cutover Sign-Off |
+| **`RPT-247`..`RPT-255` God View Replay, Webhook Health, KVKK Cold Vault, `Panoptesh-Sim` & ElektraWeb Cutover Reports** | *Includes:* **`RPT-247`** *God View 1-Minute Flight-Recorder Anomaly & Crisis Replay Log (`fact_godview_state_1m`)*; **`RPT-248`** *Open API & 65 Signed Webhook (`WH-01..65`) Delivery SLA & DLQ Retry Report*; **`RPT-249`** *Universal Hardware HAL (`panoptesh-hald`) Device Heartbeat & Edge Offline Mesh Survival Audit*; **`RPT-250`** *KVKK Art. 7/11 Crypto-Shredding Certificate & Statutory Cold Vault (`ROLE_TAX_AUDITOR_ONLY`) Register (`P3-59`)*; **`RPT-251`** *ISO 9001/14001/22000/45001/50001 `DÖF` (CAPA) Root-Cause & Recurring Defect Matrix*; **`RPT-252`** *Shift Handover (*Vardiya Devir Defteri*) Counter-Signature Compliance*; **`RPT-253`** *`Panoptesh-Sim` 365-Day Digital Twin 12-Invariant (`INV-01..12`) Verification Certificate*; **`RPT-254`** *Legacy ElektraWeb Golden Record Deduplication (`HOUSEHOLD_LINKED` `P2-I02` & `TCKN_INVALID_LEGACY` `P2-I01`) Audit*; **`RPT-255`** *14-Day Parallel Shadow Run & Thursday `03:00 AM` `GENESIS_CUTOVER_SEAL` Reconciliation Certificate*. | Complete platform governance, cutover, and observability verification | `gov_*`, `iam_*`, `collab_*`, `ch.fact_godview_state_1m` | `@date_range`, `@invariant_id`, `@cutover_batch` | `PDF`, `XLSX`, `CSV` | Enterprise Audit & Cutover Sign-Off |
 
 ---
 
@@ -610,7 +610,7 @@ WHERE w.is_capex_subcontractor_hakedis = TRUE;
 
 -- MV-14: ClickHouse Real-Time Manager Flash & GOPPAR AggregatingMergeTree View (RPT-001)
 -- Executed on ClickHouse 24.8 OLAP Cluster:
-CREATE MATERIALIZED VIEW ch_panoptes.mv_rpt001_manager_flash_rt
+CREATE MATERIALIZED VIEW ch_panoptesh.mv_rpt001_manager_flash_rt
 ENGINE = AggregatingMergeTree()
 PARTITION BY toYYYYMM(business_date)
 ORDER BY (property_id, business_date, segment_code)
@@ -623,11 +623,11 @@ AS SELECT
     sumState(net_fnb_revenue_try) AS fnb_rev_state,
     sumState(net_spa_revenue_try) AS spa_rev_state,
     sumState(direct_variable_cost_try) AS var_cost_state
-FROM ch_panoptes.fact_daily_segment_postings
+FROM ch_panoptesh.fact_daily_segment_postings
 GROUP BY property_id, business_date, segment_code;
 
 -- MV-15: ClickHouse Geothermal PHE Fouling (R_f) & Pool Chemistry Anomaly Rollup (RPT-220 / RPT-221)
-CREATE MATERIALIZED VIEW ch_panoptes.mv_rpt220_scada_phe_fouling_hourly
+CREATE MATERIALIZED VIEW ch_panoptesh.mv_rpt220_scada_phe_fouling_hourly
 ENGINE = ReplacingMergeTree()
 PARTITION BY toYYYYMM(reading_hour)
 ORDER BY (phe_unit_id, reading_hour)
@@ -638,7 +638,7 @@ AS SELECT
     avg(heat_duty_kw) AS avg_duty_kw,
     avg(fouling_resistance_rf_m2k_w) AS avg_rf,
     max(fouling_resistance_rf_m2k_w) >= 0.00035 AS cip_acid_descale_required
-FROM ch_panoptes.fact_scada_geothermal_1m
+FROM ch_panoptesh.fact_scada_geothermal_1m
 GROUP BY phe_unit_id, reading_hour;
 ```
 
@@ -646,7 +646,7 @@ GROUP BY phe_unit_id, reading_hour;
 
 ## 4. Master USALI 12th Revised Edition $\leftrightarrow$ Turkish Uniform Chart of Accounts (`THP`) Cross-Reconciliation Matrix
 
-| USALI 12th Ed. Schedule / Department | USALI Revenue & Cost Buckets | Turkish THP Revenue Accounts (`600–602`) | Turkish THP Cost & Expense Accounts (`620–632` / `740–780`) | Turkish THP Balance Sheet Control (`100–480`) | Reconciling Panoptes Reports |
+| USALI 12th Ed. Schedule / Department | USALI Revenue & Cost Buckets | Turkish THP Revenue Accounts (`600–602`) | Turkish THP Cost & Expense Accounts (`620–632` / `740–780`) | Turkish THP Balance Sheet Control (`100–480`) | Reconciling Panoptesh Reports |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Schedule 1: Rooms** (`Transient, Group, Package, Lock-Off`) | Rooms Revenue, Allowances, HK/FO Labor, Laundry, OTA Commissions | `600.01` *Konaklama Gelirleri*, `610.01` *Satıştan İadeler/İskontolar* | `740.01` *Oda Direkt İşçilik*, `740.02` *Çamaşırhane*, `760.02` *OTA Komisyonları* (`-> 741/761 -> 622/631`) | `108.90` *Konaklayan Misafir Cari*, `120.02` *Acentalar*, `340.01` *Avanslar* | `RPT-001`, `RPT-003`, `RPT-009`, `RPT-016`, `RPT-027`, `RPT-035`, `RPT-061`, `RPT-226` |
 | **Schedule 2: Food & Beverage** (`Restaurants, Buffet, Banquet, IRD`) | Food Sales, Beverage Sales, Room Hire, AV, Cost of F&B Sold (`SMM`), Kitchen/Service Payroll | `600.02` *Yiyecek & İçecek Gelirleri*, `600.05` *Banket & MICE Salon Gelirleri* | `150/152/153 -> 620/621/622` *SMM*, `740.02` *Mutfak/Servis İşçilik* | `150` *İlk Madde ve Malzeme*, `153` *Ticari Mallar*, `320` *Satıcılar* | `RPT-161`, `RPT-162`, `RPT-165`, `RPT-167`, `RPT-191`, `RPT-192`, `RPT-226` |

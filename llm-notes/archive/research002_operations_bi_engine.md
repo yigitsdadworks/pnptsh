@@ -1,16 +1,16 @@
 # Strategic Technical Specification: Enterprise Operational Architecture, Calculation Engine, RBAC & BI Subsystems
 
-**Document Reference:** `SPEC-PANOPTES-L4-OPS-002`  
+**Document Reference:** `SPEC-PANOPTESH-L4-OPS-002`  
 **Classification:** Enterprise Systems Architectural Blueprint  
-**System Target:** Isolated Single-Tenant Property Management & Fractional Timeshare Platform (*Panoptes Hotel*)  
+**System Target:** Isolated Single-Tenant Property Management & Fractional Timeshare Platform (*Panoptesh Hotel*)  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research002_operations_bi_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research002_operations_bi_engine.md)
+**Workspace Master Copy:** [`research002_operations_bi_engine.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research002_operations_bi_engine.md)
 
 ---
 
 ## Executive Architectural Overview
 
-This technical specification establishes the governance, computational runtime, security boundaries, and operational intelligence pipelines for the Panoptes Platform. The platform addresses the dual complexity of high-turnover boutique resort operations operating synchronously with a deeded fractional timeshare (*tapulu hisseli gayrimenkul*) estate.
+This technical specification establishes the governance, computational runtime, security boundaries, and operational intelligence pipelines for the Panoptesh Platform. The platform addresses the dual complexity of high-turnover boutique resort operations operating synchronously with a deeded fractional timeshare (*tapulu hisseli gayrimenkul*) estate.
 
 ```mermaid
 graph TB

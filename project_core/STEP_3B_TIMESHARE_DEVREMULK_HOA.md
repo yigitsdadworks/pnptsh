@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 3B: Detailed Functional, Workflow & Screen Specification — Deeded Timeshare (*Devremülk*), Vacation Club Sales, Rental Pool & `634 KMK` Condominium / HOA (`Dept 15 + Cross-Links`)
 
 > **Scope of Step 3B (`14 Cataloged Screens in Department 15 + TS-09 & APP-04 Cross-Links`):**
@@ -26,7 +26,7 @@ Unlike urban apartments or standard hotel rooms, a Turkish thermal *Devremülk* 
      $$\sum_{c \in \text{ActiveContracts}(u,p)} \frac{\text{period\_co\_owner\_num}(c)}{\text{period\_co\_owner\_den}(c)} \le 1 \quad (\text{Per-Period Cap}) \qquad \text{and} \qquad \sum_{p} \sum_{c \in \text{ActiveContracts}(u,p)} \frac{\text{tapu\_unit\_share\_num}(c)}{\text{tapu\_unit\_share\_den}(u)} \le 1 \quad (\text{Whole-Unit Tapu Cap})$$
 
 ### 1.2 Dual Statutory Regime (`634 KMK` vs. `6502 TKHK`) & Protected Compliance Guards
-Turkish timeshare & vacation club operations are governed by two overlapping laws enforced by Panoptes' **Protected Statutory Compliance Guards (`Engine 7 — Tier 2`)**:
+Turkish timeshare & vacation club operations are governed by two overlapping laws enforced by Panoptesh' **Protected Statutory Compliance Guards (`Engine 7 — Tier 2`)**:
 1. **`634 Sayılı Kat Mülkiyeti Kanunu (KMK Art. 57–65)` — Deeded *Devremülk* Right:**
    * Grants a co-ownership title deed (*Tapu Payı*) registered with an easement (*Devremülk İrtifakı*, minimum 15 days/year under `KMK Art. 59`) and governed by statutory HOA (*Site Yönetimi*) budget, *Aidat*, and General Assembly rules (`KMK Art. 20, Art. 31 & Art. 37`).
 2. **`6502 Sayılı Tüketicinin Korunması Hakkında Kanun (TKHK Art. 50)` & *Devre Tatil ve Uzun Süreli Tatil Hizmeti Sözleşmeleri Yönetmeliği*:**
@@ -184,4 +184,4 @@ Turkish timeshare & vacation club operations are governed by two overlapping law
 
 ## 4. Step 3B Verification Summary
 * **Total Dept 15 Screens Specified in Step 3B:** **14 / 14 Screens** (`TS-01..08B`, `TS-10..14`), plus complete operational specifications for cross-linked screens `TS-09` and `APP-04`.
-* **Next File in Sequence:** [`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md) (F&B Service, Multi-Concept Touch POS, Course-Paced Kitchen KDS, Culinary, Butchery Sub-Cut Costing, Procurement `WMS`, Blind Receiving, 3-Way Match & Monthly `AvT`).
+* **Next File in Sequence:** [`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md) (F&B Service, Multi-Concept Touch POS, Course-Paced Kitchen KDS, Culinary, Butchery Sub-Cut Costing, Procurement `WMS`, Blind Receiving, 3-Way Match & Monthly `AvT`).

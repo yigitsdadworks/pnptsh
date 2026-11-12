@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 
-// Configure global Decimal precision per @panoptes/kernel specifications:
+// Configure global Decimal precision per @panoptesh/kernel specifications:
 // precision: 40, rounding: Decimal.ROUND_HALF_EVEN
 Decimal.set({
   precision: 40,

@@ -9,9 +9,9 @@ import {
   type PosKdsTicketItem,
   type SignedOfflineEscrowPayload,
 } from '../index.js';
-import { Money } from '@panoptes/kernel';
+import { Money } from '@panoptesh/kernel';
 
-describe('@panoptes/pos-kds-terminal', () => {
+describe('@panoptesh/pos-kds-terminal', () => {
   let posController: TouchPosTerminalController;
   let kdsController: CoursePacedKitchenKdsController;
 
@@ -215,7 +215,7 @@ describe('@panoptes/pos-kds-terminal', () => {
 
       const masterKey = crypto
         .createHash('sha256')
-        .update('PANOPTES_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026')
+        .update('PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026')
         .digest();
 
       const nonce = 'abc12345';

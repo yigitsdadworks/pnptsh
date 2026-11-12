@@ -1,5 +1,5 @@
 /**
- * @panoptes/db - Schema DDL Manifest & Prisma Parity Verifier
+ * @panoptesh/db - Schema DDL Manifest & Prisma Parity Verifier
  *
  * Implements Step 5 §1.2 & §4.1:
  * - Parses and audits packages/db/prisma/schema.prisma

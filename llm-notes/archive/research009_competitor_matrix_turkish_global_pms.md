@@ -1,6 +1,6 @@
 # Research 009: Exhaustive Competitor Matrix (Turkish & Global PMS), Front Office, Cashiering, Night Audit & 120+ Reporting Encyclopedia
 
-**Project:** Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`)  
+**Project:** Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`)  
 **Flagship Deployment Target:** Narven Termal Kasaba (Bolu, Türkiye) — Hybrid Resort Hotel, Thermal Day-Use Wellness Complex & Fractional/Timeshare (*Devremülk / Devre Tatil*) Village  
 **Document Type:** Principal Hospitality Product Specification, Retrospective Architectural Rationale & Functional Superset Encyclopedia  
 **Scope:** Complete functional benchmarking of 9 Turkish PMS platforms and 11 Global PMS platforms; screen-level & button-level Front Office/Reservation specifications with architectural reasoning; 4-Ledger Cashiering, City Ledger (AR), Credit Card Pre-Auth & 20-Step Night Audit specifications; and the Master 125-Report Hospitality Catalog.
@@ -15,11 +15,11 @@
 1. **ElektraWeb (Talya Bilişim):**
    - **Architecture:** 100% Cloud-native SaaS (HTML5/Web + Mobile Apps) with optional local hardware bridge for keycard encoders, passport scanners (*Kimlikokur*), fiscal printers, and PBX.
    - **Core Strengths:** Market leader in Turkish thermal resorts and timeshare (*devremülk*) hybrids (e.g., Akrones Termal, Sandıklı Termal). Includes native *Devremülk & Devre Tatil* module (period/week definitions, maintenance fee/aidat tracking, sales rep commission tiers, rental pool split), Thermal/Spa cure session & turnstile management, full General Ledger (*Genel Muhasebe*), Stock/Cost Control (*Stok/Maliyet*), Purchasing, Fixed Assets (*Demirbaş*), and native Turkish statutory compliance (KBS Police/Jandarma, GİB e-Fatura, e-Arşiv, e-Adisyon, e-İrsaliye, e-Defter, 2% Konaklama Vergisi, TÜİK/Bakanlık reports).
-   - **Product Rationale & Lesson for Panoptes:** ElektraWeb proves that Turkish thermal/timeshare resorts refuse to buy fragmented best-of-breed SaaS tools that require fragile third-party connectors for GİB e-Fatura, KBS, and Aidat collection. Panoptes must match ElektraWeb's all-in-one Turkish statutory and timeshare breadth while surpassing its UI ergonomics and sub-ledger financial rigor.
+   - **Product Rationale & Lesson for Panoptesh:** ElektraWeb proves that Turkish thermal/timeshare resorts refuse to buy fragmented best-of-breed SaaS tools that require fragile third-party connectors for GİB e-Fatura, KBS, and Aidat collection. Panoptesh must match ElektraWeb's all-in-one Turkish statutory and timeshare breadth while surpassing its UI ergonomics and sub-ledger financial rigor.
 2. **Sedna PMS (Veboni / Kod Yazılım):**
    - **Architecture:** Hybrid Enterprise (On-Premise SQL Server + Sedna Cloud / Mobile extensions).
    - **Core Strengths:** Heavyweight standard in large Antalya/Aegean 5-star All-Inclusive resorts. Deep Tour Operator contract & complex EB (Early Booking), long-stay, child-tier age matrix, and allotment/release period calculation engine. Strong integration with RFID wristbands, turnstiles, POS, Cost Control, and HR/Payroll.
-   - **Product Rationale & Lesson for Panoptes:** Sedna's contract calculation engine handles overlapping early-booking discounts, free-child age brackets (e.g., 1st child 0–11.99 free, 2nd child 2–5.99 50%), and Tour Operator spoofing. Panoptes must embed this exact contract solver for agency wholesale blocks.
+   - **Product Rationale & Lesson for Panoptesh:** Sedna's contract calculation engine handles overlapping early-booking discounts, free-child age brackets (e.g., 1st child 0–11.99 free, 2nd child 2–5.99 50%), and Tour Operator spoofing. Panoptesh must embed this exact contract solver for agency wholesale blocks.
 3. **Amonra PMS:**
    - **Architecture:** Enterprise On-Premise / Private Cloud relational architecture.
    - **Core Strengths:** Built for high-volume resort chains and multi-property cost centers. Excels in multi-currency Tour Operator invoicing, complex agency re-invoicing rules, F&B recipe & yield cost accounting, and granular financial audit trails.
@@ -35,7 +35,7 @@
 7. **Dia Otel (DİA Kurumsal Yönetim Sistemi):**
    - **Architecture:** 100% Cloud-native ERP + PMS on a unified database.
    - **Core Strengths:** Unlike standalone PMS tools that require XML/API bridges to external accounting software (Logo, Mikro, Netsis), Dia Otel runs Front Office, POS, e-Fatura/e-Arşiv, Warehouse/Inventory, HR/Payroll, and Official Accounting inside the exact same ERP ledger in real time.
-   - **Product Rationale & Lesson for Panoptes:** Eliminating sync lag between Front Office folios and General Ledger accounting prevents end-of-month reconciliation nightmares. Panoptes must emit double-entry GL journal lines natively from every folio transaction.
+   - **Product Rationale & Lesson for Panoptesh:** Eliminating sync lag between Front Office folios and General Ledger accounting prevents end-of-month reconciliation nightmares. Panoptesh must emit double-entry GL journal lines natively from every folio transaction.
 8. **HMS Otel Programı:**
    - **Architecture:** Cloud-native SaaS designed for SMB, boutique, and aparthotels.
    - **Core Strengths:** Built-in Channel Manager and Commission-Free Booking Engine, responsive mobile/tablet UI, automated KBS, and rapid onboarding without local servers.
@@ -47,11 +47,11 @@
 1. **Oracle Hospitality OPERA Cloud (and OPERA 5):**
    - **Architecture:** Enterprise Cloud SaaS (built on Oracle Cloud Infrastructure) with OHIP (Oracle Hospitality Integration Platform) REST APIs.
    - **Core Strengths:** The undisputed global enterprise benchmark. Defines the industry standard for 4-Ledger accounting (Guest, Deposit, AR/City Ledger, Package Wrapper Ledger), 8-Window Folio routing, complex Sharewiths (Entire, Full, Split), Package Profit/Loss write-offs, multi-property Central Reservation System (CRS), and 300+ configurable reports.
-   - **Product Rationale & Lesson for Panoptes:** Any experienced Front Office Manager or Financial Controller hired by Narven or a 5-star chain will judge Panoptes against Opera's cashiering, routing, sharewith, and trial-balance mechanics. Panoptes adopts Opera's exact 4-ledger accounting model and 8-window folio semantics while replacing Opera's complex legacy screen navigation with a modern keyboard-first + touch-friendly UI.
+   - **Product Rationale & Lesson for Panoptesh:** Any experienced Front Office Manager or Financial Controller hired by Narven or a 5-star chain will judge Panoptesh against Opera's cashiering, routing, sharewith, and trial-balance mechanics. Panoptesh adopts Opera's exact 4-ledger accounting model and 8-window folio semantics while replacing Opera's complex legacy screen navigation with a modern keyboard-first + touch-friendly UI.
 2. **Mews:**
    - **Architecture:** Cloud-native, mobile-first SaaS with Open API & 1,000+ Marketplace integrations.
    - **Core Strengths:** Eliminates traditional "Night Audit" system lockouts via continuous real-time accounting; pioneered **Mews Spaces** (selling inventory by the hour, day, or month—beds, rooms, coworking desks, parking spots, thermal cabanas), native embedded PCI-DSS P2PE **Mews Payments** (auto-tokenization, automated pre-auth and no-show charging), and Atomize AI Revenue Management.
-   - **Product Rationale & Lesson for Panoptes:** Mews Spaces is the ideal blueprint for Narven's **Thermal Day-Use Rooms, Private Family Baths (*Aile Banyoları*), and VIP Cabanas** where spaces are booked in hourly or half-day time slots alongside overnight stays.
+   - **Product Rationale & Lesson for Panoptesh:** Mews Spaces is the ideal blueprint for Narven's **Thermal Day-Use Rooms, Private Family Baths (*Aile Banyoları*), and VIP Cabanas** where spaces are booked in hourly or half-day time slots alongside overnight stays.
 3. **Cloudbeds:**
    - **Architecture:** Unified all-in-one Cloud SaaS for independent properties and groups.
    - **Core Strengths:** Combines PMS, native 300+ OTA Channel Manager, Booking Engine, **PIE (Pricing Intelligence Engine)**, Cloudbeds Payments, and **Whistle** guest engagement/messaging in a single UI.
@@ -79,7 +79,7 @@
 11. **RMS Cloud:**
     - **Architecture:** Cloud-native multi-vertical accommodation platform.
     - **Core Strengths:** Unmatched flexibility for mixed-inventory resorts, holiday villages, glamping, and long-stay units; includes a **Dynamic Tariff Engine**, metered utility billing (electricity/water/gas reading onto guest/owner folios), and Owner Portal accounting.
-    - **Product Rationale & Lesson for Panoptes:** RMS Cloud's utility metering (charging electricity/heating/hot thermal water consumption by meter reading directly to long-stay or timeshare owner folios) is directly applicable to Narven's fractional/timeshare villas during winter peak heating months in Bolu.
+    - **Product Rationale & Lesson for Panoptesh:** RMS Cloud's utility metering (charging electricity/heating/hot thermal water consumption by meter reading directly to long-stay or timeshare owner folios) is directly applicable to Narven's fractional/timeshare villas during winter peak heating months in Bolu.
 
 ---
 
@@ -92,9 +92,9 @@
 - `🔌` = **3rd-Party Integration Only** (Supported via Marketplace / OHIP / XML API bridge)
 - `❌` = **Not Supported**
 
-#### Table 1A: Turkish PMS Systems (9 Platforms) vs. Panoptes Target
+#### Table 1A: Turkish PMS Systems (9 Platforms) vs. Panoptesh Target
 
-| # | Functional Capability | ElektraWeb | Sedna PMS | Amonra | RMOS | Mod Otel | Asyasoft | Dia Otel | HMS | HotelRunner | **Panoptes** |
+| # | Functional Capability | ElektraWeb | Sedna PMS | Amonra | RMOS | Mod Otel | Asyasoft | Dia Otel | HMS | HotelRunner | **Panoptesh** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A** | **RESERVATIONS & INVENTORY ENGINE** | | | | | | | | | | |
 | 1 | Multi-Room / Multi-Segment Single PNR Reservation | ★★★ | ★★★ | ★★★ | ★★★ | ★☆☆ | ★★☆ | ★★☆ | ★★☆ | ★☆☆ | **★★★** |
@@ -155,9 +155,9 @@
 
 ---
 
-#### Table 1B: Global PMS Systems (11 Platforms) vs. Panoptes Target
+#### Table 1B: Global PMS Systems (11 Platforms) vs. Panoptesh Target
 
-| # | Functional Capability | Opera Cloud | Mews | Cloudbeds | Apaleo | Protel / Planet | Infor HMS | Stayntouch | Agilysys | Maestro | Clock PMS+ | RMS Cloud | **Panoptes** |
+| # | Functional Capability | Opera Cloud | Mews | Cloudbeds | Apaleo | Protel / Planet | Infor HMS | Stayntouch | Agilysys | Maestro | Clock PMS+ | RMS Cloud | **Panoptesh** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A** | **RESERVATIONS & INVENTORY ENGINE** | | | | | | | | | | | | |
 | 1 | Multi-Room / Multi-Segment Single PNR | ★★★ | ★★★ | ★★☆ | ★★★ | ★★★ | ★★★ | ★★☆ | ★★★ | ★★★ | ★★★ | ★★★ | **★★★** |
@@ -206,7 +206,7 @@
 
 #### Table 1C: Additional Deep Enterprise & Resort Capabilities (Capabilities 51–65 Across Top Benchmark Leaders)
 
-| # | Advanced Enterprise Capability | ElektraWeb | Sedna PMS | Opera Cloud | Mews | Apaleo | Maestro | RMS Cloud | **Panoptes** |
+| # | Advanced Enterprise Capability | ElektraWeb | Sedna PMS | Opera Cloud | Mews | Apaleo | Maestro | RMS Cloud | **Panoptesh** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | 51 | **Multi-Property Central Reservation System (CRS)** with cross-selling | ★★★ | ★★★ | ★★★ | ★★★ | ★★★ | ★★★ | ★★★ | **★★★** |
 | 52 | **Centralized Single Guest Profile** across Hotel, Timeshare & Day-Spa | ★★★ | ★★☆ | ★★★ | ★★★ | ★★★ | ★★★ | ★★★ | **★★★** |
@@ -228,14 +228,14 @@
 
 ## Section 2: Complete Reservation & Front Office Functional Encyclopedia
 
-This section defines the concrete screens, data structures, UI buttons, state machines, edge-case toggles, and retrospective architectural rationale required for Panoptes to serve as a complete superset of Oracle Opera Cloud, Mews, and ElektraWeb.
+This section defines the concrete screens, data structures, UI buttons, state machines, edge-case toggles, and retrospective architectural rationale required for Panoptesh to serve as a complete superset of Oracle Opera Cloud, Mews, and ElektraWeb.
 
 ---
 
 ### 2.1 Individual, Multi-Room & Multi-Rate Reservations
 
 #### A. Reservation Hierarchy (`BookingMaster` → `ReservationStay` → `DailyRateSlice`)
-To support both individual guests and extended families booking multiple rooms under one confirmation, Panoptes enforces a 3-tier reservation data model:
+To support both individual guests and extended families booking multiple rooms under one confirmation, Panoptesh enforces a 3-tier reservation data model:
 1. **`BookingMaster` (Super-PNR / Master Folder):**
    - Holds `MasterConfirmationNo` (e.g., `NRV-2026-884120`), Booker Profile (`BookerProfileId`), Agency/Company Profile, Source Code, Market Segment, Master Deposit Ledger balance, and Master Routing rules.
 2. **`ReservationStay` (Sub-Reservation per Physical Room Allocation):**
@@ -323,7 +323,7 @@ High-profile politicians, celebrities, judicial officials, or guests requesting 
      - Viewing the real legal name and ID requires the `VIEW_INCOGNITO_IDENTITY` RBAC permission (restricted to GM, Front Office Manager, and Night Manager), and every view event is written to the immutable `SecurityAuditLog`.
      - **Statutory Exception (KBS & e-Fatura):** Even when `INCOGNITO` is active internally, the background KBS Police/Jandarma XML transmission sends the guest's **verified legal identity** directly to law enforcement.
 - **Architectural & Product Rationale:**
-  - In many Turkish hotels, receptionists hide VIPs by typing fake names directly into the `FirstName`/`LastName` fields, which then causes KBS Police transmission errors or prints an invalid name on the GİB e-Arşiv invoice. By storing `LegalIdentity` and `DisplayAlias` as separate columns on `ReservationStay`, Panoptes guarantees 100% legal/fiscal compliance in the background while masking operational screens and printed housekeeping sheets.
+  - In many Turkish hotels, receptionists hide VIPs by typing fake names directly into the `FirstName`/`LastName` fields, which then causes KBS Police transmission errors or prints an invalid name on the GİB e-Arşiv invoice. By storing `LegalIdentity` and `DisplayAlias` as separate columns on `ReservationStay`, Panoptesh guarantees 100% legal/fiscal compliance in the background while masking operational screens and printed housekeeping sheets.
 
 ---
 
@@ -373,7 +373,7 @@ For **Narven Termal Kasaba**, Day-Use is a primary revenue pillar: guests rent h
     - **Housekeeping Turnover State Machine:** When a `DAY_USE` reservation checks out at `16:00`, the room immediately transitions to `DIRTY (RUSH_TURNOVER)` and triggers a high-priority push notification to the floor attendant's mobile app.
   - **Statistical Treatment Toggle (USALI Compliance):** Day-Use rooms are tracked separately in `DayUseRoomsSold` and `DayUseRevenue`. On the Manager Flash Report, a configurable USALI 11th Revised Edition toggle determines whether Day-Use revenue is included in ADR/RevPAR numerator while excluding Day-Use rooms from the overnight `Available Rooms` denominator, or reported on a dedicated *Day-Use & Thermal Cabin KPI* line.
 - **Architectural & Product Rationale:**
-  - Legacy PMS architectures index room inventory strictly by `Date` (`YYYY-MM-DD`), making it mathematically impossible to book a room from 10:00–16:00 and again at 18:00 on the same date without creating fake room numbers (`101-DAY`). By indexing inventory reservations on `tstzrange(CheckInTimestamp, CheckOutTimestamp + CleaningBufferMinutes)` in PostgreSQL with an exclusion constraint (`EXCLUDE USING gist (physical_room_id WITH =, stay_ts_range WITH &&)`), Panoptes natively prevents overlapping sub-daily bookings on the same physical unit while allowing multi-turn daily utilization.
+  - Legacy PMS architectures index room inventory strictly by `Date` (`YYYY-MM-DD`), making it mathematically impossible to book a room from 10:00–16:00 and again at 18:00 on the same date without creating fake room numbers (`101-DAY`). By indexing inventory reservations on `tstzrange(CheckInTimestamp, CheckOutTimestamp + CleaningBufferMinutes)` in PostgreSQL with an exclusion constraint (`EXCLUDE USING gist (physical_room_id WITH =, stay_ts_range WITH &&)`), Panoptesh natively prevents overlapping sub-daily bookings on the same physical unit while allowing multi-turn daily utilization.
 
 ---
 
@@ -384,7 +384,7 @@ When an in-house guest changes rooms mid-stay (due to AC malfunction, noise comp
 ```mermaid
 sequenceDiagram
     participant FD as Front Desk Agent
-    participant PMS as Panoptes Core Engine
+    participant PMS as Panoptesh Core Engine
     participant Key as Keycard / BLE Lock API
     participant HK as Housekeeping & Minibar App
     participant PBX as PBX / IPTV / Hotspot
@@ -441,7 +441,7 @@ A **Trace** is a date-and-time-triggered operational task attached to a Reservat
 - **3-State Verification Machine:**
   1. `SCHEDULED` → Sent to PBX / SIP Asterisk / Teams / In-Room Tablet / Guest Mobile App via bi-directional interface.
   2. `ANSWERED` → Guest picked up receiver or tapped *"I'm Awake"* on app; timestamp logged.
-  3. `NO_ANSWER / BUSY (CRITICAL ALERT)` → After 3 failed ring attempts (spaced 3 minutes apart), the PBX sends a `WAKEUP_FAILED` event back to Panoptes.
+  3. `NO_ANSWER / BUSY (CRITICAL ALERT)` → After 3 failed ring attempts (spaced 3 minutes apart), the PBX sends a `WAKEUP_FAILED` event back to Panoptesh.
      - **Liability Protection Workflow:** A flashing red alarm banner appears on the Front Desk and Security consoles: *"URGENT: Room 312 (Ahmet Yılmaz) did not answer 06:00 Wake-Up Call (3 attempts)."* A Runner/Bellboy is dispatched to knock physically on the door, and the staff member's badge/name and knock time are logged in the immutable `WakeUpAuditLog` (protecting the hotel against missed-flight lawsuits).
 
 ---
@@ -488,7 +488,7 @@ A **Trace** is a date-and-time-triggered operational task attached to a Reservat
 
 ## 3. Complete Cashiering, City Ledger (AR), Credit Card & Night Audit Functional Encyclopedia
 
-Every financial event inside `panoptes-hotel` is governed by a strict **3-Ledger Triangulation Engine** (**Deposit Ledger** $\rightarrow$ **Guest Ledger** $\rightarrow$ **City Ledger**) where `Total Debits == Total Credits` across every daily business date (*İş Günü*). No balance can vanish between reservation creation, check-in, in-house charging, check-out, and corporate collection.
+Every financial event inside `panoptesh-hotel` is governed by a strict **3-Ledger Triangulation Engine** (**Deposit Ledger** $\rightarrow$ **Guest Ledger** $\rightarrow$ **City Ledger**) where `Total Debits == Total Credits` across every daily business date (*İş Günü*). No balance can vanish between reservation creation, check-in, in-house charging, check-out, and corporate collection.
 
 ---
 
@@ -498,7 +498,7 @@ Every financial event inside `panoptes-hotel` is governed by a strict **3-Ledger
 - **Automated Authorization Formula:**
   $$\text{InitialPreAuthAmount} = \underbrace{\sum_{d=1}^{N} (\text{RoomRate}_d + \text{Kdv}_d + \text{KonaklamaVergisi}_d)}_{\text{Unpaid Room & Tax (if Guest Pays)}} + \left(\text{DailyIncidentalBuffer} \times N\right) - \text{ClearedDeposits}$$
   - If the room is routed (`ROUTED_TO_COMPANY_WINDOW_2` or `PREPAID_OTA_VCC`), $\text{Room \& Tax} = 0$ for the guest's personal card, and the terminal requests only $\text{DailyIncidentalBuffer} \times N$ (e.g., `1,500 TRY × Nights` for minibar/spa extras).
-- **ECR-POS Hardware Handshake:** Panoptes sends an ISO-8583 / GMP3 / Payten / Ingenico JSON command (`TRAN_TYPE: PREAUTH`) directly to the physical countertop pinpad. The cashier cannot manually type a fake approval code unless using the controlled Offline Auth workflow below.
+- **ECR-POS Hardware Handshake:** Panoptesh sends an ISO-8583 / GMP3 / Payten / Ingenico JSON command (`TRAN_TYPE: PREAUTH`) directly to the physical countertop pinpad. The cashier cannot manually type a fake approval code unless using the controlled Offline Auth workflow below.
 - **Stored Token & Reference:** Saves `MaskedPAN` (`4543 **** **** 1234`), `CardBrand`, `AcquirerBankCode` (e.g., Garanti BBVA, İş Bankası, Yapı Kredi, Akbank), `TerminalID`, `StanNo`, `AuthCode` (*Onay Kodu*), `BankReferenceNo` (`RRN`), `AuthorizedAmount`, `Currency`, and `TokenID`.
 
 #### B. Nightly Automated Incremental Authorization (*Otomatik Ek Provizyon / Top-Up*)
@@ -508,18 +508,18 @@ Every financial event inside `panoptes-hotel` is governed by a strict **3-Ledger
   - System calculates required top-up:
     $$\Delta\text{Auth} = (\text{CurrentWindowBalance} - \text{TotalActivePreAuth}) + (\text{RemainingNights} \times \text{DailyIncidentalBuffer})$$
   - Fires a card-on-file token `INCREMENTAL_AUTH` (or additional `PREAUTH` if the Turkish acquirer bank does not support EMV incremental adjustments on the same `RRN`).
-  - **Failure Escalation (`AUTH_DECLINED_ALERT`):** If the incremental authorization declines (`INSUFFICIENT_FUNDS` / `CARD_BLOCKED`), Panoptes automatically:
+  - **Failure Escalation (`AUTH_DECLINED_ALERT`):** If the incremental authorization declines (`INSUFFICIENT_FUNDS` / `CARD_BLOCKED`), Panoptesh automatically:
     1. Sets `PosChargingStatus = SUSPENDED_PENDING_PAYMENT` on the guest's RFID wristbands (`RoomChargeLimit = 0`).
     2. Creates a `HIGH_PRIORITY` Front Desk Cashier & Duty Manager Trace (*"Room 1408 Incremental Auth Declined for 8,500 TRY — Contact guest politely to provide alternate payment method"*).
 
 #### C. Pre-Auth Completion (*Provizyon Kapama*) vs Pre-Auth Release (*Provizyon İptali / Çözme*)
 - **Case 1: Final Settlement on Same Card (`PREAUTH_COMPLETION` / *Provizyon Kapama*):**
-  - If `FinalSettlementAmount <= AuthorizedAmount`, Panoptes sends `PREAUTH_COMPLETE` for the exact `FinalSettlementAmount`, immediately releasing the unused portion of the hold on compatible Turkish bank switches.
-  - If `FinalSettlementAmount > AuthorizedAmount`, Panoptes sends `INCREMENTAL_AUTH` + `PREAUTH_COMPLETE` (or completes the existing auth and runs an additional `SALE` transaction for the difference).
+  - If `FinalSettlementAmount <= AuthorizedAmount`, Panoptesh sends `PREAUTH_COMPLETE` for the exact `FinalSettlementAmount`, immediately releasing the unused portion of the hold on compatible Turkish bank switches.
+  - If `FinalSettlementAmount > AuthorizedAmount`, Panoptesh sends `INCREMENTAL_AUTH` + `PREAUTH_COMPLETE` (or completes the existing auth and runs an additional `SALE` transaction for the difference).
 - **Case 2: Settled by Alternate Method (`PREAUTH_VOID_RELEASE` / *Provizyon Çözme*):**
   - **Crucial Turkish Hospitality Edge Case:** A guest provides a credit card at check-in for a `10,000 TRY` pre-auth, but at check-out decides to pay in physical Cash (`NAKİT`) or with a different corporate credit card.
   - If the PMS fails to explicitly void the original pre-auth, the guest's `10,000 TRY` bank limit stays frozen for 15–30 days (*Açık Provizyon Blokajı*), resulting in angry phone calls to the hotel accounting office.
-  - **Mandatory Guardrail:** The moment a Folio Window with an active `PREAUTH` is settled using Cash, Bank Wire, or a different Card PAN, Panoptes automatically triggers an immediate `PREAUTH_VOID` command to the POS terminal/gateway for the unused `AuthCode` and prints a **"Provizyon İptal / Çözme Bilgi Fişi"** for the guest's peace of mind.
+  - **Mandatory Guardrail:** The moment a Folio Window with an active `PREAUTH` is settled using Cash, Bank Wire, or a different Card PAN, Panoptesh automatically triggers an immediate `PREAUTH_VOID` command to the POS terminal/gateway for the unused `AuthCode` and prints a **"Provizyon İptal / Çözme Bilgi Fişi"** for the guest's peace of mind.
 
 #### D. Offline / Manual Voice Authorization (*Manuel / Telefon Provizyonu*)
 - Restricted to users with `L3_FINANCE_MANAGER` or `FOM_DUTY_MANAGER` permission when bank lines are down or a corporate card is authorized via bank call center.
@@ -545,7 +545,7 @@ Every financial event inside `panoptes-hotel` is governed by a strict **3-Ledger
 #### B. Automated Payment-Link Reminders & Option Date Queue
 - Each unpaid deposit installment generates a tracked `DepositScheduleItem` with state: `PENDING` $\rightarrow$ `LINK_SENT` $\rightarrow$ `PARTIALLY_PAID` $\rightarrow$ `PAID` | `OVERDUE` | `WAIVED`.
 - **Automated Omni-Channel Pay-by-Link:**
-  - At `DueTimestamp - 24h` and `DueTimestamp - 2h`, Panoptes dispatches a secure, PCI-DSS compliant 3D Secure payment link (`pay.narven.com.tr/d/{token}`) via SMS, WhatsApp Business API, and Email (supporting Turkish bank installment plans / *Taksitli Ödeme* via Payten/İyzico/Garanti Virtual POS).
+  - At `DueTimestamp - 24h` and `DueTimestamp - 2h`, Panoptesh dispatches a secure, PCI-DSS compliant 3D Secure payment link (`pay.narven.com.tr/d/{token}`) via SMS, WhatsApp Business API, and Email (supporting Turkish bank installment plans / *Taksitli Ödeme* via Payten/İyzico/Garanti Virtual POS).
 - **Expired Option Queue (`Opsiyonu Dolan Rezervasyonlar`):**
   - When `NOW() > DueTimestamp + GracePeriodHours`, the reservation enters the `EXPIRED_DEPOSIT_QUEUE`.
   - For high-occupancy dates (`Occupancy > 85%`), optional auto-cancellation cancels the reservation, releases the inventory back to the availability matrix, and logs `CancelReason = DEPOSIT_EXPIRED_AUTO`. For VIPs or Groups, it alerts the Reservations Supervisor for one-click extension or cancellation.
@@ -605,7 +605,7 @@ Every financial event inside `panoptes-hotel` is governed by a strict **3-Ledger
 #### E. Travel Agent Commission Engine (IATA / TÜRSAB Compliance)
 - Supports both global and Turkish agency commission models per contract:
   1. **Net-of-Commission Billing (*Net Fiyat / Komisyon Düşülmüş Fatura*):** Agency is invoiced at the contracted net rate (or Gross minus deducted commission on the invoice face).
-  2. **Gross Billing with Commission Payout (*Brüt Tahsilat / Komisyon Faturası Karşılığı Ödeme*):** Guest or agency pays Gross Rate (`10,000 TRY`); Panoptes accrues `12%` commission (`1,200 TRY`) in the **Travel Agent Commission Payable Ledger (`320 Satıcılar / Acenta Komisyon Tahakkukları`)**. When the travel agency sends their official e-Fatura for commission, the accountant matches it against the accrued stay lines and schedules bank payout via EFT/IBAN export.
+  2. **Gross Billing with Commission Payout (*Brüt Tahsilat / Komisyon Faturası Karşılığı Ödeme*):** Guest or agency pays Gross Rate (`10,000 TRY`); Panoptesh accrues `12%` commission (`1,200 TRY`) in the **Travel Agent Commission Payable Ledger (`320 Satıcılar / Acenta Komisyon Tahakkukları`)**. When the travel agency sends their official e-Fatura for commission, the accountant matches it against the accrued stay lines and schedules bank payout via EFT/IBAN export.
   - Tracks **TÜRSAB Belge No** (for domestic Turkish agencies) and **IATA Number** (for international agencies).
 
 ---
@@ -620,16 +620,16 @@ A signature offering at Narven Termal Kasaba is an inclusive wellness package wi
 
 #### B. The Shadow Allowance Wrapper Ledger (`PackageAllowanceWrapper`)
 1. **Nightly Allowance Posting (Creation of Allowance Bucket):**
-   - When the reservation checks in (or at Night Audit depending on `PostingRhythm: POST_ON_ARRIVAL | POST_NIGHTLY`), Panoptes posts `12,000 TRY` to the Guest Folio (`Window 1`), while internally allocating:
+   - When the reservation checks in (or at Night Audit depending on `PostingRhythm: POST_ON_ARRIVAL | POST_NIGHTLY`), Panoptesh posts `12,000 TRY` to the Guest Folio (`Window 1`), while internally allocating:
      - `Room Allocation`: `8,500 TRY`
      - `F&B Half-Board Allocation`: `2,000 TRY`
      - `Spa Allowance Wrapper Liability (Shadow Bucket)`: `1,500 TRY` (`AllowanceRemaining = 1,500 TRY`).
 2. **Real-Time POS Consumption Intercept:**
    - **Scenario A (Within Allowance):** Guest receives a `1,100 TRY` Aromatherapy Massage at the Spa POS and charges it to Room 204.
-     - Panoptes intercepts the `SPA_MASSAGE` transaction code (which is in the package's `AllowedTransactionCodes` list).
+     - Panoptesh intercepts the `SPA_MASSAGE` transaction code (which is in the package's `AllowedTransactionCodes` list).
      - Because `1,100 TRY <= AllowanceRemaining (1,500 TRY)`, **zero (`0.00 TRY`)** is added to the guest's payable balance on Window 1! Instead, the charge is absorbed into the **Package Wrapper Ledger**, reducing `AllowanceRemaining` to `400 TRY` (`1,500 - 1,100`), and crediting `1,100 TRY` to Spa Department Revenue.
    - **Scenario B (Allowance Overage / *Paket Aşımı*):** Later that afternoon, the same guest buys a `900 TRY` Mud Wrap at the Spa POS.
-     - Panoptes automatically splits the single POS check into two atomic postings:
+     - Panoptesh automatically splits the single POS check into two atomic postings:
        1. **First `400 TRY`** is absorbed by the remaining Package Wrapper (`AllowanceRemaining` becomes `0.00 TRY`).
        2. **Overage `500 TRY`** (`900 - 400`) posts directly to the Guest's live Window 1 Folio as *"Spa Mud Wrap (Package Allowance Overage)"* for the guest to pay at check-out!
 3. **End-of-Day / End-of-Stay Allowance Write-Off (`Package Profit` / `Package Loss`):**
@@ -651,7 +651,7 @@ Turkish hotels face strict scrutiny from both internal owners and Ministry of Fi
 
 #### B. Turkish Tax Law (VUK / KDV) Compliance on Promotional & Comp Items
 - Configurable per property tax profile:
-  - When a POS check or room stay is closed to `ÖDENMEZ / İKRAM`, Panoptes automatically links the transaction to the **Inventory Recipe / Cost-of-Goods-Sold (COGS) Engine** (*Maliyet Muhasebesi Entegrasyonu*) so the food/beverage cost is expensed to the authorizing department's budget (`DepartmentChargeback`), and where required by Turkish tax regulations (*Emsal Bedel / Promosyon KDV*), calculates any non-deductible VAT or promotional expense classification for the ERP export (`Logo Tiger` / `Mikro` / `SAP` / `Netsis`).
+  - When a POS check or room stay is closed to `ÖDENMEZ / İKRAM`, Panoptesh automatically links the transaction to the **Inventory Recipe / Cost-of-Goods-Sold (COGS) Engine** (*Maliyet Muhasebesi Entegrasyonu*) so the food/beverage cost is expensed to the authorizing department's budget (`DepartmentChargeback`), and where required by Turkish tax regulations (*Emsal Bedel / Promosyon KDV*), calculates any non-deductible VAT or promotional expense classification for the ERP export (`Logo Tiger` / `Mikro` / `SAP` / `Netsis`).
 
 ---
 
@@ -667,15 +667,15 @@ Turkish hotels face strict scrutiny from both internal owners and Ministry of Fi
 
 #### B. Blind Cash Drop Workflow (*Kör Kasa Teslimi* — Anti-Fraud Standard)
 - **Why Blind Drop is Mandatory:** In legacy PMS software where the screen displays *"Expected Cash in Drawer: 48,350 TRY"* before the cashier closes their shift, dishonest cashiers pocket unrecorded cash overages or manipulate petty vouchers to match the displayed number.
-- **The Panoptes Blind Drop Screen:**
+- **The Panoptesh Blind Drop Screen:**
   1. When the cashier clicks `[Close Shift & Drop Cash]`, **the system hides all expected cash totals**.
   2. The cashier is presented with a **Denomination Counting Calculator** (*Kupür Sayım Ekranı*):
      - Enters physical counts of `200 TL`, `100 TL`, `50 TL`, `20 TL`, `10 TL`, `5 TL`, coins, plus physical `EUR`, `USD`, `GBP` banknotes and physical signed POS slips / Paid-Out vouchers.
   3. The cashier clicks `[Lock & Submit Blind Count]` and drops the sealed tamper-evident envelope (`DropEnvelopeBarcode`) into the smart drop safe (*Emanet/Merkez Kasa*).
   4. **Variance Calculation (`Kasa Farkı: Fazla / Noksan`):**
-     - Only *after* the count is cryptographically locked does Panoptes compare `CountedCash` vs `SystemExpectedCash`:
+     - Only *after* the count is cryptographically locked does Panoptesh compare `CountedCash` vs `SystemExpectedCash`:
        - If $\text{Variance} = 0$: Shift closes cleanly (`BALANCED`).
-       - If $\text{Variance} \ne 0$: System allows **1 Recount Attempt**. If variance persists, Panoptes automatically generates an immutable **Cashier Over/Short Entry** (`197 Sayım ve Tesellüm Noksanları` for shortages charged to cashier accountability, or `397 Sayım ve Tesellüm Fazlaları` for overages) and alerts the Income Auditor (*Gelirler Kontrolörü*).
+       - If $\text{Variance} \ne 0$: System allows **1 Recount Attempt**. If variance persists, Panoptesh automatically generates an immutable **Cashier Over/Short Entry** (`197 Sayım ve Tesellüm Noksanları` for shortages charged to cashier accountability, or `397 Sayım ve Tesellüm Fazlaları` for overages) and alerts the Income Auditor (*Gelirler Kontrolörü*).
 
 #### C. Safe Deposit Box (*Emanet Kasa*) Rental & Key Tracking
 - For VIP jewelry, high-value cash, or passports stored in physical vault boxes at Reception (`SafeBox #01–#50`):
@@ -685,7 +685,7 @@ Turkish hotels face strict scrutiny from both internal owners and Ministry of Fi
 
 ### 3.7 The Complete 20-Step Night Audit Checklist & State Machine (*Gün Sonu Devir Motoru*)
 
-At Narven Termal Kasaba, 24/7 operations (late-night arrivals, 24-hour thermal emergency desk, overnight bakery/room service) cannot freeze for 45 minutes while Night Audit runs. Panoptes executes a **Zero-Downtime Non-Blocking Audit Pipeline** controlled by an explicit 20-step state machine (`NightAuditRunID`):
+At Narven Termal Kasaba, 24/7 operations (late-night arrivals, 24-hour thermal emergency desk, overnight bakery/room service) cannot freeze for 45 minutes while Night Audit runs. Panoptesh executes a **Zero-Downtime Non-Blocking Audit Pipeline** controlled by an explicit 20-step state machine (`NightAuditRunID`):
 
 | Step | State Code | Operational Check / Automated Action | Hard Blocker vs Soft Warning | Auto-Remediation / Auditor Resolution |
 | :---: | :--- | :--- | :--- | :--- |
@@ -714,7 +714,7 @@ At Narven Termal Kasaba, 24/7 operations (late-night arrivals, 24-hour thermal e
 
 ## 4. The Master Hospitality Reporting Catalog (125 Standard Reports)
 
-To ensure `panoptes-hotel` matches and surpasses **Oracle Opera Cloud**, **ElektraWeb**, **Sedna**, and **Mews** across both international chain governance and Turkish statutory/resort operations, the platform ships with **125 standardized, exportable (PDF, XLSX, CSV, JSON API) reports** organized into 7 core domains.
+To ensure `panoptesh-hotel` matches and surpasses **Oracle Opera Cloud**, **ElektraWeb**, **Sedna**, and **Mews** across both international chain governance and Turkish statutory/resort operations, the platform ships with **125 standardized, exportable (PDF, XLSX, CSV, JSON API) reports** organized into 7 core domains.
 
 ### Category 1: Front Office, Arrivals, Departures & Guest Operations (Reports 001–022)
 
@@ -872,7 +872,7 @@ To ensure `panoptes-hotel` matches and surpasses **Oracle Opera Cloud**, **Elekt
 
 ### Category 7: Timeshare (`Devremülk / Tatil Hakkı`), RCI, Fractional & Owner Operations (Reports 113–125)
 
-Because **Narven Termal Kasaba** is Turkey's premier hybrid thermal hotel and fractional timeshare town (*Devremülk & Termal Kasaba*), `panoptes-hotel` natively integrates the 13 specialized owner and contract reports that pure hotel PMS products lack:
+Because **Narven Termal Kasaba** is Turkey's premier hybrid thermal hotel and fractional timeshare town (*Devremülk & Termal Kasaba*), `panoptesh-hotel` natively integrates the 13 specialized owner and contract reports that pure hotel PMS products lack:
 
 | # | Report Code & Name (EN / TR) | Key Columns | Primary Filters | Business & Operational Purpose |
 | :---: | :--- | :--- | :--- | :--- |
@@ -898,15 +898,15 @@ This section documents **why** the subsystems in Sections 1–4 were architected
 
 ### 5.1 Why Dual-Level Inventory Allocation (Room-Type Virtual Pool + Physical Room Assignment) is Non-Negotiable
 - **The Failure Mode in Legacy PMS:** Systems that force a physical room number (`Room 304`) to be locked at the moment an OTA reservation is created suffer from severe **Calendar Fragmentation (Tetris Lock)**. Four 2-night bookings placed inefficiently across four different rooms of the same type can block a high-value 7-night family booking, even though total room-type capacity exists. Conversely, pure room-type systems fail when a Timeshare Owner legally owns **Physical Apartment B3-204 in Period 14** or a VIP demands **Villa 12**.
-- **The Panoptes Design Decision:** By separating `RoomTypeAvailabilityLedger` (sellable virtual pool) from `PhysicalRoomAssignment` (optional until check-in, with `ASSIGNMENT_LOCK: NONE | SOFT | HARD_PAID | TIMESHARE_DEED_LOCK`), the **Auto-Defragmentation Solver** can slide soft-assigned reservations horizontally within the same room type to open contiguous 7-night lanes, while never touching deed-locked timeshare apartments or paid room-number selections.
+- **The Panoptesh Design Decision:** By separating `RoomTypeAvailabilityLedger` (sellable virtual pool) from `PhysicalRoomAssignment` (optional until check-in, with `ASSIGNMENT_LOCK: NONE | SOFT | HARD_PAID | TIMESHARE_DEED_LOCK`), the **Auto-Defragmentation Solver** can slide soft-assigned reservations horizontally within the same room type to open contiguous 7-night lanes, while never touching deed-locked timeshare apartments or paid room-number selections.
 
 ### 5.2 Why Multi-Window Folio Routing Must Support Item-Level Splitting and Package Wrappers
 - **The Failure Mode at Turkish Thermal Resorts:** Corporate and Ministry groups frequently pay for `Room + Half-Board + 1 Thermal Entry`, while the guest pays personally for `Minibar + Extra Spa Massages + Companion Upgrade`. If the PMS only supports a single folio or crude post-stay manual splitting, check-out turns into a 20-minute calculator argument at the reception desk while 40 guests wait in line behind them—and worse, when the cashier manually edits an invoice line, KDV (`10%` vs `20%`) and *Konaklama Vergisi* (`2%`) get miscalculated and rejected by GİB e-Fatura validation.
-- **The Panoptes Design Decision:** Every reservation initializes with up to 8 virtual folio windows (`W1–W8`) driven by declarative **Routing Rules** evaluated at the moment of posting, plus a **Shadow Package Allowance Wrapper** that absorbs daily spa/dining allowances up to the package cap and automatically spills only the overage onto Window 1. At check-out, Window 1 (Guest) and Window 2 (Company/Agency) are already 100% separated, tax-validated, and ready for instant one-click e-Arşiv / e-Fatura issuance.
+- **The Panoptesh Design Decision:** Every reservation initializes with up to 8 virtual folio windows (`W1–W8`) driven by declarative **Routing Rules** evaluated at the moment of posting, plus a **Shadow Package Allowance Wrapper** that absorbs daily spa/dining allowances up to the package cap and automatically spills only the overage onto Window 1. At check-out, Window 1 (Guest) and Window 2 (Company/Agency) are already 100% separated, tax-validated, and ready for instant one-click e-Arşiv / e-Fatura issuance.
 
 ### 5.3 Why the 3-Ledger Triangulation Engine (Deposit $\rightarrow$ Guest $\rightarrow$ City) Enforces Strict Accounting Separation
 - **The Failure Mode in Naive PMS Designs:** Many modern cloud PMS platforms treat a reservation as a single "shopping cart" where advance payments collected 60 days before arrival are mixed into the same ledger as in-house guest balances and post-checkout corporate receivables. In Turkey, this breaks **Tekdüzen Hesap Planı (Uniform Chart of Accounts)** integration (`340 Alınan Sipariş Avansları` vs `120 Alıcılar` vs `600 Yurtiçi Satışlar`) and makes monthly accounting reconciliation a nightmare for the CFO.
-- **The Panoptes Design Decision:**
+- **The Panoptesh Design Decision:**
   1. Money collected before check-in lives strictly in the **Advance Deposit Ledger (`340`)**.
   2. The atomic `CHECK_IN` event transfers that credit into the **Guest Ledger**, where nightly `POST_ROOM_AND_TAX` debits draw it down day by day.
   3. The atomic `CHECK_OUT` to `DIRECT_BILL` transfers the verified invoice balance into the **City Ledger (AR)** with hard credit-limit and voucher enforcement.
@@ -914,7 +914,7 @@ This section documents **why** the subsystems in Sections 1–4 were architected
 
 ### 5.4 Why KBS (Polis/Jandarma) Must Be Event-Driven at Check-In/Room-Move PLUS Audited at Night Audit
 - **The Failure Mode:** In Turkey, under **Law No. 1774 (*Kimlik Bildirme Kanunu*)**, failing to report a guest's identity to the Police or Jandarma KBS web service—or leaving a departed guest marked as "In-House" in KBS—triggers immediate, automatic administrative fines per guest during surprise inspections. Receptionists under rush-hour pressure often forget to register the second adult or child sharing a room, or swap a guest's physical room without updating KBS.
-- **The Panoptes Design Decision:**
+- **The Panoptesh Design Decision:**
   1. Check-in is **hard-blocked** until every adult and child in the room `PaxCount` has a validated `TCKimlikNo` or `PassportNo` scanned or entered.
   2. Check-in, Room Move, and Check-Out fire real-time asynchronous jobs to the KBS gateway with automatic retry queues.
   3. **Step 6 of Night Audit (`PRECHECK_KBS_SYNC_VERIFICATION`)** acts as the final legal safety net before midnight: it diffs the PMS in-house roster against the KBS acknowledged roster and forces the Night Auditor to resolve any unsent record before the business date can roll.
@@ -923,11 +923,11 @@ This section documents **why** the subsystems in Sections 1–4 were architected
 - **The Failure Mode:**
   1. **Unreleased Pre-Auths:** When a guest checks in with a credit card pre-authorization (`15,000 TRY`) and settles in cash at check-out, legacy systems close the folio locally without sending a `PREAUTH_VOID` to the bank terminal—freezing the guest's card limit for 30 days and damaging brand trust.
   2. **Exposed Expected Cash Totals:** Showing cashiers their "System Expected Cash" before they count their drawer invites skimming of cash overages and cover-ups of shortages.
-- **The Panoptes Design Decision:**
+- **The Panoptesh Design Decision:**
   - Settling a window with an alternate payment method automatically fires `PREAUTH_VOID` to the POS pinpad and prints a release confirmation slip.
   - Nightly batch **Incremental Authorization (`Ek Provizyon`)** automatically tops up card holds when RFID wristband spending rises, suspending room-charge privileges immediately if a card declines.
   - **Blind Cash Drop (`Kör Kasa Teslimi`)** hides expected drawer balances until the cashier locks their physical banknote denomination count.
 
 ### 5.6 Why Unified Hotel + Timeshare (`Devremülk`) Engine Beat Separate Siloed Systems
 - **The Failure Mode at Hybrid Resorts:** Running one software for Timeshare owners (tracking *Tapu*, *Aidat*, and Period calendars) and a separate PMS for Hotel guests forces staff to manually block and release hundreds of rooms via spreadsheets every week. Inevitably, a delinquent timeshare owner checks in without paying their *Aidat*, or a room placed into the **Owner Rental Pool (`Kiralama Havuzu`)** is double-booked by both an OTA guest and the owner's cousin.
-- **The Panoptes Design Decision:** By unifying Commercial Hotel PMS and Fractional Timeshare Management onto a single inventory, folio, wristband, and housekeeping core—backed by Reports `TS-113` through `TS-125`—Narven gains real-time single-truth inventory, automated *Aidat* check-in gatekeeping, transparent Rental Pool revenue-share accounting, and seamless changeover-day turnaround orchestration.
+- **The Panoptesh Design Decision:** By unifying Commercial Hotel PMS and Fractional Timeshare Management onto a single inventory, folio, wristband, and housekeeping core—backed by Reports `TS-113` through `TS-125`—Narven gains real-time single-truth inventory, automated *Aidat* check-in gatekeeping, transparent Rental Pool revenue-share accounting, and seamless changeover-day turnaround orchestration.

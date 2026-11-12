@@ -1,7 +1,7 @@
 # Research 025: Omniscient "God View" Executive Canvas, Tier-1 Zero-PII Departmental AI Copilot (45 Tools), Tier-2 Frontier Delta Predictive Pipeline (20 Models), and ClickHouse OLAP Star Schema
 
-**Document ID**: `PANOPTES-RES-025`  
-**Target Domain**: Panoptes Hotel & Timeshare Enterprise Platform (`panoptes-hotel`, Flagship: Narven Termal Kasaba, Bolu — 450+ Residential/Timeshare Units, 18,500+ Member Families, Ashvin Thermal SPA, Multi-Outlet F&B, Industrial Geothermal SCADA)  
+**Document ID**: `PANOPTESH-RES-025`  
+**Target Domain**: Panoptesh Hotel & Timeshare Enterprise Platform (`panoptesh-hotel`, Flagship: Narven Termal Kasaba, Bolu — 450+ Residential/Timeshare Units, 18,500+ Member Families, Ashvin Thermal SPA, Multi-Outlet F&B, Industrial Geothermal SCADA)  
 **Architectural Alignment**: `P1-J05` (PII-Stripped AI Boundary), `P1-J08` (Immutable Event Ledger & Merkle Closure), `P2-J05` (Read-Only Scoped AI Views & Human-in-the-Loop Proposal Engine), `P3-G01` (God View Real-Time Executive Telemetry)  
 
 ---
@@ -19,7 +19,7 @@ At the same time, deploying generative AI and predictive analytics in a Turkish 
 
 ```
 +-------------------------------------------------------------------------------------------------------------------+
-|                                  PANOPTES OMNISCIENT INTELLIGENCE ARCHITECTURE                                    |
+|                                  PANOPTESH OMNISCIENT INTELLIGENCE ARCHITECTURE                                    |
 +-------------------------------------------------------------------------------------------------------------------+
 |                                                                                                                   |
 |  [PostgreSQL 16 OLTP] + [SCADA/Modbus] + [Turnstiles/RFID] + [POS/KDS] + [KBS/e-Fatura Outbox]                    |
@@ -179,7 +179,7 @@ The Tier-1 Departmental Copilot runs inside the resort's private network boundar
 Every user prompt and every database text field returned to the LLM passes through a multi-stage defense wrapper:
 
 ```python
-# panoptes/ai/tier1_copilot/guardrail_wrapper.py
+# panoptesh/ai/tier1_copilot/guardrail_wrapper.py
 from typing import Any, Callable
 import re
 from pydantic import BaseModel, ValidationError
@@ -329,7 +329,7 @@ async def execute_scoped_copilot_tool(
 
 ### 3.1 The PII-Stripped Frontier Delta Architecture & Quarantined Recommendation Schema
 
-While Tier-1 handles interactive, real-time departmental queries locally, **Tier-2 (`panoptes-frontier-delta`)** runs as an automated nightly (`03:15 TRT` post-Night Audit) and pre-wave (`Cuma 06:00 TRT`) batch analytical pipeline. It extracts **pure numerical and categorical delta vectors** from ClickHouse, replacing any entity identifiers with irreversible or vault-mapped salted tokens (`HMAC-SHA256`), and executes 20 specialized machine-learning, mathematical optimization, and frontier reasoning models.
+While Tier-1 handles interactive, real-time departmental queries locally, **Tier-2 (`panoptesh-frontier-delta`)** runs as an automated nightly (`03:15 TRT` post-Night Audit) and pre-wave (`Cuma 06:00 TRT`) batch analytical pipeline. It extracts **pure numerical and categorical delta vectors** from ClickHouse, replacing any entity identifiers with irreversible or vault-mapped salted tokens (`HMAC-SHA256`), and executes 20 specialized machine-learning, mathematical optimization, and frontier reasoning models.
 
 To guarantee operational safety, Tier-2 models **never** trigger automated physical changes (such as firing a boiler, voiding a contract, or altering a recipe BOM). Every output is written into a quarantined PostgreSQL table (`ai_recommendations`) where it surfaces on the relevant department head's dashboard and God View canvas as a one-click actionable card with an explicit **Expected Financial/Operational Impact ($\Delta\text{TRY}$ or $\Delta\text{Minutes}$)**.
 
@@ -559,17 +559,17 @@ To serve both sub-100ms God View aggregations across hundreds of millions of sen
 
 ```sql
 -- =============================================================================
--- CLICKHOUSE OLAP STAR SCHEMA DDL (panoptes_olap)
+-- CLICKHOUSE OLAP STAR SCHEMA DDL (panoptesh_olap)
 -- Engine: ReplacingMergeTree / MergeTree with ZSTD & Delta Compression
 -- =============================================================================
 
-CREATE DATABASE IF NOT EXISTS panoptes_olap;
+CREATE DATABASE IF NOT EXISTS panoptesh_olap;
 
 -- -----------------------------------------------------------------------------
 -- 1. EIGHT CONFORMED DIMENSION TABLES
 -- -----------------------------------------------------------------------------
 
-CREATE TABLE panoptes_olap.dim_date_calendar
+CREATE TABLE panoptesh_olap.dim_date_calendar
 (
     date_key                UInt32,                     -- YYYYMMDD (e.g., 20261030)
     calendar_date           Date,
@@ -587,7 +587,7 @@ CREATE TABLE panoptes_olap.dim_date_calendar
 ENGINE = ReplacingMergeTree()
 ORDER BY (date_key);
 
-CREATE TABLE panoptes_olap.dim_campus_unit
+CREATE TABLE panoptesh_olap.dim_campus_unit
 (
     unit_key                UInt32,
     unit_code               LowCardinality(String),     -- e.g., 'B3-204', 'VILLA-12'
@@ -606,7 +606,7 @@ CREATE TABLE panoptes_olap.dim_campus_unit
 ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (unit_key);
 
-CREATE TABLE panoptes_olap.dim_guest_owner_cohort
+CREATE TABLE panoptesh_olap.dim_guest_owner_cohort
 (
     cohort_token_key        FixedString(64),            -- HMAC-SHA256(guest_or_owner_uuid, tenant_salt) - ZERO PII
     member_tier             LowCardinality(String),     -- 'OWNER_PLATINUM', 'OWNER_GOLD', 'RCI_EXCHANGE', 'HOTEL_TRANSIENT', 'TOUR_PROSPECT'
@@ -619,7 +619,7 @@ CREATE TABLE panoptes_olap.dim_guest_owner_cohort
 ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (cohort_token_key);
 
-CREATE TABLE panoptes_olap.dim_outlet_station
+CREATE TABLE panoptesh_olap.dim_outlet_station
 (
     outlet_key              UInt16,
     outlet_code             LowCardinality(String),     -- 'MAIN_BUFFET', 'ALACARTE_GOYNUK', 'PATISSERIE', 'ASHVIN_SPA', 'GATE_AQUA_01'
@@ -631,7 +631,7 @@ CREATE TABLE panoptes_olap.dim_outlet_station
 ENGINE = ReplacingMergeTree()
 ORDER BY (outlet_key);
 
-CREATE TABLE panoptes_olap.dim_sku_recipe_item
+CREATE TABLE panoptesh_olap.dim_sku_recipe_item
 (
     sku_item_code           LowCardinality(String),
     item_group_code         LowCardinality(String),     -- 'MEAT_RED', 'DAIRY_CHILLED', 'LINEN_TEXTILE', 'SPA_CONSUMABLE'
@@ -643,7 +643,7 @@ CREATE TABLE panoptes_olap.dim_sku_recipe_item
 ENGINE = ReplacingMergeTree()
 ORDER BY (sku_item_code);
 
-CREATE TABLE panoptes_olap.dim_staff_role_token
+CREATE TABLE panoptesh_olap.dim_staff_role_token
 (
     staff_token             FixedString(32),            -- HMAC-SHA256(employee_id, hr_salt) - ZERO PII
     department_code         LowCardinality(String),     -- 'HOUSEKEEPING', 'KITCHEN', 'FB_SERVICE', 'SPA', 'TECHNICAL', 'SALES'
@@ -654,7 +654,7 @@ CREATE TABLE panoptes_olap.dim_staff_role_token
 ENGINE = ReplacingMergeTree()
 ORDER BY (staff_token);
 
-CREATE TABLE panoptes_olap.dim_accounting_period
+CREATE TABLE panoptesh_olap.dim_accounting_period
 (
     fiscal_period_code      LowCardinality(String),     -- '2026-Q1'..'2026-Q4', '2026-FY'
     fiscal_year             UInt16,
@@ -665,7 +665,7 @@ CREATE TABLE panoptes_olap.dim_accounting_period
 ENGINE = ReplacingMergeTree()
 ORDER BY (fiscal_period_code);
 
-CREATE TABLE panoptes_olap.dim_scada_thermal_asset
+CREATE TABLE panoptesh_olap.dim_scada_thermal_asset
 (
     asset_code              LowCardinality(String),     -- 'HEX-B3-01', 'WELL-GEO-02', 'BOILER-NG-01', 'CHILLER-MEAT-01'
     asset_category          LowCardinality(String),     -- 'PLATE_HEX', 'GEOTHERMAL_WELL', 'PEAKING_BOILER', 'COLDROOM_EVAP'
@@ -681,7 +681,7 @@ ORDER BY (asset_code);
 -- -----------------------------------------------------------------------------
 
 -- FACT 1: Folio Postings & Immutable Financial Ledger Entries
-CREATE TABLE panoptes_olap.fact_folio_postings
+CREATE TABLE panoptesh_olap.fact_folio_postings
 (
     posting_id              UUID,
     posting_timestamp       DateTime64(3, 'Europe/Istanbul'),
@@ -709,7 +709,7 @@ ORDER BY (business_date_key, outlet_key, transaction_type, posting_id)
 SETTINGS index_granularity = 8192;
 
 -- FACT 2: Unit Night Occupancy, Turnover SLA & Energy Normalization
-CREATE TABLE panoptes_olap.fact_unit_night_occupancy
+CREATE TABLE panoptesh_olap.fact_unit_night_occupancy
 (
     business_date_key       UInt32,
     unit_key                UInt32,
@@ -738,7 +738,7 @@ PARTITION BY intDiv(business_date_key, 100)
 ORDER BY (business_date_key, unit_key);
 
 -- FACT 3: POS Item Sales, KDS Station Latency & Open-Buffet Pacing
-CREATE TABLE panoptes_olap.fact_pos_item_sales
+CREATE TABLE panoptesh_olap.fact_pos_item_sales
 (
     pos_line_id             UUID,
     sale_timestamp          DateTime64(3, 'Europe/Istanbul'),
@@ -768,7 +768,7 @@ PARTITION BY toYYYYMM(sale_timestamp)
 ORDER BY (business_date_key, outlet_key, meal_period, sku_item_code, pos_line_id);
 
 -- FACT 4: WMS Lot Movements, Cold-Chain FEFO & Recipe Depletion
-CREATE TABLE panoptes_olap.fact_wms_lot_movements
+CREATE TABLE panoptesh_olap.fact_wms_lot_movements
 (
     movement_id             UUID,
     movement_timestamp      DateTime64(3, 'Europe/Istanbul'),
@@ -789,7 +789,7 @@ PARTITION BY toYYYYMM(movement_timestamp)
 ORDER BY (business_date_key, warehouse_zone_code, sku_item_code, movement_timestamp);
 
 -- FACT 5: Ashvin SPA Appointments, Therapist Utilization & Aile Banyosu Turnover
-CREATE TABLE panoptes_olap.fact_spa_appointments
+CREATE TABLE panoptesh_olap.fact_spa_appointments
 (
     appointment_id          UUID,
     scheduled_start_ts      DateTime64(0, 'Europe/Istanbul'),
@@ -813,7 +813,7 @@ PARTITION BY toYYYYMM(scheduled_start_ts)
 ORDER BY (business_date_key, spa_room_or_suite_code, scheduled_start_ts, appointment_id);
 
 -- FACT 6: RFID Wristband, Turnstile Taps & LPR Gate Telemetry
-CREATE TABLE panoptes_olap.fact_turnstile_taps
+CREATE TABLE panoptesh_olap.fact_turnstile_taps
 (
     tap_event_id            UUID,
     tap_timestamp           DateTime64(3, 'Europe/Istanbul') CODEC(DoubleDelta, ZSTD(1)),
@@ -832,7 +832,7 @@ PARTITION BY toYYYYMM(tap_timestamp)
 ORDER BY (business_date_key, gate_hardware_code, tap_timestamp);
 
 -- FACT 7: Operational Crumbs, Workflow SLA Latency & SCADA Anomaly Spans
-CREATE TABLE panoptes_olap.fact_crumbs_latency
+CREATE TABLE panoptesh_olap.fact_crumbs_latency
 (
     crumb_id                UUID,
     event_timestamp         DateTime64(3, 'Europe/Istanbul') CODEC(DoubleDelta, ZSTD(1)),
@@ -860,7 +860,7 @@ ORDER BY (business_date_key, department_code, workflow_type, event_timestamp);
 
 In Turkish hospitality and timeshare accounting (governed by VUK — *Vergi Usul Kanunu*, e-Defter, and independent external audits), financial periods cannot be left wide open to silent backdated row mutations (`UPDATE`/`DELETE`), nor can they be locked so rigidly on Day 1 of the new month that legitimate late vendor invoices (e.g., municipal water, natural gas adjustment bills, bank chargebacks, or Certified Public Accountant / *YMM* quarterly tax accruals) cannot be recorded.
 
-Panoptes resolves this via a two-stage **Temporal Cushion & Cryptographic Merkle Seal Architecture**:
+Panoptesh resolves this via a two-stage **Temporal Cushion & Cryptographic Merkle Seal Architecture**:
 
 ```
 +----------------------------------------------------------------------------------------------------------+
@@ -1060,7 +1060,7 @@ SELECT
     )))                                                                 AS ordered_period_digest
 FROM (
     SELECT fiscal_period_code, gross_amount_try, voucher_adjustment_type, row_sha256_hash
-    FROM panoptes_olap.fact_folio_postings
+    FROM panoptesh_olap.fact_folio_postings
     WHERE fiscal_period_code = '2026-Q3'
     ORDER BY business_date_key ASC, posting_timestamp ASC, posting_id ASC
 )

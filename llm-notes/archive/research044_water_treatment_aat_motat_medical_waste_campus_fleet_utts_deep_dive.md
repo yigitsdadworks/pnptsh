@@ -100,7 +100,7 @@ CREATE TABLE ops_campus_fleet_vehicles (
 
 ## 6. Environmental ESG, Medical Waste (`MoTAT`), Wastewater (`AAT`) & Campus Fleet Competitor Matrix (35+ Capabilities)
 
-| Capability / Feature | EarthCheck / GreenView | Samsara / Geotab Fleet | Turkish Hospital HBYS (Tıbbi Atık) | ElektraWeb | Panoptes Environmental, `AAT` & Fleet Engine |
+| Capability / Feature | EarthCheck / GreenView | Samsara / Geotab Fleet | Turkish Hospital HBYS (Tıbbi Atık) | ElektraWeb | Panoptesh Environmental, `AAT` & Fleet Engine |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **1. Bluetooth Scale 8-Stream *Sıfır Atık* Weighing & QR Tagging** | Manual Input | No | Medical Only | No | **Native (`Connected Floor Scale + Origin Dept QR`)** |
 | **2. Ministry of Environment *ECBS / MoTAT* API (`18 01 03*` & `20 01 25`)** | No | No | Medical Only | No | **Native (`Medical + Waste Oil + Hazardous Drums`)** |
@@ -122,7 +122,7 @@ CREATE TABLE ops_campus_fleet_vehicles (
 2. **Expected Waste Oil Recovery (`65%–78%` after food absorption & evaporation):**
    $$\text{ExpectedWasteOil}_{\min} = 1,104\text{ kg} \times 0.65 = 717.6\text{ kg}$$
 3. **MoTAT Barrel Weighing:** Every Friday, used oil is drained from deep fryers into sealed 50 kg blue HDPE drums and weighed on the Environmental Center scale (`env_waste_motat_manifests`).
-4. **Illicit Resale / Sink-Dumping Detection:** If November's weighed `EWC 20 01 25` barrels total only `510 kg` (`46.2% < 65%`), Panoptes automatically triggers an **ISO 14001 Environmental DÖF (`EXEC-06`)** to investigate whether kitchen staff poured hot oil down floor drains (risking `AAT` biological membrane fouling!) or illicitly diverted barrels.
+4. **Illicit Resale / Sink-Dumping Detection:** If November's weighed `EWC 20 01 25` barrels total only `510 kg` (`46.2% < 65%`), Panoptesh automatically triggers an **ISO 14001 Environmental DÖF (`EXEC-06`)** to investigate whether kitchen staff poured hot oil down floor drains (risking `AAT` biological membrane fouling!) or illicitly diverted barrels.
 
 ### 7.2 Bolu Winter Fleet Readiness & `UTTS` Diesel Generator/Tractor Reconciliation
 * **Snowplow & Salt Tractor (`L / Engine Hour`) Audit:**
@@ -163,7 +163,7 @@ $$;
 
 ## 9. Environmental, Wastewater (`AAT`), *MoTAT* Hazardous Waste & Campus Fleet Competitor Matrix (30+ Capabilities)
 
-| Capability / Feature | Generic Fleet GPS (Arvento / Mobiliz) | Standalone SCADA (Siemens WinCC) | Çevre Bakanlığı *EÇBS / MoTAT* Portal | ElektraWeb / Protel PMS | Panoptes Environmental & Fleet Engine |
+| Capability / Feature | Generic Fleet GPS (Arvento / Mobiliz) | Standalone SCADA (Siemens WinCC) | Çevre Bakanlığı *EÇBS / MoTAT* Portal | ElektraWeb / Protel PMS | Panoptesh Environmental & Fleet Engine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **1. Real-Time `AAT` Biological Wastewater (`COD`, `BOD5`, `TSS`, `pH`, `DO`) Telemetry** | No | Raw PLC Tags | Manual Monthly Entry | No | **Native (`OPS-10` Live SCADA + `SKKY Table 21` Auto-Interlock)** |
 | **2. Automatic Treated-Effluent Diversion (`Irrigation vs. Emergency Buffer Basin`)** | No | PLC Only | No | No | **Native (`Auto-Closes Landscape Irrigation Valve if COD > 90 mg/L`)** |
@@ -201,7 +201,7 @@ $$\text{Carbon}_{\text{Total}} = \underbrace{\sum_f \left(\text{Fuel}_f \times E
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES OPS-10 / OPS-09 : ENVIRONMENTAL (AAT & MoTAT) & 45-VEHICLE CAMPUS FLEET (UTTS) COMMAND                      |
+| PANOPTESH OPS-10 / OPS-09 : ENVIRONMENTAL (AAT & MoTAT) & 45-VEHICLE CAMPUS FLEET (UTTS) COMMAND                      |
 | Date: 18 Jan 2026 (Bolu Winter Regime: ACTIVE -3.5°C) | AAT Status: GREEN (SKKY Table 21 Compliant) | MoTAT: 0 Alerts|
 +----------------------------------------------------------------------------------------------------------------------+
 | [A] WASTEWATER TREATMENT PLANT (AAT - 1,400 m3/day MBR) & LANDSCAPE IRRIGATION REUSE                                 |

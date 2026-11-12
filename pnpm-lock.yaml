@@ -41,25 +41,25 @@ importers:
 
   apps/edge-api-server:
     dependencies:
-      '@panoptes/connector-logo-rest':
+      '@panoptesh/connector-logo-rest':
         specifier: workspace:*
         version: link:../../packages/connector-logo-rest
-      '@panoptes/connector-ota-santsg':
+      '@panoptesh/connector-ota-santsg':
         specifier: workspace:*
         version: link:../../packages/connector-ota-santsg
-      '@panoptes/connector-tr-statutory':
+      '@panoptesh/connector-tr-statutory':
         specifier: workspace:*
         version: link:../../packages/connector-tr-statutory
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -81,10 +81,10 @@ importers:
 
   apps/edge-lan-hardware-service:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -103,13 +103,13 @@ importers:
 
   apps/guest-owner-superapp:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -131,10 +131,10 @@ importers:
 
   apps/pci-tokenization-vault:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -153,28 +153,28 @@ importers:
 
   apps/pos-kds-terminal:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/edge-api-server':
+      '@panoptesh/edge-api-server':
         specifier: workspace:*
         version: link:../edge-api-server
-      '@panoptes/edge-lan-hardware-service':
+      '@panoptesh/edge-lan-hardware-service':
         specifier: workspace:*
         version: link:../edge-lan-hardware-service
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
-      '@panoptes/station-usb-bridge':
+      '@panoptesh/station-usb-bridge':
         specifier: workspace:*
         version: link:../station-usb-bridge
-      '@panoptes/ui':
+      '@panoptesh/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       decimal.js:
@@ -196,13 +196,13 @@ importers:
 
   apps/staff-mobile-pwa:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -224,10 +224,10 @@ importers:
 
   apps/station-usb-bridge:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
       decimal.js:
@@ -246,25 +246,25 @@ importers:
 
   apps/web-enterprise:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/edge-api-server':
+      '@panoptesh/edge-api-server':
         specifier: workspace:*
         version: link:../edge-api-server
-      '@panoptes/elektra-cutover-cli':
+      '@panoptesh/elektra-cutover-cli':
         specifier: workspace:*
         version: link:../../tools/elektra-cutover-cli
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
-      '@panoptes/ui':
+      '@panoptesh/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       decimal.js:
@@ -286,13 +286,13 @@ importers:
 
   packages/connector-logo-rest:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -314,13 +314,13 @@ importers:
 
   packages/connector-ota-santsg:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -342,13 +342,13 @@ importers:
 
   packages/connector-tr-statutory:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -370,7 +370,7 @@ importers:
 
   packages/contracts:
     dependencies:
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       zod:
@@ -389,10 +389,10 @@ importers:
 
   packages/db:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -414,13 +414,13 @@ importers:
 
   packages/domain:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../db
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -461,16 +461,16 @@ importers:
 
   packages/ui:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../db
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../kernel
       decimal.js:
@@ -489,16 +489,16 @@ importers:
 
   tools/elektra-cutover-cli:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/db':
+      '@panoptesh/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
     devDependencies:
@@ -517,13 +517,13 @@ importers:
 
   tools/hil-hardware-simulators:
     dependencies:
-      '@panoptes/contracts':
+      '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@panoptes/domain':
+      '@panoptesh/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@panoptes/kernel':
+      '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
     devDependencies:

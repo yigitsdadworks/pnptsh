@@ -1,4 +1,4 @@
-# PANOPTES HOSPITALITY & RESORT ENTERPRISE PLATFORM
+# PANOPTESH HOSPITALITY & RESORT ENTERPRISE PLATFORM
 ## Step 5: Engineering Implementation Blueprint, Zero-Duplication Monorepo Stack, Edge HA Replication, Digital-Twin Test Harness & `ElektraWeb` Cutover Playbook
 
 > **Architectural Scope of Step 5:**
@@ -6,16 +6,16 @@
 
 ---
 
-## 1. Zero-Duplication Monorepo Architecture & Proven `Panoptes` Runtime Stack
+## 1. Zero-Duplication Monorepo Architecture & Proven `Panoptesh` Runtime Stack
 
-To keep development fast, deterministic, and strictly compliant with disk-efficiency rules (`hardlinked PNPM store + APFS-cloned Astral uv environments + centralized Playwright Chromium`), the entire Panoptes Hospitality platform adopts the proven, battle-tested **`Panoptes` (`app-alpha`) PNPM + Turborepo Monorepo Stack**:
+To keep development fast, deterministic, and strictly compliant with disk-efficiency rules (`hardlinked PNPM store + APFS-cloned Astral uv environments + centralized Playwright Chromium`), the entire Panoptesh Hospitality platform adopts the proven, battle-tested **`Panoptesh` (`app-alpha`) PNPM + Turborepo Monorepo Stack**:
 
 ```text
-panoptes-hotel/
+panoptesh-hotel/
 ├── pnpm-workspace.yaml                 # pnpm@9.15.4 (package-import-method = clone-or-copy, 0 KB duplicate node_modules)
 ├── turbo.json                          # turbo@^2.4.2 incremental build, typecheck, lint & test pipeline
 ├── scripts/
-│   ├── with-test-db.mjs                # Ephemeral test database runner (strictly asserts current_database() == panoptes_test)
+│   ├── with-test-db.mjs                # Ephemeral test database runner (strictly asserts current_database() == panoptesh_test)
 │   └── rebuild-test-db.mjs             # Rebuilds schema + executes packages/db/src/apply-constraints.ts
 ├── apps/
 │   ├── web-enterprise/                 # Next.js 15.1.7 (App Router) + React 19: 129 Workspaces + 63 Drawers (Desktop, Reception, Back-Office)
@@ -27,11 +27,11 @@ panoptes-hotel/
 │   ├── station-usb-bridge/             # Per-Workstation Localhost Bridge (VLAN 20 Reception/Spa PCs): USB Kale Kilit, USB MIFARE, USB-HID OCR
 │   └── pci-tokenization-vault/         # Isolated zero-middleman PCI-DSS container for OTA VCC & card tokenization (PMS-11)
 ├── packages/
-│   ├── contracts/                      # @panoptes/contracts: zod@^3.24.2 input/output schemas & canonical 192-Screen SCREEN_CATALOGUE
-│   ├── db/                             # @panoptes/db: PostgreSQL 16+ schema (153 tables: 79 in Part 1 [Section 1 = 24 tables] + 74 in Part 2), replicaPrisma (ai_copilot_ro), primaryPrisma (ai_stage_writer) & src/apply-constraints.ts
-│   ├── kernel/                         # @panoptes/kernel: decimal.js@^10.5.0 Money/Quantity wrappers, actionRegistry, can() RBAC/ABAC & KVKK PII registry
-│   ├── domain/                         # @panoptes/domain: 7 Core Engines + Step 7 Dual-Plane Intelligence (PanoptesPlaneService, MetricRegistry, ThreeMargins)
-│   ├── ui/                             # @panoptes/ui: React 19 + Radix UI + TanStack Table/Virtual + ECharts 6 + cmdk + Hospitality Kit
+│   ├── contracts/                      # @panoptesh/contracts: zod@^3.24.2 input/output schemas & canonical 192-Screen SCREEN_CATALOGUE
+│   ├── db/                             # @panoptesh/db: PostgreSQL 16+ schema (153 tables: 79 in Part 1 [Section 1 = 24 tables] + 74 in Part 2), replicaPrisma (ai_copilot_ro), primaryPrisma (ai_stage_writer) & src/apply-constraints.ts
+│   ├── kernel/                         # @panoptesh/kernel: decimal.js@^10.5.0 Money/Quantity wrappers, actionRegistry, can() RBAC/ABAC & KVKK PII registry
+│   ├── domain/                         # @panoptesh/domain: 7 Core Engines + Step 7 Dual-Plane Intelligence (PanopteshPlaneService, MetricRegistry, ThreeMargins)
+│   ├── ui/                             # @panoptesh/ui: React 19 + Radix UI + TanStack Table/Virtual + ECharts 6 + cmdk + Hospitality Kit
 │   ├── connector-logo-rest/            # 2-Way Logo REST API client (idempotent AUXIL_CODE/DOC_NUMBER push + bank-wire/overhead/advance pull)
 │   ├── connector-ota-santsg/           # Native 2-Way Channel Manager (Booking, Expedia, Airbnb, Hotelbeds, SAN TSG, ETS, Jolly, Setur)
 │   └── connector-tr-statutory/         # EGM/Jandarma KBS (dual endpoint), Special Integrator UBL-TR 1.2 (e-Fatura/e-Arsiv/e-Irsaliye/e-Adisyon), IYS
@@ -45,17 +45,17 @@ panoptes-hotel/
     └── hil-hardware-simulators/        # Software emulators for Logo REST API, Kale Kilit Encoder, GMP-3 YN OKC, KBS & OTA webhooks
 ```
 
-### 1.1 Standardized `Panoptes` Technology Stack & Pinned Versions
-To maximize reliability and code reuse across the Panoptes ecosystem, `panoptes-hotel` standardizes on the exact production-proven library set from `/Desktop/Panoptes/app-alpha`:
+### 1.1 Standardized `Panoptesh` Technology Stack & Pinned Versions
+To maximize reliability and code reuse across the Panoptesh ecosystem, `panoptesh-hotel` standardizes on the exact production-proven library set from `__PROTECTED_DESKTOP_PANOPTESH_MFG__/app-alpha`:
 
-| Layer | Package / Tool | Version | Architectural Role in `panoptes-hotel` |
+| Layer | Package / Tool | Version | Architectural Role in `panoptesh-hotel` |
 | :--- | :--- | :--- | :--- |
 | **Package & Build** | `pnpm` + `turbo` + `typescript` | `9.15.4` / `^2.4.2` / `^5.7.3` | Zero-duplication `clone-or-copy` hardlinked package store, incremental workspace build graph, and strict TypeScript compilation. |
 | **Web & UI Runtime** | `next` + `react` + `tailwindcss` | `15.1.7` / `19.0.0` / `^4.0.6` | App Router UI (`129 Workspaces + 63 Drawers`), React 19 concurrent transitions, and Tailwind v4 zero-runtime styling. |
-| **High-Density UI Kit (`@panoptes/ui`)** | `@radix-ui/*` + `@tanstack/react-table` + `@tanstack/react-virtual` + `echarts` + `cmdk` | `^8.21.2` / `^3.13.2` / `^6.1.0` / `^1.1.1` | 60fps virtualized rendering for the 500+ unit `PMS-01` Tape Chart, `PMS-12` 365-day rate grid, `SPA-01` 5D Gantt, `N`-Window Folio Studio, and `Cmd/Ctrl+K` instant jumper. |
+| **High-Density UI Kit (`@panoptesh/ui`)** | `@radix-ui/*` + `@tanstack/react-table` + `@tanstack/react-virtual` + `echarts` + `cmdk` | `^8.21.2` / `^3.13.2` / `^6.1.0` / `^1.1.1` | 60fps virtualized rendering for the 500+ unit `PMS-01` Tape Chart, `PMS-12` 365-day rate grid, `SPA-01` 5D Gantt, `N`-Window Folio Studio, and `Cmd/Ctrl+K` instant jumper. |
 | **API & Client State** | `@trpc/server` + `@trpc/react-query` + `@tanstack/react-query` + `zustand` + `react-hook-form` | `^11.0.0` / `^5.66.0` / `^5.0.3` / `^7.54.2` | End-to-end type-safe RPC mutations/queries, optimistic local LAN updates (`< 2 ms`), terminal state persistence, and schema-validated forms (`@hookform/resolvers`). |
-| **Kernel & Fixed-Point Math (`@panoptes/kernel`)** | `decimal.js` + `zod` | `^10.5.0` / `^3.24.2` | Fixed-point `Money` (`NUMERIC(18,4)`) & `Quantity` (`NUMERIC(18,6)`) wrappers (`Round-Half-Even`), `actionRegistry`, `can(actor, action)` ABAC/Maker-Checker evaluator, and `registeredPiiFields` (`KVKK` crypto-shredding registry). |
-| **Database & Constraint Engine (`@panoptes/db`)** | `PostgreSQL 16+` + `prisma` + `pg` + `src/apply-constraints.ts` | `^6.5.0` / `^8.13.3` | Schema migrations + automated post-migration execution of `apply-constraints.ts` (defining immutable RFC 9562 `pg_uuidv7()` helper function, creating isolated roles `ai_view_definer` [`NOLOGIN NOBYPASSRLS`], `ai_copilot_ro` [replica `SELECT` on `ai_ro_*` views], `ai_stage_writer` [primary `stage_ai_action_proposal()` execution], and `metric_eval_ro` [2s timeout], `btree_gist`, `pg_trgm`, `unaccent`, `vector`, `pgcrypto`, non-superuser `app_user` privilege lockdowns, `<table_name>_append_only` triggers, `EXCLUDE USING gist` range locks, and enabling `FORCE ROW LEVEL SECURITY` with `NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`). |
+| **Kernel & Fixed-Point Math (`@panoptesh/kernel`)** | `decimal.js` + `zod` | `^10.5.0` / `^3.24.2` | Fixed-point `Money` (`NUMERIC(18,4)`) & `Quantity` (`NUMERIC(18,6)`) wrappers (`Round-Half-Even`), `actionRegistry`, `can(actor, action)` ABAC/Maker-Checker evaluator, and `registeredPiiFields` (`KVKK` crypto-shredding registry). |
+| **Database & Constraint Engine (`@panoptesh/db`)** | `PostgreSQL 16+` + `prisma` + `pg` + `src/apply-constraints.ts` | `^6.5.0` / `^8.13.3` | Schema migrations + automated post-migration execution of `apply-constraints.ts` (defining immutable RFC 9562 `pg_uuidv7()` helper function, creating isolated roles `ai_view_definer` [`NOLOGIN NOBYPASSRLS`], `ai_copilot_ro` [replica `SELECT` on `ai_ro_*` views], `ai_stage_writer` [primary `stage_ai_action_proposal()` execution], and `metric_eval_ro` [2s timeout], `btree_gist`, `pg_trgm`, `unaccent`, `vector`, `pgcrypto`, non-superuser `app_user` privilege lockdowns, `<table_name>_append_only` triggers, `EXCLUDE USING gist` range locks, and enabling `FORCE ROW LEVEL SECURITY` with `NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`). |
 | **Auth & Localization** | `better-auth` + `next-intl` | `^1.1.18` / `^3.26.3` | Multi-tenant session management, `< 200 ms` `F12 / Alt+S` mTLS terminal badge/PIN switching, and `TR / EN / DE / RU` localization. |
 | **Durable Sagas & Docs** | `inngest` + `pdfmake` + `exceljs` | `^3.30.0` / `0.3.11` / `4.4.0` | Durable multi-step sagas (`GMP-3`, `GİB+Logo`, `Kale Kilit`, `CAYMA_AFTER_UNLOCK`, 15-min Downtime Pack generator), statutory PDF contracts (`TS-03`, `Gider Pusulası`), and `.xlsx` financial exports (`EXEC-08`). |
 | **Verification & E2E** | `vitest` + `@playwright/test` + `Astral uv` | `^2.1.8` / `^1.63.0` | Unit/property tests, AST & DB gate suite (`pnpm gate`), centralized Chromium E2E tests (`$PLAYWRIGHT_BROWSERS_PATH`), and APFS-cloned Python cutover CLI (`UV_LINK_MODE="clone"`). |
@@ -69,7 +69,7 @@ To maximize reliability and code reuse across the Panoptes ecosystem, `panoptes-
 3. **Data Migration, Analytics & Max-Flow Solver Scripts (`Astral uv` Only):**
    * Any Python utility in `tools/elektra-cutover-cli` runs via `uv run` with `UV_LINK_MODE="clone"`.
 4. **Mandatory Pre-Commit & CI Gate (`pnpm gate`):**
-   * Runs `scripts/with-test-db.mjs` (`verifying current_database() == panoptes_test` and running `packages/db/src/apply-constraints.ts`), followed by `tests/arch/arch.test.ts` (**Arch Rule 1:** `@panoptes/kernel` never imports `@panoptes/domain`; **Arch Rule 2:** domain modules import peers only via index entrypoints; **Arch Rule 4:** zero `Float` fields in schema; **Arch Rule 5 & 6:** bans `Number(x.amount)`, `parseFloat(x.value)`, `+x.price`, and raw `+ - * /` on `Money`/`Quantity`; 100% `SCREEN_CATALOGUE` & `registeredPiiFields` registration) and `tests/db_enforcement.test.ts` (proving `app_user` cannot `UPDATE/DELETE` immutable ledger rows or bypass `GiST` exclusion constraints).
+   * Runs `scripts/with-test-db.mjs` (`verifying current_database() == panoptesh_test` and running `packages/db/src/apply-constraints.ts`), followed by `tests/arch/arch.test.ts` (**Arch Rule 1:** `@panoptesh/kernel` never imports `@panoptesh/domain`; **Arch Rule 2:** domain modules import peers only via index entrypoints; **Arch Rule 4:** zero `Float` fields in schema; **Arch Rule 5 & 6:** bans `Number(x.amount)`, `parseFloat(x.value)`, `+x.price`, and raw `+ - * /` on `Money`/`Quantity`; 100% `SCREEN_CATALOGUE` & `registeredPiiFields` registration) and `tests/db_enforcement.test.ts` (proving `app_user` cannot `UPDATE/DELETE` immutable ledger rows or bypass `GiST` exclusion constraints).
 
 ---
 
@@ -89,7 +89,7 @@ flowchart TB
         EdgePri <-->|"mTLS WebSocket / Localhost WSS"| USBBridge
     end
 
-    subgraph CloudPlane["Panoptes Cloud Plane (TR Region — KVKK Art. 9 Compliant)"]
+    subgraph CloudPlane["Panoptesh Cloud Plane (TR Region — KVKK Art. 9 Compliant)"]
         CloudAPI["Cloud CRS, Direct IBE (WEB-01)\n& Native Channel Manager (PMS-11)"]
         PCIVault["Self-Hosted Isolated\nPCI-DSS Vault (tok_vcc_...)"]
         CloudDB["Cloud PostgreSQL 16\nMulti-Property Replica & BI"]
@@ -133,7 +133,7 @@ To deliver a complete, exceeding `ElektraWeb` replacement without circular depen
 
 | Milestone | Core Modules & Engines Built | Key Screens Unlocked |
 | :--- | :--- | :--- |
-| **Milestone 1: Core Backbone, Multi-VKN, Golden Profile, Staff `SGK` Gate & 2-Way `Logo REST API` Bridge** | PostgreSQL 16+ schema & `@panoptes/db` `apply-constraints.ts` (`Step 4A`), Multi-VKN registry, Two-Tier Policy Toggles (`Engine 7`), Crypto-Shredding Audit (`EXEC-05`), Golden Profile (`Engine 2`), foundational `hr_employee_operational_card` (`SGK İşe Giriş` pre-shift gate for all operational tables), Phase-1 `elektra-cutover-cli` Master Crosswalk Importer, and Bidirectional `Logo REST API` Bridge (`Engine 6`: idempotent `AUXIL_CODE/DOC_NUMBER` push + bank-wire/overhead/advance pull). | `EXEC-03..07`, `EXEC-10` *(Phase-1 Master Import)*, `EXEC-11`, `EXEC-14`, `PMS-09`, `FIN-01`, `FIN-02`, `FIN-15`, `HR-01` |
+| **Milestone 1: Core Backbone, Multi-VKN, Golden Profile, Staff `SGK` Gate & 2-Way `Logo REST API` Bridge** | PostgreSQL 16+ schema & `@panoptesh/db` `apply-constraints.ts` (`Step 4A`), Multi-VKN registry, Two-Tier Policy Toggles (`Engine 7`), Crypto-Shredding Audit (`EXEC-05`), Golden Profile (`Engine 2`), foundational `hr_employee_operational_card` (`SGK İşe Giriş` pre-shift gate for all operational tables), Phase-1 `elektra-cutover-cli` Master Crosswalk Importer, and Bidirectional `Logo REST API` Bridge (`Engine 6`: idempotent `AUXIL_CODE/DOC_NUMBER` push + bank-wire/overhead/advance pull). | `EXEC-03..07`, `EXEC-10` *(Phase-1 Master Import)*, `EXEC-11`, `EXEC-14`, `PMS-09`, `FIN-01`, `FIN-02`, `FIN-15`, `HR-01` |
 | **Milestone 2: Lock-Off `DAG`, `RMS`, CRS, TO *Fiyat Kontrol*, Front Office, AR/*Kur Farkı* & `Kale Kilit`** | Lock-Off `DAG` Bipartite Max-Flow Solver (`Engine 3`), Completed-Month Child Pricing (`0..215m`, `Engine 4`), Double-Entry `N`-Window Folio (`1 Window = 1 Seller VKN`, `Engine 1`), `station-usb-bridge` (`Kale Kilit` + MIFARE encoder + OCR), Dual `KBS` (`EGM / Jandarma`) outbox, Zero-Downtime Night Audit, B2B City Ledger AR, Gross-Bucket *Kur Farkı* (`FIN-05`), and OTA/Agency Statement Recon (`FIN-12`). | `PMS-01-CFG`, `PMS-01..10-IA`, `PMS-12..17`, `SLS-01..02`, `FIN-03..12`, `GX-01`, `GX-10..13`, `OPS-03A/B` |
 | **Milestone 3: Deeded *Devremülk*, `TKHK` 14-Day Lock, *Nama Yazılı Senet* & Dual HOA** | *Dönem Takvimi* generator, dual integer rational share math (`period_co_owner` vs. `tapu_unit_share`), Notary/*WebTapu* pack (`KMK Art. 59 >= 15d`), `TKHK Art. 50` 14-day cooling-off lock (`+ CAYMA_AFTER_UNLOCK`), `TKHK Art. 4(5)` *Nama Yazılı Senet* vault & `Art. 19` acceleration, Dual HOA *Aidat*, Assembly Voting (`TS-06`), and Rental Pool Tri-Party *Aidat Mahsup* (`GMSİ vs. Ticari Kazanç`). | `TS-01..08B`, `TS-09`, `TS-10..14`, `APP-04` |
 | **Milestone 4: Multi-Concept Touch POS, Course-Paced KDS, Butchery & `FEFO / Weighted-Avg` WMS** | Closed-Loop Recipe BOM & `AvT` Engine, Per-PLU `KDV` (`1%/10%/20%`) & `TAPDK` Guard, Atomic Edge Wristband Wallet (`+ 250 TRY Offline Escrow`), `GMP-3 YN ÖKC` & `e-Adisyon`, Course-Paced KDS (`pos_kds_ticket_state`), Butchery market-value yield, `FEFO` physical picking + Moving Weighted Average valuation, and Blind Receiving & 3-Way Match (`FIN-13`). | `FNB-01..14`, `WMS-01A..13`, `FIN-13`, `FIN-14` |
@@ -147,7 +147,7 @@ To deliver a complete, exceeding `ElektraWeb` replacement without circular depen
 Before deploying any build to Narven's staging environment, the automated test suite (`pnpm gate` + `tools/hil-hardware-simulators`) verifies 100% of statutory, architectural, and mathematical invariants locally:
 
 1. **Static AST & Database Enforcement Gate (`tests/arch/arch.test.ts` & `tests/db_enforcement.test.ts`):**
-   * Verifies zero `Float` columns, zero `Number()`/`parseFloat()` coercions on financial/inventory fields, strict `@panoptes/kernel` vs. `@panoptes/domain` boundary rules, 100% `SCREEN_CATALOGUE` (`192 screens`) and `registeredPiiFields` coverage, `app_user` `UPDATE/DELETE` revocation on append-only ledgers, and `GiST` exclusion constraint enforcement.
+   * Verifies zero `Float` columns, zero `Number()`/`parseFloat()` coercions on financial/inventory fields, strict `@panoptesh/kernel` vs. `@panoptesh/domain` boundary rules, 100% `SCREEN_CATALOGUE` (`192 screens`) and `registeredPiiFields` coverage, `app_user` `UPDATE/DELETE` revocation on append-only ledgers, and `GiST` exclusion constraint enforcement.
 2. **Mathematical Invariant Property Tests (`packages/domain/__tests__`):**
    * **Lock-Off Bipartite Max-Flow Test (`Engine 3`):** Generates 10,000 random overlapping combinations of assigned and unassigned `Parent Suite`, `Child A`, and `Child B` bookings across 30-day horizons and proves `Sellable(Parent)` never exceeds physical coupled pairs.
    * **Contiguous Completed-Month Clamping Test (`Engine 4`):** Tests every leap-year (`Feb 29`) and month-end (`Jan 31, Mar 31, May 31`) birthdate against `ARRIVAL_DATE`, `BOOKING_DATE`, and `EACH_STAY_NIGHT` contract rules across `0..215` months (`including single_adult_override`).
@@ -165,11 +165,11 @@ Before deploying any build to Narven's staging environment, the automated test s
 
 ## 5. Alpha Shadow-Replay & Overnight Beta Cutover Runbook at Narven (`EXEC-10`)
 
-Per founder directive, **`ElektraWeb` will not run side-by-side forever**: Panoptes is validated during **Alpha (`Shadow-Replay Parity Mode`)** and takes over 100% of live operations on **Beta Cutover Night**.
+Per founder directive, **`ElektraWeb` will not run side-by-side forever**: Panoptesh is validated during **Alpha (`Shadow-Replay Parity Mode`)** and takes over 100% of live operations on **Beta Cutover Night**.
 
 ### Phase A: Alpha Shadow-Replay Verification (`T-30 Days to T-1 Day`)
 1. **Master Crosswalk Freeze:** `EXEC-10` imports Narven's `ElektraWeb` room/villa topology (`mapping Lock-Off DAG pairs`), B2B Tour Operator contracts, *Devremülk* deed/period ledgers (`including active 14-day cooling-off contracts & physical Senet vault notes`), `Kale Kilit` Hotel System Secret (`Sistem Şifresi`) + Door Address Map (`door_lock_hardware_addr`), and `Logo` GL/Cari codes.
-2. **7-Day Parallel Shadow-Replay:** For 7 consecutive business days, daily `ElektraWeb` reservations, Tour Operator vouchers, POS checks, and Night Audit runs are replayed through Panoptes `EXEC-10`.
+2. **7-Day Parallel Shadow-Replay:** For 7 consecutive business days, daily `ElektraWeb` reservations, Tour Operator vouchers, POS checks, and Night Audit runs are replayed through Panoptesh `EXEC-10`.
 3. **Exit Gate to Beta (`Zero Unexplained Variance`):** Beta cutover is unlocked when the `EXEC-10` **Penny-by-Penny Parity Diff Report** shows `0.00 TRY` unexplained variance across Night Audit room/package postings, child-age pricing, and `Logo REST API` journal outputs.
 
 ### Phase B: Overnight Beta Cutover Execution Timeline (`Cutover Night: 23:30 -> 07:00`)
@@ -180,8 +180,8 @@ Per founder directive, **`ElektraWeb` will not run side-by-side forever**: Panop
 | **`00:00` (`T-00m`)** | Night Manager & IT | Run the **final `ElektraWeb` Night Audit** and export the closing Trial Balance (`Guest Ledger + City Ledger + Deposit Ledger`), In-House Guest List, future OTB reservations, active `Kale Kilit` per-room Key Sequence Counters, unredeemed Gift Cards / Pre-Paid Wristband balances, active `TS-04` 14-day cooling-off locks, physical `TS-05` *Senet* notes, and open `WMS` Purchase Orders / stock lots. **Quiesce AI Schedulers:** Set `admin_policy_toggles['AI_LAYER2_NIGHTLY_SWEEP'] = 'DISABLED'` to quiesce `AI_LAYER2_NIGHTLY_SWEEP` (`03:15`) and `AI_MORNING_BRIEFING_PACK` (`06:00`) BullMQ cron schedulers until `Cutover + 24h` / 72h warm-up, preventing false-positive alerts on bulk brought-forward opening balances. |
 | **`00:15` (`T+15m`)** | `EXEC-10` Cutover CLI | Execute `pnpm --filter elektra-cutover-cli run cutover:ingest`. Imports all future OTB reservations, all checked-in **`IN-HOUSE` Stays**, open `WMS` Purchase Orders (`so 06:00 AM morning kitchen truck deliveries can be blind-received on WMS-02`), opening `WMS-04` stock lots, unredeemed Gift Card / Wristband liabilities, and active `TS-04 / TS-05` *Devremülk* states. |
 | **`00:30` (`T+30m`)** | `EXEC-10` + Income Auditor | **Mid-Stay (`IN-HOUSE`) Folio & `KBS` Adoption:** Each in-house room's accumulated pre-cutover balance is posted as a verified `Brought-Forward Opening Balance Line` on Folio Window 1/2 (`preserving prior ÖKC / deposit references so checkout never double-taxes prior nights`), and active `KBS` arrival statuses (`Jandarma / EGM`) are marked `TRANSMITTED_ACK` (`so departures on Day+1/+2 transmit valid KBS exit notices`). |
-| **`00:50` (`T+50m`)** | CFO & Chief Accountant | **Cutover Trial Balance Proof:** Verify on `EXEC-10` that `ElektraWeb Closing Guest + City + Deposit + Wristband/GiftCard Balance == Panoptes Opening Balance` to the exact kuruş (`0.00 TRY diff`). |
+| **`00:50` (`T+50m`)** | CFO & Chief Accountant | **Cutover Trial Balance Proof:** Verify on `EXEC-10` that `ElektraWeb Closing Guest + City + Deposit + Wristband/GiftCard Balance == Panoptesh Opening Balance` to the exact kuruş (`0.00 TRY diff`). |
 | **`01:05` (`T+65m`)** | Property IT & Security | **`Kale Kilit` Cryptographic Sequence Sync & Live Door Test:** Import the active `Kale` Hotel System Secret (`Sistem Şifresi`), Door Address Map, and current per-room Key Sequence Counters into `station-usb-bridge` (`PMS-04`). Encode a **Join / Duplicate Key Card** (`kale_join_existing_stay = TRUE`) for 3 occupied test rooms and physically verify on the door locks that the new card opens the door **without** invalidating the sleeping guest's existing card. |
-| **`01:15` (`T+75m`)** | GM, CFO & Lead Architect | **Mandatory 5-Point Go / No-Go Rollback Decision Checkpoint:** Verify: **(1)** `0.00 TRY` Trial Balance diff; **(2)** 100% In-House & OTB room/lock-off count parity; **(3)** `01:05` physical `Kale Kilit` join-card door test `PASS`; **(4)** `GMP-3 YN ÖKC` `0.01 TRY` test receipt `PASS`; **(5)** `Logo REST API` + `KBS` heartbeat `PASS`. **Go:** Switch all `VLAN 20` terminals to Panoptes Edge (`10.10.0.10`). **No-Go Abort:** If any check fails and cannot be resolved by `01:30`, abort cutover, unlock `ElektraWeb`, and replay buffered `00:00–01:30` events into `ElektraWeb` with zero guest disruption. |
-| **`02:00` (`T+120m`)** | Revenue & Distribution | Flip `WEB-01` (Direct IBE) and `PMS-11` (Native Channel Manager) live as the single master of availability, rates, and restrictions; drain the `00:00–02:00` in-flight OTA hold queue into Panoptes. Decommission `ElektraWeb` write access (`Archive Read-Only`). |
+| **`01:15` (`T+75m`)** | GM, CFO & Lead Architect | **Mandatory 5-Point Go / No-Go Rollback Decision Checkpoint:** Verify: **(1)** `0.00 TRY` Trial Balance diff; **(2)** 100% In-House & OTB room/lock-off count parity; **(3)** `01:05` physical `Kale Kilit` join-card door test `PASS`; **(4)** `GMP-3 YN ÖKC` `0.01 TRY` test receipt `PASS`; **(5)** `Logo REST API` + `KBS` heartbeat `PASS`. **Go:** Switch all `VLAN 20` terminals to Panoptesh Edge (`10.10.0.10`). **No-Go Abort:** If any check fails and cannot be resolved by `01:30`, abort cutover, unlock `ElektraWeb`, and replay buffered `00:00–01:30` events into `ElektraWeb` with zero guest disruption. |
+| **`02:00` (`T+120m`)** | Revenue & Distribution | Flip `WEB-01` (Direct IBE) and `PMS-11` (Native Channel Manager) live as the single master of availability, rates, and restrictions; drain the `00:00–02:00` in-flight OTA hold queue into Panoptesh. Decommission `ElektraWeb` write access (`Archive Read-Only`). |
 | **`07:00` (`T+7.5h`)** | GM, FOM, Chef & Auditor | Verify first `06:00 AM` kitchen blind receiving (`WMS-02`), morning arrivals/departures (`PMS-03 / PMS-03-OUT`), Morning Flash (`EXEC-01A`), and 2-way `Logo REST API` sync health (`FIN-01`). |

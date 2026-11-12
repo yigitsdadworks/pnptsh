@@ -77,7 +77,7 @@ Standard urban hotel PMS platforms treat every square meter outside the hotel bu
   * Guests bringing a dog or cat upload their pet's **Veterinary Passport (*Aşı Karnesi*)** in `APP-01`.
   * Check-in into the Pet Hotel (`Suite K-01..K-30`) is **hard-blocked** unless `rabies_vaccine_valid_until > checkout_date`, `bordetella_valid = TRUE`, and `parasite_treatment_date >= checkin_date - 30 days`.
 * **In-Stay Pet Care & Live App Stream:**
-  * Pet owners view a live HD webcam of their pet's climate-controlled suite inside the Panoptes Super-App, receive push notifications whenever the attendant logs a feeding or forest-walk session, and pay via their room folio.
+  * Pet owners view a live HD webcam of their pet's climate-controlled suite inside the Panoptesh Super-App, receive push notifications whenever the attendant logs a feeding or forest-walk session, and pay via their room folio.
 
 ### 5.2 Pet-Friendly Villa Inventory Isolation & Mandatory Deep-Clean Quarantine
 * **Strict Apartment Allergy Firewall:**
@@ -151,9 +151,9 @@ CREATE TABLE gx_pet_hotel_bookings (
 
 ## 7. 40-Capability Country-Estate, Equestrian, Agro-Tourism & Pet Hotel Competitor Matrix
 
-The matrix below benchmarks **Panoptes Eco-Estate & Agro-Tourism ERP** against five global and regional benchmarks: **Center Parcs Europe** (Village & Forest Operations), **Gleneagles Scotland** (Equestrian & Country Pursuits), **Six Senses Earth Lab** (Sustainability & Artisanal Alchemy), **Longosphere Glamping** (Igneada Forest Glamping), and **Gazelle Resort Bolu** (Regional Luxury Forest Hotel).
+The matrix below benchmarks **Panoptesh Eco-Estate & Agro-Tourism ERP** against five global and regional benchmarks: **Center Parcs Europe** (Village & Forest Operations), **Gleneagles Scotland** (Equestrian & Country Pursuits), **Six Senses Earth Lab** (Sustainability & Artisanal Alchemy), **Longosphere Glamping** (Igneada Forest Glamping), and **Gazelle Resort Bolu** (Regional Luxury Forest Hotel).
 
-| # | Capability / Architectural Feature | Center Parcs | Gleneagles | Six Senses | Longosphere | Gazelle Bolu | **Panoptes (`Narven Kasaba`)** |
+| # | Capability / Architectural Feature | Center Parcs | Gleneagles | Six Senses | Longosphere | Gazelle Bolu | **Panoptesh (`Narven Kasaba`)** |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A.** | **VIP Forest Villas, Butler Pods & Fireplace Safety** | | | | | | |
 | 1 | Remote Geothermal Plunge Pool Pre-Arrival Auto-Fill (`T - 3h`, `38.5°C`) | Partial | ❌ | ❌ | ❌ | Partial | **Native KNX/BACnet Valve Control** |
@@ -274,7 +274,7 @@ On the same afternoon, the **Yöresel Ürün Atölyesi** executes Production Wor
 ```
 
 ### 8.4 Step 4 — "Story QR Code" Payload Printed on Every Jar (`EAN-13` + Dynamic JSON)
-When a guest scans the jar's QR code at *Kasaba Market*, the Panoptes Consumer Provenance Portal renders:
+When a guest scans the jar's QR code at *Kasaba Market*, the Panoptesh Consumer Provenance Portal renders:
 ```json
 {
   "sku": "NRV-KZL-350G",
@@ -350,7 +350,7 @@ Every horse (`animal_id`) and scheduled ride (`eq_ride_session_id`) transitions 
 ---
 
 ### 9.2 Pet Hotel (*Pati Kasabası*) Emergency Veterinary Escalation & Quarantine Protocol
-When a boarded dog or cat in *Pati Kasabası* (or a registered pet staying in a Pet-Friendly Villa) exhibits acute clinical distress, Panoptes executes a legally auditable **4-Tier Veterinary Escalation Protocol**:
+When a boarded dog or cat in *Pati Kasabası* (or a registered pet staying in a Pet-Friendly Villa) exhibits acute clinical distress, Panoptesh executes a legally auditable **4-Tier Veterinary Escalation Protocol**:
 
 #### Tier 1: Automated Bio-Behavioral & Environmental Anomaly Detection (`T = 0 min`)
 * Each kennel suite (`K-01..K-30`) is monitored by ambient temperature/humidity sensors (`target 20°C–22°C, 45%–55% RH`), acoustic bark/distress analytics, and attendant meal/water intake logs:
@@ -360,7 +360,7 @@ When a boarded dog or cat in *Pati Kasabası* (or a registered pet staying in a 
 #### Tier 2: Immediate Quarantine Isolation & Guest Live-Stream Notification (`T + 2 min`)
 1. **Infectious Contagion Firewall:** If the symptom involves coughing, nasal discharge, or acute GI distress, the pet is transferred within `< 3 minutes` to the **Negative-Pressure Veterinary Isolation Suite (`K-ISO-01`)** with independent HEPA exhaust so airborne pathogens (*Canine Parvovirus, Bordetella, Feline Calicivirus*) cannot spread to other boarded pets.
 2. **Instant Owner Multi-Channel Alert:**
-   * Panoptes fires a high-priority push notification + WhatsApp message + direct phone call to the pet owner's cell and room extension (and pauses public spa/F&B Do-Not-Disturb flags!).
+   * Panoptesh fires a high-priority push notification + WhatsApp message + direct phone call to the pet owner's cell and room extension (and pauses public spa/F&B Do-Not-Disturb flags!).
    * If the owner is inside the Thermal Spa or *Aile Banyosu* without their phone, the **Spa Reception Desk (`SPA-01`)** tablet flashes an urgent runner message (`RUNNER_TO_THERMAL_ZONE: Pet Owner Medical Consent Required`).
 
 #### Tier 3: Pre-Authorized Emergency Care Limit & 24/7 Bolu Veterinary Clinic Dispatch (`T + 10 min`)

@@ -22,7 +22,7 @@ import {
   executeGodViewEntityAction,
   WAN_PARTITION_AMBER_BADGE,
 } from '../godview/godview-flight-recorder.js';
-import { ActorContext } from '@panoptes/kernel';
+import { ActorContext } from '@panoptesh/kernel';
 
 // =============================================================================
 // Test Actors Setup

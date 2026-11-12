@@ -1,4 +1,4 @@
-import { Decimal, Money } from '@panoptes/kernel';
+import { Decimal, Money } from '@panoptesh/kernel';
 
 // =============================================================================
 // Types and Constants for Logo Tiger / Netsis / Bordro Plus REST API Connector
@@ -39,7 +39,7 @@ export interface LogoGlTransactionLine {
 }
 
 export interface PushGlMahsupVoucherInput {
-  readonly panoptesExtRefUid: string;
+  readonly panopteshExtRefUid: string;
   readonly voucherDate: Date;
   readonly journalDescription: string;
   readonly departmentCode?: string | undefined;
@@ -148,7 +148,7 @@ export interface BankWireAndPosIngestionResult {
 /**
  * Normalizes UUID or external identifier to deterministic 32-char lowercase hex string.
  */
-export function normalizePanoptesDocNumber(refUid: string): string {
+export function normalizePanopteshDocNumber(refUid: string): string {
   const clean = refUid.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
   if (clean.length === 32) return clean;
   if (clean.length > 32) return clean.slice(0, 32);
@@ -160,11 +160,11 @@ export function normalizePanoptesDocNumber(refUid: string): string {
  * Truncates or formats to at most 10 chars.
  */
 export function sanitizeLogoAuxilCode(code?: string): string {
-  const val = (code ?? 'PANOPTES').trim();
+  const val = (code ?? 'PANOPTESH').trim();
   if (val.length > 10) {
     return val.slice(0, 10);
   }
-  return val.length === 0 ? 'PANOPTES' : val;
+  return val.length === 0 ? 'PANOPTESH' : val;
 }
 
 // =============================================================================
@@ -181,7 +181,7 @@ export async function pushGlMahsupVoucher(
   input: PushGlMahsupVoucherInput,
   client?: LogoApiClient,
 ): Promise<PushGlMahsupVoucherResult> {
-  const docNumber = normalizePanoptesDocNumber(input.panoptesExtRefUid);
+  const docNumber = normalizePanopteshDocNumber(input.panopteshExtRefUid);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? input.departmentCode);
 
   // 1. e-Defter Closed-Period Lock Verification
@@ -316,7 +316,7 @@ export async function pushGlMahsupVoucher(
 export function pushSalesInvoiceWithKonaklamaTax(
   input: PushSalesInvoiceWithKonaklamaTaxInput,
 ): PushSalesInvoiceResult {
-  const docNumber = normalizePanoptesDocNumber(input.invoiceId);
+  const docNumber = normalizePanopteshDocNumber(input.invoiceId);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode);
   const kvRate = input.statutoryKvRateDecimal ?? new Decimal('0.02');
   const kdvRate = input.statutoryKdvRateDecimal ?? new Decimal('0.10');
@@ -388,7 +388,7 @@ export function pushSalesInvoiceWithKonaklamaTax(
 export function pushForeignOtaKdv2ReverseCharge(
   input: PushForeignOtaKdv2ReverseChargeInput,
 ): PushForeignOtaKdv2Result {
-  const docNumber = normalizePanoptesDocNumber(input.commissionReference);
+  const docNumber = normalizePanopteshDocNumber(input.commissionReference);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? 'OTA_KDV2');
   const kdv2Rate = input.statutoryKdv2RateDecimal ?? new Decimal('0.20');
 
@@ -462,7 +462,7 @@ export function pullInboundBankWireAndEftPosBatch(
 
   for (const wire of bankWires) {
     totalWireMoney = totalWireMoney.add(wire.wireMoney);
-    const docNumber = normalizePanoptesDocNumber(wire.wireId);
+    const docNumber = normalizePanopteshDocNumber(wire.wireId);
 
     // Target credit account mapping:
     let creditAccountCode = '120.02.999';
@@ -511,7 +511,7 @@ export function pullInboundBankWireAndEftPosBatch(
     totalPosFeeMoney = totalPosFeeMoney.add(batch.feeMoney);
     totalPosNetMoney = totalPosNetMoney.add(batch.netSettlementMoney);
 
-    const docNumber = normalizePanoptesDocNumber(batch.batchId);
+    const docNumber = normalizePanopteshDocNumber(batch.batchId);
 
     const journal: Record<string, unknown> = {
       TYPE: 1, // Mahsup Fişi

@@ -1,8 +1,8 @@
 # Strategic Functional & Technical Specification: Law No. 5651 Guest Wi-Fi & TÜBİTAK Time-Stamping, Interactive Hospitality IPTV & Digital Signage CMS, and HA Offline-First Edge / Disaster Recovery Architecture
 
-**Document Reference:** `SPEC-PANOPTES-IT-5651-IPTV-DR-022`  
+**Document Reference:** `SPEC-PANOPTESH-IT-5651-IPTV-DR-022`  
 **Classification:** Core Infrastructure, Turkish Cyber-Regulatory Compliance & Guest Media Blueprint  
-**System Target:** Panoptes Hotel & Timeshare Enterprise Platform  
+**System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey) — 450+ Apartment Smart TVs, Campus-Wide Wi-Fi Roaming, Conference VLANs & Forest Campus High-Availability Edge Cluster  
 **Competitive Benchmarks:** Oracle FIAS IPTV (Samsung LYNK / LG Pro:Centric), Ruijie/Aruba/Unifi Hospitality Captive Portal + 5651 Log Signer, Cloudflare/Tailscale Zero-Trust Edge
 
@@ -11,11 +11,11 @@
 ## 1. Executive Overview & Retrospective Architectural Reasoning
 
 1. **Statutory Turkish Law No. 5651 Compliance (*5651 Sayılı Kanun ve Zaman Damgalı Log Zorunluluğu*):**
-   * *Reasoning:* Under Turkish Law No. 5651, every hotel, resort, and public Wi-Fi provider (*Toplu Kullanım Sağlayıcı*) is legally liable for cybercrimes committed over its internet connection unless it can produce an unalterable log mapping `(Internal IP, Source Port, Destination IP/NAT, MAC Address, Timestamp)` to a verified guest identity (`TCKN` or `Passport + Phone OTP`), signed daily with a **TÜBİTAK Kamu SM (RFC 3161) Qualified Electronic Time Stamp (*Zaman Damgası*)** and retained for 2 full years. Relying on a disconnected third-party firewall appliance creates guest friction (forcing guests to re-type data they already gave at check-in). By integrating the **RADIUS / Captive Portal** directly with Panoptes's check-in state machine, guests connect seamlessly while 5651 compliance is 100% automated.
+   * *Reasoning:* Under Turkish Law No. 5651, every hotel, resort, and public Wi-Fi provider (*Toplu Kullanım Sağlayıcı*) is legally liable for cybercrimes committed over its internet connection unless it can produce an unalterable log mapping `(Internal IP, Source Port, Destination IP/NAT, MAC Address, Timestamp)` to a verified guest identity (`TCKN` or `Passport + Phone OTP`), signed daily with a **TÜBİTAK Kamu SM (RFC 3161) Qualified Electronic Time Stamp (*Zaman Damgası*)** and retained for 2 full years. Relying on a disconnected third-party firewall appliance creates guest friction (forcing guests to re-type data they already gave at check-in). By integrating the **RADIUS / Captive Portal** directly with Panoptesh's check-in state machine, guests connect seamlessly while 5651 compliance is 100% automated.
 2. **Interactive Hospitality IPTV & Live Pool Crowd-Density Signage (*Oda İçi İnteraktif TV ve Havuz Yoğunluk Ekranları*):**
-   * *Reasoning:* In a 450-unit thermal town, families frequently call reception to ask: *"Is the indoor thermal pool crowded right now?"*, *"What hours are Women-Only today?"*, or *"What is on the dinner buffet tonight?"* Turning every apartment's Smart TV into an interactive **Panoptes Guest Portal**—showing live thermal pool occupancy gauges (fed directly from Suite 6's turnstile counters!), daily buffet menus, folio balances, and automatic streaming-app credential wiping on check-out—delights guests while slashing Front Desk phone volume by 40%.
+   * *Reasoning:* In a 450-unit thermal town, families frequently call reception to ask: *"Is the indoor thermal pool crowded right now?"*, *"What hours are Women-Only today?"*, or *"What is on the dinner buffet tonight?"* Turning every apartment's Smart TV into an interactive **Panoptesh Guest Portal**—showing live thermal pool occupancy gauges (fed directly from Suite 6's turnstile counters!), daily buffet menus, folio balances, and automatic streaming-app credential wiping on check-out—delights guests while slashing Front Desk phone volume by 40%.
 3. **Bolu Forest WAN Resilience & The 24-Hour Offline-First Edge Cluster:**
-   * *Reasoning:* A resort in the Bolu mountains faces heavy winter blizzards, falling pine trees on overhead lines, and rural fiber cuts. If an internet outage stops Front Desk check-ins, POS restaurant orders, or wristband encoders, a 1,500-guest resort grinds to a halt. Panoptes runs a **Dual-Node Active-Passive Local Edge Appliance** on the resort LAN that serves Front Desk, POS, KDS, Locks, and Turnstiles locally during WAN blackouts and reconciles deterministically when cloud connectivity returns.
+   * *Reasoning:* A resort in the Bolu mountains faces heavy winter blizzards, falling pine trees on overhead lines, and rural fiber cuts. If an internet outage stops Front Desk check-ins, POS restaurant orders, or wristband encoders, a 1,500-guest resort grinds to a halt. Panoptesh runs a **Dual-Node Active-Passive Local Edge Appliance** on the resort LAN that serves Front Desk, POS, KDS, Locks, and Turnstiles locally during WAN blackouts and reconciles deterministically when cloud connectivity returns.
 
 ```mermaid
 graph TB
@@ -158,7 +158,7 @@ CREATE TABLE it_iptv_room_terminals (
 
 ## 6. Law No. 5651 Wi-Fi Logging, Hospitality IPTV Privacy & Offline Edge Cluster Competitor Matrix
 
-| Capability / Feature | Generic 5651 Appliance (LogSign / Berqnet) | Hospitality IPTV (Samsung LYNK / LG Pro:Centric) | Cloud-Only PMS (Mews / Cloudbeds) | ElektraWeb Local Backup | Panoptes Cyber, 5651 & Edge Mesh Engine |
+| Capability / Feature | Generic 5651 Appliance (LogSign / Berqnet) | Hospitality IPTV (Samsung LYNK / LG Pro:Centric) | Cloud-Only PMS (Mews / Cloudbeds) | ElektraWeb Local Backup | Panoptesh Cyber, 5651 & Edge Mesh Engine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **1. Automatic Check-In/Out <-> `5651` Captive Portal & Per-Room `PPSK` Sync** | Via RADIUS Plugin | No | No | Basic | **Native (`Zero Re-Login + Instant Room-Move CoA P3-25`)** |
 | **2. TÜBİTAK `RFC 3161` Time-Stamp Authority (`Zaman Damgası`) WORM Vault** | Yes | No | No | External | **Native (`it_5651_tubitak_daily_archives` 2-Year Lock)** |
@@ -173,7 +173,7 @@ CREATE TABLE it_iptv_room_terminals (
 
 ```
 +----------------------------------------------------------------------------------------------------------------------+
-| PANOPTES OPS-11 : CAMPUS IT, LAW NO. 5651 TÜBİTAK WORM LOGGER, IPTV PRIVACY & EDGE HA CLUSTER COMMAND                |
+| PANOPTESH OPS-11 : CAMPUS IT, LAW NO. 5651 TÜBİTAK WORM LOGGER, IPTV PRIVACY & EDGE HA CLUSTER COMMAND                |
 | Edge Cluster: 3/3 Nodes ONLINE (Sync Replication 0.2ms) | WAN Trunk1 (TürkTelekom): UP | Trunk2 (Superonline): UP    |
 +----------------------------------------------------------------------------------------------------------------------+
 | [A] LAW NO. 5651 WI-FI SESSIONS & TÜBİTAK RFC 3161 DAILY TIME-STAMP ARCHIVE                                          |

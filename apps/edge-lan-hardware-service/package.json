@@ -1,5 +1,5 @@
 {
-  "name": "@panoptes/edge-lan-hardware-service",
+  "name": "@panoptesh/edge-lan-hardware-service",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,8 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@panoptes/contracts": "workspace:*",
-    "@panoptes/kernel": "workspace:*",
+    "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/kernel": "workspace:*",
     "decimal.js": "^10.5.0"
   },
   "devDependencies": {
