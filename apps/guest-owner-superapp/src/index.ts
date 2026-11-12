@@ -16,6 +16,7 @@ import {
   allocateKurusWaterfall,
   HospitalityWaterfallResult,
   HospitalityWaterfallInput,
+  InvalidRationalError,
 } from '@panoptesh/kernel';
 import {
   computeCompletedMonthsAge,
@@ -207,16 +208,20 @@ export class DirectCommissionFreeIbeController {
 export interface DeededTapuShareInfo {
   readonly ownerId: string;
   readonly unitCode: string;
-  readonly periodWeekNumber: number; // e.g. Week 28
-  readonly periodCoOwnerShare: RationalShare; // 1/52 per unit
-  readonly resortArsaPayiShare: RationalShare; // 1/23,400 resort-wide
+  readonly periodWeekNumber: number; // e.g. Period 28 (or Week 28)
+  readonly periodCoOwnerShare: RationalShare; // 1/24 per unit for Tapulu Devremülk (KMK Art. 59), 1/52 for Devre Tatil
+  readonly resortArsaPayiShare: RationalShare; // 1/10,800 resort-wide for Tapulu Devremülk
+  readonly contractRegime?: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL';
+  readonly annualPeriods?: number;
 }
 
 export interface PeriodDatesResult {
   readonly year: number;
   readonly weekNumber: number;
   readonly arrivalDate: string; // Friday 14:00
-  readonly departureDate: string; // Following Friday 10:00
+  readonly departureDate: string; // Following day 10:00 (after periodDurationDays)
+  readonly periodDurationDays?: number;
+  readonly contractRegime?: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL';
 }
 
 export interface AidatSenetNote {
@@ -259,19 +264,39 @@ export interface TimeshareExchangeProposal {
   } | undefined;
 }
 
+export type OwnerTaxStatus = 'NATURAL_PERSON_GERCEK_KISI' | 'CORPORATE_MUKELLEF';
+
+export interface GiderPusulasiDocument {
+  readonly documentNo: string;
+  readonly vukBasis: 'VUK_ART_234_GIDER_PUSULASI';
+  readonly gvkBasis: 'GVK_ART_94_5A_STOPAJ_20_PCT';
+  readonly muhtasarCode: '041';
+  readonly grossEntitlementMoney: Money;
+  readonly stopajTaxWithheldMoney: Money;
+  readonly netEntitlementMoney: Money;
+}
+
 export interface AidatMahsupStatement {
   readonly statementId: string;
   readonly ownerId: string;
   readonly unitCode: string;
   readonly grossRentalIncome: Money;
   readonly operatorFee: Money;
-  readonly ownerNetRentalIncome: Money;
+  readonly operatorCommissionKdv: Money; // 20% KDV on operator commission fee
+  readonly ownerNetRentalIncome: Money; // gross owner entitlement (70%)
   readonly priorAidatDue: Money;
   readonly mahsupOffsetApplied: Money;
   readonly remainingAidatDue: Money;
-  readonly netPayoutToOwner: Money;
+  readonly netPayoutToOwner: Money; // Pre-withholding net payout for gross reconciliation
   readonly settlementDate: string;
+  readonly ownerTaxStatus: OwnerTaxStatus;
+  readonly stopajWithheldMoney: Money; // 20% Stopaj under GVK 94/5-a (Muhtasar 041)
+  readonly ownerAfterStopajIncome: Money; // Post-withholding owner entitlement
+  readonly netPayoutAfterStopajToOwner: Money; // Post-withholding cash payout to owner
+  readonly giderPusulasiDocument?: GiderPusulasiDocument | undefined;
 }
+
+export type AssemblyAgendaType = 'STANDARD' | 'BOARD_DISCHARGE_IBRA' | 'MANAGER_AUDIT_DISPUTE';
 
 export interface AssemblyBallot {
   readonly ballotId: string;
@@ -280,6 +305,7 @@ export interface AssemblyBallot {
   readonly vote: 'KABUL' | 'RED' | 'CEKIMSER';
   readonly arsaPayi: RationalShare;
   readonly proxyOwnerId?: string | undefined;
+  readonly isBoardMember?: boolean | undefined;
   readonly timestamp: string;
   readonly cryptographicSignature: string; // SHA-256 hash
 }
@@ -296,6 +322,10 @@ export interface AssemblyVoteTallyResult {
   readonly isHeadcountMajorityMet: boolean; // > 50% of owners
   readonly isArsaPayiMajorityMet: boolean; // > 50% of arsa payı
   readonly isMotionPassed: boolean; // Law 634 KMK requires both
+  readonly cappedOwnersCount: number;
+  readonly cappedProxiesCount: number;
+  readonly excludedBoardConflictBallots: number;
+  readonly agendaType?: AssemblyAgendaType | undefined;
 }
 
 export class DevremulkOwnerPortalController {
@@ -305,43 +335,79 @@ export class DevremulkOwnerPortalController {
 
   /**
    * Returns owner's deeded Tapu shares:
-   * - 1/52 period co-ownership share
-   * - 1/23,400 resort-wide Arsa Payı share (450 units * 52 weeks = 23,400)
+   * - 1/24 statutory period co-ownership share under Law 634 KMK Art. 57 & 59 (minimum 15 days)
+   * - 1/10,800 resort-wide Arsa Payı share (450 units * 24 periods = 10,800)
+   * If contractRegime === 'TAPULU_DEVREMULK' and annualPeriods > 24, throws statutory violation.
+   * Supports contractual Devre Tatil (TKHK Art. 50, 52 weeks, 1/23,400) when specified.
    */
   getDeededTapuShare(
     ownerId: string,
     unitCode: string,
     periodWeekNumber: number,
+    options?: {
+      annualPeriods?: number;
+      contractRegime?: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL';
+      totalUnits?: number;
+    },
   ): DeededTapuShareInfo {
+    const regime = options?.contractRegime ?? 'TAPULU_DEVREMULK';
+    const annualPeriods = options?.annualPeriods ?? (regime === 'TAPULU_DEVREMULK' ? 24 : 52);
+    const totalUnits = options?.totalUnits ?? 450;
+
+    if (regime === 'TAPULU_DEVREMULK' && annualPeriods > 24) {
+      throw new InvalidRationalError(
+        'KMK_ART59_MIN_15_DAYS_VIOLATION: Deeded Tapulu Devremulk cannot exceed 24 annual periods (minimum 15 days per period under Law 634 KMK Art. 59). Use DEVRE_TATIL regime for 52-week contractual periods.',
+      );
+    }
+
+    const periodCoOwnerShare = RationalShare.periodCoOwner(annualPeriods, regime);
+    const totalResortPeriods = BigInt(totalUnits) * BigInt(annualPeriods);
+    const resortArsaPayiShare = RationalShare.tapuUnitShare(totalResortPeriods, annualPeriods, regime);
+
     return {
       ownerId,
       unitCode,
       periodWeekNumber,
-      periodCoOwnerShare: RationalShare.periodCoOwner(), // 1/52
-      resortArsaPayiShare: RationalShare.tapuUnitShare(23400n), // 1/23400
+      periodCoOwnerShare,
+      resortArsaPayiShare,
+      contractRegime: regime,
+      annualPeriods,
     };
   }
 
   /**
-   * Calculates Dönem Takvimi arrival and departure dates for a given timeshare week.
-   * Standard Turkish Devremülk periods start on Friday 14:00 and conclude on the next Friday 10:00.
+   * Calculates Dönem Takvimi arrival and departure dates for a given timeshare period.
+   * Standard Turkish Devremülk periods start on Friday 14:00 and conclude on the 15th day at 10:00 (KMK Art. 59).
    */
-  calculatePeriodDates(year: number, weekNumber: number): PeriodDatesResult {
+  calculatePeriodDates(
+    year: number,
+    weekNumber: number,
+    periodDurationDays: number = 15,
+    contractRegime: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL' = 'TAPULU_DEVREMULK',
+  ): PeriodDatesResult {
+    if (contractRegime === 'TAPULU_DEVREMULK' && periodDurationDays < 15) {
+      throw new Error(
+        'KMK_ART59_MIN_15_DAYS_VIOLATION: Deeded Tapulu Devremulk period duration cannot be shorter than 15 days under Law 634 KMK Art. 59. Use DEVRE_TATIL regime for weekly periods.',
+      );
+    }
+
     // Determine the first Friday of the given year
     const jan1 = new Date(Date.UTC(year, 0, 1, 14, 0, 0));
     const dayOfWeek = jan1.getUTCDay(); // 0 is Sunday, 5 is Friday
     const daysUntilFirstFriday = (5 - dayOfWeek + 7) % 7;
 
     const firstFriday = new Date(jan1.getTime() + daysUntilFirstFriday * 86400000);
-    // Add (weekNumber - 1) * 7 days
-    const arrivalDateObj = new Date(firstFriday.getTime() + (weekNumber - 1) * 7 * 86400000);
-    const departureDateObj = new Date(arrivalDateObj.getTime() + 7 * 86400000 - 4 * 3600000); // next Friday 10:00
+    // Add (weekNumber - 1) * periodDurationDays days
+    const arrivalDateObj = new Date(firstFriday.getTime() + (weekNumber - 1) * periodDurationDays * 86400000);
+    const departureDateObj = new Date(arrivalDateObj.getTime() + periodDurationDays * 86400000 - 4 * 3600000); // concluding at 10:00
 
     return {
       year,
       weekNumber,
       arrivalDate: arrivalDateObj.toISOString(),
       departureDate: departureDateObj.toISOString(),
+      periodDurationDays,
+      contractRegime,
     };
   }
 
@@ -451,8 +517,10 @@ export class DevremulkOwnerPortalController {
   /**
    * Generates Rental Pool Tri-Party Aidat Mahsup Statement:
    * Splits gross rental income between Owner (e.g. 70%) and Resort Operator (30%)
-   * using zero-residual kuruş allocation. Credits Owner's net rental income against
-   * outstanding 634 KMK Aidat dues (Aidat Mahsup), paying out any surplus.
+   * using zero-residual kuruş allocation.
+   * Enforces 193 GVK Art. 70 & 94 (20% Stopaj with Muhtasar 041) and VUK Art. 234 (Gider Pusulası)
+   * for natural-person owners (Gerçek Kişi).
+   * Offsets Aidat dues (Aidat Mahsup) and calculates net payouts.
    */
   generateAidatMahsupStatement(params: {
     statementId: string;
@@ -462,6 +530,8 @@ export class DevremulkOwnerPortalController {
     outstandingAidat: Money;
     operatorFeeRatio?: Decimal | number | undefined; // default 0.30
     settlementDate?: string | undefined;
+    ownerTaxStatus?: OwnerTaxStatus | undefined; // default NATURAL_PERSON_GERCEK_KISI
+    applyStopajWithholding?: boolean | undefined; // default true for natural persons
   }): AidatMahsupStatement {
     const currency = params.grossRentalIncome.currency;
     const feeRatio =
@@ -476,20 +546,63 @@ export class DevremulkOwnerPortalController {
     ]);
 
     const operatorFee = splits[0] ?? Money.zero(currency);
-    const ownerNetRentalIncome = splits[1] ?? Money.zero(currency);
+    const grossOwnerEntitlement = splits[1] ?? Money.zero(currency);
+    const ownerNetRentalIncome = grossOwnerEntitlement;
+    const operatorCommissionKdv = operatorFee.multiply('0.20');
+
+    const ownerTaxStatus: OwnerTaxStatus = params.ownerTaxStatus ?? 'NATURAL_PERSON_GERCEK_KISI';
+    const applyStopajWithholding =
+      params.applyStopajWithholding ?? (ownerTaxStatus === 'NATURAL_PERSON_GERCEK_KISI');
+
+    let stopajWithheldMoney = Money.zero(currency);
+    let ownerAfterStopajIncome = grossOwnerEntitlement;
+    let giderPusulasiDocument: GiderPusulasiDocument | undefined = undefined;
+
+    if (ownerTaxStatus === 'NATURAL_PERSON_GERCEK_KISI' && applyStopajWithholding !== false) {
+      // 20% Stopaj under GVK Art. 94/5-a, Muhtasar Code 041
+      const stopajSplits = allocateKurusWaterfall(grossOwnerEntitlement, [
+        new Decimal('0.20'),
+        new Decimal('0.80'),
+      ]);
+      stopajWithheldMoney = stopajSplits[0] ?? Money.zero(currency);
+      ownerAfterStopajIncome = grossOwnerEntitlement.subtract(stopajWithheldMoney);
+
+      giderPusulasiDocument = {
+        documentNo: `GP-${params.statementId}`,
+        vukBasis: 'VUK_ART_234_GIDER_PUSULASI',
+        gvkBasis: 'GVK_ART_94_5A_STOPAJ_20_PCT',
+        muhtasarCode: '041',
+        grossEntitlementMoney: grossOwnerEntitlement,
+        stopajTaxWithheldMoney: stopajWithheldMoney,
+        netEntitlementMoney: ownerAfterStopajIncome,
+      };
+    }
 
     let mahsupOffsetApplied = Money.zero(currency);
     let remainingAidatDue = params.outstandingAidat;
     let netPayoutToOwner = Money.zero(currency);
+    let netPayoutAfterStopajToOwner = Money.zero(currency);
 
     // Aidat Mahsup Logic
-    if (ownerNetRentalIncome.amount.greaterThanOrEqualTo(params.outstandingAidat.amount)) {
+    // When applyStopajWithholding is true, offset against ownerAfterStopajIncome
+    const effectiveAvailableForMahsup = applyStopajWithholding
+      ? ownerAfterStopajIncome
+      : ownerNetRentalIncome;
+
+    if (effectiveAvailableForMahsup.amount.greaterThanOrEqualTo(params.outstandingAidat.amount)) {
       mahsupOffsetApplied = params.outstandingAidat;
       remainingAidatDue = Money.zero(currency);
+      netPayoutAfterStopajToOwner = effectiveAvailableForMahsup.subtract(params.outstandingAidat);
+    } else {
+      mahsupOffsetApplied = effectiveAvailableForMahsup;
+      remainingAidatDue = params.outstandingAidat.subtract(effectiveAvailableForMahsup);
+      netPayoutAfterStopajToOwner = Money.zero(currency);
+    }
+
+    // Net payout before stopaj for gross reconciliation and backward compatibility
+    if (ownerNetRentalIncome.amount.greaterThanOrEqualTo(params.outstandingAidat.amount)) {
       netPayoutToOwner = ownerNetRentalIncome.subtract(params.outstandingAidat);
     } else {
-      mahsupOffsetApplied = ownerNetRentalIncome;
-      remainingAidatDue = params.outstandingAidat.subtract(ownerNetRentalIncome);
       netPayoutToOwner = Money.zero(currency);
     }
 
@@ -499,18 +612,24 @@ export class DevremulkOwnerPortalController {
       unitCode: params.unitCode,
       grossRentalIncome: params.grossRentalIncome,
       operatorFee,
+      operatorCommissionKdv,
       ownerNetRentalIncome,
       priorAidatDue: params.outstandingAidat,
       mahsupOffsetApplied,
       remainingAidatDue,
       netPayoutToOwner,
       settlementDate: params.settlementDate ?? new Date().toISOString(),
+      ownerTaxStatus,
+      stopajWithheldMoney,
+      ownerAfterStopajIncome,
+      netPayoutAfterStopajToOwner,
+      giderPusulasiDocument,
     };
   }
 
   /**
    * Casts a cryptographic proxy/live ballot for the annual Kat Malikleri Kurulu assembly (TS-06).
-   * Generates a SHA-256 digital signature incorporating ownerId, agendaItemId, vote, and Arsa Payı.
+   * Generates a SHA-256 digital signature incorporating ownerId, agendaItemId, vote, Arsa Payı, and board role.
    */
   castAssemblyBallot(params: {
     ballotId: string;
@@ -519,10 +638,11 @@ export class DevremulkOwnerPortalController {
     vote: 'KABUL' | 'RED' | 'CEKIMSER';
     arsaPayi: RationalShare;
     proxyOwnerId?: string | undefined;
+    isBoardMember?: boolean | undefined;
     timestamp?: string | undefined;
   }): AssemblyBallot {
     const nowIso = params.timestamp ?? new Date().toISOString();
-    const sigPayload = `${params.ownerId}:${params.agendaItemId}:${params.vote}:${params.arsaPayi.toString()}:${params.proxyOwnerId ?? 'SELF'}:${nowIso}`;
+    const sigPayload = `${params.ownerId}:${params.agendaItemId}:${params.vote}:${params.arsaPayi.toString()}:${params.proxyOwnerId ?? 'SELF'}:${params.isBoardMember ? 'BOARD' : 'MEMBER'}:${nowIso}`;
     const cryptographicSignature = createHash('sha256').update(sigPayload).digest('hex');
 
     const ballot: AssemblyBallot = {
@@ -532,6 +652,7 @@ export class DevremulkOwnerPortalController {
       vote: params.vote,
       arsaPayi: params.arsaPayi,
       proxyOwnerId: params.proxyOwnerId,
+      isBoardMember: params.isBoardMember,
       timestamp: nowIso,
       cryptographicSignature,
     };
@@ -542,24 +663,145 @@ export class DevremulkOwnerPortalController {
 
   /**
    * Tallies Assembly votes weighted by Arsa Payı and checks Law 634 KMK double-majority quorum.
+   * Enforces KMK Art. 31 statutory voting rules:
+   * 1. KMK Art. 31/1: 1/3 single-owner cap on Arsa Payı (RationalShare.from(1n, 3n)).
+   * 2. KMK Art. 31/4: 5% (1/20) proxy cap (or max 2 proxy votes for <= 40 units).
+   * 3. KMK Art. 31/3: Conflict-of-interest exclusion for board members during BOARD_DISCHARGE_IBRA or MANAGER_AUDIT_DISPUTE.
    */
-  tallyAssemblyVote(agendaItemId: string, totalResortOwners: number): AssemblyVoteTallyResult {
+  tallyAssemblyVote(
+    agendaItemId: string,
+    totalResortOwners: number,
+    options?: {
+      agendaType?: AssemblyAgendaType | undefined;
+      enforceKmkArt31Caps?: boolean | undefined;
+    },
+  ): AssemblyVoteTallyResult {
+    const agendaType: AssemblyAgendaType = options?.agendaType ?? 'STANDARD';
+    const enforceCaps = options?.enforceKmkArt31Caps ?? true;
+
     const items = this.ballots.filter((b) => b.agendaItemId === agendaItemId);
 
+    // 1. Conflict of interest filter: KMK Art. 31/3 Board İbra / Manager dispute exclusion
+    let excludedBoardConflictBallots = 0;
+    const eligibleBallots: AssemblyBallot[] = [];
+
+    for (const b of items) {
+      if (
+        (agendaType === 'BOARD_DISCHARGE_IBRA' || agendaType === 'MANAGER_AUDIT_DISPUTE') &&
+        b.isBoardMember === true
+      ) {
+        excludedBoardConflictBallots += 1;
+      } else {
+        eligibleBallots.push(b);
+      }
+    }
+
+    interface BallotContext {
+      ballot: AssemblyBallot;
+      effectiveArsaPayi: RationalShare;
+      excludedByProxyCap: boolean;
+    }
+
+    const wrappedBallots: BallotContext[] = eligibleBallots.map((b) => ({
+      ballot: b,
+      effectiveArsaPayi: b.arsaPayi,
+      excludedByProxyCap: false,
+    }));
+
+    let cappedOwnersCount = 0;
+    let cappedProxiesCount = 0;
+
+    if (enforceCaps) {
+      // 2. KMK Art. 31/1: Single-owner 1/3 voting cap
+      const ONE_THIRD = RationalShare.from(1n, 3n);
+      const ownerGroups = new Map<string, BallotContext[]>();
+      for (const wb of wrappedBallots) {
+        const list = ownerGroups.get(wb.ballot.ownerId) ?? [];
+        list.push(wb);
+        ownerGroups.set(wb.ballot.ownerId, list);
+      }
+
+      for (const [, oBallots] of ownerGroups) {
+        let totalOwnerArsa = new RationalShare(0n, 1n);
+        for (const wb of oBallots) {
+          totalOwnerArsa = totalOwnerArsa.add(wb.effectiveArsaPayi);
+        }
+
+        if (totalOwnerArsa.greaterThan(ONE_THIRD)) {
+          cappedOwnersCount += 1;
+          const scaleFactor = ONE_THIRD.divide(totalOwnerArsa);
+          for (const wb of oBallots) {
+            wb.effectiveArsaPayi = wb.effectiveArsaPayi.multiply(scaleFactor);
+          }
+        }
+      }
+
+      // 3. KMK Art. 31/4: Proxy voting cap (max 2 for <= 40 units; max 5% / 1/20 for > 40 units)
+      const ONE_TWENTIETH = RationalShare.from(1n, 20n);
+      const proxyGroups = new Map<string, BallotContext[]>();
+      for (const wb of wrappedBallots) {
+        if (wb.ballot.proxyOwnerId && wb.ballot.proxyOwnerId !== wb.ballot.ownerId) {
+          const list = proxyGroups.get(wb.ballot.proxyOwnerId) ?? [];
+          list.push(wb);
+          proxyGroups.set(wb.ballot.proxyOwnerId, list);
+        }
+      }
+
+      for (const [, pBallots] of proxyGroups) {
+        let wasProxyCapped = false;
+
+        // KMK Art. 31/4: max 2 persons for <= 40 units
+        if (totalResortOwners <= 40 && pBallots.length > 2) {
+          wasProxyCapped = true;
+          for (let i = 2; i < pBallots.length; i++) {
+            pBallots[i]!.effectiveArsaPayi = new RationalShare(0n, 1n);
+            pBallots[i]!.excludedByProxyCap = true;
+          }
+        }
+
+        // KMK Art. 31/4: max 5% (1/20) for > 40 units
+        let totalProxyArsa = new RationalShare(0n, 1n);
+        for (const wb of pBallots) {
+          if (!wb.excludedByProxyCap) {
+            totalProxyArsa = totalProxyArsa.add(wb.effectiveArsaPayi);
+          }
+        }
+
+        if (totalResortOwners > 40 && totalProxyArsa.greaterThan(ONE_TWENTIETH)) {
+          wasProxyCapped = true;
+          const scaleFactor = ONE_TWENTIETH.divide(totalProxyArsa);
+          for (const wb of pBallots) {
+            if (!wb.excludedByProxyCap) {
+              wb.effectiveArsaPayi = wb.effectiveArsaPayi.multiply(scaleFactor);
+            }
+          }
+        }
+
+        if (wasProxyCapped) {
+          cappedProxiesCount += 1;
+        }
+      }
+    }
+
+    // 4. Tally
     let totalKabulOwners = 0;
     let totalRedOwners = 0;
     let totalCekimserOwners = 0;
 
     let totalKabulArsaPayi = new RationalShare(0n, 1n);
     let totalRedArsaPayi = new RationalShare(0n, 1n);
+    let countedBallots = 0;
 
-    for (const b of items) {
-      if (b.vote === 'KABUL') {
+    for (const wb of wrappedBallots) {
+      if (wb.excludedByProxyCap) continue;
+      countedBallots += 1;
+
+      if (wb.ballot.vote === 'KABUL') {
         totalKabulOwners += 1;
-        totalKabulArsaPayi = totalKabulArsaPayi.add(b.arsaPayi);
-      } else if (b.vote === 'RED') {
+        totalKabulArsaPayi = totalKabulArsaPayi.add(wb.effectiveArsaPayi);
+      } else if (wb.ballot.vote === 'RED') {
         totalRedOwners += 1;
-        totalRedArsaPayi = totalRedArsaPayi.add(b.arsaPayi);
+        totalRedArsaPayi = totalRedArsaPayi.add(wb.effectiveArsaPayi);
       } else {
         totalCekimserOwners += 1;
       }
@@ -575,7 +817,7 @@ export class DevremulkOwnerPortalController {
     return {
       agendaItemId,
       totalResortOwners,
-      totalBallotsCast: items.length,
+      totalBallotsCast: countedBallots,
       totalKabulOwners,
       totalRedOwners,
       totalCekimserOwners,
@@ -584,6 +826,10 @@ export class DevremulkOwnerPortalController {
       isHeadcountMajorityMet,
       isArsaPayiMajorityMet,
       isMotionPassed,
+      cappedOwnersCount,
+      cappedProxiesCount,
+      excludedBoardConflictBallots,
+      agendaType,
     };
   }
 }

@@ -1,0 +1,474 @@
+import { Decimal, toDecimal } from '@panoptesh/kernel';
+import crypto from 'node:crypto';
+import { validateTcknChecksum } from './index.js';
+
+// =============================================================================
+// Part A: Ministry of Transport U-ETDS Shuttle & Transfer Manifest Engine (GX-07)
+// Under 4925 Karayolu Taşıma Kanunu and TÜRSAB transfer regulations, hotel shuttle
+// and guest transfer manifests must be reported electronically to U-ETDS with
+// valid D2/B2/A1 license, vehicle plate, certified driver TCKN, and verified passenger roster.
+// =============================================================================
+
+export type UetdsYetkiBelgesiTuru = 'D2' | 'B2' | 'A1';
+
+export class UetdsValidationError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`[${code}] ${message}`);
+    this.code = code;
+    this.name = 'UetdsValidationError';
+  }
+}
+
+export interface UetdsLocationInfo {
+  readonly name: string;
+  readonly latitude: Decimal | number | string;
+  readonly longitude: Decimal | number | string;
+}
+
+export interface UetdsPassengerInput {
+  readonly seatNumber: number | string;
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly isTurkishCitizen: boolean;
+  readonly tckn?: string | undefined;
+  readonly passportNumber?: string | undefined;
+  readonly nationalityCode?: string | undefined; // ISO 3166-1 alpha-3, e.g. "TUR", "DEU", "GBR"
+}
+
+export interface UetdsShuttleManifestInput {
+  readonly manifestId?: string | undefined;
+  readonly licensePlate: string;
+  readonly yetkiBelgesiNo: string;
+  readonly yetkiBelgesiTuru?: UetdsYetkiBelgesiTuru | undefined;
+  readonly driverTckn: string;
+  readonly departureTimestampUtc: Date | string;
+  readonly estimatedArrivalTimestampUtc: Date | string;
+  readonly departureLocation: UetdsLocationInfo;
+  readonly arrivalLocation: UetdsLocationInfo;
+  readonly passengers: readonly UetdsPassengerInput[];
+}
+
+export interface UetdsShuttleManifestPayload {
+  readonly manifestId: string;
+  readonly yetkiBelgesiNo: string;
+  readonly yetkiBelgesiTuru: UetdsYetkiBelgesiTuru;
+  readonly normalizedPlate: string;
+  readonly driverTckn: string;
+  readonly departureTimestampUtc: Date;
+  readonly estimatedArrivalTimestampUtc: Date;
+  readonly departureLocation: UetdsLocationInfo;
+  readonly arrivalLocation: UetdsLocationInfo;
+  readonly passengerCount: number;
+  readonly xmlPayload: string;
+  readonly manifestSha256Digest: string;
+  readonly statutoryCitation: string;
+}
+
+/**
+ * Normalizes and validates Turkish vehicle license plate format.
+ * Format: 2 digits province (01-81), 1-3 letters, 2-5 digits.
+ */
+export function normalizeAndValidateTurkishPlate(plate: string): string {
+  const cleaned = plate.trim().replace(/\s+/g, '').toUpperCase();
+  const plateRegex = /^(0[1-9]|[1-7][0-9]|8[01])[A-Z]{1,3}\d{2,5}$/;
+  if (!plateRegex.test(cleaned)) {
+    throw new UetdsValidationError(
+      'INVALID_TURKISH_LICENSE_PLATE',
+      `Invalid Turkish vehicle license plate format: "${plate}". Must match standard province + letter + digit structure (e.g., 34ABC1234 or 14AN001).`,
+    );
+  }
+  return cleaned;
+}
+
+/**
+ * Validates Yetki Belgesi number and type (D2, B2, or A1).
+ */
+export function validateYetkiBelgesi(
+  yetkiBelgesiNo: string,
+  yetkiBelgesiTuru?: UetdsYetkiBelgesiTuru,
+): { yetkiBelgesiNo: string; yetkiBelgesiTuru: UetdsYetkiBelgesiTuru } {
+  const trimmedNo = yetkiBelgesiNo.trim().toUpperCase();
+  if (!trimmedNo) {
+    throw new UetdsValidationError(
+      'INVALID_UETDS_YETKI_BELGESI',
+      'Yetki Belgesi number cannot be empty.',
+    );
+  }
+
+  let resolvedTuru = yetkiBelgesiTuru;
+  if (!resolvedTuru) {
+    if (trimmedNo.startsWith('D2')) resolvedTuru = 'D2';
+    else if (trimmedNo.startsWith('B2')) resolvedTuru = 'B2';
+    else if (trimmedNo.startsWith('A1')) resolvedTuru = 'A1';
+    else resolvedTuru = 'D2'; // Default to D2 tourism transport
+  }
+
+  return { yetkiBelgesiNo: trimmedNo, yetkiBelgesiTuru: resolvedTuru };
+}
+
+function escapeXml(unsafe: string): string {
+  return unsafe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Builds and signs a TÜRSAB / U-ETDS Shuttle & Transfer Manifest (GX-07).
+ */
+export function buildTursabUetdsShuttleManifest(
+  input: UetdsShuttleManifestInput,
+): UetdsShuttleManifestPayload {
+  const manifestId = input.manifestId ?? `uetds-man-${crypto.randomUUID()}`;
+
+  // 1. Validate Turkish License Plate
+  const normalizedPlate = normalizeAndValidateTurkishPlate(input.licensePlate);
+
+  // 2. Validate Yetki Belgesi
+  const { yetkiBelgesiNo, yetkiBelgesiTuru } = validateYetkiBelgesi(
+    input.yetkiBelgesiNo,
+    input.yetkiBelgesiTuru,
+  );
+
+  // 3. Validate Driver TCKN
+  const driverTckn = input.driverTckn.trim();
+  if (!validateTcknChecksum(driverTckn)) {
+    throw new UetdsValidationError(
+      'INVALID_DRIVER_TCKN',
+      `Driver TCKN "${driverTckn}" failed Turkish Republic algorithmic checksum verification.`,
+    );
+  }
+
+  // 4. Validate Timestamps
+  const departureDate =
+    typeof input.departureTimestampUtc === 'string'
+      ? new Date(input.departureTimestampUtc)
+      : input.departureTimestampUtc;
+  const arrivalDate =
+    typeof input.estimatedArrivalTimestampUtc === 'string'
+      ? new Date(input.estimatedArrivalTimestampUtc)
+      : input.estimatedArrivalTimestampUtc;
+
+  if (arrivalDate.getTime() < departureDate.getTime()) {
+    throw new UetdsValidationError(
+      'INVALID_UETDS_TIMESTAMPS',
+      `Estimated arrival timestamp (${arrivalDate.toISOString()}) cannot precede departure timestamp (${departureDate.toISOString()}).`,
+    );
+  }
+
+  // 5. Validate Passenger Roster
+  const validatedPassengers: Array<{
+    seatNumber: string;
+    firstName: string;
+    lastName: string;
+    isTurkishCitizen: boolean;
+    tckn?: string;
+    passportNumber?: string;
+    nationalityCode: string;
+  }> = [];
+
+  for (let idx = 0; idx < input.passengers.length; idx++) {
+    const p = input.passengers[idx]!;
+    const seatNumber = String(p.seatNumber).trim();
+    const firstName = p.firstName.trim();
+    const lastName = p.lastName.trim();
+
+    if (p.isTurkishCitizen) {
+      const tckn = p.tckn?.trim() ?? '';
+      if (!validateTcknChecksum(tckn)) {
+        throw new UetdsValidationError(
+          'INVALID_PASSENGER_TCKN',
+          `Passenger #${idx + 1} (${firstName} ${lastName}) has invalid TCKN "${tckn}".`,
+        );
+      }
+      validatedPassengers.push({
+        seatNumber,
+        firstName,
+        lastName,
+        isTurkishCitizen: true,
+        tckn,
+        nationalityCode: 'TUR',
+      });
+    } else {
+      const passport = p.passportNumber?.trim() ?? '';
+      if (passport.length < 3) {
+        throw new UetdsValidationError(
+          'INVALID_PASSENGER_PASSPORT',
+          `Foreign passenger #${idx + 1} (${firstName} ${lastName}) must provide a valid passport number.`,
+        );
+      }
+      const natCode = (p.nationalityCode?.trim() ?? '').toUpperCase();
+      if (!/^[A-Z]{3}$/.test(natCode) || natCode === 'TUR') {
+        throw new UetdsValidationError(
+          'INVALID_PASSENGER_NATIONALITY',
+          `Foreign passenger #${idx + 1} (${firstName} ${lastName}) must provide a valid 3-letter non-TUR ISO nationality code (e.g. DEU, GBR). Found "${natCode}".`,
+        );
+      }
+      validatedPassengers.push({
+        seatNumber,
+        firstName,
+        lastName,
+        isTurkishCitizen: false,
+        passportNumber: passport,
+        nationalityCode: natCode,
+      });
+    }
+  }
+
+  // 6. Generate Deterministic XML Envelope
+  const depLat = toDecimal(input.departureLocation.latitude).toFixed(6);
+  const depLon = toDecimal(input.departureLocation.longitude).toFixed(6);
+  const arrLat = toDecimal(input.arrivalLocation.latitude).toFixed(6);
+  const arrLon = toDecimal(input.arrivalLocation.longitude).toFixed(6);
+
+  const passengerXmlNodes = validatedPassengers
+    .map((p) => {
+      const idNode = p.isTurkishCitizen
+        ? `<tckn>${escapeXml(p.tckn!)}</tckn>`
+        : `<pasaportNo>${escapeXml(p.passportNumber!)}</pasaportNo>`;
+      return `    <yolcu koltukNo="${escapeXml(p.seatNumber)}">
+      <ad>${escapeXml(p.firstName)}</ad>
+      <soyad>${escapeXml(p.lastName)}</soyad>
+      <uyruk>${escapeXml(p.nationalityCode)}</uyruk>
+      ${idNode}
+    </yolcu>`;
+    })
+    .join('\n');
+
+  const xmlPayload = `<?xml version="1.0" encoding="UTF-8"?>
+<uetdsSeferBildirimi xmlns="https://uetds.uab.gov.tr/sefer/v1">
+  <manifestId>${escapeXml(manifestId)}</manifestId>
+  <yetkiBelgesiTuru>${escapeXml(yetkiBelgesiTuru)}</yetkiBelgesiTuru>
+  <yetkiBelgesiNo>${escapeXml(yetkiBelgesiNo)}</yetkiBelgesiNo>
+  <tasitPlaka>${escapeXml(normalizedPlate)}</tasitPlaka>
+  <surucuTckn>${escapeXml(driverTckn)}</surucuTckn>
+  <seferDetayi>
+    <kalkisZamani>${departureDate.toISOString()}</kalkisZamani>
+    <kalkisYeri>${escapeXml(input.departureLocation.name)}</kalkisYeri>
+    <kalkisEnlem>${depLat}</kalkisEnlem>
+    <kalkisBoylam>${depLon}</kalkisBoylam>
+    <varisZamani>${arrivalDate.toISOString()}</varisZamani>
+    <varisYeri>${escapeXml(input.arrivalLocation.name)}</varisYeri>
+    <varisEnlem>${arrLat}</varisEnlem>
+    <varisBoylam>${arrLon}</varisBoylam>
+  </seferDetayi>
+  <yolcuListesi toplamYolcu="${validatedPassengers.length}">
+${passengerXmlNodes}
+  </yolcuListesi>
+</uetdsSeferBildirimi>`;
+
+  // 7. Deterministic SHA-256 Digest
+  const manifestSha256Digest = crypto
+    .createHash('sha256')
+    .update(xmlPayload, 'utf8')
+    .digest('hex');
+
+  return {
+    manifestId,
+    yetkiBelgesiNo,
+    yetkiBelgesiTuru,
+    normalizedPlate,
+    driverTckn,
+    departureTimestampUtc: departureDate,
+    estimatedArrivalTimestampUtc: arrivalDate,
+    departureLocation: input.departureLocation,
+    arrivalLocation: input.arrivalLocation,
+    passengerCount: validatedPassengers.length,
+    xmlPayload,
+    manifestSha256Digest,
+    statutoryCitation:
+      '4925 Sayılı Karayolu Taşıma Kanunu & U-ETDS (Ulaştırma Elektronik Takip ve Denetim Sistemi) Yönetmeliği',
+  };
+}
+
+// =============================================================================
+// Part B: Turkish Law No. 5651 Captive-Portal Guest Wi-Fi / Hotspot Logger (REM-04, REM-10)
+//
+// Under Law No. 5651 Art. 5 & Supplementary Art. 4:
+// Commercial internet mass use providers (hotels, resorts, thermal facilities)
+// must record internal IP-MAC matching, NAT public IP, allocated port range,
+// and timestamped user identity, and cryptographically hash/sign logs with 2-year retention.
+// =============================================================================
+
+export class Law5651ValidationError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`[${code}] ${message}`);
+    this.code = code;
+    this.name = 'Law5651ValidationError';
+  }
+}
+
+export interface Law5651SessionInput {
+  readonly sessionId?: string | undefined;
+  readonly dhcpIp: string;
+  readonly macAddress: string;
+  readonly publicWanIp: string;
+  readonly natStartPort: number;
+  readonly natEndPort: number;
+  readonly guestIdentityReference: string; // Masked TCKN / Passport e.g. "123*****890" or "U12***78"
+  readonly roomNumber: string; // e.g. "Villa-102"
+  readonly action?: 'CONNECT' | 'DISCONNECT' | 'RENEW' | undefined;
+  readonly timestampUtc?: Date | string | undefined;
+}
+
+export interface Law5651SignedLogRecord {
+  readonly logId: string;
+  readonly timestampUtc: Date;
+  readonly canonicalLogLine: string;
+  readonly previousLogHash: string;
+  readonly chainedHash: string;
+  readonly retentionYears: number; // 2 years mandatory under Law 5651
+  readonly statutoryCitation: string;
+}
+
+/**
+ * Checks whether an IPv4 address is in RFC 1918 private space:
+ * - 10.0.0.0/8 (10.x.x.x)
+ * - 172.16.0.0/12 (172.16.x.x to 172.31.x.x)
+ * - 192.168.0.0/16 (192.168.x.x)
+ */
+export function isRfc1918PrivateIpv4(ip: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim());
+  if (!match) return false;
+  const octets = match.slice(1).map(Number);
+  if (octets.some((o) => o < 0 || o > 255)) return false;
+
+  const [o1, o2] = octets;
+  if (o1 === 10) return true;
+  if (o1 === 172 && o2! >= 16 && o2! <= 31) return true;
+  if (o1 === 192 && o2 === 168) return true;
+
+  return false;
+}
+
+/**
+ * Checks whether an IPv4 address is a valid public WAN IP.
+ * Rejects RFC 1918 private, loopback (127.x.x.x), 0.0.0.0, and multicast/broadcast.
+ */
+export function isValidPublicIpv4(ip: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip.trim());
+  if (!match) return false;
+  const octets = match.slice(1).map(Number);
+  if (octets.some((o) => o < 0 || o > 255)) return false;
+
+  const [o1] = octets;
+  if (o1 === 0 || o1 === 127 || o1! >= 224) return false;
+  if (isRfc1918PrivateIpv4(ip)) return false;
+
+  return true;
+}
+
+/**
+ * Normalizes and validates a MAC address to uppercase colon format (AA:BB:CC:DD:EE:FF).
+ */
+export function normalizeAndValidateMacAddress(mac: string): string {
+  const cleaned = mac.trim().replace(/[:-]/g, '').toUpperCase();
+  if (!/^[0-9A-F]{12}$/.test(cleaned)) {
+    throw new Law5651ValidationError(
+      'INVALID_5651_MAC_ADDRESS',
+      `Invalid MAC address format: "${mac}". Must be a 12-digit hexadecimal address.`,
+    );
+  }
+  return cleaned.match(/.{1,2}/g)!.join(':');
+}
+
+/**
+ * Creates and cryptographically signs a Law 5651 Captive-Portal Hotspot Session Log.
+ *
+ * Enforces:
+ * 1. Local DHCP IP in RFC 1918 space.
+ * 2. Normalized MAC address.
+ * 3. Public WAN IP + NAT port range (1-65535, start <= end).
+ * 4. Authenticated guest identity + room number.
+ * 5. Chained SHA-256 hash (RFC 3161 compatible) with 2-year statutory retention.
+ */
+export function createLaw5651HotspotSessionLog(
+  input: Law5651SessionInput,
+  previousLogHash?: string,
+): Law5651SignedLogRecord {
+  const logId = input.sessionId ?? `log5651-${crypto.randomUUID()}`;
+
+  // 1. Validate DHCP IP (RFC 1918)
+  const dhcpIp = input.dhcpIp.trim();
+  if (!isRfc1918PrivateIpv4(dhcpIp)) {
+    throw new Law5651ValidationError(
+      'INVALID_5651_DHCP_IP',
+      `DHCP IP "${dhcpIp}" is not a valid RFC 1918 private IPv4 address (10.x.x.x, 172.16-31.x.x, or 192.168.x.x).`,
+    );
+  }
+
+  // 2. Validate & Normalize MAC Address
+  const normalizedMac = normalizeAndValidateMacAddress(input.macAddress);
+
+  // 3. Validate Public WAN IP
+  const wanIp = input.publicWanIp.trim();
+  if (!isValidPublicIpv4(wanIp)) {
+    throw new Law5651ValidationError(
+      'INVALID_5651_WAN_IP',
+      `Public WAN IP "${wanIp}" is invalid, private, loopback, or non-routable.`,
+    );
+  }
+
+  // 4. Validate NAT Port Range
+  const startPort = Math.floor(input.natStartPort);
+  const endPort = Math.floor(input.natEndPort);
+  if (
+    startPort < 1 ||
+    startPort > 65535 ||
+    endPort < 1 ||
+    endPort > 65535 ||
+    startPort > endPort
+  ) {
+    throw new Law5651ValidationError(
+      'INVALID_5651_NAT_PORT_RANGE',
+      `Invalid NAT port range: [${input.natStartPort}, ${input.natEndPort}]. Must be within 1-65535 and startPort <= endPort.`,
+    );
+  }
+
+  // 5. Validate Guest Identity & Room
+  const guestIdentity = input.guestIdentityReference.trim();
+  const roomNumber = input.roomNumber.trim();
+  if (!guestIdentity || !roomNumber) {
+    throw new Law5651ValidationError(
+      'INVALID_5651_GUEST_IDENTITY',
+      'Both guestIdentityReference (masked TCKN/Passport) and roomNumber are mandatory under Law 5651 captive portal requirements.',
+    );
+  }
+
+  const timestampDate = input.timestampUtc
+    ? typeof input.timestampUtc === 'string'
+      ? new Date(input.timestampUtc)
+      : input.timestampUtc
+    : new Date();
+
+  const action = input.action ?? 'CONNECT';
+
+  // 6. Form RFC 3161 Canonical Log Line
+  const canonicalLogLine = `TIMESTAMP=${timestampDate.toISOString()}|MAC=${normalizedMac}|DHCP_IP=${dhcpIp}|WAN_IP=${wanIp}|PORT_RANGE=${startPort}-${endPort}|GUEST=${guestIdentity}|ROOM=${roomNumber}|ACTION=${action}`;
+
+  // 7. Cryptographic Chaining
+  const prevHash =
+    previousLogHash && previousLogHash.trim().length > 0
+      ? previousLogHash.trim()
+      : '0000000000000000000000000000000000000000000000000000000000000000';
+
+  const chainedHash = crypto
+    .createHash('sha256')
+    .update(`${prevHash}:${canonicalLogLine}`, 'utf8')
+    .digest('hex');
+
+  return {
+    logId,
+    timestampUtc: timestampDate,
+    canonicalLogLine,
+    previousLogHash: prevHash,
+    chainedHash,
+    retentionYears: 2,
+    statutoryCitation:
+      '5651 Sayılı İnternet Ortamında Yapılan Yayınların Düzenlenmesi ve Bu Yayınlar Yoluyla İşlenen Suçlarla Mücadele Edilmesi Hakkında Kanun Madde 5 & Ek Madde 4',
+  };
+}

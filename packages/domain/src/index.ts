@@ -23,3 +23,6 @@ export * from './intelligence/copilot-45-scoped-tools-catalogue.js';
 export * from './reports/step6-report-formula-engine.js';
 export * from './reports/complete-32-report-families-engine.js';
 export * from './reports/statutory-document-generators.js';
+export * from './timeshare/devremulk-timeshare-engine.js';
+export * from './finance/triple-ledger-engine.js';
+

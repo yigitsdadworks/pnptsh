@@ -141,18 +141,73 @@ export class RationalShare {
   }
 
   /**
-   * Factory for standard 1/52 unit-period co-owner share (1 week out of 52 weeks in a unit).
+   * Factory for standard unit-period co-owner share.
+   * Under Turkish Condominium Law 634 (Kat Mülkiyeti Kanunu) Art. 57 & Art. 59,
+   * deeded Tapulu Devremülk periods cannot be shorter than 15 days (max 24 periods/year).
+   * 7-day (1/52) periods are only lawful under non-deeded contractual Devre Tatil (TKHK Art. 50).
    */
-  static periodCoOwner(): RationalShare {
+  static periodCoOwner(
+    annualPeriods: bigint | number = 24n,
+    contractRegime: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL' = 'TAPULU_DEVREMULK',
+  ): RationalShare {
+    const periods = BigInt(annualPeriods);
+    if (contractRegime === 'TAPULU_DEVREMULK' && periods > 24n) {
+      throw new InvalidRationalError(
+        'KMK_ART59_MIN_15_DAYS_VIOLATION: Deeded Tapulu Devremulk cannot exceed 24 annual periods (minimum 15 days per period under Law 634 KMK Art. 59). Use DEVRE_TATIL regime for 52-week contractual periods.',
+      );
+    }
+    return new RationalShare(1n, periods);
+  }
+
+  /**
+   * Factory for contractual 1/52 weekly co-owner share under Consumer Protection Law 6502 (TKHK Art. 50).
+   */
+  static devretatilWeeklyCoOwner(): RationalShare {
     return new RationalShare(1n, 52n);
   }
 
   /**
-   * Factory for 1/23,400 resort-wide deeded Arsa Payı share
-   * (450 units * 52 weeks = 23,400 total timeshare owner weeks).
+   * Factory for resort-wide deeded Arsa Payı share.
+   * Default: 450 units * 24 periods = 10,800 total deeded periods.
    */
-  static tapuUnitShare(totalResortWeeks: bigint | number = 23400n): RationalShare {
-    return new RationalShare(1n, totalResortWeeks);
+  static tapuUnitShare(
+    totalResortPeriods: bigint | number = 10800n,
+    annualPeriodsPerUnit?: bigint | number,
+    contractRegime: 'TAPULU_DEVREMULK' | 'DEVRE_TATIL' = 'TAPULU_DEVREMULK',
+  ): RationalShare {
+    if (
+      annualPeriodsPerUnit !== undefined &&
+      contractRegime === 'TAPULU_DEVREMULK' &&
+      BigInt(annualPeriodsPerUnit) > 24n
+    ) {
+      throw new InvalidRationalError(
+        'KMK_ART59_MIN_15_DAYS_VIOLATION: Deeded Tapulu Devremulk cannot exceed 24 annual periods (minimum 15 days per period under Law 634 KMK Art. 59). Use DEVRE_TATIL regime for 52-week contractual periods.',
+      );
+    }
+    return new RationalShare(1n, totalResortPeriods);
+  }
+
+  greaterThan(other: RationalShare): boolean {
+    return this.numerator * other.denominator > other.numerator * this.denominator;
+  }
+
+  lessThan(other: RationalShare): boolean {
+    return this.numerator * other.denominator < other.numerator * this.denominator;
+  }
+
+  greaterThanOrEqual(other: RationalShare): boolean {
+    return this.numerator * other.denominator >= other.numerator * this.denominator;
+  }
+
+  lessThanOrEqual(other: RationalShare): boolean {
+    return this.numerator * other.denominator <= other.numerator * this.denominator;
+  }
+
+  compareTo(other: RationalShare): number {
+    const diff = this.numerator * other.denominator - other.numerator * this.denominator;
+    if (diff > 0n) return 1;
+    if (diff < 0n) return -1;
+    return 0;
   }
 
   add(other: RationalShare): RationalShare {

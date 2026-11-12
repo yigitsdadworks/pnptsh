@@ -102,27 +102,55 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       portal = new DevremulkOwnerPortalController();
     });
 
-    it('calculates deeded Tapu share (1/52 period co-ownership & 1/23,400 arsa payı) and Dönem Takvimi arrival dates', () => {
-      const deed = portal.getDeededTapuShare('OWNER-AYDIN-01', 'VILLA-303', 28);
+    it('calculates deeded Tapu share (1/24 statutory period co-ownership & 1/10,800 arsa payı under Law 634 KMK Art. 57/59) and Dönem Takvimi arrival dates (min 15 days)', () => {
+      // 1. Statutory Tapulu Devremülk (default regime: min 15 days, max 24 periods per year)
+      const deed = portal.getDeededTapuShare('OWNER-AYDIN-01', 'VILLA-303', 10);
 
       expect(deed.periodCoOwnerShare.equals(RationalShare.periodCoOwner())).toBe(true);
-      expect(deed.periodCoOwnerShare.toString()).toBe('1/52');
+      expect(deed.periodCoOwnerShare.toString()).toBe('1/24');
 
-      expect(deed.resortArsaPayiShare.equals(RationalShare.tapuUnitShare(23400n))).toBe(true);
-      expect(deed.resortArsaPayiShare.toString()).toBe('1/23400');
+      expect(deed.resortArsaPayiShare.equals(RationalShare.tapuUnitShare(10800n))).toBe(true);
+      expect(deed.resortArsaPayiShare.toString()).toBe('1/10800');
+      expect(deed.contractRegime).toBe('TAPULU_DEVREMULK');
+      expect(deed.annualPeriods).toBe(24);
 
-      // Check Dönem Takvimi dates for Week 28 of Year 2026
-      const periodDates = portal.calculatePeriodDates(2026, 28);
+      // Check Dönem Takvimi dates for Period 10 of Year 2026 (defaults to 15-day period)
+      const periodDates = portal.calculatePeriodDates(2026, 10);
       expect(periodDates.year).toBe(2026);
-      expect(periodDates.weekNumber).toBe(28);
+      expect(periodDates.weekNumber).toBe(10);
       expect(periodDates.arrivalDate).toBeDefined();
       expect(periodDates.departureDate).toBeDefined();
 
       const arrDate = new Date(periodDates.arrivalDate);
       const depDate = new Date(periodDates.departureDate);
-      // Must be 7 days difference minus 4 hours (14:00 check-in to 10:00 check-out)
+      // Must be 15 days difference minus 4 hours (14:00 check-in to 10:00 check-out)
       const diffHours = (depDate.getTime() - arrDate.getTime()) / 3600000;
-      expect(diffHours).toBe(7 * 24 - 4); // 164 hours
+      expect(diffHours).toBe(15 * 24 - 4); // 356 hours
+
+      // 2. Enforces Law 634 KMK Art. 59: Minimum 15 days for TAPULU_DEVREMULK
+      expect(() => {
+        portal.getDeededTapuShare('OWNER-AYDIN-01', 'VILLA-303', 28, {
+          annualPeriods: 52,
+          contractRegime: 'TAPULU_DEVREMULK',
+        });
+      }).toThrow(/KMK_ART59_MIN_15_DAYS_VIOLATION/);
+
+      expect(() => {
+        portal.calculatePeriodDates(2026, 28, 7, 'TAPULU_DEVREMULK');
+      }).toThrow(/KMK_ART59_MIN_15_DAYS_VIOLATION/);
+
+      // 3. Contractual Devre Tatil (TKHK Art. 50: 52 weekly periods)
+      const deedTatil = portal.getDeededTapuShare('OWNER-AYDIN-01', 'VILLA-303', 28, {
+        annualPeriods: 52,
+        contractRegime: 'DEVRE_TATIL',
+      });
+      expect(deedTatil.periodCoOwnerShare.toString()).toBe('1/52');
+      expect(deedTatil.resortArsaPayiShare.toString()).toBe('1/23400');
+      expect(deedTatil.contractRegime).toBe('DEVRE_TATIL');
+
+      const datesTatil = portal.calculatePeriodDates(2026, 28, 7, 'DEVRE_TATIL');
+      const diffHoursTatil = (new Date(datesTatil.departureDate).getTime() - new Date(datesTatil.arrivalDate).getTime()) / 3600000;
+      expect(diffHoursTatil).toBe(7 * 24 - 4); // 164 hours
     });
 
     it('enforces 634 KMK Aidat Balance calculation with statutory 5% monthly penalty on overdue Senet notes', () => {
@@ -194,8 +222,8 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(matched.status).toBe('MATCHED');
     });
 
-    it('generates Rental Pool Tri-Party Aidat Mahsup statement with exact kuruş waterfall offset', () => {
-      // Scenario A: Net rental income > Aidat (surplus paid out)
+    it('generates Rental Pool Tri-Party Aidat Mahsup statement with exact kuruş waterfall offset and 193 GVK Art. 70/94 20% Stopaj', () => {
+      // Scenario A: Natural Person Owner (Gerçek Kişi) — Net rental income > Aidat (surplus paid out)
       const statementSurplus = portal.generateAidatMahsupStatement({
         statementId: 'MAHSUP-STMT-01',
         ownerId: 'OWNER-SELIM',
@@ -206,12 +234,29 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       });
 
       expect(statementSurplus.operatorFee.equals(Money.from('30000.00', 'TRY'))).toBe(true);
+      expect(statementSurplus.operatorCommissionKdv.equals(Money.from('6000.00', 'TRY'))).toBe(true); // 20% KDV
       expect(statementSurplus.ownerNetRentalIncome.equals(Money.from('70000.00', 'TRY'))).toBe(true);
+
+      // Statutory 20% Stopaj under GVK Art. 94/5-a (Muhtasar Code 041)
+      expect(statementSurplus.stopajWithheldMoney.equals(Money.from('14000.00', 'TRY'))).toBe(true);
+      expect(statementSurplus.ownerAfterStopajIncome.equals(Money.from('56000.00', 'TRY'))).toBe(true);
+
+      // 56,000 TRY after-stopaj > 25,000 TRY Aidat -> full aidat cleared
       expect(statementSurplus.mahsupOffsetApplied.equals(Money.from('25000.00', 'TRY'))).toBe(true);
       expect(statementSurplus.remainingAidatDue.equals(Money.zero('TRY'))).toBe(true);
-      expect(statementSurplus.netPayoutToOwner.equals(Money.from('45000.00', 'TRY'))).toBe(true);
+      expect(statementSurplus.netPayoutToOwner.equals(Money.from('45000.00', 'TRY'))).toBe(true); // Pre-tax surplus
+      expect(statementSurplus.netPayoutAfterStopajToOwner.equals(Money.from('31000.00', 'TRY'))).toBe(true); // 56,000 - 25,000
 
-      // Scenario B: Net rental income < Aidat (remaining Aidat balance)
+      // Gider Pusulası (VUK Art. 234)
+      expect(statementSurplus.giderPusulasiDocument).toBeDefined();
+      expect(statementSurplus.giderPusulasiDocument?.vukBasis).toBe('VUK_ART_234_GIDER_PUSULASI');
+      expect(statementSurplus.giderPusulasiDocument?.gvkBasis).toBe('GVK_ART_94_5A_STOPAJ_20_PCT');
+      expect(statementSurplus.giderPusulasiDocument?.muhtasarCode).toBe('041');
+      expect(statementSurplus.giderPusulasiDocument?.grossEntitlementMoney.equals(Money.from('70000.00', 'TRY'))).toBe(true);
+      expect(statementSurplus.giderPusulasiDocument?.stopajTaxWithheldMoney.equals(Money.from('14000.00', 'TRY'))).toBe(true);
+      expect(statementSurplus.giderPusulasiDocument?.netEntitlementMoney.equals(Money.from('56000.00', 'TRY'))).toBe(true);
+
+      // Scenario B: Natural Person Owner — Net rental income < Aidat (remaining Aidat balance)
       const statementDeficit = portal.generateAidatMahsupStatement({
         statementId: 'MAHSUP-STMT-02',
         ownerId: 'OWNER-HAKAN',
@@ -221,11 +266,33 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
         operatorFeeRatio: new Decimal('0.30'),
       });
 
-      // 70% of 20,000 = 14,000.00 TRY net
+      // Gross 70% = 14,000.00 TRY; 20% Stopaj = 2,800.00 TRY; Net after Stopaj = 11,200.00 TRY
       expect(statementDeficit.ownerNetRentalIncome.equals(Money.from('14000.00', 'TRY'))).toBe(true);
-      expect(statementDeficit.mahsupOffsetApplied.equals(Money.from('14000.00', 'TRY'))).toBe(true);
-      expect(statementDeficit.remainingAidatDue.equals(Money.from('11000.00', 'TRY'))).toBe(true);
+      expect(statementDeficit.stopajWithheldMoney.equals(Money.from('2800.00', 'TRY'))).toBe(true);
+      expect(statementDeficit.ownerAfterStopajIncome.equals(Money.from('11200.00', 'TRY'))).toBe(true);
+      expect(statementDeficit.mahsupOffsetApplied.equals(Money.from('11200.00', 'TRY'))).toBe(true);
+      expect(statementDeficit.remainingAidatDue.equals(Money.from('13800.00', 'TRY'))).toBe(true);
       expect(statementDeficit.netPayoutToOwner.equals(Money.zero('TRY'))).toBe(true);
+      expect(statementDeficit.netPayoutAfterStopajToOwner.equals(Money.zero('TRY'))).toBe(true);
+
+      // Scenario C: Corporate Owner (Tüzel Kişi Mükellef) — Commercial invoice with no Stopaj
+      const statementCorporate = portal.generateAidatMahsupStatement({
+        statementId: 'MAHSUP-STMT-03',
+        ownerId: 'CORP-TURIZM-AS',
+        unitCode: 'VILLA-103',
+        grossRentalIncome: Money.from('20000.00', 'TRY'),
+        outstandingAidat: Money.from('25000.00', 'TRY'),
+        operatorFeeRatio: new Decimal('0.30'),
+        ownerTaxStatus: 'CORPORATE_MUKELLEF',
+      });
+
+      expect(statementCorporate.ownerTaxStatus).toBe('CORPORATE_MUKELLEF');
+      expect(statementCorporate.ownerNetRentalIncome.equals(Money.from('14000.00', 'TRY'))).toBe(true);
+      expect(statementCorporate.stopajWithheldMoney.equals(Money.zero('TRY'))).toBe(true);
+      expect(statementCorporate.ownerAfterStopajIncome.equals(Money.from('14000.00', 'TRY'))).toBe(true);
+      expect(statementCorporate.mahsupOffsetApplied.equals(Money.from('14000.00', 'TRY'))).toBe(true);
+      expect(statementCorporate.remainingAidatDue.equals(Money.from('11000.00', 'TRY'))).toBe(true);
+      expect(statementCorporate.giderPusulasiDocument).toBeUndefined();
     });
 
     it('tallies cryptographic KMK assembly voting weighted by Arsa Payı and checks double-majority quorum', () => {
@@ -279,12 +346,185 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(tally4.isArsaPayiMajorityMet).toBe(true);
       expect(tally4.isHeadcountMajorityMet).toBe(false); // 2 is not > 2
       expect(tally4.isMotionPassed).toBe(false);
+      expect(tally4.cappedOwnersCount).toBe(0);
+      expect(tally4.cappedProxiesCount).toBe(0);
+      expect(tally4.excludedBoardConflictBallots).toBe(0);
 
       // Now consider a scenario with 3 total owners participating where 2 vote KABUL (2 > 1.5):
       const tally3 = portal.tallyAssemblyVote(agendaId, 3);
       expect(tally3.isHeadcountMajorityMet).toBe(true);
       expect(tally3.isArsaPayiMajorityMet).toBe(true);
       expect(tally3.isMotionPassed).toBe(true);
+    });
+
+    it('enforces Law 634 KMK Art. 31/1 1/3 single-owner voting cap, preventing 45% owner from passing unilateral resolution', () => {
+      const agendaId = 'AGENDA-MAJORITY-OWNER-CAP-CHECK';
+
+      // Dominant Owner holds 45% (45/100) of Arsa Payı and votes KABUL
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-DOM-01',
+        ownerId: 'DOMINANT-OWNER',
+        agendaItemId: agendaId,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(45n, 100n),
+      });
+
+      // Minor Owner 1 holds 20/100 and votes RED
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-MIN-01',
+        ownerId: 'MINOR-OWNER-1',
+        agendaItemId: agendaId,
+        vote: 'RED',
+        arsaPayi: new RationalShare(20n, 100n),
+      });
+
+      // Minor Owner 2 holds 20/100 and votes RED
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-MIN-02',
+        ownerId: 'MINOR-OWNER-2',
+        agendaItemId: agendaId,
+        vote: 'RED',
+        arsaPayi: new RationalShare(20n, 100n),
+      });
+
+      // Tally with 3 total owners:
+      // Dominant owner's 45% is capped at 1/3 (33.333...%) under KMK Art. 31/1
+      const tally = portal.tallyAssemblyVote(agendaId, 3);
+
+      expect(tally.cappedOwnersCount).toBe(1);
+      // Kabul Arsa Payı is capped at exactly 1/3
+      expect(tally.totalKabulArsaPayi.equals(RationalShare.from(1n, 3n))).toBe(true);
+      // Red Arsa Payı = 20/100 + 20/100 = 40/100 = 2/5 (40%)
+      expect(tally.totalRedArsaPayi.equals(RationalShare.from(40n, 100n))).toBe(true);
+      // Red (40%) > Kabul (33.33%), so Arsa Payı majority is NOT met
+      expect(tally.isArsaPayiMajorityMet).toBe(false);
+      expect(tally.isHeadcountMajorityMet).toBe(false); // 1 is not > 1.5
+      expect(tally.isMotionPassed).toBe(false);
+    });
+
+    it('enforces Law 634 KMK Art. 31/4 Proxy Caps: max 2 proxy votes for <= 40 units and max 5% (1/20) for > 40 units', () => {
+      // 1. Small property (<= 40 owners): Single proxy cannot represent more than 2 owners
+      const smallAgenda = 'AGENDA-PROXY-SMALL-BUILDING';
+      const proxyId = 'PROXY-AVUKAT-AHMET';
+
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-PRX-01',
+        ownerId: 'OWNER-SMALL-1',
+        agendaItemId: smallAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(5n, 100n),
+        proxyOwnerId: proxyId,
+      });
+
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-PRX-02',
+        ownerId: 'OWNER-SMALL-2',
+        agendaItemId: smallAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(5n, 100n),
+        proxyOwnerId: proxyId,
+      });
+
+      // 3rd proxy ballot for the same proxy in a 20-unit building exceeds KMK 31/4 max 2 cap
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-PRX-03',
+        ownerId: 'OWNER-SMALL-3',
+        agendaItemId: smallAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(5n, 100n),
+        proxyOwnerId: proxyId,
+      });
+
+      const smallTally = portal.tallyAssemblyVote(smallAgenda, 20);
+      expect(smallTally.cappedProxiesCount).toBe(1);
+      // Only 2 proxy ballots counted, 3rd ballot excluded
+      expect(smallTally.totalBallotsCast).toBe(2);
+      expect(smallTally.totalKabulOwners).toBe(2);
+      expect(smallTally.totalKabulArsaPayi.equals(new RationalShare(10n, 100n))).toBe(true);
+
+      // 2. Large resort (> 40 units, e.g. 100 units): Proxy cannot represent > 5% (1/20)
+      const largeAgenda = 'AGENDA-PROXY-LARGE-RESORT';
+      const largeProxyId = 'PROXY-YONETICI-MEHMET';
+
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-LG-01',
+        ownerId: 'OWNER-LG-1',
+        agendaItemId: largeAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(6n, 100n), // 6% > 5%
+        proxyOwnerId: largeProxyId,
+      });
+
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-LG-02',
+        ownerId: 'OWNER-LG-2',
+        agendaItemId: largeAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(4n, 100n), // 4%
+        proxyOwnerId: largeProxyId,
+      });
+
+      // Total represented = 10% (10/100), exceeding 5% (1/20)
+      const largeTally = portal.tallyAssemblyVote(largeAgenda, 100);
+      expect(largeTally.cappedProxiesCount).toBe(1);
+      // Capped at exactly 1/20 (5%)
+      expect(largeTally.totalKabulArsaPayi.equals(RationalShare.from(1n, 20n))).toBe(true);
+    });
+
+    it('enforces Law 634 KMK Art. 31/3 Board Discharge (İbra) conflict-of-interest exclusion', () => {
+      const ibraAgenda = 'AGENDA-2026-BOARD-FINANCIAL-DISCHARGE';
+
+      // Board Member votes KABUL on their own discharge
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-BOARD-01',
+        ownerId: 'BOARD-PRESIDENT-KEMAL',
+        agendaItemId: ibraAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(20n, 100n),
+        isBoardMember: true,
+      });
+
+      // Regular Owner 1 votes KABUL
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-REG-01',
+        ownerId: 'REGULAR-OWNER-1',
+        agendaItemId: ibraAgenda,
+        vote: 'KABUL',
+        arsaPayi: new RationalShare(25n, 100n),
+        isBoardMember: false,
+      });
+
+      // Regular Owner 2 votes RED
+      portal.castAssemblyBallot({
+        ballotId: 'BAL-REG-02',
+        ownerId: 'REGULAR-OWNER-2',
+        agendaItemId: ibraAgenda,
+        vote: 'RED',
+        arsaPayi: new RationalShare(25n, 100n),
+        isBoardMember: false,
+      });
+
+      // 1. Tally with BOARD_DISCHARGE_IBRA: Board member's ballot is excluded
+      const ibraTally = portal.tallyAssemblyVote(ibraAgenda, 3, {
+        agendaType: 'BOARD_DISCHARGE_IBRA',
+      });
+
+      expect(ibraTally.excludedBoardConflictBallots).toBe(1);
+      expect(ibraTally.totalBallotsCast).toBe(2);
+      expect(ibraTally.totalKabulOwners).toBe(1); // Only regular owner 1
+      expect(ibraTally.totalRedOwners).toBe(1);
+      expect(ibraTally.totalKabulArsaPayi.equals(new RationalShare(25n, 100n))).toBe(true); // Excludes board's 20/100
+      expect(ibraTally.isMotionPassed).toBe(false);
+
+      // 2. Tally with STANDARD agenda: Board member's ballot is included
+      const standardTally = portal.tallyAssemblyVote(ibraAgenda, 3, {
+        agendaType: 'STANDARD',
+      });
+
+      expect(standardTally.excludedBoardConflictBallots).toBe(0);
+      expect(standardTally.totalBallotsCast).toBe(3);
+      expect(standardTally.totalKabulOwners).toBe(2);
+      expect(standardTally.totalKabulArsaPayi.equals(new RationalShare(45n, 100n))).toBe(true);
     });
   });
 

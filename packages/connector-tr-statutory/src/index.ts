@@ -685,3 +685,9 @@ export class IysConsentManager {
     };
   }
 }
+
+// =============================================================================
+// 9. U-ETDS Shuttle Manifest & Law 5651 Captive-Portal Wi-Fi Engine (GX-07, REM-04, REM-10)
+// =============================================================================
+export * from './uetds-and-5651-engine.js';
+

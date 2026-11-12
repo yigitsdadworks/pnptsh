@@ -179,25 +179,84 @@ describe('4. Dual Rational Share Arithmetic', () => {
     expect(share.toFractionString()).toBe('1/52');
   });
 
-  it('performs exact addition and multiplication on timeshare shares', () => {
+  it('performs exact addition and multiplication on statutory deeded timeshare shares (Law 634 KMK Art. 57/59)', () => {
+    // 1. Statutory Tapulu Devremülk (24 annual periods, min 15 days per KMK Art. 59)
+    const statutoryPeriod = RationalShare.periodCoOwner(); // 1/24
+    expect(statutoryPeriod.toFractionString()).toBe('1/24');
+
+    const statutoryResortShare = RationalShare.tapuUnitShare(); // 1/10800 (450 units * 24 periods)
+    expect(statutoryResortShare.toFractionString()).toBe('1/10800');
+
+    // 24 periods * 1/10800 = 1/450 unit of total resort
+    const unitFromStatutory = statutoryResortShare.multiply(new RationalShare(24n, 1n));
+    expect(unitFromStatutory.toFractionString()).toBe('1/450');
+
+    // 2. Contractual Devre Tatil (52 weekly periods under TKHK Art. 50)
+    const contractualWeekly = RationalShare.devretatilWeeklyCoOwner(); // 1/52
+    expect(contractualWeekly.toFractionString()).toBe('1/52');
+
+    const contractualResortShare = RationalShare.tapuUnitShare(23400n, 52n, 'DEVRE_TATIL');
+    expect(contractualResortShare.toFractionString()).toBe('1/23400');
+
     const halfUnit1 = new RationalShare(1n, 104n);
     const halfUnit2 = new RationalShare(1n, 104n);
     const fullWeek = halfUnit1.add(halfUnit2);
     expect(fullWeek.toFractionString()).toBe('1/52');
 
-    const tapuShare = RationalShare.tapuUnitShare();
-    expect(tapuShare.toFractionString()).toBe('1/23400');
-
     // 52 weeks * 1/23400 = 1/450 unit of total resort
-    const unitShare = tapuShare.multiply(new RationalShare(52n, 1n));
+    const unitShare = contractualResortShare.multiply(new RationalShare(52n, 1n));
     expect(unitShare.toFractionString()).toBe('1/450');
   });
 
+  it('enforces Law 634 KMK Art. 59 statutory minimum 15-day period constraint for TAPULU_DEVREMULK', () => {
+    // Attempting 52 annual periods with TAPULU_DEVREMULK regime must throw statutory error
+    expect(() => {
+      RationalShare.periodCoOwner(52, 'TAPULU_DEVREMULK');
+    }).toThrow(/KMK_ART59_MIN_15_DAYS_VIOLATION/);
+
+    expect(() => {
+      RationalShare.periodCoOwner(25, 'TAPULU_DEVREMULK');
+    }).toThrow(/KMK_ART59_MIN_15_DAYS_VIOLATION/);
+
+    expect(() => {
+      RationalShare.tapuUnitShare(23400n, 52, 'TAPULU_DEVREMULK');
+    }).toThrow(/KMK_ART59_MIN_15_DAYS_VIOLATION/);
+
+    // TAPULU_DEVREMULK with <= 24 annual periods is valid
+    expect(RationalShare.periodCoOwner(24, 'TAPULU_DEVREMULK').toFractionString()).toBe('1/24');
+    expect(RationalShare.periodCoOwner(12, 'TAPULU_DEVREMULK').toFractionString()).toBe('1/12');
+
+    // DEVRE_TATIL with 52 annual periods is allowed under consumer law
+    expect(RationalShare.periodCoOwner(52, 'DEVRE_TATIL').toFractionString()).toBe('1/52');
+  });
+
   it('multiplies Money with exact kuruş rounding', () => {
-    const hoaFee = Money.from('5200.00', 'TRY');
-    const weekShare = RationalShare.periodCoOwner(); // 1/52
-    const portion = weekShare.multiplyMoney(hoaFee);
+    // Statutory 1/24 period share
+    const statutoryHoa = Money.from('2400.00', 'TRY');
+    const periodShare = RationalShare.periodCoOwner(); // 1/24
+    const portion = periodShare.multiplyMoney(statutoryHoa);
     expect(portion.format()).toBe('100.00 TRY');
+
+    // Contractual 1/52 week share
+    const contractualHoa = Money.from('5200.00', 'TRY');
+    const weekShare = RationalShare.devretatilWeeklyCoOwner(); // 1/52
+    const weekPortion = weekShare.multiplyMoney(contractualHoa);
+    expect(weekPortion.format()).toBe('100.00 TRY');
+  });
+
+  it('performs exact rational comparisons with greaterThan, lessThan, and compareTo', () => {
+    const oneThird = RationalShare.from(1n, 3n);
+    const fortyFivePct = RationalShare.from(45n, 100n);
+    const oneTwentieth = RationalShare.from(1n, 20n);
+    const tenPct = RationalShare.from(10n, 100n);
+
+    expect(fortyFivePct.greaterThan(oneThird)).toBe(true);
+    expect(oneThird.lessThan(fortyFivePct)).toBe(true);
+    expect(fortyFivePct.compareTo(oneThird)).toBe(1);
+    expect(oneThird.compareTo(fortyFivePct)).toBe(-1);
+
+    expect(tenPct.greaterThan(oneTwentieth)).toBe(true);
+    expect(oneTwentieth.lessThan(tenPct)).toBe(true);
   });
 });
 
