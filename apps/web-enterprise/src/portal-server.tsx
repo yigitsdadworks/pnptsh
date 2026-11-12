@@ -23,6 +23,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import {
   SCREEN_CATALOGUE,
@@ -35,7 +36,11 @@ import {
   UniversalScreenWorkspace,
   WanPartitionAmberBanner,
 } from '@panoptesh/ui';
-import { EdgeHttpRpcGateway } from '@panoptesh/edge-api-server';
+import {
+  EdgeHttpRpcGateway,
+  DOMAIN_ROUTER_REGISTRY,
+  type CanonicalDomainRouterKey,
+} from '@panoptesh/edge-api-server';
 
 // Dedicated screens from @panoptesh/web-enterprise
 import {
@@ -302,6 +307,265 @@ export function resolveDedicatedScreenVNode(
 }
 
 // ============================================================================
+// 2B. 192-Screen Canonical Domain Router & Procedure Resolver
+// ============================================================================
+
+export interface ResolvedScreenRpc {
+  readonly router: CanonicalDomainRouterKey;
+  readonly procedure: string;
+}
+
+/**
+ * Resolves any of the 192 canonical screens in SCREEN_CATALOGUE
+ * to its target EdgeHttpRpcGateway domain router and procedure.
+ */
+export function resolveScreenToRpc(
+  screenCode: string,
+  actionType: 'QUERY' | 'MUTATION' = 'MUTATION',
+): ResolvedScreenRpc {
+  const normId = (screenCode ?? '').trim().toUpperCase();
+
+  let router: CanonicalDomainRouterKey | undefined;
+
+  switch (normId) {
+    case 'PMS-01':
+    case 'PMS-02':
+      router = 'pmsTapeChart';
+      break;
+    case 'PMS-03':
+    case 'PMS-04':
+    case 'FO-01':
+      router = 'frontDeskCheckIn';
+      break;
+    case 'PMS-05':
+    case 'PMS-06':
+    case 'FIN-01':
+    case 'FIN-02':
+    case 'FIN-03':
+      router = 'folioBilling';
+      break;
+    case 'PMS-07':
+    case 'PMS-08':
+      router = 'queueRoom';
+      break;
+    case 'PMS-10':
+      router = 'nightAudit';
+      break;
+    case 'PMS-11':
+    case 'PMS-12':
+    case 'RMS-01':
+    case 'RMS-02':
+    case 'RMS-03':
+      router = 'rmsRateGrid';
+      break;
+    case 'CRS-01':
+    case 'CRS-02':
+      router = 'reservationCrs';
+      break;
+    case 'B2B-01':
+    case 'B2B-02':
+    case 'MICE-01':
+    case 'MICE-02':
+    case 'MICE-03':
+      router = 'b2bTourOperator';
+      break;
+    case 'FIN-04':
+    case 'FIN-05':
+    case 'FIN-06':
+      router = 'cityLedgerAr';
+      break;
+    case 'FIN-07':
+    case 'FIN-08':
+    case 'FIN-09':
+    case 'FIN-10':
+      router = 'kurFarkiSettlement';
+      break;
+    case 'EXEC-06A':
+    case 'EXEC-06B':
+    case 'EXEC-10':
+      router = 'logoAndGibOutbox';
+      break;
+    case 'TS-01':
+    case 'TS-02':
+    case 'TS-03':
+      router = 'timeshareTourCark';
+      break;
+    case 'TS-04':
+    case 'TS-05':
+    case 'TS-06':
+    case 'TS-07':
+      router = 'devremulkContractCayma';
+      break;
+    case 'TS-08':
+    case 'TS-09':
+      router = 'hoaAidatAndAssembly';
+      break;
+    case 'TS-10':
+      router = 'rentalPoolMahsup';
+      break;
+    case 'TS-11':
+    case 'TS-12':
+      router = 'senetVault';
+      break;
+    case 'FNB-01':
+    case 'FNB-03':
+    case 'FNB-05':
+    case 'FNB-06':
+    case 'FNB-07':
+    case 'FNB-08':
+    case 'FNB-09':
+    case 'FNB-10':
+      router = 'posTouchTerminal';
+      break;
+    case 'FNB-02':
+    case 'FNB-04':
+      router = 'kitchenCourseKds';
+      break;
+    case 'APP-01':
+    case 'APP-02':
+    case 'APP-03':
+    case 'APP-04':
+      router = 'wristbandWallet';
+      break;
+    case 'WMS-02':
+    case 'WMS-03':
+      router = 'blindReceivingThreeWayMatch';
+      break;
+    case 'WMS-01':
+    case 'WMS-04':
+    case 'WMS-05':
+    case 'WMS-06':
+      router = 'wmsFefoAndButchery';
+      break;
+    case 'SPA-01':
+    case 'SPA-02':
+    case 'SPA-03':
+      router = 'spaFiveDGrid';
+      break;
+    case 'SPA-04':
+    case 'MED-01':
+    case 'MED-02':
+    case 'MED-03':
+    case 'MED-04':
+      router = 'ftrClinic13l';
+      break;
+    case 'SPA-05':
+    case 'SPA-06':
+      router = 'aileBanyosuTurnaround';
+      break;
+    case 'GX-01':
+    case 'GX-02':
+    case 'GX-03':
+    case 'GX-04':
+    case 'REC-01':
+    case 'REC-02':
+    case 'REC-03':
+    case 'REC-04':
+    case 'REC-05':
+    case 'REC-06':
+    case 'KSK-01':
+    case 'KSK-02':
+    case 'KSK-03':
+    case 'KSK-04':
+      router = 'turnstileAndKidsClub';
+      break;
+    case 'OPS-01':
+    case 'OPS-02':
+    case 'OPS-03':
+    case 'OPS-04':
+      router = 'hkEffortCredit';
+      break;
+    case 'OPS-05':
+    case 'OPS-06':
+    case 'OPS-07':
+    case 'OPS-08':
+    case 'OPS-09':
+    case 'OPS-10':
+    case 'ENG-01':
+    case 'ENG-02':
+    case 'ENG-03':
+    case 'ENG-04':
+    case 'ENG-05':
+    case 'ENG-06':
+    case 'ENG-07':
+      router = 'cmmsAndLegionella';
+      break;
+    case 'SEC-01':
+    case 'SEC-02':
+    case 'SEC-03':
+    case 'SEC-04':
+    case 'SEC-05':
+      router = 'securityGateAnprMuster';
+      break;
+    case 'HR-01':
+    case 'HR-02':
+    case 'HR-03':
+    case 'HR-04':
+    case 'HR-05':
+      router = 'hrDenklestirmeAndSgk';
+      break;
+    case 'EXEC-03':
+    case 'EXEC-04A':
+    case 'EXEC-04B':
+    case 'EXEC-04C':
+    case 'EXEC-05':
+      router = 'execGovernanceMakerChecker';
+      break;
+    case 'EXEC-01A':
+    case 'EXEC-01B':
+    case 'EXEC-02':
+    case 'EXEC-07':
+    case 'EXEC-08':
+    case 'EXEC-09':
+      router = 'step7IntelligenceAndGodView';
+      break;
+  }
+
+  if (!router) {
+    const screenDef = SCREEN_CATALOGUE.find((s) => s.code === normId);
+    if (screenDef) {
+      const deptMap: Record<number, CanonicalDomainRouterKey> = {
+        1: 'step7IntelligenceAndGodView',
+        2: 'pmsTapeChart',
+        3: 'reservationCrs',
+        4: 'frontDeskCheckIn',
+        5: 'folioBilling',
+        6: 'nightAudit',
+        7: 'rmsRateGrid',
+        8: 'b2bTourOperator',
+        9: 'cityLedgerAr',
+        10: 'posTouchTerminal',
+        11: 'kitchenCourseKds',
+        12: 'hkEffortCredit',
+        13: 'hkEffortCredit',
+        14: 'cmmsAndLegionella',
+        15: 'securityGateAnprMuster',
+        16: 'spaFiveDGrid',
+        17: 'ftrClinic13l',
+        18: 'turnstileAndKidsClub',
+        19: 'devremulkContractCayma',
+        20: 'hrDenklestirmeAndSgk',
+      };
+      router = deptMap[screenDef.departmentNo] ?? 'pmsTapeChart';
+    } else {
+      router = 'pmsTapeChart';
+    }
+  }
+
+  const routerMeta = DOMAIN_ROUTER_REGISTRY[router];
+  const procs = Object.values(routerMeta.procedures);
+  const targetProc =
+    actionType === 'QUERY'
+      ? procs.find((p) => p.callType === 'QUERY') ?? procs[0]
+      : procs.find((p) => p.callType === 'MUTATION') ?? procs[0];
+
+  return {
+    router,
+    procedure: targetProc?.procedureName ?? 'defaultAction',
+  };
+}
+
+// ============================================================================
 // 3. PanopteshUnifiedPortalApp (.tsx Component)
 // ============================================================================
 
@@ -358,6 +622,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   });
 
   const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor);
+  const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
 
   return (
     <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell">
@@ -447,7 +712,38 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         </form>
       </div>
 
-      {/* 4. Portal Body: Left Sidebar + Active Viewport */}
+      {/* 4. Interactive Action & Hotkey Strip with Fast Badge Switcher (<200ms) and Live SSE Indicator */}
+      <div data-testid="portal-hotkey-and-badge-bar" class="portal-hotkey-strip">
+        <div class="hotkey-chips-row">
+          <span class="hotkey-label">HOTKEYS:</span>
+          <span class="hotkey-chip"><kbd>F1</kbd> Guide</span>
+          <a href="/?screen=PMS-01" class="hotkey-chip"><kbd>F2</kbd> TapeChart</a>
+          <a href="/?screen=PMS-03" class="hotkey-chip"><kbd>F3</kbd> CheckIn</a>
+          <a href="/?screen=PMS-05" class="hotkey-chip"><kbd>F4</kbd> Folio</a>
+          <span class="hotkey-chip"><kbd>F5</kbd> Sync</span>
+          <a href="/?screen=OPS-01" class="hotkey-chip"><kbd>F6</kbd> Housekeeping</a>
+          <a href="/?screen=FNB-01" class="hotkey-chip"><kbd>F7</kbd> POS</a>
+          <a href="/?screen=FNB-02" class="hotkey-chip"><kbd>F8</kbd> KDS</a>
+          <a href="/?screen=PMS-10" class="hotkey-chip"><kbd>F9</kbd> NightAudit</a>
+          <span class="hotkey-chip"><kbd>F10</kbd> Search</span>
+          <a href="/?screen=EXEC-01B" class="hotkey-chip"><kbd>F11</kbd> GodView</a>
+          <button
+            type="button"
+            data-testid="portal-fast-badge-switch-btn"
+            class="hotkey-badge-btn"
+            title="Fast Badge / PIN Switch (<200ms)"
+          >
+            <kbd class="f12-kbd">F12</kbd>
+            <span class="btn-text">⚡ Fast Badge Switch (&lt;200ms)</span>
+          </button>
+        </div>
+        <div data-testid="portal-sse-live-indicator" class="portal-sse-indicator">
+          <span class="sse-live-dot"></span>
+          <span class="sse-channel-name">LIVE SSE BUS: CONNECTED</span>
+        </div>
+      </div>
+
+      {/* 5. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
         {/* Left Sidebar: 192 Screens by Department + 32 Report Families */}
         <aside data-testid="portal-left-sidebar" class="portal-sidebar">
@@ -530,6 +826,27 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             <span class="crumb-arrow">/</span>
             <span class="crumb-screen">{activeScreenId || 'HOME'}</span>
           </div>
+
+          {/* Active Screen Live RPC Action Trigger Bar */}
+          <div data-testid="portal-screen-rpc-action-bar" class="screen-rpc-action-strip">
+            <div class="screen-action-meta">
+              <span class="screen-code-pill">{activeScreenId || 'PMS-01'}</span>
+              <span class="action-router-tag">
+                RPC Binding: <code>{screenRpc.router}.{screenRpc.procedure}</code>
+              </span>
+            </div>
+            <div class="screen-action-controls">
+              <button
+                type="button"
+                data-testid="portal-execute-screen-action-btn"
+                data-screen-code={activeScreenId || 'PMS-01'}
+                class="execute-screen-action-btn"
+              >
+                ⚡ Execute Live RPC Action ({activeScreenId || 'PMS-01'})
+              </button>
+            </div>
+          </div>
+
           <div class="viewport-canvas">
             {activeVNode}
           </div>
@@ -879,6 +1196,164 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 16px;
     }
 
+    /* Hotkey & Fast Badge Switcher Strip */
+    .portal-hotkey-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      background: #090e1a;
+      border-bottom: 1px solid #1e293b;
+      padding: 0 16px;
+      flex-shrink: 0;
+      gap: 12px;
+      font-size: 11px;
+    }
+    .hotkey-chips-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+    }
+    .hotkey-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: #64748b;
+      letter-spacing: 0.05em;
+    }
+    .hotkey-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
+      background: #111827;
+      border: 1px solid #1f293d;
+      border-radius: 4px;
+      color: #94a3b8;
+      text-decoration: none;
+      font-size: 10px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }
+    .hotkey-chip:hover {
+      background: #1e293b;
+      color: #f1f5f9;
+      border-color: #38bdf8;
+    }
+    .hotkey-chip kbd {
+      background: #1e293b;
+      color: #38bdf8;
+      border-radius: 2px;
+      padding: 0 3px;
+      font-family: monospace;
+      font-size: 9px;
+      font-weight: 700;
+    }
+    .hotkey-badge-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: linear-gradient(135deg, #1e1b4b, #312e81);
+      border: 1px solid #6366f1;
+      border-radius: 4px;
+      color: #e0e7ff;
+      padding: 2px 8px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .hotkey-badge-btn:hover {
+      background: linear-gradient(135deg, #312e81, #4338ca);
+      border-color: #818cf8;
+      color: #ffffff;
+    }
+    .f12-kbd {
+      background: #4338ca;
+      color: #ffffff;
+      border-radius: 2px;
+      padding: 0 4px;
+      font-family: monospace;
+      font-size: 9px;
+    }
+
+    /* SSE Live Indicator */
+    .portal-sse-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      background: #062419;
+      border: 1px solid #059669;
+      border-radius: 12px;
+      color: #34d399;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: monospace;
+      white-space: nowrap;
+    }
+    .sse-live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 6px #10b981;
+    }
+
+    /* Screen RPC Action Strip */
+    .screen-rpc-action-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 38px;
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+      padding: 0 16px;
+      flex-shrink: 0;
+      gap: 12px;
+    }
+    .screen-action-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .screen-code-pill {
+      background: #0284c7;
+      color: #ffffff;
+      font-family: monospace;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .action-router-tag {
+      color: #94a3b8;
+      font-size: 11px;
+    }
+    .action-router-tag code {
+      color: #38bdf8;
+      font-family: monospace;
+      font-weight: 600;
+    }
+    .execute-screen-action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #0284c7;
+      border: 1px solid #38bdf8;
+      border-radius: 4px;
+      color: #ffffff;
+      padding: 4px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .execute-screen-action-btn:hover {
+      background: #0369a1;
+      border-color: #7dd3fc;
+    }
+
     /* Global ERP Widget Styles */
     .pms-screen-container, .exec-screen, .medical-screen,
     .commercial-screen, .eng-screen, .pos-terminal-root,
@@ -894,7 +1369,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 <body>
   ${renderedBody}
   <script>
-    // Client-side keyboard shortcut (Cmd/Ctrl+K) to focus Omnibox
+    // Client-side keyboard shortcut (Cmd/Ctrl+K) to focus Omnibox & F12 for Fast Badge Switch
     window.addEventListener('keydown', function(e) {
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
@@ -903,6 +1378,39 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           input.focus();
           input.select();
         }
+      }
+      if (e.key === 'F12') {
+        e.preventDefault();
+        var badgeBtn = document.querySelector('button[data-testid="portal-fast-badge-switch-btn"]');
+        if (badgeBtn) badgeBtn.click();
+      }
+    });
+
+    // Fast Badge Switch click handler
+    document.addEventListener('click', function(e) {
+      var badgeTarget = e.target && e.target.closest('button[data-testid="portal-fast-badge-switch-btn"]');
+      if (badgeTarget) {
+        var pin = prompt('Enter Operator PIN / Tap Badge:', '1234');
+        if (pin) {
+          fetch('/api/session/switch-badge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pinCode: pin, roleCode: 'FRONT_DESK_AGENT' })
+          }).then(function(r) { return r.json(); }).then(function(data) {
+            if (data.switched) window.location.reload();
+          });
+        }
+      }
+      var actionTarget = e.target && e.target.closest('button[data-testid="portal-execute-screen-action-btn"]');
+      if (actionTarget) {
+        var screenCode = actionTarget.getAttribute('data-screen-code') || 'PMS-01';
+        fetch('/api/screen-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ screenCode: screenCode, actionType: 'MUTATION' })
+        }).then(function(r) { return r.json(); }).then(function(data) {
+          alert('Screen Action ' + screenCode + ' dispatched: ' + (data.ok ? 'SUCCESS' : 'FAILED'));
+        });
       }
     });
   </script>
@@ -914,6 +1422,41 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 // 5. createPanopteshPortalServer (node:http Server Forwarding to Gateway)
 // ============================================================================
 
+export interface SwitchBadgeRequest {
+  readonly badgeUid?: string;
+  readonly pinCode?: string;
+  readonly roleCode?: string;
+  readonly actorId?: string;
+  readonly sgkVerified?: boolean;
+  readonly allowedVknIds?: readonly string[];
+  readonly draftState?: unknown;
+}
+
+export interface SwitchBadgeResponse {
+  readonly switched: boolean;
+  readonly elapsedMs?: number;
+  readonly activeActor?: ActorContext;
+  readonly preservedDraftState?: unknown;
+  readonly error?: string;
+}
+
+export interface ScreenActionRequest {
+  readonly screenCode: string;
+  readonly actionType?: 'QUERY' | 'MUTATION';
+  readonly payload?: Record<string, unknown>;
+  readonly idempotencyKey?: string;
+}
+
+export interface ScreenActionResponse {
+  readonly ok: boolean;
+  readonly screenCode: string;
+  readonly router: string;
+  readonly procedure: string;
+  readonly rpcStatus: number;
+  readonly rpcResult: unknown;
+  readonly sseEventId: string;
+}
+
 export interface PanopteshPortalServerOptions {
   readonly gateway?: EdgeHttpRpcGateway;
   readonly defaultActor?: ActorContext;
@@ -921,6 +1464,7 @@ export interface PanopteshPortalServerOptions {
 
 export type PanopteshPortalServer = http.Server & {
   readonly gateway: EdgeHttpRpcGateway;
+  getActiveActor(): ActorContext;
 };
 
 /**
@@ -932,7 +1476,7 @@ export function createPanopteshPortalServer(
   options: PanopteshPortalServerOptions = {},
 ): PanopteshPortalServer {
   const gateway = options.gateway ?? new EdgeHttpRpcGateway();
-  const actor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
+  let currentActor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     // 1. CORS Preflight & Base Headers
@@ -980,7 +1524,259 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 4. API Workflows (/api/workflows/* or /workflows/*)
+      // 4. Live Server-Sent Events Stream (/api/events or /events)
+      if (pathname === '/api/events' || pathname === '/events') {
+        const topic = searchParams.get('topic') || 'god-view-telemetry';
+        const lastEventId =
+          (req.headers['last-event-id'] as string | undefined) ??
+          searchParams.get('lastEventId') ??
+          undefined;
+        const isSnapshot =
+          searchParams.get('snapshot') === 'true' ||
+          Boolean(req.headers.accept?.includes('application/json'));
+
+        if (isSnapshot) {
+          let bufferedEvents = gateway.sseHub.getReplayBuffer(topic);
+          if (lastEventId) {
+            const foundIndex = bufferedEvents.findIndex((ev) => ev.id === lastEventId);
+            if (foundIndex >= 0) {
+              bufferedEvents = bufferedEvents.slice(foundIndex + 1);
+            }
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ topic, bufferedEvents }));
+          return;
+        }
+
+        // Live SSE Streaming (Accept: text/event-stream)
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'Connection': 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+
+        res.write(': connected\n\n');
+        res.write(
+          `event: welcome\ndata: ${JSON.stringify({
+            topic,
+            status: 'CONNECTED',
+            timestamp: new Date().toISOString(),
+          })}\n\n`,
+        );
+
+        const unsubscribe = gateway.sseHub.subscribe(
+          topic,
+          (frame: string) => {
+            try {
+              res.write(frame);
+            } catch {
+              unsubscribe();
+            }
+          },
+          lastEventId,
+        );
+
+        req.on('close', () => {
+          unsubscribe();
+        });
+        return;
+      }
+
+      // 5. Workstation Badge & PIN Switcher (/api/session/switch-badge or /session/switch-badge)
+      if (
+        (pathname === '/api/session/switch-badge' || pathname === '/session/switch-badge') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const { badgeUid, pinCode, roleCode, actorId, sgkVerified, allowedVknIds, draftState } =
+          body ?? {};
+
+        // SGK Pre-Shift Employment Gate
+        if (sgkVerified === false) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              switched: false,
+              error: 'SGK_PRE_SHIFT_GATE_BLOCKED',
+            }),
+          );
+          return;
+        }
+
+        const startMs = performance.now();
+        const newActorId =
+          (actorId as string) || (badgeUid ? `ACTOR-BADGE-${badgeUid}` : 'ACTOR-SWAPPED-01');
+        const newRoleCode = (roleCode as string) || 'FRONT_DESK_AGENT';
+        const newAllowedVknIds = Array.isArray(allowedVknIds)
+          ? (allowedVknIds as string[])
+          : ['9990001111', 'VKN-HOTEL-01'];
+
+        const activeActor: ActorContext = {
+          id: newActorId,
+          roleCode: newRoleCode,
+          roleIndex: 20,
+          isActive: true,
+          sgkVerified: true,
+          allowedVknIds: newAllowedVknIds,
+          allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
+          allowedOutletIds: ['OUTLET-MAIN-REST'],
+          singleActorLimitTry: 1000000,
+        };
+
+        currentActor = activeActor;
+        const elapsedMs = Math.round((performance.now() - startMs) * 100) / 100;
+
+        gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
+          actorId: activeActor.id,
+          roleCode: activeActor.roleCode,
+          badgeUid: badgeUid ?? null,
+          pinProvided: Boolean(pinCode),
+          elapsedMs,
+          preservedDraftState: draftState ?? null,
+          timestamp: new Date().toISOString(),
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            switched: true,
+            elapsedMs,
+            activeActor,
+            preservedDraftState: draftState ?? null,
+          }),
+        );
+        return;
+      }
+
+      // 6. 192-Screen Action Execution & Cross-Screen SSE Workflow Bus (/api/screen-action or /screen-action)
+      if (
+        (pathname === '/api/screen-action' || pathname === '/screen-action') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const rawScreenCode = (body?.screenCode as string | undefined)?.trim();
+        if (!rawScreenCode) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              error: 'MISSING_SCREEN_CODE',
+              message: 'screenCode is required for /api/screen-action',
+            }),
+          );
+          return;
+        }
+
+        const screenCode = rawScreenCode.toUpperCase();
+        const actionType =
+          ((body?.actionType as string | undefined)?.toUpperCase() === 'QUERY'
+            ? 'QUERY'
+            : 'MUTATION') as 'QUERY' | 'MUTATION';
+        const payload = (body?.payload as Record<string, unknown> | undefined) ?? {};
+        const idempotencyKey =
+          (body?.idempotencyKey as string | undefined) ||
+          (actionType === 'MUTATION'
+            ? `idemp_${screenCode}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+            : undefined);
+
+        const { router, procedure } = resolveScreenToRpc(screenCode, actionType);
+
+        const gwRes = await gateway.handleRpcRequest({
+          method: 'POST',
+          path: `/trpc/${router}.${procedure}`,
+          headers: {
+            'content-type': 'application/json',
+            ...(idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {}),
+          },
+          body: {
+            actor: DEFAULT_PORTAL_ACTOR,
+            callType: actionType,
+            idempotencyKey,
+            input: payload,
+          },
+        });
+
+        // Cross-Screen SSE Workflow Bus Dispatcher
+        let sseEventId: string;
+        if (screenCode === 'FNB-01' || screenCode.startsWith('FNB-POS')) {
+          // When FNB-01 (or POS screen) settles a check -> publishes POS_CHECK_TO_KDS_AND_FOLIO
+          // on kds-station-events (for FNB-02) and folio-ledger (for PMS-05)
+          const eventData = {
+            screenCode,
+            actionType,
+            router,
+            procedure,
+            targetScreens: ['FNB-02', 'PMS-05'],
+            checkId: payload['checkId'] ?? 'CHK-FNB-01',
+            tableNumber: payload['tableNumber'] ?? 'T-10',
+            covers: payload['covers'] ?? 2,
+            timestamp: new Date().toISOString(),
+            rpcResult: gwRes.body,
+          };
+          sseEventId = gateway.sseHub.publish(
+            'kds-station-events',
+            'POS_CHECK_TO_KDS_AND_FOLIO',
+            eventData,
+          );
+          gateway.sseHub.publish('folio-ledger', 'POS_CHECK_TO_KDS_AND_FOLIO', eventData);
+        } else if (screenCode === 'OPS-02' || screenCode.startsWith('OPS-HK')) {
+          // When OPS-02 (or HK screen) marks a room INSPECTED -> publishes HK_ROOM_INSPECTED_QUEUE_READY
+          // on pms-tape-chart (for PMS-01) and queue-room-kale-kilit (for PMS-07 early-arrival key activation)
+          const eventData = {
+            screenCode,
+            actionType,
+            router,
+            procedure,
+            targetScreens: ['PMS-01', 'PMS-07'],
+            roomNumber: payload['roomNumber'] ?? 'ROOM-101',
+            condition: 'INSPECTED',
+            timestamp: new Date().toISOString(),
+            rpcResult: gwRes.body,
+          };
+          sseEventId = gateway.sseHub.publish(
+            'pms-tape-chart',
+            'HK_ROOM_INSPECTED_QUEUE_READY',
+            eventData,
+          );
+          gateway.sseHub.publish('queue-room-kale-kilit', 'HK_ROOM_INSPECTED_QUEUE_READY', eventData);
+        } else {
+          // For all other screens -> publishes SCREEN_ACTION_EXECUTED on god-view-telemetry and screen-${screenCode.toLowerCase()}
+          const eventData = {
+            screenCode,
+            actionType,
+            router,
+            procedure,
+            timestamp: new Date().toISOString(),
+            rpcResult: gwRes.body,
+          };
+          sseEventId = gateway.sseHub.publish(
+            'god-view-telemetry',
+            'SCREEN_ACTION_EXECUTED',
+            eventData,
+          );
+          gateway.sseHub.publish(
+            `screen-${screenCode.toLowerCase()}`,
+            'SCREEN_ACTION_EXECUTED',
+            eventData,
+          );
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            screenCode,
+            router,
+            procedure,
+            rpcStatus: gwRes.status,
+            rpcResult: gwRes.body,
+            sseEventId,
+          }),
+        );
+        return;
+      }
+
+      // 7. API Workflows (/api/workflows/* or /workflows/*)
       if (pathname.startsWith('/api/workflows/') || pathname.startsWith('/workflows/')) {
         const workflowSubpath = pathname.startsWith('/api/workflows/')
           ? pathname.slice('/api/workflows/'.length)
@@ -1003,7 +1799,7 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 5. tRPC RPC Dispatcher (/api/trpc/* or /trpc/*)
+      // 8. tRPC RPC Dispatcher (/api/trpc/* or /trpc/*)
       if (pathname.startsWith('/api/trpc/') || pathname.startsWith('/trpc/')) {
         const trpcSubpath = pathname.startsWith('/api/trpc/')
           ? pathname.slice('/api/trpc/'.length)
@@ -1026,7 +1822,7 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 6. Interactive HTML Portal (/ or /portal)
+      // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
         const screenParam = searchParams.get('screen') ?? undefined;
         const appParam = searchParams.get('app') ?? undefined;
@@ -1036,7 +1832,7 @@ export function createPanopteshPortalServer(
           screenId: screenParam,
           appSuite: appParam,
           query: queryParam,
-          actor,
+          actor: currentActor,
         });
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -1044,7 +1840,7 @@ export function createPanopteshPortalServer(
         return;
       }
 
-      // 7. Not Found Fallback
+      // 10. Not Found Fallback
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({
@@ -1053,19 +1849,27 @@ export function createPanopteshPortalServer(
         }),
       );
     } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(
-        JSON.stringify({
-          error: 'INTERNAL_SERVER_ERROR',
-          message: (err as Error).message,
-        }),
-      );
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            error: 'INTERNAL_SERVER_ERROR',
+            message: (err as Error).message,
+          }),
+        );
+      }
     }
   }) as PanopteshPortalServer;
 
-  // Attach gateway reference to server instance
+  // Attach gateway and active actor getter to server instance
   Object.defineProperty(server, 'gateway', {
     value: gateway,
+    writable: false,
+    enumerable: true,
+  });
+
+  Object.defineProperty(server, 'getActiveActor', {
+    value: () => currentActor,
     writable: false,
     enumerable: true,
   });

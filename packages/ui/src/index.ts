@@ -630,4 +630,5 @@ export class GodViewTimeMachineViewModel {
 
 export * from './jsx-runtime.js';
 export * from './components/EnterpriseShell.js';
+export * from './terminal-session-and-chords.js';
 

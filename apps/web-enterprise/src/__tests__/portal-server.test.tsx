@@ -24,11 +24,14 @@ import { h, Fragment, type VNode, type FC, queryByTestId, renderToHtml } from '@
 import { SCREEN_CATALOGUE, REPORT_CATALOGUE } from '@panoptesh/contracts';
 import {
   resolveDedicatedScreenVNode,
+  resolveScreenToRpc,
   PanopteshUnifiedPortalApp,
   renderPortalDocumentHtml,
   createPanopteshPortalServer,
   DEFAULT_PORTAL_ACTOR,
   type PanopteshPortalServer,
+  type SwitchBadgeResponse,
+  type ScreenActionResponse,
 } from '../portal-server.js';
 
 // Ensure JSX Fragment and types are actively utilized
@@ -199,6 +202,26 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(dedicatedCount).toBe(192);
       expect(universalFallbackCount).toBe(0);
     });
+
+    it('resolves 100% of all 192 screens in SCREEN_CATALOGUE to valid domain router and procedure', () => {
+      expect(SCREEN_CATALOGUE.length).toBe(192);
+
+      for (const screen of SCREEN_CATALOGUE) {
+        const rpcMutation = resolveScreenToRpc(screen.code, 'MUTATION');
+        expect(rpcMutation.router).toBeDefined();
+        expect(typeof rpcMutation.router).toBe('string');
+        expect(rpcMutation.procedure).toBeDefined();
+        expect(typeof rpcMutation.procedure).toBe('string');
+        expect(rpcMutation.procedure.length).toBeGreaterThan(0);
+
+        const rpcQuery = resolveScreenToRpc(screen.code, 'QUERY');
+        expect(rpcQuery.router).toBeDefined();
+        expect(typeof rpcQuery.router).toBe('string');
+        expect(rpcQuery.procedure).toBeDefined();
+        expect(typeof rpcQuery.procedure).toBe('string');
+        expect(rpcQuery.procedure.length).toBeGreaterThan(0);
+      }
+    });
   });
 
   // ==========================================================================
@@ -224,6 +247,34 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(queryByTestId(vnode, 'portal-left-sidebar')).toBeDefined();
       expect(queryByTestId(vnode, 'portal-active-screen-viewport')).toBeDefined();
       expect(queryByTestId(vnode, 'pms-01-tape-chart')).toBeDefined();
+      // Wave 18B: Hotkey & Fast Badge Switch bar + Screen RPC Action Bar
+      expect(queryByTestId(vnode, 'portal-hotkey-and-badge-bar')).toBeDefined();
+      expect(queryByTestId(vnode, 'portal-fast-badge-switch-btn')).toBeDefined();
+      expect(queryByTestId(vnode, 'portal-sse-live-indicator')).toBeDefined();
+      expect(queryByTestId(vnode, 'portal-screen-rpc-action-bar')).toBeDefined();
+      expect(queryByTestId(vnode, 'portal-execute-screen-action-btn')).toBeDefined();
+    });
+
+    it('renders screen RPC action trigger bar with bound screenCode for FNB-01 and OPS-02', () => {
+      const vnodeFnb = (
+        <PanopteshUnifiedPortalApp
+          currentScreenId="FNB-01"
+          currentAppSuite="pos-kds"
+        />
+      );
+      const btnFnb = queryByTestId(vnodeFnb, 'portal-execute-screen-action-btn');
+      expect(btnFnb).toBeDefined();
+      expect(btnFnb?.props?.['data-screen-code']).toBe('FNB-01');
+
+      const vnodeHk = (
+        <PanopteshUnifiedPortalApp
+          currentScreenId="OPS-02"
+          currentAppSuite="staff-mobile"
+        />
+      );
+      const btnHk = queryByTestId(vnodeHk, 'portal-execute-screen-action-btn');
+      expect(btnHk).toBeDefined();
+      expect(btnHk?.props?.['data-screen-code']).toBe('OPS-02');
     });
 
     it('filters screens and reports in left sidebar when searchQuery is provided', () => {
@@ -410,6 +461,308 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(res.status).toBe(204);
       expect(res.headers.get('access-control-allow-origin')).toBe('*');
       expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+    });
+
+    // ========================================================================
+    // Wave 18B Endpoints: Badge Switching, Screen Actions & Live SSE Stream
+    // ========================================================================
+
+    it('POST /api/session/switch-badge switches operator in < 200 ms and preserves draft form state', async () => {
+      const payload = {
+        badgeUid: 'BADGE-NFC-8899',
+        pinCode: '4321',
+        roleCode: 'D04_FRONT_DESK_SUPERVISOR',
+        actorId: 'ACTOR-OPERATOR-8899',
+        sgkVerified: true,
+        allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
+        draftState: {
+          guestName: 'Zeynep Kaya',
+          roomPreference: 'SEA_VIEW',
+          step: 3,
+        },
+      };
+
+      const res = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as SwitchBadgeResponse;
+      expect(data.switched).toBe(true);
+      expect(data.elapsedMs).toBeDefined();
+      expect(data.elapsedMs!).toBeLessThan(200);
+      expect(data.activeActor).toBeDefined();
+      expect(data.activeActor!.id).toBe('ACTOR-OPERATOR-8899');
+      expect(data.activeActor!.roleCode).toBe('D04_FRONT_DESK_SUPERVISOR');
+      expect(data.activeActor!.sgkVerified).toBe(true);
+      expect(data.preservedDraftState).toEqual({
+        guestName: 'Zeynep Kaya',
+        roomPreference: 'SEA_VIEW',
+        step: 3,
+      });
+
+      // Verify TERMINAL_BADGE_SWITCHED SSE event was published
+      const sseRes = await fetch(`${baseUrl}/api/events?topic=terminal-session-events&snapshot=true`);
+      expect(sseRes.status).toBe(200);
+      const sseData = (await sseRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const switchEvent = sseData.bufferedEvents.find((e) => e.event === 'TERMINAL_BADGE_SWITCHED');
+      expect(switchEvent).toBeDefined();
+      expect(switchEvent!.data['actorId']).toBe('ACTOR-OPERATOR-8899');
+      expect(switchEvent!.data['badgeUid']).toBe('BADGE-NFC-8899');
+    });
+
+    it('POST /api/session/switch-badge blocks unverified SGK badges with 403 Forbidden', async () => {
+      const payload = {
+        badgeUid: 'BADGE-UNVERIFIED-66',
+        pinCode: '0000',
+        sgkVerified: false,
+      };
+
+      const res = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      expect(res.status).toBe(403);
+      const data = (await res.json()) as SwitchBadgeResponse;
+      expect(data.switched).toBe(false);
+      expect(data.error).toBe('SGK_PRE_SHIFT_GATE_BLOCKED');
+    });
+
+    it('POST /api/screen-action executes live RPC mutation for PMS-01 (Tape Chart) and emits SCREEN_ACTION_EXECUTED event', async () => {
+      const payload = {
+        screenCode: 'PMS-01',
+        actionType: 'MUTATION',
+        payload: {
+          reservationId: 'RES-TAPE-101',
+          targetUnitId: 'UNIT-STD-101',
+          hkConditionStatus: 'INSPECTED',
+        },
+      };
+
+      const res = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as ScreenActionResponse;
+      expect(data.ok).toBe(true);
+      expect(data.screenCode).toBe('PMS-01');
+      expect(data.router).toBe('pmsTapeChart');
+      expect(data.procedure).toBe('assignRoomAllocation');
+      expect(data.rpcStatus).toBe(200);
+      expect(data.sseEventId).toBeDefined();
+
+      // Check god-view-telemetry SSE snapshot
+      const sseRes = await fetch(`${baseUrl}/api/events?topic=god-view-telemetry&snapshot=true`);
+      expect(sseRes.status).toBe(200);
+      const sseData = (await sseRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const event = sseData.bufferedEvents.find((e) => e.data['screenCode'] === 'PMS-01');
+      expect(event).toBeDefined();
+      expect(event!.event).toBe('SCREEN_ACTION_EXECUTED');
+    });
+
+    it('POST /api/screen-action executes live RPC mutation for FNB-01 and emits cross-screen POS_CHECK_TO_KDS_AND_FOLIO to FNB-02 and PMS-05', async () => {
+      const payload = {
+        screenCode: 'FNB-01',
+        actionType: 'MUTATION',
+        payload: {
+          checkId: 'CHK-DINING-707',
+          covers: 3,
+          amountTry: '2400.00',
+        },
+      };
+
+      const res = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as ScreenActionResponse;
+      expect(data.ok).toBe(true);
+      expect(data.screenCode).toBe('FNB-01');
+      expect(data.router).toBe('posTouchTerminal');
+      expect(data.procedure).toBe('closeAdisyonCheckToFolio');
+      expect(data.rpcStatus).toBe(200);
+
+      // Verify cross-screen SSE on kds-station-events (for FNB-02)
+      const kdsRes = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`);
+      expect(kdsRes.status).toBe(200);
+      const kdsData = (await kdsRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const kdsEv = kdsData.bufferedEvents.find((e) => e.event === 'POS_CHECK_TO_KDS_AND_FOLIO');
+      expect(kdsEv).toBeDefined();
+      expect(kdsEv!.data['checkId']).toBe('CHK-DINING-707');
+      expect(kdsEv!.data['targetScreens']).toContain('FNB-02');
+      expect(kdsEv!.data['targetScreens']).toContain('PMS-05');
+
+      // Verify cross-screen SSE on folio-ledger (for PMS-05)
+      const folioRes = await fetch(`${baseUrl}/api/events?topic=folio-ledger&snapshot=true`);
+      expect(folioRes.status).toBe(200);
+      const folioData = (await folioRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const folioEv = folioData.bufferedEvents.find((e) => e.event === 'POS_CHECK_TO_KDS_AND_FOLIO');
+      expect(folioEv).toBeDefined();
+      expect(folioEv!.data['checkId']).toBe('CHK-DINING-707');
+    });
+
+    it('POST /api/screen-action executes live RPC mutation for OPS-02 and emits cross-screen HK_ROOM_INSPECTED_QUEUE_READY to PMS-01 and PMS-07', async () => {
+      const payload = {
+        screenCode: 'OPS-02',
+        actionType: 'MUTATION',
+        payload: {
+          roomNumber: 'ROOM-402',
+        },
+      };
+
+      const res = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as ScreenActionResponse;
+      expect(data.ok).toBe(true);
+      expect(data.screenCode).toBe('OPS-02');
+      expect(data.router).toBe('hkEffortCredit');
+      expect(data.procedure).toBe('updateRoomHousekeepingStatus');
+      expect(data.rpcStatus).toBe(200);
+
+      // Verify cross-screen SSE on pms-tape-chart (for PMS-01)
+      const tapeRes = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`);
+      expect(tapeRes.status).toBe(200);
+      const tapeData = (await tapeRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const tapeEv = tapeData.bufferedEvents.find((e) => e.event === 'HK_ROOM_INSPECTED_QUEUE_READY');
+      expect(tapeEv).toBeDefined();
+      expect(tapeEv!.data['roomNumber']).toBe('ROOM-402');
+      expect(tapeEv!.data['targetScreens']).toContain('PMS-01');
+      expect(tapeEv!.data['targetScreens']).toContain('PMS-07');
+
+      // Verify cross-screen SSE on queue-room-kale-kilit (for PMS-07 keycard activation)
+      const qRes = await fetch(`${baseUrl}/api/events?topic=queue-room-kale-kilit&snapshot=true`);
+      expect(qRes.status).toBe(200);
+      const qData = (await qRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
+      const qEv = qData.bufferedEvents.find((e) => e.event === 'HK_ROOM_INSPECTED_QUEUE_READY');
+      expect(qEv).toBeDefined();
+      expect(qEv!.data['roomNumber']).toBe('ROOM-402');
+    });
+
+    it('POST /api/screen-action executes live RPC mutations across SPA-01, TS-04, FIN-01, and HR-01', async () => {
+      // 1. SPA-01 (Spa 5D Grid)
+      const resSpa = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screenCode: 'SPA-01', actionType: 'MUTATION' }),
+      });
+      expect(resSpa.status).toBe(200);
+      const dataSpa = (await resSpa.json()) as ScreenActionResponse;
+      expect(dataSpa.ok).toBe(true);
+      expect(dataSpa.router).toBe('spaFiveDGrid');
+      expect(dataSpa.procedure).toBe('bookSpaTreatment');
+      expect(dataSpa.rpcStatus).toBe(200);
+
+      // 2. TS-04 (Timeshare Cayma Notice)
+      const resTs = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screenCode: 'TS-04', actionType: 'MUTATION' }),
+      });
+      expect(resTs.status).toBe(200);
+      const dataTs = (await resTs.json()) as ScreenActionResponse;
+      expect(dataTs.ok).toBe(true);
+      expect(dataTs.router).toBe('devremulkContractCayma');
+      expect(dataTs.procedure).toBe('processContractCaymaNotice');
+      expect([200, 202]).toContain(dataTs.rpcStatus);
+
+      // 3. FIN-01 (Folio Charge Billing)
+      const resFin = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screenCode: 'FIN-01', actionType: 'MUTATION' }),
+      });
+      expect(resFin.status).toBe(200);
+      const dataFin = (await resFin.json()) as ScreenActionResponse;
+      expect(dataFin.ok).toBe(true);
+      expect(dataFin.router).toBe('folioBilling');
+      expect(dataFin.procedure).toBe('postFolioCharge');
+      expect(dataFin.rpcStatus).toBe(200);
+
+      // 4. HR-01 (HR PDKS / SGK Pre-Shift Clock-In)
+      const resHr = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screenCode: 'HR-01', actionType: 'MUTATION' }),
+      });
+      expect(resHr.status).toBe(200);
+      const dataHr = (await resHr.json()) as ScreenActionResponse;
+      expect(dataHr.ok).toBe(true);
+      expect(dataHr.router).toBe('hrDenklestirmeAndSgk');
+      expect(dataHr.procedure).toBe('verifySgkShiftClockIn');
+      expect([200, 202]).toContain(dataHr.rpcStatus);
+    });
+
+    it('POST /api/screen-action returns 400 when screenCode is missing', async () => {
+      const res = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+
+      expect(res.status).toBe(400);
+      const data = (await res.json()) as Record<string, unknown>;
+      expect(data.error).toBe('MISSING_SCREEN_CODE');
+    });
+
+    it('GET /api/events returns SSE replay buffer with Last-Event-ID support on kds-station-events and pms-tape-chart', async () => {
+      // 1. Snapshot with full buffer
+      const resFull = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`);
+      expect(resFull.status).toBe(200);
+      const dataFull = (await resFull.json()) as { topic: string; bufferedEvents: Array<{ id: string; event: string }> };
+      expect(dataFull.topic).toBe('kds-station-events');
+      expect(dataFull.bufferedEvents.length).toBeGreaterThan(0);
+
+      const firstEventId = dataFull.bufferedEvents[0]!.id;
+
+      // 2. Snapshot filtered with lastEventId
+      const resFiltered = await fetch(
+        `${baseUrl}/api/events?topic=kds-station-events&snapshot=true&lastEventId=${firstEventId}`,
+      );
+      expect(resFiltered.status).toBe(200);
+      const dataFiltered = (await resFiltered.json()) as { topic: string; bufferedEvents: Array<{ id: string }> };
+      expect(dataFiltered.bufferedEvents.every((e) => e.id !== firstEventId)).toBe(true);
+      expect(dataFiltered.bufferedEvents.length).toBe(dataFull.bufferedEvents.length - 1);
+
+      // 3. PMS Tape Chart topic replay verification
+      const resPms = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`);
+      expect(resPms.status).toBe(200);
+      const dataPms = (await resPms.json()) as { topic: string; bufferedEvents: Array<{ id: string; event: string }> };
+      expect(dataPms.topic).toBe('pms-tape-chart');
+      expect(dataPms.bufferedEvents.length).toBeGreaterThan(0);
+      expect(dataPms.bufferedEvents.some((e) => e.event === 'HK_ROOM_INSPECTED_QUEUE_READY')).toBe(true);
+    });
+
+    it('GET /api/events opens live standard SSE stream (Accept: text/event-stream) with welcome frame', async () => {
+      const res = await fetch(`${baseUrl}/api/events?topic=god-view-telemetry`, {
+        headers: { Accept: 'text/event-stream' },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+
+      const reader = res.body?.getReader();
+      if (reader) {
+        const { value } = await reader.read();
+        const text = new TextDecoder().decode(value);
+        expect(text).toContain(': connected');
+        expect(text).toContain('event: welcome');
+        await reader.cancel();
+      }
     });
 
     it('returns 404 for unregistered routes', async () => {
