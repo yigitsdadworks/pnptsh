@@ -540,50 +540,18 @@ describe('@panoptesh/db Canonical Database Layer', () => {
       expect(parity.modelsWithZeroFloat).toBe(true);
       expect(parity.floatViolations).toHaveLength(0);
       expect(parity.unmappedModels).toHaveLength(0);
-      expect(parity.prismaModelCount).toBeGreaterThanOrEqual(30);
+      expect(parity.prismaModelCount).toBe(153);
 
       // Verify all 14 canonical sections are represented
       expect(parity.representedSections).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
-      // Verify all 30 core requested representative models are cleanly mapped
-      const requestedModelNames = [
-        'resort_tenant_campus',
-        'legal_entity_vkn',
-        'iam_staff_user',
-        'audit_trail_events',
-        'maker_checker_approval_request',
-        'metric_definition',
-        'metric_definition_version',
-        'ai_action_proposal',
-        'ai_recommendation',
-        'structural_export_audit_log',
-        'external_ingest_source_config',
-        'commercial_margin_variance_snapshot',
-        'quality_dof_capa_case',
-        'entity_collaboration_mention',
-        'campus_building_block',
-        'unit_category',
-        'physical_unit',
-        'lock_off_dag_edge',
-        'unit_inventory_day_lock',
-        'reservation_header',
-        'folio_window',
-        'folio_ledger_posting_line',
-        'gl_journal_voucher_header',
-        'gl_journal_voucher_line',
-        'bell_luggage_custody_tag',
-        'pos_kds_ticket_state',
-        'hk_room_cleaning_task',
-        'spa_appointment_booking',
-        'devremulk_deed_contract',
-        'senet_promissory_note',
-      ];
-
-      const mappedTableNames = new Set(parity.modelMappings.map((m) => m.tableName));
-      for (const req of requestedModelNames) {
+      // Verify all 153 canonical tables in CANONICAL_TABLE_REGISTRY are mapped 1:1 in schema.prisma
+      const mappedTableNames = new Set(parity.modelMappings.map((m) => m.canonicalTableName));
+      expect(mappedTableNames.size).toBe(153);
+      for (const entry of CANONICAL_TABLE_REGISTRY) {
         expect(
-          mappedTableNames.has(req),
-          `Expected model/table '${req}' to be mapped in schema.prisma`,
+          mappedTableNames.has(entry.tableName),
+          `Expected canonical table '${entry.tableName}' (${entry.tableCode}) to be mapped in schema.prisma`,
         ).toBe(true);
       }
     });
