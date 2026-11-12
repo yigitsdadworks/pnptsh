@@ -10,8 +10,16 @@
  * - 18 Synchronized Omniscient God View Widgets (W01..W18) on EXEC-01B, ClickHouse 24.8 LTS
  *   Zero-PII 1-Minute Flight Data Recorder (ReplacingMergeTree LSN Deduplication), WAN Partition
  *   Badge Detection (> 6,000ms), and Universal 1-Click Action Drawer (@mention, Work Order, DÖF / CAPA).
+ *
+ * Wave 5 Part B: Edge HTTP/JSON-RPC Gateway & Real-Time Event Stream Hub:
+ * - EdgeHttpRpcGateway with /healthz readiness telemetry, /trpc/:router.:procedure RPC dispatcher,
+ *   RBAC/ABAC policy engine, and Maker-Checker 202_PROPOSAL_STAGED dual approval interception.
+ * - 5 Integrated domain workflows: express-checkin, folio-waterfall-post, pos-wristband-charge,
+ *   panoptesh-frontier-export, and ai-copilot-query.
+ * - EdgeSseEventStreamHub managing real-time canonical SSE topic streaming and Last-Event-ID reconnection replay.
  */
 
 export * from './routers/domain-routers.js';
 export * from './solvers/hospitality-models-m01-to-m20.js';
 export * from './godview/godview-flight-recorder.js';
+export * from './http-rpc-gateway.js';

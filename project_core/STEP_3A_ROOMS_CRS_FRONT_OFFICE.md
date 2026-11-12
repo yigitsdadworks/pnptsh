@@ -375,4 +375,4 @@ $$M_{\text{child}}(d_{\text{ref}}) = 12 \times (Y_{\text{ref}} - Y_{\text{dob}})
 
 ## 7. Step 3A Verification Summary
 * **Total Screens Specified in Step 3A:** **47 / 47 Screens** (`Dept 02: 10`, `Dept 03: 6`, `Dept 04: 10`, `Dept 05: 13`, `Dept 06: 8`).
-* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).
+* **Next File in Sequence:** [`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md) (Deeded Timeshare / *Devremülk*, *Dönem Takvimi*, `TKHK` 14-Day Cooling-Off, *Nama Yazılı Senet* Vault, Rental Pool & *Aidat Mahsup*, and `634 KMK` HOA).

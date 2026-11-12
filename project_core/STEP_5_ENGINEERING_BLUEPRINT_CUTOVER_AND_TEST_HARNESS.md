@@ -46,7 +46,7 @@ panoptesh-hotel/
 ```
 
 ### 1.1 Standardized `Panoptesh` Technology Stack & Pinned Versions
-To maximize reliability and code reuse across the Panoptesh ecosystem, `panoptesh-hotel` standardizes on the exact production-proven library set from `__PROTECTED_DESKTOP_PANOPTESH_MFG__/app-alpha`:
+To maximize reliability and code reuse across the Panoptesh ecosystem, `panoptesh-hotel` standardizes on the exact production-proven library set from `/Desktop/Panoptes/app-alpha`:
 
 | Layer | Package / Tool | Version | Architectural Role in `panoptesh-hotel` |
 | :--- | :--- | :--- | :--- |

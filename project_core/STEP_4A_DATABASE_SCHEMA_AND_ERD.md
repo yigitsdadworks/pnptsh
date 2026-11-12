@@ -8,7 +8,7 @@
 >   * **Section 3 / Domain 3 (`Depts 03 & 04`):** 360° Golden Profile, Document History, Household Graph, Allergies, B2B Tour Operator Contracts (`EB`, `SPO`, Allotments, `EB` Advance Pool, *Fiyat Kontrol*), Group Blocks, Divisible MICE Spaces & `BEO` Redlines (`11 Tables: 3.01..3.11`, plus 3.12..3.15 MICE/BEO / 17 Tables Total)
 >   * **Section 4 / Domain 4 (`Depts 05, 06 & 16`):** Reservations, Staggered Sharer Sub-Stays, `Kale Kilit` & MIFARE Passes, `Pay-by-Link` Intents, `N`-Window Double-Entry Folios (`1 Window = 1 Seller VKN`), Folio Routing Rules, Cashier Shifts/Blind Drops, Night Audit, Income Audit, Concierge/Bell/Valet/Transfers/Passengers, City Ledger (`AR`), Gross-Bucket *Kur Farkı*, `KDV-2` OTA Recon, Retail Tenant Leases & `Logo REST API` Sync (`14 Tables: 4.01..4.14`, plus 4.14B..4.20 / 23 Tables Total)
 >   * **Section 5 / Section 6 Overview:** Section 5 (`9 tables: 5.01..5.09`), Section 6 (`7 tables: 6.01..6.07`). Total in Part 1 = 79 tables (`24 + 15 + 17 + 23 = 79 Tables`).
-> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `74 Tables` across Sections 7–14):**
+> * **Part 2 ([`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md) — `74 Tables` across Sections 7–14):**
 >   * **Sections 7–14 / Domains 5–9 (`Depts 07–15, 17–20`):** Section 7, Section 8 (`6 tables: 8.01..8.06`), Section 9 (`10 tables: 9.01..9.10`), Section 10, Section 11 (`7 tables: 11.01..11.07`), Section 12 (`8 tables: 12.01..12.08`), Section 13 (`11 tables: 13.01..13.11`), and Section 14 (`15 + 22 + 17 + 11 + 9 = 74 Tables`).
 
 ---
@@ -1379,4 +1379,4 @@ CREATE TABLE integration_transactional_outbox (
 ---
 
 ## 6. Continuation to Step 4A Part 2 (`Domains 5–9`)
-See **[`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md)** for the remaining canonical PostgreSQL 16+ tables (`Depts 07–15, 17–20`).
+See **[`STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_4A_PART2_OPERATIONAL_DEPARTMENT_SCHEMAS.md)** for the remaining canonical PostgreSQL 16+ tables (`Depts 07–15, 17–20`).

@@ -74,6 +74,26 @@ import {
   CANONICAL_NIGHT_AUDIT_STAGES,
   type NightAuditStageRowData,
 } from './screens/PMSScreens.js';
+import {
+  type MultiVknEntityLedger,
+  type IntercompanyEliminationEntry,
+  type GibQueueDocument,
+  DEFAULT_MULTI_VKN_ENTITIES,
+  DEFAULT_INTERCOMPANY_ELIMINATIONS,
+  DEFAULT_GIB_QUEUE_DOCUMENTS,
+  type BankPosBatch,
+  DEFAULT_BANK_POS_BATCHES,
+  type LogoVoucherLine,
+  DEFAULT_LOGO_VOUCHER_LINES,
+  type CanonicalExportFormat,
+} from './screens/FinanceAndStatutoryScreens.js';
+import {
+  DEFAULT_CHANNEL_RATE_GRID,
+  type BanquetEventOrder,
+  DEFAULT_BEO,
+  type DsarPrivacyRequest,
+  DEFAULT_DSAR_REQUESTS,
+} from './screens/CommercialAndCrmScreens.js';
 
 // ============================================================================
 // 1. EnterpriseWorkspaceRouter (192 Screens, RBAC, SGK Gate, YMM Banner, F12)
@@ -1259,7 +1279,204 @@ export class CutoverReconciliationScreenController {
   }
 }
 
+export class MultiVknFinanceController {
+  private gibQueue: GibQueueDocument[];
+  private selectedVkn: string = '6290541234';
+
+  constructor(initialDocs?: readonly GibQueueDocument[]) {
+    this.gibQueue = initialDocs ? [...initialDocs] : [...DEFAULT_GIB_QUEUE_DOCUMENTS];
+  }
+
+  getEntities(): readonly MultiVknEntityLedger[] {
+    return DEFAULT_MULTI_VKN_ENTITIES;
+  }
+
+  getEliminations(): readonly IntercompanyEliminationEntry[] {
+    return DEFAULT_INTERCOMPANY_ELIMINATIONS;
+  }
+
+  getGibQueue(): readonly GibQueueDocument[] {
+    return this.gibQueue;
+  }
+
+  getSelectedVkn(): string {
+    return this.selectedVkn;
+  }
+
+  setSelectedVkn(vkn: string): void {
+    this.selectedVkn = vkn;
+  }
+
+  retryGibDocument(docId: string): boolean {
+    const idx = this.gibQueue.findIndex((d) => d.id === docId);
+    if (idx !== -1) {
+      const doc = this.gibQueue[idx]!;
+      this.gibQueue[idx] = {
+        ...doc,
+        status: 'TRANSMITTED_GIB',
+      };
+      return true;
+    }
+    return false;
+  }
+
+  voidGibDocument(docId: string): boolean {
+    const idx = this.gibQueue.findIndex((d) => d.id === docId);
+    if (idx !== -1) {
+      const doc = this.gibQueue[idx]!;
+      this.gibQueue[idx] = {
+        ...doc,
+        status: 'VOIDED',
+      };
+      return true;
+    }
+    return false;
+  }
+}
+
+export class BankPosAndLogoSyncController {
+  private isDispatched: boolean = false;
+  private batches: BankPosBatch[];
+
+  constructor(initialBatches?: readonly BankPosBatch[]) {
+    this.batches = initialBatches ? [...initialBatches] : [...DEFAULT_BANK_POS_BATCHES];
+  }
+
+  getBatches(): readonly BankPosBatch[] {
+    return this.batches;
+  }
+
+  getVoucherLines(): readonly LogoVoucherLine[] {
+    return DEFAULT_LOGO_VOUCHER_LINES;
+  }
+
+  isBatchDispatched(): boolean {
+    return this.isDispatched;
+  }
+
+  dispatchLogoBatch(): { success: boolean; logoVoucherRef: string } {
+    this.isDispatched = true;
+    return {
+      success: true,
+      logoVoucherRef: 'VCH-20261112-9841',
+    };
+  }
+}
+
+export class ReportStudioController {
+  private activeFamilyCode: string = 'RPT-01';
+  private activeView: string = 'Manager Morning Flash (Yönetim Özeti)';
+
+  getActiveFamilyCode(): string {
+    return this.activeFamilyCode;
+  }
+
+  setActiveFamilyCode(code: string): void {
+    this.activeFamilyCode = code;
+  }
+
+  getActiveView(): string {
+    return this.activeView;
+  }
+
+  setActiveView(view: string): void {
+    this.activeView = view;
+  }
+
+  exportPayload(format: CanonicalExportFormat, familyCode?: string): { format: string; signatureSha256: string; exportedAt: string } {
+    const targetCode = familyCode ?? this.activeFamilyCode;
+    const contentToHash = `${targetCode}:${format}:PanopteshReportStudio`;
+    const signatureSha256 = crypto.createHash('sha256').update(contentToHash).digest('hex');
+    return {
+      format,
+      signatureSha256,
+      exportedAt: new Date().toISOString(),
+    };
+  }
+}
+
+export class ChannelAndRmsController {
+  private shieldActive: boolean = true;
+
+  isShieldActive(): boolean {
+    return this.shieldActive;
+  }
+
+  toggleShield(): boolean {
+    this.shieldActive = !this.shieldActive;
+    return this.shieldActive;
+  }
+
+  pushRates(): { pushedCount: number; channels: string[]; timestamp: string } {
+    return {
+      pushedCount: DEFAULT_CHANNEL_RATE_GRID.length,
+      channels: ['SAN_TSG', 'PAXIMUM', 'BEDSOPIA', 'HOTELRUNNER'],
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+export class BanquetAndMiceController {
+  private beo: BanquetEventOrder = DEFAULT_BEO;
+
+  getBeo(): BanquetEventOrder {
+    return this.beo;
+  }
+
+  publishBeo(): BanquetEventOrder {
+    this.beo = {
+      ...this.beo,
+      status: 'PUBLISHED_LOCKED',
+    };
+    return this.beo;
+  }
+}
+
+export class HrPdksAndKvkkController {
+  private isSgkVerified: boolean = true;
+  private dsarList: DsarPrivacyRequest[];
+  private readonly shreddedTickets: Set<string> = new Set();
+
+  constructor(initialDsars?: readonly DsarPrivacyRequest[]) {
+    this.dsarList = initialDsars ? [...initialDsars] : [...DEFAULT_DSAR_REQUESTS];
+  }
+
+  getSgkStatus(): boolean {
+    return this.isSgkVerified;
+  }
+
+  verifySgk(): boolean {
+    this.isSgkVerified = true;
+    return true;
+  }
+
+  getDsarRequests(): readonly DsarPrivacyRequest[] {
+    return this.dsarList;
+  }
+
+  cryptoShred(ticketId: string): boolean {
+    const idx = this.dsarList.findIndex((d) => d.ticketId === ticketId);
+    if (idx !== -1) {
+      const dsar = this.dsarList[idx]!;
+      this.dsarList[idx] = {
+        ...dsar,
+        status: 'COMPLETED',
+      };
+      this.shreddedTickets.add(ticketId);
+      return true;
+    }
+    return false;
+  }
+
+  isTicketShredded(ticketId: string): boolean {
+    return this.shreddedTickets.has(ticketId);
+  }
+}
+
 // Re-export screens and props
 export * from './screens/PMSScreens.js';
 export * from './screens/ExecutiveAndDeptScreens.js';
+export * from './screens/FinanceAndStatutoryScreens.js';
+export * from './screens/CommercialAndCrmScreens.js';
+
 

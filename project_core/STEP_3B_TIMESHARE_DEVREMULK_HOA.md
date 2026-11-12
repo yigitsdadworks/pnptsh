@@ -184,4 +184,4 @@ Turkish timeshare & vacation club operations are governed by two overlapping law
 
 ## 4. Step 3B Verification Summary
 * **Total Dept 15 Screens Specified in Step 3B:** **14 / 14 Screens** (`TS-01..08B`, `TS-10..14`), plus complete operational specifications for cross-linked screens `TS-09` and `APP-04`.
-* **Next File in Sequence:** [`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md) (F&B Service, Multi-Concept Touch POS, Course-Paced Kitchen KDS, Culinary, Butchery Sub-Cut Costing, Procurement `WMS`, Blind Receiving, 3-Way Match & Monthly `AvT`).
+* **Next File in Sequence:** [`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md) (F&B Service, Multi-Concept Touch POS, Course-Paced Kitchen KDS, Culinary, Butchery Sub-Cut Costing, Procurement `WMS`, Blind Receiving, 3-Way Match & Monthly `AvT`).

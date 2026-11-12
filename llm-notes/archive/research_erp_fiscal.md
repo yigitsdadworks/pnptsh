@@ -1,7 +1,7 @@
 # Turkish ERP, Fiscal Systems, Regulatory Compliance & Payment Infrastructure Architecture
 ### Enterprise Technical Specification for Dual-Model Hotel & Timeshare Operations
 **Target Facility:** Narven Termal Kasaba (Bolu, Turkey) & Multi-Property Rollout  
-**Artifact Link:** [`research_erp_fiscal.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research_erp_fiscal.md)  
+**Artifact Link:** [`research_erp_fiscal.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research_erp_fiscal.md)  
 **Classification:** Technical Architecture & Statutory Systems Specification  
 **Constraint Enforcement:** Strict Architectural & Protocol Specification (Zero Application Code)
 

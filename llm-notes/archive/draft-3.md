@@ -2,12 +2,12 @@
 ## Top-Down System Architecture, Competitor Screen Mechanics, UI Delivery & Backend Execution Specification (v5.0 — Post-Architect & Red-Team Validated Edition)
 
 **Document Lineage & Red-Team Audit Trail:**
-* **Chronological Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md)
-* **Departmental Hardware/Edge-Case Draft (`v3.0`):** [`draft-2.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/draft-2.md)
-* **Round 1 Multi-Model Red-Team Audits:** [`out-redteam/gpt.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/gpt.txt), [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-cleancontext.txt), [`out-redteam/sonnet.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/sonnet.txt)
+* **Chronological Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md)
+* **Departmental Hardware/Edge-Case Draft (`v3.0`):** [`draft-2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/draft-2.md)
+* **Round 1 Multi-Model Red-Team Audits:** [`out-redteam/gpt.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/gpt.txt), [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-cleancontext.txt), [`out-redteam/sonnet.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/sonnet.txt)
 * **Round 2 System Architect & Hospitality UX/Backend Red-Team Audits (`v4.0 -> v5.0`):**
-  * **Principal System Architect Red-Team (`Argon`):** [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-v4-architect-redteam.md)
-  * **Hospitality Screen & Backend Red-Team (`Flash 3.8`):** [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/flash-v4-architect-redteam.md)
+  * **Principal System Architect Red-Team (`Argon`):** [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-v4-architect-redteam.md)
+  * **Hospitality Screen & Backend Red-Team (`Flash 3.8`):** [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/flash-v4-architect-redteam.md)
 
 ---
 
@@ -1223,7 +1223,7 @@ Every mutating endpoint requires `Authorization: Bearer <JWT>`, `X-Panoptesh-Ter
 | **`RT-11` & `RT-12`** | *Unreturned ski/room gear blocked airport checkouts; independent guest return blocked mountain ski shuttles.* | Replaced hard checkout blocks with a **24h Contingent Pre-Auth Hold**, and linked shuttle roll-calls to **Live Campus Presence**. | **Module 8 (`GX-07/09`)** |
 
 ### 5.2 Round 2 System Architect (`Argon`) & Hospitality UX/Backend (`Flash 3.8`) Remediation Matrix (`v4.0 -> v5.0`)
-Every finding from [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-v4-architect-redteam.md) and [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/flash-v4-architect-redteam.md) has been resolved in this `v5.0` specification:
+Every finding from [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-v4-architect-redteam.md) and [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/flash-v4-architect-redteam.md) has been resolved in this `v5.0` specification:
 
 | Round 2 Finding ID | Critique Summary (`Argon` & `Flash 3.8` Red-Team Audits of `v4.0`) | Exact Architectural & Screen Resolution in `v5.0` | Target Section |
 | :--- | :--- | :--- | :--- |

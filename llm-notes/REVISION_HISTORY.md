@@ -1,25 +1,25 @@
 # PANOPTESH PRODUCT OUTLINE — REVISION & RED-TEAM HISTORY LEDGER
 
-> **Rule:** Never place version changelogs, red-team citations (`CRITICAL-xx`, `RT-xx`), or model attribution inside `/Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/FINAL_PRODUCT_OUTLINE.md`. Keep `FINAL_PRODUCT_OUTLINE.md` strictly as a clean product specification. All historical iterations and red-team audits are tracked here.
+> **Rule:** Never place version changelogs, red-team citations (`CRITICAL-xx`, `RT-xx`), or model attribution inside `/Users/yigithurulas/Desktop/panoptes-hotel/FINAL_PRODUCT_OUTLINE.md`. Keep `FINAL_PRODUCT_OUTLINE.md` strictly as a clean product specification. All historical iterations and red-team audits are tracked here.
 
 ## Draft Archive Index
-1. **Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) — Initial multi-agent research compilation (`4,904 lines`).
-2. **Draft 1 (`v2.0`):** [`llm-notes/archive/NARVEN_SPECIFIC_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/NARVEN_SPECIFIC_DRAFT_FINAL_PRODUCT_OUTLINE.md) — Reorganized by 9 departmental pillars, prior to multi-tenant SaaS generalization.
-3. **Draft 2 (`v3.0`):** [`llm-notes/archive/draft-2.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/draft-2.md) — Generalized multi-tenant SaaS & composable sub-facility draft (`2,487 lines`), still heavy on physical/sensor details.
-4. **Draft 3 (`v4.0 / v5.0`):** [`llm-notes/archive/draft-3.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/draft-3.md) — Top-down architecture, 3-Tier viewport shell, full screen & backend execution spec, which previously mixed red-team remediation tags (`CRITICAL-01`, `RT-01`, `Argon`, `Flash`) into the main document text.
+1. **Early Draft (`v1.0`):** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) — Initial multi-agent research compilation (`4,904 lines`).
+2. **Draft 1 (`v2.0`):** [`llm-notes/archive/NARVEN_SPECIFIC_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/NARVEN_SPECIFIC_DRAFT_FINAL_PRODUCT_OUTLINE.md) — Reorganized by 9 departmental pillars, prior to multi-tenant SaaS generalization.
+3. **Draft 2 (`v3.0`):** [`llm-notes/archive/draft-2.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/draft-2.md) — Generalized multi-tenant SaaS & composable sub-facility draft (`2,487 lines`), still heavy on physical/sensor details.
+4. **Draft 3 (`v4.0 / v5.0`):** [`llm-notes/archive/draft-3.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/draft-3.md) — Top-down architecture, 3-Tier viewport shell, full screen & backend execution spec, which previously mixed red-team remediation tags (`CRITICAL-01`, `RT-01`, `Argon`, `Flash`) into the main document text.
 
 ## Red-Team Audit Files (`out-redteam/`)
-* [`out-redteam/gpt.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/gpt.txt)
-* [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-cleancontext.txt)
-* [`out-redteam/sonnet.txt`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/sonnet.txt)
-* [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/argon-v4-architect-redteam.md)
-* [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/flash-v4-architect-redteam.md)
-* [`out-redteam/261108-opus_redteam.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261108-opus_redteam.md)
-* [`out-redteam/261108-argonreview.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261108-argonreview.md)
-* [`out-redteam/261111-opus-review.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261111-opus-review.md) — Claude Opus 5.5 (`claude-opus-5-5-high`) audit of the reconciled Step 1 Master Catalog.
-* [`out-redteam/261111-carbon-review.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261111-carbon-review.md) — Gemini 4 Carbon (`gemini-4-carbon-high`) audit of the reconciled Step 1 Master Catalog.
-* [`out-redteam/261111-opus-step3-review.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261111-opus-step3-review.md) — Claude Opus 5.5 (`claude-opus-5-5-high`) deep-dive audit of `STEP_2_CORE_BACKBONE.md` and `STEP_3A` through `STEP_3F` (`589 lines`).
-* [`out-redteam/261111-carbon-all14-review.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/out-redteam/261111-carbon-all14-review.md) — Gemini 4 Carbon (`gemini-4-carbon-high`, `--effort high`) full-system audit across all 14 core specification files in `project_core/` (`377 lines`; all 26 technical findings `CRIT-01..07`, `HIGH-01..09`, `MED-01..06`, `LOW-01..04` + `BIZ-01..06` policy hooks and `__PROTECTED_DESKTOP_PANOPTESH_MFG__/app-alpha` stack standardization applied).
+* [`out-redteam/gpt.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/gpt.txt)
+* [`out-redteam/argon-cleancontext.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-cleancontext.txt)
+* [`out-redteam/sonnet.txt`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/sonnet.txt)
+* [`out-redteam/argon-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/argon-v4-architect-redteam.md)
+* [`out-redteam/flash-v4-architect-redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/flash-v4-architect-redteam.md)
+* [`out-redteam/261108-opus_redteam.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261108-opus_redteam.md)
+* [`out-redteam/261108-argonreview.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261108-argonreview.md)
+* [`out-redteam/261111-opus-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-opus-review.md) — Claude Opus 5.5 (`claude-opus-5-5-high`) audit of the reconciled Step 1 Master Catalog.
+* [`out-redteam/261111-carbon-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-carbon-review.md) — Gemini 4 Carbon (`gemini-4-carbon-high`) audit of the reconciled Step 1 Master Catalog.
+* [`out-redteam/261111-opus-step3-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-opus-step3-review.md) — Claude Opus 5.5 (`claude-opus-5-5-high`) deep-dive audit of `STEP_2_CORE_BACKBONE.md` and `STEP_3A` through `STEP_3F` (`589 lines`).
+* [`out-redteam/261111-carbon-all14-review.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/out-redteam/261111-carbon-all14-review.md) — Gemini 4 Carbon (`gemini-4-carbon-high`, `--effort high`) full-system audit across all 14 core specification files in `project_core/` (`377 lines`; all 26 technical findings `CRIT-01..07`, `HIGH-01..09`, `MED-01..06`, `LOW-01..04` + `BIZ-01..06` policy hooks and `/Desktop/Panoptes/app-alpha` stack standardization applied).
 
 ## Current Active Approach (`FINAL_PRODUCT_OUTLINE.md`)
 * **Step-by-Step Guided Product Specification (Big Picture First $\rightarrow$ Details in Subsequent Steps):**

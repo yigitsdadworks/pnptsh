@@ -189,4 +189,4 @@ $$\text{State} \in \{\text{WOMEN\_ONLY}, \ \text{TRANSITION\_SWEEP\_LOCKED}, \ \
 
 ## 5. Step 3D Verification Summary
 * **Total Screens Specified in Step 3D:** **23 / 23 Screens** (`Dept 11: 11`, `Dept 12: 4`, `Dept 13: 8`).
-* **Next File in Sequence:** [`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md) (Housekeeping Effort-Credit Dispatch, Mobile Room Execution & Configurable *Demirbaş* Audits, Industrial Laundry, Technical Services `CMMS`, Utilities, Security, Main Gate ANPR, Emergency Muster & Resort Infirmary *Revir*).
+* **Next File in Sequence:** [`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md) (Housekeeping Effort-Credit Dispatch, Mobile Room Execution & Configurable *Demirbaş* Audits, Industrial Laundry, Technical Services `CMMS`, Utilities, Security, Main Gate ANPR, Emergency Muster & Resort Infirmary *Revir*).

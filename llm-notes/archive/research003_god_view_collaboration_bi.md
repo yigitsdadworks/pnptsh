@@ -4,7 +4,7 @@
 **Classification:** Core System Architecture & Operational Blueprint  
 **System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research003_god_view_collaboration_bi.md)
+**Workspace Master Copy:** [`research003_god_view_collaboration_bi.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research003_god_view_collaboration_bi.md)
 
 ---
 

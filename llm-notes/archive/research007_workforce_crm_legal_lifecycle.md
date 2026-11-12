@@ -4,7 +4,7 @@
 **Classification:** Core System Architecture & Operational Blueprint  
 **System Target:** Panoptesh Hotel & Timeshare Enterprise Platform  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research007_workforce_crm_legal_lifecycle.md)
+**Workspace Master Copy:** [`research007_workforce_crm_legal_lifecycle.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research007_workforce_crm_legal_lifecycle.md)
 
 ---
 
@@ -15,7 +15,7 @@ This specification establishes four mission-critical operational, legal, human-c
 1. **Timeshare Sales Tour CRM, Promissory Notes (*Senet*) & 14-Day Right of Withdrawal (*Cayma Hakkı*) Lifecycle:** End-to-end acquisition pipeline from telemarketing lead capture and on-site family preview tours (*Tanıtım Turu*) to contract execution under *6502 Sayılı Tüketicinin Korunması Hakkında Kanun*, enforcing the statutory cooling-off period (`COOLING_OFF_14D`), L4 AST-computed multi-tier sales commission escrow/clawbacks, physical/digital *Senet* portfolio management, and automated Title Deed Transfer (*Tapu Devri*) triggers at 100% collection.
 2. **Legal & Enforcement Pipeline (*Hukuk & İcra Takip Modülü*):** Deterministic state machine governing delinquent *Yıldat/Aidat* and defaulted *Senet* installments across five escalation tiers, integrated with a restricted ABAC External Law Firm Portal, segregated legal cost sub-ledgers (*Vekalet Ücreti & Dosya Masrafı*), and Maker-Checker structured debt settlement protocols (*Borç Yapılandırma Protokolü*).
 3. **Workforce Management, Shift Scheduling (PDKS), Staff Logistics & Turkish Labor Law (4857) Guardrails:** Multi-department shift scheduling across all 8 resort departments integrated with biometric/RFID turnstiles, L4-parameterized *4857 Sayılı İş Kanunu* rule validation, staff lodging (*Personel Lojmanı*), shuttle routing (*Personel Servisi*), RFID uniform/locker tracking, staff dining hall (*Personel Yemekhanesi*) meal-cost accounting, and Housekeeping/Technical task-point incentive engines.
-4. **Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptesh):** A 5-stage deterministic and probabilistic ETL pipeline resolving real-world dirty legacy data (such as duplicate guest cards, shared phones/TCKNs, and `01.01.2000` placeholder birthdates observed in [`elektra_guests.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/elektra_guests.md)) into deduplicated `master_account_id` Golden Records with cryptographic cutover verification.
+4. **Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptesh):** A 5-stage deterministic and probabilistic ETL pipeline resolving real-world dirty legacy data (such as duplicate guest cards, shared phones/TCKNs, and `01.01.2000` placeholder birthdates observed in [`elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/elektra_guests.md)) into deduplicated `master_account_id` Golden Records with cryptographic cutover verification.
 
 ```mermaid
 flowchart TB
@@ -441,7 +441,7 @@ CREATE TABLE staff_logistics_events (
 ## 5. Legacy PMS Data Migration & Zero-Downtime Cutover Engine (ElektraWeb / Legacy SQL / Excel to Panoptesh)
 
 ### 5.1 Forensic Anatomy of Real-World Legacy Data Contamination
-Inspection of live legacy extract [`elektra_guests.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/elektra_guests.md) (Hotel ID `29584`) exposes severe structural anomalies typical of legacy hospitality deployments:
+Inspection of live legacy extract [`elektra_guests.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/elektra_guests.md) (Hotel ID `29584`) exposes severe structural anomalies typical of legacy hospitality deployments:
 
 | Legacy Misafir ID | Ad | Soyadı | Unvan | Doğum Tarihi | Cinsiyeti | TC Kimlik No | Uyruk | Telefon | Contamination Diagnosis |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

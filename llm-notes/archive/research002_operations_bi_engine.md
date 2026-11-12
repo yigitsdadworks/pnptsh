@@ -4,7 +4,7 @@
 **Classification:** Enterprise Systems Architectural Blueprint  
 **System Target:** Isolated Single-Tenant Property Management & Fractional Timeshare Platform (*Panoptesh Hotel*)  
 **Flagship Benchmark:** Narven Termal Kasaba (Bolu, Turkey)  
-**Workspace Master Copy:** [`research002_operations_bi_engine.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/research002_operations_bi_engine.md)
+**Workspace Master Copy:** [`research002_operations_bi_engine.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/research002_operations_bi_engine.md)
 
 ---
 

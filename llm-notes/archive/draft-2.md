@@ -2,7 +2,7 @@
 ## Master Product, Modular Sub-Facility & Commercial SaaS/Edge Architecture Outline (v3.0 — Universal Multi-Tenant & Seat-Based Commercial Edition)
 **Commercial Model:** Multi-Tenant B2B SaaS + Hybrid Edge Hospitality OS (Seat-Based + Concurrent Terminal + Add-On Sub-Facility Module Licensing)  
 **Supported Property Archetypes:** Boutique & City Hotels • All-Inclusive Beach Resorts • Thermal & Medical Rehabilitation Resorts • Ski & Mountain Resorts • Deeded/Points Timeshare Villages • Mixed-Use Mega-Campuses (*Beta Validation Tenant #1: Narven Thermal Town*)  
-**Earlier Chronological Draft & Research Archive:** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) & [`llm-notes/archive/`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive)
+**Earlier Chronological Draft & Research Archive:** [`llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/EARLY_DRAFT_FINAL_PRODUCT_OUTLINE.md) & [`llm-notes/archive/`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive)
 
 ---
 
@@ -1134,7 +1134,7 @@ Panoptesh is architected as a **universal, multi-tenant B2B Hospitality & Resort
 # PART IX: SYSTEM-WIDE CONSOLIDATED MATRICES, RED-TEAM GUARANTEES & MIGRATION PLAYBOOK
 
 ## Chapter 20: Consolidated 115-Screen Directory & Global Hotkey Grammar (`F1`–`F12`)
-*(Full button-by-button and API-endpoint specification archived in [`llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md))*
+*(Full button-by-button and API-endpoint specification archived in [`llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research049_complete_115_screen_wireframes_buttons_shortcuts_api_bindings.md))*
 
 | Screen Range | Department / Commercial Module Suite | Count | Screen IDs & Titles |
 | :--- | :--- | :---: | :--- |
@@ -1152,7 +1152,7 @@ Panoptesh is architected as a **universal, multi-tenant B2B Hospitality & Resort
 ---
 
 ## Chapter 21: Consolidated 255-Report Index & 15 Real-Time Reconciliation Materialized Views (`MV-01`..`MV-15`)
-*(Complete column-by-column definitions and SQL/ClickHouse formulas archived in [`llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md))*
+*(Complete column-by-column definitions and SQL/ClickHouse formulas archived in [`llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research047_complete_255_report_columns_formulas_filter_encyclopedia.md))*
 
 * **Category A (`RPT-001`..`RPT-035`):** Front Office, Occupancy, Lock-Off Yield, `KBS` Police Reconciliation (`MV-02`) & Cashier Shift Reports (35 Reports).
 * **Category B (`RPT-036`..`RPT-060`):** Three-Ledger Trial Balance (`MV-01`), 4-Window Folio Routing, Foreign Currency & City Ledger Aging Reports (25 Reports).
@@ -1169,7 +1169,7 @@ Panoptesh is architected as a **universal, multi-tenant B2B Hospitality & Resort
 ---
 
 ## Chapter 22: Consolidated 165-Table Multi-Tenant Database Architecture (`150 PostgreSQL 17.11 OLTP + 15 ClickHouse 24.8 OLAP`), Zero-PII Vault & 65 Webhooks
-*(Complete table-by-table DDL, Mermaid ERDs, foreign keys, GiST exclusion constraints, and RLS policies archived in [`llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md))*
+*(Complete table-by-table DDL, Mermaid ERDs, foreign keys, GiST exclusion constraints, and RLS policies archived in [`llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research048_complete_150_table_erd_foreign_key_index_dictionary.md))*
 
 1. **Multi-Tenant & Composable Sub-Facility Foundation (`lic_tenant_subscriptions` & `tenant_sub_facilities`):** Every table enforces `tenant_id` and `property_id` isolation via PostgreSQL `FORCE ROW LEVEL SECURITY`, while `tenant_sub_facilities` dynamically binds operational records (`appointments, POS checks, turnstiles, waivers, SCADA sensors, USALI schedules`) to tenant-created sub-facility instances.
 2. **Isolated `pii_vault.*` Schema (10 Tables):** Holds all AES-256-GCM encrypted personal identifiers (`pii_subject_keys`, `guest_pii_records`, `employee_pii_records`, `guest_identity_graph`, `clinical_anamnesis_vault`, `ring0_protocol_aliases`).
@@ -1180,7 +1180,7 @@ Panoptesh is architected as a **universal, multi-tenant B2B Hospitality & Resort
 ---
 
 ## Chapter 23: Consolidated Red-Team Remediation Registry (`158 Fixes`), 40 Chaos Scenarios (`T-01`..`T-40`), 32 Nightly Invariants (`INV-01`..`INV-32`), 18 `HIL` Emulators & Legacy Migration Playbook
-*(Full red-team proofs and SQL test suites archived in [`research008`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research008_opus_redteam_phase2.md), [`research040`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research040_opus_redteam_phase3.md), [`research046`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md), and [`research050`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/llm-notes/archive/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md))*
+*(Full red-team proofs and SQL test suites archived in [`research008`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research008_opus_redteam_phase2.md), [`research040`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research040_opus_redteam_phase3.md), [`research046`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research046_synthetic_digital_twin_hil_emulator_shadow_cutover_deep_dive.md), and [`research050`](file:///Users/yigithurulas/Desktop/panoptes-hotel/llm-notes/archive/research050_legacy_migration_elektraweb_netsis_riser_data_cleansing_playbook.md))*
 
 ### 23.1 Summary of the 32 Nightly Mathematical & Statutory Invariants (`INV-01`..`INV-32`)
 Executed automatically at `03:00 AM` during every Online Night Audit (`fn_run_nightly_32_invariants()`, dynamically scoped to the tenant's enabled Module Packs and Sub-Facilities):

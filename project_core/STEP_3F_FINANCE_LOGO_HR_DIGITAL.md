@@ -347,14 +347,14 @@ Because statutory Turkish tax accounting (`Tekdüzen Hesap Planı / Resmi Muhase
 
 ## 7. Complete Step 3 Master Verification Summary (`STEP_3A` through `STEP_3F`)
 
-Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
+Every single one of the **192 Cataloged Screen Entries (`129 Primary Workspaces + 63 Contextual Drawers/Modes`)** across all **20 Departments** in [`FINAL_PRODUCT_OUTLINE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/FINAL_PRODUCT_OUTLINE.md) is now specified in full operational detail across the 6 modular Step 3 files:
 
 | Specification File | Covered Departments | Total Screens Detailed |
 | :--- | :--- | :--- |
-| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
-| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
-| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
-| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
-| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
-| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas__PROTECTED_DESKTOP_PANOPTESH_HOTEL__/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
+| **[`STEP_3A_ROOMS_CRS_FRONT_OFFICE.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3A_ROOMS_CRS_FRONT_OFFICE.md)** | `Depts 02, 03, 04, 05, 06` | **`47 Screens`** (`10 + 6 + 10 + 13 + 8`) |
+| **[`STEP_3B_TIMESHARE_DEVREMULK_HOA.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3B_TIMESHARE_DEVREMULK_HOA.md)** | `Dept 15` (`+ TS-09 & APP-04 Cross-Links`) | **`14 Screens`** (`Dept 15`) |
+| **[`STEP_3C_FNB_POS_KITCHEN_WMS.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3C_FNB_POS_KITCHEN_WMS.md)** | `Depts 09, 10, 14` | **`27 Screens`** (`9 + 7 + 11`) |
+| **[`STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3D_SPA_THERMAL_CLINIC_RECREATION.md)** | `Depts 11, 12, 13` | **`23 Screens`** (`11 + 4 + 8`) |
+| **[`STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3E_HOUSEKEEPING_CMMS_SECURITY.md)** | `Depts 07, 08, 19` | **`22 Screens`** (`7 + 8 + 7`) |
+| **[`STEP_3F_FINANCE_LOGO_HR_DIGITAL.md`](file:///Users/yigithurulas/Desktop/panoptes-hotel/project_core/STEP_3F_FINANCE_LOGO_HR_DIGITAL.md)** | `Depts 01, 16, 17, 18, 20` | **`59 Screens`** (`19 + 12 + 12 + 9 + 7`) |
 | **TOTAL ACROSS STEP 3 (`3A–3F`)** | **All 20 Departments (`Depts 01–20`)** | **`192 / 192 Cataloged Screens` (`100% Coverage`)** |

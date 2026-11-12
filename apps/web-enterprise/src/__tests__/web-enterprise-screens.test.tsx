@@ -24,6 +24,33 @@ import {
   DepartmentHubScreens,
 } from '../screens/ExecutiveAndDeptScreens.js';
 import {
+  MultiVknFinanceAndGibScreen,
+  BankPosAndLogoSyncScreen,
+  ElektraCutoverCommandScreen,
+  ReportCatalogueStudioScreen,
+  DEFAULT_MULTI_VKN_ENTITIES,
+  DEFAULT_INTERCOMPANY_ELIMINATIONS,
+  DEFAULT_GIB_QUEUE_DOCUMENTS,
+  DEFAULT_BANK_POS_BATCHES,
+  DEFAULT_LOGO_VOUCHER_LINES,
+  DEFAULT_CUTOVER_CHECKS,
+  CANONICAL_EXPORT_FORMATS,
+} from '../screens/FinanceAndStatutoryScreens.js';
+import {
+  ChannelAndRmsScreen,
+  BanquetAndMiceScreen,
+  HrPdksAndKvkkScreen,
+  DEFAULT_OTA_CHANNELS,
+  DEFAULT_CHANNEL_RATE_GRID,
+  DEFAULT_CHILD_AGE_TIERS,
+  DEFAULT_BEO,
+  DEFAULT_PICKUP_STATS,
+  DEFAULT_VENUE_ALLOCATIONS,
+  DEFAULT_FOLIO_ROUTING_RULES,
+  DEFAULT_STAFF_ROSTER,
+  DEFAULT_DSAR_REQUESTS,
+} from '../screens/CommercialAndCrmScreens.js';
+import {
   TapeChartScreenController,
   ExpressCheckInScreenController,
   FolioWindowScreenController,
@@ -32,7 +59,14 @@ import {
   MakerCheckerConsoleController,
   AiCopilotDrawerController,
   CutoverReconciliationScreenController,
+  MultiVknFinanceController,
+  BankPosAndLogoSyncController,
+  ReportStudioController,
+  ChannelAndRmsController,
+  BanquetAndMiceController,
+  HrPdksAndKvkkController,
 } from '../index.js';
+import { REPORT_CATALOGUE } from '@panoptesh/contracts';
 import { type ActorContext } from '@panoptesh/kernel';
 
 export { Fragment, type VNode, type FC };
@@ -626,6 +660,556 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(status.phaseA2ShadowReplay.targetParityVarianceTry).toBe('0.00');
       expect(status.phaseA2ShadowReplay.gatePassed).toBe(true);
       expect(status.phaseBOvernightTimeline.startTimeTrt).toBe('23:30');
+    });
+  });
+
+  // ==========================================================================
+  // 8. MultiVknFinanceAndGibScreen (FIN-01 & FIN-03)
+  // ==========================================================================
+  describe('FIN-01 & FIN-03 MultiVknFinanceAndGibScreen', () => {
+    it('renders Multi-VKN Consolidated Ledger with Narven entities and elimination badge', () => {
+      const onSelectEntityMock = vi.fn();
+      const onRetryMock = vi.fn();
+      const onVoidMock = vi.fn();
+
+      const tree = (
+        <MultiVknFinanceAndGibScreen
+          entities={DEFAULT_MULTI_VKN_ENTITIES}
+          eliminations={DEFAULT_INTERCOMPANY_ELIMINATIONS}
+          gibDocuments={DEFAULT_GIB_QUEUE_DOCUMENTS}
+          selectedVkn="6290541234"
+          onSelectEntity={onSelectEntityMock}
+          onRetryGibDocument={onRetryMock}
+          onVoidGibDocument={onVoidMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="fin-01-multi-vkn-ledger"');
+      expect(html).toContain('data-testid="intercompany-elimination-badge"');
+      expect(html).toContain('data-testid="gib-queue-table"');
+
+      // Elimination Badge (0.00 TRY Net Elimination Variance)
+      const elimBadge = queryByTestId(tree, 'intercompany-elimination-badge');
+      expect(elimBadge).toBeDefined();
+      expect(getTextContent(elimBadge)).toContain('0.00 TRY Net Elimination Variance');
+      expect(getTextContent(elimBadge)).toContain('ZERO-BALANCE INVARIANT VERIFIED');
+
+      // Multi-VKN Entities
+      const termalCard = queryByTestId(tree, 'entity-card-TERMAL');
+      expect(termalCard).toBeDefined();
+      expect(getTextContent(termalCard)).toContain('NARVEN TERMAL A.Ş.');
+      expect(getTextContent(termalCard)).toContain('VKN: 6290541234');
+      expect(getTextContent(termalCard)).toContain('145,250,000.00 TRY');
+
+      const gyoCard = queryByTestId(tree, 'entity-card-GYO');
+      expect(gyoCard).toBeDefined();
+      expect(getTextContent(gyoCard)).toContain('NARVEN GYO A.Ş.');
+      expect(getTextContent(gyoCard)).toContain('VKN: 6290545678');
+
+      const yonetimCard = queryByTestId(tree, 'entity-card-YONETIM');
+      expect(yonetimCard).toBeDefined();
+      expect(getTextContent(yonetimCard)).toContain('NARVEN YÖNETİM A.Ş.');
+      expect(getTextContent(yonetimCard)).toContain('VKN: 6290549012');
+
+      // Inter-Company Elimination Row
+      const elim01 = queryByTestId(tree, 'elimination-row-ELIM-01');
+      expect(elim01).toBeDefined();
+      expect(getTextContent(elim01)).toContain('136.01.001');
+      expect(getTextContent(elim01)).toContain('336.01.001');
+      expect(getTextContent(elim01)).toContain('0.00 TRY');
+
+      // GİB UBL-TR 2.1 Queue Table
+      const gibTable = queryByTestId(tree, 'gib-queue-table');
+      expect(gibTable).toBeDefined();
+      expect(getTextContent(gibTable)).toContain('TRM202600000412');
+      expect(getTextContent(gibTable)).toContain('e-Fatura');
+      expect(getTextContent(gibTable)).toContain('e-Arşiv');
+      expect(getTextContent(gibTable)).toContain('e-İrsaliye');
+
+      // Interactive clicks
+      triggerClick(tree, 'gib-retry-btn-GIB-DOC-002');
+      expect(onRetryMock).toHaveBeenCalledTimes(1);
+      expect(onRetryMock).toHaveBeenCalledWith('GIB-DOC-002');
+
+      triggerClick(tree, 'gib-void-btn-GIB-DOC-002');
+      expect(onVoidMock).toHaveBeenCalledTimes(1);
+      expect(onVoidMock).toHaveBeenCalledWith('GIB-DOC-002');
+
+      triggerClick(tree, 'entity-card-TERMAL');
+      expect(onSelectEntityMock).toHaveBeenCalledTimes(1);
+      expect(onSelectEntityMock).toHaveBeenCalledWith('6290541234');
+    });
+
+    it('manages multi-VKN ledger and GİB retry/void via MultiVknFinanceController', () => {
+      const controller = new MultiVknFinanceController();
+      expect(controller.getEntities().length).toBe(3);
+      expect(controller.getEliminations().length).toBe(3);
+      expect(controller.getGibQueue().length).toBe(3);
+      expect(controller.getSelectedVkn()).toBe('6290541234');
+
+      controller.setSelectedVkn('6290545678');
+      expect(controller.getSelectedVkn()).toBe('6290545678');
+
+      const retryResult = controller.retryGibDocument('GIB-DOC-002');
+      expect(retryResult).toBe(true);
+      const retriedDoc = controller.getGibQueue().find((d) => d.id === 'GIB-DOC-002');
+      expect(retriedDoc?.status).toBe('TRANSMITTED_GIB');
+
+      const voidResult = controller.voidGibDocument('GIB-DOC-001');
+      expect(voidResult).toBe(true);
+      const voidedDoc = controller.getGibQueue().find((d) => d.id === 'GIB-DOC-001');
+      expect(voidedDoc?.status).toBe('VOIDED');
+    });
+  });
+
+  // ==========================================================================
+  // 9. BankPosAndLogoSyncScreen (FIN-04 & FIN-05)
+  // ==========================================================================
+  describe('FIN-04 & FIN-05 BankPosAndLogoSyncScreen', () => {
+    it('renders Turkish bank POS settlements, ÖKC sync, and Logo GL voucher dispatcher', () => {
+      const onDispatchMock = vi.fn();
+      const onReconcileMock = vi.fn();
+
+      const tree = (
+        <BankPosAndLogoSyncScreen
+          batches={DEFAULT_BANK_POS_BATCHES}
+          voucherLines={DEFAULT_LOGO_VOUCHER_LINES}
+          isLogoDispatched={false}
+          onDispatchLogoBatch={onDispatchMock}
+          onReconcileBank={onReconcileMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="fin-04-logo-sync"');
+      expect(html).toContain('data-testid="dispatch-logo-batch-btn"');
+      expect(html).toContain('data-testid="logo-batch-status"');
+
+      // Bank POS Batches
+      const garantiBatch = queryByTestId(tree, 'pos-batch-BATCH-GARANTI-01');
+      expect(garantiBatch).toBeDefined();
+      expect(getTextContent(garantiBatch)).toContain('Garanti BBVA Virtual POS');
+      expect(getTextContent(garantiBatch)).toContain('184,500.00 TRY');
+      expect(getTextContent(garantiBatch)).toContain('181,732.50 TRY');
+
+      const ykbBatch = queryByTestId(tree, 'pos-batch-BATCH-YKB-02');
+      expect(ykbBatch).toBeDefined();
+      expect(getTextContent(ykbBatch)).toContain('Yapı Kredi World POS');
+
+      const isbankBatch = queryByTestId(tree, 'pos-batch-BATCH-ISBANK-01');
+      expect(isbankBatch).toBeDefined();
+      expect(getTextContent(isbankBatch)).toContain('İş Bankası Maximum POS');
+
+      const akbankBatch = queryByTestId(tree, 'pos-batch-BATCH-AKBANK-03');
+      expect(akbankBatch).toBeDefined();
+      expect(getTextContent(akbankBatch)).toContain('Akbank Axess Physical ÖKC');
+
+      const ziraatBatch = queryByTestId(tree, 'pos-batch-BATCH-ZIRAAT-01');
+      expect(ziraatBatch).toBeDefined();
+      expect(getTextContent(ziraatBatch)).toContain('Ziraat Bankkart Physical ÖKC');
+
+      // Logo GL Voucher Dispatch Status
+      const statusBadge = queryByTestId(tree, 'logo-batch-status');
+      expect(statusBadge).toBeDefined();
+      expect(getTextContent(statusBadge)).toContain('STATUS: READY_TO_DISPATCH');
+
+      // Interactive dispatch button trigger
+      triggerClick(tree, 'dispatch-logo-batch-btn');
+      expect(onDispatchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('manages bank POS batches and dispatch status via BankPosAndLogoSyncController', () => {
+      const controller = new BankPosAndLogoSyncController();
+      expect(controller.getBatches().length).toBe(5);
+      expect(controller.getVoucherLines().length).toBe(7);
+      expect(controller.isBatchDispatched()).toBe(false);
+
+      const dispatchResult = controller.dispatchLogoBatch();
+      expect(dispatchResult.success).toBe(true);
+      expect(dispatchResult.logoVoucherRef).toBe('VCH-20261112-9841');
+      expect(controller.isBatchDispatched()).toBe(true);
+    });
+  });
+
+  // ==========================================================================
+  // 10. ElektraCutoverCommandScreen (EXEC-06B & EXEC-10)
+  // ==========================================================================
+  describe('EXEC-06B ElektraCutoverCommandScreen', () => {
+    it('renders all 4 cutover reconciliation checks, 0.00 TRY variance gate badge, and approve trigger', () => {
+      const onApproveMock = vi.fn();
+
+      const tree = (
+        <ElektraCutoverCommandScreen
+          checks={DEFAULT_CUTOVER_CHECKS}
+          isApproved={false}
+          onApproveCutover={onApproveMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="exec-06b-elektra-cutover"');
+      expect(html).toContain('data-testid="cutover-go-nogo-badge"');
+      expect(html).toContain('data-testid="approve-cutover-btn"');
+
+      // 0.00 TRY Variance Gate Badge
+      const gateBadge = queryByTestId(tree, 'cutover-go-nogo-badge');
+      expect(gateBadge).toBeDefined();
+      expect(getTextContent(gateBadge)).toContain('CUTOVER GATE: GO (0.00 TRY VARIANCE DETECTED');
+      expect(getTextContent(gateBadge)).toContain('GATE: UNLOCKED');
+
+      // Check 1: Room Inventory Count
+      const chk1 = queryByTestId(tree, 'cutover-check-room-inventory');
+      expect(chk1).toBeDefined();
+      expect(getTextContent(chk1)).toContain('Room Inventory Count');
+      expect(getTextContent(chk1)).toContain('500 Units');
+      expect(getTextContent(chk1)).toContain('0 Units (0.00%)');
+
+      // Check 2: Guest & City Ledger Trial Balance
+      const chk2 = queryByTestId(tree, 'cutover-check-trial-balance');
+      expect(chk2).toBeDefined();
+      expect(getTextContent(chk2)).toContain('Guest & City Ledger Trial Balance');
+      expect(getTextContent(chk2)).toContain('4,825,900.50 TRY');
+      expect(getTextContent(chk2)).toContain('0.00 TRY');
+
+      // Check 3: Future Deposit Liability
+      const chk3 = queryByTestId(tree, 'cutover-check-deposit-liability');
+      expect(chk3).toBeDefined();
+      expect(getTextContent(chk3)).toContain('Future Deposit Liability');
+      expect(getTextContent(chk3)).toContain('1,250,400.00 TRY');
+      expect(getTextContent(chk3)).toContain('0.00 TRY');
+
+      // Check 4: Timeshare Deed & Senet Balance
+      const chk4 = queryByTestId(tree, 'cutover-check-timeshare-senet');
+      expect(chk4).toBeDefined();
+      expect(getTextContent(chk4)).toContain('Timeshare Deed & Senet Balance');
+      expect(getTextContent(chk4)).toContain('18,650,000.00 TRY (142 Active Senets)');
+      expect(getTextContent(chk4)).toContain('0.00 TRY');
+
+      // Approve Cutover Trigger
+      triggerClick(tree, 'approve-cutover-btn');
+      expect(onApproveMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders approved state correctly when isApproved is true', () => {
+      const tree = <ElektraCutoverCommandScreen isApproved={true} />;
+      const btn = queryByTestId(tree, 'approve-cutover-btn');
+      expect(btn).toBeDefined();
+      expect(getTextContent(btn)).toContain('CUTOVER APPROVED & ACTIVE');
+    });
+  });
+
+  // ==========================================================================
+  // 11. ReportCatalogueStudioScreen (RPT-STUDIO)
+  // ==========================================================================
+  describe('RPT-STUDIO ReportCatalogueStudioScreen', () => {
+    it('renders 32 report families, sub-views, 8 export format buttons, and SHA-256 verification pill', () => {
+      const onExportMock = vi.fn();
+      const onSelectFamilyMock = vi.fn();
+      const onSelectViewMock = vi.fn();
+
+      const tree = (
+        <ReportCatalogueStudioScreen
+          families={REPORT_CATALOGUE}
+          selectedFamilyCode="RPT-01"
+          selectedViewName="Manager Morning Flash (Yönetim Özeti)"
+          sha256Signature="a9f87c6e543210b48c90123456789abcdef0123456789abcdef0123456789abcde"
+          onExportFormat={onExportMock}
+          onSelectFamily={onSelectFamilyMock}
+          onSelectView={onSelectViewMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="step6-report-studio"');
+      expect(html).toContain('data-testid="report-sha256-pill"');
+
+      // Verify SHA-256 Signature Verification Pill
+      const sha256Pill = queryByTestId(tree, 'report-sha256-pill');
+      expect(sha256Pill).toBeDefined();
+      expect(getTextContent(sha256Pill)).toContain('SHA-256:');
+      expect(getTextContent(sha256Pill)).toContain('a9f87c6e543210b48c90123456789abcdef0123456789abcdef0123456789abcde');
+      expect(getTextContent(sha256Pill)).toContain('VERIFIED');
+
+      // Verify all 8 Canonical Export Format Buttons
+      for (const fmt of CANONICAL_EXPORT_FORMATS) {
+        const btn = queryByTestId(tree, `export-format-${fmt}`);
+        expect(btn).toBeDefined();
+        expect(getTextContent(btn)).toBe(fmt);
+      }
+
+      // Interactive Export Trigger
+      triggerClick(tree, 'export-format-UBL_XML');
+      expect(onExportMock).toHaveBeenCalledTimes(1);
+      expect(onExportMock).toHaveBeenCalledWith('UBL_XML');
+
+      triggerClick(tree, 'export-format-PDF');
+      expect(onExportMock).toHaveBeenCalledTimes(2);
+      expect(onExportMock).toHaveBeenCalledWith('PDF');
+
+      triggerClick(tree, 'export-format-SIGNED_ARCHIVE');
+      expect(onExportMock).toHaveBeenCalledTimes(3);
+      expect(onExportMock).toHaveBeenCalledWith('SIGNED_ARCHIVE');
+
+      // Family selection
+      const rpt02 = queryByTestId(tree, 'report-family-item-RPT-02');
+      expect(rpt02).toBeDefined();
+      expect(getTextContent(rpt02)).toContain('RPT-02');
+      triggerClick(tree, 'report-family-item-RPT-02');
+      expect(onSelectFamilyMock).toHaveBeenCalledTimes(1);
+      expect(onSelectFamilyMock).toHaveBeenCalledWith('RPT-02');
+
+      // Sub-views tab click
+      const viewTab = queryByTestId(tree, 'report-view-tab-Manager Morning Flash (Yönetim Özeti)');
+      expect(viewTab).toBeDefined();
+      triggerClick(tree, 'report-view-tab-Manager Morning Flash (Yönetim Özeti)');
+      expect(onSelectViewMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports signed payload with deterministic SHA-256 hash via ReportStudioController', () => {
+      const controller = new ReportStudioController();
+      expect(controller.getActiveFamilyCode()).toBe('RPT-01');
+
+      controller.setActiveFamilyCode('RPT-28');
+      expect(controller.getActiveFamilyCode()).toBe('RPT-28');
+
+      const exportResult = controller.exportPayload('LOGO_JSON');
+      expect(exportResult.format).toBe('LOGO_JSON');
+      expect(exportResult.signatureSha256).toHaveLength(64);
+      expect(exportResult.exportedAt).toBeDefined();
+    });
+  });
+
+  // ==========================================================================
+  // 12. ChannelAndRmsScreen (RMS-01 & RMS-03)
+  // ==========================================================================
+  describe('RMS-01 & RMS-03 ChannelAndRmsScreen', () => {
+    it('renders SAN TSG / Paximum / Bedsopia / HotelRunner channels, rate grid, child age-tiers & overbooking shield', () => {
+      const onPushMock = vi.fn();
+      const onToggleShieldMock = vi.fn();
+
+      const tree = (
+        <ChannelAndRmsScreen
+          channels={DEFAULT_OTA_CHANNELS}
+          rateGrid={DEFAULT_CHANNEL_RATE_GRID}
+          childTiers={DEFAULT_CHILD_AGE_TIERS}
+          isOverbookingShieldActive={true}
+          onPushRates={onPushMock}
+          onToggleOverbookingShield={onToggleShieldMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="rms-01-channel-grid"');
+      expect(html).toContain('data-testid="overbooking-shield-badge"');
+      expect(html).toContain('data-testid="push-channel-rates-btn"');
+
+      // Overbooking Shield Status
+      const shieldBadge = queryByTestId(tree, 'overbooking-shield-badge');
+      expect(shieldBadge).toBeDefined();
+      expect(getTextContent(shieldBadge)).toContain('Lock-Off Physical Unit Overbooking Shield: ACTIVE');
+      expect(getTextContent(shieldBadge)).toContain('0 Overbooking Risk | 500+ Units Protected');
+
+      // 4 OTA Channels
+      const sanTsgCard = queryByTestId(tree, 'channel-card-SAN_TSG');
+      expect(sanTsgCard).toBeDefined();
+      expect(getTextContent(sanTsgCard)).toContain('SAN TSG / TourVisio');
+      expect(getTextContent(sanTsgCard)).toContain('CONNECTED_LIVE');
+      expect(getTextContent(sanTsgCard)).toContain('124ms');
+
+      const paximumCard = queryByTestId(tree, 'channel-card-PAXIMUM');
+      expect(paximumCard).toBeDefined();
+      expect(getTextContent(paximumCard)).toContain('Paximum Global Bedbank');
+
+      const bedsopiaCard = queryByTestId(tree, 'channel-card-BEDSOPIA');
+      expect(bedsopiaCard).toBeDefined();
+      expect(getTextContent(bedsopiaCard)).toContain('Bedsopia Direct Distribution');
+
+      const hotelRunnerCard = queryByTestId(tree, 'channel-card-HOTELRUNNER');
+      expect(hotelRunnerCard).toBeDefined();
+      expect(getTextContent(hotelRunnerCard)).toContain('HotelRunner Metasearch');
+
+      // Rate Grid
+      const dlxRow = queryByTestId(tree, 'rate-row-DLX-THM');
+      expect(dlxRow).toBeDefined();
+      expect(getTextContent(dlxRow)).toContain('Deluxe Thermal Suite 1+1');
+      expect(getTextContent(dlxRow)).toContain('4,500.00 TRY');
+
+      // Child Age-Tier Pricing
+      const infantTier = queryByTestId(tree, 'child-tier-card-Infant / Bebek');
+      expect(infantTier).toBeDefined();
+      expect(getTextContent(infantTier)).toContain('0–6 Yaş');
+      expect(getTextContent(infantTier)).toContain('0.00 TRY');
+
+      const juniorTier = queryByTestId(tree, 'child-tier-card-Junior / Çocuk');
+      expect(juniorTier).toBeDefined();
+      expect(getTextContent(juniorTier)).toContain('7–12 Yaş');
+      expect(getTextContent(juniorTier)).toContain('2,250.00 TRY');
+
+      // Interactive push rates button trigger
+      triggerClick(tree, 'push-channel-rates-btn');
+      expect(onPushMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('manages channel overbooking shield toggle and rate push via ChannelAndRmsController', () => {
+      const controller = new ChannelAndRmsController();
+      expect(controller.isShieldActive()).toBe(true);
+
+      const toggled = controller.toggleShield();
+      expect(toggled).toBe(false);
+      expect(controller.isShieldActive()).toBe(false);
+
+      const pushResult = controller.pushRates();
+      expect(pushResult.pushedCount).toBe(3);
+      expect(pushResult.channels).toContain('SAN_TSG');
+      expect(pushResult.channels).toContain('HOTELRUNNER');
+    });
+  });
+
+  // ==========================================================================
+  // 13. BanquetAndMiceScreen (MICE-01 & MICE-02)
+  // ==========================================================================
+  describe('MICE-01 & MICE-02 BanquetAndMiceScreen', () => {
+    it('renders BEO studio, pick-up curve, AV allocations, and master vs individual split-folio routing', () => {
+      const onPublishMock = vi.fn();
+      const onRouteSplitMock = vi.fn();
+
+      const tree = (
+        <BanquetAndMiceScreen
+          beo={DEFAULT_BEO}
+          pickUpStats={DEFAULT_PICKUP_STATS}
+          venueAllocations={DEFAULT_VENUE_ALLOCATIONS}
+          routingRules={DEFAULT_FOLIO_ROUTING_RULES}
+          onPublishBeo={onPublishMock}
+          onRouteFolioSplit={onRouteSplitMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="mice-01-beo-studio"');
+      expect(html).toContain('data-testid="publish-beo-btn"');
+      expect(html).toContain('data-testid="configure-split-folio-btn"');
+
+      // Active BEO Data
+      expect(html).toContain('BEO-2026-11-0042');
+      expect(html).toContain('Türkiye Termal &amp; Sağlık Turizmi Zirvesi 2026');
+      expect(html).toContain('250 Pax');
+
+      // Venues
+      const mainVenue = queryByTestId(tree, 'venue-card-Grand Narven Balo Salonu (Salon A + B Birleşik)');
+      expect(mainVenue).toBeDefined();
+      expect(getTextContent(mainVenue)).toContain('Classroom / Gala Plenary');
+      expect(getTextContent(mainVenue)).toContain('Line-Array PA System');
+
+      // Folio Routing Rules (Window 1 vs Window 2)
+      const ruleW1 = queryByTestId(tree, 'folio-routing-card-w1');
+      expect(ruleW1).toBeDefined();
+      expect(getTextContent(ruleW1)).toContain('Window 1: Master Corporate Group Folio');
+      expect(getTextContent(ruleW1)).toContain('120.02.0491');
+
+      const ruleW2 = queryByTestId(tree, 'folio-routing-card-w2');
+      expect(ruleW2).toBeDefined();
+      expect(getTextContent(ruleW2)).toContain('Window 2: Individual Guest Incidentals Folio');
+
+      // Interactive Publish BEO Trigger
+      triggerClick(tree, 'publish-beo-btn');
+      expect(onPublishMock).toHaveBeenCalledTimes(1);
+      expect(onPublishMock).toHaveBeenCalledWith('BEO-2026-11-0042');
+
+      // Interactive Configure Split Folio Trigger
+      triggerClick(tree, 'configure-split-folio-btn');
+      expect(onRouteSplitMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('manages BEO publication state via BanquetAndMiceController', () => {
+      const controller = new BanquetAndMiceController();
+      const initialBeo = controller.getBeo();
+      expect(initialBeo.beoNumber).toBe('BEO-2026-11-0042');
+
+      const published = controller.publishBeo();
+      expect(published.status).toBe('PUBLISHED_LOCKED');
+    });
+  });
+
+  // ==========================================================================
+  // 14. HrPdksAndKvkkScreen (HR-01, HR-02 & SEC-02)
+  // ==========================================================================
+  describe('HR-01, HR-02 & SEC-02 HrPdksAndKvkkScreen', () => {
+    it('renders biometric turnstile roster, SGK gate badge, and KVKK privacy vault with crypto-shredding', () => {
+      const onVerifySgkMock = vi.fn();
+      const onCryptoShredMock = vi.fn();
+
+      const tree = (
+        <HrPdksAndKvkkScreen
+          staffRoster={DEFAULT_STAFF_ROSTER}
+          dsarRequests={DEFAULT_DSAR_REQUESTS}
+          isSgkVerified={true}
+          isShredded={false}
+          onVerifySgk={onVerifySgkMock}
+          onCryptoShredDsar={onCryptoShredMock}
+        />
+      );
+
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="hr-01-pdks-roster"');
+      expect(html).toContain('data-testid="sgk-gate-badge"');
+      expect(html).toContain('data-testid="kvkk-privacy-vault"');
+      expect(html).toContain('data-testid="verify-sgk-btn"');
+      expect(html).toContain('data-testid="crypto-shred-btn-DSAR-2026-089"');
+
+      // SGK Active Verified Gate Badge
+      const sgkBadge = queryByTestId(tree, 'sgk-gate-badge');
+      expect(sgkBadge).toBeDefined();
+      expect(getTextContent(sgkBadge)).toContain('SGK Active Verified: Gate Clear');
+      expect(getTextContent(sgkBadge)).toContain('GATE PASS: UNLOCKED');
+
+      // Staff Roster Rows
+      const emp1082 = queryByTestId(tree, 'staff-row-EMP-1082');
+      expect(emp1082).toBeDefined();
+      expect(getTextContent(emp1082)).toContain('Mehmet Can Demir');
+      expect(getTextContent(emp1082)).toContain('07:52 TRT');
+      expect(getTextContent(emp1082)).toContain('ON_DUTY');
+
+      const emp1144 = queryByTestId(tree, 'staff-row-EMP-1144');
+      expect(emp1144).toBeDefined();
+      expect(getTextContent(emp1144)).toContain('Ayşe Gökçe Yılmaz');
+
+      // KVKK Privacy Vault
+      const vault = queryByTestId(tree, 'kvkk-privacy-vault');
+      expect(vault).toBeDefined();
+      expect(getTextContent(vault)).toContain('KVKK / İYS DSAR & Crypto-Shredding Privacy Vault');
+      expect(getTextContent(vault)).toContain('Law 6698');
+
+      const dsar089 = queryByTestId(tree, 'dsar-row-DSAR-2026-089');
+      expect(dsar089).toBeDefined();
+      expect(getTextContent(dsar089)).toContain('RIGHT_TO_ERASURE');
+      expect(getTextContent(dsar089)).toContain('STAGED_READY_TO_SHRED');
+
+      // Interactive verify SGK button trigger
+      triggerClick(tree, 'verify-sgk-btn');
+      expect(onVerifySgkMock).toHaveBeenCalledTimes(1);
+
+      // Interactive crypto-shred button trigger
+      triggerClick(tree, 'crypto-shred-btn-DSAR-2026-089');
+      expect(onCryptoShredMock).toHaveBeenCalledTimes(1);
+      expect(onCryptoShredMock).toHaveBeenCalledWith('DSAR-2026-089');
+    });
+
+    it('manages SGK gate verification and DSAR crypto-shredding via HrPdksAndKvkkController', () => {
+      const controller = new HrPdksAndKvkkController();
+      expect(controller.getSgkStatus()).toBe(true);
+      expect(controller.getDsarRequests().length).toBe(2);
+
+      const verified = controller.verifySgk();
+      expect(verified).toBe(true);
+
+      expect(controller.isTicketShredded('DSAR-2026-089')).toBe(false);
+      const shredResult = controller.cryptoShred('DSAR-2026-089');
+      expect(shredResult).toBe(true);
+      expect(controller.isTicketShredded('DSAR-2026-089')).toBe(true);
+
+      const shreddedDoc = controller.getDsarRequests().find((d) => d.ticketId === 'DSAR-2026-089');
+      expect(shreddedDoc?.status).toBe('COMPLETED');
     });
   });
 });
