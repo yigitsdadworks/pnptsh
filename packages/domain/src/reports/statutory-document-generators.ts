@@ -42,6 +42,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import {
   Decimal,
   toDecimal,
@@ -65,6 +66,357 @@ export function escapeXmlText(val: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+/**
+ * Escapes special characters for PDF literal strings (...).
+ */
+export function escapePdfText(str: string): string {
+  return str
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+/**
+ * Deterministic zero-dependency Standards-Compliant PDF 1.4 Binary Compiler.
+ */
+export function compileStructuredPdf14Binary(title: string, lines: readonly string[]): Buffer {
+  const textOps = [
+    'BT',
+    '/F1 10 Tf',
+    '40 800 Td',
+    '14 TL',
+    `(${escapePdfText(title)}) Tj`,
+    'T*',
+  ];
+  for (const line of lines) {
+    textOps.push(`(${escapePdfText(line)}) Tj`);
+    textOps.push('T*');
+  }
+  textOps.push('ET');
+  const streamContent = textOps.join('\n') + '\n';
+  const streamBuffer = Buffer.from(streamContent, 'utf-8');
+
+  const header = Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'binary');
+  const obj1 = Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'utf-8');
+  const obj2 = Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n', 'utf-8');
+  const obj3 = Buffer.from(
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    'utf-8',
+  );
+  const obj4 = Buffer.from('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n', 'utf-8');
+  const obj5Prefix = Buffer.from(`5 0 obj\n<< /Length ${streamBuffer.length} >>\nstream\n`, 'utf-8');
+  const obj5Suffix = Buffer.from('\nendstream\nendobj\n', 'utf-8');
+  const obj5 = Buffer.concat([obj5Prefix, streamBuffer, obj5Suffix]);
+
+  const offsets: number[] = [];
+  let currentOffset = header.length;
+
+  offsets.push(currentOffset);
+  currentOffset += obj1.length;
+
+  offsets.push(currentOffset);
+  currentOffset += obj2.length;
+
+  offsets.push(currentOffset);
+  currentOffset += obj3.length;
+
+  offsets.push(currentOffset);
+  currentOffset += obj4.length;
+
+  offsets.push(currentOffset);
+  currentOffset += obj5.length;
+
+  const xrefOffset = currentOffset;
+
+  let xref = 'xref\n0 6\n0000000000 65535 f \n';
+  for (const off of offsets) {
+    xref += String(off).padStart(10, '0') + ' 00000 n \n';
+  }
+  const trailer = `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const xrefTrailerBuf = Buffer.from(xref + trailer, 'utf-8');
+
+  return Buffer.concat([header, obj1, obj2, obj3, obj4, obj5, xrefTrailerBuf]);
+}
+
+// ============================================================================
+// PKZIP & OOXML Helpers
+// ============================================================================
+
+const CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) {
+    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  CRC32_TABLE[i] = c >>> 0;
+}
+
+export function computeCrc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]!) & 0xff]! ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+export function createZipArchiveBuffer(
+  entries: readonly { readonly name: string; readonly content: Buffer }[],
+): Buffer {
+  const localChunks: Buffer[] = [];
+  const centralChunks: Buffer[] = [];
+  let currentOffset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const uncompressed = entry.content;
+    const compressed = deflateRawSync(uncompressed, { level: 9 });
+    const crc = computeCrc32(uncompressed);
+
+    const localHdr = Buffer.alloc(30);
+    localHdr.writeUInt32LE(0x04034b50, 0); // Local file header signature (PK\x03\x04)
+    localHdr.writeUInt16LE(20, 4); // Version needed to extract (2.0)
+    localHdr.writeUInt16LE(0x0800, 6); // General purpose bit flag (bit 11 = UTF-8)
+    localHdr.writeUInt16LE(8, 8); // Compression method (8 = Deflate)
+    localHdr.writeUInt16LE(0x6000, 10); // Last mod file time (12:00:00)
+    localHdr.writeUInt16LE(0x5821, 12); // Last mod file date (2024-01-01)
+    localHdr.writeUInt32LE(crc, 14); // CRC-32
+    localHdr.writeUInt32LE(compressed.length, 18); // Compressed size
+    localHdr.writeUInt32LE(uncompressed.length, 22); // Uncompressed size
+    localHdr.writeUInt16LE(nameBuf.length, 26); // File name length
+    localHdr.writeUInt16LE(0, 28); // Extra field length
+
+    const headerOffset = currentOffset;
+    localChunks.push(localHdr, nameBuf, compressed);
+    currentOffset += localHdr.length + nameBuf.length + compressed.length;
+
+    const centralHdr = Buffer.alloc(46);
+    centralHdr.writeUInt32LE(0x02014b50, 0); // Central directory header signature (PK\x01\x02)
+    centralHdr.writeUInt16LE(20, 4); // Version made by
+    centralHdr.writeUInt16LE(20, 6); // Version needed to extract
+    centralHdr.writeUInt16LE(0x0800, 8); // General purpose bit flag
+    centralHdr.writeUInt16LE(8, 10); // Compression method
+    centralHdr.writeUInt16LE(0x6000, 12); // Last mod file time
+    centralHdr.writeUInt16LE(0x5821, 14); // Last mod file date
+    centralHdr.writeUInt32LE(crc, 16); // CRC-32
+    centralHdr.writeUInt32LE(compressed.length, 20); // Compressed size
+    centralHdr.writeUInt32LE(uncompressed.length, 24); // Uncompressed size
+    centralHdr.writeUInt16LE(nameBuf.length, 28); // File name length
+    centralHdr.writeUInt16LE(0, 30); // Extra field length
+    centralHdr.writeUInt16LE(0, 32); // File comment length
+    centralHdr.writeUInt16LE(0, 34); // Disk number start
+    centralHdr.writeUInt16LE(0, 36); // Internal file attributes
+    centralHdr.writeUInt32LE(0, 38); // External file attributes
+    centralHdr.writeUInt32LE(headerOffset, 42); // Relative offset of local header
+
+    centralChunks.push(centralHdr, nameBuf);
+  }
+
+  const centralDirOffset = currentOffset;
+  const centralDirectoryBuf = Buffer.concat(centralChunks);
+  const centralDirSize = centralDirectoryBuf.length;
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // End of central dir signature (PK\x05\x06)
+  eocd.writeUInt16LE(0, 4); // Number of this disk
+  eocd.writeUInt16LE(0, 6); // Disk where central directory starts
+  eocd.writeUInt16LE(entries.length, 8); // Number of central directory records on this disk
+  eocd.writeUInt16LE(entries.length, 10); // Total number of central directory records
+  eocd.writeUInt32LE(centralDirSize, 12); // Size of central directory
+  eocd.writeUInt32LE(centralDirOffset, 16); // Offset of start of central directory
+  eocd.writeUInt16LE(0, 20); // Comment length
+
+  return Buffer.concat([...localChunks, centralDirectoryBuf, eocd]);
+}
+
+export function extractZipEntriesFromXlsxBuffer(xlsxBuffer: Buffer): Map<string, string> {
+  const result = new Map<string, string>();
+  let offset = 0;
+
+  while (offset + 30 <= xlsxBuffer.length) {
+    const signature = xlsxBuffer.readUInt32LE(offset);
+    if (signature !== 0x04034b50) {
+      break; // Reached central directory or end of local headers
+    }
+    const compressionMethod = xlsxBuffer.readUInt16LE(offset + 8);
+    const compressedSize = xlsxBuffer.readUInt32LE(offset + 18);
+    const fileNameLength = xlsxBuffer.readUInt16LE(offset + 26);
+    const extraFieldLength = xlsxBuffer.readUInt16LE(offset + 28);
+
+    const fileNameStart = offset + 30;
+    const fileNameEnd = fileNameStart + fileNameLength;
+    const fileName = xlsxBuffer.toString('utf8', fileNameStart, fileNameEnd);
+
+    const dataStart = fileNameEnd + extraFieldLength;
+    const dataEnd = dataStart + compressedSize;
+    const compressedData = xlsxBuffer.subarray(dataStart, dataEnd);
+
+    let contentBuf: Buffer;
+    if (compressionMethod === 8) {
+      contentBuf = inflateRawSync(compressedData);
+    } else if (compressionMethod === 0) {
+      contentBuf = compressedData;
+    } else {
+      throw new Error(`Unsupported compression method ${compressionMethod} for ${fileName}`);
+    }
+
+    result.set(fileName, contentBuf.toString('utf8'));
+    offset = dataEnd;
+  }
+
+  return result;
+}
+
+export function indexToExcelCol(index: number): string {
+  let col = '';
+  let temp = index;
+  while (temp >= 0) {
+    col = String.fromCharCode((temp % 26) + 65) + col;
+    temp = Math.floor(temp / 26) - 1;
+  }
+  return col;
+}
+
+export function compileOoxmlXlsxBinary(
+  workbookTitle: string,
+  sheets: readonly Exec08ProcessedSheet[],
+  watermark: Exec08AuditWatermark,
+): Buffer {
+  const zipEntries: { name: string; content: Buffer }[] = [];
+
+  // 1. [Content_Types].xml
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+${sheets.map((_, idx) => `  <Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('\n')}
+</Types>`;
+  zipEntries.push({ name: '[Content_Types].xml', content: Buffer.from(contentTypesXml, 'utf8') });
+
+  // 2. _rels/.rels
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>`;
+  zipEntries.push({ name: '_rels/.rels', content: Buffer.from(rootRelsXml, 'utf8') });
+
+  // 3. docProps/core.xml
+  const corePropsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>${escapeXmlText(workbookTitle)}</dc:title>
+  <dc:creator>${escapeXmlText(watermark.exportEngine)}</dc:creator>
+  <cp:lastModifiedBy>${escapeXmlText(watermark.generatedByActorId)}</cp:lastModifiedBy>
+  <dcterms:created xsi:type="dcterms:W3CDTF">${escapeXmlText(watermark.timestampIso)}</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">${escapeXmlText(watermark.timestampIso)}</dcterms:modified>
+  <cp:category>${escapeXmlText(watermark.securityClassification)}</cp:category>
+</cp:coreProperties>`;
+  zipEntries.push({ name: 'docProps/core.xml', content: Buffer.from(corePropsXml, 'utf8') });
+
+  // 4. xl/workbook.xml
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews>
+    <workbookView xWindow="0" yWindow="0" windowWidth="20480" windowHeight="10240"/>
+  </bookViews>
+  <sheets>
+${sheets.map((s, idx) => `    <sheet name="${escapeXmlText(s.sheetName)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`).join('\n')}
+  </sheets>
+</workbook>`;
+  zipEntries.push({ name: 'xl/workbook.xml', content: Buffer.from(workbookXml, 'utf8') });
+
+  // 4. xl/_rels/workbook.xml.rels
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${sheets.map((_, idx) => `  <Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`).join('\n')}
+</Relationships>`;
+  zipEntries.push({ name: 'xl/_rels/workbook.xml.rels', content: Buffer.from(workbookRelsXml, 'utf8') });
+
+  // 5. xl/worksheets/sheet1.xml .. sheetN.xml
+  for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+    const s = sheets[sIdx]!;
+    const rowXmls: string[] = [];
+
+    // Header row (r="1")
+    const headerCellXmls: string[] = [];
+    for (let cIdx = 0; cIdx < s.columns.length; cIdx++) {
+      const col = s.columns[cIdx]!;
+      const colLetter = indexToExcelCol(cIdx);
+      headerCellXmls.push(
+        `<c r="${colLetter}1" t="inlineStr"><is><t>${escapeXmlText(col.header)}</t></is></c>`,
+      );
+    }
+    rowXmls.push(`    <row r="1">\n      ${headerCellXmls.join('')}\n    </row>`);
+
+    // Data rows (r="2" .. r="N+1")
+    for (let rIdx = 0; rIdx < s.formattedRows.length; rIdx++) {
+      const row = s.formattedRows[rIdx]!;
+      const rowNum = rIdx + 2;
+      const cellXmls: string[] = [];
+      for (let cIdx = 0; cIdx < s.columns.length; cIdx++) {
+        const col = s.columns[cIdx]!;
+        const colLetter = indexToExcelCol(cIdx);
+        const cellRef = `${colLetter}${rowNum}`;
+        const val = row[col.key];
+
+        if (val === undefined || val === null) {
+          continue;
+        } else if (typeof val === 'number') {
+          cellXmls.push(`<c r="${cellRef}"><v>${val}</v></c>`);
+        } else if (typeof val === 'boolean') {
+          cellXmls.push(`<c r="${cellRef}" t="b"><v>${val ? 1 : 0}</v></c>`);
+        } else if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val)) {
+          cellXmls.push(`<c r="${cellRef}"><v>${val}</v></c>`);
+        } else {
+          cellXmls.push(
+            `<c r="${cellRef}" t="inlineStr"><is><t>${escapeXmlText(String(val))}</t></is></c>`,
+          );
+        }
+      }
+      rowXmls.push(`    <row r="${rowNum}">\n      ${cellXmls.join('')}\n    </row>`);
+    }
+
+    // Totals row (if kuruşExactTotals present)
+    if (s.kuruşExactTotals && Object.keys(s.kuruşExactTotals).length > 0) {
+      const totalsRowNum = s.formattedRows.length + 2;
+      const totalsCellXmls: string[] = [];
+      for (let cIdx = 0; cIdx < s.columns.length; cIdx++) {
+        const col = s.columns[cIdx]!;
+        const colLetter = indexToExcelCol(cIdx);
+        const cellRef = `${colLetter}${totalsRowNum}`;
+        if (s.kuruşExactTotals[col.key] !== undefined) {
+          const totalVal = s.kuruşExactTotals[col.key];
+          const startRow = s.formattedRows.length > 0 ? 2 : 2;
+          const endRow = s.formattedRows.length > 0 ? s.formattedRows.length + 1 : 2;
+          totalsCellXmls.push(
+            `<c r="${cellRef}"><f>SUM(${colLetter}${startRow}:${colLetter}${endRow})</f><v>${totalVal}</v></c>`,
+          );
+        } else if (cIdx === 0) {
+          totalsCellXmls.push(
+            `<c r="${cellRef}" t="inlineStr"><is><t>TOPLAM</t></is></c>`,
+          );
+        }
+      }
+      rowXmls.push(`    <row r="${totalsRowNum}">\n      ${totalsCellXmls.join('')}\n    </row>`);
+    }
+
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+${rowXmls.join('\n')}
+  </sheetData>
+</worksheet>`;
+
+    zipEntries.push({
+      name: `xl/worksheets/sheet${sIdx + 1}.xml`,
+      content: Buffer.from(sheetXml, 'utf8'),
+    });
+  }
+
+  return createZipArchiveBuffer(zipEntries);
 }
 
 /**
@@ -233,6 +585,9 @@ export interface DevremulkNotaryAndCoolingOffPdfPackResult {
   readonly contractNumber: string;
   readonly pdfMakeDocDefinition: Record<string, unknown>;
   readonly verificationMetadata: DevremulkVerificationMetadata;
+  readonly pdfBinaryBuffer: Buffer;
+  readonly pdfBinaryByteLength: number;
+  readonly pdfBinarySha256: string;
 }
 
 /**
@@ -513,11 +868,34 @@ export function generateDevremulkNotaryAndCoolingOffPdfPack(
     buildingPermitVerified,
   };
 
+  const pdfLines = [
+    `Contract Number: ${input.contractNumber}`,
+    `Seller VKN: ${input.seller.vkn} (${input.seller.title})`,
+    `Buyer: ${input.buyer.tcKimlikOrPassport} (${input.buyer.name})`,
+    `Facility: ${input.propertyDetails.facilityName} - ${input.propertyDetails.blok} No:${input.propertyDetails.bagimsizBolumNo}`,
+    `Co-Owner Period Share: ${coOwnerShareStr}`,
+    `Land Registry Arsa Payi: ${landRegistryArsaPayiStr}`,
+    `Period: ${input.timesharePeriod.periodName} (${input.timesharePeriod.periodDays} days)`,
+    `Cooling-Off Ends Date: ${coolingOffEndsDateIso}`,
+    `Mandatory Handwritten Clause: ${mandatoryHandwrittenClause}`,
+    `Contract Total: ${input.financials.contractTotalAmount.amount.toFixed(2)} ${input.financials.currency}`,
+  ];
+
+  const pdfBinaryBuffer = compileStructuredPdf14Binary(
+    `634 KMK DEVREMULK VE CAYMA HAKKI PAKETI - ${input.contractNumber}`,
+    pdfLines,
+  );
+  const pdfBinaryByteLength = pdfBinaryBuffer.length;
+  const pdfBinarySha256 = createHash('sha256').update(pdfBinaryBuffer).digest('hex');
+
   return {
     contractId: input.contractId,
     contractNumber: input.contractNumber,
     pdfMakeDocDefinition,
     verificationMetadata,
+    pdfBinaryBuffer,
+    pdfBinaryByteLength,
+    pdfBinarySha256,
   };
 }
 
@@ -784,15 +1162,15 @@ export function generateNamaYaziliSenetAndCaymaGiderPusulasiPack(
           {
             glCode: '610.01.001', // Satıştan İadeler (Debit)
             sign: 0,
-            debitAmount: netRefundPayableMoney.amount.toNumber(),
-            creditAmount: 0,
+            debitAmount: netRefundPayableMoney.amount.toFixed(2),
+            creditAmount: '0.00',
             description: statutoryDescription.slice(0, 50),
           },
           {
             glCode: '102.01.001', // Bankalar / İade Çıkışı (Credit)
             sign: 1,
-            debitAmount: 0,
-            creditAmount: netRefundPayableMoney.amount.toNumber(),
+            debitAmount: '0.00',
+            creditAmount: netRefundPayableMoney.amount.toFixed(2),
             description: `İade Havalesi IBAN: ${rev.refundIban}`.slice(0, 50),
           },
         ],
@@ -1400,6 +1778,9 @@ export interface Exec08ExcelWorkbookPayload {
   readonly totalRowCount: number;
   readonly checksumSha256: string;
   readonly excelJsStructure: Record<string, unknown>;
+  readonly xlsxBinaryBuffer: Buffer;
+  readonly xlsxBinaryByteLength: number;
+  readonly xlsxBinarySha256: string;
 }
 
 /**
@@ -1526,6 +1907,14 @@ export function generateExec08ExcelWorkbookPayload(
     })),
   };
 
+  const xlsxBinaryBuffer = compileOoxmlXlsxBinary(
+    input.workbookTitle,
+    processedSheets,
+    auditWatermark,
+  );
+  const xlsxBinaryByteLength = xlsxBinaryBuffer.length;
+  const xlsxBinarySha256 = createHash('sha256').update(xlsxBinaryBuffer).digest('hex');
+
   return {
     workbookTitle: input.workbookTitle,
     auditWatermark,
@@ -1534,6 +1923,9 @@ export function generateExec08ExcelWorkbookPayload(
     totalRowCount: totalRows,
     checksumSha256,
     excelJsStructure,
+    xlsxBinaryBuffer,
+    xlsxBinaryByteLength,
+    xlsxBinarySha256,
   };
 }
 
@@ -1669,6 +2061,8 @@ export interface SixPackOfflineDowntimeReportBundleResult {
   readonly totalKidsInCustodyCount: number;
   readonly sheets: readonly SixPackDowntimeSheet[];
   readonly sha256Digest: string;
+  readonly pdfBinaryBuffer: Buffer;
+  readonly pdfBinarySha256: string;
 }
 
 /**
@@ -1972,6 +2366,29 @@ export function generateSixPackOfflineDowntimeReportBundle(
   });
   const sha256Digest = createHash('sha256').update(digestString, 'utf8').digest('hex');
 
+  const pdfLines = [
+    `Bundle ID: ${bundleId}`,
+    `Facility: ${input.facilityId} - ${input.facilityName}`,
+    `Timestamp: ${timestampIso}`,
+    `Total Checked-In Guests: ${totalCheckedInGuests}`,
+    `Total Occupied Rooms: ${totalOccupiedRooms}`,
+    `Severe Allergy Alerts: ${input.severeAllergies.length}`,
+    `Priority 1 Evacuees: ${p1List.length}`,
+    `Kids in Custody: ${p2List.length}`,
+    `Sheet 1: ${sheet1.sheetTitle} (${sheet1.recordCount} records)`,
+    `Sheet 2: ${sheet2.sheetTitle} (${sheet2.recordCount} records)`,
+    `Sheet 3: ${sheet3.sheetTitle} (${sheet3.recordCount} records)`,
+    `Sheet 4: ${sheet4.sheetTitle} (${sheet4.recordCount} records)`,
+    `Sheet 5: ${sheet5.sheetTitle} (${sheet5.recordCount} records)`,
+    `Sheet 6: ${sheet6.sheetTitle} (${sheet6.recordCount} records)`,
+    `Integrity SHA-256: ${sha256Digest}`,
+  ];
+  const pdfBinaryBuffer = compileStructuredPdf14Binary(
+    `PANOPTESH OFFLINE EMERGENCY SIX-PACK - ${input.facilityName}`,
+    pdfLines,
+  );
+  const pdfBinarySha256 = createHash('sha256').update(pdfBinaryBuffer).digest('hex');
+
   return {
     bundleId,
     bundleTimestampIso: timestampIso,
@@ -1984,5 +2401,9 @@ export function generateSixPackOfflineDowntimeReportBundle(
     totalKidsInCustodyCount: p2List.length,
     sheets,
     sha256Digest,
+    pdfBinaryBuffer,
+    pdfBinarySha256,
   };
 }
+
+export const generateSixPackOfflineDowntimeBundle = generateSixPackOfflineDowntimeReportBundle;

@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import {
   // Generator 1
   generateDevremulkNotaryAndCoolingOffPdfPack,
   KmkStatutoryPeriodViolationError,
   DevremulkNotaryAndCoolingOffPdfPackInput,
+  compileStructuredPdf14Binary,
 
   // Generator 2
   generateNamaYaziliSenetAndCaymaGiderPusulasiPack,
@@ -22,11 +26,17 @@ import {
   generateExec08ExcelWorkbookPayload,
   sanitizeExcelSheetName,
   Exec08ExcelWorkbookInput,
+  compileOoxmlXlsxBinary,
+  extractZipEntriesFromXlsxBuffer,
 
   // Generator 5
   generateSixPackOfflineDowntimeReportBundle,
+  generateSixPackOfflineDowntimeBundle,
   SixPackOfflineDowntimeReportInput,
 } from '../reports/statutory-document-generators.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () => {
   // ===========================================================================
@@ -148,6 +158,42 @@ describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () =
       expect(() => generateDevremulkNotaryAndCoolingOffPdfPack(input14Days)).toThrow(
         KmkStatutoryPeriodViolationError,
       );
+    });
+
+    it('generates real standards-compliant %PDF-1.4 binary buffer with exact xref, contract number, and handwritten clause', () => {
+      const result = generateDevremulkNotaryAndCoolingOffPdfPack(validBaseInput);
+
+      expect(Buffer.isBuffer(result.pdfBinaryBuffer)).toBe(true);
+      expect(result.pdfBinaryByteLength).toBe(result.pdfBinaryBuffer.length);
+      expect(result.pdfBinarySha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // Header verification: %PDF-1.4
+      expect(result.pdfBinaryBuffer.subarray(0, 8).toString('binary')).toBe('%PDF-1.4');
+
+      // Binary marker
+      expect(result.pdfBinaryBuffer.subarray(9, 14)).toEqual(Buffer.from([0x25, 0xe2, 0xe3, 0xcf, 0xd3]));
+
+      // Trailer & EOF verification
+      const pdfString = result.pdfBinaryBuffer.toString('utf-8');
+      expect(pdfString.endsWith('%%EOF\n')).toBe(true);
+      expect(pdfString).toContain('startxref');
+      expect(pdfString).toContain('xref\n0 6\n0000000000 65535 f \n');
+
+      // Stream content embeds statutory details
+      expect(pdfString).toContain(validBaseInput.contractNumber);
+      expect(pdfString).toContain(validBaseInput.seller.vkn);
+      expect(pdfString).toContain(validBaseInput.buyer.tcKimlikOrPassport);
+      expect(pdfString).toContain('1/23400'); // Arsa Payı fraction
+      expect(pdfString).toContain('1/24'); // Period share fraction
+      expect(pdfString).toContain(result.verificationMetadata.coolingOffEndsDateIso);
+      expect(pdfString).toContain(result.verificationMetadata.mandatoryHandwrittenClause);
+
+      // Valid PDF text operators
+      expect(pdfString).toContain('BT');
+      expect(pdfString).toContain('/F1 10 Tf');
+      expect(pdfString).toContain('40 800 Td');
+      expect(pdfString).toContain('14 TL');
+      expect(pdfString).toContain('ET');
     });
   });
 
@@ -680,6 +726,85 @@ describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () =
       );
       expect(sanitizeExcelSheetName('A'.repeat(50)).length).toBe(31);
     });
+
+    it('generates real PKZIP OOXML .xlsx binary buffer with [Content_Types].xml, xl/workbook.xml, and sheet1.xml containing exact kuruş totals and SUM formulas', () => {
+      const input: Exec08ExcelWorkbookInput = {
+        workbookTitle: 'Statutory Revenue Report 2026',
+        tenantId: 't-bolu-01',
+        sellerVknId: '1234567890',
+        generatedByActorId: 'usr-fin-001',
+        sheets: [
+          {
+            sheetName: 'Revenue_Summary',
+            columns: [
+              { header: 'Account Code', key: 'glCode', width: 15 },
+              { header: 'Description', key: 'desc', width: 30 },
+              { header: 'Net Amount TRY', key: 'netTry', width: 20, numFmt: '#,##0.00' },
+            ],
+            rows: [
+              { glCode: '600.01.001', desc: 'Room Revenue', netTry: Money.from('125000.50', 'TRY') },
+              { glCode: '600.02.001', desc: 'F&B Revenue', netTry: Money.from('45000.25', 'TRY') },
+            ],
+            totals: {
+              netTry: Money.from('170000.75', 'TRY'),
+            },
+          },
+        ],
+      };
+
+      const result = generateExec08ExcelWorkbookPayload(input);
+
+      expect(Buffer.isBuffer(result.xlsxBinaryBuffer)).toBe(true);
+      expect(result.xlsxBinaryByteLength).toBe(result.xlsxBinaryBuffer.length);
+      expect(result.xlsxBinarySha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // PKZIP Header check: 0x50, 0x4b, 0x03, 0x04
+      const buf = result.xlsxBinaryBuffer;
+      expect(buf[0]).toBe(0x50);
+      expect(buf[1]).toBe(0x4b);
+      expect(buf[2]).toBe(0x03);
+      expect(buf[3]).toBe(0x04);
+
+      // EOCD Signature check: 0x50, 0x4b, 0x05, 0x06 at length - 22
+      const eocdSig = buf.subarray(buf.length - 22, buf.length - 18);
+      expect(eocdSig).toEqual(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+
+      // Extract and inspect ZIP entries
+      const zipEntries = extractZipEntriesFromXlsxBuffer(buf);
+      expect(zipEntries.has('[Content_Types].xml')).toBe(true);
+      expect(zipEntries.has('_rels/.rels')).toBe(true);
+      expect(zipEntries.has('xl/workbook.xml')).toBe(true);
+      expect(zipEntries.has('xl/_rels/workbook.xml.rels')).toBe(true);
+      expect(zipEntries.has('xl/worksheets/sheet1.xml')).toBe(true);
+
+      // Inspect [Content_Types].xml
+      const contentTypes = zipEntries.get('[Content_Types].xml')!;
+      expect(contentTypes).toContain('PartName="/xl/workbook.xml"');
+      expect(contentTypes).toContain('PartName="/xl/worksheets/sheet1.xml"');
+
+      // Inspect xl/workbook.xml
+      const workbook = zipEntries.get('xl/workbook.xml')!;
+      expect(workbook).toContain('name="Revenue_Summary"');
+      expect(workbook).toContain('sheetId="1"');
+      expect(workbook).toContain('r:id="rId1"');
+
+      // Inspect xl/worksheets/sheet1.xml
+      const sheet1 = zipEntries.get('xl/worksheets/sheet1.xml')!;
+      // Headers in row 1
+      expect(sheet1).toContain('<row r="1">');
+      expect(sheet1).toContain('<c r="A1" t="inlineStr"><is><t>Account Code</t></is></c>');
+      expect(sheet1).toContain('<c r="B1" t="inlineStr"><is><t>Description</t></is></c>');
+      expect(sheet1).toContain('<c r="C1" t="inlineStr"><is><t>Net Amount TRY</t></is></c>');
+
+      // Data rows
+      expect(sheet1).toContain('600.01.001');
+      expect(sheet1).toContain('Room Revenue');
+      expect(sheet1).toContain('125000.50');
+
+      // Exact kuruş totals and SUM formula in totals row
+      expect(sheet1).toContain('<f>SUM(C2:C3)</f><v>170000.75</v>');
+      expect(sheet1).toContain('<c r="A4" t="inlineStr"><is><t>TOPLAM</t></is></c>');
+    });
   });
 
   // ===========================================================================
@@ -840,6 +965,28 @@ describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () =
       const musterSheet = bundle.sheets[5]!;
       expect(musterSheet.printableHtml).toContain('Süreyya Hanım');
       expect(musterSheet.printableHtml).toContain('WHEELCHAIR_BOUND');
+
+      // Verify PDF 1.4 binary buffer generation
+      expect(Buffer.isBuffer(bundle.pdfBinaryBuffer)).toBe(true);
+      expect(bundle.pdfBinaryBuffer.subarray(0, 8).toString('binary')).toBe('%PDF-1.4');
+      expect(bundle.pdfBinaryBuffer.toString('utf-8').endsWith('%%EOF\n')).toBe(true);
+      expect(bundle.pdfBinarySha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // Verify alias generateSixPackOfflineDowntimeBundle returns identical valid result
+      const bundleAlias = generateSixPackOfflineDowntimeBundle(downtimeInput);
+      expect(bundleAlias.bundleId).toBe(bundle.bundleId);
+      expect(bundleAlias.pdfBinarySha256).toBe(bundle.pdfBinarySha256);
+    });
+  });
+
+  // ===========================================================================
+  // REM-11 GOVERNANCE: ZERO .toNumber() FLOATING-POINT VIOLATIONS
+  // ===========================================================================
+  describe('Float Safety & REM-11 Governance', () => {
+    it('strictly ensures zero .toNumber() occurrences in statutory-document-generators.ts', () => {
+      const filePath = path.resolve(__dirname, '../reports/statutory-document-generators.ts');
+      const sourceContent = fs.readFileSync(filePath, 'utf8');
+      expect(sourceContent).not.toContain('.toNumber()');
     });
   });
 });
