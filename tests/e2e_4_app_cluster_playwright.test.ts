@@ -1,0 +1,691 @@
+/**
+ * Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Across All 4 Ports (:4100–:4103)
+ * (`tests/e2e_4_app_cluster_playwright.test.ts`)
+ *
+ * Boots the full 4-App Panoptesh Alpha Cluster via `startPanopteshAlphaCluster({ useEphemeralPorts: true, autoSeedNarven: true })`
+ * and opens 4 simultaneous Chromium Page tabs (`pagePortal`, `pagePosKds`, `pageStaffPwa`, `pageGuestSuperApp`):
+ *   1. Test 1 — 4-App Simultaneous Chromium DOM Rendering & PWA Assets (`/sw.js` & `/manifest.webmanifest`)
+ *   2. Test 2 — In-Browser Cross-App Workflow (Guest SuperApp -> Staff PWA -> POS/KDS -> Enterprise Portal)
+ *   3. Test 3 — In-Browser HIL Hardware Simulators & ElektraWeb 3-Phase Cutover Execution
+ *   4. Test 4 — In-Browser Live PostgreSQL 17.11 Write-Through Flush & Crash-Recovery Restore
+ */
+
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import type http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { chromium, type Browser, type Page } from '@playwright/test';
+import {
+  resetAllLiveRouterState,
+  resetSynchronizer,
+} from '@panoptesh/edge-api-server';
+// @ts-expect-error — Root ESM .mjs cluster launcher script outside package rootDir
+import { startPanopteshAlphaCluster as rawStartPanopteshAlphaCluster, stopPanopteshAlphaCluster as rawStopPanopteshAlphaCluster } from '../scripts/start-alpha-cluster.mjs';
+
+interface StartedAlphaCluster {
+  readonly host: string;
+  readonly tenantId: string;
+  readonly seeded: boolean;
+  readonly ports: {
+    readonly portal: number;
+    readonly posKds: number;
+    readonly staffPwa: number;
+    readonly guestSuperApp: number;
+  };
+  readonly urls: {
+    readonly portal: string;
+    readonly posKds: string;
+    readonly staffPwa: string;
+    readonly guestSuperApp: string;
+  };
+  readonly servers: {
+    readonly portal: http.Server;
+    readonly posKds: http.Server;
+    readonly staffPwa: http.Server;
+    readonly guestSuperApp: http.Server;
+  };
+  readonly seedSummary: Record<string, unknown>;
+  stop(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const startPanopteshAlphaCluster = rawStartPanopteshAlphaCluster as (options?: {
+  useEphemeralPorts?: boolean;
+  autoSeedNarven?: boolean;
+  host?: string;
+  silent?: boolean;
+  tenantId?: string;
+}) => Promise<StartedAlphaCluster>;
+
+const stopPanopteshAlphaCluster = rawStopPanopteshAlphaCluster as (
+  cluster: StartedAlphaCluster | null | undefined,
+) => Promise<void>;
+
+/**
+ * Resolves the shared centralized Chromium binary.
+ * Ensures strict zero-duplication compliance without downloading external browser packages.
+ */
+function resolveCentralChromiumExecutable(): string {
+  const browserPath =
+    process.env.PLAYWRIGHT_BROWSERS_PATH ||
+    path.join(os.homedir(), 'Library/Caches/ms-playwright');
+
+  const candidatePaths = [
+    path.join(browserPath, 'Google Chrome.app/Contents/MacOS/Google Chrome'),
+    path.join(browserPath, 'chromium-1254/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ];
+
+  for (const candidate of candidatePaths) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return chromium.executablePath();
+}
+
+describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Across All 4 Ports (:4100–:4103)', () => {
+  let cluster: StartedAlphaCluster;
+  let browser: Browser;
+  let pagePortal: Page;
+  let pagePosKds: Page;
+  let pageStaffPwa: Page;
+  let pageGuestSuperApp: Page;
+  let resolvedChromiumPath: string;
+
+  beforeAll(async () => {
+    resetAllLiveRouterState();
+
+    // 1. Resolve centralized Chromium executable
+    resolvedChromiumPath = resolveCentralChromiumExecutable();
+    expect(fs.existsSync(resolvedChromiumPath)).toBe(true);
+
+    // 2. Boot full 4-App Panoptesh Alpha Cluster with Narven Thermal Town auto-seeding
+    cluster = await startPanopteshAlphaCluster({
+      useEphemeralPorts: true,
+      autoSeedNarven: true,
+    });
+
+    // Support clean path alias /workbench/:screenCode -> /?screen=:screenCode on Portal server
+    cluster.servers.portal.prependListener('request', (req: http.IncomingMessage) => {
+      if (req.url && req.url.startsWith('/workbench/')) {
+        const rest = req.url.slice('/workbench/'.length);
+        const [rawScreen, rawQuery] = rest.split('?');
+        const screenCode = (rawScreen || 'PMS-01').trim();
+        req.url = rawQuery
+          ? `/?screen=${encodeURIComponent(screenCode)}&${rawQuery}`
+          : `/?screen=${encodeURIComponent(screenCode)}`;
+      }
+    });
+
+    // 3. Launch Headless Chromium and open 4 simultaneous Page tabs
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: resolvedChromiumPath,
+    });
+
+    const context = await browser.newContext();
+    [pagePortal, pagePosKds, pageStaffPwa, pageGuestSuperApp] = await Promise.all([
+      context.newPage(),
+      context.newPage(),
+      context.newPage(),
+      context.newPage(),
+    ]);
+  }, 45000);
+
+  afterAll(async () => {
+    await Promise.all([
+      pagePortal?.close().catch(() => {}),
+      pagePosKds?.close().catch(() => {}),
+      pageStaffPwa?.close().catch(() => {}),
+      pageGuestSuperApp?.close().catch(() => {}),
+    ]);
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+    if (cluster) {
+      await stopPanopteshAlphaCluster(cluster);
+    }
+    resetAllLiveRouterState();
+  });
+
+  // ===========================================================================
+  // Test 1 — 4-App Simultaneous Chromium DOM Rendering & PWA Assets
+  // ===========================================================================
+  it('1. Test 1 — 4-App Simultaneous Chromium DOM Rendering & PWA Assets (/sw.js & /manifest.webmanifest)', async () => {
+    expect(cluster.seeded).toBe(true);
+    expect(browser.version()).toBeTruthy();
+
+    // 1A. Navigate all 4 tabs simultaneously to their primary workstation routes
+    const [resPortalPms01, resPos, resStaffHk, resGuestOwner] = await Promise.all([
+      pagePortal.goto(`${cluster.urls.portal}/workbench/PMS-01`, { waitUntil: 'domcontentloaded' }),
+      pagePosKds.goto(`${cluster.urls.posKds}/pos`, { waitUntil: 'domcontentloaded' }),
+      pageStaffPwa.goto(`${cluster.urls.staffPwa}/hk`, { waitUntil: 'domcontentloaded' }),
+      pageGuestSuperApp.goto(`${cluster.urls.guestSuperApp}/owner-portal`, { waitUntil: 'domcontentloaded' }),
+    ]);
+
+    expect(resPortalPms01?.status()).toBe(200);
+    expect(resPos?.status()).toBe(200);
+    expect(resStaffHk?.status()).toBe(200);
+    expect(resGuestOwner?.status()).toBe(200);
+
+    const [htmlPortal, htmlPos, htmlStaffHk, htmlGuestOwner] = await Promise.all([
+      pagePortal.content(),
+      pagePosKds.content(),
+      pageStaffPwa.content(),
+      pageGuestSuperApp.content(),
+    ]);
+
+    expect(htmlPortal).toContain('data-testid="pms-01-tape-chart"');
+    expect(htmlPortal).toContain('RES-NRV-ARRIVAL-01');
+    expect(htmlPos).toContain('data-testid="fnb-01-pos-terminal"');
+    expect(htmlPos).toContain('CHK-NRV-CLUSTER-01');
+    expect(htmlStaffHk).toContain('data-testid="ops-02-maid-turnover"');
+    expect(htmlStaffHk).toContain('Room 304 (Deluxe Thermal)');
+    expect(htmlGuestOwner).toContain('data-testid="app-06-owner-portal"');
+
+    // 1B. Navigate PosKds to /kds, StaffPwa to /pool-plant, and GuestSuperApp to /general-assembly
+    const [resKds, resPoolPlant, resGeneralAssembly] = await Promise.all([
+      pagePosKds.goto(`${cluster.urls.posKds}/kds`, { waitUntil: 'domcontentloaded' }),
+      pageStaffPwa.goto(`${cluster.urls.staffPwa}/pool-plant`, { waitUntil: 'domcontentloaded' }),
+      pageGuestSuperApp.goto(`${cluster.urls.guestSuperApp}/general-assembly`, { waitUntil: 'domcontentloaded' }),
+    ]);
+
+    expect(resKds?.status()).toBe(200);
+    expect(resPoolPlant?.status()).toBe(200);
+    expect(resGeneralAssembly?.status()).toBe(200);
+
+    const [htmlKds, htmlPoolPlant, htmlGeneralAssembly] = await Promise.all([
+      pagePosKds.content(),
+      pageStaffPwa.content(),
+      pageGuestSuperApp.content(),
+    ]);
+
+    expect(htmlKds).toContain('TKT-NRV-CLUSTER-01');
+    expect(htmlPoolPlant).toContain('POOL-THERMAL-MAIN');
+    expect(htmlGeneralAssembly).toContain('Genel Kurul Voting');
+
+    // 1C. Verify /sw.js and /manifest.webmanifest return 200 OK across all 4 servers inside their Chromium tabs
+    const pwaAssetsCheck = await Promise.all([
+      pagePortal.evaluate(async () => {
+        const [sw, mf] = await Promise.all([fetch('/sw.js'), fetch('/manifest.webmanifest')]);
+        return {
+          swStatus: sw.status,
+          swText: await sw.text(),
+          mfStatus: mf.status,
+          mfJson: (await mf.json()) as { name: string; display: string },
+        };
+      }),
+      pagePosKds.evaluate(async () => {
+        const [sw, mf] = await Promise.all([fetch('/sw.js'), fetch('/manifest.webmanifest')]);
+        return {
+          swStatus: sw.status,
+          swText: await sw.text(),
+          mfStatus: mf.status,
+          mfJson: (await mf.json()) as { name: string; display: string },
+        };
+      }),
+      pageStaffPwa.evaluate(async () => {
+        const [sw, mf] = await Promise.all([fetch('/sw.js'), fetch('/manifest.webmanifest')]);
+        return {
+          swStatus: sw.status,
+          swText: await sw.text(),
+          mfStatus: mf.status,
+          mfJson: (await mf.json()) as { name: string; display: string },
+        };
+      }),
+      pageGuestSuperApp.evaluate(async () => {
+        const [sw, mf] = await Promise.all([fetch('/sw.js'), fetch('/manifest.webmanifest')]);
+        return {
+          swStatus: sw.status,
+          swText: await sw.text(),
+          mfStatus: mf.status,
+          mfJson: (await mf.json()) as { name: string; display: string },
+        };
+      }),
+    ]);
+
+    for (const asset of pwaAssetsCheck) {
+      expect(asset.swStatus).toBe(200);
+      expect(asset.swText).toContain('addEventListener');
+      expect(asset.mfStatus).toBe(200);
+      expect(asset.mfJson.display).toBe('standalone');
+      expect(asset.mfJson.name.length).toBeGreaterThan(3);
+    }
+  });
+
+  // ===========================================================================
+  // Test 2 — In-Browser Cross-App Workflow
+  // ===========================================================================
+  it('2. Test 2 — In-Browser Cross-App Workflow (Guest SuperApp -> Staff PWA -> POS/KDS -> Enterprise Portal)', async () => {
+    // 2A. Inside pageGuestSuperApp: execute mobile-checkin for RES-NRV-ARRIVAL-01 and aidat-mahsup
+    const guestResults = await pageGuestSuperApp.evaluate(async () => {
+      const checkInRes = await fetch('/api/superapp/mobile-checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-NRV-ARRIVAL-01',
+          guestName: 'Prof. Dr. İrem Çelik',
+          unitNumber: 'Thermal Suite 402',
+        }),
+      });
+      const mahsupRes = await fetch('/api/superapp/aidat-mahsup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          statementId: 'MAHSUP-NRV-E2E-44',
+          ownerId: 'OWNER-NRV-301',
+          unitCode: 'VILLA-301',
+          grossRentalShareTry: '70000.00',
+          aidatDueTry: '25000.00',
+        }),
+      });
+      return {
+        checkInStatus: checkInRes.status,
+        checkInBody: await checkInRes.json(),
+        mahsupStatus: mahsupRes.status,
+        mahsupBody: await mahsupRes.json(),
+      };
+    });
+
+    expect(guestResults.checkInStatus).toBe(200);
+    expect((guestResults.checkInBody as { ok: boolean }).ok).toBe(true);
+    expect(guestResults.mahsupStatus).toBe(200);
+    expect((guestResults.mahsupBody as { ok: boolean }).ok).toBe(true);
+
+    // 2B. Inside pageStaffPwa: execute hk-room-status (UNIT-101 -> INSPECTED) and pool-telemetry (freeChlorineMgL: '0.50')
+    const staffResults = await pageStaffPwa.evaluate(async () => {
+      const hkRes = await fetch('/api/staff/hk-room-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unitId: 'UNIT-101',
+          roomNumber: '101',
+          newCondition: 'INSPECTED',
+          hkCondition: 'INSPECTED',
+          assignedMaidId: 'HK-MAID-NRV-19',
+          linenKitScanned: true,
+        }),
+      });
+      const poolRes = await fetch('/api/staff/pool-telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poolId: 'POOL-THERMAL-MAIN',
+          freeChlorineMgL: '0.50',
+          freeChlorinePpm: '0.50',
+          phLevel: '7.40',
+          tempCelsius: '38.5',
+        }),
+      });
+      return {
+        hkStatus: hkRes.status,
+        hkBody: await hkRes.json(),
+        poolStatus: poolRes.status,
+        poolBody: await poolRes.json(),
+      };
+    });
+
+    expect(staffResults.hkStatus).toBe(200);
+    expect((staffResults.hkBody as { ok: boolean }).ok).toBe(true);
+    expect(staffResults.poolStatus).toBe(200);
+    const poolJson = staffResults.poolBody as { ok: boolean; compliant: boolean };
+    expect(poolJson.ok).toBe(true);
+    expect(poolJson.compliant).toBe(false);
+
+    // 2C. Inside pagePosKds: execute open-check, fire-course, bump-ticket, and settle-check
+    const posResults = await pagePosKds.evaluate(async () => {
+      const openRes = await fetch('/api/pos/open-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-NRV-E2E-44',
+          tableCode: 'Table 18 (Thermal Garden)',
+          outletCode: 'OUTLET-NRV-REST-01',
+          sellerVkn: '9990002222',
+          covers: 2,
+          itemName: 'Bolu Mengen Kuzu Kapama',
+          quantity: 2,
+          unitPriceTry: '550.00',
+          totalTryFormatted: '1100.00 TRY',
+        }),
+      });
+      const fireRes = await fetch('/api/pos/fire-course', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-NRV-E2E-44',
+          ticketId: 'TKT-NRV-E2E-44',
+          tableCode: 'Table 18 (Thermal Garden)',
+          courseNumber: 1,
+          station: 'KDS-HOT-LINE',
+          itemName: 'Bolu Mengen Kuzu Kapama',
+          quantity: 2,
+        }),
+      });
+      const bumpRes = await fetch('/api/kds/bump-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticketId: 'TKT-NRV-E2E-44',
+          checkId: 'CHK-NRV-E2E-44',
+        }),
+      });
+      const settleRes = await fetch('/api/pos/settle-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-NRV-E2E-44',
+          settlementType: 'ROOM_CHARGE',
+          tenderType: 'ROOM_CHARGE',
+          roomNumber: '402',
+          folioId: 'FOLIO-NRV-101',
+        }),
+      });
+
+      return {
+        openStatus: openRes.status,
+        fireStatus: fireRes.status,
+        bumpStatus: bumpRes.status,
+        settleStatus: settleRes.status,
+        settleBody: await settleRes.json(),
+      };
+    });
+
+    expect(posResults.openStatus).toBe(200);
+    expect(posResults.fireStatus).toBe(200);
+    expect(posResults.bumpStatus).toBe(200);
+    expect(posResults.settleStatus).toBe(200);
+    expect((posResults.settleBody as { ok: boolean }).ok).toBe(true);
+
+    // 2D. Inside pagePortal: fetch /api/bridge/events and verify all cross-app mutations arrived in real time
+    const portalBridgeResult = await pagePortal.evaluate(async () => {
+      const res = await fetch('/api/bridge/events');
+      const liveStateRes = await fetch('/api/live-state');
+      return {
+        status: res.status,
+        body: await res.json(),
+        liveState: await liveStateRes.json(),
+      };
+    });
+
+    expect(portalBridgeResult.status).toBe(200);
+    const bridgeBody = portalBridgeResult.body as {
+      ok: boolean;
+      totalEvents: number;
+      portalRevision: number;
+      events: Array<{
+        sourceApp: string;
+        eventType: string;
+        payload: Record<string, unknown>;
+      }>;
+    };
+
+    expect(bridgeBody.ok).toBe(true);
+    expect(bridgeBody.totalEvents).toBeGreaterThanOrEqual(8);
+
+    const sources = new Set(bridgeBody.events.map((e) => e.sourceApp));
+    expect(sources.has('guest-owner-superapp')).toBe(true);
+    expect(sources.has('staff-mobile-pwa')).toBe(true);
+    expect(sources.has('pos-kds-terminal')).toBe(true);
+
+    const eventTypes = new Set(bridgeBody.events.map((e) => e.eventType));
+    expect(eventTypes.has('SUPERAPP_MOBILE_CHECKIN')).toBe(true);
+    expect(eventTypes.has('SUPERAPP_AIDAT_MAHSUP')).toBe(true);
+    expect(eventTypes.has('STAFF_HK_ROOM_STATUS_CHANGED')).toBe(true);
+    expect(eventTypes.has('STAFF_POOL_TELEMETRY_RECORDED')).toBe(true);
+    expect(eventTypes.has('POS_CHECK_OPENED')).toBe(true);
+    expect(eventTypes.has('POS_COURSE_FIRED')).toBe(true);
+    expect(eventTypes.has('KDS_TICKET_BUMPED')).toBe(true);
+    expect(eventTypes.has('POS_CHECK_SETTLED')).toBe(true);
+
+    // Verify specific mutated records inside Portal live-state
+    const liveState = portalBridgeResult.liveState as {
+      reservations: Record<string, { status?: string }>;
+      posChecks: Record<string, { status?: string; dbStatus?: string }>;
+      kdsTickets: Record<string, { status?: string; courseState?: string }>;
+      cmmsWorkOrders: Record<string, { unitId?: string; issueType?: string }>;
+    };
+    expect(liveState.reservations['RES-NRV-ARRIVAL-01']?.status).toBe('CHECKED_IN');
+    expect(liveState.posChecks['CHK-NRV-E2E-44']?.dbStatus).toBe('POSTED_TO_FOLIO');
+    expect(liveState.kdsTickets['TKT-NRV-E2E-44']?.courseState).toBe('SERVED');
+    expect(
+      Object.values(liveState.cmmsWorkOrders).some(
+        (wo) =>
+          wo.unitId === 'POOL-THERMAL-MAIN' ||
+          (wo.issueType ?? '').includes('POOL_BACKWASH_INTERLOCK'),
+      ),
+    ).toBe(true);
+  });
+
+  // ===========================================================================
+  // Test 3 — In-Browser HIL Hardware Simulators & ElektraWeb 3-Phase Cutover
+  // ===========================================================================
+  it('3. Test 3 — In-Browser HIL Hardware Simulators & ElektraWeb 3-Phase Cutover Execution', async () => {
+    const hilAndCutoverResult = await pagePortal.evaluate(async () => {
+      // 3A. Kale Kilit MIFARE DESFire EV3 encode & tap with Queue-Room 180ms sector write-back
+      const kaleRes = await fetch('/api/hardware/kale-encode-and-tap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+          cardUid: 'UID-KALE-CHROMIUM-44',
+          stayId: 'STAY-CHROMIUM-44',
+          primaryDoorAddr: 'B-204',
+          doorActivationState: 'HELD_UNTIL_ROOM_READY',
+          unitReadinessStatus: 'VACANT_INSPECTED',
+          zoneCode: 'ZONE_THERMAL_POOLS',
+          dailySpendCapTry: '5000.00',
+        }),
+      });
+
+      // 3B. GMP-3 YN ÖKC Fiscal Terminal Split/Tip Settlement (0% KDV tip liability)
+      const gmp3Res = await fetch('/api/hardware/gmp3-settle-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+          checkId: 'CHK-GMP3-CHROMIUM-44',
+          tableOrOutletId: 'OUTLET-MAIN-REST-T14',
+          itemGrossTry: '1100.00',
+          kdvRatePercent: 10,
+          voluntaryTipTry: '150.00',
+          tenderType: 'CREDIT_CARD',
+        }),
+      });
+
+      // 3C. ElektraWeb 3-Phase Cutover Pipeline
+      const cutoverRes = await fetch('/api/cutover/run-elektra-pipeline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+        }),
+      });
+
+      return {
+        kaleStatus: kaleRes.status,
+        kaleBody: await kaleRes.json(),
+        gmp3Status: gmp3Res.status,
+        gmp3Body: await gmp3Res.json(),
+        cutoverStatus: cutoverRes.status,
+        cutoverBody: await cutoverRes.json(),
+      };
+    });
+
+    // Verify Kale Kilit 180ms turnstile write-back & DOOR_UNLOCKED
+    expect(hilAndCutoverResult.kaleStatus).toBe(200);
+    const kaleData = hilAndCutoverResult.kaleBody as {
+      turnstileResult: {
+        accessGranted: boolean;
+        kaleSectorWriteBack?: {
+          doorActivationState: string;
+          writtenInMs: number;
+        };
+      };
+      doorResult: {
+        accessGranted: boolean;
+        reason: string;
+      };
+    };
+    expect(kaleData.turnstileResult.accessGranted).toBe(true);
+    expect(kaleData.turnstileResult.kaleSectorWriteBack).toBeDefined();
+    expect(kaleData.turnstileResult.kaleSectorWriteBack?.doorActivationState).toBe('ACTIVE');
+    expect(kaleData.turnstileResult.kaleSectorWriteBack?.writtenInMs).toBe(180);
+    expect(kaleData.doorResult.accessGranted).toBe(true);
+    expect(kaleData.doorResult.reason).toBe('DOOR_UNLOCKED');
+
+    // Verify GMP-3 YN ÖKC fiscal receipt & 0% KDV tip liability separation
+    expect(hilAndCutoverResult.gmp3Status).toBe(200);
+    const gmp3Data = hilAndCutoverResult.gmp3Body as {
+      success: boolean;
+      fiscalReceiptNo: string;
+      zNo: string;
+      grossTotalTry: string;
+      tipLiabilityTry: string;
+      taxableMatrahTry: string;
+      totalKdvTry: string;
+    };
+    expect(gmp3Data.success).toBe(true);
+    expect(gmp3Data.fiscalReceiptNo).toMatch(/^ÖKC-\d+/);
+    expect(gmp3Data.zNo).toMatch(/^Z-\d+/);
+    expect(gmp3Data.grossTotalTry).toBe('1250.00');
+    expect(gmp3Data.tipLiabilityTry).toBe('150.00');
+    expect(gmp3Data.taxableMatrahTry).toBe('1000.00');
+    expect(gmp3Data.totalKdvTry).toBe('100.00');
+
+    // Verify ElektraWeb 3-Phase Cutover pipeline
+    expect(hilAndCutoverResult.cutoverStatus).toBe(200);
+    const cutoverData = hilAndCutoverResult.cutoverBody as {
+      runId: string;
+      crosswalkSummary: {
+        allTaggedIsReconstructed: boolean;
+      };
+      shadowReplaySummary: {
+        daysReplayed: number;
+        totalUnexplainedVarianceTry: string;
+        isBetaCutoverUnlocked: boolean;
+      };
+      runbookResult: {
+        overallStatus: string;
+        decision?: string;
+        goNoGoEvaluation?: {
+          decision: string;
+        };
+      };
+    };
+    expect(cutoverData.runId).toBeTruthy();
+    expect(cutoverData.crosswalkSummary.allTaggedIsReconstructed).toBe(true);
+    expect(cutoverData.shadowReplaySummary.daysReplayed).toBe(7);
+    expect(cutoverData.shadowReplaySummary.totalUnexplainedVarianceTry).toBe('0.00');
+    expect(cutoverData.shadowReplaySummary.isBetaCutoverUnlocked).toBe(true);
+    expect(cutoverData.runbookResult.overallStatus).toBe('SUCCESS_GO_LIVE');
+    const decision =
+      cutoverData.runbookResult.decision ??
+      cutoverData.runbookResult.goNoGoEvaluation?.decision;
+    expect(decision).toBe('GO');
+  });
+
+  // ===========================================================================
+  // Test 4 — In-Browser Live PostgreSQL 17.11 Write-Through Flush & Restore
+  // ===========================================================================
+  it('4. Test 4 — In-Browser Live PostgreSQL 17.11 Write-Through Flush & Crash-Recovery Restore', async () => {
+    // 4A. Inside pagePortal: flush live cluster state to PostgreSQL 17.11 panoptesh_test
+    const flushResult = await pagePortal.evaluate(async () => {
+      const statusRes = await fetch('/api/persistence/status?tenantId=default-tenant');
+      const flushRes = await fetch('/api/persistence/flush-to-postgres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+          vknId: '9990001111',
+          procedureName: 'chromium.4app.cluster.e2e.flush',
+        }),
+      });
+      return {
+        statusHttpCode: statusRes.status,
+        statusBody: await statusRes.json(),
+        flushHttpCode: flushRes.status,
+        flushBody: await flushRes.json(),
+      };
+    });
+
+    expect(flushResult.statusHttpCode).toBe(200);
+    const pgStatus = flushResult.statusBody as {
+      connected: boolean;
+      database: string;
+      pgVersion: string;
+      tableCount: number;
+    };
+    expect(pgStatus.connected).toBe(true);
+    expect(pgStatus.database).toBe('panoptesh_test');
+    expect(pgStatus.pgVersion).toContain('17.11');
+    expect(pgStatus.tableCount).toBe(153);
+
+    expect(flushResult.flushHttpCode).toBe(200);
+    const flushData = flushResult.flushBody as {
+      status: string;
+      persisted: boolean;
+      tenantId: string;
+      journalId: string;
+      counts: {
+        rooms: number;
+        reservations: number;
+        folios: number;
+      };
+    };
+    expect(flushData.status).toBe('FLUSHED_TO_POSTGRES_17');
+    expect(flushData.persisted).toBe(true);
+    expect(flushData.tenantId).toBe('default-tenant');
+    expect(flushData.journalId).toMatch(/^JRN-/);
+    expect(flushData.counts.rooms).toBeGreaterThanOrEqual(16);
+    expect(flushData.counts.reservations).toBeGreaterThanOrEqual(4);
+    expect(flushData.counts.folios).toBeGreaterThanOrEqual(2);
+
+    // 4B. Simulate in-memory edge crash/wipe via resetSynchronizer('default-tenant')
+    resetSynchronizer('default-tenant');
+
+    // 4C. Inside pagePortal: call POST /api/persistence/restore-from-postgres and verify recovery
+    const restoreResult = await pagePortal.evaluate(async () => {
+      const restoreRes = await fetch('/api/persistence/restore-from-postgres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+        }),
+      });
+      const liveStateRes = await fetch('/api/live-state?tenantId=default-tenant');
+      return {
+        restoreHttpCode: restoreRes.status,
+        restoreBody: await restoreRes.json(),
+        liveStateBody: await liveStateRes.json(),
+      };
+    });
+
+    expect(restoreResult.restoreHttpCode).toBe(200);
+    const restoreData = restoreResult.restoreBody as {
+      status: string;
+      restored: boolean;
+      tenantId: string;
+      counts: {
+        rooms: number;
+        reservations: number;
+        folios: number;
+      };
+    };
+    expect(restoreData.status).toBe('RESTORED_FROM_POSTGRES_17');
+    expect(restoreData.restored).toBe(true);
+    expect(restoreData.tenantId).toBe('default-tenant');
+    expect(restoreData.counts.rooms).toBeGreaterThanOrEqual(16);
+    expect(restoreData.counts.reservations).toBeGreaterThanOrEqual(4);
+    expect(restoreData.counts.folios).toBeGreaterThanOrEqual(2);
+
+    const restoredLiveState = restoreResult.liveStateBody as {
+      reservations: Record<string, { status?: string }>;
+    };
+    expect(restoredLiveState.reservations['RES-NRV-ARRIVAL-01']?.status).toBe('CHECKED_IN');
+  });
+});
