@@ -13,7 +13,14 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { h, renderToHtml, type VNode } from '@panoptesh/ui';
+import {
+  h,
+  renderToHtml,
+  getHospitalityDesignSystemCss,
+  getHospitalityClientStyles,
+  renderHospitalityClientScriptTag,
+  type VNode,
+} from '@panoptesh/ui';
 import { Decimal, RationalShare } from '@panoptesh/kernel';
 import { DevremulkOwnerPortalController } from './index.js';
 import {
@@ -132,30 +139,84 @@ self.addEventListener('fetch', (event) => {
 
 export function renderGuestSuperAppDocumentHtml(options: {
   activePath: string;
+  activeTabOverride?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' | undefined;
   tenantId?: string | undefined;
   store?: LiveGuestOwnerSuperAppStore | undefined;
 }): string {
   const tenantId = options.tenantId ?? 'default-tenant';
   const store = options.store ?? getLiveGuestOwnerSuperAppStore(tenantId);
-  const path = options.activePath;
+  const rawPath = options.activePath || '/';
+  const [pathOnly, queryPart] = rawPath.split('?');
+  const path = pathOnly || '/';
+
+  let queryTab: string | undefined;
+  if (queryPart) {
+    const searchParams = new URLSearchParams(queryPart);
+    const t = searchParams.get('tab');
+    if (t) queryTab = t.toUpperCase();
+  }
 
   let activeTab: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' = 'ALL';
-  if (path === '/guest') {
+  if (options.activeTabOverride) {
+    activeTab = options.activeTabOverride;
+  } else if (
+    queryTab === 'DIGITAL_KEY' ||
+    queryTab === 'THERMAL_SPA' ||
+    queryTab === 'FOLIO_CHECKOUT' ||
+    queryTab === 'OWNER_PORTAL' ||
+    queryTab === 'ALL'
+  ) {
+    activeTab = queryTab;
+  } else if (path === '/guest') {
     activeTab = 'DIGITAL_KEY';
+  } else if (path === '/thermal-spa') {
+    activeTab = 'THERMAL_SPA';
+  } else if (path === '/folio-checkout') {
+    activeTab = 'FOLIO_CHECKOUT';
   } else if (path === '/owner-portal' || path === '/rci-exchange' || path === '/general-assembly') {
     activeTab = 'OWNER_PORTAL';
   }
 
   const vnode: VNode = (
-    <div class="panoptesh-superapp-viewport">
-      {/* Interactive Workstation Navigation */}
-      <nav class="superapp-nav-bar" data-testid="superapp-nav-bar">
-        <a href="/" class={`nav-link ${path === '/' ? 'active' : ''}`} data-testid="nav-link-home">Resort SuperApp</a>
-        <a href="/guest" class={`nav-link ${path === '/guest' ? 'active' : ''}`} data-testid="nav-link-guest">Guest Key &amp; Spa</a>
-        <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' ? 'active' : ''}`} data-testid="nav-link-owner">Devremülk Portal</a>
-        <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' ? 'active' : ''}`} data-testid="nav-link-rci">RCI Spacebank</a>
-        <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' ? 'active' : ''}`} data-testid="nav-link-assembly">Genel Kurul Voting</a>
-      </nav>
+    <div class="panoptesh-superapp-viewport" data-testid="panoptesh-superapp-viewport">
+      {/* Luxury Resort Top Shell & Interactive Workstation Navigation */}
+      <header class="superapp-top-shell" data-testid="superapp-top-shell">
+        <div class="superapp-brand-bar">
+          <div class="superapp-emblem-group">
+            <span class="superapp-emblem-crest" aria-hidden="true">♨️</span>
+            <div>
+              <div class="superapp-emblem-title">NARVEN THERMAL TOWN &amp; RESORT</div>
+              <div class="superapp-emblem-subtitle">Bolu Geothermal Wellness Sanctuary &amp; Law 634 KMK Co-Owner SuperApp</div>
+            </div>
+          </div>
+          <div class="superapp-sync-pills">
+            <span class="status-pill status-checked-in font-mono" data-testid="superapp-bridge-sync-pill">
+              ● LIVE POSTGRESQL + CROSS-APP BRIDGE ACTIVE
+            </span>
+            <span class="badge font-mono" data-testid="superapp-revision-pill">
+              Tenant: {tenantId} • Rev #{store.revision}
+            </span>
+          </div>
+        </div>
+
+        <nav class="superapp-nav-bar" data-testid="superapp-nav-bar">
+          <a href="/" class={`nav-link ${path === '/' && activeTab === 'ALL' ? 'active' : ''}`} data-testid="nav-link-home">
+            🏨 Resort SuperApp
+          </a>
+          <a href="/guest" class={`nav-link ${path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}`} data-testid="nav-link-guest">
+            🗝️ Guest Key &amp; Spa
+          </a>
+          <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' ? 'active' : ''}`} data-testid="nav-link-owner">
+            📜 Devremülk Portal
+          </a>
+          <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' ? 'active' : ''}`} data-testid="nav-link-rci">
+            🌍 RCI Spacebank
+          </a>
+          <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' ? 'active' : ''}`} data-testid="nav-link-assembly">
+            🗳️ Genel Kurul Voting
+          </a>
+        </nav>
+      </header>
 
       {/* Main Screen */}
       <GuestAndOwnerSuperAppScreen
@@ -164,65 +225,71 @@ export function renderGuestSuperAppDocumentHtml(options: {
         liveState={store}
       />
 
-      {/* Interactive RPC Forms for Live Workstations */}
-      <section class="superapp-interactive-workstations" data-testid="superapp-interactive-workstations">
-        <div class="workstation-box" data-testid="workstation-checkin-box">
-          <h4>Mobile BLE Key Check-In Station</h4>
-          <form data-rpc-form="true" method="POST" action="/api/superapp/mobile-checkin" data-testid="rpc-form-mobile-checkin">
-            <input type="text" name="reservationId" placeholder="Reservation ID (e.g. RES-9901)" />
-            <input type="text" name="guestName" placeholder="Guest Name (e.g. Prof. Dr. İrem Çelik)" />
-            <input type="text" name="unitNumber" placeholder="Unit (e.g. Thermal Suite 402)" />
-            <button type="submit" data-testid="submit-mobile-checkin-btn">Issue Digital BLE Key</button>
-          </form>
-        </div>
+      {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer */}
+      <details class="inspector-drawer" data-testid="superapp-inspector-drawer">
+        <summary class="inspector-drawer-summary">
+          <span>🛠️ Statutory RPC Test Workstations &amp; Custom Payload Inspector (Law 634 KMK / GVK Art. 94 / BLE Key — Click to Expand)</span>
+          <span class="badge font-mono">4 LIVE RPC ENDPOINTS</span>
+        </summary>
+        <section class="superapp-interactive-workstations" data-testid="superapp-interactive-workstations">
+          <div class="workstation-box" data-testid="workstation-checkin-box">
+            <h4>Mobile BLE Key Check-In Station</h4>
+            <form data-rpc-form="true" method="POST" action="/api/superapp/mobile-checkin" data-testid="rpc-form-mobile-checkin">
+              <input type="text" name="reservationId" placeholder="Reservation ID (e.g. RES-9901)" />
+              <input type="text" name="guestName" placeholder="Guest Name (e.g. Prof. Dr. İrem Çelik)" />
+              <input type="text" name="unitNumber" placeholder="Unit (e.g. Thermal Suite 402)" />
+              <button type="submit" data-testid="submit-mobile-checkin-btn">Issue Digital BLE Key</button>
+            </form>
+          </div>
 
-        <div class="workstation-box" data-testid="workstation-rci-box">
-          <h4>RCI Spacebank Deposit (KMK Art. 59 Min 15 Days)</h4>
-          <form data-rpc-form="true" method="POST" action="/api/superapp/rci-deposit" data-testid="rpc-form-rci-deposit">
-            <input type="text" name="deedId" placeholder="Deed ID (e.g. DEED-KMK-AYDIN-303-P10)" />
-            <input type="text" name="ownerId" placeholder="Owner ID" />
-            <input type="text" name="unitNumber" placeholder="Unit (e.g. VILLA-303)" />
-            <input type="number" name="annualPeriodNumber" placeholder="Period # (1..24)" defaultValue="10" />
-            <input type="number" name="periodDurationDays" placeholder="Duration (min 15 days)" defaultValue="15" />
-            <button type="submit" data-testid="submit-rci-deposit-btn">Deposit into RCI Spacebank</button>
-          </form>
-        </div>
+          <div class="workstation-box" data-testid="workstation-rci-box">
+            <h4>RCI Spacebank Deposit (KMK Art. 59 Min 15 Days)</h4>
+            <form data-rpc-form="true" method="POST" action="/api/superapp/rci-deposit" data-testid="rpc-form-rci-deposit">
+              <input type="text" name="deedId" placeholder="Deed ID (e.g. DEED-KMK-AYDIN-303-P10)" />
+              <input type="text" name="ownerId" placeholder="Owner ID" />
+              <input type="text" name="unitNumber" placeholder="Unit (e.g. VILLA-303)" />
+              <input type="number" name="annualPeriodNumber" placeholder="Period # (1..24)" defaultValue="10" />
+              <input type="number" name="periodDurationDays" placeholder="Duration (min 15 days)" defaultValue="15" />
+              <button type="submit" data-testid="submit-rci-deposit-btn">Deposit into RCI Spacebank</button>
+            </form>
+          </div>
 
-        <div class="workstation-box" data-testid="workstation-mahsup-box">
-          <h4>Rental Pool Aidat Mahsup Station (GVK Art. 70/94 Stopaj 041)</h4>
-          <form data-rpc-form="true" method="POST" action="/api/superapp/aidat-mahsup" data-testid="rpc-form-aidat-mahsup">
-            <input type="text" name="statementId" placeholder="Statement ID" />
-            <input type="text" name="ownerId" placeholder="Owner ID" />
-            <input type="text" name="unitCode" placeholder="Unit Code" />
-            <input type="text" name="grossRentalShareTry" placeholder="Gross Share (e.g. 70000.00)" />
-            <input type="text" name="aidatDueTry" placeholder="Aidat Due (e.g. 25000.00)" />
-            <button type="submit" data-testid="submit-aidat-mahsup-btn">Compute Aidat Mahsup</button>
-          </form>
-        </div>
+          <div class="workstation-box" data-testid="workstation-mahsup-box">
+            <h4>Rental Pool Aidat Mahsup Station (GVK Art. 70/94 Stopaj 041)</h4>
+            <form data-rpc-form="true" method="POST" action="/api/superapp/aidat-mahsup" data-testid="rpc-form-aidat-mahsup">
+              <input type="text" name="statementId" placeholder="Statement ID" />
+              <input type="text" name="ownerId" placeholder="Owner ID" />
+              <input type="text" name="unitCode" placeholder="Unit Code" />
+              <input type="text" name="grossRentalShareTry" placeholder="Gross Share (e.g. 70000.00)" />
+              <input type="text" name="aidatDueTry" placeholder="Aidat Due (e.g. 25000.00)" />
+              <button type="submit" data-testid="submit-aidat-mahsup-btn">Compute Aidat Mahsup</button>
+            </form>
+          </div>
 
-        <div class="workstation-box" data-testid="workstation-assembly-box">
-          <h4>General Assembly (Genel Kurul) Voting Station (KMK Art. 31)</h4>
-          <form data-rpc-form="true" method="POST" action="/api/superapp/assembly-vote" data-testid="rpc-form-assembly-vote">
-            <input type="text" name="resolutionId" placeholder="Resolution ID" />
-            <input type="text" name="voterOwnerId" placeholder="Owner ID" />
-            <select name="vote">
-              <option value="KABUL">KABUL</option>
-              <option value="RED">RED</option>
-              <option value="CEKIMSER">CEKIMSER</option>
-            </select>
-            <input type="text" name="arsaPayi" placeholder="Arsa Payı (e.g. 1/24, 45/100)" defaultValue="1/24" />
-            <label>
-              <input type="checkbox" name="isBoardMember" value="true" /> Board Member (İbra conflict)
-            </label>
-            <select name="agendaType">
-              <option value="STANDARD">STANDARD</option>
-              <option value="BOARD_DISCHARGE_IBRA">BOARD_DISCHARGE_IBRA</option>
-              <option value="MANAGER_AUDIT_DISPUTE">MANAGER_AUDIT_DISPUTE</option>
-            </select>
-            <button type="submit" data-testid="submit-assembly-vote-btn">Cast Assembly Ballot</button>
-          </form>
-        </div>
-      </section>
+          <div class="workstation-box" data-testid="workstation-assembly-box">
+            <h4>General Assembly (Genel Kurul) Voting Station (KMK Art. 31)</h4>
+            <form data-rpc-form="true" method="POST" action="/api/superapp/assembly-vote" data-testid="rpc-form-assembly-vote">
+              <input type="text" name="resolutionId" placeholder="Resolution ID" />
+              <input type="text" name="voterOwnerId" placeholder="Owner ID" />
+              <select name="vote">
+                <option value="KABUL">KABUL</option>
+                <option value="RED">RED</option>
+                <option value="CEKIMSER">CEKIMSER</option>
+              </select>
+              <input type="text" name="arsaPayi" placeholder="Arsa Payı (e.g. 1/24, 45/100)" defaultValue="1/24" />
+              <label>
+                <input type="checkbox" name="isBoardMember" value="true" /> Board Member (İbra conflict)
+              </label>
+              <select name="agendaType">
+                <option value="STANDARD">STANDARD</option>
+                <option value="BOARD_DISCHARGE_IBRA">BOARD_DISCHARGE_IBRA</option>
+                <option value="MANAGER_AUDIT_DISPUTE">MANAGER_AUDIT_DISPUTE</option>
+              </select>
+              <button type="submit" data-testid="submit-assembly-vote-btn">Cast Assembly Ballot</button>
+            </form>
+          </div>
+        </section>
+      </details>
     </div>
   );
 
@@ -237,68 +304,172 @@ export function renderGuestSuperAppDocumentHtml(options: {
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#0284c7" />
   <style>
-    :root {
-      --bg-primary: #0f172a;
-      --bg-card: #1e293b;
-      --text-main: #f8fafc;
-      --text-muted: #94a3b8;
-      --accent-blue: #0284c7;
-      --accent-gold: #f59e0b;
-      --accent-green: #10b981;
-      --accent-red: #ef4444;
-      --border-color: #334155;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+${getHospitalityDesignSystemCss()}
+${getHospitalityClientStyles()}
+    /* Luxury Thermal Resort Viewport & Top Shell Overrides */
     body {
-      background-color: var(--bg-primary);
-      color: var(--text-main);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      line-height: 1.5;
+      background: radial-gradient(circle at top right, #0d2838 0%, #090d16 55%, #070b14 100%);
+      color: #f8fafc;
+      min-height: 100vh;
       padding: 16px;
     }
-    a { color: var(--accent-blue); text-decoration: none; }
+    .panoptesh-superapp-viewport {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .superapp-top-shell {
+      background: linear-gradient(145deg, rgba(15, 23, 42, 0.94) 0%, rgba(11, 21, 38, 0.96) 100%);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 16px;
+      padding: 16px 20px;
+      box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .superapp-brand-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .superapp-emblem-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .superapp-emblem-crest {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.25), rgba(20, 184, 166, 0.25));
+      border: 1px solid #f59e0b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.25);
+    }
+    .superapp-emblem-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: #fbbf24;
+    }
+    .superapp-emblem-subtitle {
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .superapp-sync-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
     .superapp-nav-bar {
-      display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;
-      padding: 12px; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--border-color);
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px;
+      background: rgba(9, 13, 22, 0.75);
+      border-radius: 12px;
+      border: 1px solid rgba(51, 65, 85, 0.7);
     }
-    .nav-link { padding: 6px 12px; border-radius: 6px; font-weight: 500; font-size: 14px; }
-    .nav-link.active { background: var(--accent-blue); color: #fff; }
-    .superapp-card {
-      background: var(--bg-card); border: 1px solid var(--border-color);
-      border-radius: 12px; padding: 20px; margin-bottom: 20px;
+    .nav-link {
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      color: #cbd5e1;
+      transition: all 0.15s ease;
     }
-    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .font-bold { font-weight: 700; }
-    .status-pill {
-      display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600;
-      background: #334155; color: #cbd5e1;
+    .nav-link:hover {
+      background: rgba(30, 41, 59, 0.85);
+      color: #ffffff;
     }
-    .status-checked-in, .status-deposited_rci { background: #064e3b; color: #6ee7b7; }
-    .record-row {
-      display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
-      padding: 10px 12px; background: #0f172a; border-radius: 6px; margin-bottom: 8px; border: 1px solid var(--border-color);
+    .nav-link.active {
+      background: linear-gradient(135deg, #0284c7 0%, #0d9488 100%);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);
+    }
+    .inspector-drawer {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(71, 85, 105, 0.55);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .inspector-drawer-summary {
+      padding: 12px 18px;
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #94a3b8;
+      user-select: none;
+      list-style: none;
+    }
+    .inspector-drawer-summary:hover {
+      color: #f8fafc;
+      background: rgba(30, 41, 59, 0.5);
     }
     .superapp-interactive-workstations {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      padding: 16px 18px 20px;
+      border-top: 1px solid rgba(51, 65, 85, 0.6);
     }
     .workstation-box {
-      background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px; padding: 16px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 16px;
     }
-    .workstation-box h4 { margin-bottom: 12px; color: var(--accent-gold); font-size: 15px; }
-    .workstation-box form { display: flex; flex-direction: column; gap: 8px; }
+    .workstation-box h4 {
+      margin-bottom: 12px;
+      color: #fbbf24;
+      font-size: 14px;
+    }
+    .workstation-box form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
     .workstation-box input, .workstation-box select, .workstation-box button {
-      padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border-color);
-      background: #0f172a; color: var(--text-main); font-size: 14px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      background: #090d16;
+      color: #f8fafc;
+      font-size: 13px;
     }
     .workstation-box button {
-      background: var(--accent-blue); color: #fff; font-weight: 600; cursor: pointer; border: none; margin-top: 4px;
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      margin-top: 4px;
     }
-    .workstation-box button:hover { opacity: 0.9; }
+    .workstation-box button:hover {
+      opacity: 0.92;
+    }
   </style>
 </head>
 <body>
   ${screenHtml}
+  ${renderHospitalityClientScriptTag('guest-superapp')}
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -811,17 +982,138 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 9. Server-Rendered HTML Workstations (GET /, /guest, /owner-portal, /rci-exchange, /general-assembly)
+      // 8b. POST /api/superapp/book-bath (APP-03 5D Thermal Spa & Family Bath Booker)
+      if (pathname === '/api/superapp/book-bath' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        const bookingId = String(body.bookingId || `BATH-${Date.now()}`);
+        const facilityId = String(body.facilityId || 'FAM-BATH-01');
+        const facilityName = String(body.facilityName || 'Aile Banyosu #1 — Abant Mineralli Özel Havuz');
+        const slotTime = String(body.slotTime || '14:00 – 15:30');
+        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
+        const roomNumber = String(body.roomNumber || body.unitNumber || 'Thermal Suite 402');
+
+        store.revision += 1;
+
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_BATH_BOOKED',
+          {
+            bookingId,
+            facilityId,
+            facilityName,
+            slotTime,
+            guestName,
+            roomNumber,
+            sanitationTurnaroundBufferMin: 45,
+          },
+          tenantId,
+        );
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            booking: {
+              bookingId,
+              facilityId,
+              facilityName,
+              slotTime,
+              guestName,
+              roomNumber,
+              status: 'CONFIRMED_GEOTHERMAL_FILL_SCHEDULED',
+              bookedAtIso: new Date().toISOString(),
+            },
+            revision: store.revision,
+          }),
+        );
+        return;
+      }
+
+      // 8c. POST /api/superapp/express-checkout (APP-05 Multi-VKN Folio Express Checkout)
+      if (pathname === '/api/superapp/express-checkout' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        const folioId = String(body.folioId || 'FOLIO-NRV-402');
+        const reservationId = String(body.reservationId || 'RES-NRV-ARRIVAL-01');
+        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
+        const eArchiveDocNo = String(body.eArchiveDocNo || 'GIB2026000491');
+
+        store.revision += 1;
+
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_EXPRESS_CHECKOUT',
+          {
+            folioId,
+            reservationId,
+            guestName,
+            eArchiveDocNo,
+            remainingBalanceTry: '0.00',
+            status: 'SETTLED_ZERO_BALANCE',
+          },
+          tenantId,
+        );
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            checkout: {
+              folioId,
+              reservationId,
+              guestName,
+              eArchiveDocNo,
+              remainingBalanceTry: '0.00',
+              status: 'SETTLED_ZERO_BALANCE',
+              checkedOutAtIso: new Date().toISOString(),
+            },
+            revision: store.revision,
+          }),
+        );
+        return;
+      }
+
+      // 8d. Offline PWA Cacheable Credentials, Tapu Certificates & Resort Maps
+      if (
+        req.method === 'GET' &&
+        (pathname.startsWith('/certificates/') ||
+          pathname.startsWith('/credentials/') ||
+          pathname.startsWith('/maps/'))
+      ) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            assetPath: pathname,
+            tenantId,
+            revision: store.revision,
+            cachedOfflineReady: true,
+          }),
+        );
+        return;
+      }
+
+      // 9. Server-Rendered HTML Workstations (GET /, /guest, /thermal-spa, /folio-checkout, /owner-portal, /rci-exchange, /general-assembly)
       if (
         req.method === 'GET' &&
         (pathname === '/' ||
           pathname === '/guest' ||
+          pathname === '/thermal-spa' ||
+          pathname === '/folio-checkout' ||
           pathname === '/owner-portal' ||
           pathname === '/rci-exchange' ||
           pathname === '/general-assembly')
       ) {
+        const rawTabParam = parsedUrl.searchParams.get('tab')?.toUpperCase();
+        const activeTabOverride =
+          rawTabParam === 'DIGITAL_KEY' ||
+          rawTabParam === 'THERMAL_SPA' ||
+          rawTabParam === 'FOLIO_CHECKOUT' ||
+          rawTabParam === 'OWNER_PORTAL' ||
+          rawTabParam === 'ALL'
+            ? rawTabParam
+            : undefined;
+
         const html = renderGuestSuperAppDocumentHtml({
           activePath: pathname,
+          activeTabOverride,
           tenantId,
           store,
         });

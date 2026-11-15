@@ -1,12 +1,14 @@
 /**
  * @panoptesh/guest-owner-superapp — Guest & Devremülk Owner SuperApp TSX Screens
  *
- * Implements:
+ * Implements Wave 46 Luxury Guest & Devremülk Co-Owner SuperApp Screens Overhaul:
  * - GuestAndOwnerSuperAppScreen (APP-01..08):
- *   - APP-02: Guest Digital Key & BLE/QR Kale Kilit Unlocker (data-testid="app-02-digital-key")
- *   - APP-03: Thermal Aile Banyosu & Cabana Slot Booker (data-testid="app-03-bath-booker")
- *   - APP-05: Live Guest Folio & 1-Click Express Checkout (data-testid="app-05-guest-folio")
- *   - APP-06..08: Devremülk Owner Portal (data-testid="app-06-owner-portal")
+ *   - Luxury Thermal Resort Welcome Hero Banner & Interactive Tab Bar
+ *   - APP-02: Guest Digital Key & BLE/NFC Kale Kilit Unlocker (data-testid="app-02-digital-key")
+ *   - APP-03: Thermal Aile Banyosu & Private Cabana Slot Booker (data-testid="app-03-bath-booker")
+ *   - APP-05: Itemized Guest Folio & 1-Click Express Checkout (data-testid="app-05-guest-folio")
+ *   - APP-06..08: Devremülk Co-Owner Portal (data-testid="app-06-owner-portal")
+ *   - Live Statutory Ledgers & Quick-Action Governance Cards (data-testid="superapp-live-telemetry-section")
  */
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
@@ -15,7 +17,7 @@ void Fragment;
 export type GuestSuperAppNode = VNode;
 
 // ============================================================================
-// Guest & Owner SuperApp Screen (APP-01..08)
+// Guest & Owner SuperApp Domain Interfaces (APP-01..08)
 // ============================================================================
 
 export interface GuestBathSlotOption {
@@ -26,6 +28,8 @@ export interface GuestBathSlotOption {
   readonly capacityPersons: number;
   readonly priceTry: string;
   readonly isAvailable: boolean;
+  readonly mineralProfile?: string | undefined;
+  readonly amenities?: readonly string[] | undefined;
 }
 
 export interface GuestFolioChargeItem {
@@ -33,6 +37,8 @@ export interface GuestFolioChargeItem {
   readonly outlet: string;
   readonly description: string;
   readonly netAmountTry: string;
+  readonly category?: 'Accommodation' | 'Thermal Spa' | 'F&B Dining' | undefined;
+  readonly taxNote?: string | undefined;
 }
 
 export interface DevremulkTapuSummary {
@@ -59,6 +65,96 @@ export interface DevremulkRentalPayoutSummary {
 }
 
 // ============================================================================
+// Default Luxury Narven Thermal Town Datasets
+// ============================================================================
+
+export const DEFAULT_BATH_SLOTS: readonly GuestBathSlotOption[] = [
+  {
+    slotId: 'SLOT-BATH-10',
+    bathName: 'Sultan Aile Banyosu #1',
+    slotTime: '10:00 - 11:30',
+    thermalTempCelsius: '41.5',
+    capacityPersons: 4,
+    priceTry: '1200.00',
+    isAvailable: true,
+    mineralProfile: 'NaHCO₃ Geothermal Spring',
+    amenities: ['Private Travertine Pool', 'Hydro-Massage Jets', 'Turkish Hamam Kurna'],
+  },
+  {
+    slotId: 'SLOT-BATH-14',
+    bathName: 'Hürrem VIP Termal Havuz',
+    slotTime: '14:00 - 15:30',
+    thermalTempCelsius: '42.0',
+    capacityPersons: 6,
+    priceTry: '1800.00',
+    isAvailable: true,
+    mineralProfile: 'High-Mineral Balneotherapy',
+    amenities: ['Private Travertine Pool', 'Steam Sauna Suite', 'Herbal Tea Lounge'],
+  },
+  {
+    slotId: 'SLOT-BATH-18',
+    bathName: 'Köroğlu Çamlık Private Cabana #3',
+    slotTime: '18:00 - 19:30',
+    thermalTempCelsius: '39.5',
+    capacityPersons: 4,
+    priceTry: '1550.00',
+    isAvailable: true,
+    mineralProfile: 'Pine Forest Panorama Thermal',
+    amenities: ['Forest View Jacuzzi', 'Hydro-Massage Jets', 'Private Relaxation Deck'],
+  },
+];
+
+export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [
+  {
+    date: '2026-11-10',
+    outlet: 'Thermal Suite 402 Stay',
+    description: 'Luxury Geothermal Suite Nightly Supplement (2% KV + 10% KDV)',
+    netAmountTry: '1200.00',
+    category: 'Accommodation',
+    taxNote: '2% KV + 10% KDV',
+  },
+  {
+    date: '2026-11-10',
+    outlet: 'Thermal Spa & Hamam',
+    description: 'Kese-Köpük Masajı & Aile Banyosu (2 Pax)',
+    netAmountTry: '1600.00',
+    category: 'Thermal Spa',
+    taxNote: '20% KDV Verified',
+  },
+  {
+    date: '2026-11-11',
+    outlet: 'Sedir A La Carte',
+    description: 'Gala Yemeği & Bolu Mengen Kuzu Kapama (Window 1)',
+    netAmountTry: '1250.00',
+    category: 'F&B Dining',
+    taxNote: '10% KDV Verified',
+  },
+];
+
+export const DEFAULT_TAPU_SUMMARY: DevremulkTapuSummary = {
+  periodCode: 'DÖNEM-K-24',
+  weekNumber: 24,
+  deededShare: '1/24 Müstakil Tapu Payı (15 Gün)',
+  arsaPayi: '1/10800 Arsa Payı',
+  tapuStatus: 'VERIFIED_OFFICIAL',
+};
+
+export const DEFAULT_AIDAT_LEDGER: DevremulkAidatLedger = {
+  fiscalYear: 2026,
+  annualDuesDueTry: '25000.00',
+  paidDuesTry: '14500.00',
+  remainingBalanceTry: '10500.00',
+  latePenaltyPercent: '5.0%',
+};
+
+export const DEFAULT_RENTAL_PAYOUT: DevremulkRentalPayoutSummary = {
+  grossIncomeTry: '70000.00',
+  operatorFeeTry: '14000.00',
+  netPayoutTry: '31000.00',
+  settlementStatus: 'SETTLED',
+};
+
+// ============================================================================
 // Live Guest & Devremülk Owner SuperApp State Store
 // ============================================================================
 
@@ -79,7 +175,7 @@ export interface LiveOwnerTapuDeedRecord {
   readonly periodDurationDays: number; // 15
   readonly unitShare: string; // '1/24'
   readonly arsaPayi: string; // '1/10800'
-  rciSpacebankStatus: 'HOME_RESORT' | 'DEPOSITED_RCI';
+  rciSpacebankStatus: 'HOME_RESORT' | 'OWNED_ACTIVE' | 'DEPOSITED_RCI';
   readonly registeredAtIso?: string | undefined;
 }
 
@@ -153,7 +249,7 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
         periodDurationDays: 15,
         unitShare: '1/24',
         arsaPayi: '1/10800',
-        rciSpacebankStatus: 'HOME_RESORT',
+        rciSpacebankStatus: 'OWNED_ACTIVE',
         registeredAtIso: '2026-02-01T10:00:00.000Z',
       },
     ],
@@ -210,14 +306,39 @@ export function resetLiveGuestOwnerSuperAppStore(tenantId: string = 'default-ten
   return store;
 }
 
+// ============================================================================
+// Helper Functions
+// ============================================================================
+
+function inferFolioCategory(item: GuestFolioChargeItem): 'Accommodation' | 'Thermal Spa' | 'F&B Dining' {
+  if (item.category) {
+    return item.category;
+  }
+  const lower = `${item.outlet} ${item.description}`.toLowerCase();
+  if (lower.includes('spa') || lower.includes('hamam') || lower.includes('banyo') || lower.includes('masaj')) {
+    return 'Thermal Spa';
+  }
+  if (lower.includes('carte') || lower.includes('yeme') || lower.includes('dining') || lower.includes('rest')) {
+    return 'F&B Dining';
+  }
+  return 'Accommodation';
+}
+
+// ============================================================================
+// GuestAndOwnerSuperAppScreen Props & Component
+// ============================================================================
+
 export interface GuestAndOwnerSuperAppScreenProps {
   readonly guestName?: string;
   readonly roomUnitCode?: string;
+  readonly roomNumber?: string;
   readonly activeTab?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL';
   readonly bleUnlockStatus?: 'READY' | 'BROADCASTING' | 'UNLOCKED' | 'ERROR';
+  readonly bleKeyToken?: string;
   readonly bathSlots?: readonly GuestBathSlotOption[];
   readonly folioCharges?: readonly GuestFolioChargeItem[];
   readonly folioOutstandingBalanceTry?: string;
+  readonly folioBalanceTry?: string;
   readonly tapuSummary?: DevremulkTapuSummary;
   readonly aidatLedger?: DevremulkAidatLedger;
   readonly rciExchangeStatus?: string;
@@ -232,64 +353,18 @@ export interface GuestAndOwnerSuperAppScreenProps {
 export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> = ({
   guestName = 'Prof. Dr. İrem Çelik',
   roomUnitCode = 'Thermal Suite 402',
+  roomNumber,
   activeTab = 'ALL',
   bleUnlockStatus = 'READY',
-  bathSlots = [
-    {
-      slotId: 'SLOT-BATH-10',
-      bathName: 'Sultan Aile Banyosu #1',
-      slotTime: '10:00 - 11:30',
-      thermalTempCelsius: '39.8',
-      capacityPersons: 4,
-      priceTry: '1200.00',
-      isAvailable: true,
-    },
-    {
-      slotId: 'SLOT-BATH-14',
-      bathName: 'Hürrem VIP Termal Havuz',
-      slotTime: '14:00 - 15:30',
-      thermalTempCelsius: '40.2',
-      capacityPersons: 6,
-      priceTry: '1800.00',
-      isAvailable: true,
-    },
-  ],
-  folioCharges = [
-    {
-      date: '2026-11-10',
-      outlet: 'Thermal Spa & Hamam',
-      description: 'Kese-Köpük Masajı (2 Pax)',
-      netAmountTry: '1600.00',
-    },
-    {
-      date: '2026-11-11',
-      outlet: 'Sedir A La Carte',
-      description: 'Gala Yemeği (Window 1)',
-      netAmountTry: '2450.00',
-    },
-  ],
+  bleKeyToken,
+  bathSlots = DEFAULT_BATH_SLOTS,
+  folioCharges = DEFAULT_FOLIO_CHARGES,
   folioOutstandingBalanceTry = '4050.00',
-  tapuSummary = {
-    periodCode: 'DÖNEM-K-24',
-    weekNumber: 24,
-    deededShare: '1/52 Müstakil Tapu Payı',
-    arsaPayi: '1/23400 Arsa Payı',
-    tapuStatus: 'VERIFIED_OFFICIAL',
-  },
-  aidatLedger = {
-    fiscalYear: 2026,
-    annualDuesDueTry: '14500.00',
-    paidDuesTry: '14500.00',
-    remainingBalanceTry: '0.00',
-    latePenaltyPercent: '5.0%',
-  },
+  folioBalanceTry,
+  tapuSummary = DEFAULT_TAPU_SUMMARY,
+  aidatLedger = DEFAULT_AIDAT_LEDGER,
   rciExchangeStatus = 'HIGH_THERMAL Season Deposited • Matched with RCI Whistler Alpine Lodge',
-  rentalPayout = {
-    grossIncomeTry: '48000.00',
-    operatorFeeTry: '9600.00',
-    netPayoutTry: '38400.00',
-    settlementStatus: 'SETTLED',
-  },
+  rentalPayout = DEFAULT_RENTAL_PAYOUT,
   liveState,
   tenantId,
   onUnlockKaleKilit,
@@ -299,311 +374,697 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const showAll = activeTab === 'ALL';
   const store = (liveState as LiveGuestOwnerSuperAppStore | undefined) ?? getLiveGuestOwnerSuperAppStore(tenantId);
 
+  const effectiveRoom = roomNumber ?? roomUnitCode;
+  const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry;
+  const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
+  const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'BLE-KALE-402-SEED-9A1F';
+
   return (
     <div class="superapp-container" data-testid="guest-owner-superapp-root">
-      {/* SuperApp Top Banner */}
-      <header class="superapp-header">
-        <div class="superapp-brand">
-          <span class="brand-title">Panoptesh Resort SuperApp</span>
-          <span class="user-greeting">Hoş Geldiniz, {guestName}</span>
-        </div>
-        <div class="room-pill font-mono">{roomUnitCode}</div>
-      </header>
-
-      {/* 1. APP-02: Guest Digital Key & BLE/QR Kale Kilit Unlocker */}
-      {(showAll || activeTab === 'DIGITAL_KEY') && (
-        <section data-testid="app-02-digital-key" class="superapp-card digital-key-card">
-          <div class="card-header">
-            <h3>APP-02 Guest Digital Key & Kale Kilit BLE Unlocker</h3>
-            <span
-              class={`status-pill status-${bleUnlockStatus.toLowerCase()}`}
-              data-testid="ble-status-pill"
-            >
-              BLE: {bleUnlockStatus}
+      <div class="superapp-screen-shell" data-testid="guest-owner-superapp-screen">
+        {/* 1. Luxury Thermal Resort Welcome Hero Banner & Navigation Bar */}
+        <header class="superapp-header superapp-hero" data-testid="superapp-header">
+          <div class="hero-top-row">
+            <span class="resort-campus-badge">
+              NARVEN THERMAL TOWN &amp; DEVREMÜLK RESORT • BOLU GEOTHERMAL CAMPUS
+            </span>
+            <span class="spring-status-pill" data-testid="geothermal-spring-pill">
+              🌡️ 41.8°C NaHCO₃ Mineral Spring Active
             </span>
           </div>
 
-          <div class="card-body">
-            <div class="key-graphics">
-              <span class="key-icon">🗝</span>
-              <div class="key-details">
-                <span class="assigned-unit font-bold">{roomUnitCode}</span>
-                <span class="key-type">Kale Kilit BLE v5.2 Direct Proximity</span>
+          <div class="hero-main-row">
+            <div class="superapp-brand">
+              <h1 class="brand-title">Hoş Geldiniz, {guestName}</h1>
+              <p class="user-greeting">
+                VIP Guest &amp; Law 634 KMK Co-Owner Concierge • Balneotherapy &amp; Tapu Governance
+              </p>
+            </div>
+            <div class="room-pill font-mono">{effectiveRoom}</div>
+          </div>
+
+          <div class="hero-metrics-grid">
+            <div class="hero-metric-box">
+              <span class="metric-label">ASSIGNED SUITE / VILLA</span>
+              <span class="metric-value font-mono">{effectiveRoom}</span>
+              <span class="metric-sub">Kale Kilit BLE v5.2 Active</span>
+            </div>
+            <div class="hero-metric-box">
+              <span class="metric-label">LIVE FOLIO NET PAYABLE</span>
+              <span class="metric-value font-mono">{effectiveFolioBalanceTry} TRY</span>
+              <span class="metric-sub">2% KV &amp; 10% KDV Verified</span>
+            </div>
+            <div class="hero-metric-box">
+              <span class="metric-label">DEVREMÜLK TAPU PERIOD</span>
+              <span class="metric-value font-mono">{tapuSummary.periodCode} (Week {tapuSummary.weekNumber})</span>
+              <span class="metric-sub">{tapuSummary.deededShare}</span>
+            </div>
+            <div class="hero-metric-box">
+              <span class="metric-label">STATUTORY LAND SHARE</span>
+              <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
+              <span class="metric-sub">TKGM Official Registry</span>
+            </div>
+          </div>
+
+          {/* Interactive SuperApp Tabs Bar */}
+          <nav class="superapp-tabs-bar" data-testid="superapp-tabs-bar">
+            <a
+              href="/"
+              data-testid="tab-all"
+              data-tab-target="ALL"
+              class={`superapp-tab-btn ${activeTab === 'ALL' ? 'active' : ''}`}
+            >
+              All Concierge &amp; Owner Views
+            </a>
+            <a
+              href="/guest"
+              data-testid="tab-digital-key"
+              data-tab-target="DIGITAL_KEY"
+              class={`superapp-tab-btn ${activeTab === 'DIGITAL_KEY' ? 'active' : ''}`}
+            >
+              🗝️ BLE Digital Key
+            </a>
+            <a
+              href="/guest"
+              data-testid="tab-thermal-spa"
+              data-tab-target="THERMAL_SPA"
+              class={`superapp-tab-btn ${activeTab === 'THERMAL_SPA' ? 'active' : ''}`}
+            >
+              ♨️ Thermal Aile Banyosu
+            </a>
+            <a
+              href="/guest"
+              data-testid="tab-folio-checkout"
+              data-tab-target="FOLIO_CHECKOUT"
+              class={`superapp-tab-btn ${activeTab === 'FOLIO_CHECKOUT' ? 'active' : ''}`}
+            >
+              🧾 Live Folio &amp; Checkout
+            </a>
+            <a
+              href="/owner-portal"
+              data-testid="tab-owner-portal"
+              data-tab-target="OWNER_PORTAL"
+              class={`superapp-tab-btn ${activeTab === 'OWNER_PORTAL' ? 'active' : ''}`}
+            >
+              🏛️ Devremülk Co-Owner Portal
+            </a>
+          </nav>
+        </header>
+
+        {/* 2. APP-02: Interactive BLE / NFC Kale Kilit Digital Key Card */}
+        {(showAll || activeTab === 'DIGITAL_KEY') && (
+          <section data-testid="app-02-digital-key" class="superapp-card digital-key-card">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">APP-02 • KALE KİLİT MIFARE DESFIRE EV3 &amp; BLE 5.2</span>
+                <h3>Guest Digital Key &amp; Proximity Door Unlocker</h3>
+              </div>
+              <span
+                class={`status-pill status-${bleUnlockStatus.toLowerCase()}`}
+                data-testid="ble-status-pill"
+              >
+                BLE: {bleUnlockStatus}
+              </span>
+            </div>
+
+            <div class="card-body digital-key-body">
+              <div class="smart-keycard-visual">
+                <div class="ble-proximity-ring">
+                  <span class="key-icon">🗝️</span>
+                </div>
+                <div class="key-details">
+                  <span class="key-resort-tag">NARVEN THERMAL TOWN • VIP ACCESS CREDENTIAL</span>
+                  <span class="assigned-unit font-bold">{effectiveRoom}</span>
+                  <span class="key-type">
+                    Kale Kilit 433MHz / BLE 5.2 Direct Proximity • AES-128 Encrypted Sector
+                  </span>
+                  <div class="key-badges-row">
+                    <span class="badge-token font-mono" data-testid="ble-token-badge">
+                      Token: {activeBleToken}
+                    </span>
+                    <span class="badge-door-state">Door Lock: Armed &amp; In Range (0.4m)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="key-actions">
+                <button
+                  type="button"
+                  data-testid="ble-unlock-btn"
+                  data-action="superapp-ble-unlock"
+                  data-room={effectiveRoom}
+                  data-guest={guestName}
+                  data-reservation="RES-402-LIVE"
+                  class="btn btn-unlock-key"
+                  onClick={onUnlockKaleKilit}
+                >
+                  Unlock Room Door (BLE)
+                </button>
               </div>
             </div>
+          </section>
+        )}
 
-            <div class="key-actions">
-              <button
-                type="button"
-                data-testid="ble-unlock-btn"
-                class="btn btn-unlock-key"
-                onClick={onUnlockKaleKilit}
-              >
-                1-Tap Proximity Unlock Door
-              </button>
+        {/* 3. APP-03: Thermal Aile Banyosu & Private Cabana Slot Booker */}
+        {(showAll || activeTab === 'THERMAL_SPA') && (
+          <section data-testid="app-03-bath-booker" class="superapp-card bath-booker-card">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">APP-03 • 5D GEOTHERMAL BALNEOTHERAPY &amp; CABANAS</span>
+                <h3>Thermal Aile Banyosu &amp; Private Cabana Slot Booker</h3>
+              </div>
+              <span class="badge badge-thermal">Geothermal Mineral Water • GiST Zero-Overlap</span>
             </div>
-          </div>
-        </section>
-      )}
 
-      {/* 2. APP-03: Thermal Aile Banyosu & Cabana Slot Booker */}
-      {(showAll || activeTab === 'THERMAL_SPA') && (
-        <section data-testid="app-03-bath-booker" class="superapp-card bath-booker-card">
-          <div class="card-header">
-            <h3>APP-03 Thermal Aile Banyosu & Cabana Slot Booker</h3>
-            <span class="badge badge-thermal">Geothermal Mineral Water</span>
-          </div>
+            <div class="card-body">
+              <div class="bath-slots-grid">
+                {bathSlots.map((slot) => {
+                  const amenities = slot.amenities ?? [
+                    'Private Travertine Pool',
+                    'Hydro-Massage Jets',
+                    'Geothermal Mineral Feed',
+                  ];
+                  return (
+                    <div
+                      key={slot.slotId}
+                      data-testid={`bath-slot-${slot.slotId}`}
+                      class="bath-slot-card"
+                    >
+                      <div class="slot-card-top">
+                        <div class="slot-name font-bold">{slot.bathName}</div>
+                        <span class="meta-pill temp-pill font-mono">
+                          🌡️ {slot.thermalTempCelsius}°C Termal
+                        </span>
+                      </div>
+                      <div class="slot-time font-mono">🕒 {slot.slotTime}</div>
+                      <div class="slot-meta">
+                        <span class="meta-pill">👥 {slot.capacityPersons} Kişilik Private</span>
+                        <span class="meta-pill">{slot.mineralProfile ?? 'NaHCO₃ Mineral'}</span>
+                        <span class="meta-pill price font-bold font-mono">{slot.priceTry} TRY</span>
+                      </div>
+                      <div class="slot-amenities">
+                        {amenities.map((tag, idx) => (
+                          <span key={`${slot.slotId}-am-${idx}`} class="amenity-tag">
+                            ✓ {tag}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`book-slot-btn-${slot.slotId}`}
+                        data-action="superapp-book-bath"
+                        data-slot-id={slot.slotId}
+                        data-bath-name={slot.bathName}
+                        data-slot-time={slot.slotTime}
+                        data-price={slot.priceTry}
+                        class="btn btn-book-slot"
+                        onClick={() => onBookBathSlot?.(slot.slotId)}
+                      >
+                        Book Slot &amp; Charge to Room
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
-          <div class="card-body">
-            <div class="bath-slots-grid">
-              {bathSlots.map((slot) => (
-                <div
-                  key={slot.slotId}
-                  data-testid={`bath-slot-${slot.slotId}`}
-                  class="bath-slot-card"
+        {/* 4. APP-05: Itemized Guest Folio & 1-Click Express Checkout */}
+        {(showAll || activeTab === 'FOLIO_CHECKOUT') && (
+          <section data-testid="app-05-guest-folio" class="superapp-card guest-folio-card">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">APP-05 • 8-STEP TURKISH TAX WATERFALL &amp; GİB E-ARŞİV</span>
+                <h3>Itemized Guest Folio &amp; 1-Click Express Checkout</h3>
+              </div>
+              <span class="balance-badge font-mono" data-testid="folio-balance-badge">
+                Balance: {effectiveFolioBalanceTry} TRY
+              </span>
+            </div>
+
+            <div class="card-body">
+              <div class="tax-compliance-strip">
+                <span class="tax-pill">✓ 2% Konaklama Vergisi Included</span>
+                <span class="tax-pill">✓ 10% KDV Verified</span>
+                <span class="tax-pill">✓ GİB UBL-TR 1.2.1 e-Arşiv Ready</span>
+              </div>
+
+              <div class="folio-table-container">
+                <table class="folio-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Category</th>
+                      <th>Outlet</th>
+                      <th>Description</th>
+                      <th class="text-right">Amount (TRY)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {folioCharges.map((c, idx) => {
+                      const category = inferFolioCategory(c);
+                      return (
+                        <tr key={`charge-${idx}`} data-testid={`folio-item-${idx}`}>
+                          <td class="font-mono" data-testid={`folio-charge-${idx}`}>
+                            {c.date}
+                          </td>
+                          <td>
+                            <span class="folio-cat-badge">{category}</span>
+                          </td>
+                          <td class="font-bold">{c.outlet}</td>
+                          <td>{c.description}</td>
+                          <td class="font-mono font-bold text-right">{c.netAmountTry} TRY</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="checkout-footer">
+                <span class="checkout-note">
+                  Encrypted 3D-Secure card token on file • Zero front desk queues • Automatic Kale Kilit BLE release
+                </span>
+                <button
+                  type="button"
+                  data-testid="express-checkout-btn"
+                  data-action="superapp-express-checkout"
+                  data-total={effectiveFolioBalanceTry}
+                  class="btn btn-express-checkout"
+                  onClick={onExpressCheckout}
                 >
-                  <div class="slot-name font-bold">{slot.bathName}</div>
-                  <div class="slot-time font-mono">{slot.slotTime}</div>
-                  <div class="slot-meta">
-                    <span class="meta-pill">{slot.thermalTempCelsius} °C Termal</span>
-                    <span class="meta-pill">{slot.capacityPersons} Kişilik</span>
-                    <span class="meta-pill price font-bold">{slot.priceTry} TRY</span>
+                  1-Click Express Checkout &amp; e-Arşiv Invoice
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 5. APP-06..08: Devremülk Co-Owner Portal */}
+        {(showAll || activeTab === 'OWNER_PORTAL') && (
+          <section data-testid="app-06-owner-portal" class="superapp-card owner-portal-card">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">APP-06..08 • LAW 634 KMK ART. 57–65 &amp; GVK ART. 70/94</span>
+                <h3>Devremülk Co-Owner Portal &amp; Statutory Tapu Governance</h3>
+              </div>
+              <span class="badge badge-gold">KMK Kat Mülkiyeti Kanunu Law 634</span>
+            </div>
+
+            <div class="card-body owner-portal-grid">
+              {/* Card 1: Official Tapu Senedi & Arsa Payı Card */}
+              <div class="owner-grid-panel tapu-deed-card" data-testid="tapu-summary-card">
+                <div data-testid="tapu-status-panel">
+                  <div class="panel-header-row">
+                    <span class="tkgm-crest">🏛️ T.C. TAPU VE KADASTRO (TKGM)</span>
+                    <span class="badge badge-verified" data-testid="tapu-status-badge">
+                      {tapuSummary.tapuStatus}
+                    </span>
                   </div>
+                  <h4>Official Tapu Senedi &amp; Arsa Payı</h4>
+
+                  <div class="telemetry-row">
+                    <span class="label">Statutory Period Code:</span>
+                    <span class="val font-bold font-mono" data-testid="tapu-period-code">
+                      {tapuSummary.periodCode} (Week {tapuSummary.weekNumber})
+                    </span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">Müstakil Tapu Payı:</span>
+                    <span class="val font-mono" data-testid="tapu-deeded-share">
+                      {tapuSummary.deededShare}
+                    </span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">Resort Arsa Payı:</span>
+                    <span class="val font-mono" data-testid="tapu-arsa-payi">
+                      {tapuSummary.arsaPayi}
+                    </span>
+                  </div>
+                  <div class="statutory-footnote">
+                    ✓ Law 634 KMK Art. 59 (&gt;= 15 Days Statutory Deeded Right) Verified
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 2: HOA Aidat & Maintenance Dues Card */}
+              <div class="owner-grid-panel aidat-dues-card" data-testid="aidat-ledger-card">
+                <div data-testid="aidat-ledger-panel">
+                  <div class="panel-header-row">
+                    <span class="tkgm-crest">⚖️ LAW 634 KMK ART. 20 HOA LEDGER</span>
+                    <span class="badge badge-warning">Late Penalty: {aidatLedger.latePenaltyPercent}/mo</span>
+                  </div>
+                  <h4>Annual Aidat &amp; Maintenance Dues ({aidatLedger.fiscalYear})</h4>
+
+                  <div class="aidat-progress-wrap">
+                    <div class="aidat-progress-bar">
+                      <div class="aidat-progress-fill" style="width: 58%;" />
+                    </div>
+                    <span class="aidat-progress-caption font-mono">
+                      Paid: {aidatLedger.paidDuesTry} TRY / Assessed: {aidatLedger.annualDuesDueTry} TRY
+                    </span>
+                  </div>
+
+                  <div class="telemetry-row">
+                    <span class="label">Annual Dues Assessed:</span>
+                    <span class="val font-mono">{aidatLedger.annualDuesDueTry} TRY</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">Paid to Date:</span>
+                    <span class="val font-mono text-success">{aidatLedger.paidDuesTry} TRY</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">Remaining Balance:</span>
+                    <span
+                      class="val font-mono font-bold text-warning"
+                      data-testid="aidat-remaining-balance"
+                    >
+                      {aidatLedger.remainingBalanceTry} TRY
+                    </span>
+                  </div>
+
                   <button
                     type="button"
-                    data-testid={`book-slot-btn-${slot.slotId}`}
-                    class="btn btn-book-slot"
-                    onClick={() => onBookBathSlot?.(slot.slotId)}
+                    data-action="superapp-aidat-mahsup"
+                    data-gross="70000.00"
+                    data-aidat={aidatLedger.remainingBalanceTry}
+                    class="btn btn-owner-action"
                   >
-                    Reserve Private Bath
+                    Offset Aidat via Rental Pool (Mahsup)
                   </button>
                 </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
+              </div>
 
-      {/* 3. APP-05: Live Guest Folio & 1-Click Express Checkout */}
-      {(showAll || activeTab === 'FOLIO_CHECKOUT') && (
-        <section data-testid="app-05-guest-folio" class="superapp-card guest-folio-card">
-          <div class="card-header">
-            <h3>APP-05 Live Guest Folio & 1-Click Express Checkout</h3>
-            <span class="balance-badge" data-testid="folio-balance-badge">
-              Balance: {folioOutstandingBalanceTry} TRY
-            </span>
-          </div>
-
-          <div class="card-body">
-            <div class="folio-table-container">
-              <table class="folio-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Outlet</th>
-                    <th>Description</th>
-                    <th>Amount (TRY)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {folioCharges.map((c, i) => (
-                    <tr key={`charge-${i}`} data-testid={`folio-charge-${i}`}>
-                      <td class="font-mono">{c.date}</td>
-                      <td>{c.outlet}</td>
-                      <td>{c.description}</td>
-                      <td class="font-mono font-bold">{c.netAmountTry}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div class="checkout-footer">
-              <span class="checkout-note">
-                Encrypted token on file. Zero front desk queues.
-              </span>
-              <button
-                type="button"
-                data-testid="express-checkout-btn"
-                class="btn btn-express-checkout"
-                onClick={onExpressCheckout}
-              >
-                1-Click Express Checkout & Settle Folio
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 4. APP-06..08: Devremülk Owner Portal */}
-      {(showAll || activeTab === 'OWNER_PORTAL') && (
-        <section data-testid="app-06-owner-portal" class="superapp-card owner-portal-card">
-          <div class="card-header">
-            <h3>APP-06..08 Devremülk Owner Portal & Tapu Governance</h3>
-            <span class="badge badge-gold">KMK Kat Mülkiyeti Kanunu Law 634</span>
-          </div>
-
-          <div class="card-body">
-            {/* Tapu Status Card */}
-            <div class="owner-grid-panel" data-testid="tapu-status-panel">
-              <h4>Deeded Tapu Period & Arsa Payı</h4>
-              <div class="telemetry-row">
-                <span class="label">Period:</span>
-                <span class="val font-bold">{tapuSummary.periodCode} (Week {tapuSummary.weekNumber})</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Müstakil Tapu Payı:</span>
-                <span class="val">{tapuSummary.deededShare}</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Resort Arsa Payı:</span>
-                <span class="val font-mono">{tapuSummary.arsaPayi}</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Tapu Kadastro Registry:</span>
-                <span class="badge badge-verified">{tapuSummary.tapuStatus}</span>
-              </div>
-            </div>
-
-            {/* Aidat Ledger Card */}
-            <div class="owner-grid-panel" data-testid="aidat-ledger-panel">
-              <h4>Annual Aidat Dues Ledger ({aidatLedger.fiscalYear})</h4>
-              <div class="telemetry-row">
-                <span class="label">Annual Dues Assessed:</span>
-                <span class="val font-mono">{aidatLedger.annualDuesDueTry} TRY</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Paid to Date:</span>
-                <span class="val font-mono">{aidatLedger.paidDuesTry} TRY</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Remaining Balance:</span>
-                <span class="val font-mono font-bold">{aidatLedger.remainingBalanceTry} TRY</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Statutory Monthly Late Penalty:</span>
-                <span class="val font-mono text-warning">{aidatLedger.latePenaltyPercent}</span>
-              </div>
-            </div>
-
-            {/* RCI Exchange & Rental Pool Payout */}
-            <div class="owner-grid-panel" data-testid="rci-rental-pool-panel">
-              <h4>RCI Global Exchange & Rental Pool Payout</h4>
-              <div class="telemetry-row">
-                <span class="label">RCI Exchange:</span>
-                <span class="val font-bold">{rciExchangeStatus}</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Gross Rental Pool Income:</span>
-                <span class="val font-mono">{rentalPayout.grossIncomeTry} TRY</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Operator Management Fee (20%):</span>
-                <span class="val font-mono">-{rentalPayout.operatorFeeTry} TRY</span>
-              </div>
-              <div class="telemetry-row">
-                <span class="label">Net Payout to Owner:</span>
-                <span class="val font-mono font-bold text-success">
-                  {rentalPayout.netPayoutTry} TRY ({rentalPayout.settlementStatus})
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 5. Live Domain Telemetry & Records */}
-      <section data-testid="superapp-live-domain-records" class="superapp-card live-records-card">
-        <div class="card-header">
-          <h3>Live Workstation Telemetry &amp; Records</h3>
-          <span class="revision-badge font-mono" data-testid="superapp-live-revision">
-            Rev #{store.revision}
-          </span>
-        </div>
-
-        <div class="card-body">
-          {/* Mobile Check-Ins & BLE Keys */}
-          <div class="live-subpanel" data-testid="superapp-live-checkins-panel">
-            <h4>Mobile Check-Ins &amp; BLE Key Tokens ({store.mobileCheckIns.length})</h4>
-            <div class="records-list" data-testid="superapp-live-checkins-list">
-              {store.mobileCheckIns.map((ci) => (
-                <div key={ci.reservationId} class="record-row" data-testid={`live-checkin-${ci.reservationId}`}>
-                  <span class="font-bold">{ci.guestName}</span>
-                  <span class="font-mono">Unit: {ci.unitNumber}</span>
-                  <span class="font-mono text-xs">Res: {ci.reservationId}</span>
-                  <span class="font-mono badge-token">BLE: {ci.bleKeyTokenId}</span>
-                  <span class="status-pill status-checked-in">{ci.status}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Owner Tapu Deeds */}
-          <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
-            <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
-            <div class="records-list" data-testid="superapp-live-deeds-list">
-              {store.ownerTapuDeeds.map((deed) => (
-                <div key={deed.deedId} class="record-row" data-testid={`live-deed-${deed.deedId}`}>
-                  <span class="font-bold">{deed.deedId}</span>
-                  <span>Owner: {deed.ownerId}</span>
-                  <span class="font-mono">Unit: {deed.unitNumber}</span>
-                  <span class="font-mono">Period: #{deed.annualPeriodNumber} ({deed.periodDurationDays} days)</span>
-                  <span class="font-mono">Share: {deed.unitShare} | Arsa: {deed.arsaPayi}</span>
-                  <span class={`status-pill status-${deed.rciSpacebankStatus.toLowerCase()}`} data-testid={`deed-rci-status-${deed.deedId}`}>
-                    {deed.rciSpacebankStatus}
+              {/* Card 3: RCI Spacebank & Internal Week Exchange Card */}
+              <div class="owner-grid-panel rci-exchange-card" data-testid="rci-panel">
+                <div class="panel-header-row">
+                  <span class="tkgm-crest">🌐 RCI GLOBAL SPACEBANK NETWORK</span>
+                  <span class="badge badge-verified" data-testid="rci-quota-badge">
+                    RED HIGH_THERMAL • 28 TP Points
                   </span>
                 </div>
-              ))}
-            </div>
-          </div>
+                <h4>RCI Spacebank &amp; Week Exchange</h4>
 
-          {/* Aidat Mahsup Statements */}
-          <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
-            <h4>Law 193 GVK Art. 70 &amp; 94 Aidat Mahsup Statements ({store.aidatMahsupStatements.length})</h4>
-            <div class="records-list" data-testid="superapp-live-mahsup-list">
-              {store.aidatMahsupStatements.map((stmt) => (
-                <div key={stmt.statementId} class="record-row" data-testid={`live-mahsup-${stmt.statementId}`}>
-                  <span class="font-bold">{stmt.statementId}</span>
-                  <span>Owner: {stmt.ownerId}</span>
-                  <span class="font-mono">Gross: {stmt.grossRentalShareTry} TRY</span>
-                  <span class="font-mono text-warning">Stopaj (20%): -{stmt.stopajWithholding20PctTry} TRY [041]</span>
-                  <span class="font-mono">Net After Tax: {stmt.netAfterTaxTry} TRY</span>
-                  <span class="font-mono">Aidat Offset: -{stmt.aidatOffsetTry} TRY</span>
-                  <span class="font-mono font-bold text-success">Net Payout: {stmt.netPayoutTry} TRY</span>
-                  <span class="font-mono text-xs">VUK 234 Doc: {stmt.giderPusulasiDocNo}</span>
-                  <span class="badge font-mono">Muhtasar: {stmt.muhtasarCode}</span>
+                <div class="telemetry-row">
+                  <span class="label">Exchange Status:</span>
+                  <span class="val font-bold">{rciExchangeStatus}</span>
                 </div>
-              ))}
-            </div>
-          </div>
+                <div class="telemetry-row">
+                  <span class="label">Trading Power Allocation:</span>
+                  <span class="val font-mono">28 TP Points (KMK Art. 59 15-Day Tier)</span>
+                </div>
+                <div class="telemetry-row">
+                  <span class="label">Eligible Deed Contract:</span>
+                  <span class="val font-mono">DEED-KMK-AYDIN-303-P10 (VILLA-303)</span>
+                </div>
 
-          {/* General Assembly Ballots */}
-          <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
-            <h4>Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})</h4>
-            <div class="records-list" data-testid="superapp-live-ballots-list">
-              {store.assemblyBallots.map((b) => (
-                <div key={b.ballotId} class="record-row" data-testid={`live-ballot-${b.ballotId}`}>
-                  <span class="font-bold">{b.ballotId}</span>
-                  <span class="font-mono">Resolution: {b.resolutionId}</span>
-                  <span>Voter: {b.voterOwnerId}</span>
-                  <span class="font-mono">EffectiveVotes: {b.EffectiveVotesCount}</span>
-                  {b.vote && <span class="badge">{b.vote}</span>}
-                  {b.cappedAtOneThird && (
-                    <span class="badge badge-warning" data-testid={`ballot-capped-${b.ballotId}`}>
-                      KMK 31/1 1/3 Capped
+                <button
+                  type="button"
+                  data-testid="rci-deposit-btn"
+                  data-action="superapp-rci-deposit"
+                  data-deed-id="DEED-KMK-AYDIN-303-P10"
+                  data-owner-id="OWNER-AYDIN-01"
+                  data-unit="VILLA-303"
+                  data-period="10"
+                  data-days="15"
+                  class="btn btn-owner-action"
+                >
+                  Deposit 15-Day Period into RCI Spacebank
+                </button>
+              </div>
+
+              {/* Card 4: Rental Pool Revenue, 20% Stopaj & Gider Pusulası Card */}
+              <div class="owner-grid-panel rental-payout-card" data-testid="rental-payout-panel">
+                <div data-testid="rci-rental-pool-panel">
+                  <div class="panel-header-row">
+                    <span class="tkgm-crest">🧾 GVK ART. 94 STOPAJ &amp; VUK 234</span>
+                    <span class="badge badge-gold">Muhtasar Code 041</span>
+                  </div>
+                  <h4>Rental Pool Revenue, 20% Stopaj &amp; Gider Pusulası</h4>
+
+                  <div class="telemetry-row">
+                    <span class="label">1. Gross Rental Pool Share:</span>
+                    <span class="val font-mono">{rentalPayout.grossIncomeTry} TRY</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">2. -20% GVK Art. 94 Stopaj (Code 041):</span>
+                    <span class="val font-mono text-warning">-{rentalPayout.operatorFeeTry} TRY</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">3. VUK Art. 234 Gider Pusulası:</span>
+                    <span class="val font-mono">Statutory Electronic Voucher Issued</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">4. Net Payout to Co-Owner:</span>
+                    <span
+                      class="val font-mono font-bold text-success"
+                      data-testid="rental-net-payout"
+                    >
+                      {rentalPayout.netPayoutTry} TRY ({rentalPayout.settlementStatus})
                     </span>
-                  )}
-                  {b.boardIbraExcluded && (
-                    <span class="badge badge-danger" data-testid={`ballot-excluded-${b.ballotId}`}>
-                      KMK 31/3 Board İbra Excluded
-                    </span>
-                  )}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-action="superapp-aidat-mahsup"
+                    data-gross={rentalPayout.grossIncomeTry}
+                    data-aidat={aidatLedger.annualDuesDueTry}
+                    class="btn btn-owner-action"
+                  >
+                    Generate Gider Pusulası &amp; Mahsup
+                  </button>
                 </div>
-              ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 6. Live Statutory Ledgers & Quick-Action Governance Cards */}
+        <section
+          data-testid="superapp-live-telemetry-section"
+          class="superapp-card live-records-card"
+        >
+          <div data-testid="superapp-live-domain-records">
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">LIVE EDGE &amp; POSTGRESQL 17 STATUTORY TELEMETRY</span>
+                <h3>Live Workstation Telemetry &amp; Statutory Records</h3>
+              </div>
+              <span class="revision-badge font-mono" data-testid="superapp-live-revision">
+                Rev #{store.revision}
+              </span>
+            </div>
+
+            <div class="card-body live-ledgers-grid">
+              {/* Subpanel A: Mobile Check-Ins & BLE Keys */}
+              <div class="live-subpanel" data-testid="superapp-live-checkins-panel">
+                <h4>Mobile Check-Ins &amp; BLE Key Tokens ({store.mobileCheckIns.length})</h4>
+                <div class="records-list deed-cards-grid" data-testid="superapp-live-checkins-list">
+                  {store.mobileCheckIns.map((ci) => (
+                    <div
+                      key={ci.reservationId}
+                      class="record-row deed-card"
+                      data-testid={`live-checkin-${ci.reservationId}`}
+                    >
+                      <div class="deed-card-head">
+                        <span class="font-bold">{ci.guestName}</span>
+                        <span class="status-pill status-checked-in">{ci.status}</span>
+                      </div>
+                      <div class="deed-card-meta">
+                        <span class="font-mono">Unit: {ci.unitNumber}</span>
+                        <span class="font-mono text-xs">Res: {ci.reservationId}</span>
+                        <span
+                          class="font-mono badge-token"
+                          data-testid={`live-ble-token-${ci.reservationId}`}
+                        >
+                          BLE: {ci.bleKeyTokenId}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Subpanel B: Owner Tapu Deeds */}
+              <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
+                <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
+                <div class="records-list deed-cards-grid" data-testid="superapp-live-deeds-list">
+                  {store.ownerTapuDeeds.map((deed) => {
+                    const canDepositRci =
+                      deed.rciSpacebankStatus === 'OWNED_ACTIVE' ||
+                      deed.rciSpacebankStatus === 'HOME_RESORT';
+                    return (
+                      <div
+                        key={deed.deedId}
+                        class="record-row deed-card"
+                        data-testid={`live-deed-${deed.deedId}`}
+                      >
+                        <div class="deed-card-head">
+                          <span class="font-bold font-mono">{deed.deedId}</span>
+                          <span
+                            class={`status-pill status-${deed.rciSpacebankStatus.toLowerCase()}`}
+                            data-testid={`live-deed-rci-${deed.deedId}`}
+                          >
+                            <span data-testid={`deed-rci-status-${deed.deedId}`}>
+                              {deed.rciSpacebankStatus}
+                            </span>
+                          </span>
+                        </div>
+                        <div class="deed-card-meta">
+                          <span>Owner: {deed.ownerId}</span>
+                          <span class="font-mono">Unit: {deed.unitNumber}</span>
+                          <span class="font-mono">
+                            Period: #{deed.annualPeriodNumber} ({deed.periodDurationDays} days)
+                          </span>
+                          <span class="font-mono">
+                            Share: {deed.unitShare} | Arsa: {deed.arsaPayi}
+                          </span>
+                        </div>
+                        {canDepositRci && (
+                          <button
+                            type="button"
+                            data-action="superapp-rci-deposit"
+                            data-deed-id={deed.deedId}
+                            data-owner-id={deed.ownerId}
+                            data-unit={deed.unitNumber}
+                            data-period={String(deed.annualPeriodNumber)}
+                            data-days={String(deed.periodDurationDays)}
+                            class="btn btn-sm-action"
+                          >
+                            1-Click Deposit to RCI Spacebank
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Subpanel C: Aidat Mahsup Statements */}
+              <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
+                <h4>
+                  Law 193 GVK Art. 70 &amp; 94 Aidat Mahsup Statements ({store.aidatMahsupStatements.length})
+                </h4>
+                <div class="records-list deed-cards-grid" data-testid="superapp-live-mahsup-list">
+                  {store.aidatMahsupStatements.map((stmt) => (
+                    <div
+                      key={stmt.statementId}
+                      class="record-row deed-card"
+                      data-testid={`live-mahsup-${stmt.statementId}`}
+                    >
+                      <div class="deed-card-head">
+                        <span class="font-bold font-mono">{stmt.statementId}</span>
+                        <span class="badge font-mono">Muhtasar: {stmt.muhtasarCode}</span>
+                      </div>
+                      <div class="deed-card-meta">
+                        <span>Owner: {stmt.ownerId}</span>
+                        <span class="font-mono">Gross: {stmt.grossRentalShareTry} TRY</span>
+                        <span class="font-mono text-warning">
+                          Stopaj (20%): -{stmt.stopajWithholding20PctTry} TRY [041]
+                        </span>
+                        <span class="font-mono">Net After Tax: {stmt.netAfterTaxTry} TRY</span>
+                        <span class="font-mono">Aidat Offset: -{stmt.aidatOffsetTry} TRY</span>
+                        <span class="font-mono font-bold text-success">
+                          Net Payout: {stmt.netPayoutTry} TRY
+                        </span>
+                        <span class="font-mono text-xs">
+                          VUK 234 Doc: {stmt.giderPusulasiDocNo}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Subpanel D: General Assembly Ballots & 1-Click Voting Bar */}
+              <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
+                <h4>
+                  Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})
+                </h4>
+
+                {/* Quick 1-Click General Assembly Voting Bar */}
+                <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
+                  <span class="quick-vote-label font-mono">
+                    Quick Vote (AGENDA-2027-THERMAL-FACILITY • Arsa Payı 1/24):
+                  </span>
+                  <div class="quick-vote-buttons">
+                    <button
+                      type="button"
+                      data-action="superapp-assembly-vote"
+                      data-vote="KABUL"
+                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
+                      data-voter="OWNER-AYDIN-01"
+                      data-arsa-payi="1/24"
+                      class="btn btn-vote-kabul"
+                    >
+                      ✓ KABUL
+                    </button>
+                    <button
+                      type="button"
+                      data-action="superapp-assembly-vote"
+                      data-vote="RED"
+                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
+                      data-voter="OWNER-AYDIN-01"
+                      data-arsa-payi="1/24"
+                      class="btn btn-vote-red"
+                    >
+                      ✕ RED
+                    </button>
+                    <button
+                      type="button"
+                      data-action="superapp-assembly-vote"
+                      data-vote="CEKIMSER"
+                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
+                      data-voter="OWNER-AYDIN-01"
+                      data-arsa-payi="1/24"
+                      class="btn btn-vote-cekimser"
+                    >
+                      ◯ CEKIMSER
+                    </button>
+                  </div>
+                </div>
+
+                <div class="records-list deed-cards-grid" data-testid="superapp-live-ballots-list">
+                  {store.assemblyBallots.map((b) => (
+                    <div
+                      key={b.ballotId}
+                      class="record-row assembly-card"
+                      data-testid={`live-ballot-${b.ballotId}`}
+                    >
+                      <div class="deed-card-head">
+                        <span class="font-bold font-mono">{b.ballotId}</span>
+                        {b.vote && <span class="badge font-mono">{b.vote}</span>}
+                      </div>
+                      <div class="deed-card-meta">
+                        <span class="font-mono">Resolution: {b.resolutionId}</span>
+                        <span>Voter: {b.voterOwnerId}</span>
+                        <span class="font-mono">EffectiveVotes: {b.EffectiveVotesCount}</span>
+                        {b.cappedAtOneThird && (
+                          <span
+                            class="badge badge-warning"
+                            data-testid={`ballot-capped-${b.ballotId}`}
+                          >
+                            KMK 31/1 1/3 Capped
+                          </span>
+                        )}
+                        {b.boardIbraExcluded && (
+                          <span
+                            class="badge badge-danger"
+                            data-testid={`ballot-excluded-${b.ballotId}`}
+                          >
+                            KMK 31/3 Board İbra Excluded
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 };
