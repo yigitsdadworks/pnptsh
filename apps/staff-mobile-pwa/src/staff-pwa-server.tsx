@@ -15,7 +15,15 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import { Decimal } from '@panoptesh/kernel';
-import { h, Fragment, renderToHtml, type VNode } from '@panoptesh/ui';
+import {
+  h,
+  Fragment,
+  renderToHtml,
+  getHospitalityDesignSystemCss,
+  getHospitalityClientStyles,
+  renderHospitalityClientScriptTag,
+  type VNode,
+} from '@panoptesh/ui';
 import {
   MaidRoomTurnoverScreen,
   ValetAndPoolPlantScreen,
@@ -160,10 +168,13 @@ async function parseRequestBody(req: IncomingMessage): Promise<Record<string, un
 function renderStaffDocumentHtml(
   title: string,
   screenVNode: VNode,
-  activeRoute: 'hk' | 'valet',
+  activeRoute: 'hk' | 'valet' | 'pool-plant',
   formsHtml: string,
 ): string {
   const renderedContent = renderToHtml(screenVNode);
+  const designSystemCss = getHospitalityDesignSystemCss();
+  const clientStyles = getHospitalityClientStyles();
+  const clientScriptTag = renderHospitalityClientScriptTag('staff-mobile');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -176,64 +187,102 @@ function renderStaffDocumentHtml(
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <style>
-    :root {
-      --bg-primary: #042f2e;
-      --bg-surface: #115e59;
-      --bg-card: #0f172a;
-      --text-main: #f8fafc;
-      --text-muted: #99f6e4;
-      --border: #134e4a;
-      --accent: #0d9488;
-      --accent-hover: #0f766e;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #ef4444;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background-color: #0b1120;
-      color: #f8fafc;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-    }
+    ${designSystemCss}
+    ${clientStyles}
     .top-nav {
-      background: #0f172a;
+      background: linear-gradient(180deg, #0b192c 0%, #091220 100%);
       border-bottom: 1px solid #1e293b;
-      padding: 0.75rem 1.5rem;
+      padding: 0.85rem 1.25rem;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
+      gap: 0.75rem;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    }
+    .top-nav .brand-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
     }
     .top-nav .brand {
-      font-weight: 700;
-      font-size: 1.1rem;
+      font-weight: 800;
+      font-size: 1.05rem;
       color: #2dd4bf;
       display: flex;
       align-items: center;
       gap: 0.5rem;
     }
-    .top-nav .nav-links { display: flex; gap: 0.75rem; }
-    .top-nav .nav-link {
+    .top-nav .shift-subtitle {
+      font-size: 0.72rem;
       color: #94a3b8;
+      font-family: var(--font-mono);
+    }
+    .top-nav .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .top-nav .nav-link {
+      color: #cbd5e1;
       text-decoration: none;
-      padding: 0.4rem 0.85rem;
-      border-radius: 6px;
+      padding: 0.45rem 0.9rem;
+      border-radius: 8px;
       font-weight: 600;
-      font-size: 0.9rem;
+      font-size: 0.82rem;
+      border: 1px solid #1e293b;
+      background: #0f172a;
+      transition: all 0.15s ease;
+    }
+    .top-nav .nav-link:hover {
+      border-color: #2dd4bf;
+      color: #ffffff;
     }
     .top-nav .nav-link.active {
-      color: #fff;
-      background: #0d9488;
+      color: #ffffff;
+      background: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
+      border-color: #5eead4;
+      box-shadow: 0 0 14px rgba(20, 184, 166, 0.35);
     }
-    main { flex: 1; padding: 1.25rem; max-width: 1400px; margin: 0 auto; width: 100%; }
-    .interactive-forms-section {
-      margin-top: 2rem;
-      background: #0f172a;
+    main {
+      flex: 1;
+      padding: 1rem;
+      max-width: 1400px;
+      margin: 0 auto;
+      width: 100%;
+    }
+    .inspector-drawer {
+      margin-top: 1.75rem;
+      background: #0b1324;
       border: 1px solid #1e293b;
-      border-radius: 8px;
-      padding: 1.25rem;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .inspector-drawer-summary {
+      padding: 0.85rem 1.15rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #94a3b8;
+      user-select: none;
+      list-style: none;
+    }
+    .inspector-drawer-summary:hover {
+      color: #e2e8f0;
+      background: rgba(30, 41, 59, 0.45);
+    }
+    .interactive-forms-section {
+      background: #0f172a;
+      border-top: 1px solid #1e293b;
+      padding: 1.15rem;
     }
     .forms-header {
       margin-bottom: 1rem;
@@ -241,23 +290,23 @@ function renderStaffDocumentHtml(
       justify-content: space-between;
       align-items: center;
     }
-    .forms-header h3 { font-size: 1.05rem; color: #2dd4bf; }
+    .forms-header h3 { font-size: 0.95rem; color: #2dd4bf; }
     .forms-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
     }
     .rpc-form-card {
-      background: #042f2e;
-      border: 1px solid #115e59;
-      border-radius: 6px;
+      background: #091326;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
       padding: 1rem;
     }
     .rpc-form-card h4 {
-      font-size: 0.95rem;
+      font-size: 0.88rem;
       color: #e2e8f0;
       margin-bottom: 0.75rem;
-      border-bottom: 1px solid #115e59;
+      border-bottom: 1px solid #1e293b;
       padding-bottom: 0.4rem;
     }
     .form-group {
@@ -267,63 +316,56 @@ function renderStaffDocumentHtml(
       gap: 0.25rem;
     }
     .form-group label {
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       color: #99f6e4;
       font-weight: 600;
       text-transform: uppercase;
     }
     .form-group input, .form-group select {
       background: #0f172a;
-      border: 1px solid #1e293b;
+      border: 1px solid #334155;
       color: #fff;
       padding: 0.45rem 0.6rem;
-      border-radius: 4px;
-      font-size: 0.85rem;
+      border-radius: 6px;
+      font-size: 0.82rem;
     }
-    .btn-submit {
-      margin-top: 0.5rem;
-      width: 100%;
-      background: #0d9488;
-      color: white;
-      border: none;
-      padding: 0.6rem;
-      border-radius: 4px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-submit:hover { background: #0f766e; }
-    .badge {
-      display: inline-block;
-      padding: 0.2rem 0.5rem;
-      border-radius: 4px;
-      font-size: 0.75rem;
-      font-weight: 600;
-    }
-    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .font-bold { font-weight: 700; }
   </style>
 </head>
 <body>
   <nav class="top-nav">
-    <div class="brand">
-      <span>🌿</span> Panoptesh Staff Mobile PWA Workstation
+    <div class="brand-group">
+      <div class="brand">
+        <span>🌿</span>
+        <span>Panoptesh Staff Mobile PWA Workstation</span>
+        <span class="badge badge-green font-mono">HLC SYNC ONLINE</span>
+      </div>
+      <div class="shift-subtitle">
+        Narven Field Operations PWA • HLC Offline Sync Ready • Port :4102
+      </div>
     </div>
     <div class="nav-links">
-      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping &amp; Turnover</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Thermal Pool</a>
+      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">🧹 Housekeeping &amp; Turnover</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">🚗 Valet &amp; Thermal Pool</a>
+      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">🌡️ Geothermal Telemetry</a>
     </div>
   </nav>
   <main>
     ${renderedContent}
-    <div class="interactive-forms-section">
-      <div class="forms-header">
-        <h3>Staff Mobile Actions (data-rpc-form)</h3>
-        <span class="badge" style="background:#0d9488;">PWA Outbox Ready</span>
+    <details class="inspector-drawer" data-testid="staff-pwa-inspector-drawer">
+      <summary class="inspector-drawer-summary">
+        <span>🛠️ Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
+        <span class="badge font-mono">4 LIVE ENDPOINTS</span>
+      </summary>
+      <div class="interactive-forms-section">
+        <div class="forms-header">
+          <h3>Staff Mobile Actions (data-rpc-form)</h3>
+          <span class="badge badge-green font-mono">PWA Outbox Ready</span>
+        </div>
+        <div class="forms-grid">
+          ${formsHtml}
+        </div>
       </div>
-      <div class="forms-grid">
-        ${formsHtml}
-      </div>
-    </div>
+    </details>
   </main>
   <script>
     if ('serviceWorker' in navigator) {
@@ -331,30 +373,8 @@ function renderStaffDocumentHtml(
         navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Staff SW registration failed:', err));
       });
     }
-    document.querySelectorAll('form[data-rpc-form="true"]').forEach((form) => {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const formData = new FormData(form);
-        const payload = {};
-        formData.forEach((val, key) => { payload[key] = val; });
-        try {
-          const res = await fetch(form.action, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            window.location.reload();
-          } else {
-            const err = await res.json().catch(() => ({}));
-            alert('Staff action failed: ' + (err.error || res.statusText));
-          }
-        } catch (err) {
-          alert('Network request error: ' + err.message);
-        }
-      });
-    });
   </script>
+  ${clientScriptTag}
 </body>
 </html>`;
 }
@@ -467,13 +487,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const store = getLiveStaffMobileStore(tenantId);
         const roomNumber = String(
           body['roomNumber'] ||
+            body['unitNumber'] ||
             body['unitId'] ||
+            body['room'] ||
             store.roomTurnovers[0]?.roomNumber ||
             'Room 304 (Deluxe Thermal)',
         );
-        const unitId = String(body['unitId'] || roomNumber);
+        const unitId = String(body['unitId'] || body['unitNumber'] || roomNumber);
         const hkCondition = String(
-          body['newCondition'] || body['hkCondition'] || 'INSPECTED',
+          body['newCondition'] || body['hkCondition'] || body['condition'] || body['status'] || 'INSPECTED',
         ).toUpperCase() as StaffHkCondition;
         const newCondition = String(body['newCondition'] || hkCondition);
         const assignedMaidId = body['assignedMaidId']
@@ -535,16 +557,27 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const postingId = String(
           body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`,
         );
-        const roomNumber = String(body['roomNumber'] || 'Room 304 (Deluxe Thermal)');
-        const itemCode = String(body['itemCode'] || body['itemName'] || 'MB-WATER');
-        const itemName = String(body['itemName'] || itemCode);
+        const roomNumber = String(
+          body['roomNumber'] || body['room'] || 'Room 304 (Deluxe Thermal)',
+        );
+        const itemCode = String(
+          body['itemCode'] || body['sku'] || body['itemName'] || body['item'] || 'MB-WATER',
+        );
+        const itemName = String(body['itemName'] || body['item'] || itemCode);
         const quantity =
           typeof body['quantity'] === 'number'
             ? body['quantity']
-            : parseInt(String(body['quantity'] ?? '1'), 10) || 1;
-        const amountTryFormatted = String(
-          body['amountTryFormatted'] || body['totalTryFormatted'] || '45.00 TRY',
+            : parseInt(String(body['quantity'] ?? body['qty'] ?? '1'), 10) || 1;
+        const rawAmount = String(
+          body['amountTryFormatted'] ||
+            body['totalTryFormatted'] ||
+            body['amountTry'] ||
+            body['amount'] ||
+            '45.00 TRY',
         );
+        const amountTryFormatted = rawAmount.toUpperCase().includes('TRY')
+          ? rawAmount
+          : `${rawAmount} TRY`;
         const totalTryFormatted = String(body['totalTryFormatted'] || amountTryFormatted);
         const folioId = String(body['folioId'] || 'FOL-104');
 
@@ -585,11 +618,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             (poolId === 'POOL-THERMAL-MAIN' ? 'Main Thermal Mineral Pool' : poolId),
         );
         const freeChlorinePpm = String(
-          body['freeChlorinePpm'] ?? body['freeChlorineMgL'] ?? '1.50',
+          body['freeChlorinePpm'] ?? body['freeChlorineMgL'] ?? body['chlorine'] ?? '1.50',
         );
         const freeChlorineMgL = String(body['freeChlorineMgL'] ?? freeChlorinePpm);
-        const phLevel = String(body['phLevel'] ?? '7.40');
-        const tempCelsius = String(body['tempCelsius'] ?? '38.5');
+        const phLevel = String(body['phLevel'] ?? body['ph'] ?? '7.40');
+        const tempCelsius = String(body['tempCelsius'] ?? body['temp'] ?? '38.5');
 
         // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
         const phDec = new Decimal(phLevel);
@@ -641,9 +674,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
         const ticketId = String(
-          body['ticketId'] || store.valetTickets[0]?.ticketId || 'VALET-101',
+          body['ticketId'] ||
+            body['ticketCode'] ||
+            store.valetTickets[0]?.ticketId ||
+            'VALET-101',
         );
-        const plateNumber = body['plateNumber'] ? String(body['plateNumber']) : undefined;
+        const plateNumber = body['plateNumber']
+          ? String(body['plateNumber'])
+          : body['plate']
+            ? String(body['plate'])
+            : undefined;
         const status = String(
           body['newStatus'] || body['status'] || 'DELIVERED',
         ).toUpperCase() as StaffValetStatus;
@@ -748,7 +788,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const html = renderStaffDocumentHtml(
           'Panoptesh Valet & Thermal Pool Workstation',
           valetVNode,
-          'valet',
+          pathname === '/pool-plant' ? 'pool-plant' : 'valet',
           valetFormsHtml,
         );
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

@@ -2,10 +2,13 @@
  * @panoptesh/pos-kds-terminal — POS & KDS TSX Screens
  *
  * Implements:
- * - TouchPosTerminalScreen (FNB-01, FNB-06): Sub-second offline-first Touch POS terminal,
- *   NFC Wristband tap-to-pay panel, Split-by-Seat / Split-by-Item controls, and GMP3/ÖKC fiscal pill.
- * - CoursePacedKdsScreen (FNB-02, FNB-04): Kitchen Display System station board with course-pacing,
- *   SLA countdown badges, ticket bump buttons, 86'd item bar, and Open-Buffet tray depletion monitor.
+ * - TouchPosTerminalScreen (FNB-01, FNB-06): Sub-second offline-first 3-Pane Touch POS workstation,
+ *   Floor Table & Active Checks Strip, Touch Menu Tile Grid with Course & KDV badges,
+ *   Itemized Check Bill, Split-by-Seat / Split-by-Item controls, Course Fire Bar,
+ *   NFC Wristband tap-to-pay panel, and GMP3/ÖKC fiscal pill.
+ * - CoursePacedKdsScreen (FNB-02, FNB-04): Kitchen Display System Expediter Wall with station filters,
+ *   course-pacing (HOLD vs FIRED), SLA color-coded ticket cards (ON_TIME / WARNING / BREACHED),
+ *   ticket bump buttons, 86'd item alert bar, and Open-Buffet GN tray depletion monitor.
  */
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
@@ -16,7 +19,7 @@ void Fragment;
 export type PosScreenNode = VNode;
 
 // ============================================================================
-// 0. Live In-Memory POS & KDS State Store
+// 0. Live In-Memory POS & KDS State Store & Canonical Defaults
 // ============================================================================
 
 export type PosCheckStatus = 'OPEN' | 'FIRED' | 'SETTLED_ROOM_CHARGE' | 'SETTLED_OKC_FISCAL';
@@ -61,95 +64,348 @@ export interface LiveKdsTicket {
 
 export interface LivePosKdsStore {
   openChecks: LivePosCheck[];
+  checks?: LivePosCheck[];
   kdsTickets: LiveKdsTicket[];
+  tickets?: LiveKdsTicket[];
   revision: number;
 }
 
+export interface PosMenuItemTile {
+  readonly code: string;
+  readonly name: string;
+  readonly category: 'Anatolian Grill' | 'Thermal Detox & Spa' | 'Desserts & Tea';
+  readonly priceTry: string;
+  readonly kdvPercent: 1 | 10 | 20;
+  readonly courseNumber: 1 | 2 | 3;
+  readonly station: string;
+  readonly isAlcoholic?: boolean;
+}
+
+export const DEFAULT_POS_MENU_ITEMS: readonly PosMenuItemTile[] = [
+  {
+    code: 'PLU-101',
+    name: 'Kıymalı Narven Pidesi',
+    category: 'Anatolian Grill',
+    priceTry: '250.00',
+    kdvPercent: 10,
+    courseNumber: 1,
+    station: 'KDS-HOT-LINE',
+  },
+  {
+    code: 'PLU-102',
+    name: 'Bolu Mengen Kuzu İncik',
+    category: 'Anatolian Grill',
+    priceTry: '580.00',
+    kdvPercent: 10,
+    courseNumber: 2,
+    station: 'KDS-HOT-LINE',
+  },
+  {
+    code: 'PLU-103',
+    name: 'Abant Alabalık Güveç',
+    category: 'Anatolian Grill',
+    priceTry: '480.00',
+    kdvPercent: 10,
+    courseNumber: 2,
+    station: 'KDS-HOT-LINE',
+  },
+  {
+    code: 'PLU-104',
+    name: 'Jeotermal Mineral Detox İksiri',
+    category: 'Thermal Detox & Spa',
+    priceTry: '160.00',
+    kdvPercent: 10,
+    courseNumber: 1,
+    station: 'KDS-COLD-BAR',
+  },
+  {
+    code: 'PLU-105',
+    name: 'Ege Zeytinyağlı Enginar Kalbi',
+    category: 'Thermal Detox & Spa',
+    priceTry: '220.00',
+    kdvPercent: 10,
+    courseNumber: 1,
+    station: 'KDS-GARDE-MANGER',
+  },
+  {
+    code: 'PLU-106',
+    name: 'Afyon Kaymaklı Ekmek Kadayıfı',
+    category: 'Desserts & Tea',
+    priceTry: '210.00',
+    kdvPercent: 10,
+    courseNumber: 2,
+    station: 'KDS-PASTRY',
+  },
+  {
+    code: 'PLU-107',
+    name: 'Közde Bolu Çam Balı & Ihlamur',
+    category: 'Desserts & Tea',
+    priceTry: '120.00',
+    kdvPercent: 10,
+    courseNumber: 2,
+    station: 'KDS-PASTRY',
+  },
+  {
+    code: 'PLU-108',
+    name: 'Yeni Rakı Ala 35cl (TAPDK 18+)',
+    category: 'Anatolian Grill',
+    priceTry: '650.00',
+    kdvPercent: 20,
+    courseNumber: 1,
+    station: 'KDS-BAR',
+    isAlcoholic: true,
+  },
+];
+
+export const DEFAULT_POS_CHECK_LINES: readonly PosOrderLine[] = [
+  {
+    lineId: 'LINE-101',
+    plu: {
+      pluId: 'PLU_PIDE_101',
+      code: 'PLU-101',
+      name: 'Kıymalı Narven Pidesi',
+      unitPrice: Money.from('250.00', 'TRY'),
+      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
+      kdvPercent: 10,
+      isAlcoholic: false,
+      sellerVkn: 'VKN_HOTEL_OPCO_01',
+      departmentCode: 2,
+    },
+    quantity: 2,
+    lineGross: Money.from('500.00', 'TRY'),
+    lineKdv: Money.from('45.45', 'TRY'),
+  },
+  {
+    lineId: 'LINE-102',
+    plu: {
+      pluId: 'PLU_KUZU_102',
+      code: 'PLU-102',
+      name: 'Bolu Mengen Kuzu İncik',
+      unitPrice: Money.from('580.00', 'TRY'),
+      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
+      kdvPercent: 10,
+      isAlcoholic: false,
+      sellerVkn: 'VKN_HOTEL_OPCO_01',
+      departmentCode: 2,
+    },
+    quantity: 1,
+    lineGross: Money.from('580.00', 'TRY'),
+    lineKdv: Money.from('52.73', 'TRY'),
+  },
+  {
+    lineId: 'LINE-103',
+    plu: {
+      pluId: 'PLU_DETOX_104',
+      code: 'PLU-104',
+      name: 'Jeotermal Mineral Detox İksiri',
+      unitPrice: Money.from('160.00', 'TRY'),
+      taxCategory: 'FOOD_NON_ALCOHOLIC_10',
+      kdvPercent: 10,
+      isAlcoholic: false,
+      sellerVkn: 'VKN_HOTEL_OPCO_01',
+      departmentCode: 2,
+    },
+    quantity: 2,
+    lineGross: Money.from('320.00', 'TRY'),
+    lineKdv: Money.from('29.09', 'TRY'),
+  },
+];
+
+export const DEFAULT_KDS_TICKETS: readonly PosKdsTicket[] = [
+  {
+    ticketId: 'TKT-201',
+    checkId: 'CHK-101',
+    tableNumber: '14 (Panorama Terrace)',
+    waiterEmployeeId: 'W-104',
+    items: [
+      {
+        checkLineId: 'CL-201-1',
+        pluName: 'Kıymalı Narven Pidesi',
+        quantity: 2,
+        stationCode: 'Hot Grill',
+        courseIndex: 1,
+      },
+      {
+        checkLineId: 'CL-201-2',
+        pluName: 'Bolu Mengen Kuzu İncik',
+        quantity: 2,
+        stationCode: 'Hot Grill',
+        courseIndex: 2,
+      },
+    ],
+    state: 'FIRED_TO_STATION',
+    createdAt: new Date('2026-06-15T18:10:00Z'),
+    isExperiment: false,
+    isReconstructed: false,
+  },
+  {
+    ticketId: 'TKT-202',
+    checkId: 'CHK-102',
+    tableNumber: '04 (Thermal Lounge)',
+    waiterEmployeeId: 'W-108',
+    items: [
+      {
+        checkLineId: 'CL-202-1',
+        pluName: 'Abant Alabalık Güveç',
+        quantity: 2,
+        stationCode: 'Hot Grill',
+        courseIndex: 2,
+      },
+      {
+        checkLineId: 'CL-202-2',
+        pluName: 'Ege Zeytinyağlı Enginar Kalbi',
+        quantity: 2,
+        stationCode: 'Cold Garde Manger',
+        courseIndex: 1,
+      },
+    ],
+    state: 'PREP_IN_PROGRESS',
+    createdAt: new Date('2026-06-15T18:02:00Z'),
+    isExperiment: false,
+    isReconstructed: false,
+  },
+  {
+    ticketId: 'TKT-203',
+    checkId: 'CHK-103',
+    tableNumber: 'CAB-02 (VIP Cabana)',
+    waiterEmployeeId: 'W-112',
+    items: [
+      {
+        checkLineId: 'CL-203-1',
+        pluName: 'Afyon Kaymaklı Ekmek Kadayıfı',
+        quantity: 4,
+        stationCode: 'Pastry & Thermal Bar',
+        courseIndex: 3,
+      },
+    ],
+    state: 'HOLD_COURSE',
+    createdAt: new Date('2026-06-15T17:52:00Z'),
+    isExperiment: false,
+    isReconstructed: false,
+  },
+];
+
+export const DEFAULT_BUFFET_PANS: readonly BuffetPanState[] = [
+  {
+    panId: 'PAN-GN-01',
+    foodItemName: 'Ana Sıcak (Braised Beef)',
+    panStandardType: 'GN_1_1_DEEP',
+    tareWeightKg: 1.84,
+    currentNetWeightKg: 4.2,
+    initialIssuedWeightKg: 12.0,
+    replenishmentThresholdKg: 3.0,
+  },
+  {
+    panId: 'PAN-GN-02',
+    foodItemName: 'Bolu Mengen Cevizli Erişte',
+    panStandardType: 'GN_1_1_DEEP',
+    tareWeightKg: 1.84,
+    currentNetWeightKg: 6.8,
+    initialIssuedWeightKg: 10.0,
+    replenishmentThresholdKg: 2.5,
+  },
+  {
+    panId: 'PAN-GN-03',
+    foodItemName: 'Zeytinyağlı Yaprak Sarma',
+    panStandardType: 'GN_1_2_SHALLOW',
+    tareWeightKg: 1.1,
+    currentNetWeightKg: 3.9,
+    initialIssuedWeightKg: 5.0,
+    replenishmentThresholdKg: 1.2,
+  },
+];
+
 function createInitialPosKdsStore(): LivePosKdsStore {
+  const openChecks: LivePosCheck[] = [
+    {
+      checkId: 'CHK-101',
+      tableCode: 'Table 14 (Terrace)',
+      outletCode: 'OUTLET_FNB_BAR_01',
+      sellerVkn: 'VKN_HOTEL_OPCO_01',
+      covers: 4,
+      status: 'OPEN',
+      totalTryFormatted: '900.00 TRY',
+      items: [
+        {
+          lineId: 'L-1',
+          name: 'Kıymalı Narven Pidesi',
+          quantity: 1,
+          unitPriceTry: '250.00',
+          grossTry: '250.00 TRY',
+          kdvPercent: 10,
+        },
+        {
+          lineId: 'L-2',
+          name: 'Yeni Rakı 35cl',
+          quantity: 1,
+          unitPriceTry: '650.00',
+          grossTry: '650.00 TRY',
+          kdvPercent: 20,
+        },
+      ],
+    },
+    {
+      checkId: 'CHK-102',
+      tableCode: 'Table 08 (Garden)',
+      outletCode: 'OUTLET_FNB_BAR_01',
+      sellerVkn: 'VKN_HOTEL_OPCO_01',
+      covers: 2,
+      status: 'FIRED',
+      totalTryFormatted: '500.00 TRY',
+      items: [
+        {
+          lineId: 'L-3',
+          name: 'Kıymalı Narven Pidesi',
+          quantity: 2,
+          unitPriceTry: '250.00',
+          grossTry: '500.00 TRY',
+          kdvPercent: 10,
+        },
+      ],
+    },
+  ];
+
+  const kdsTickets: LiveKdsTicket[] = [
+    {
+      ticketId: 'TKT-101',
+      checkId: 'CHK-102',
+      tableCode: 'Table 08 (Garden)',
+      courseNumber: 1,
+      station: 'KDS-HOT-LINE',
+      status: 'FIRED',
+      items: [
+        {
+          itemId: 'ITM-1',
+          name: 'Kıymalı Narven Pidesi',
+          quantity: 2,
+          courseIndex: 1,
+        },
+      ],
+    },
+    {
+      ticketId: 'TKT-102',
+      checkId: 'CHK-101',
+      tableCode: 'Table 14 (Terrace)',
+      courseNumber: 2,
+      station: 'KDS-HOT-LINE',
+      status: 'HOLD',
+      items: [
+        {
+          itemId: 'ITM-2',
+          name: 'Kuzu İncik (Lamb Shank)',
+          quantity: 2,
+          courseIndex: 2,
+        },
+      ],
+    },
+  ];
+
   return {
     revision: 1,
-    openChecks: [
-      {
-        checkId: 'CHK-101',
-        tableCode: 'Table 14 (Terrace)',
-        outletCode: 'OUTLET_FNB_BAR_01',
-        sellerVkn: 'VKN_HOTEL_OPCO_01',
-        covers: 4,
-        status: 'OPEN',
-        totalTryFormatted: '900.00 TRY',
-        items: [
-          {
-            lineId: 'L-1',
-            name: 'Kıymalı Narven Pidesi',
-            quantity: 1,
-            unitPriceTry: '250.00',
-            grossTry: '250.00 TRY',
-            kdvPercent: 10,
-          },
-          {
-            lineId: 'L-2',
-            name: 'Yeni Rakı 35cl',
-            quantity: 1,
-            unitPriceTry: '650.00',
-            grossTry: '650.00 TRY',
-            kdvPercent: 20,
-          },
-        ],
-      },
-      {
-        checkId: 'CHK-102',
-        tableCode: 'Table 08 (Garden)',
-        outletCode: 'OUTLET_FNB_BAR_01',
-        sellerVkn: 'VKN_HOTEL_OPCO_01',
-        covers: 2,
-        status: 'FIRED',
-        totalTryFormatted: '500.00 TRY',
-        items: [
-          {
-            lineId: 'L-3',
-            name: 'Kıymalı Narven Pidesi',
-            quantity: 2,
-            unitPriceTry: '250.00',
-            grossTry: '500.00 TRY',
-            kdvPercent: 10,
-          },
-        ],
-      },
-    ],
-    kdsTickets: [
-      {
-        ticketId: 'TKT-101',
-        checkId: 'CHK-102',
-        tableCode: 'Table 08 (Garden)',
-        courseNumber: 1,
-        station: 'KDS-HOT-LINE',
-        status: 'FIRED',
-        items: [
-          {
-            itemId: 'ITM-1',
-            name: 'Kıymalı Narven Pidesi',
-            quantity: 2,
-            courseIndex: 1,
-          },
-        ],
-      },
-      {
-        ticketId: 'TKT-102',
-        checkId: 'CHK-101',
-        tableCode: 'Table 14 (Terrace)',
-        courseNumber: 2,
-        station: 'KDS-HOT-LINE',
-        status: 'HOLD',
-        items: [
-          {
-            itemId: 'ITM-2',
-            name: 'Kuzu İncik (Lamb Shank)',
-            quantity: 2,
-            courseIndex: 2,
-          },
-        ],
-      },
-    ],
+    openChecks,
+    checks: openChecks,
+    kdsTickets,
+    tickets: kdsTickets,
   };
 }
 
@@ -171,7 +427,7 @@ export function resetLivePosKdsStore(tenantId: string = 'default'): LivePosKdsSt
 }
 
 // ============================================================================
-// 1. TouchPosTerminalScreen (FNB-01 & FNB-06)
+// 1. TouchPosTerminalScreen (FNB-01 & FNB-06 — 3-Pane Touch Workstation)
 // ============================================================================
 
 export interface TouchPosTerminalScreenProps {
@@ -180,12 +436,16 @@ export interface TouchPosTerminalScreenProps {
   readonly waiterBadgeId?: string;
   readonly activeTable?: string;
   readonly coverCount?: number;
+  readonly menuItems?: readonly PosMenuItemTile[];
   readonly orderLines?: readonly PosOrderLine[];
   readonly offlineFloorLimitTry?: string;
   readonly isAdultZone?: boolean;
+  readonly wristbandUid?: string;
   readonly gmp3FiscalStatus?: 'READY' | 'OFFLINE_ESCROW' | 'DISPATCHED' | 'FAILED';
   readonly splitMode?: 'SEAT' | 'ITEM' | 'NONE';
+  readonly onAddMenuItem?: (pluCode: string) => void;
   readonly onWristbandTap?: (wristbandUid: string) => void;
+  readonly onChargeToRoomFolio?: () => void;
   readonly onSplitBySeat?: () => void;
   readonly onSplitByItem?: () => void;
   readonly onPrintFiscalReceipt?: () => void;
@@ -194,18 +454,28 @@ export interface TouchPosTerminalScreenProps {
   readonly tenantId?: string;
 }
 
+const FLOOR_PLAN_TABLES = [
+  { code: 'TBL-12', label: 'TBL-12 Panorama Terrace', covers: 4, courseStatus: 'COURSE 1 FIRED', tone: 'emerald' },
+  { code: 'TBL-04', label: 'TBL-04 Thermal Lounge', covers: 2, courseStatus: 'COURSE 2 HOLD', tone: 'amber' },
+  { code: 'CAB-02', label: 'CAB-02 VIP Cabana', covers: 6, courseStatus: 'OPEN • VIP AI', tone: 'sky' },
+] as const;
+
 export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   terminalId = 'POS-TERM-01',
   waiterName = 'Ahmet Yılmaz',
   waiterBadgeId = 'W-104',
   activeTable = 'Table 14 (Terrace)',
   coverCount = 4,
-  orderLines = [],
+  menuItems = DEFAULT_POS_MENU_ITEMS,
+  orderLines = DEFAULT_POS_CHECK_LINES,
   offlineFloorLimitTry = '250.00',
   isAdultZone = true,
+  wristbandUid = 'NFC-EV3-9981-TEST',
   gmp3FiscalStatus = 'READY',
   splitMode = 'NONE',
+  onAddMenuItem,
   onWristbandTap,
+  onChargeToRoomFolio,
   onSplitBySeat,
   onSplitByItem,
   onPrintFiscalReceipt,
@@ -214,6 +484,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   tenantId,
 }) => {
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
+  const activeChecks = liveStore.openChecks ?? liveStore.checks ?? [];
+
   let subtotalAccumulator = Money.zero('TRY');
   let taxAccumulator = Money.zero('TRY');
   let grossAccumulator = Money.zero('TRY');
@@ -225,192 +497,376 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   subtotalAccumulator = grossAccumulator.subtract(taxAccumulator);
 
   return (
-    <div data-testid="fnb-01-pos-terminal" class="touch-pos-terminal-container">
-      {/* Top Bar: Terminal Telemetry, Fast Waiter Badge Tap Session, Table & Fiscal Pill */}
-      <header class="pos-top-bar">
-        <div class="pos-waiter-info">
-          <span class="badge badge-terminal">{terminalId}</span>
-          <span class="waiter-badge" data-testid="waiter-badge-id">
-            Waiter: {waiterName} ({waiterBadgeId})
-          </span>
-          <span class="table-badge" data-testid="active-table-badge">
-            {activeTable} • {coverCount} Covers
-          </span>
-        </div>
-
-        <div class="pos-fiscal-zone">
-          {/* GMP3 / ÖKC Fiscal Receipt Status Pill */}
-          <div
-            data-testid="okc-fiscal-pill"
-            class={`okc-fiscal-pill okc-status-${gmp3FiscalStatus.toLowerCase()}`}
-            data-status={gmp3FiscalStatus}
-          >
-            <span class="fiscal-dot" />
-            <span class="fiscal-label">ÖKC GMP-3: {gmp3FiscalStatus}</span>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Layout */}
-      <div class="pos-body-layout">
-        {/* Left Column: Active Check Order Lines */}
-        <div class="pos-check-panel">
-          <div class="check-header">
-            <h3>Active Check ({orderLines.length} items)</h3>
-            <div class="split-controls">
-              <button
-                type="button"
-                data-testid="split-by-seat-btn"
-                class={`btn btn-split ${splitMode === 'SEAT' ? 'active' : ''}`}
-                onClick={onSplitBySeat}
-              >
-                Split by Seat
-              </button>
-              <button
-                type="button"
-                data-testid="split-by-item-btn"
-                class={`btn btn-split ${splitMode === 'ITEM' ? 'active' : ''}`}
-                onClick={onSplitByItem}
-              >
-                Split by Item
-              </button>
-            </div>
+    <div data-testid="fnb-01-pos-terminal" class="touch-pos-terminal-container pos-workstation-layout">
+      <div data-testid="touch-pos-terminal-screen" class="space-y-4">
+        {/* Top Bar: Terminal Telemetry, Fast Waiter Badge Tap Session, Table & Fiscal Pill */}
+        <header data-testid="pos-header" class="pos-top-bar">
+          <div class="pos-waiter-info">
+            <span class="badge badge-terminal font-mono">{terminalId}</span>
+            <span class="waiter-badge badge" data-testid="waiter-badge-id">
+              Waiter: {waiterName} ({waiterBadgeId})
+            </span>
+            <span class="table-badge badge badge-blue" data-testid="active-table-badge">
+              {activeTable} • {coverCount} Covers
+            </span>
+            <button
+              type="button"
+              class="btn btn-sm btn-secondary"
+              data-action="open-badge-switch-modal"
+            >
+              🪪 F12 Fast Waiter Switch (&lt;200ms)
+            </button>
           </div>
 
-          <div class="check-lines-list">
-            {orderLines.length === 0 ? (
-              <div class="empty-lines-placeholder">Check is currently empty. Tap items to add.</div>
-            ) : (
-              orderLines.map((line) => (
-                <div key={line.lineId} class="check-line-item" data-testid={`check-line-${line.lineId}`}>
-                  <div class="line-qty">{line.quantity}x</div>
-                  <div class="line-details">
-                    <span class="line-name">{line.plu.name}</span>
-                    <span class="line-tax-cat">KDV %{line.plu.kdvPercent}</span>
-                  </div>
-                  <div class="line-gross">{line.lineGross.format()}</div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div class="check-summary-footer">
-            <div class="summary-row">
-              <span>Subtotal:</span>
-              <span>{subtotalAccumulator.format()}</span>
-            </div>
-            <div class="summary-row">
-              <span>KDV (VAT):</span>
-              <span>{taxAccumulator.format()}</span>
-            </div>
-            <div class="summary-row total-row">
-              <span>Total Gross:</span>
-              <span class="grand-total">{grossAccumulator.format()}</span>
+          <div class="pos-fiscal-zone flex items-center gap-2">
+            <span data-testid="fiscal-status-pill" class="badge badge-green font-mono">
+              🟢 GMP3 ÖKC ONLINE • TLS 1.3
+            </span>
+            {/* GMP3 / ÖKC Fiscal Receipt Status Pill */}
+            <div
+              data-testid="okc-fiscal-pill"
+              class={`okc-fiscal-pill okc-status-${gmp3FiscalStatus.toLowerCase()}`}
+              data-status={gmp3FiscalStatus}
+            >
+              <span class="fiscal-dot" />
+              <span class="fiscal-label">ÖKC GMP-3: {gmp3FiscalStatus}</span>
             </div>
           </div>
-        </div>
+        </header>
 
-        {/* Right Column: NFC Wristband Tap-to-Pay Panel & Actions */}
-        <div class="pos-action-panel">
-          {/* NFC Wristband Tap-to-Pay Panel */}
-          <div data-testid="nfc-wristband-panel" class="nfc-wristband-panel">
-            <div class="wristband-header">
-              <span class="nfc-icon">🛈</span>
-              <h4>MIFARE DESFire EV3 Tap-to-Pay</h4>
-            </div>
-
-            <div class="wristband-telemetry">
-              <div class="telemetry-item">
-                <span class="label">Offline Floor Limit:</span>
-                <span class="val font-mono">{offlineFloorLimitTry} TRY</span>
+        {/* Pane 1 (Top Strip): Floor Table Map & Active Live Checks Strip */}
+        <section
+          data-testid="pos-terminal-live-checks"
+          class="pos-live-checks-section"
+        >
+          <div data-testid="pos-live-checks-section" class="space-y-3">
+            <div class="pos-live-checks-header">
+              <div>
+                <h4 class="text-sm font-bold text-slate-100">
+                  Floor Table Plan &amp; Live Active Checks (Revision: {liveStore.revision})
+                </h4>
+                <p class="text-xs text-slate-400">
+                  Tap any table or live check to fire next course to kitchen KDS or settle to Multi-VKN Room Folio
+                </p>
               </div>
-              <div class="telemetry-item">
-                <span class="label">Zone Age Policy:</span>
-                <span
-                  class={`badge ${isAdultZone ? 'badge-adult' : 'badge-family'}`}
-                  data-testid="zone-age-badge"
-                >
-                  {isAdultZone ? 'TAPDK 18+ Zone' : 'Family / All-Ages Zone'}
+              <div class="flex items-center gap-2">
+                {FLOOR_PLAN_TABLES.map((tbl) => (
+                  <span key={tbl.code} class={`badge badge-${tbl.tone === 'emerald' ? 'green' : tbl.tone === 'amber' ? 'amber' : 'blue'} font-mono`}>
+                    {tbl.label} ({tbl.covers}p • {tbl.courseStatus})
+                  </span>
+                ))}
+                <span class="badge badge-checks-count font-mono">
+                  {activeChecks.length} checks active
                 </span>
               </div>
             </div>
 
-            <div class="tap-target-area" onClick={() => onWristbandTap?.('NFC-EV3-9981-TEST')}>
-              <p class="tap-hint">Tap guest NFC wristband to settle or charge to room folio</p>
-              <button
-                type="button"
-                data-testid="simulate-wristband-tap-btn"
-                class="btn btn-nfc-tap"
-                onClick={() => onWristbandTap?.('NFC-EV3-9981-TEST')}
-              >
-                Simulate Wristband Tap
-              </button>
+            <div data-testid="pos-live-checks-list" class="pos-live-checks-grid">
+              {activeChecks.map((chk) => (
+                <div
+                  key={chk.checkId}
+                  class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
+                  data-testid={`live-check-${chk.checkId}`}
+                >
+                  <div data-testid={`live-pos-check-${chk.checkId}`} class="space-y-2">
+                    <div class="chk-hdr flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="chk-id font-mono font-bold text-sky-400">{chk.checkId}</span>
+                        <span class="chk-table font-semibold text-slate-100">{chk.tableCode}</span>
+                      </div>
+                      <span
+                        data-testid={`live-check-status-${chk.checkId}`}
+                        class={`badge chk-status-badge status-${chk.status.toLowerCase()}`}
+                      >
+                        {chk.status}
+                      </span>
+                    </div>
+
+                    <div class="chk-meta flex items-center justify-between text-xs text-slate-300">
+                      <span class="chk-covers">{chk.covers} Covers • [{chk.outletCode}]</span>
+                      <span class="chk-vkn font-mono text-slate-400">VKN: {chk.sellerVkn}</span>
+                      <span class="chk-total font-mono font-bold text-emerald-400">{chk.totalTryFormatted}</span>
+                    </div>
+
+                    <div class="chk-items-preview flex flex-wrap gap-1.5">
+                      {chk.items.map((it) => (
+                        <span key={it.lineId} class="chk-item-pill badge font-mono">
+                          {it.quantity}x {it.name} ({it.grossTry})
+                        </span>
+                      ))}
+                    </div>
+
+                    <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-highlight flex-1"
+                        data-action="pos-fire-course"
+                        data-check-id={chk.checkId}
+                        data-table-code={chk.tableCode}
+                        data-course="2"
+                        data-course-number="2"
+                      >
+                        🔥 Fire Next Course
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-book-slot flex-1"
+                        data-action="pos-settle-check"
+                        data-check-id={chk.checkId}
+                        data-room="101"
+                        data-room-number="101"
+                        data-tender-type="ROOM_CHARGE"
+                      >
+                        🏨 Settle to Room Folio
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3-Pane Touch Workstation Main Grid: Touch Menu Tiles (Left/Center) + Active Check & NFC Panel (Right) */}
+        <div class="pos-body-layout pos-main-grid">
+          {/* Pane 2: Touch PLU Menu Tile Grid */}
+          <div class="pos-action-panel">
+            <div class="check-header">
+              <div>
+                <h3 class="text-sm font-bold text-slate-100">Touch PLU Menu Grid (Statutory KDV &amp; Course Pacing)</h3>
+                <p class="text-xs text-slate-400">1-Tap PLU entry with automatic KDV (1% / 10% / 20%) &amp; TAPDK Zone Guard</p>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <span class="badge badge-blue">All F&amp;B</span>
+                <span class="badge">Anatolian Grill</span>
+                <span class="badge">Thermal Detox &amp; Spa</span>
+                <span class="badge">Desserts &amp; Tea</span>
+              </div>
+            </div>
+
+            <div data-testid="pos-menu-grid" class="pos-menu-grid">
+              {menuItems.map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  data-testid={`pos-menu-item-${item.code}`}
+                  class="pos-menu-tile text-left"
+                  data-action="pos-add-item"
+                  data-item-name={item.name}
+                  data-price={item.priceTry}
+                  data-price-try={item.priceTry}
+                  data-course={String(item.courseNumber)}
+                  onClick={() => onAddMenuItem?.(item.code)}
+                >
+                  <div class="flex items-center justify-between gap-1 w-full">
+                    <span class="badge badge-blue font-mono">COURSE {item.courseNumber}</span>
+                    <span class={`badge font-mono ${item.kdvPercent === 20 ? 'badge-amber' : 'badge-green'}`}>
+                      {item.kdvPercent}% KDV
+                    </span>
+                  </div>
+                  <div class="font-bold text-slate-100 text-sm mt-1">{item.name}</div>
+                  <div class="flex items-center justify-between w-full mt-2 pt-1.5 border-t border-slate-700/60">
+                    <span class="text-xs text-slate-400 font-mono">{item.code}</span>
+                    <span class="font-mono font-bold text-emerald-400">{item.priceTry} TRY</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {/* Interactive Course Fire Bar */}
+            <div class="p-3 bg-slate-900 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-2">
+              <span class="text-xs font-bold uppercase text-slate-300">Course Pacing Dispatch:</span>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-highlight"
+                  data-action="pos-fire-course"
+                  data-check-id="CHK-101"
+                  data-course="1"
+                  data-course-number="1"
+                >
+                  🔥 Fire Course 1 (Starters)
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-highlight"
+                  data-action="pos-fire-course"
+                  data-check-id="CHK-101"
+                  data-course="2"
+                  data-course-number="2"
+                >
+                  🔥 Fire Course 2 (Mains)
+                </button>
+                <button
+                  type="button"
+                   data-testid="pos-send-order-btn"
+                  class="btn btn-sm btn-action-fire"
+                  data-action="pos-fire-course"
+                  data-check-id="CHK-101"
+                  data-course="1"
+                  onClick={onSendOrder}
+                >
+                  Fire to Kitchen (KDS)
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* POS Action Buttons */}
-          <div class="pos-action-buttons">
-            <button
-              type="button"
-              data-testid="pos-send-order-btn"
-              class="btn btn-action-fire"
-              onClick={onSendOrder}
-            >
-              Fire to Kitchen (KDS)
-            </button>
-            <button
-              type="button"
-              data-testid="pos-print-fiscal-btn"
-              class="btn btn-action-fiscal"
-              onClick={onPrintFiscalReceipt}
-            >
-              Print ÖKC Fiscal Slip
-            </button>
+          {/* Pane 3: Active Check Bill, Seat Split & MIFARE Wristband Panel */}
+          <div class="space-y-4">
+            <div data-testid="pos-check-panel" class="pos-check-panel">
+              <div class="check-header">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-100">Active Check ({orderLines.length} items)</h3>
+                  <span class="text-xs text-slate-400 font-mono">{activeTable} • Seller VKN: VKN_HOTEL_OPCO_01</span>
+                </div>
+                <div class="split-controls">
+                  <button
+                    type="button"
+                    data-testid="split-by-seat-btn"
+                    class={`btn btn-sm btn-split ${splitMode === 'SEAT' ? 'btn-primary active' : 'btn-secondary'}`}
+                    onClick={onSplitBySeat}
+                  >
+                    Split by Seat
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="split-by-item-btn"
+                    class={`btn btn-sm btn-split ${splitMode === 'ITEM' ? 'btn-primary active' : 'btn-secondary'}`}
+                    onClick={onSplitByItem}
+                  >
+                    Split by Item
+                  </button>
+                </div>
+              </div>
+
+              <div class="check-lines-list">
+                {orderLines.length === 0 ? (
+                  <div class="empty-lines-placeholder">Check is currently empty. Tap items to add.</div>
+                ) : (
+                  orderLines.map((line, idx) => (
+                    <div
+                      key={line.lineId}
+                      data-testid={`pos-check-line-${idx}`}
+                      class="check-line-item"
+                    >
+                      <div
+                        data-testid={`check-line-${line.lineId}`}
+                        class="flex items-center justify-between w-full gap-2"
+                      >
+                        <div class="flex items-center gap-2">
+                          <span class="line-qty badge badge-blue font-mono">{line.quantity}x</span>
+                          <div class="line-details flex flex-col">
+                            <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
+                            <span class="line-tax-cat text-xs text-slate-400 font-mono">
+                              {line.plu.code} • KDV %{line.plu.kdvPercent}
+                            </span>
+                          </div>
+                        </div>
+                        <div class="line-gross font-mono font-bold text-emerald-400">
+                          {line.lineGross.format()}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div class="check-summary-footer">
+                <div class="summary-row">
+                  <span>Subtotal (Net Matrah):</span>
+                  <span class="font-mono">{subtotalAccumulator.format()}</span>
+                </div>
+                <div class="summary-row">
+                  <span>KDV (10% / 20% VAT):</span>
+                  <span class="font-mono">{taxAccumulator.format()}</span>
+                </div>
+                <div class="summary-row total-row">
+                  <span>Total Gross:</span>
+                  <span data-testid="pos-check-total" class="grand-total font-mono">
+                    {grossAccumulator.format()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* NFC Wristband Tap-to-Pay & Fiscal Settlement Panel */}
+            <div data-testid="nfc-wristband-panel" class="nfc-wristband-panel">
+              <div class="wristband-header flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="nfc-icon text-sky-400 font-bold">📶</span>
+                  <h4 class="text-sm font-bold text-slate-100">MIFARE DESFire EV3 Wristband Tap-to-Pay</h4>
+                </div>
+                <span data-testid="nfc-wristband-uid" class="badge badge-blue font-mono">
+                  {wristbandUid}
+                </span>
+              </div>
+
+              <div class="wristband-telemetry grid grid-cols-2 gap-2 text-xs">
+                <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
+                  <span class="label block text-slate-400">Offline Floor Limit:</span>
+                  <span class="val font-mono font-bold text-emerald-400">{offlineFloorLimitTry} TRY</span>
+                </div>
+                <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
+                  <span class="label block text-slate-400">Zone Age Policy:</span>
+                  <span
+                    class={`badge ${isAdultZone ? 'badge-amber' : 'badge-green'}`}
+                    data-testid="zone-age-badge"
+                  >
+                    {isAdultZone ? 'TAPDK 18+ Zone' : 'Family / All-Ages Zone'}
+                  </span>
+                </div>
+              </div>
+
+              <div class="tap-target-area" onClick={() => onWristbandTap?.(wristbandUid)}>
+                <p class="tap-hint text-xs text-slate-300">
+                  Tap guest MIFARE NFC wristband to settle check or route to Multi-VKN Room Folio
+                </p>
+                <div class="flex flex-wrap justify-center gap-2 w-full">
+                  <button
+                    type="button"
+                    data-testid="simulate-wristband-tap-btn"
+                    class="btn btn-sm btn-secondary"
+                    onClick={() => onWristbandTap?.(wristbandUid)}
+                  >
+                    Simulate Wristband Tap
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="nfc-charge-folio-btn"
+                    class="btn btn-sm btn-book-slot"
+                    data-action="pos-settle-check"
+                    data-check-id="CHK-101"
+                    data-room="101"
+                    data-wristband-id={wristbandUid}
+                    data-tender-type="ROOM_CHARGE"
+                    onClick={() => {
+                      onChargeToRoomFolio?.();
+                      onWristbandTap?.(wristbandUid);
+                    }}
+                  >
+                    💳 Charge to Room Folio (101)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pos-print-fiscal-btn"
+                    class="btn btn-sm btn-action-fiscal"
+                    onClick={onPrintFiscalReceipt}
+                  >
+                    🧾 Print ÖKC Fiscal Slip
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      {/* Live Telemetry & Active Checks Section */}
-      <section data-testid="pos-terminal-live-checks" class="pos-live-checks-section">
-        <div class="pos-live-checks-header">
-          <h4>Live Active Checks &amp; Telemetry (Revision: {liveStore.revision})</h4>
-          <span class="badge badge-checks-count font-mono">{liveStore.openChecks.length} checks active</span>
-        </div>
-        <div class="pos-live-checks-grid">
-          {liveStore.openChecks.map((chk) => (
-            <div
-              key={chk.checkId}
-              class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
-              data-testid={`live-check-${chk.checkId}`}
-            >
-              <div class="chk-hdr">
-                <span class="chk-id font-mono font-bold">{chk.checkId}</span>
-                <span class="chk-table">{chk.tableCode}</span>
-                <span class="chk-outlet font-mono">[{chk.outletCode}]</span>
-                <span class={`badge chk-status-badge status-${chk.status.toLowerCase()}`}>{chk.status}</span>
-              </div>
-              <div class="chk-meta">
-                <span class="chk-covers">{chk.covers} Covers</span>
-                <span class="chk-vkn font-mono">VKN: {chk.sellerVkn}</span>
-                <span class="chk-total font-mono font-bold">{chk.totalTryFormatted}</span>
-              </div>
-              <div class="chk-items-preview">
-                {chk.items.map((it) => (
-                  <span key={it.lineId} class="chk-item-pill">
-                    {it.quantity}x {it.name} ({it.grossTry})
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
     </div>
   );
 };
 
 // ============================================================================
-// 2. CoursePacedKdsScreen (FNB-02 & FNB-04)
+// 2. CoursePacedKdsScreen (FNB-02 & FNB-04 — Kitchen Expediter Wall)
 // ============================================================================
 
 export interface EightySixItem {
@@ -439,172 +895,241 @@ export interface CoursePacedKdsScreenProps {
 
 export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   stationCode = 'KDS-HOT-LINE',
-  tickets = [],
+  tickets = DEFAULT_KDS_TICKETS,
   eightySixItems = [
     { pluName: 'Kuzu İncik (Lamb Shank)', remainingPortions: 3 },
     { pluName: 'Levrek Buğulama', remainingPortions: 0 },
   ],
-  buffetPans = [],
+  buffetPans = DEFAULT_BUFFET_PANS,
   turnstileHeadcount = 214,
   onBumpTicket,
   liveState,
   tenantId,
 }) => {
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
+  const liveTickets = liveStore.kdsTickets ?? liveStore.tickets ?? [];
+
   return (
     <div data-testid="fnb-02-kds-board" class="kds-board-container">
-      {/* KDS Header with Station Code & 86'd Item Countdown Bar */}
-      <header class="kds-header">
-        <div class="station-meta">
-          <span class="station-badge" data-testid="kds-station-badge">
-            Station: {stationCode}
-          </span>
-          <span class="active-tickets-counter">
-            Active Tickets: {tickets.length}
-          </span>
-        </div>
-
-        {/* 86'd Item Countdown Bar */}
-        <div data-testid="eighty-six-item-bar" class="eighty-six-bar">
-          <span class="eighty-six-title">86'D / LOW STOCK ALERT:</span>
-          {eightySixItems.map((item, idx) => (
-            <span
-              key={`86-${idx}`}
-              class={`eighty-six-pill ${item.remainingPortions === 0 ? 'depleted' : 'low'}`}
-              data-testid={`86-item-${idx}`}
-            >
-              {item.pluName}: {item.remainingPortions} left
+      <div data-testid="course-paced-kds-screen" class="space-y-4">
+        {/* KDS Header with Station Filter Pills & 86'd Item Countdown Bar */}
+        <header data-testid="kds-header" class="kds-header">
+          <div class="station-meta">
+            <span class="station-badge badge badge-blue font-mono" data-testid="kds-station-badge">
+              Station: {stationCode}
             </span>
-          ))}
-        </div>
-      </header>
-
-      {/* Main KDS Grid: Course-Paced Tickets */}
-      <div class="kds-tickets-grid">
-        {tickets.length === 0 ? (
-          <div class="kds-empty-placeholder">No pending tickets fired for this station.</div>
-        ) : (
-          tickets.map((ticket) => {
-            const courseLabels = ['STARTER', 'MAIN', 'DESSERT'];
-            return (
-              <div
-                key={ticket.ticketId}
-                data-testid={`kds-ticket-${ticket.ticketId}`}
-                class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
-              >
-                <div class="ticket-top">
-                  <span class="ticket-table">Table {ticket.tableNumber}</span>
-                  <span class="ticket-id font-mono">#{ticket.ticketId.slice(-6)}</span>
-                  {/* SLA countdown badge */}
-                  <span
-                    data-testid={`sla-badge-${ticket.ticketId}`}
-                    class="sla-countdown-badge"
-                  >
-                    SLA: 08:30
-                  </span>
-                </div>
-
-                <div class="ticket-state-pill">
-                  Status: {ticket.state}
-                </div>
-
-                <div class="ticket-items-list">
-                  {ticket.items.map((it, idx) => {
-                    const courseName =
-                      courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
-                      'MAIN';
-                    return (
-                      <div key={`item-${idx}`} class="ticket-item-row">
-                        <span class="item-course-badge">{courseName}</span>
-                        <span class="item-qty">{it.quantity}x</span>
-                        <span class="item-name">{it.pluName}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div class="ticket-footer">
-                  {/* Ticket Bump Button */}
-                  <button
-                    type="button"
-                    data-testid={`kds-bump-btn-${ticket.ticketId}`}
-                    class="btn btn-kds-bump"
-                    onClick={() => onBumpTicket?.(ticket.ticketId)}
-                  >
-                    BUMP TICKET
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Live KDS Expediter Queue & Kitchen Tickets Section */}
-      <section data-testid="kds-screen-live-tickets" class="kds-live-tickets-section">
-        <div class="kds-live-tickets-header">
-          <h4>Live KDS Tickets &amp; Expediter Telemetry (Revision: {liveStore.revision})</h4>
-          <span class="badge badge-tickets-count font-mono">{liveStore.kdsTickets.length} tickets on board</span>
-        </div>
-        <div class="kds-live-tickets-grid">
-          {liveStore.kdsTickets.map((tkt) => (
-            <div
-              key={tkt.ticketId}
-              class={`kds-live-ticket-card status-${tkt.status.toLowerCase()}`}
-              data-testid={`live-ticket-${tkt.ticketId}`}
-            >
-              <div class="tkt-hdr">
-                <span class="tkt-id font-mono font-bold">#{tkt.ticketId}</span>
-                <span class="tkt-chk font-mono">Check: {tkt.checkId}</span>
-                <span class="tkt-tbl">{tkt.tableCode}</span>
-                <span class="tkt-station font-mono">Station: {tkt.station}</span>
-                <span class="badge tkt-course-badge">Course #{tkt.courseNumber}</span>
-                <span class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}>{tkt.status}</span>
-              </div>
-              <div class="tkt-items-preview">
-                {tkt.items.map((it, idx) => (
-                  <span key={it.itemId || `it-${idx}`} class="tkt-item-pill">
-                    {it.quantity}x {it.name}
-                  </span>
-                ))}
-              </div>
+            <span class="active-tickets-counter badge font-mono">
+              Active Tickets: {tickets.length}
+            </span>
+            <div class="flex flex-wrap gap-1.5">
+              <span class="badge badge-blue">All Stations</span>
+              <span class="badge">Hot Grill</span>
+              <span class="badge">Cold Garde Manger</span>
+              <span class="badge">Pastry &amp; Thermal Bar</span>
             </div>
-          ))}
-        </div>
-      </section>
+          </div>
 
-      {/* Open-Buffet Tray Depletion & Turnstile Headcount Widget (FNB-04) */}
-      <footer data-testid="fnb-04-buffet-monitor" class="buffet-monitor-widget">
-        <div class="buffet-widget-header">
-          <h4>FNB-04 Open-Buffet Pan Depletion & Turnstile Pacing</h4>
-          <span data-testid="turnstile-headcount-badge" class="headcount-badge">
-            Turnstile Headcount: {turnstileHeadcount} Guests
-          </span>
-        </div>
-
-        <div class="buffet-pans-tray">
-          {buffetPans.length === 0 ? (
-            <div class="pan-telemetry-item">
-              <span class="pan-name">Ana Sıcak (Braised Beef)</span>
-              <span class="pan-type">GN 1/1 DEEP</span>
-              <span class="pan-status">Net: 4.2 kg / 12 kg (35% remaining)</span>
-              <span class="pan-recommendation badge badge-amber">
-                M03: Switch to Shallow GN 1/2 in 18 min
-              </span>
-            </div>
-          ) : (
-            buffetPans.map((pan) => (
-              <div key={pan.panId} class="pan-telemetry-item">
-                <span class="pan-name">{pan.foodItemName}</span>
-                <span class="pan-type">{pan.panStandardType}</span>
-                <span class="pan-status">
-                  Net: {pan.currentNetWeightKg} kg / {pan.initialIssuedWeightKg} kg
+          {/* 86'd Item Countdown Bar */}
+          <div data-testid="eighty-six-item-bar" class="eighty-six-bar">
+            <div data-testid="eighty-six-bar" class="eighty-six-bar">
+              <span class="eighty-six-title text-xs font-bold text-rose-400">86&apos;D / LOW STOCK ALERT:</span>
+              {eightySixItems.map((item, idx) => (
+                <span
+                  key={`86-${idx}`}
+                  class={`eighty-six-pill ${item.remainingPortions === 0 ? 'depleted' : 'low'}`}
+                  data-testid={`86-item-${idx}`}
+                >
+                  <span data-testid={`eighty-six-item-${idx}`}>
+                    {item.pluName}: {item.remainingPortions} left
+                  </span>
                 </span>
-              </div>
-            ))
+              ))}
+            </div>
+          </div>
+        </header>
+
+        {/* Main KDS Grid: High-Contrast Course-Paced Ticket Cards */}
+        <div data-testid="kds-tickets-grid" class="kds-tickets-grid">
+          {tickets.length === 0 ? (
+            <div class="kds-empty-placeholder">No pending tickets fired for this station.</div>
+          ) : (
+            tickets.map((ticket, tIdx) => {
+              const courseLabels = ['STARTER', 'MAIN', 'DESSERT'];
+              const slaStatus =
+                ticket.state === 'HOLD_COURSE'
+                  ? 'BREACHED'
+                  : ticket.state === 'PREP_IN_PROGRESS' || tIdx === 1
+                    ? 'WARNING'
+                    : 'ON_TIME';
+              const slaBadgeClass =
+                slaStatus === 'ON_TIME'
+                  ? 'badge-green'
+                  : slaStatus === 'WARNING'
+                    ? 'badge-amber'
+                    : 'badge-red';
+              const pacingLabel = ticket.state === 'HOLD_COURSE' ? 'HOLD' : 'FIRED';
+
+              return (
+                <div
+                  key={ticket.ticketId}
+                  data-testid={`kds-ticket-${ticket.ticketId}`}
+                  class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
+                >
+                  <div class="ticket-top flex items-center justify-between gap-2">
+                    <span class="ticket-table font-bold text-slate-100">Table {ticket.tableNumber}</span>
+                    <span class="ticket-id font-mono text-xs text-sky-400">#{ticket.ticketId.slice(-6)}</span>
+                    {/* SLA countdown badge */}
+                    <span
+                      data-testid={`sla-badge-${ticket.ticketId}`}
+                      class={`sla-countdown-badge badge font-mono ${slaBadgeClass}`}
+                    >
+                      <span data-testid={`kds-sla-badge-${ticket.ticketId}`}>
+                        SLA: 08:30 ({slaStatus})
+                      </span>
+                    </span>
+                  </div>
+
+                  <div class="ticket-state-pill flex items-center justify-between text-xs">
+                    <span class="font-mono text-slate-300">Status: {ticket.state}</span>
+                    <span class={`badge font-mono ${pacingLabel === 'FIRED' ? 'badge-green' : 'badge-amber'}`}>
+                      {pacingLabel}
+                    </span>
+                  </div>
+
+                  <div class="ticket-items-list space-y-1.5">
+                    {ticket.items.map((it, idx) => {
+                      const courseName =
+                        courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
+                        'MAIN';
+                      return (
+                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-1.5 bg-slate-900/80 rounded border border-slate-800">
+                          <div class="flex items-center gap-2">
+                            <span class="item-course-badge badge badge-blue font-mono">{courseName}</span>
+                            <span class="item-qty font-mono font-bold text-emerald-400">{it.quantity}x</span>
+                            <span class="item-name font-medium text-slate-100">{it.pluName}</span>
+                          </div>
+                          <span class="text-xs font-mono text-slate-400">{it.stationCode}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div class="ticket-footer pt-2">
+                    {/* Ticket Bump Button */}
+                    <button
+                      type="button"
+                      data-testid={`kds-bump-btn-${ticket.ticketId}`}
+                      data-action="kds-bump-ticket"
+                      data-ticket-id={ticket.ticketId}
+                      class="btn btn-primary btn-kds-bump w-full"
+                      onClick={() => onBumpTicket?.(ticket.ticketId)}
+                    >
+                      ✓ BUMP TICKET
+                    </button>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
-      </footer>
+
+        {/* Live KDS Expediter Queue & Kitchen Tickets Section */}
+        <section data-testid="kds-screen-live-tickets" class="kds-live-tickets-section">
+          <div data-testid="kds-live-tickets-section" class="space-y-3">
+            <div class="kds-live-tickets-header">
+              <h4 class="text-sm font-bold text-slate-100">
+                Live KDS Tickets &amp; Expediter Telemetry (Revision: {liveStore.revision})
+              </h4>
+              <span class="badge badge-tickets-count font-mono">{liveTickets.length} tickets on board</span>
+            </div>
+            <div data-testid="kds-live-tickets-list" class="kds-live-tickets-grid">
+              {liveTickets.map((tkt) => (
+                <div
+                  key={tkt.ticketId}
+                  class={`kds-live-ticket-card status-${tkt.status.toLowerCase()}`}
+                  data-testid={`live-ticket-${tkt.ticketId}`}
+                >
+                  <div data-testid={`live-kds-ticket-${tkt.ticketId}`} class="space-y-2">
+                    <div class="tkt-hdr flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="tkt-id font-mono font-bold text-sky-400">#{tkt.ticketId}</span>
+                        <span class="tkt-tbl font-semibold text-slate-100">{tkt.tableCode}</span>
+                      </div>
+                      <span
+                        data-testid={`live-kds-status-${tkt.ticketId}`}
+                        class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}
+                      >
+                        {tkt.status}
+                      </span>
+                    </div>
+                    <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                      <span class="tkt-chk">Check: {tkt.checkId}</span>
+                      <span class="tkt-station">Station: {tkt.station}</span>
+                      <span class="badge tkt-course-badge">Course #{tkt.courseNumber}</span>
+                    </div>
+                    <div class="tkt-items-preview flex flex-wrap gap-1.5">
+                      {tkt.items.map((it, idx) => (
+                        <span key={it.itemId || `it-${idx}`} class="tkt-item-pill badge font-mono">
+                          {it.quantity}x {it.name}
+                        </span>
+                      ))}
+                    </div>
+                    <div class="pt-2 border-t border-slate-800">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-primary w-full"
+                        data-action="kds-bump-ticket"
+                        data-ticket-id={tkt.ticketId}
+                        data-station={tkt.station}
+                      >
+                        ✓ BUMP TICKET ({tkt.ticketId})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Open-Buffet Tray Depletion & Turnstile Headcount Widget (FNB-04) */}
+        <footer data-testid="fnb-04-buffet-monitor" class="buffet-monitor-widget">
+          <div data-testid="buffet-monitor-widget" class="space-y-3">
+            <div class="buffet-widget-header">
+              <div>
+                <h4 class="text-sm font-bold text-slate-100">FNB-04 Open-Buffet Pan Depletion &amp; Turnstile Pacing</h4>
+                <p class="text-xs text-slate-400">Real-Time GN 1/1 Load-Cell Telemetry &amp; M03 Shallow GN 1/2 Waste-Reduction Optimizer</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="pan-recommendation badge badge-amber">
+                  M03: Switch to Shallow GN 1/2 in 18 min
+                </span>
+                <span data-testid="turnstile-headcount-badge" class="headcount-badge badge badge-blue font-mono">
+                  Turnstile Headcount: {turnstileHeadcount} Guests
+                </span>
+              </div>
+            </div>
+
+            <div class="buffet-pans-tray grid grid-cols-1 md:grid-cols-3 gap-3">
+              {buffetPans.map((pan) => (
+                <div
+                  key={pan.panId}
+                  data-testid={`buffet-pan-${pan.panId}`}
+                  class="pan-telemetry-item p-3 bg-slate-900 rounded-lg border border-slate-800 flex flex-col gap-1"
+                >
+                  <div class="flex items-center justify-between">
+                    <span class="pan-name font-bold text-slate-100">{pan.foodItemName}</span>
+                    <span class="pan-type badge font-mono">{pan.panStandardType}</span>
+                  </div>
+                  <span class="pan-status text-xs font-mono text-emerald-400">
+                    Net: {pan.currentNetWeightKg} kg / {pan.initialIssuedWeightKg} kg
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 };

@@ -3,9 +3,10 @@
  *
  * Implements:
  * - MaidRoomTurnoverScreen (OPS-02, M-HK-01): Offline-first Maid Room Turnover,
- *   Effort-Credit badge, Minibar quick-tap logger (OPS-03), and offline mutation queue counter.
+ *   Shift Effort-Credit Progress Card, 2.5x Lock-Off Villa Multiplier,
+ *   Minibar quick-tap logger (OPS-03), and HLC offline mutation queue counter.
  * - ValetAndPoolPlantScreen (PMS-08, OPS-05, SPA-06): Bellboy/Valet QR Custody & Vehicle Retrieval,
- *   and Thermal Pool Plant Telemetry & Backwash Safety Interlock alert.
+ *   and Thermal Pool Plant Telemetry & Industrial Backwash Safety Interlock alert.
  */
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
@@ -15,11 +16,11 @@ void Fragment;
 export type StaffMobileNode = VNode;
 
 // ============================================================================
-// 0. Live In-Memory Staff Mobile State Store
+// 0. Live In-Memory Staff Mobile State Store & Default Fixtures
 // ============================================================================
 
 export type StaffHkCondition = 'DIRTY' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'INSPECTED';
-export type StaffValetStatus = 'PARKED' | 'REQUESTED' | 'DELIVERED';
+export type StaffValetStatus = 'PARKED' | 'REQUESTED' | 'RETRIEVING' | 'DELIVERED';
 
 export interface LiveRoomTurnover {
   roomNumber: string;
@@ -58,6 +59,233 @@ export interface LiveStaffMobileStore {
   valetTickets: LiveValetTicket[];
   revision: number;
 }
+
+export interface TurnoverRoomCard {
+  readonly unitCode: string;
+  readonly roomNumber: string;
+  readonly unitType: string;
+  readonly blockCode: string;
+  readonly hkCondition: StaffHkCondition;
+  readonly foStatus: 'DUE_IN' | 'VACANT' | 'CHECKED_OUT' | 'OCCUPIED_STAYOVER';
+  readonly guestEta: string;
+  readonly vipTier?: string;
+  readonly effortCredits: string;
+  readonly isLockOffVilla?: boolean;
+  readonly nextCondition: StaffHkCondition;
+  readonly nextStageLabel: string;
+}
+
+export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[] = [
+  {
+    unitCode: '304',
+    roomNumber: 'Room 304 (Deluxe Thermal)',
+    unitType: 'Deluxe Thermal Suite',
+    blockCode: 'BLOCK-B2',
+    hkCondition: 'CLEANING_IN_PROGRESS',
+    foStatus: 'DUE_IN',
+    guestEta: 'ETA 14:00 • Queue-Room Priority',
+    vipTier: 'VIP PLATINUM',
+    effortCredits: '2.5',
+    isLockOffVilla: true,
+    nextCondition: 'INSPECTED',
+    nextStageLabel: '✓ Mark INSPECTED & Release Queue-Room',
+  },
+  {
+    unitCode: '305',
+    roomNumber: 'Room 305 (Thermal Suite)',
+    unitType: 'Family Thermal Lock-Off',
+    blockCode: 'BLOCK-B2',
+    hkCondition: 'DIRTY',
+    foStatus: 'CHECKED_OUT',
+    guestEta: 'ETA 15:30 • Deep Linen Turnover',
+    vipTier: 'DEVREMÜLK OWNER',
+    effortCredits: '2.5',
+    isLockOffVilla: true,
+    nextCondition: 'CLEAN',
+    nextStageLabel: '🧹 Advance to CLEAN (Linen Kit Verified)',
+  },
+  {
+    unitCode: '101',
+    roomNumber: '101',
+    unitType: 'Forest View Twin',
+    blockCode: 'BLOCK-A1',
+    hkCondition: 'CLEAN',
+    foStatus: 'VACANT',
+    guestEta: 'Ready for Supervisor Inspection',
+    effortCredits: '1.0',
+    isLockOffVilla: false,
+    nextCondition: 'INSPECTED',
+    nextStageLabel: '★ Approve INSPECTED (Activate Kale Key)',
+  },
+];
+
+export interface MinibarItemDisplay {
+  readonly itemCode: string;
+  readonly sku?: string;
+  readonly name: string;
+  readonly count: number;
+  readonly itemPriceTry: string;
+  readonly priceTry?: string;
+  readonly category?: string;
+}
+
+export const DEFAULT_MINIBAR_ITEMS: readonly MinibarItemDisplay[] = [
+  {
+    itemCode: 'MB-WATER',
+    sku: 'MB-WATER',
+    name: 'Doğal Kaynak Suyu 0.5L',
+    count: 2,
+    itemPriceTry: '35.00',
+    priceTry: '35.00',
+    category: 'WATER',
+  },
+  {
+    itemCode: 'MB-SODA',
+    sku: 'MB-SODA',
+    name: 'Kızılay Maden Suyu',
+    count: 1,
+    itemPriceTry: '45.00',
+    priceTry: '45.00',
+    category: 'MINERAL',
+  },
+  {
+    itemCode: 'MB-NUTS',
+    sku: 'MB-NUTS',
+    name: 'Karışık Kuruyemiş',
+    count: 0,
+    itemPriceTry: '120.00',
+    priceTry: '120.00',
+    category: 'SNACK',
+  },
+  {
+    itemCode: 'MB-CHOC',
+    sku: 'MB-CHOC',
+    name: 'Artisan Çikolata',
+    count: 0,
+    itemPriceTry: '95.00',
+    priceTry: '95.00',
+    category: 'ARTISAN',
+  },
+  {
+    itemCode: 'MB-JUICE',
+    sku: 'MB-JUICE',
+    name: 'Soğuk Sıkım Nar Suyu',
+    count: 0,
+    itemPriceTry: '110.00',
+    priceTry: '110.00',
+    category: 'DETOX',
+  },
+  {
+    itemCode: 'MB-HERBAL',
+    sku: 'MB-HERBAL',
+    name: 'Bolu Ihlamur & Adaçayı Kiti',
+    count: 1,
+    itemPriceTry: '85.00',
+    priceTry: '85.00',
+    category: 'THERMAL',
+  },
+];
+
+export interface ValetVehicleRecord {
+  readonly ticketId: string;
+  readonly ticketCode?: string;
+  readonly licensePlate: string;
+  readonly guestName: string;
+  readonly roomNumber: string;
+  readonly parkingBay: string;
+  readonly status: 'PARKED' | 'RETRIEVING' | 'READY_AT_CURB';
+}
+
+export const DEFAULT_VALET_TICKETS: readonly ValetVehicleRecord[] = [
+  {
+    ticketId: 'VALET-101',
+    ticketCode: 'VALET-101',
+    licensePlate: '34 VR 8812',
+    guestName: 'Mehmet Demir',
+    roomNumber: 'Villa 12',
+    parkingBay: 'B-14 (Covered)',
+    status: 'PARKED',
+  },
+  {
+    ticketId: 'VALET-102',
+    ticketCode: 'VALET-102',
+    licensePlate: '06 ANK 900',
+    guestName: 'Selin Yıldız',
+    roomNumber: 'Suite 204',
+    parkingBay: 'A-02 (EV Charger)',
+    status: 'RETRIEVING',
+  },
+];
+
+export interface PoolSensorTelemetry {
+  readonly freeChlorinePpm: string;
+  readonly combinedChlorinePpm: string;
+  readonly phValue: string;
+  readonly orpMv: string;
+  readonly tempCelsius: string;
+  readonly backwashInterlockActive: boolean;
+}
+
+export const DEFAULT_POOL_SENSORS: PoolSensorTelemetry = {
+  freeChlorinePpm: '1.45',
+  combinedChlorinePpm: '0.18',
+  phValue: '7.35',
+  orpMv: '740',
+  tempCelsius: '38.5',
+  backwashInterlockActive: true,
+};
+
+export interface PoolCircuitPlantCard {
+  readonly poolId: string;
+  readonly poolName: string;
+  readonly loopCode: string;
+  readonly freeChlorinePpm: string;
+  readonly phLevel: string;
+  readonly tempCelsius: string;
+  readonly orpMv: string;
+  readonly statutoryBandCl: string;
+  readonly statutoryBandPh: string;
+  readonly compliant: boolean;
+}
+
+export const DEFAULT_POOL_CIRCUITS: readonly PoolCircuitPlantCard[] = [
+  {
+    poolId: 'POOL-THERMAL-MAIN',
+    poolName: 'Main Thermal Mineral Pool (Balneotherapy)',
+    loopCode: 'LOOP-GEO-PRIMARY-01',
+    freeChlorinePpm: '1.45',
+    phLevel: '7.35',
+    tempCelsius: '38.5',
+    orpMv: '740',
+    statutoryBandCl: '1.0–3.0 ppm',
+    statutoryBandPh: '7.2–7.6',
+    compliant: true,
+  },
+  {
+    poolId: 'POOL-SPA-VIP-FAMILY',
+    poolName: 'VIP Private Family Thermal Suites Circuit',
+    loopCode: 'LOOP-GEO-VIP-02',
+    freeChlorinePpm: '1.65',
+    phLevel: '7.40',
+    tempCelsius: '40.2',
+    orpMv: '755',
+    statutoryBandCl: '1.0–3.0 ppm',
+    statutoryBandPh: '7.2–7.6',
+    compliant: true,
+  },
+  {
+    poolId: 'POOL-INDOOR-SEMI-OLYMPIC',
+    poolName: 'Indoor Semi-Olympic Heated Pool',
+    loopCode: 'LOOP-HEATED-03',
+    freeChlorinePpm: '1.30',
+    phLevel: '7.30',
+    tempCelsius: '29.5',
+    orpMv: '725',
+    statutoryBandCl: '1.0–3.0 ppm',
+    statutoryBandPh: '7.2–7.6',
+    compliant: true,
+  },
+];
 
 function createInitialStaffMobileStore(): LiveStaffMobileStore {
   return {
@@ -132,13 +360,6 @@ export function resetLiveStaffMobileStore(tenantId: string = 'default'): LiveSta
 // 1. MaidRoomTurnoverScreen (OPS-02, M-HK-01, OPS-03)
 // ============================================================================
 
-export interface MinibarItemDisplay {
-  readonly itemCode: string;
-  readonly name: string;
-  readonly count: number;
-  readonly itemPriceTry: string;
-}
-
 export interface MaidRoomTurnoverScreenProps {
   readonly roomNumber?: string;
   readonly maidName?: string;
@@ -146,12 +367,28 @@ export interface MaidRoomTurnoverScreenProps {
   readonly status?: HkTaskCorridorStatus;
   readonly effortCredits?: string;
   readonly offlineQueueCount?: number;
+  readonly turnoverRooms?: readonly TurnoverRoomCard[];
   readonly minibarItems?: readonly MinibarItemDisplay[];
   readonly onTransitionStage?: (toStatus: HkTaskCorridorStatus) => void;
+  readonly onAdvanceStage?: (unitCode: string) => void;
   readonly onTapMinibar?: (itemCode: string) => void;
+  readonly onTapMinibarItem?: (sku: string) => void;
   readonly onReportDemirbas?: () => void;
   readonly liveState?: unknown;
   readonly tenantId?: string;
+}
+
+function getConditionBorderStyle(condition: StaffHkCondition): string {
+  switch (condition) {
+    case 'DIRTY':
+      return 'border-left: 4px solid #f43f5e; background: linear-gradient(135deg, rgba(76, 5, 25, 0.35), rgba(15, 23, 42, 0.95));';
+    case 'CLEANING_IN_PROGRESS':
+      return 'border-left: 4px solid #38bdf8; background: linear-gradient(135deg, rgba(12, 74, 110, 0.35), rgba(15, 23, 42, 0.95));';
+    case 'CLEAN':
+      return 'border-left: 4px solid #2dd4bf; background: linear-gradient(135deg, rgba(19, 78, 74, 0.35), rgba(15, 23, 42, 0.95));';
+    case 'INSPECTED':
+      return 'border-left: 4px solid #10b981; background: linear-gradient(135deg, rgba(6, 78, 59, 0.45), rgba(15, 23, 42, 0.95));';
+  }
 }
 
 export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
@@ -161,168 +398,363 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   status = 'CLEAN_STARTED',
   effortCredits = '2.5',
   offlineQueueCount = 3,
-  minibarItems = [
-    { itemCode: 'MB-WATER', name: 'Doğal Kaynak Suyu 0.5L', count: 2, itemPriceTry: '35.00' },
-    { itemCode: 'MB-SODA', name: 'Kızılay Maden Suyu', count: 1, itemPriceTry: '45.00' },
-    { itemCode: 'MB-NUTS', name: 'Karışık Kuruyemiş', count: 0, itemPriceTry: '120.00' },
-    { itemCode: 'MB-CHOC', name: 'Artisan Çikolata', count: 0, itemPriceTry: '95.00' },
-  ],
+  turnoverRooms = DEFAULT_TURNOVER_ROOMS,
+  minibarItems = DEFAULT_MINIBAR_ITEMS,
   onTransitionStage,
+  onAdvanceStage,
   onTapMinibar,
+  onTapMinibarItem,
   onReportDemirbas,
   liveState,
   tenantId,
 }) => {
   const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
+
   return (
     <div data-testid="ops-02-maid-turnover" class="maid-turnover-container">
-      {/* PWA Mobile Header */}
-      <header class="pwa-header">
-        <div class="pwa-title-row">
-          <span class="pwa-unit font-bold">{roomNumber}</span>
-          <span class="pwa-staff font-mono">
-            {maidName} ({maidStaffId})
-          </span>
-        </div>
-
-        <div class="pwa-status-row">
-          {/* Effort-Credit Badge (1.0 / 2.5 / 3.5 credits) */}
-          <div data-testid="effort-credit-badge" class="badge badge-effort">
-            Effort Credit: {effortCredits}
-          </div>
-
-          {/* Offline Mutation Queue Counter */}
-          <div data-testid="offline-queue-badge" class="badge badge-offline-queue">
-            Offline Outbox: {offlineQueueCount} queued
-          </div>
-        </div>
-      </header>
-
-      {/* Turnover Stage Progress & Action Buttons */}
-      <section class="turnover-stage-section">
-        <div class="current-stage-banner">
-          <span class="stage-label">Current Stage:</span>
-          <span class="stage-value font-bold" data-testid="current-stage-value">
-            {status}
-          </span>
-        </div>
-
-        <div class="stage-action-grid">
-          <button
-            type="button"
-            data-testid="stage-strip-btn"
-            class="btn btn-stage"
-            onClick={() => onTransitionStage?.('STRIP_DONE')}
-          >
-            ✓ Strip Bed & Linen
-          </button>
-          <button
-            type="button"
-            data-testid="stage-clean-btn"
-            class="btn btn-stage"
-            onClick={() => onTransitionStage?.('CLEAN_DONE')}
-          >
-            ✓ Cleaning Completed
-          </button>
-          <button
-            type="button"
-            data-testid="stage-inspect-request-btn"
-            class="btn btn-stage btn-highlight"
-            onClick={() => onTransitionStage?.('INSPECTOR_REQUESTED')}
-          >
-            ★ Call Inspector
-          </button>
-        </div>
-      </section>
-
-      {/* OPS-03 Minibar Quick-Tap Logger */}
-      <section data-testid="ops-03-minibar-logger" class="minibar-logger-section">
-        <div class="minibar-header">
-          <h3>OPS-03 Minibar Quick-Tap Consumption Logger</h3>
-          <span class="minibar-hint">Tap item to log guest consumption</span>
-        </div>
-
-        <div class="minibar-items-grid">
-          {minibarItems.map((item) => (
-            <div
-              key={item.itemCode}
-              data-testid={`minibar-item-${item.itemCode}`}
-              class="minibar-tap-card"
-              onClick={() => onTapMinibar?.(item.itemCode)}
-            >
-              <div class="mb-name">{item.name}</div>
-              <div class="mb-price font-mono">{item.itemPriceTry} TRY</div>
-              <div class="mb-count-badge" data-testid={`mb-count-${item.itemCode}`}>
-                Logged: {item.count}
+      <div data-testid="maid-room-turnover-screen" class="flex flex-col gap-4">
+        {/* PWA Mobile Shift Effort Credit Progress Header Card */}
+        <header class="pwa-header" data-testid="hk-header">
+          <div class="pwa-title-row">
+            <div>
+              <div class="text-xs uppercase tracking-wider text-teal-400 font-bold">
+                OPS-02 • Mobile Housekeeping &amp; Corridor Telemetry
               </div>
-              <button
-                type="button"
-                data-testid={`minibar-tap-btn-${item.itemCode}`}
-                class="btn btn-tap-plus"
-                onClick={() => onTapMinibar?.(item.itemCode)}
+              <div class="pwa-unit text-lg font-extrabold text-white">{roomNumber}</div>
+            </div>
+            <span class="pwa-staff badge badge-blue font-mono">
+              👩‍💼 {maidName} ({maidStaffId})
+            </span>
+          </div>
+
+          <div class="pwa-status-row">
+            {/* Effort-Credit Badge (1.0 / 2.5 / 3.5 credits) */}
+            <div data-testid="effort-credit-badge" class="badge badge-effort font-mono">
+              Effort Credit: {effortCredits}
+            </div>
+            <div data-testid="effort-credits-badge" class="badge badge-green font-mono">
+              2.5x Lock-Off Villa Turnover Multiplier
+            </div>
+
+            {/* Offline Mutation Queue Counter */}
+            <div data-testid="offline-queue-badge" class="badge badge-offline-queue font-mono">
+              Offline Outbox: {offlineQueueCount} queued
+            </div>
+          </div>
+
+          {/* Shift Effort Credit Progress Bar */}
+          <div class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-300 font-semibold">
+                Shift Effort Credit Quota: <strong class="text-amber-300 font-mono">{effortCredits} / 14.0 Target Credits</strong>
+              </span>
+              <span class="text-teal-300 font-mono">HLC Offline Sync Ready • Sub-Corridor Timestamps Active</span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+              <div
+                class="h-full bg-gradient-to-r rounded-full"
+                style="width: 68%; background: linear-gradient(90deg, #0d9488 0%, #10b981 55%, #f59e0b 100%);"
+              />
+            </div>
+          </div>
+        </header>
+
+        {/* Assigned Room Turnover Corridor Cards Grid */}
+        <section class="turnover-stage-section">
+          <div class="check-header">
+            <div>
+              <h3 class="text-sm font-bold text-white">
+                Assigned Villa &amp; Suite Turnover Queue
+              </h3>
+              <p class="text-xs text-slate-400">
+                1-Tap status progression syncs immediately with PMS-01 Tape Chart &amp; PMS-07 Queue-Room Turnstiles
+              </p>
+            </div>
+            <div class="current-stage-banner flex items-center gap-2">
+              <span class="stage-label text-xs text-slate-400">Active Corridor Stage:</span>
+              <span class="stage-value badge badge-blue font-bold font-mono" data-testid="current-stage-value">
+                {status}
+              </span>
+            </div>
+          </div>
+
+          {/* 6-Stage Sub-Corridor Quick Triggers */}
+          <div class="stage-action-grid">
+            <button
+              type="button"
+              data-testid="stage-strip-btn"
+              class="btn btn-secondary"
+              data-action="staff-hk-status"
+              data-unit-id={roomNumber}
+              data-room-number={roomNumber}
+              data-condition="CLEANING_IN_PROGRESS"
+              onClick={() => onTransitionStage?.('STRIP_DONE')}
+            >
+              ✓ Strip Bed &amp; Linen (STRIP_DONE)
+            </button>
+            <button
+              type="button"
+              data-testid="stage-clean-btn"
+              class="btn btn-primary"
+              data-action="staff-hk-status"
+              data-unit-id={roomNumber}
+              data-room-number={roomNumber}
+              data-condition="CLEAN"
+              onClick={() => onTransitionStage?.('CLEAN_DONE')}
+            >
+              ✓ Cleaning Completed (CLEAN_DONE)
+            </button>
+            <button
+              type="button"
+              data-testid="stage-inspect-request-btn"
+              class="btn btn-highlight"
+              data-action="staff-hk-status"
+              data-unit-id={roomNumber}
+              data-room-number={roomNumber}
+              data-condition="INSPECTED"
+              onClick={() => onTransitionStage?.('INSPECTOR_REQUESTED')}
+            >
+              ★ Call Inspector &amp; Release Room
+            </button>
+          </div>
+
+          {/* High-Contrast Room Turnover Cards */}
+          <div data-testid="turnover-grid" class="turnover-grid mt-2">
+            {turnoverRooms.map((room) => (
+              <div
+                key={room.unitCode}
+                data-testid={`turnover-card-${room.unitCode}`}
+                class={`turnover-card condition-${room.hkCondition.toLowerCase()}`}
+                style={getConditionBorderStyle(room.hkCondition)}
               >
-                + Tap Add
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <span class="font-bold text-base text-white">{room.roomNumber}</span>
+                    <div class="text-xs text-slate-400 font-mono">
+                      {room.unitType} • {room.blockCode}
+                    </div>
+                  </div>
+                  <span
+                    data-testid={`hk-stage-badge-${room.unitCode}`}
+                    class={`badge condition-${room.hkCondition.toLowerCase()} font-mono`}
+                  >
+                    {room.hkCondition}
+                  </span>
+                </div>
 
-      {/* Live Telemetry & Active Records Section */}
-      <section data-testid="staff-mobile-live-turnovers" class="staff-mobile-live-section">
-        <div class="live-turnovers-header">
-          <h4>Live Maid Room Turnovers &amp; Minibar Telemetry (Revision: {liveStore.revision})</h4>
-          <span class="badge badge-rooms-count font-mono">{liveStore.roomTurnovers.length} rooms tracked</span>
-        </div>
-        <div class="live-turnover-cards">
-          {liveStore.roomTurnovers.map((room) => (
-            <div
-              key={room.roomNumber}
-              class={`live-room-card condition-${room.hkCondition.toLowerCase()}`}
-              data-testid={`live-turnover-room-${room.roomNumber}`}
-            >
-              <div class="room-hdr">
-                <span class="room-num font-bold">{room.roomNumber}</span>
-                <span class="block-code font-mono">({room.blockCode})</span>
-                <span class={`badge condition-badge condition-${room.hkCondition.toLowerCase()}`}>
-                  {room.hkCondition}
-                </span>
-              </div>
-              <div class="room-meta">
-                <span>Maid: {room.assignedMaidId}</span>
-                <span>Linen Scanned: {room.linenKitScanned ? 'YES' : 'NO'}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div class="live-minibar-postings">
-          <h5>Active Minibar Ledger Postings ({liveStore.minibarPostings.length})</h5>
-          {liveStore.minibarPostings.map((mb) => (
-            <div
-              key={mb.postingId}
-              class="minibar-posting-row font-mono"
-              data-testid={`live-minibar-post-${mb.postingId}`}
-            >
-              <span class="mb-post-id">{mb.postingId}</span>
-              <span class="mb-room">{mb.roomNumber}</span>
-              <span class="mb-item">{mb.itemCode}</span>
-              <span class="mb-amount font-bold">{mb.amountTryFormatted}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+                <div class="flex flex-wrap items-center gap-1.5 my-1">
+                  <span class="badge badge-blue font-mono">{room.foStatus}</span>
+                  <span class="badge badge-effort font-mono">+{room.effortCredits} Cr</span>
+                  {room.vipTier && (
+                    <span class="badge badge-amber font-bold">{room.vipTier}</span>
+                  )}
+                </div>
 
-      {/* Demirbaş Discrepancy Button */}
-      <footer class="pwa-footer-actions">
-        <button
-          type="button"
-          data-testid="demirbas-discrepancy-btn"
-          class="btn btn-danger-outline"
-          onClick={onReportDemirbas}
-        >
-          ⚠ Report Missing / Damaged Demirbaş
-        </button>
-      </footer>
+                <div class="text-xs text-teal-300 font-mono">{room.guestEta}</div>
+
+                <div class="flex items-center gap-2 mt-2">
+                  <button
+                    type="button"
+                    data-testid={`advance-stage-btn-${room.unitCode}`}
+                    class="btn btn-book-slot w-full"
+                    data-action="staff-hk-status"
+                    data-unit-id={room.roomNumber}
+                    data-unit-number={room.unitCode}
+                    data-room-number={room.roomNumber}
+                    data-condition={room.nextCondition}
+                    data-status={room.nextCondition}
+                    data-attendant-name={`${maidName} (${maidStaffId})`}
+                    onClick={() => onAdvanceStage?.(room.unitCode)}
+                  >
+                    {room.nextStageLabel}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* OPS-03 Minibar Quick-Tap Logger */}
+        <section data-testid="ops-03-minibar-logger" class="minibar-logger-section">
+          <div class="minibar-header">
+            <div>
+              <h3 class="text-sm font-bold text-white">
+                OPS-03 Minibar Quick-Tap Consumption Logger
+              </h3>
+              <span class="minibar-hint text-xs text-slate-400">
+                1-Tap posts directly to PMS-05 Window 1 Accommodation/Minibar Folio
+              </span>
+            </div>
+            <span class="badge badge-green font-mono">Zero-Float Kuruş Ledger</span>
+          </div>
+
+          <div data-testid="minibar-quick-logger" class="minibar-items-grid">
+            {minibarItems.map((item) => {
+              const sku = item.sku ?? item.itemCode;
+              const priceTry = item.priceTry ?? item.itemPriceTry;
+              return (
+                <div
+                  key={item.itemCode}
+                  data-testid={`minibar-item-${item.itemCode}`}
+                  class="minibar-tap-card"
+                  onClick={() => {
+                    onTapMinibar?.(item.itemCode);
+                    onTapMinibarItem?.(sku);
+                  }}
+                >
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="badge badge-token font-mono">{item.itemCode}</span>
+                    <span class="mb-count-badge badge badge-amber font-mono" data-testid={`mb-count-${item.itemCode}`}>
+                      Logged: {item.count}
+                    </span>
+                  </div>
+                  <div class="mb-name font-bold text-white text-sm mt-1">{item.name}</div>
+                  <div class="mb-price font-mono text-teal-300 font-bold">{priceTry} TRY</div>
+                  <button
+                    type="button"
+                    data-testid={`minibar-tap-btn-${item.itemCode}`}
+                    class="btn btn-primary w-full mt-1"
+                    data-action="staff-minibar-post"
+                    data-room="101"
+                    data-room-number={roomNumber}
+                    data-item-code={item.itemCode}
+                    data-item={item.name}
+                    data-item-name={item.name}
+                    data-qty="1"
+                    data-amount={priceTry}
+                    data-amount-try={`${priceTry} TRY`}
+                    onClick={() => {
+                      onTapMinibar?.(item.itemCode);
+                      onTapMinibarItem?.(sku);
+                    }}
+                  >
+                    +1 Tap Add ({priceTry} TRY)
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Live Telemetry & Active Records Section */}
+        <section data-testid="staff-mobile-live-turnovers" class="staff-mobile-live-section">
+          <div data-testid="staff-live-hk-section" class="flex flex-col gap-3">
+            <div class="live-turnovers-header flex items-center justify-between">
+              <h4 class="text-sm font-bold text-teal-300">
+                Live Maid Room Turnovers &amp; Minibar Telemetry (Revision: {liveStore.revision})
+              </h4>
+              <span class="badge badge-rooms-count font-mono">
+                {liveStore.roomTurnovers.length} rooms tracked
+              </span>
+            </div>
+
+            <div data-testid="staff-live-turnovers-list" class="live-turnover-cards">
+              {liveStore.roomTurnovers.map((room) => (
+                <div
+                  key={room.roomNumber}
+                  class={`live-room-card condition-${room.hkCondition.toLowerCase()}`}
+                  data-testid={`live-turnover-room-${room.roomNumber}`}
+                  style={getConditionBorderStyle(room.hkCondition)}
+                >
+                  <div data-testid={`live-turnover-${room.roomNumber}`} class="flex flex-col gap-2">
+                    <div class="room-hdr flex items-center justify-between gap-2">
+                      <div>
+                        <span class="room-num font-bold text-white">{room.roomNumber}</span>
+                        <span class="block-code font-mono text-xs text-slate-400 ml-2">
+                          ({room.blockCode})
+                        </span>
+                      </div>
+                      <span
+                        data-testid={`live-turnover-status-${room.roomNumber}`}
+                        class={`badge condition-badge condition-${room.hkCondition.toLowerCase()} font-mono`}
+                      >
+                        {room.hkCondition}
+                      </span>
+                    </div>
+
+                    <div class="room-meta flex items-center justify-between text-xs text-slate-300 font-mono">
+                      <span>Maid: {room.assignedMaidId}</span>
+                      <span>Linen RFID: {room.linenKitScanned ? '✓ SCANNED' : '⏳ PENDING'}</span>
+                    </div>
+
+                    {/* Quick 1-Tap Status Progression Pills */}
+                    <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        data-action="staff-hk-status"
+                        data-unit-id={room.roomNumber}
+                        data-unit-number={room.roomNumber}
+                        data-room-number={room.roomNumber}
+                        data-condition="CLEAN"
+                        data-status="CLEAN"
+                      >
+                        Set CLEAN
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-book-slot"
+                        data-action="staff-hk-status"
+                        data-unit-id={room.roomNumber}
+                        data-unit-number={room.roomNumber}
+                        data-room-number={room.roomNumber}
+                        data-condition="INSPECTED"
+                        data-status="INSPECTED"
+                      >
+                        ✓ INSPECTED
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger"
+                        data-action="staff-hk-status"
+                        data-unit-id={room.roomNumber}
+                        data-unit-number={room.roomNumber}
+                        data-room-number={room.roomNumber}
+                        data-condition="DIRTY"
+                        data-status="DIRTY"
+                      >
+                        Mark DIRTY
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div data-testid="staff-live-minibar-list" class="live-minibar-postings flex flex-col gap-1.5 pt-2 border-t border-slate-800">
+              <h5 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Active Minibar Ledger Postings ({liveStore.minibarPostings.length})
+              </h5>
+              {liveStore.minibarPostings.map((mb) => (
+                <div
+                  key={mb.postingId}
+                  class="minibar-posting-row check-line-item font-mono text-xs"
+                  data-testid={`live-minibar-post-${mb.postingId}`}
+                >
+                  <div data-testid={`live-minibar-${mb.postingId}`} class="flex items-center justify-between w-full gap-2">
+                    <span class="mb-post-id badge badge-token">{mb.postingId}</span>
+                    <span class="mb-room text-slate-200">{mb.roomNumber}</span>
+                    <span class="mb-item text-teal-300 font-semibold">{mb.itemCode}</span>
+                    <span class="mb-amount font-bold text-emerald-400">{mb.amountTryFormatted}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Demirbaş Discrepancy Button */}
+        <footer class="pwa-footer-actions flex items-center justify-between gap-3">
+          <button
+            type="button"
+            data-testid="demirbas-discrepancy-btn"
+            class="btn btn-danger-outline w-full"
+            onClick={onReportDemirbas}
+          >
+            ⚠ Report Missing / Damaged Demirbaş Fixture (Auto-Create CMMS Ticket)
+          </button>
+        </footer>
+      </div>
     </div>
   );
 };
@@ -331,27 +763,10 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
 // 2. ValetAndPoolPlantScreen (PMS-08, OPS-05, SPA-06)
 // ============================================================================
 
-export interface ValetVehicleRecord {
-  readonly ticketId: string;
-  readonly licensePlate: string;
-  readonly guestName: string;
-  readonly roomNumber: string;
-  readonly parkingBay: string;
-  readonly status: 'PARKED' | 'RETRIEVING' | 'READY_AT_CURB';
-}
-
-export interface PoolSensorTelemetry {
-  readonly freeChlorinePpm: string;
-  readonly combinedChlorinePpm: string;
-  readonly phValue: string;
-  readonly orpMv: string;
-  readonly tempCelsius: string;
-  readonly backwashInterlockActive: boolean;
-}
-
 export interface ValetAndPoolPlantScreenProps {
   readonly valetVehicles?: readonly ValetVehicleRecord[];
   readonly poolSensors?: PoolSensorTelemetry;
+  readonly poolCircuits?: readonly PoolCircuitPlantCard[];
   readonly onRetrieveVehicle?: (ticketId: string) => void;
   readonly onAcknowledgeInterlock?: () => void;
   readonly liveState?: unknown;
@@ -359,185 +774,310 @@ export interface ValetAndPoolPlantScreenProps {
 }
 
 export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
-  valetVehicles = [
-    {
-      ticketId: 'VALET-101',
-      licensePlate: '34 VR 8812',
-      guestName: 'Mehmet Demir',
-      roomNumber: 'Villa 12',
-      parkingBay: 'B-14 (Covered)',
-      status: 'PARKED',
-    },
-    {
-      ticketId: 'VALET-102',
-      licensePlate: '06 ANK 900',
-      guestName: 'Selin Yıldız',
-      roomNumber: 'Suite 204',
-      parkingBay: 'A-02 (EV Charger)',
-      status: 'RETRIEVING',
-    },
-  ],
-  poolSensors = {
-    freeChlorinePpm: '1.45',
-    combinedChlorinePpm: '0.18',
-    phValue: '7.35',
-    orpMv: '740',
-    tempCelsius: '38.5',
-    backwashInterlockActive: true,
-  },
+  valetVehicles = DEFAULT_VALET_TICKETS,
+  poolSensors = DEFAULT_POOL_SENSORS,
+  poolCircuits = DEFAULT_POOL_CIRCUITS,
   onRetrieveVehicle,
   onAcknowledgeInterlock,
   liveState,
   tenantId,
 }) => {
   const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
+
   return (
-    <div class="valet-pool-combined-screen">
+    <div data-testid="valet-and-pool-plant-screen" class="valet-pool-combined-screen">
       {/* Top Half: Bellboy & Valet QR Custody & Vehicle Retrieval (PMS-08) */}
       <section data-testid="pms-08-bellboy-valet" class="valet-panel">
         <header class="valet-header">
-          <h2>PMS-08 Bellboy/Valet QR Custody & Vehicle Retrieval</h2>
-          <span class="active-count">Active Vehicles: {valetVehicles.length}</span>
+          <div>
+            <h2 class="text-base font-bold text-white">
+              PMS-08 Bellboy/Valet QR Custody &amp; Vehicle Retrieval
+            </h2>
+            <p class="text-xs text-slate-400">
+              RFID Key Fob Custody • Electric Buggy Slope Dispatch • Porte-Cochère SLA Tracking
+            </p>
+          </div>
+          <span class="active-count badge badge-blue font-mono">
+            Active Vehicles: {valetVehicles.length}
+          </span>
         </header>
 
-        <div class="valet-vehicles-list">
-          {valetVehicles.map((vehicle) => (
-            <div
-              key={vehicle.ticketId}
-              data-testid={`valet-vehicle-${vehicle.ticketId}`}
-              class="valet-vehicle-card"
-            >
-              <div class="vehicle-plate-badge font-mono font-bold">
-                {vehicle.licensePlate}
+        <div data-testid="valet-grid" class="valet-vehicles-list valet-grid">
+          {valetVehicles.map((vehicle) => {
+            const code = vehicle.ticketCode ?? vehicle.ticketId;
+            return (
+              <div
+                key={vehicle.ticketId}
+                data-testid={`valet-vehicle-${vehicle.ticketId}`}
+                class="valet-vehicle-card"
+              >
+                <div data-testid={`valet-card-${code}`} class="flex flex-col gap-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="vehicle-plate-badge badge badge-token font-mono font-bold text-sm">
+                      🚗 {vehicle.licensePlate}
+                    </div>
+                    <span class={`status-pill status-${vehicle.status.toLowerCase()} font-mono`}>
+                      {vehicle.status}
+                    </span>
+                  </div>
+
+                  <div class="vehicle-meta flex flex-wrap items-center gap-2 text-xs text-slate-200">
+                    <span class="guest-name font-bold text-white">{vehicle.guestName}</span>
+                    <span class="room-pill badge badge-green font-mono">{vehicle.roomNumber}</span>
+                    <span class="bay-pill badge font-mono">Bay: {vehicle.parkingBay}</span>
+                  </div>
+
+                  <div class="vehicle-actions flex items-center gap-2 mt-1">
+                    <button
+                      type="button"
+                      data-testid={`retrieve-btn-${vehicle.ticketId}`}
+                      class="btn btn-retrieve btn-primary flex-1"
+                      data-action="staff-valet-dispatch"
+                      data-ticket-id={code}
+                      data-plate={vehicle.licensePlate}
+                      data-plate-number={vehicle.licensePlate}
+                      data-status="RETRIEVING"
+                      onClick={() => onRetrieveVehicle?.(vehicle.ticketId)}
+                    >
+                      Retrieve to Curb
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`retrieve-vehicle-btn-${code}`}
+                      class="btn btn-book-slot"
+                      data-action="staff-valet-dispatch"
+                      data-ticket-id={code}
+                      data-plate={vehicle.licensePlate}
+                      data-plate-number={vehicle.licensePlate}
+                      data-status="DELIVERED"
+                      onClick={() => onRetrieveVehicle?.(vehicle.ticketId)}
+                    >
+                      ✓ Hand Keys
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div class="vehicle-meta">
-                <span class="guest-name">{vehicle.guestName}</span>
-                <span class="room-pill">{vehicle.roomNumber}</span>
-                <span class="bay-pill">Bay: {vehicle.parkingBay}</span>
-                <span class={`status-pill status-${vehicle.status.toLowerCase()}`}>
-                  {vehicle.status}
-                </span>
-              </div>
-              <div class="vehicle-actions">
-                <button
-                  type="button"
-                  data-testid={`retrieve-btn-${vehicle.ticketId}`}
-                  class="btn btn-retrieve"
-                  onClick={() => onRetrieveVehicle?.(vehicle.ticketId)}
-                >
-                  Retrieve to Curb
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
       {/* Bottom Half: Thermal Pool Plant Telemetry & Backwash Interlock (OPS-05, SPA-06) */}
       <section data-testid="ops-05-pool-telemetry" class="pool-telemetry-panel">
         <header class="pool-header">
-          <h2>OPS-05 & SPA-06 Thermal Pool Plant Telemetry</h2>
-          <span class="loop-badge">Loop: Geothermal Primary Circuit</span>
+          <div>
+            <h2 class="text-base font-bold text-white">
+              OPS-05 &amp; SPA-06 Thermal Pool Plant Telemetry
+            </h2>
+            <p class="text-xs text-slate-400">
+              Ministry of Health Statutory Compliance (Free Cl 1.0–3.0 ppm • pH 7.2–7.6 • Legionella Return ≥ 50.0°C)
+            </p>
+          </div>
+          <span class="loop-badge badge badge-thermal font-mono">
+            Loop: Geothermal Primary Circuit
+          </span>
         </header>
 
-        {/* Backwash Safety Interlock Alert */}
+        {/* Industrial Backwash Safety Interlock Alert */}
         {poolSensors.backwashInterlockActive && (
           <div
             data-testid="backwash-safety-interlock"
             class="backwash-alert-banner alert-critical"
           >
-            <span class="alert-icon">⚠</span>
-            <div class="alert-text">
-              <strong>BACKWASH SAFETY INTERLOCK ACTIVE:</strong> Pool filtration backwash cycle running.
-              Chemical dosers paused. Bath entry barred.
+            <div data-testid="backwash-alert-banner" class="flex flex-wrap items-center justify-between gap-3 w-full">
+              <div class="flex items-start gap-2.5">
+                <span class="alert-icon text-xl">⚠️</span>
+                <div class="alert-text text-xs">
+                  <div class="font-extrabold text-sm text-rose-200">
+                    BACKWASH SAFETY INTERLOCK ACTIVE (TURNSTILE GATE BARRED)
+                  </div>
+                  <div>
+                    Pool filtration backwash cycle running. Chemical dosers paused. Bath entry turnstiles locked until compliant sample logged.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="interlock-ack-btn"
+                class="btn btn-ack-interlock"
+                data-action="staff-pool-telemetry"
+                data-pool-id="POOL-THERMAL-MAIN"
+                data-chlorine="1.50"
+                data-ph="7.40"
+                data-temp="41.2"
+                onClick={onAcknowledgeInterlock}
+              >
+                Acknowledge &amp; Clear Interlock (Log Compliant Sample)
+              </button>
             </div>
-            <button
-              type="button"
-              data-testid="interlock-ack-btn"
-              class="btn btn-ack-interlock"
-              onClick={onAcknowledgeInterlock}
-            >
-              Acknowledge & Clear Interlock
-            </button>
           </div>
         )}
 
-        {/* Sensor Telemetry Badges */}
+        {/* Primary Sensor Telemetry Badges */}
         <div class="sensor-readings-grid">
           <div class="sensor-card" data-testid="sensor-free-cl">
-            <span class="sensor-name">Free Cl</span>
-            <span class="sensor-val font-bold font-mono">
+            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Free Cl</span>
+            <span class="sensor-val font-bold font-mono text-lg text-emerald-400">
               {poolSensors.freeChlorinePpm} ppm
             </span>
-            <span class="sensor-safe-badge">Safe (1.0–2.0)</span>
+            <span class="sensor-safe-badge badge badge-safe">Safe (1.0–3.0)</span>
           </div>
 
           <div class="sensor-card" data-testid="sensor-comb-cl">
-            <span class="sensor-name">Combined Cl</span>
-            <span class="sensor-val font-bold font-mono">
+            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Combined Cl</span>
+            <span class="sensor-val font-bold font-mono text-lg text-sky-300">
               {poolSensors.combinedChlorinePpm} ppm
             </span>
-            <span class="sensor-safe-badge">Safe (&lt;0.2)</span>
+            <span class="sensor-safe-badge badge badge-safe">Safe (&lt;0.2)</span>
           </div>
 
           <div class="sensor-card" data-testid="sensor-ph">
-            <span class="sensor-name">pH</span>
-            <span class="sensor-val font-bold font-mono">{poolSensors.phValue}</span>
-            <span class="sensor-safe-badge">Target (7.2–7.6)</span>
+            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">pH Level</span>
+            <span class="sensor-val font-bold font-mono text-lg text-teal-300">
+              {poolSensors.phValue}
+            </span>
+            <span class="sensor-safe-badge badge badge-safe">Target (7.2–7.6)</span>
           </div>
 
           <div class="sensor-card" data-testid="sensor-orp">
-            <span class="sensor-name">ORP</span>
-            <span class="sensor-val font-bold font-mono">{poolSensors.orpMv} mV</span>
-            <span class="sensor-safe-badge">Optimal (&gt;700 mV)</span>
+            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">ORP Redox</span>
+            <span class="sensor-val font-bold font-mono text-lg text-amber-300">
+              {poolSensors.orpMv} mV
+            </span>
+            <span class="sensor-safe-badge badge badge-safe">Optimal (&gt;700 mV)</span>
           </div>
 
           <div class="sensor-card" data-testid="sensor-temp">
-            <span class="sensor-name">Temp</span>
-            <span class="sensor-val font-bold font-mono">
+            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Geothermal Temp</span>
+            <span class="sensor-val font-bold font-mono text-lg text-rose-300">
               {poolSensors.tempCelsius} °C
             </span>
-            <span class="sensor-safe-badge">Thermal (38–40 °C)</span>
+            <span class="sensor-safe-badge badge badge-thermal">Thermal (38–40 °C)</span>
           </div>
+        </div>
+
+        {/* Pool Plant Circuit Cards Grid */}
+        <div data-testid="pool-plant-grid" class="pool-plant-grid mt-2">
+          {poolCircuits.map((p) => (
+            <div
+              key={p.poolId}
+              data-testid={`pool-card-${p.poolId}`}
+              class="pool-card"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-white text-sm">{p.poolName}</span>
+                <span class={`badge ${p.compliant ? 'badge-safe' : 'badge-danger'} font-mono`}>
+                  {p.compliant ? 'MOH COMPLIANT' : 'INTERLOCK BREACH'}
+                </span>
+              </div>
+              <div class="text-xs text-slate-400 font-mono">
+                {p.poolId} • {p.loopCode}
+              </div>
+
+              <div class="grid grid-cols-3 gap-2 my-1">
+                <div class="p-2 rounded bg-slate-950 border border-slate-800">
+                  <div class="text-[10px] text-slate-400 uppercase">Free Cl ({p.statutoryBandCl})</div>
+                  <div data-testid={`pool-chl-${p.poolId}`} class="font-mono font-bold text-emerald-400">
+                    {p.freeChlorinePpm} ppm
+                  </div>
+                </div>
+                <div class="p-2 rounded bg-slate-950 border border-slate-800">
+                  <div class="text-[10px] text-slate-400 uppercase">pH ({p.statutoryBandPh})</div>
+                  <div data-testid={`pool-ph-${p.poolId}`} class="font-mono font-bold text-teal-300">
+                    {p.phLevel}
+                  </div>
+                </div>
+                <div class="p-2 rounded bg-slate-950 border border-slate-800">
+                  <div class="text-[10px] text-slate-400 uppercase">Temp (°C)</div>
+                  <div data-testid={`pool-temp-${p.poolId}`} class="font-mono font-bold text-amber-300">
+                    {p.tempCelsius} °C
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="btn btn-primary w-full mt-1"
+                data-action="staff-pool-telemetry"
+                data-pool-id={p.poolId}
+                data-pool-name={p.poolName}
+                data-chlorine={p.freeChlorinePpm}
+                data-ph={p.phLevel}
+                data-temp={p.tempCelsius}
+              >
+                🌡️ Log Statutory Pool Sample ({p.poolId})
+              </button>
+            </div>
+          ))}
         </div>
       </section>
 
       {/* Live Telemetry & Active Records Section */}
       <section data-testid="staff-mobile-live-pool-valet" class="staff-mobile-live-section">
-        <div class="live-pool-valet-header">
-          <h4>Live Pool Plant Telemetry &amp; Valet Retrieval (Revision: {liveStore.revision})</h4>
-        </div>
-        <div class="pool-telemetry-live-list">
-          <h5>Thermal Pool Plant Sensors ({liveStore.poolReadings.length})</h5>
-          {liveStore.poolReadings.map((reading) => (
-            <div
-              key={reading.readingId}
-              class={`pool-reading-card ${reading.compliant ? 'compliant' : 'non-compliant'}`}
-              data-testid={`live-pool-reading-${reading.readingId}`}
-            >
-              <span class="pool-id font-bold">{reading.poolId}</span>
-              <span class="reading-cl font-mono">Free Cl: {reading.freeChlorinePpm} ppm</span>
-              <span class="reading-ph font-mono">pH: {reading.phLevel}</span>
-              <span class="reading-temp font-mono">{reading.tempCelsius} °C</span>
-              <span class={`badge ${reading.compliant ? 'badge-safe' : 'badge-danger'}`}>
-                {reading.compliant ? 'MOH COMPLIANT' : 'BREACH'}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div class="valet-live-list">
-          <h5>Active Valet Fleet Dispatches ({liveStore.valetTickets.length})</h5>
-          {liveStore.valetTickets.map((valet) => (
-            <div
-              key={valet.ticketId}
-              class="valet-ticket-card font-mono"
-              data-testid={`live-valet-ticket-${valet.ticketId}`}
-            >
-              <span class="ticket-id font-bold">{valet.ticketId}</span>
-              <span class="plate-number">{valet.plateNumber}</span>
-              <span class={`badge valet-status-${valet.status.toLowerCase()}`}>{valet.status}</span>
-            </div>
-          ))}
+        <div data-testid="staff-live-ops-section" class="flex flex-col gap-3">
+          <div class="live-pool-valet-header flex items-center justify-between">
+            <h4 class="text-sm font-bold text-teal-300">
+              Live Pool Plant Telemetry &amp; Valet Retrieval (Revision: {liveStore.revision})
+            </h4>
+            <span class="badge badge-green font-mono">Cross-App Bridge Synced</span>
+          </div>
+
+          <div data-testid="staff-live-pools-list" class="pool-telemetry-live-list flex flex-col gap-2">
+            <h5 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Thermal Pool Plant Sensors ({liveStore.poolReadings.length})
+            </h5>
+            {liveStore.poolReadings.map((reading) => (
+              <div
+                key={reading.readingId}
+                class={`pool-reading-card check-line-item ${reading.compliant ? 'compliant' : 'non-compliant'}`}
+                data-testid={`live-pool-reading-${reading.readingId}`}
+              >
+                <div
+                  data-testid={`live-pool-${reading.poolId}`}
+                  class="flex flex-wrap items-center justify-between w-full gap-2"
+                >
+                  <span class="pool-id font-bold text-white">{reading.poolId}</span>
+                  <span class="reading-cl font-mono text-emerald-300">
+                    Free Cl: {reading.freeChlorinePpm} ppm
+                  </span>
+                  <span class="reading-ph font-mono text-teal-300">pH: {reading.phLevel}</span>
+                  <span class="reading-temp font-mono text-amber-300">
+                    {reading.tempCelsius} °C
+                  </span>
+                  <span
+                    data-testid={`live-pool-interlock-${reading.poolId}`}
+                    class={`badge ${reading.compliant ? 'badge-safe' : 'badge-danger'} font-mono`}
+                  >
+                    {reading.compliant ? 'MOH COMPLIANT' : 'BREACH'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div data-testid="staff-live-valet-list" class="valet-live-list flex flex-col gap-2 pt-2 border-t border-slate-800">
+            <h5 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Active Valet Fleet Dispatches ({liveStore.valetTickets.length})
+            </h5>
+            {liveStore.valetTickets.map((valet) => (
+              <div
+                key={valet.ticketId}
+                class="valet-ticket-card check-line-item font-mono"
+                data-testid={`live-valet-ticket-${valet.ticketId}`}
+              >
+                <div
+                  data-testid={`live-valet-${valet.ticketId}`}
+                  class="flex items-center justify-between w-full gap-2"
+                >
+                  <span class="ticket-id font-bold text-white">{valet.ticketId}</span>
+                  <span class="plate-number badge badge-token">{valet.plateNumber}</span>
+                  <span class={`badge valet-status-${valet.status.toLowerCase()} status-${valet.status.toLowerCase()}`}>
+                    {valet.status}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
     </div>

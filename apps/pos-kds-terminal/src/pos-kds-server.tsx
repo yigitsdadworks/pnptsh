@@ -13,7 +13,15 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { h, Fragment, renderToHtml, type VNode } from '@panoptesh/ui';
+import {
+  h,
+  Fragment,
+  renderToHtml,
+  getHospitalityDesignSystemCss,
+  getHospitalityClientStyles,
+  renderHospitalityClientScriptTag,
+  type VNode,
+} from '@panoptesh/ui';
 import {
   TouchPosTerminalScreen,
   CoursePacedKdsScreen,
@@ -172,6 +180,8 @@ function renderPosDocumentHtml(
   <title>${escapeHtml(title)}</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <style>
+    ${getHospitalityDesignSystemCss()}
+    ${getHospitalityClientStyles()}
     :root {
       --bg-primary: #0b1120;
       --bg-surface: #1e293b;
@@ -185,47 +195,50 @@ function renderPosDocumentHtml(
       --warning: #f59e0b;
       --danger: #ef4444;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background-color: var(--bg-primary);
       color: var(--text-main);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       min-height: 100vh;
       display: flex;
       flex-direction: column;
     }
     .top-nav {
-      background: var(--bg-surface);
+      background: linear-gradient(180deg, #111c33 0%, #0b1324 100%);
       border-bottom: 1px solid var(--border);
       padding: 0.75rem 1.5rem;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
+      gap: 1rem;
     }
     .top-nav .brand {
       font-weight: 700;
-      font-size: 1.1rem;
+      font-size: 1rem;
       color: #38bdf8;
       display: flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.65rem;
     }
-    .top-nav .nav-links { display: flex; gap: 0.75rem; }
+    .top-nav .nav-links { display: flex; align-items: center; gap: 0.65rem; }
     .top-nav .nav-link {
       color: var(--text-muted);
       text-decoration: none;
-      padding: 0.4rem 0.85rem;
+      padding: 0.45rem 0.9rem;
       border-radius: 6px;
       font-weight: 600;
-      font-size: 0.9rem;
+      font-size: 0.85rem;
+      border: 1px solid #334155;
+      background: #0f172a;
     }
     .top-nav .nav-link.active {
       color: #fff;
       background: var(--accent);
+      border-color: #38bdf8;
     }
-    main { flex: 1; padding: 1.25rem; max-width: 1400px; margin: 0 auto; width: 100%; }
+    main { flex: 1; padding: 1.25rem; max-width: 1540px; margin: 0 auto; width: 100%; }
     .interactive-forms-section {
-      margin-top: 2rem;
+      margin-top: 0.75rem;
       background: var(--bg-surface);
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -290,38 +303,37 @@ function renderPosDocumentHtml(
     .btn-submit:hover { background: var(--accent-hover); }
     .btn-submit.btn-bump { background: #d97706; }
     .btn-submit.btn-bump:hover { background: #b45309; }
-    .badge {
-      display: inline-block;
-      padding: 0.2rem 0.5rem;
-      border-radius: 4px;
-      font-size: 0.75rem;
-      font-weight: 600;
-    }
-    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .font-bold { font-weight: 700; }
   </style>
 </head>
 <body>
   <nav class="top-nav">
     <div class="brand">
-      <span>⚡</span> Panoptesh Touch POS &amp; KDS Terminal Workstation
+      <span>⚡</span>
+      <span>Narven Panorama Thermal Restaurant &amp; Pool Bar • Terminal POS-01</span>
+      <span class="badge badge-green font-mono">🟢 GMP3 ÖKC ONLINE • TLS 1.3</span>
     </div>
     <div class="nav-links">
-      <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">Touch POS</a>
-      <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">Kitchen KDS</a>
+      <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">Touch POS Workstation</a>
+      <a href="/kds" class="nav-link ${activeRoute === 'kds' ? 'active' : ''}">Course-Paced Kitchen KDS</a>
     </div>
   </nav>
   <main>
     ${renderedContent}
-    <div class="interactive-forms-section">
-      <div class="forms-header">
-        <h3>Interactive Workstation Actions (data-rpc-form)</h3>
-        <span class="badge" style="background:#0284c7;">Direct Dispatch</span>
+    <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer">
+      <summary class="inspector-drawer-summary">
+        <span>🛠️ POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
+        <span class="badge font-mono">4 LIVE ENDPOINTS</span>
+      </summary>
+      <div class="interactive-forms-section">
+        <div class="forms-header">
+          <h3>Interactive Workstation Actions (data-rpc-form)</h3>
+          <span class="badge" style="background:#0284c7;">Direct Dispatch</span>
+        </div>
+        <div class="forms-grid">
+          ${formsHtml}
+        </div>
       </div>
-      <div class="forms-grid">
-        ${formsHtml}
-      </div>
-    </div>
+    </details>
   </main>
   <script>
     if ('serviceWorker' in navigator) {
@@ -329,30 +341,8 @@ function renderPosDocumentHtml(
         navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed:', err));
       });
     }
-    document.querySelectorAll('form[data-rpc-form="true"]').forEach((form) => {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const formData = new FormData(form);
-        const payload = {};
-        formData.forEach((val, key) => { payload[key] = val; });
-        try {
-          const res = await fetch(form.action, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            window.location.reload();
-          } else {
-            const err = await res.json().catch(() => ({}));
-            alert('Action failed: ' + (err.error || res.statusText));
-          }
-        } catch (err) {
-          alert('Network request error: ' + err.message);
-        }
-      });
-    });
   </script>
+  ${renderHospitalityClientScriptTag('pos-kds')}
 </body>
 </html>`;
 }
