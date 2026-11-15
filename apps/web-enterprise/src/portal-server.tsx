@@ -2503,7 +2503,7 @@ export function createPanopteshPortalServer(
 
         sessionActors.set(sessionId, activeActor);
         activePortalActor = activeActor;
-        const elapsedMs = Math.round((performance.now() - startMs) * 100) / 100;
+        const elapsedMs = parseInt((performance.now() - startMs).toFixed(0), 10);
 
         gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
           actorId: activeActor.id,
@@ -3067,6 +3067,56 @@ export function createPanopteshPortalServer(
         gateway.sseHub.publish('god-view-telemetry', eventType, {
           ws_seq_id: seqId,
           simulationRoute: simSubpath,
+          actorId: reqActor.id,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 8D. Live PostgreSQL 17.11 Write-Through Persistence (/api/persistence/*, /api/v1/persistence/*, /persistence/*)
+      if (
+        pathname.startsWith('/api/persistence/') ||
+        pathname.startsWith('/api/v1/persistence/') ||
+        pathname.startsWith('/persistence/')
+      ) {
+        const { actor: reqActor } = resolveRequestActor(req);
+        const persistSubpath = pathname.startsWith('/api/v1/persistence/')
+          ? pathname.slice('/api/v1/persistence/'.length)
+          : pathname.startsWith('/api/persistence/')
+            ? pathname.slice('/api/persistence/'.length)
+            : pathname.slice('/persistence/'.length);
+
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/persistence/${persistSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: {
+            ...(req.headers as Record<string, string | undefined>),
+            'x-panoptesh-actor-id': reqActor.id,
+            'x-panoptesh-role-code': reqActor.roleCode,
+            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
+            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
+          },
+          body,
+        });
+
+        const seqId = wsSeqCounter++;
+        const eventType =
+          persistSubpath === 'flush-to-postgres'
+            ? 'POSTGRES_STATE_FLUSHED'
+            : persistSubpath === 'restore-from-postgres'
+              ? 'POSTGRES_STATE_RESTORED'
+              : 'POSTGRES_PERSISTENCE_STATUS_CHECKED';
+        gateway.sseHub.publish('god-view-telemetry', eventType, {
+          ws_seq_id: seqId,
+          persistenceRoute: persistSubpath,
           actorId: reqActor.id,
           result: gwRes.body,
           timestamp: new Date().toISOString(),
