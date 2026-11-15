@@ -4051,6 +4051,119 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8E. HIL Hardware Simulators & ElektraWeb Cutover CLI (/api/hardware/*, /api/v1/hardware/*, /hardware/*, /api/cutover/*, /api/v1/cutover/*, /cutover/*)
+      if (
+        pathname.startsWith('/api/hardware/') ||
+        pathname.startsWith('/api/v1/hardware/') ||
+        pathname.startsWith('/hardware/') ||
+        pathname.startsWith('/api/cutover/') ||
+        pathname.startsWith('/api/v1/cutover/') ||
+        pathname.startsWith('/cutover/')
+      ) {
+        const { actor: reqActor } = resolveRequestActor(req);
+        const isCutoverRoute =
+          pathname.startsWith('/api/cutover/') ||
+          pathname.startsWith('/api/v1/cutover/') ||
+          pathname.startsWith('/cutover/');
+
+        const routeDomain = isCutoverRoute ? 'cutover' : 'hardware';
+        const subPath = pathname.startsWith(`/api/v1/${routeDomain}/`)
+          ? pathname.slice(`/api/v1/${routeDomain}/`.length)
+          : pathname.startsWith(`/api/${routeDomain}/`)
+            ? pathname.slice(`/api/${routeDomain}/`.length)
+            : pathname.slice(`/${routeDomain}/`.length);
+
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const gwRes = await gateway.handleRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/api/v1/${routeDomain}/${subPath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: {
+            ...(req.headers as Record<string, string | undefined>),
+            'x-panoptesh-actor-id': reqActor.id,
+            'x-panoptesh-role-code': reqActor.roleCode,
+            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
+            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
+          },
+          body,
+        });
+
+        const seqId = wsSeqCounter++;
+        const eventId = `evt_${routeDomain}_${seqId}`;
+        const ssePayload = {
+          type: 'HARDWARE_OR_CUTOVER_EVENT',
+          ws_seq_id: seqId,
+          eventId,
+          domain: routeDomain,
+          route: subPath,
+          method: req.method ?? 'POST',
+          actorId: reqActor.id,
+          status: gwRes.status,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        };
+        const stateMutatedPayload = {
+          type: 'STATE_MUTATED',
+          ws_seq_id: seqId,
+          eventId: `${eventId}_state`,
+          domain: routeDomain,
+          route: subPath,
+          method: req.method ?? 'POST',
+          actorId: reqActor.id,
+          status: gwRes.status,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        };
+
+        const targetTopics = [
+          'god-view-telemetry',
+          'all',
+          'queue-room-kale-kilit',
+          'folio-ledger',
+        ];
+        for (const t of targetTopics) {
+          gateway.sseHub.publish(t, 'HARDWARE_OR_CUTOVER_EVENT', ssePayload, eventId);
+          gateway.sseHub.publish(t, 'STATE_MUTATED', stateMutatedPayload, `${eventId}_state`);
+        }
+
+        for (const client of sseClients) {
+          if (!targetTopics.includes(client.topic)) {
+            try {
+              client.res.write(
+                gateway.sseHub.formatSseFrame({
+                  id: eventId,
+                  event: 'HARDWARE_OR_CUTOVER_EVENT',
+                  data: ssePayload,
+                }),
+              );
+              client.res.write(
+                gateway.sseHub.formatSseFrame({
+                  id: `${eventId}_state`,
+                  event: 'STATE_MUTATED',
+                  data: stateMutatedPayload,
+                }),
+              );
+            } catch {
+              sseClients.delete(client);
+            }
+          }
+        }
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        const responseBody =
+          gwRes.status === 200 &&
+          subPath === 'gmp3-settle-check' &&
+          typeof gwRes.body === 'object' &&
+          gwRes.body !== null &&
+          !('success' in (gwRes.body as Record<string, unknown>))
+            ? { success: true, ...(gwRes.body as Record<string, unknown>) }
+            : gwRes.body;
+        res.end(JSON.stringify(responseBody));
+        return;
+      }
+
       // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
         const { actor: reqActor } = resolveRequestActor(req);

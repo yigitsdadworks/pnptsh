@@ -115,6 +115,7 @@ import {
   LivePostgresWriteThroughAdapter,
   type RuntimeTenantSnapshotEnvelope,
 } from '@panoptesh/db';
+import { HardwareAndCutoverClusterController } from './hardware-and-cutover-cluster-controller.js';
 
 // Ensure Money prototype and static factory expose minorUnits / fromMinorUnits (zero-float integer kurus)
 if (!('minorUnits' in Money.prototype)) {
@@ -1049,6 +1050,7 @@ export class EdgeHttpRpcGateway {
   public readonly requireAuthenticatedActor: boolean;
   public readonly sessionHmacSecret?: string | undefined;
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
+  private readonly hardwareCutoverController = new HardwareAndCutoverClusterController();
 
   public readonly stateSync = {
     getResortDb: (tenantId = 'default-tenant'): HydratedResortDbView =>
@@ -2156,6 +2158,26 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
+    // 5e. /hardware/*, /api/hardware/*, /cutover/*, /api/cutover/* HIL & Cutover Cluster
+    // -------------------------------------------------------------------------
+    if (
+      path.startsWith('/hardware/') ||
+      path.startsWith('/api/hardware/') ||
+      path.startsWith('/cutover/') ||
+      path.startsWith('/api/cutover/')
+    ) {
+      const prefix = path.startsWith('/api/hardware/')
+        ? '/api/hardware/'
+        : path.startsWith('/hardware/')
+          ? '/hardware/'
+          : path.startsWith('/api/cutover/')
+            ? '/api/cutover/'
+            : '/cutover/';
+      const subRoute = path.slice(prefix.length);
+      return this.handleHardwareAndCutoverRoute(subRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
     // 6. /rpc or /api/rpc RPC Dispatcher
     // -------------------------------------------------------------------------
     if (path === '/rpc' || path === '/api/rpc') {
@@ -2326,6 +2348,236 @@ export class EdgeHttpRpcGateway {
           body: {
             error: 'PERSISTENCE_ROUTE_NOT_FOUND',
             message: `Persistence route '/persistence/${persistenceRoute}' is not registered`,
+          },
+        };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // HIL Hardware Simulators & ElektraWeb Cutover Cluster Dispatcher (/hardware/*, /cutover/*)
+  // ---------------------------------------------------------------------------
+  private async handleHardwareAndCutoverRoute(
+    subRoute: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
+        ? body['tenantId'].trim()
+        : undefined);
+
+    if (!tenantId && queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+    }
+
+    const effectiveTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+
+    switch (subRoute) {
+      case 'status': {
+        const statusResult =
+          this.hardwareCutoverController.getHardwareAndCutoverStatus(effectiveTenantId);
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            ...statusResult,
+          },
+        };
+      }
+
+      case 'kale-encode-and-tap': {
+        const cardUid =
+          typeof body['cardUid'] === 'string' && body['cardUid'].trim().length > 0
+            ? body['cardUid'].trim()
+            : `UID-KALE-${Date.now()}`;
+        const stayId =
+          typeof body['stayId'] === 'string' && body['stayId'].trim().length > 0
+            ? body['stayId'].trim()
+            : 'STAY-5001';
+        const primaryDoorAddr =
+          typeof body['primaryDoorAddr'] === 'string' && body['primaryDoorAddr'].trim().length > 0
+            ? body['primaryDoorAddr'].trim()
+            : typeof body['doorAddr'] === 'string' && body['doorAddr'].trim().length > 0
+              ? body['doorAddr'].trim()
+              : 'B-204';
+        const doorAddr =
+          typeof body['doorAddr'] === 'string' && body['doorAddr'].trim().length > 0
+            ? body['doorAddr'].trim()
+            : primaryDoorAddr;
+
+        const encodeResult = this.hardwareCutoverController.encodeKaleCardAndSyncRoom({
+          tenantId: effectiveTenantId,
+          cardUid,
+          stayId,
+          ...(typeof body['folioWindowId'] === 'string'
+            ? { folioWindowId: body['folioWindowId'] }
+            : {}),
+          primaryDoorAddr,
+          ...(Array.isArray(body['lockOffConnectingDoors'])
+            ? { lockOffConnectingDoors: body['lockOffConnectingDoors'] as string[] }
+            : {}),
+          ...(body['doorActivationState'] === 'HELD_UNTIL_ROOM_READY' ||
+          body['doorActivationState'] === 'ACTIVE'
+            ? { doorActivationState: body['doorActivationState'] }
+            : {}),
+          ...(body['unitReadinessStatus'] === 'VACANT_DIRTY' ||
+          body['unitReadinessStatus'] === 'VACANT_INSPECTED' ||
+          body['unitReadinessStatus'] === 'OCCUPIED'
+            ? { unitReadinessStatus: body['unitReadinessStatus'] }
+            : {}),
+          ...(Array.isArray(body['turnstileZones'])
+            ? { turnstileZones: body['turnstileZones'] as string[] }
+            : {}),
+          ...(typeof body['dailySpendCapTry'] === 'string'
+            ? { dailySpendCapTry: body['dailySpendCapTry'] }
+            : {}),
+        });
+
+        const tapUnitReadinessStatus =
+          body['tapUnitReadinessStatus'] === 'VACANT_DIRTY' ||
+          body['tapUnitReadinessStatus'] === 'VACANT_INSPECTED' ||
+          body['tapUnitReadinessStatus'] === 'OCCUPIED'
+            ? body['tapUnitReadinessStatus']
+            : body['simulateMaidInspection'] === true
+              ? 'VACANT_INSPECTED'
+              : undefined;
+
+        const tapResult =
+          body['skipTap'] === true
+            ? undefined
+            : this.hardwareCutoverController.tapTurnstileAndDoorLock({
+                tenantId: effectiveTenantId,
+                cardUid,
+                ...(typeof body['turnstileId'] === 'string'
+                  ? { turnstileId: body['turnstileId'] }
+                  : {}),
+                ...(typeof body['zoneCode'] === 'string' ? { zoneCode: body['zoneCode'] } : {}),
+                doorAddr,
+                ...(tapUnitReadinessStatus ? { unitReadinessStatus: tapUnitReadinessStatus } : {}),
+              });
+
+        const ssePayload = {
+          tenantId: effectiveTenantId,
+          cardUid,
+          stayId,
+          doorAddr,
+          encodeResult,
+          tapResult,
+        };
+        this.sseHub.publish('god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
+        this.sseHub.publish('all', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            ...encodeResult,
+            ...(tapResult ?? {}),
+            encodeResult,
+            tapResult,
+          },
+        };
+      }
+
+      case 'gmp3-settle-check': {
+        const checkId =
+          typeof body['checkId'] === 'string' && body['checkId'].trim().length > 0
+            ? body['checkId'].trim()
+            : `CHK-GMP3-${Date.now()}`;
+        const kdvRaw = body['kdvRatePercent'];
+        const kdvRatePercent: 1 | 10 | 20 | undefined =
+          kdvRaw === 1 || kdvRaw === 10 || kdvRaw === 20 ? kdvRaw : undefined;
+        const tenderRaw = body['tenderType'];
+        const tenderType =
+          tenderRaw === 'CASH' ||
+          tenderRaw === 'CREDIT_CARD' ||
+          tenderRaw === 'PREPAID_WRISTBAND_WALLET' ||
+          tenderRaw === 'ROOM_FOLIO_CHARGE'
+            ? tenderRaw
+            : undefined;
+
+        const settlement = this.hardwareCutoverController.settleGmp3FiscalCheck({
+          tenantId: effectiveTenantId,
+          checkId,
+          ...(typeof body['tableOrOutletId'] === 'string'
+            ? { tableOrOutletId: body['tableOrOutletId'] }
+            : {}),
+          ...(typeof body['itemGrossTry'] === 'string'
+            ? { itemGrossTry: body['itemGrossTry'] }
+            : {}),
+          ...(kdvRatePercent ? { kdvRatePercent } : {}),
+          ...(typeof body['voluntaryTipTry'] === 'string'
+            ? { voluntaryTipTry: body['voluntaryTipTry'] }
+            : {}),
+          ...(tenderType ? { tenderType } : {}),
+        });
+
+        this.sseHub.publish('god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
+        this.sseHub.publish('all', 'HIL_GMP3_CHECK_SETTLED', settlement);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            ...settlement,
+            settlement,
+          },
+        };
+      }
+
+      case 'run-elektra-pipeline': {
+        const pipelineResult = this.hardwareCutoverController.executeElektraCutoverPipeline({
+          tenantId: effectiveTenantId,
+          simulateVariance: body['simulateVariance'] === true,
+        });
+
+        this.sseHub.publish('god-view-telemetry', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
+          runId: pipelineResult.runId,
+          tenantId: pipelineResult.tenantId,
+          decision: pipelineResult.runbookResult.decision,
+          overallStatus: pipelineResult.runbookResult.overallStatus,
+        });
+        this.sseHub.publish('all', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
+          runId: pipelineResult.runId,
+          tenantId: pipelineResult.tenantId,
+          decision: pipelineResult.runbookResult.decision,
+          overallStatus: pipelineResult.runbookResult.overallStatus,
+        });
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            ...pipelineResult,
+          },
+        };
+      }
+
+      default:
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'HARDWARE_OR_CUTOVER_ROUTE_NOT_FOUND',
+            message: `Hardware/Cutover route '${subRoute}' is not registered`,
           },
         };
     }
