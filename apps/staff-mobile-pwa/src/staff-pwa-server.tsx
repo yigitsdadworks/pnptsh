@@ -14,6 +14,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
+import { Decimal } from '@panoptesh/kernel';
 import { h, Fragment, renderToHtml, type VNode } from '@panoptesh/ui';
 import {
   MaidRoomTurnoverScreen,
@@ -31,8 +32,19 @@ void Fragment;
 
 export type StaffMobilePwaServer = http.Server;
 
+export interface CrossAppMutationPayload {
+  readonly eventId: string;
+  readonly sourceApp: 'pos-kds-terminal' | 'staff-mobile-pwa' | 'guest-owner-superapp';
+  readonly eventType: string;
+  readonly tenantId: string;
+  readonly occurredAtIso: string;
+  readonly payload: Record<string, unknown>;
+}
+
 export interface StaffPwaServerOptions {
   tenantId?: string;
+  portalBridgeUrl?: string | undefined;
+  onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
 const SW_SCRIPT = `
@@ -349,12 +361,73 @@ function renderStaffDocumentHtml(
 
 export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): StaffMobilePwaServer {
   const tenantId = options?.tenantId ?? 'default';
+  let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
+  const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
+
+  async function emitCrossAppBridgeEvent(
+    eventType: string,
+    payload: Record<string, unknown>,
+    activeTenantId: string = tenantId,
+  ): Promise<void> {
+    const event: CrossAppMutationPayload = {
+      eventId: `EVT-STAFF-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
+      sourceApp: 'staff-mobile-pwa',
+      eventType,
+      tenantId: activeTenantId,
+      occurredAtIso: new Date().toISOString(),
+      payload,
+    };
+    bridgeEventsEmitted.push(event);
+
+    if (options?.onCrossAppMutation) {
+      await options.onCrossAppMutation(event);
+    }
+
+    if (currentPortalBridgeUrl) {
+      const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(event),
+      }).catch(() => {});
+    }
+  }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      // 0a. Runtime Bridge Configuration API
+      if (pathname === '/api/bridge/configure' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        if (typeof body['portalBridgeUrl'] === 'string') {
+          currentPortalBridgeUrl = body['portalBridgeUrl'];
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            configured: true,
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+          }),
+        );
+        return;
+      }
+
+      // 0b. Emitted Bridge Events Telemetry API
+      if (pathname === '/api/bridge/events' && method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            sourceApp: 'staff-mobile-pwa',
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+            emittedCount: bridgeEventsEmitted.length,
+            events: bridgeEventsEmitted,
+          }),
+        );
+        return;
+      }
 
       // 1. Static Web App Manifest
       if (pathname === '/manifest.webmanifest') {
@@ -392,10 +465,28 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/hk-room-status' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
-        const roomNumber = String(body['roomNumber'] || store.roomTurnovers[0]?.roomNumber || 'Room 304 (Deluxe Thermal)');
-        const hkCondition = (String(body['hkCondition'] || 'INSPECTED').toUpperCase()) as StaffHkCondition;
-        const assignedMaidId = body['assignedMaidId'] ? String(body['assignedMaidId']) : undefined;
-        const linenKitScanned = body['linenKitScanned'] !== undefined ? Boolean(body['linenKitScanned']) : undefined;
+        const roomNumber = String(
+          body['roomNumber'] ||
+            body['unitId'] ||
+            store.roomTurnovers[0]?.roomNumber ||
+            'Room 304 (Deluxe Thermal)',
+        );
+        const unitId = String(body['unitId'] || roomNumber);
+        const hkCondition = String(
+          body['newCondition'] || body['hkCondition'] || 'INSPECTED',
+        ).toUpperCase() as StaffHkCondition;
+        const newCondition = String(body['newCondition'] || hkCondition);
+        const assignedMaidId = body['assignedMaidId']
+          ? String(body['assignedMaidId'])
+          : body['attendantName']
+            ? String(body['attendantName'])
+            : undefined;
+        const linenKitScanned =
+          body['linenKitScanned'] !== undefined ? Boolean(body['linenKitScanned']) : undefined;
+        const effortCredits =
+          typeof body['effortCredits'] === 'number'
+            ? body['effortCredits']
+            : parseInt(String(body['effortCredits'] ?? '15'), 10) || 15;
 
         const existingIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
         let room: LiveRoomTurnover;
@@ -418,7 +509,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           store.roomTurnovers.push(room);
         }
 
+        const attendantName = String(
+          body['attendantName'] || room.assignedMaidId || 'Ayşe Yılmaz (HK-MAID-12)',
+        );
+
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('STAFF_HK_ROOM_STATUS_CHANGED', {
+          unitId,
+          roomNumber: room.roomNumber,
+          newCondition,
+          attendantName,
+          effortCredits,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, room, revision: store.revision }));
         return;
@@ -428,10 +532,21 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/minibar-post' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
-        const postingId = String(body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`);
+        const postingId = String(
+          body['postingId'] || `MB-POST-${Date.now().toString(36).toUpperCase()}`,
+        );
         const roomNumber = String(body['roomNumber'] || 'Room 304 (Deluxe Thermal)');
-        const itemCode = String(body['itemCode'] || 'MB-WATER');
-        const amountTryFormatted = String(body['amountTryFormatted'] || '45.00 TRY');
+        const itemCode = String(body['itemCode'] || body['itemName'] || 'MB-WATER');
+        const itemName = String(body['itemName'] || itemCode);
+        const quantity =
+          typeof body['quantity'] === 'number'
+            ? body['quantity']
+            : parseInt(String(body['quantity'] ?? '1'), 10) || 1;
+        const amountTryFormatted = String(
+          body['amountTryFormatted'] || body['totalTryFormatted'] || '45.00 TRY',
+        );
+        const totalTryFormatted = String(body['totalTryFormatted'] || amountTryFormatted);
+        const folioId = String(body['folioId'] || 'FOL-104');
 
         const posting: LiveMinibarPosting = {
           postingId,
@@ -442,6 +557,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         store.minibarPostings.push(posting);
 
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('STAFF_MINIBAR_POSTED', {
+          postingId: posting.postingId,
+          roomNumber: posting.roomNumber,
+          itemName,
+          quantity,
+          totalTryFormatted,
+          folioId,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, posting, revision: store.revision }));
         return;
@@ -451,16 +576,33 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/pool-telemetry' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
-        const readingId = String(body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`);
+        const readingId = String(
+          body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`,
+        );
         const poolId = String(body['poolId'] || 'POOL-THERMAL-MAIN');
-        const freeChlorinePpm = String(body['freeChlorinePpm'] ?? '1.50');
+        const poolName = String(
+          body['poolName'] ||
+            (poolId === 'POOL-THERMAL-MAIN' ? 'Main Thermal Mineral Pool' : poolId),
+        );
+        const freeChlorinePpm = String(
+          body['freeChlorinePpm'] ?? body['freeChlorineMgL'] ?? '1.50',
+        );
+        const freeChlorineMgL = String(body['freeChlorineMgL'] ?? freeChlorinePpm);
         const phLevel = String(body['phLevel'] ?? '7.40');
         const tempCelsius = String(body['tempCelsius'] ?? '38.5');
 
         // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
-        const phVal = Number(parseFloat(phLevel));
-        const clVal = Number(parseFloat(freeChlorinePpm));
-        const compliant = phVal >= 6.5 && phVal <= 7.8 && clVal >= 1.0 && clVal <= 3.0;
+        const phDec = new Decimal(phLevel);
+        const clDec = new Decimal(freeChlorinePpm);
+        const compliant =
+          phDec.greaterThanOrEqualTo(new Decimal('6.5')) &&
+          phDec.lessThanOrEqualTo(new Decimal('7.8')) &&
+          clDec.greaterThanOrEqualTo(new Decimal('1.0')) &&
+          clDec.lessThanOrEqualTo(new Decimal('3.0'));
+        const backwashInterlockTriggered =
+          body['backwashInterlockTriggered'] !== undefined
+            ? Boolean(body['backwashInterlockTriggered'])
+            : !compliant;
 
         const reading: LivePoolReading = {
           readingId,
@@ -479,6 +621,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
 
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('STAFF_POOL_TELEMETRY_RECORDED', {
+          poolId: reading.poolId,
+          poolName,
+          freeChlorineMgL,
+          phLevel: reading.phLevel,
+          tempCelsius: reading.tempCelsius,
+          backwashInterlockTriggered,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, reading, compliant, revision: store.revision }));
         return;
@@ -488,9 +640,16 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/valet-dispatch' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
-        const ticketId = String(body['ticketId'] || store.valetTickets[0]?.ticketId || 'VALET-101');
+        const ticketId = String(
+          body['ticketId'] || store.valetTickets[0]?.ticketId || 'VALET-101',
+        );
         const plateNumber = body['plateNumber'] ? String(body['plateNumber']) : undefined;
-        const status = (String(body['status'] || 'DELIVERED').toUpperCase()) as StaffValetStatus;
+        const status = String(
+          body['newStatus'] || body['status'] || 'DELIVERED',
+        ).toUpperCase() as StaffValetStatus;
+        const newStatus = String(body['newStatus'] || status);
+        const guestName = String(body['guestName'] || 'Kaan Demir');
+        const roomNumber = String(body['roomNumber'] || '304');
 
         const existingIdx = store.valetTickets.findIndex((v) => v.ticketId === ticketId);
         let ticket: LiveValetTicket;
@@ -511,6 +670,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
 
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('STAFF_VALET_DISPATCHED', {
+          ticketId: ticket.ticketId,
+          plateNumber: ticket.plateNumber,
+          guestName,
+          roomNumber,
+          newStatus,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, ticket, revision: store.revision }));
         return;

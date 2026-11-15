@@ -30,7 +30,7 @@ import {
   REPORT_CATALOGUE,
   type ScreenDefinition,
 } from '@panoptesh/contracts';
-import { type ActorContext } from '@panoptesh/kernel';
+import { Money, type ActorContext } from '@panoptesh/kernel';
 import {
   renderToHtml,
   UniversalScreenWorkspace,
@@ -39,7 +39,6 @@ import {
 import {
   EdgeHttpRpcGateway,
   DOMAIN_ROUTER_REGISTRY,
-  getDefaultStatefulResortDb,
   getRouterStateSynchronizer,
   OfflineDowntimePackEngine,
   type CanonicalDomainRouterKey,
@@ -2041,6 +2040,31 @@ export interface QueuedOfflineHlcMutation extends OfflineMutationContract {
   readonly queuedAtIso: string;
 }
 
+export interface CrossAppMutationPayload {
+  readonly eventId: string;
+  readonly sourceApp: 'pos-kds-terminal' | 'staff-mobile-pwa' | 'guest-owner-superapp';
+  readonly eventType: string;
+  readonly tenantId: string;
+  readonly occurredAtIso: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export type CrossAppJournalEntry = CrossAppMutationPayload & {
+  readonly appliedToPortalAtIso: string;
+  readonly portalRevision: number;
+};
+
+function parseMoneyAmountSafe(rawVal: unknown): Money {
+  if (rawVal instanceof Money) return rawVal;
+  const rawStr = String(rawVal ?? '0.00').trim();
+  const token = (rawStr.split(/\s+/)[0] ?? '0.00').replace(/[^0-9.-]/g, '') || '0.00';
+  try {
+    return Money.from(token, 'TRY');
+  } catch {
+    return Money.zero('TRY');
+  }
+}
+
 export interface PanopteshPortalServerOptions {
   readonly gateway?: EdgeHttpRpcGateway;
   readonly defaultActor?: ActorContext;
@@ -2049,6 +2073,7 @@ export interface PanopteshPortalServerOptions {
 export type PanopteshPortalServer = http.Server & {
   readonly gateway: EdgeHttpRpcGateway;
   getActiveActor(): ActorContext;
+  getCrossAppEventJournal(): readonly CrossAppJournalEntry[];
 };
 
 /**
@@ -2191,6 +2216,794 @@ export function createPanopteshPortalServer(
   const offlineQueue: QueuedOfflineHlcMutation[] = [];
   let unresolvedConflicts: ConflictRecord[] = [];
   let lastDowntimePack: EncryptedDowntimePack | null = null;
+
+  // Cross-App Real-Time Bridge Journal & Direct SSE Client Registry
+  const crossAppEventJournal: CrossAppJournalEntry[] = [];
+  const sseClients = new Set<{ res: ServerResponse; topic: string }>();
+
+  function ensureSynchronizerPropertyAliases(tenantId: string) {
+    const synchronizer = getRouterStateSynchronizer(tenantId);
+    const stateObj = synchronizer.state as unknown as Record<string, unknown>;
+    if (!('workOrders' in stateObj)) {
+      Object.defineProperty(stateObj, 'workOrders', {
+        get: () => synchronizer.state.liveWorkOrders,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    if (!('folios' in stateObj)) {
+      Object.defineProperty(stateObj, 'folios', {
+        get: () => synchronizer.state.liveFolios,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    if (!('reservations' in stateObj)) {
+      Object.defineProperty(stateObj, 'reservations', {
+        get: () => synchronizer.state.liveReservations,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    if (!('posChecks' in stateObj)) {
+      Object.defineProperty(stateObj, 'posChecks', {
+        get: () => synchronizer.state.livePosChecks,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    if (!('kdsTickets' in stateObj)) {
+      Object.defineProperty(stateObj, 'kdsTickets', {
+        get: () => synchronizer.state.liveKdsTickets,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    return synchronizer;
+  }
+
+  function applyCrossAppMutationToPortal(
+    incoming: CrossAppMutationPayload,
+  ): CrossAppJournalEntry {
+    const eventTenantId =
+      incoming.tenantId && incoming.tenantId.trim() !== '' && incoming.tenantId !== 'default'
+        ? incoming.tenantId.trim()
+        : 'default-tenant';
+    const synchronizer = ensureSynchronizerPropertyAliases(eventTenantId);
+    const resortDb = gateway.stateSync.getResortDb(eventTenantId);
+    const payload = incoming.payload ?? {};
+    const occurredAtIso = incoming.occurredAtIso || new Date().toISOString();
+    const appliedToPortalAtIso = new Date().toISOString();
+
+    switch (incoming.eventType) {
+      case 'STAFF_HK_ROOM_STATUS_CHANGED': {
+        const roomObj =
+          typeof payload['room'] === 'object' && payload['room'] !== null
+            ? (payload['room'] as Record<string, unknown>)
+            : {};
+        const newCondition = String(
+          payload['newCondition'] ??
+            payload['hkCondition'] ??
+            payload['condition'] ??
+            roomObj['hkCondition'] ??
+            roomObj['newCondition'] ??
+            'INSPECTED',
+        );
+        const rawUnitId = String(
+          payload['unitId'] ??
+            payload['roomNumber'] ??
+            payload['unitCode'] ??
+            roomObj['roomNumber'] ??
+            roomObj['unitId'] ??
+            'UNIT-101',
+        );
+        const rawRoomNumber = String(
+          payload['roomNumber'] ?? roomObj['roomNumber'] ?? payload['unitNumber'] ?? rawUnitId,
+        );
+        const digitMatch = rawRoomNumber.match(/\d+[A-Z]?/i) ?? rawUnitId.match(/\d+[A-Z]?/i);
+        const roomDigits = digitMatch ? digitMatch[0] : rawRoomNumber;
+        const canonicalUnitId = rawUnitId.startsWith('UNIT-')
+          ? rawUnitId
+          : `UNIT-${roomDigits}`;
+
+        // Update any matching existing unit in synchronizer.state.units
+        let matchedSyncUnit = false;
+        for (const [key, unit] of synchronizer.state.units.entries()) {
+          if (
+            key === rawUnitId ||
+            key === rawRoomNumber ||
+            key === canonicalUnitId ||
+            key === roomDigits ||
+            unit.unitId === rawUnitId ||
+            unit.unitId === canonicalUnitId ||
+            unit.unitNumber === rawRoomNumber ||
+            unit.unitNumber === roomDigits
+          ) {
+            unit.hkConditionStatus = newCondition;
+            matchedSyncUnit = true;
+          }
+        }
+        const syncUnitRecord = synchronizer.state.units.get(canonicalUnitId) ??
+          synchronizer.state.units.get(`UNIT-STD-${roomDigits}`) ?? {
+            unitId: canonicalUnitId,
+            unitNumber: roomDigits,
+            categoryCode: 'STD_ROOM_A',
+            role: 'STANDALONE_UNIT' as const,
+            foOccupancyStatus: 'VACANT',
+            hkConditionStatus: newCondition,
+            lockOffCoupled: false,
+            isOutOfOrder: false,
+          };
+        syncUnitRecord.hkConditionStatus = newCondition;
+        synchronizer.state.units.set(canonicalUnitId, syncUnitRecord);
+        synchronizer.state.units.set(rawUnitId, syncUnitRecord);
+        if (!matchedSyncUnit) {
+          synchronizer.state.units.set(roomDigits, syncUnitRecord);
+        }
+
+        // Update any matching existing unit in resortDb.physicalUnits
+        for (const [key, dbUnit] of resortDb.physicalUnits.entries()) {
+          if (
+            key === rawUnitId ||
+            key === rawRoomNumber ||
+            key === canonicalUnitId ||
+            key === roomDigits ||
+            dbUnit.unitId === rawUnitId ||
+            dbUnit.unitId === canonicalUnitId ||
+            dbUnit.unitNumber === rawRoomNumber ||
+            dbUnit.unitNumber === roomDigits
+          ) {
+            dbUnit.hkConditionStatus = newCondition as typeof dbUnit.hkConditionStatus;
+          }
+        }
+        const existingDbUnit =
+          resortDb.physicalUnits.get(canonicalUnitId) ??
+          resortDb.physicalUnits.get(`UNIT-STD-${roomDigits}`);
+        const dbUnitRecord = existingDbUnit
+          ? {
+              ...existingDbUnit,
+              hkConditionStatus: newCondition as typeof existingDbUnit.hkConditionStatus,
+            }
+          : {
+              unitId: canonicalUnitId,
+              unitNumber: roomDigits,
+              categoryCode: 'STD_ROOM',
+              role: 'STANDALONE' as const,
+              foOccupancyStatus: 'VACANT' as const,
+              hkConditionStatus: newCondition as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'TOUCH_UP' | 'OUT_OF_ORDER',
+            };
+        resortDb.physicalUnits.set(canonicalUnitId, dbUnitRecord);
+        resortDb.physicalUnits.set(rawUnitId, dbUnitRecord);
+
+        // Also update HK task board
+        const taskId = `HK-TASK-${roomDigits}`;
+        const attendantId = String(
+          payload['assignedMaidId'] ?? roomObj['assignedMaidId'] ?? 'HK-MAID-NRV-12',
+        );
+        resortDb.hkTaskBoard.set(taskId, {
+          taskId,
+          unitId: canonicalUnitId,
+          attendantId,
+          checkoutDirtyCredits: 3,
+          cleaningStage: newCondition as 'INSPECTED' | 'CLEAN' | 'DIRTY' | 'TOUCH_UP' | 'OUT_OF_ORDER',
+          priorityEscalated: false,
+        });
+        synchronizer.state.liveWorkBoard.push({
+          taskId,
+          unitId: canonicalUnitId,
+          roomNumber: rawRoomNumber,
+          attendantId,
+          cleaningStage: newCondition,
+          hkConditionStatus: newCondition,
+          updatedAtIso: occurredAtIso,
+        });
+        break;
+      }
+
+      case 'STAFF_MINIBAR_POSTED': {
+        const postingObj =
+          typeof payload['posting'] === 'object' && payload['posting'] !== null
+            ? (payload['posting'] as Record<string, unknown>)
+            : payload;
+        const postingId = String(postingObj['postingId'] ?? payload['postingId'] ?? `MB-${incoming.eventId}`);
+        const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '101');
+        const itemCode = String(postingObj['itemCode'] ?? payload['itemCode'] ?? 'MB-WATER');
+        const amountMoney = parseMoneyAmountSafe(
+          postingObj['amountTryFormatted'] ??
+            payload['amountTryFormatted'] ??
+            payload['amountTry'] ??
+            '45.00',
+        );
+        const amountFormatted = amountMoney.amount.toFixed(2);
+        const targetFolioId =
+          String(payload['folioId'] ?? '') ||
+          Array.from(synchronizer.state.liveFolios.keys())[0] ||
+          'FOLIO-NRV-101';
+
+        const lineRecord: Record<string, unknown> = {
+          lineId: postingId,
+          postingId,
+          folioId: targetFolioId,
+          postingDate: synchronizer.state.businessDate,
+          departmentCode: 'MINIBAR',
+          description: `Minibar ${itemCode} (${roomNumber})`,
+          roomNumber,
+          itemCode,
+          grossTryString: amountFormatted,
+          amountTry: amountFormatted,
+          amountMoney,
+        };
+        synchronizer.state.livePostedLineItems.push(lineRecord);
+
+        const existingFolio = synchronizer.state.liveFolios.get(targetFolioId);
+        if (existingFolio) {
+          existingFolio.lineItems.push(lineRecord);
+          existingFolio.totalBalanceMoney = existingFolio.totalBalanceMoney.add(amountMoney);
+        } else {
+          synchronizer.state.liveFolios.set(targetFolioId, {
+            folioId: targetFolioId,
+            windows: [
+              {
+                windowNumber: 1,
+                purpose: 'GUEST_INCIDENTALS',
+                sellerVkn: '9990001111',
+                balanceTry: amountFormatted,
+              },
+            ],
+            totalBalanceMoney: amountMoney,
+            lineItems: [lineRecord],
+          });
+        }
+
+        const existingDbFolio = resortDb.folioWindows.get(targetFolioId);
+        if (existingDbFolio) {
+          existingDbFolio.lineItems.push({
+            lineId: postingId,
+            postingDate: synchronizer.state.businessDate,
+            departmentCode: 'MINIBAR',
+            description: `Minibar ${itemCode} (${roomNumber})`,
+            grossTryString: amountFormatted,
+          });
+        }
+
+        resortDb.outboxEvents.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: postingId,
+          status: 'QUEUED',
+          payloadSummary: `MINIBAR_POST:${roomNumber}:${itemCode}:${amountFormatted}`,
+          createdAt: occurredAtIso,
+        });
+        synchronizer.state.liveOutboxItems.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: postingId,
+          status: 'QUEUED',
+          payloadSummary: `MINIBAR_POST:${roomNumber}:${itemCode}:${amountFormatted}`,
+          createdAt: occurredAtIso,
+        });
+        break;
+      }
+
+      case 'STAFF_POOL_TELEMETRY_RECORDED': {
+        const readingObj =
+          typeof payload['reading'] === 'object' && payload['reading'] !== null
+            ? (payload['reading'] as Record<string, unknown>)
+            : payload;
+        const poolId = String(readingObj['poolId'] ?? payload['poolId'] ?? 'POOL-THERMAL-MAIN');
+        const freeChlorineStr = String(
+          payload['freeChlorineMgL'] ??
+            payload['freeChlorinePpm'] ??
+            readingObj['freeChlorineMgL'] ??
+            readingObj['freeChlorinePpm'] ??
+            '1.50',
+        ).trim();
+        const isLowChlorine =
+          freeChlorineStr.startsWith('0.') ||
+          freeChlorineStr === '0' ||
+          freeChlorineStr.startsWith('-');
+        const backwashInterlockTriggered =
+          payload['backwashInterlockTriggered'] === true ||
+          readingObj['backwashInterlockTriggered'] === true ||
+          payload['compliant'] === false ||
+          readingObj['compliant'] === false ||
+          isLowChlorine;
+
+        if (backwashInterlockTriggered) {
+          const workOrderId = String(
+            payload['workOrderId'] ??
+              readingObj['readingId'] ??
+              `WO-POOL-${incoming.eventId}`,
+          );
+          const woRecord = {
+            workOrderId,
+            unitId: poolId,
+            loopId: poolId,
+            returnTempCelsius: 38,
+            issueType: 'POOL_BACKWASH_INTERLOCK_LOW_CHLORINE',
+            status: 'THERMAL_FLUSH_ACTIVE' as const,
+            oooHoldApplied: true,
+            freeChlorineMgL: freeChlorineStr,
+            backwashInterlockTriggered: true,
+          };
+          resortDb.cmmsWorkOrders.set(workOrderId, woRecord);
+          synchronizer.state.liveWorkOrders.push(woRecord);
+        }
+        break;
+      }
+
+      case 'STAFF_VALET_DISPATCHED': {
+        const ticketObj =
+          typeof payload['ticket'] === 'object' && payload['ticket'] !== null
+            ? (payload['ticket'] as Record<string, unknown>)
+            : payload;
+        const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? 'VALET-101');
+        const plateNumber = String(ticketObj['plateNumber'] ?? payload['plateNumber'] ?? '34 VR 8812');
+        const valetStatus = String(ticketObj['status'] ?? payload['status'] ?? 'DELIVERED');
+        resortDb.securityGateLogs.push({
+          logId: ticketId,
+          plateNumber,
+          direction: 'OUTBOUND',
+          watchlistMatch: false,
+          musterZoneStatus: 'NORMAL',
+        });
+        synchronizer.state.liveGatePassages.push({
+          logId: ticketId,
+          ticketId,
+          plateNumber,
+          status: valetStatus,
+          occurredAtIso,
+        });
+        break;
+      }
+
+      case 'POS_CHECK_OPENED': {
+        const checkObj =
+          typeof payload['check'] === 'object' && payload['check'] !== null
+            ? (payload['check'] as Record<string, unknown>)
+            : payload;
+        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const outletId = String(
+          checkObj['outletCode'] ??
+            checkObj['outletId'] ??
+            payload['outletCode'] ??
+            payload['outletId'] ??
+            'OUTLET-NRV-REST-01',
+        );
+        const tableNo = String(
+          checkObj['tableCode'] ??
+            checkObj['tableNo'] ??
+            payload['tableCode'] ??
+            payload['tableNo'] ??
+            'Table 14',
+        );
+        const grossMoney = parseMoneyAmountSafe(
+          checkObj['totalTryFormatted'] ??
+            payload['totalTryFormatted'] ??
+            payload['unitPriceTry'] ??
+            '850.00',
+        );
+        const grossStr = grossMoney.amount.toFixed(2);
+        resortDb.posChecks.set(checkId, {
+          checkId,
+          outletId,
+          tableNo,
+          status: 'OPEN',
+          grossTotalTryString: grossStr,
+          items: [],
+        });
+        synchronizer.state.livePosChecks.set(checkId, {
+          ...checkObj,
+          checkId,
+          outletId,
+          tableNo,
+          status: 'OPEN',
+          grossTotalTryString: grossStr,
+        });
+        break;
+      }
+
+      case 'POS_COURSE_FIRED': {
+        const ticketObj =
+          typeof payload['ticket'] === 'object' && payload['ticket'] !== null
+            ? (payload['ticket'] as Record<string, unknown>)
+            : payload;
+        const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? 'TKT-POS-01');
+        const checkId = String(ticketObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const tableNo = String(
+          ticketObj['tableCode'] ?? ticketObj['tableNo'] ?? payload['tableCode'] ?? 'Table 14',
+        );
+        const stationCode = String(
+          ticketObj['station'] ?? ticketObj['stationCode'] ?? payload['station'] ?? 'KDS-HOT-LINE',
+        );
+        const courseNo =
+          parseInt(String(ticketObj['courseNumber'] ?? payload['courseNumber'] ?? '1'), 10) || 1;
+
+        resortDb.kdsTickets.set(ticketId, {
+          ticketId,
+          checkId,
+          tableNo,
+          stationCode,
+          activeCourseNo: courseNo,
+          courseState: 'FIRED_TO_STATION',
+          updatedAt: occurredAtIso,
+        });
+        synchronizer.state.liveKdsTickets.set(ticketId, {
+          ...ticketObj,
+          ticketId,
+          checkId,
+          tableNo,
+          stationCode,
+          activeCourseNo: courseNo,
+          status: 'FIRED',
+          courseState: 'FIRED_TO_STATION',
+          updatedAt: occurredAtIso,
+        });
+        const existingSyncCheck = synchronizer.state.livePosChecks.get(checkId);
+        if (existingSyncCheck) {
+          existingSyncCheck['status'] = 'FIRED';
+        }
+        break;
+      }
+
+      case 'KDS_TICKET_BUMPED': {
+        const ticketObj =
+          typeof payload['ticket'] === 'object' && payload['ticket'] !== null
+            ? (payload['ticket'] as Record<string, unknown>)
+            : payload;
+        const ticketId = String(ticketObj['ticketId'] ?? payload['ticketId'] ?? 'TKT-POS-01');
+        const existingDbTicket = resortDb.kdsTickets.get(ticketId);
+        resortDb.kdsTickets.set(ticketId, {
+          ticketId,
+          checkId: String(ticketObj['checkId'] ?? existingDbTicket?.checkId ?? 'CHK-POS-01'),
+          tableNo: String(ticketObj['tableCode'] ?? existingDbTicket?.tableNo ?? 'Table 14'),
+          stationCode: String(ticketObj['station'] ?? existingDbTicket?.stationCode ?? 'KDS-HOT-LINE'),
+          activeCourseNo: existingDbTicket?.activeCourseNo ?? 1,
+          courseState: 'SERVED',
+          updatedAt: occurredAtIso,
+        });
+        const existingSyncTicket = synchronizer.state.liveKdsTickets.get(ticketId) ?? {};
+        synchronizer.state.liveKdsTickets.set(ticketId, {
+          ...existingSyncTicket,
+          ...ticketObj,
+          ticketId,
+          status: 'BUMPED',
+          courseState: 'SERVED',
+          updatedAt: occurredAtIso,
+        });
+        break;
+      }
+
+      case 'POS_CHECK_SETTLED': {
+        const checkObj =
+          typeof payload['check'] === 'object' && payload['check'] !== null
+            ? (payload['check'] as Record<string, unknown>)
+            : payload;
+        const checkId = String(checkObj['checkId'] ?? payload['checkId'] ?? 'CHK-POS-01');
+        const settlementType = String(
+          payload['settlementType'] ?? checkObj['status'] ?? payload['status'] ?? 'SETTLED_ROOM_CHARGE',
+        );
+        const existingDbCheck = resortDb.posChecks.get(checkId);
+        const dbStatus = settlementType.toUpperCase().includes('ROOM')
+          ? 'POSTED_TO_FOLIO'
+          : 'SETTLED';
+        resortDb.posChecks.set(checkId, {
+          checkId,
+          outletId: existingDbCheck?.outletId ?? 'OUTLET-NRV-REST-01',
+          tableNo: existingDbCheck?.tableNo ?? 'Table 14',
+          status: dbStatus,
+          grossTotalTryString: existingDbCheck?.grossTotalTryString ?? '850.00',
+          items: existingDbCheck?.items ?? [],
+        });
+        const existingSyncCheck = synchronizer.state.livePosChecks.get(checkId) ?? {};
+        synchronizer.state.livePosChecks.set(checkId, {
+          ...existingSyncCheck,
+          ...checkObj,
+          checkId,
+          status: settlementType,
+          dbStatus,
+          settledAtIso: occurredAtIso,
+        });
+        break;
+      }
+
+      case 'SUPERAPP_MOBILE_CHECKIN': {
+        const checkInObj =
+          typeof payload['checkIn'] === 'object' && payload['checkIn'] !== null
+            ? (payload['checkIn'] as Record<string, unknown>)
+            : payload;
+        const reservationId = String(
+          checkInObj['reservationId'] ?? payload['reservationId'] ?? 'RES-NRV-ARRIVAL-01',
+        );
+        const guestName = String(
+          checkInObj['guestName'] ?? payload['guestName'] ?? 'Prof. Dr. İrem Çelik',
+        );
+        const unitNumber = String(
+          checkInObj['unitNumber'] ?? payload['unitNumber'] ?? 'Thermal Suite 402',
+        );
+        const bleKeyTokenId = String(
+          checkInObj['bleKeyTokenId'] ?? payload['bleKeyTokenId'] ?? `BLE-KALE-${reservationId}`,
+        );
+
+        const existingRes = resortDb.reservations.get(reservationId);
+        if (existingRes) {
+          existingRes.status = 'CHECKED_IN';
+          existingRes.assignedUnitId = existingRes.assignedUnitId ?? unitNumber;
+        } else {
+          resortDb.reservations.set(reservationId, {
+            reservationId,
+            guestName,
+            checkInDate: synchronizer.state.businessDate,
+            checkOutDate: '2026-11-15',
+            categoryCode: 'SUITE_THERMAL',
+            assignedUnitId: unitNumber,
+            status: 'CHECKED_IN',
+            ratePlanCode: 'BAR_FLEX',
+            agreedNightlyRateTryString: '4500.00',
+            childAges: [],
+            vipTier: 'VIP_GOLD',
+          });
+        }
+
+        const existingLiveRes = synchronizer.state.liveReservations.get(reservationId) ?? {};
+        synchronizer.state.liveReservations.set(reservationId, {
+          ...existingLiveRes,
+          reservationId,
+          guestName,
+          unitNumber,
+          assignedUnitId: (existingLiveRes['assignedUnitId'] as string | undefined) ?? unitNumber,
+          bleKeyTokenId,
+          status: 'CHECKED_IN',
+          reservationStatus: 'CHECKED_IN',
+          checkedInAtIso: occurredAtIso,
+        });
+
+        for (const arr of synchronizer.state.arrivals) {
+          if (arr['reservationId'] === reservationId) {
+            arr['status'] = 'CHECKED_IN';
+          }
+        }
+
+        const stayId = `STAY-${reservationId}`;
+        resortDb.stays.set(stayId, {
+          stayId,
+          reservationId,
+          unitId: unitNumber,
+          guestName,
+          checkInAt: occurredAtIso,
+          kbsStatus: 'DISPATCHED_JANDARMA',
+          folioId: `FOLIO-${reservationId}`,
+          wristbandUid: bleKeyTokenId,
+          keycardState: 'ACTIVE',
+        });
+        synchronizer.state.checkedInStays.push({
+          stayId,
+          reservationId,
+          unitId: unitNumber,
+          guestName,
+          bleKeyTokenId,
+          checkInAt: occurredAtIso,
+          status: 'CHECKED_IN',
+        });
+        break;
+      }
+
+      case 'SUPERAPP_RCI_DEPOSIT':
+      case 'SUPERAPP_AIDAT_MAHSUP':
+      case 'SUPERAPP_ASSEMBLY_VOTE': {
+        if (incoming.eventType === 'SUPERAPP_RCI_DEPOSIT') {
+          const deedObj =
+            typeof payload['deed'] === 'object' && payload['deed'] !== null
+              ? (payload['deed'] as Record<string, unknown>)
+              : payload;
+          const deedId = String(
+            deedObj['deedId'] ?? payload['deedId'] ?? payload['contractId'] ?? 'DEED-KMK-NRV-301-P10',
+          );
+          const ownerId = String(deedObj['ownerId'] ?? payload['ownerId'] ?? 'OWNER-NRV-301');
+          const unitNumber = String(deedObj['unitNumber'] ?? payload['unitNumber'] ?? 'VILLA-301');
+          const weekNo =
+            parseInt(
+              String(deedObj['annualPeriodNumber'] ?? payload['annualPeriodNumber'] ?? '10'),
+              10,
+            ) || 10;
+
+          resortDb.devremulkContracts.set(deedId, {
+            contractId: deedId,
+            buyerName: ownerId,
+            unitId: unitNumber,
+            weekNo,
+            tapuStatus: 'WEBTAPU_REGISTERED',
+            contractStatus: 'ACTIVE',
+          });
+          synchronizer.state.liveDevremulkContracts.set(deedId, {
+            ...deedObj,
+            contractId: deedId,
+            deedId,
+            buyerName: ownerId,
+            ownerId,
+            unitId: unitNumber,
+            weekNo,
+            rciSpacebankStatus: 'DEPOSITED_RCI',
+            tapuStatus: 'WEBTAPU_REGISTERED',
+            contractStatus: 'ACTIVE',
+          });
+        } else if (incoming.eventType === 'SUPERAPP_AIDAT_MAHSUP') {
+          const stmtObj =
+            typeof payload['statement'] === 'object' && payload['statement'] !== null
+              ? (payload['statement'] as Record<string, unknown>)
+              : payload;
+          const statementId = String(
+            stmtObj['statementId'] ?? payload['statementId'] ?? `MAHSUP-${incoming.eventId}`,
+          );
+          const ownerId = String(stmtObj['ownerId'] ?? payload['ownerId'] ?? 'OWNER-NRV-301');
+          synchronizer.state.liveRentalPoolOffsets.push({
+            ...stmtObj,
+            statementId,
+            ownerId,
+            occurredAtIso,
+          });
+          resortDb.hoaAidatLedgers.set(statementId, {
+            ledgerId: statementId,
+            unitId: 'VILLA-301',
+            ownerName: ownerId,
+            arsaPayiWeight: 1,
+            aidatDueTryString: String(stmtObj['aidatOffsetTry'] ?? '25000.00'),
+            rentalPoolCreditTryString: String(stmtObj['netAfterTaxTry'] ?? '56000.00'),
+            netPayableTryString: String(stmtObj['netPayoutTry'] ?? '31000.00'),
+          });
+        } else {
+          const ballotObj =
+            typeof payload['ballot'] === 'object' && payload['ballot'] !== null
+              ? (payload['ballot'] as Record<string, unknown>)
+              : payload;
+          const ballotId = String(
+            ballotObj['ballotId'] ?? payload['ballotId'] ?? `BAL-${incoming.eventId}`,
+          );
+          const voterOwnerId = String(
+            ballotObj['voterOwnerId'] ?? payload['voterOwnerId'] ?? payload['ownerId'] ?? 'OWNER-01',
+          );
+          const vote = String(ballotObj['vote'] ?? payload['vote'] ?? 'KABUL');
+          synchronizer.state.liveHoaLedgers.push({
+            ...ballotObj,
+            ballotId,
+            voterOwnerId,
+            vote,
+            occurredAtIso,
+          });
+          resortDb.hoaAidatLedgers.set(ballotId, {
+            ledgerId: ballotId,
+            unitId: 'VILLA-301',
+            ownerName: voterOwnerId,
+            arsaPayiWeight: 1,
+            aidatDueTryString: '0.00',
+            rentalPoolCreditTryString: '0.00',
+            netPayableTryString: '0.00',
+            assemblyVoteCast: vote,
+          });
+        }
+
+        resortDb.outboxEvents.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: incoming.eventId,
+          status: 'QUEUED',
+          payloadSummary: `${incoming.eventType}:${incoming.sourceApp}`,
+          createdAt: occurredAtIso,
+        });
+        synchronizer.state.liveOutboxItems.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: incoming.eventId,
+          status: 'QUEUED',
+          payloadSummary: `${incoming.eventType}:${incoming.sourceApp}`,
+          createdAt: occurredAtIso,
+        });
+        break;
+      }
+
+      default: {
+        resortDb.outboxEvents.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: incoming.eventId,
+          status: 'QUEUED',
+          payloadSummary: `${incoming.eventType}:${incoming.sourceApp}`,
+          createdAt: occurredAtIso,
+        });
+        synchronizer.state.liveOutboxItems.push({
+          eventId: incoming.eventId,
+          channel: 'LOGO_REST_GL',
+          referenceId: incoming.eventId,
+          status: 'QUEUED',
+          payloadSummary: `${incoming.eventType}:${incoming.sourceApp}`,
+          createdAt: occurredAtIso,
+        });
+        break;
+      }
+    }
+
+    const nextRevision =
+      Math.max(synchronizer.state.liveStateRevision, resortDb.revisionCounter) + 1;
+    synchronizer.state.liveStateRevision = nextRevision;
+    resortDb.revisionCounter = nextRevision;
+
+    const journalEntry: CrossAppJournalEntry = {
+      eventId: incoming.eventId,
+      sourceApp: incoming.sourceApp,
+      eventType: incoming.eventType,
+      tenantId: eventTenantId,
+      occurredAtIso,
+      payload,
+      appliedToPortalAtIso,
+      portalRevision: nextRevision,
+    };
+    crossAppEventJournal.push(journalEntry);
+
+    const seqId = wsSeqCounter++;
+    const crossAppSsePayload = {
+      type: 'CROSS_APP_MUTATION',
+      ws_seq_id: seqId,
+      eventId: incoming.eventId,
+      sourceApp: incoming.sourceApp,
+      eventType: incoming.eventType,
+      tenantId: eventTenantId,
+      payload,
+      occurredAtIso,
+      appliedToPortalAtIso,
+      revision: nextRevision,
+      portalRevision: nextRevision,
+    };
+    const stateMutatedSsePayload = {
+      type: 'STATE_MUTATED',
+      ws_seq_id: seqId,
+      eventId: incoming.eventId,
+      sourceApp: incoming.sourceApp,
+      eventType: incoming.eventType,
+      tenantId: eventTenantId,
+      payload,
+      revision: nextRevision,
+      portalRevision: nextRevision,
+    };
+
+    const standardTopics = [
+      'god-view-telemetry',
+      'all',
+      'cross-app-bridge',
+      'pms-tape-chart',
+      'kds-station-events',
+      'folio-ledger',
+    ];
+    for (const t of standardTopics) {
+      gateway.sseHub.publish(t, 'CROSS_APP_MUTATION', crossAppSsePayload, incoming.eventId);
+      gateway.sseHub.publish(t, 'STATE_MUTATED', stateMutatedSsePayload);
+    }
+
+    // Also deliver directly to any custom-topic SSE clients tracked in sseClients
+    for (const client of sseClients) {
+      if (!standardTopics.includes(client.topic)) {
+        try {
+          client.res.write(
+            gateway.sseHub.formatSseFrame({
+              id: incoming.eventId,
+              event: 'CROSS_APP_MUTATION',
+              data: crossAppSsePayload,
+            }),
+          );
+          client.res.write(
+            gateway.sseHub.formatSseFrame({
+              id: `${incoming.eventId}_state`,
+              event: 'STATE_MUTATED',
+              data: stateMutatedSsePayload,
+            }),
+          );
+        } catch {
+          sseClients.delete(client);
+        }
+      }
+    }
+
+    return journalEntry;
+  }
 
   function buildDowntimePackForTenant(
     tenantId = 'default-tenant',
@@ -2342,8 +3155,8 @@ export function createPanopteshPortalServer(
       // 3B. Live State Snapshot Telemetry (/api/live-state)
       if (pathname === '/api/live-state' && req.method === 'GET') {
         const tenantId = searchParams.get('tenantId') || 'default-tenant';
-        const synchronizer = getRouterStateSynchronizer(tenantId);
-        const resortDb = getDefaultStatefulResortDb(tenantId);
+        const synchronizer = ensureSynchronizerPropertyAliases(tenantId);
+        const resortDb = gateway.stateSync.getResortDb(tenantId);
         const routerState =
           typeof (synchronizer as unknown as { getStateSnapshot?: () => unknown }).getStateSnapshot === 'function'
             ? (synchronizer as unknown as { getStateSnapshot: () => unknown }).getStateSnapshot()
@@ -2357,9 +3170,112 @@ export function createPanopteshPortalServer(
         res.end(
           JSON.stringify({
             liveStateRevision: synchronizer.liveStateRevision,
+            portalRevision: synchronizer.liveStateRevision,
             businessDate: synchronizer.state.businessDate,
             routerState,
             resortDbSummary,
+            units: Object.fromEntries(synchronizer.state.units.entries()),
+            reservations: Object.fromEntries(synchronizer.state.liveReservations.entries()),
+            posChecks: Object.fromEntries(synchronizer.state.livePosChecks.entries()),
+            kdsTickets: Object.fromEntries(synchronizer.state.liveKdsTickets.entries()),
+            cmmsWorkOrders: Object.fromEntries(resortDb.cmmsWorkOrders.entries()),
+            workOrders: synchronizer.state.liveWorkOrders,
+            crossAppBridge: {
+              totalEvents: crossAppEventJournal.length,
+              events: crossAppEventJournal,
+            },
+          }),
+        );
+        return;
+      }
+
+      // 3C. Cross-App Real-Time Bridge Receiver (POST /api/bridge/cross-app-event) & Journal (GET /api/bridge/events)
+      if (
+        (pathname === '/api/bridge/cross-app-event' || pathname === '/bridge/cross-app-event') &&
+        req.method === 'POST'
+      ) {
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const rawSource = String(body?.['sourceApp'] || 'pos-kds-terminal');
+        const sourceApp: CrossAppMutationPayload['sourceApp'] =
+          rawSource === 'staff-mobile-pwa' ||
+          rawSource === 'guest-owner-superapp' ||
+          rawSource === 'pos-kds-terminal'
+            ? rawSource
+            : 'pos-kds-terminal';
+        const eventType = String(body?.['eventType'] || 'CROSS_APP_EVENT');
+        const eventId = String(
+          body?.['eventId'] || `evt_bridge_${Date.now()}_${crossAppEventJournal.length + 1}`,
+        );
+        const tenantId = String(
+          body?.['tenantId'] || searchParams.get('tenantId') || 'default-tenant',
+        );
+        const occurredAtIso = String(body?.['occurredAtIso'] || new Date().toISOString());
+        const payload =
+          typeof body?.['payload'] === 'object' && body['payload'] !== null
+            ? (body['payload'] as Record<string, unknown>)
+            : body ?? {};
+
+        const journalEntry = applyCrossAppMutationToPortal({
+          eventId,
+          sourceApp,
+          eventType,
+          tenantId,
+          occurredAtIso,
+          payload,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            accepted: true,
+            ok: true,
+            eventId: journalEntry.eventId,
+            sourceApp: journalEntry.sourceApp,
+            eventType: journalEntry.eventType,
+            tenantId: journalEntry.tenantId,
+            portalRevision: journalEntry.portalRevision,
+            appliedToPortalAtIso: journalEntry.appliedToPortalAtIso,
+          }),
+        );
+        return;
+      }
+
+      if (
+        (pathname === '/api/bridge/events' || pathname === '/bridge/events') &&
+        req.method === 'GET'
+      ) {
+        const tenantFilter = searchParams.get('tenantId');
+        const sourceAppFilter = searchParams.get('sourceApp');
+        const eventTypeFilter = searchParams.get('eventType');
+
+        const filteredEvents = crossAppEventJournal.filter((entry) => {
+          if (
+            tenantFilter &&
+            tenantFilter !== 'default' &&
+            entry.tenantId !== tenantFilter
+          ) {
+            return false;
+          }
+          if (sourceAppFilter && entry.sourceApp !== sourceAppFilter) {
+            return false;
+          }
+          if (eventTypeFilter && entry.eventType !== eventTypeFilter) {
+            return false;
+          }
+          return true;
+        });
+
+        const activeSynchronizer = getRouterStateSynchronizer(
+          tenantFilter && tenantFilter !== 'default' ? tenantFilter : 'default-tenant',
+        );
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            totalEvents: filteredEvents.length,
+            portalRevision: activeSynchronizer.state.liveStateRevision,
+            events: filteredEvents,
           }),
         );
         return;
@@ -2419,12 +3335,16 @@ export function createPanopteshPortalServer(
           }
         }
 
+        const clientEntry = { res, topic };
+        sseClients.add(clientEntry);
+
         const unsubscribe = gateway.sseHub.subscribe(
           topic,
           (frame: string) => {
             try {
               res.write(frame);
             } catch {
+              sseClients.delete(clientEntry);
               unsubscribe();
             }
           },
@@ -2432,6 +3352,7 @@ export function createPanopteshPortalServer(
         );
 
         req.on('close', () => {
+          sseClients.delete(clientEntry);
           unsubscribe();
         });
         return;
@@ -3191,6 +4112,12 @@ export function createPanopteshPortalServer(
 
   Object.defineProperty(server, 'getActiveActor', {
     value: () => activePortalActor,
+    writable: false,
+    enumerable: true,
+  });
+
+  Object.defineProperty(server, 'getCrossAppEventJournal', {
+    value: () => crossAppEventJournal,
     writable: false,
     enumerable: true,
   });

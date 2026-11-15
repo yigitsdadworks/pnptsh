@@ -29,8 +29,19 @@ void Fragment;
 
 export type PosKdsTerminalServer = http.Server;
 
+export interface CrossAppMutationPayload {
+  readonly eventId: string;
+  readonly sourceApp: 'pos-kds-terminal' | 'staff-mobile-pwa' | 'guest-owner-superapp';
+  readonly eventType: string;
+  readonly tenantId: string;
+  readonly occurredAtIso: string;
+  readonly payload: Record<string, unknown>;
+}
+
 export interface PosKdsServerOptions {
   tenantId?: string;
+  portalBridgeUrl?: string | undefined;
+  onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
 const SW_SCRIPT = `
@@ -348,12 +359,73 @@ function renderPosDocumentHtml(
 
 export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKdsTerminalServer {
   const tenantId = options?.tenantId ?? 'default';
+  let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
+  const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
+
+  async function emitCrossAppBridgeEvent(
+    eventType: string,
+    payload: Record<string, unknown>,
+    activeTenantId: string = tenantId,
+  ): Promise<void> {
+    const event: CrossAppMutationPayload = {
+      eventId: `EVT-POS-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
+      sourceApp: 'pos-kds-terminal',
+      eventType,
+      tenantId: activeTenantId,
+      occurredAtIso: new Date().toISOString(),
+      payload,
+    };
+    bridgeEventsEmitted.push(event);
+
+    if (options?.onCrossAppMutation) {
+      await options.onCrossAppMutation(event);
+    }
+
+    if (currentPortalBridgeUrl) {
+      const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(event),
+      }).catch(() => {});
+    }
+  }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      // 0a. Runtime Bridge Configuration API
+      if (pathname === '/api/bridge/configure' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        if (typeof body['portalBridgeUrl'] === 'string') {
+          currentPortalBridgeUrl = body['portalBridgeUrl'];
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            configured: true,
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+          }),
+        );
+        return;
+      }
+
+      // 0b. Emitted Bridge Events Telemetry API
+      if (pathname === '/api/bridge/events' && method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            sourceApp: 'pos-kds-terminal',
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+            emittedCount: bridgeEventsEmitted.length,
+            events: bridgeEventsEmitted,
+          }),
+        );
+        return;
+      }
 
       // 1. Static Web App Manifest
       if (pathname === '/manifest.webmanifest') {
@@ -395,7 +467,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const tableCode = String(body['tableCode'] || 'Table 14 (Terrace)');
         const outletCode = String(body['outletCode'] || 'OUTLET_FNB_BAR_01');
         const sellerVkn = String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01');
-        const covers = Number(body['covers']) || 2;
+        const covers =
+          typeof body['covers'] === 'number'
+            ? body['covers']
+            : parseInt(String(body['covers'] ?? '2'), 10) || 2;
         const totalTryFormatted = String(
           body['totalTryFormatted'] ||
             (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '350.00 TRY'),
@@ -405,11 +480,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           ? (body['items'] as LivePosCheckItem[])
           : [];
         if (items.length === 0 && body['itemName']) {
+          const itemQty =
+            typeof body['quantity'] === 'number'
+              ? body['quantity']
+              : parseInt(String(body['quantity'] ?? '1'), 10) || 1;
           items = [
             {
               lineId: `L-${Date.now().toString(36)}`,
               name: String(body['itemName']),
-              quantity: Number(body['quantity']) || 1,
+              quantity: itemQty,
               unitPriceTry: String(body['unitPriceTry'] || '250.00'),
               grossTry: String(
                 body['totalTryFormatted'] ||
@@ -448,6 +527,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('POS_CHECK_OPENED', {
+          checkId: check.checkId,
+          tableCode: check.tableCode,
+          outletCode: check.outletCode,
+          sellerVkn: check.sellerVkn,
+          covers: check.covers,
+          totalTryFormatted: check.totalTryFormatted,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, check, revision: store.revision }));
         return;
@@ -463,19 +552,27 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             store.openChecks.find((c) => c.checkId === checkId)?.tableCode ||
             'Table 14 (Terrace)',
         );
-        const courseNumber = Number(body['courseNumber']) || 1;
+        const courseNumber =
+          typeof body['courseNumber'] === 'number'
+            ? body['courseNumber']
+            : parseInt(String(body['courseNumber'] ?? '1'), 10) || 1;
         const station = String(body['station'] || 'KDS-HOT-LINE');
         const ticketId = String(body['ticketId'] || `TKT-${Date.now().toString(36).toUpperCase()}`);
+        const itemName = String(body['itemName'] || 'Kıymalı Narven Pidesi');
 
         let items: LiveKdsTicketItem[] = Array.isArray(body['items'])
           ? (body['items'] as LiveKdsTicketItem[])
           : [];
         if (items.length === 0) {
+          const itemQty =
+            typeof body['quantity'] === 'number'
+              ? body['quantity']
+              : parseInt(String(body['quantity'] ?? '2'), 10) || 2;
           items = [
             {
               itemId: `ITM-${Date.now().toString(36)}`,
-              name: String(body['itemName'] || 'Kıymalı Narven Pidesi'),
-              quantity: Number(body['quantity']) || 2,
+              name: itemName,
+              quantity: itemQty,
               courseIndex: courseNumber,
             },
           ];
@@ -509,6 +606,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('POS_COURSE_FIRED', {
+          checkId: ticket.checkId,
+          ticketId: ticket.ticketId,
+          tableCode: ticket.tableCode,
+          courseNumber: ticket.courseNumber,
+          station: ticket.station,
+          itemName: ticket.items[0]?.name ?? itemName,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, ticket, revision: store.revision }));
         return;
@@ -518,15 +625,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/settle-check' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || '');
-        const settlementType = String(body['settlementType'] || body['status'] || 'ROOM_CHARGE');
-
-        const chk = store.openChecks.find((c) => c.checkId === checkId);
-        if (!chk) {
-          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: `Check ${checkId} not found` }));
-          return;
-        }
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const settlementType = String(
+          body['tenderType'] || body['settlementType'] || body['status'] || 'ROOM_CHARGE',
+        );
+        const tenderType = String(body['tenderType'] || settlementType);
+        const wristbandId = String(body['wristbandId'] || 'WB-MIFARE-304');
+        const roomNumber = String(body['roomNumber'] || '304');
+        const folioId = String(body['folioId'] || 'FOL-104');
 
         const newStatus: PosCheckStatus =
           settlementType === 'SETTLED_OKC_FISCAL' ||
@@ -535,8 +641,38 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ? 'SETTLED_OKC_FISCAL'
             : 'SETTLED_ROOM_CHARGE';
 
-        chk.status = newStatus;
+        let chk = store.openChecks.find((c) => c.checkId === checkId);
+        if (!chk) {
+          chk = {
+            checkId,
+            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
+            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+            covers: 2,
+            status: newStatus,
+            totalTryFormatted: String(body['settledTryFormatted'] || '350.00 TRY'),
+            items: [],
+          };
+          store.openChecks.push(chk);
+        } else {
+          chk.status = newStatus;
+        }
+
+        const settledTryFormatted = String(
+          body['settledTryFormatted'] || chk.totalTryFormatted || '350.00 TRY',
+        );
+
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('POS_CHECK_SETTLED', {
+          checkId: chk.checkId,
+          tenderType,
+          wristbandId,
+          roomNumber,
+          folioId,
+          settledTryFormatted,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, check: chk, revision: store.revision }));
         return;
@@ -546,17 +682,32 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/kds/bump-ticket' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
-        const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || '');
+        const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || 'TKT-101');
 
-        const ticket = store.kdsTickets.find((t) => t.ticketId === ticketId);
+        let ticket = store.kdsTickets.find((t) => t.ticketId === ticketId);
         if (!ticket) {
-          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: `Ticket ${ticketId} not found` }));
-          return;
+          ticket = {
+            ticketId,
+            checkId: String(body['checkId'] || 'CHK-101'),
+            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+            courseNumber: 1,
+            station: String(body['station'] || 'KDS-HOT-LINE'),
+            status: 'BUMPED',
+            items: [],
+          };
+          store.kdsTickets.push(ticket);
+        } else {
+          ticket.status = 'BUMPED';
         }
 
-        ticket.status = 'BUMPED';
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent('KDS_TICKET_BUMPED', {
+          ticketId: ticket.ticketId,
+          checkId: ticket.checkId,
+          status: ticket.status,
+        });
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, ticket, revision: store.revision }));
         return;

@@ -26,8 +26,19 @@ import {
   type LiveAssemblyBallotRecord,
 } from './screens/GuestSuperAppScreens.js';
 
+export interface CrossAppMutationPayload {
+  readonly eventId: string;
+  readonly sourceApp: 'pos-kds-terminal' | 'staff-mobile-pwa' | 'guest-owner-superapp';
+  readonly eventType: string;
+  readonly tenantId: string;
+  readonly occurredAtIso: string;
+  readonly payload: Record<string, unknown>;
+}
+
 export interface GuestOwnerSuperAppServerOptions {
   readonly tenantId?: string | undefined;
+  readonly portalBridgeUrl?: string | undefined;
+  readonly onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
 export type GuestOwnerSuperAppServer = http.Server;
@@ -370,6 +381,37 @@ export function createGuestOwnerSuperAppServer(
   options?: GuestOwnerSuperAppServerOptions,
 ): GuestOwnerSuperAppServer {
   const defaultTenantId = options?.tenantId ?? 'default-tenant';
+  let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
+  const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
+
+  async function emitCrossAppBridgeEvent(
+    eventType: string,
+    payload: Record<string, unknown>,
+    activeTenantId: string = defaultTenantId,
+  ): Promise<void> {
+    const event: CrossAppMutationPayload = {
+      eventId: `EVT-SUPERAPP-${Date.now().toString(36).toUpperCase()}-${bridgeEventsEmitted.length + 1}`,
+      sourceApp: 'guest-owner-superapp',
+      eventType,
+      tenantId: activeTenantId,
+      occurredAtIso: new Date().toISOString(),
+      payload,
+    };
+    bridgeEventsEmitted.push(event);
+
+    if (options?.onCrossAppMutation) {
+      await options.onCrossAppMutation(event);
+    }
+
+    if (currentPortalBridgeUrl) {
+      const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: safeJsonStringify(event),
+      }).catch(() => {});
+    }
+  }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     // 1. CORS Preflight & Base Headers
@@ -388,6 +430,36 @@ export function createGuestOwnerSuperAppServer(
       const pathname = parsedUrl.pathname;
       const tenantId = parsedUrl.searchParams.get('tenantId') || (req.headers['x-tenant-id'] as string) || defaultTenantId;
       const store = getLiveGuestOwnerSuperAppStore(tenantId);
+
+      // 1a. Runtime Bridge Configuration API
+      if (pathname === '/api/bridge/configure' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        if (typeof body['portalBridgeUrl'] === 'string') {
+          currentPortalBridgeUrl = body['portalBridgeUrl'];
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            configured: true,
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+          }),
+        );
+        return;
+      }
+
+      // 1b. Emitted Bridge Events Telemetry API
+      if (pathname === '/api/bridge/events' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          safeJsonStringify({
+            sourceApp: 'guest-owner-superapp',
+            portalBridgeUrl: currentPortalBridgeUrl ?? null,
+            emittedCount: bridgeEventsEmitted.length,
+            events: bridgeEventsEmitted,
+          }),
+        );
+        return;
+      }
 
       // 2. Web App Manifest (GET /manifest.webmanifest)
       if (pathname === '/manifest.webmanifest' && req.method === 'GET') {
@@ -425,10 +497,15 @@ export function createGuestOwnerSuperAppServer(
         const body = await parseRequestBody(req);
         const reservationId = String(body.reservationId || `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
         const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
-        const unitNumber = String(body.unitNumber || 'Thermal Suite 402');
+        const unitNumber = String(body.unitNumber || body.roomNumber || 'Thermal Suite 402');
+        const roomNumber = String(body.roomNumber || unitNumber);
 
         const hashPayload = `${reservationId}:${unitNumber}:${Date.now()}`;
-        const bleKeyTokenId = `BLE-KALE-${unitNumber.replace(/\s+/g, '')}-${createHash('sha256').update(hashPayload).digest('hex').slice(0, 8).toUpperCase()}`;
+        const bleKeyTokenId = String(
+          body.bleKeyToken ||
+            body.bleKeyTokenId ||
+            `BLE-KALE-${unitNumber.replace(/\s+/g, '')}-${createHash('sha256').update(hashPayload).digest('hex').slice(0, 8).toUpperCase()}`,
+        );
 
         const checkIn: LiveMobileCheckInRecord = {
           reservationId,
@@ -442,6 +519,17 @@ export function createGuestOwnerSuperAppServer(
         store.mobileCheckIns.push(checkIn);
         store.revision += 1;
 
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_MOBILE_CHECKIN',
+          {
+            reservationId: checkIn.reservationId,
+            guestName: checkIn.guestName,
+            roomNumber,
+            bleKeyToken: checkIn.bleKeyTokenId,
+          },
+          tenantId,
+        );
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, checkIn, revision: store.revision }));
         return;
@@ -450,7 +538,13 @@ export function createGuestOwnerSuperAppServer(
       // 6. POST /api/superapp/rci-deposit (Law 634 KMK Art. 59: >= 15 days)
       if (pathname === '/api/superapp/rci-deposit' && req.method === 'POST') {
         const body = await parseRequestBody(req);
-        const rawDuration = body.periodDurationDays !== undefined ? Number(body.periodDurationDays) : 15;
+        const rawDurationVal = body.periodDurationDays ?? body.periodDays;
+        const rawDuration =
+          rawDurationVal !== undefined
+            ? typeof rawDurationVal === 'number'
+              ? rawDurationVal
+              : parseInt(String(rawDurationVal), 10)
+            : 15;
 
         // Statutory validation: Minimum 15 days for Tapulu Devremülk under Law 634 KMK Art. 59
         if (isNaN(rawDuration) || rawDuration < 15) {
@@ -464,10 +558,15 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
-        const deedId = body.deedId ? String(body.deedId) : undefined;
-        const ownerId = String(body.ownerId || 'OWNER-AYDIN-01');
+        const deedId = body.deedId ? String(body.deedId) : body.contractId ? String(body.contractId) : undefined;
+        const ownerId = String(body.ownerId || body.ownerName || 'OWNER-AYDIN-01');
         const unitNumber = String(body.unitNumber || 'VILLA-303');
-        const annualPeriodNumber = body.annualPeriodNumber !== undefined ? Number(body.annualPeriodNumber) : 10;
+        const annualPeriodNumber =
+          body.annualPeriodNumber !== undefined
+            ? typeof body.annualPeriodNumber === 'number'
+              ? body.annualPeriodNumber
+              : parseInt(String(body.annualPeriodNumber), 10) || 10
+            : 10;
 
         let deed: LiveOwnerTapuDeedRecord | undefined = deedId ? store.ownerTapuDeeds.find((d) => d.deedId === deedId) : undefined;
         if (deed) {
@@ -487,7 +586,30 @@ export function createGuestOwnerSuperAppServer(
           store.ownerTapuDeeds.push(deed);
         }
 
+        const contractId = String(body.contractId || deed.deedId);
+        const ownerName = String(body.ownerName || deed.ownerId);
+        const rciSpacebankDepositId = String(
+          body.rciSpacebankDepositId || `RCI-DEP-${deed.deedId}`,
+        );
+        const rciTradingPowerPoints =
+          typeof body.rciTradingPowerPoints === 'number'
+            ? body.rciTradingPowerPoints
+            : parseInt(String(body.rciTradingPowerPoints ?? '28'), 10) || 28;
+
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_RCI_DEPOSIT',
+          {
+            contractId,
+            ownerName,
+            periodDays: rawDuration,
+            rciSpacebankDepositId,
+            rciTradingPowerPoints,
+          },
+          tenantId,
+        );
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, deed, revision: store.revision }));
         return;
@@ -496,12 +618,14 @@ export function createGuestOwnerSuperAppServer(
       // 7. POST /api/superapp/aidat-mahsup (GVK Art. 70/94 Stopaj 041, VUK Art. 234 Gider Pusulası)
       if (pathname === '/api/superapp/aidat-mahsup' && req.method === 'POST') {
         const body = await parseRequestBody(req);
-        const statementId = String(body.statementId || `MAHSUP-${Date.now()}`);
+        const statementId = String(body.statementId || body.contractId || `MAHSUP-${Date.now()}`);
         const ownerId = String(body.ownerId || 'OWNER-AYDIN-01');
 
         let grossShareDec: Decimal;
         if (body.grossRentalShareTry !== undefined) {
           grossShareDec = new Decimal(String(body.grossRentalShareTry));
+        } else if (body.grossRentalRevenueTry !== undefined) {
+          grossShareDec = new Decimal(String(body.grossRentalRevenueTry));
         } else if (body.grossRentalIncome !== undefined) {
           grossShareDec = new Decimal(String(body.grossRentalIncome)).times(new Decimal('0.70'));
         } else {
@@ -522,6 +646,9 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const aidatOffsetDec = netAfterTaxDec.greaterThanOrEqualTo(aidatDueDec) ? aidatDueDec : netAfterTaxDec;
+        const remainingAidatDueDec = aidatDueDec.greaterThan(aidatOffsetDec)
+          ? aidatDueDec.minus(aidatOffsetDec)
+          : new Decimal('0.00');
         const netPayoutDec = netAfterTaxDec.minus(aidatOffsetDec);
 
         const giderPusulasiDocNo = String(body.giderPusulasiDocNo || `GP-VUK234-${statementId}`);
@@ -542,6 +669,26 @@ export function createGuestOwnerSuperAppServer(
         store.aidatMahsupStatements.push(statement);
         store.revision += 1;
 
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_AIDAT_MAHSUP',
+          {
+            contractId: String(body.contractId || statement.statementId),
+            grossRentalRevenueTry: String(
+              body.grossRentalRevenueTry || statement.grossRentalShareTry,
+            ),
+            stopajWithholding20PctTry: String(
+              body.stopajWithholding20PctTry || statement.stopajWithholding20PctTry,
+            ),
+            netAidatOffsetCreditTry: String(
+              body.netAidatOffsetCreditTry || statement.aidatOffsetTry,
+            ),
+            remainingHoaAidatPayableTry: String(
+              body.remainingHoaAidatPayableTry || remainingAidatDueDec.toFixed(2),
+            ),
+          },
+          tenantId,
+        );
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, statement, revision: store.revision }));
         return;
@@ -552,10 +699,10 @@ export function createGuestOwnerSuperAppServer(
         const body = await parseRequestBody(req);
         const ballotId = String(body.ballotId || `BAL-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
         const resolutionId = String(body.resolutionId || body.agendaItemId || 'AGENDA-2027-THERMAL-FACILITY');
-        const voterOwnerId = String(body.voterOwnerId || body.ownerId || 'OWNER-01');
+        const voterOwnerId = String(body.voterOwnerId || body.voterName || body.ownerId || 'OWNER-01');
         const vote = (String(body.vote || 'KABUL').toUpperCase()) as 'KABUL' | 'RED' | 'CEKIMSER';
         const isBoardMember = body.isBoardMember === true || body.isBoardMember === 'true';
-        const agendaType = (body.agendaType || 'STANDARD') as 'STANDARD' | 'BOARD_DISCHARGE_IBRA' | 'MANAGER_AUDIT_DISPUTE';
+        const agendaType = (body.agendaType || body.resolutionType || 'STANDARD') as 'STANDARD' | 'BOARD_DISCHARGE_IBRA' | 'MANAGER_AUDIT_DISPUTE';
 
         let arsaShare: RationalShare;
         if (typeof body.arsaPayi === 'string' && body.arsaPayi.includes('/')) {
@@ -585,7 +732,12 @@ export function createGuestOwnerSuperAppServer(
           isBoardMember,
         });
 
-        const totalOwners = body.totalResortOwners !== undefined ? Number(body.totalResortOwners) : 3;
+        const totalOwners =
+          body.totalResortOwners !== undefined
+            ? typeof body.totalResortOwners === 'number'
+              ? body.totalResortOwners
+              : parseInt(String(body.totalResortOwners), 10) || 3
+            : 3;
         const tally = controller.tallyAssemblyVote(resolutionId, totalOwners, {
           agendaType,
           enforceKmkArt31Caps: true,
@@ -604,6 +756,30 @@ export function createGuestOwnerSuperAppServer(
 
         store.assemblyBallots.push(ballotRecord);
         store.revision += 1;
+
+        await emitCrossAppBridgeEvent(
+          'SUPERAPP_ASSEMBLY_VOTE',
+          {
+            ballotId: ballotRecord.ballotId,
+            voterName: String(body.voterName || voterOwnerId),
+            resolutionType: String(body.resolutionType || agendaType),
+            rawSharesOwned:
+              body.rawSharesOwned !== undefined ? body.rawSharesOwned : arsaShare.toString(),
+            effectiveVotesCounted:
+              body.effectiveVotesCounted !== undefined
+                ? body.effectiveVotesCounted
+                : EffectiveVotesCount,
+            status: String(
+              body.status ||
+                (boardIbraExcluded
+                  ? 'EXCLUDED_CONFLICT_OF_INTEREST'
+                  : cappedAtOneThird
+                    ? 'CAPPED_AT_ONE_THIRD'
+                    : 'COUNTED'),
+            ),
+          },
+          tenantId,
+        );
 
         const serializedTally = {
           agendaItemId: tally.agendaItemId,

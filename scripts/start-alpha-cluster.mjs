@@ -165,12 +165,14 @@ export async function startPanopteshAlphaCluster(options = {}) {
   } = await loadClusterServerFactories();
 
   const portalServer = createPanopteshPortalServer();
-  const posKdsServer = createPosKdsTerminalServer({ tenantId });
-  const staffPwaServer = createStaffMobilePwaServer({ tenantId });
-  const guestSuperAppServer = createGuestOwnerSuperAppServer({ tenantId });
+  const portalPort = await listenServer(portalServer, targetPorts.portal, host);
+  const portalBridgeUrl = `http://${host}:${portalPort}`;
 
-  const [portalPort, posKdsPort, staffPwaPort, guestSuperAppPort] = await Promise.all([
-    listenServer(portalServer, targetPorts.portal, host),
+  const posKdsServer = createPosKdsTerminalServer({ tenantId, portalBridgeUrl });
+  const staffPwaServer = createStaffMobilePwaServer({ tenantId, portalBridgeUrl });
+  const guestSuperAppServer = createGuestOwnerSuperAppServer({ tenantId, portalBridgeUrl });
+
+  const [posKdsPort, staffPwaPort, guestSuperAppPort] = await Promise.all([
     listenServer(posKdsServer, targetPorts.posKds, host),
     listenServer(staffPwaServer, targetPorts.staffPwa, host),
     listenServer(guestSuperAppServer, targetPorts.guestSuperApp, host),
@@ -184,11 +186,22 @@ export async function startPanopteshAlphaCluster(options = {}) {
   };
 
   const urls = {
-    portal: `http://${host}:${portalPort}`,
+    portal: portalBridgeUrl,
     posKds: `http://${host}:${posKdsPort}`,
     staffPwa: `http://${host}:${staffPwaPort}`,
     guestSuperApp: `http://${host}:${guestSuperAppPort}`,
   };
+
+  // Ensure all 3 sister apps have portalBridgeUrl configured prior to seeding
+  await Promise.all(
+    [urls.posKds, urls.staffPwa, urls.guestSuperApp].map((sisterUrl) =>
+      fetch(`${sisterUrl}/api/bridge/configure`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ portalBridgeUrl, tenantId }),
+      }).catch(() => null),
+    ),
+  );
 
   const servers = {
     portal: portalServer,
