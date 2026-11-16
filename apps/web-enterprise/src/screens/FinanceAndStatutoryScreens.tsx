@@ -201,49 +201,6 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
           <span className="badge font-mono">Consolidated Group Mode (3 Legal Entities)</span>
         </div>
 
-        {/* Live Multi-VKN & GİB Statutory Telemetry Strip */}
-        <div
-          data-testid="multi-vkn-live-telemetry"
-          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-indigo-300">Live Multi-VKN Statutory Telemetry</span>
-            <div className="flex items-center gap-3 font-mono text-[11px]">
-              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
-                Revision #{liveRevision}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
-                BizDate: {businessDate}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
-                Open Folios: {openFoliosCount}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-purple-900/50 text-purple-300 border border-purple-700/50">
-                Outbox Queue: {liveOutboxList.length}
-              </span>
-            </div>
-          </div>
-          {liveOutboxList.length > 0 && (
-            <div className="pt-2 border-t border-slate-800 space-y-1">
-              <span className="text-[11px] font-semibold text-slate-400">Live Outbox / GİB Transmissions:</span>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 font-mono text-[11px]">
-                {liveOutboxList.slice(-4).map((item: any, idx: number) => (
-                  <div
-                    key={item.id ?? idx}
-                    data-testid={`live-outbox-item-${item.id ?? idx}`}
-                    data-live-mutated="true"
-                    className="p-1.5 rounded bg-slate-900 border border-slate-800 flex justify-between"
-                  >
-                    <span className="text-indigo-300 font-bold">{item.id ?? `OUTBOX-${idx}`}</span>
-                    <span className="text-amber-300">{item.voucherType ?? item.eventType ?? 'EVENT'}</span>
-                    <span className="text-emerald-300">{item.status ?? 'STAGED'}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* Inter-Company Due To / Due From Zero-Balance Elimination Badge */}
         <div
           data-testid="intercompany-elimination-badge"
@@ -265,40 +222,40 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
           data-testid="fin-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Consolidated Multi-VKN Revenue
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">249,800,000.00 TRY</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">249,800,000.00 TRY</div>
             <span className="text-[11px] font-mono text-slate-400">
               {entities.length} Active Group VKN Ledgers
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Inter-Company 136/336 Zero-Balance Proof
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">0.00 TRY Variance</div>
-            <span className="text-[11px] font-mono text-emerald-300/80">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">0.00 TRY Variance</div>
+            <span className="text-[11px] font-mono text-slate-400">
               {eliminations.length} / {eliminations.length} Pairs Balanced
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               GİB UBL-TR 1.2.1 Queue Health
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {gibDocs.length} Envelopes Staged
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               e-Fatura / e-Arşiv / e-İrsaliye UUIDv4
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Consolidated Group Equity
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">403,150,000.00 TRY</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">403,150,000.00 TRY</div>
             <span className="text-[11px] font-mono text-slate-400">
               Selected VKN: {activeVkn}
             </span>
@@ -330,20 +287,20 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                 <p className="text-xs text-slate-400 mb-3">{ent.role}</p>
                 <div className="text-xs grid grid-cols-2 gap-2 border-t border-slate-700 pt-2 font-mono">
                   <div>
-                    <span className="text-slate-500 block">Assets:</span>
-                    <span className="text-emerald-400 font-semibold">{ent.assetsFormatted}</span>
+                    <span className="text-slate-400 block">Assets:</span>
+                    <span className="text-slate-100 font-mono font-semibold">{ent.assetsFormatted}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Liabilities:</span>
-                    <span className="text-amber-400 font-semibold">{ent.liabilitiesFormatted}</span>
+                    <span className="text-slate-400 block">Liabilities:</span>
+                    <span className="text-slate-100 font-mono font-semibold">{ent.liabilitiesFormatted}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Equity:</span>
-                    <span className="text-blue-400 font-semibold">{ent.equityFormatted}</span>
+                    <span className="text-slate-400 block">Equity:</span>
+                    <span className="text-slate-100 font-mono font-semibold">{ent.equityFormatted}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Net Revenue:</span>
-                    <span className="text-purple-400 font-semibold">{ent.revenueFormatted}</span>
+                    <span className="text-slate-400 block">Net Revenue:</span>
+                    <span className="text-slate-100 font-mono font-semibold">{ent.revenueFormatted}</span>
                   </div>
                 </div>
               </div>
@@ -377,7 +334,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                   <td className="p-3">{row.toEntity}</td>
                   <td className="p-3 text-xs text-slate-400">{row.receivableAccount}</td>
                   <td className="p-3 text-xs text-slate-400">{row.payableAccount}</td>
-                  <td className="p-3 text-right font-semibold text-emerald-400">{row.receivableFormatted}</td>
+                  <td className="p-3 text-right font-semibold text-slate-100">{row.receivableFormatted}</td>
                   <td className="p-3 text-center font-bold text-emerald-300">{row.varianceFormatted}</td>
                   <td className="p-3 text-center">
                     <span className="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded text-xs">
@@ -400,7 +357,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
               Statutory e-Fatura, e-Arşiv and e-İrsaliye envelopes staged with deterministic UUIDv4 ETTN
             </p>
           </div>
-          <span className="text-xs font-mono bg-blue-950 text-blue-300 border border-blue-800 px-3 py-1 rounded">
+          <span className="text-xs font-mono bg-slate-800 text-slate-200 border border-slate-700 px-3 py-1 rounded">
             Special Integrator: Sovos / Logo Bridge
           </span>
         </div>
@@ -425,13 +382,13 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                   <td className="p-3 text-xs text-blue-400">{doc.ettn}</td>
                   <td className="p-3 font-semibold">{doc.documentNo}</td>
                   <td className="p-3">
-                    <span className="bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded text-xs">
+                    <span className="bg-slate-800 text-slate-200 border border-slate-700 px-2 py-0.5 rounded text-xs">
                       {doc.documentType}
                     </span>
                   </td>
                   <td className="p-3 text-slate-400">{doc.targetVknTckn}</td>
                   <td className="p-3 font-sans text-xs">{doc.recipientTitle}</td>
-                  <td className="p-3 text-right font-semibold text-emerald-400">{doc.amountFormatted}</td>
+                  <td className="p-3 text-right font-semibold text-slate-100">{doc.amountFormatted}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-xs ${
@@ -439,7 +396,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                           ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
                           : doc.status === 'FAILED_RETRYABLE'
                             ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                            : 'bg-blue-950 text-blue-400 border border-blue-800'
+                            : 'bg-slate-800 text-slate-200 border border-slate-700'
                       }`}
                     >
                       {doc.status}
@@ -450,7 +407,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                       <button
                         type="button"
                         data-testid={`gib-retry-btn-${doc.id}`}
-                        className="px-2 py-1 bg-amber-700 hover:bg-amber-600 text-white rounded text-xs"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => props.onRetryGibDocument?.(doc.id)}
                       >
                         Retry
@@ -458,7 +415,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
                       <button
                         type="button"
                         data-testid={`gib-void-btn-${doc.id}`}
-                        className="px-2 py-1 bg-rose-800 hover:bg-rose-700 text-white rounded text-xs"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => props.onVoidGibDocument?.(doc.id)}
                       >
                         Void
@@ -471,6 +428,51 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
           </table>
         </div>
       </section>
+
+      {/* Live Multi-VKN & GİB Statutory Telemetry Strip (Footer Inspector) */}
+      <div
+        data-testid="multi-vkn-live-telemetry"
+        className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-slate-200">Live Multi-VKN Statutory Telemetry</span>
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Revision #{liveRevision}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              BizDate: {businessDate}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Open Folios: {openFoliosCount}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Outbox Queue: {liveOutboxList.length}
+            </span>
+          </div>
+        </div>
+        {liveOutboxList.length > 0 && (
+          <div className="pt-2 border-t border-slate-800 space-y-1">
+            <span className="text-[11px] font-semibold text-slate-400">Live Outbox / GİB Transmissions:</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 font-mono text-[11px]">
+              {liveOutboxList.slice(-4).map((item: any, idx: number) => (
+                <div
+                  key={item.id ?? idx}
+                  data-testid={`live-outbox-item-${item.id ?? idx}`}
+                  data-live-mutated="true"
+                  className="p-1.5 rounded bg-slate-950 border border-slate-800 flex justify-between"
+                >
+                  <span className="text-slate-100 font-bold">{item.id ?? `OUTBOX-${idx}`}</span>
+                  <span className="text-slate-300">
+                    {String(item.voucherType ?? item.eventType ?? item.type ?? item.event ?? item.topic ?? 'OUTBOX_SYNC_EVENT')}
+                  </span>
+                  <span className="text-slate-300">{String(item.status ?? 'STAGED')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -657,64 +659,43 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
           </div>
         </div>
 
-        {/* Live POS & Logo Telemetry Strip */}
-        <div
-          data-testid="bank-pos-logo-live-telemetry"
-          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-indigo-300">Live POS Settlement &amp; Logo Sync Telemetry</span>
-            <div className="flex items-center gap-3 font-mono text-[11px]">
-              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
-                Revision #{liveRevision}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
-                BizDate: {businessDate}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
-                Active POS Checks: {posChecksCount}
-              </span>
-            </div>
-          </div>
-        </div>
-
         {/* Executive KPI Summary Ribbon (FIN-04 / FIN-05) */}
         <div
           data-testid="fin-04-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Bank POS Settlement Net
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">533,673.00 TRY</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">533,673.00 TRY</div>
             <span className="text-[11px] font-mono text-slate-400">
               {batches.length} Active Turkish Bank Batches
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               POS Commission &amp; Valör Deduction
             </span>
-            <div className="text-lg font-bold font-mono text-rose-400 mt-1">8,127.00 TRY</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">8,127.00 TRY</div>
             <span className="text-[11px] font-mono text-slate-400">
               770.05.001 Statutory Expense
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Logo Tiger Outbox Parity
             </span>
-            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">541,800.00 TRY</div>
-            <span className="text-[11px] font-mono text-emerald-300">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">541,800.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
               Debit == Credit ({voucherLines.length} GL Lines)
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               ÖKC GMP-3 Fiscal Z-Report
             </span>
-            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">100% Reconciled</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">100% Reconciled</div>
             <span className="text-[11px] font-mono text-slate-400">
               367 Daily Card Transactions
             </span>
@@ -726,7 +707,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
       <section className="pos-batches-section my-6">
         <div className="flex justify-between items-center mb-3">
           <h2 className="text-lg font-bold">Turkish Bank Virtual POS & Physical ÖKC Settlements</h2>
-          <span className="text-xs font-mono text-emerald-400">Total Settlement Net: 533,673.00 TRY</span>
+          <span className="text-xs font-mono text-slate-200">Total Settlement Net: 533,673.00 TRY</span>
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-slate-700">
@@ -751,10 +732,10 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
                   <td className="p-3 text-blue-400">{b.posTerminalId}</td>
                   <td className="p-3 text-xs">{b.terminalType}</td>
                   <td className="p-3 text-center">{b.transactionCount}</td>
-                  <td className="p-3 text-right text-slate-300">{b.grossFormatted}</td>
-                  <td className="p-3 text-right text-rose-400">{b.commissionFormatted}</td>
-                  <td className="p-3 text-right font-bold text-emerald-400">{b.netSettlementFormatted}</td>
-                  <td className="p-3 text-xs text-amber-300">{b.valorDate}</td>
+                  <td className="p-3 text-right text-slate-100">{b.grossFormatted}</td>
+                  <td className="p-3 text-right text-slate-300">{b.commissionFormatted}</td>
+                  <td className="p-3 text-right font-bold text-slate-100">{b.netSettlementFormatted}</td>
+                  <td className="p-3 text-xs text-slate-300">{b.valorDate}</td>
                   <td className="p-3 text-center">
                     <span className="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded text-xs">
                       {b.status}
@@ -782,7 +763,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
               className={`text-xs font-mono px-3 py-1 rounded border ${
                 isDispatched
                   ? 'bg-emerald-950 text-emerald-400 border-emerald-700'
-                  : 'bg-amber-950 text-amber-300 border-amber-700'
+                  : 'bg-slate-800 text-slate-200 border-slate-700'
               }`}
             >
               {isDispatched ? 'STATUS: DISPATCHED_ACK (Logo Ref: VCH-20261112-9841)' : 'STATUS: READY_TO_DISPATCH'}
@@ -790,7 +771,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
             <button
               type="button"
               data-testid="dispatch-logo-batch-btn"
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-md shadow text-sm transition"
+              className="btn btn-primary"
               onClick={props.onDispatchLogoBatch}
             >
               Dispatch Logo Tiger GL Voucher Batch
@@ -813,8 +794,8 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
                 <tr key={`${line.accountCode}-${idx}`} className="hover:bg-slate-900">
                   <td className="p-2.5 text-blue-400 font-semibold">{line.accountCode}</td>
                   <td className="p-2.5 font-sans">{line.accountName}</td>
-                  <td className="p-2.5 text-right text-emerald-400 font-semibold">{line.debitFormatted}</td>
-                  <td className="p-2.5 text-right text-purple-400 font-semibold">{line.creditFormatted}</td>
+                  <td className="p-2.5 text-right text-slate-100 font-semibold">{line.debitFormatted}</td>
+                  <td className="p-2.5 text-right text-slate-100 font-semibold">{line.creditFormatted}</td>
                 </tr>
               ))}
             </tbody>
@@ -823,13 +804,34 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
                 <td colSpan={2} className="p-2.5 text-right text-slate-400">
                   Total Voucher Balance (Debit == Credit):
                 </td>
-                <td className="p-2.5 text-right text-emerald-300">541,800.00 TRY</td>
-                <td className="p-2.5 text-right text-purple-300">541,800.00 TRY</td>
+                <td className="p-2.5 text-right text-slate-100">541,800.00 TRY</td>
+                <td className="p-2.5 text-right text-slate-100">541,800.00 TRY</td>
               </tr>
             </tfoot>
           </table>
         </div>
       </section>
+
+      {/* Live POS & Logo Telemetry Strip (Footer Inspector) */}
+      <div
+        data-testid="bank-pos-logo-live-telemetry"
+        className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-slate-200">Live POS Settlement &amp; Logo Sync Telemetry</span>
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Revision #{liveRevision}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              BizDate: {businessDate}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Active POS Checks: {posChecksCount}
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -937,37 +939,12 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           </span>
         </div>
 
-        {/* Live Cutover Domain Telemetry Strip */}
-        <div
-          data-testid="elektra-cutover-live-telemetry"
-          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-indigo-300">Live Cutover Reconciliation Telemetry</span>
-            <div className="flex items-center gap-3 font-mono text-[11px]">
-              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
-                Revision #{liveRevision}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
-                BizDate: {businessDate}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-cyan-900/50 text-cyan-300 border border-cyan-700/50">
-                Live Reservations: {liveReservationsCount}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50">
-                Live Folios: {liveFoliosCount}
-              </span>
-            </div>
-          </div>
-        </div>
-
         {/* 0.00 TRY Variance Gate Badge */}
         <div
           data-testid="cutover-go-nogo-badge"
           className="cutover-go-nogo-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🛡️</span>
             <div>
               <div className="font-bold text-base">
                 CUTOVER GATE: GO (0.00 TRY VARIANCE DETECTED across all 4 checks)
@@ -987,38 +964,38 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           data-testid="exec-06b-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               3-Phase Cutover Readiness
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">100% READY (GO)</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">100% READY (GO)</div>
             <span className="text-[11px] font-mono text-slate-400">
               {checks.length} / {checks.length} Mandatory Gates Passed
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Shadow Replay Parity Variance
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">0.00 TRY</div>
-            <span className="text-[11px] font-mono text-emerald-300">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">0.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
               Penny-for-Penny Ledger Lock
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Inventory &amp; Senet Crosswalk
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">500 Units / 142 Senets</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">500 Units / 142 Senets</div>
             <span className="text-[11px] font-mono text-slate-400">
               Phase A1 Master Freeze Active
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Overnight Cutover Timeline
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">23:30 - 07:00 TRT</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">23:30 - 07:00 TRT</div>
             <span className="text-[11px] font-mono text-slate-400">
               Status: {isApproved ? 'PROMOTED_LIVE' : 'AWAITING_SIGNOFF'}
             </span>
@@ -1047,11 +1024,11 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
             <div className="bg-slate-950 p-3 rounded border border-slate-800 font-mono text-xs grid grid-cols-3 gap-2">
               <div>
                 <span className="text-slate-500 block">ElektraWeb:</span>
-                <span className="text-slate-300 font-semibold">{chk.elektraVal}</span>
+                <span className="text-slate-100 font-semibold">{chk.elektraVal}</span>
               </div>
               <div>
                 <span className="text-slate-500 block">Panoptesh:</span>
-                <span className="text-blue-400 font-semibold">{chk.panopteshVal}</span>
+                <span className="text-slate-100 font-semibold">{chk.panopteshVal}</span>
               </div>
               <div>
                 <span className="text-slate-500 block">Variance:</span>
@@ -1075,16 +1052,36 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
           type="button"
           data-testid="approve-cutover-btn"
           disabled={isApproved}
-          className={`px-6 py-2.5 rounded font-bold text-sm shadow transition ${
-            isApproved
-              ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
-              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-          }`}
+          className={isApproved ? 'btn btn-secondary opacity-60 cursor-not-allowed' : 'btn btn-primary'}
           onClick={props.onApproveCutover}
         >
-          {isApproved ? '✓ CUTOVER APPROVED & ACTIVE' : 'Approve Overnight Cutover Sign-Off'}
+          {isApproved ? 'CUTOVER APPROVED & ACTIVE' : 'Approve Overnight Cutover Sign-Off'}
         </button>
       </section>
+
+      {/* Live Cutover Domain Telemetry Strip (Footer Inspector) */}
+      <div
+        data-testid="elektra-cutover-live-telemetry"
+        className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-slate-200">Live Cutover Reconciliation Telemetry</span>
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Revision #{liveRevision}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              BizDate: {businessDate}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Live Reservations: {liveReservationsCount}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Live Folios: {liveFoliosCount}
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
@@ -1161,28 +1158,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           >
             <span className="text-blue-400 font-bold">SHA-256:</span>
             <span className="text-slate-300 truncate max-w-xs">{sha256}</span>
-            <span className="text-emerald-400 font-bold">✓ VERIFIED</span>
-          </div>
-        </div>
-
-        {/* Live Report Studio Domain Telemetry Strip */}
-        <div
-          data-testid="report-catalogue-live-telemetry"
-          className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2 my-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-indigo-300">Live Report Telemetry &amp; Operational Horizon</span>
-            <div className="flex items-center gap-3 font-mono text-[11px]">
-              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
-                Revision #{liveRevision}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">
-                BizDate: {businessDate}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50">
-                Active Family: {activeCode}
-              </span>
-            </div>
+            <span className="text-emerald-400 font-bold">VERIFIED</span>
           </div>
         </div>
 
@@ -1191,42 +1167,42 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           data-testid="exec-08-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               32-Family / 142-View Report Coverage
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {families.length} Families / 142 Views
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               USALI 12th Ed. &amp; Turkish Statutory
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Canonical Export Pipelines
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {CANONICAL_EXPORT_FORMATS.length} Signed Formats
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               UBL-TR XML, KBS XML, Logo JSON &amp; PDF
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Cryptographic Archive Integrity
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">SHA-256 Verified</div>
-            <span className="text-[11px] font-mono text-emerald-300/80 truncate block">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">SHA-256 Verified</div>
+            <span className="text-[11px] font-mono text-slate-400 truncate block">
               Sig: {sha256.slice(0, 16)}...
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Active Studio Focus
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">{activeFamily?.code}</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">{activeFamily?.code}</div>
             <span className="text-[11px] font-mono text-slate-400 truncate block">
               {activeView}
             </span>
@@ -1241,7 +1217,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
               key={fmt}
               type="button"
               data-testid={`export-format-${fmt}`}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-xs font-mono font-semibold text-slate-200 hover:text-white transition"
+              className="btn btn-secondary btn-sm font-mono"
               onClick={() => props.onExportFormat?.(fmt)}
             >
               {fmt}
@@ -1266,7 +1242,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                   data-testid={`report-family-item-${fam.code}`}
                   className={`p-2.5 rounded cursor-pointer text-xs font-mono transition ${
                     isSelected
-                      ? 'bg-blue-600 text-white font-bold'
+                      ? 'btn btn-primary w-full text-left font-bold'
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                   onClick={() => props.onSelectFamily?.(fam.code)}
@@ -1309,11 +1285,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                       key={v}
                       type="button"
                       data-testid={`report-view-tab-${v}`}
-                      className={`px-3 py-1.5 rounded text-xs font-medium transition ${
-                        isViewSelected
-                          ? 'bg-purple-600 text-white font-bold'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
+                      className={isViewSelected ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
                       onClick={() => props.onSelectView?.(v)}
                     >
                       {v}
@@ -1343,7 +1315,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                   <tbody className="divide-y divide-slate-800 text-slate-300">
                     <tr className="hover:bg-slate-900">
                       <td className="p-2.5 font-sans font-semibold text-white">Occupancy (Occ %)</td>
-                      <td className="p-2.5 text-right text-emerald-400">84.2%</td>
+                      <td className="p-2.5 text-right text-slate-100">84.2%</td>
                       <td className="p-2.5 text-right">81.6%</td>
                       <td className="p-2.5 text-right text-slate-400">78.0%</td>
                       <td className="p-2.5 text-right text-slate-400">76.5%</td>
@@ -1351,7 +1323,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                     </tr>
                     <tr className="hover:bg-slate-900">
                       <td className="p-2.5 font-sans font-semibold text-white">Average Daily Rate (ADR)</td>
-                      <td className="p-2.5 text-right text-emerald-400">5,420.00 TRY</td>
+                      <td className="p-2.5 text-right text-slate-100">5,420.00 TRY</td>
                       <td className="p-2.5 text-right">5,280.00 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">4,950.00 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">4,120.00 TRY</td>
@@ -1359,7 +1331,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                     </tr>
                     <tr className="hover:bg-slate-900">
                       <td className="p-2.5 font-sans font-semibold text-white">RevPAR</td>
-                      <td className="p-2.5 text-right text-emerald-400">4,563.64 TRY</td>
+                      <td className="p-2.5 text-right text-slate-100">4,563.64 TRY</td>
                       <td className="p-2.5 text-right">4,308.48 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">3,861.00 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">3,151.80 TRY</td>
@@ -1367,7 +1339,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                     </tr>
                     <tr className="hover:bg-slate-900">
                       <td className="p-2.5 font-sans font-semibold text-white">Total F&B Revenue</td>
-                      <td className="p-2.5 text-right text-purple-400">384,200.00 TRY</td>
+                      <td className="p-2.5 text-right text-slate-100">384,200.00 TRY</td>
                       <td className="p-2.5 text-right">3,980,100.00 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">3,600,000.00 TRY</td>
                       <td className="p-2.5 text-right text-slate-400">2,950,000.00 TRY</td>
@@ -1382,6 +1354,27 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           <div className="canvas-footer text-xs text-slate-500 pt-4 mt-4 border-t border-slate-800 flex justify-between">
             <span>Source Tables: {activeFamily?.sourceTables.join(', ')}</span>
             <span>Canonical Family: {activeFamily?.code} ({activeFamily?.familyId})</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Report Studio Domain Telemetry Strip (Footer Inspector) */}
+      <div
+        data-testid="report-catalogue-live-telemetry"
+        className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold text-slate-200">Live Report Telemetry &amp; Operational Horizon</span>
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Revision #{liveRevision}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              BizDate: {businessDate}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              Active Family: {activeCode}
+            </span>
           </div>
         </div>
       </div>

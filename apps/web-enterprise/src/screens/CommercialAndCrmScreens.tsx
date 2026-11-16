@@ -105,16 +105,17 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
     for (const item of state.liveOutboxItems) {
       recentOutbox.push({
         id: (item['id'] as string) ?? 'OUTBOX-ITEM',
-        desc: `${item['voucherType'] ?? item['eventType'] ?? 'EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? ''}`,
+        desc: `${String(item['voucherType'] ?? item['eventType'] ?? item['type'] ?? item['event'] ?? item['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Status: ${String(item['status'] ?? 'STAGED')} | Doc: ${String(item['docNumber'] ?? item['id'] ?? '')}`,
       });
     }
   }
   if (resortDb?.outboxEvents) {
     for (const item of resortDb.outboxEvents) {
+      const rec = item as Record<string, unknown>;
       if (!recentOutbox.some((o) => o.id === item.eventId)) {
         recentOutbox.push({
           id: item.eventId,
-          desc: `${item.eventType} | Channel: ${item.channel} | Status: ${item.status}`,
+          desc: `${String(rec['eventType'] ?? rec['type'] ?? rec['event'] ?? rec['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Channel: ${String(rec['channel'] ?? 'DEFAULT')} | Status: ${String(rec['status'] ?? 'STAGED')}`,
         });
       }
     }
@@ -146,14 +147,14 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
       data-live-revision={String(revision)}
       data-live-bizdate={businessDate}
       data-live-mutated="true"
-      className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2.5 my-3"
+      className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-950/80 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-slate-400" />
           <span
             data-testid={screenSlugAlias ? `${screenSlugAlias}-live-telemetry` : undefined}
-            className="font-bold text-indigo-300"
+            className="font-bold text-slate-200"
           >
             Live Domain State &amp; Telemetry Stream ({screenSlug})
           </span>
@@ -161,13 +162,13 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
         <div className="flex items-center gap-3 font-mono text-[11px]">
           <span
             data-testid={`${screenSlug}-live-revision`}
-            className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             Revision #{revision}
           </span>
           <span
             data-testid={`${screenSlug}-live-bizdate`}
-            className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             BizDate: {businessDate}
           </span>
@@ -175,91 +176,91 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-9 gap-2 font-mono text-[11px]">
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Reservations:</span>
-          <span className="font-bold text-indigo-300">{reservationsCount}</span>
+          <span className="font-bold text-slate-100">{reservationsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Units:</span>
           <span className="font-bold text-slate-100">{unitsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Active Stays:</span>
-          <span className="font-bold text-emerald-300">{staysCount}</span>
+          <span className="font-bold text-slate-100">{staysCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Open Folios:</span>
-          <span className="font-bold text-amber-300">{foliosCount}</span>
+          <span className="font-bold text-slate-100">{foliosCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">POS Checks:</span>
-          <span className="font-bold text-teal-300">{posChecksCount}</span>
+          <span className="font-bold text-slate-100">{posChecksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">HK Tasks:</span>
-          <span className="font-bold text-cyan-300">{hkTasksCount}</span>
+          <span className="font-bold text-slate-100">{hkTasksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Outbox:</span>
-          <span className="font-bold text-purple-300">{outboxCount}</span>
+          <span className="font-bold text-slate-100">{outboxCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Spa Appts:</span>
-          <span className="font-bold text-pink-300">{spaAppointmentsCount}</span>
+          <span className="font-bold text-slate-100">{spaAppointmentsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Work Orders:</span>
-          <span className="font-bold text-rose-300">{workOrdersCount}</span>
+          <span className="font-bold text-slate-100">{workOrdersCount}</span>
         </div>
       </div>
 
       {(recentReservations.length > 0 || recentFolios.length > 0 || recentPosChecks.length > 0 || recentOutbox.length > 0 || recentHkTasks.length > 0 || recentSpaAppointments.length > 0 || recentWorkOrders.length > 0 || recentUnits.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800">
           {recentOutbox.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-outbox-item-${item.id}`} className="text-purple-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-outbox-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentReservations.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-reservation-row-${item.id}`} className="text-indigo-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-reservation-row-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentFolios.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-folio-item-${item.id}`} className="text-amber-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-folio-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentPosChecks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-pos-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-pos-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentUnits.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-unit-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-unit-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentHkTasks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-hktask-item-${item.id}`} className="text-cyan-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-hktask-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentSpaAppointments.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-spa-item-${item.id}`} className="text-pink-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-spa-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentWorkOrders.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-wo-item-${item.id}`} className="text-rose-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-wo-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
@@ -433,20 +434,12 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
           <button
             type="button"
             data-testid="push-channel-rates-btn"
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={props.onPushRates}
           >
             Push Live Rates to Channels
           </button>
         </div>
-
-        {/* Live Channel & RMS Telemetry Strip */}
-        <CommercialLiveTelemetryStrip
-          screenSlug="channel-rms"
-          screenSlugAlias="channel-and-rms"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
 
         {/* Lock-Off Physical Unit Overbooking Shield Badge */}
         <div
@@ -454,7 +447,6 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
           className="overbooking-shield-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🛡️</span>
             <div>
               <div className="font-bold text-base">
                 Lock-Off Physical Unit Overbooking Shield: {isShieldActive ? 'ACTIVE' : 'STANDBY'}
@@ -466,7 +458,7 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
           </div>
           <button
             type="button"
-            className="bg-emerald-800 hover:bg-emerald-700 text-emerald-100 font-mono text-xs px-3 py-1.5 rounded font-bold transition"
+            className="btn btn-secondary btn-sm font-mono"
             onClick={props.onToggleOverbookingShield}
           >
             {isShieldActive ? 'SHIELD ENGAGED' : 'ENGAGE SHIELD'}
@@ -478,44 +470,44 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
           data-testid="rms-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               ADR / RevPAR Performance
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               5,420.00 / 4,563.64 TRY
             </div>
-            <span className="text-[11px] font-mono text-emerald-400">
+            <span className="text-[11px] font-mono text-slate-400">
               +18.2% vs STLY | Occ: 84.2%
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               OTA vs Direct Channel Share
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               58.4% OTA / 41.6% Direct
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               {channels.length} Certified Two-Way Bridges
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               SAN TSG Sejour Pull Status
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               CONNECTED_LIVE (124ms)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               TourVisio / Paximum Zero-Lag Sync
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Turkish Child Age-Tier Guard
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {childTiers.length} Statutory Tiers
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -573,12 +565,12 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
                     <span className="font-semibold text-white">{row.unitTypeName}</span>
                     <span className="block text-xs text-slate-400">{row.unitTypeCode}</span>
                   </td>
-                  <td className="p-3 text-center font-bold text-blue-400">{row.availableUnits}</td>
-                  <td className="p-3 text-right font-semibold text-slate-200">{row.baseFormatted}</td>
-                  <td className="p-3 text-right text-emerald-400">{row.sanTsgFormatted}</td>
-                  <td className="p-3 text-right text-emerald-400">{row.paximumFormatted}</td>
-                  <td className="p-3 text-right text-emerald-400">{row.bedsopiaFormatted}</td>
-                  <td className="p-3 text-right text-emerald-400">{row.hotelRunnerFormatted}</td>
+                  <td className="p-3 text-center font-bold text-slate-100">{row.availableUnits}</td>
+                  <td className="p-3 text-right font-semibold text-slate-100">{row.baseFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{row.sanTsgFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{row.paximumFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{row.bedsopiaFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{row.hotelRunnerFormatted}</td>
                   <td className="p-3 text-center">
                     <span className="bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded text-xs">
                       {row.stopSellStatus}
@@ -600,7 +592,7 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
               Strict Completed-Month cohort calculation (0–6 Free, 7–12 50% Half Price) preventing guest check-in dispute
             </p>
           </div>
-          <span className="text-xs font-mono bg-purple-950 text-purple-300 border border-purple-800 px-3 py-1 rounded">
+          <span className="text-xs font-mono bg-slate-800 text-slate-200 border border-slate-700 px-3 py-1 rounded">
             Formula: completedMonths = (arrY - bY)*12 + (arrM - bM)
           </span>
         </div>
@@ -616,16 +608,24 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
                 <span className="font-bold text-white text-sm">{tier.tierName}</span>
                 <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded">{tier.ageRangeLabel}</span>
               </div>
-              <div className="text-xs text-blue-400 mb-2">{tier.monthRangeLabel}</div>
-              <div className="text-xs text-purple-300 font-semibold mb-2">{tier.discountPctLabel}</div>
+              <div className="text-xs text-slate-300 mb-2">{tier.monthRangeLabel}</div>
+              <div className="text-xs text-slate-200 font-semibold mb-2">{tier.discountPctLabel}</div>
               <div className="text-xs text-slate-400 border-t border-slate-800 pt-2 flex justify-between">
                 <span>Calculated:</span>
-                <span className="text-emerald-400 font-bold">{tier.samplePriceFormatted}</span>
+                <span className="text-slate-100 font-bold">{tier.samplePriceFormatted}</span>
               </div>
             </div>
           ))}
         </div>
       </section>
+
+      {/* Live Channel & RMS Telemetry Strip (Footer Inspector) */}
+      <CommercialLiveTelemetryStrip
+        screenSlug="channel-rms"
+        screenSlugAlias="channel-and-rms"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -769,25 +769,17 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
           <button
             type="button"
             data-testid="publish-beo-btn"
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={() => props.onPublishBeo?.(beo.beoNumber)}
           >
             Publish BEO to Floor &amp; Kitchen Tablets
           </button>
         </div>
 
-        {/* Live Banquet & MICE Telemetry Strip */}
-        <CommercialLiveTelemetryStrip
-          screenSlug="banquet-mice"
-          screenSlugAlias="banquet-and-mice"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
-
         {/* Active BEO Header Pill */}
         <div className="active-beo-bar bg-slate-900 border border-slate-700 p-4 rounded-lg my-4 flex flex-wrap justify-between items-center gap-4">
           <div>
-            <span className="font-mono text-xs bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded font-bold mr-2">
+            <span className="font-mono text-xs bg-slate-800 text-slate-200 border border-slate-700 px-2 py-0.5 rounded font-bold mr-2">
               {beo.beoNumber}
             </span>
             <span className="font-bold text-white text-base">{beo.eventName}</span>
@@ -806,7 +798,7 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
             </div>
             <div>
               <span className="text-slate-500 block">BEO Status:</span>
-              <span className="text-blue-400 font-bold">{beo.status}</span>
+              <span className="text-slate-100 font-bold">{beo.status}</span>
             </div>
           </div>
         </div>
@@ -816,44 +808,44 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
           data-testid="mice-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               MICE BEO Guaranteed Pax
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {beo.guaranteedPax} Guaranteed / {beo.expectedPax} Exp
             </div>
-            <span className="text-[11px] font-mono text-purple-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Ref: {beo.beoNumber}
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Group Block Pickup %
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {stats.pickUpRatePct} ({stats.pickedUpRooms}/{stats.contractedRooms} Rooms)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Cut-Off: {stats.cutOffDate}
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Ballroom &amp; Breakout Venues
             </span>
-            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {venues.length} Active Halls Locked
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               375 Combined Seating Capacity
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Split-Folio Routing Integrity
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {rules.length}-Window Master / Guest
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -869,23 +861,23 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
         <div className="grid grid-cols-2 md:grid-cols-6 gap-4 font-mono text-xs">
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Contracted:</span>
-            <span className="text-white font-bold text-sm">{stats.contractedRooms} Rooms</span>
+            <span className="text-slate-100 font-bold text-sm">{stats.contractedRooms} Rooms</span>
           </div>
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Reserved:</span>
-            <span className="text-blue-400 font-bold text-sm">{stats.reservedRooms} Rooms</span>
+            <span className="text-slate-100 font-bold text-sm">{stats.reservedRooms} Rooms</span>
           </div>
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Picked-Up:</span>
-            <span className="text-emerald-400 font-bold text-sm">{stats.pickedUpRooms} Rooms</span>
+            <span className="text-slate-100 font-bold text-sm">{stats.pickedUpRooms} Rooms</span>
           </div>
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Pick-Up Rate:</span>
-            <span className="text-purple-400 font-bold text-sm">{stats.pickUpRatePct}</span>
+            <span className="text-slate-100 font-bold text-sm">{stats.pickUpRatePct}</span>
           </div>
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Cut-Off Date:</span>
-            <span className="text-amber-400 font-bold text-sm">{stats.cutOffDate}</span>
+            <span className="text-slate-100 font-bold text-sm">{stats.cutOffDate}</span>
           </div>
           <div className="bg-slate-950 p-3 rounded border border-slate-800">
             <span className="text-slate-500 block">Rooming List:</span>
@@ -906,7 +898,7 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
             >
               <div>
                 <h3 className="font-bold text-white text-sm mb-1">{venue.venueName}</h3>
-                <span className="text-xs font-mono text-purple-400 block mb-3">{venue.setupStyle}</span>
+                <span className="text-xs font-mono text-slate-300 block mb-3">{venue.setupStyle}</span>
                 <div className="text-xs text-slate-300 mb-3">
                   <span className="text-slate-500 block font-mono">AV Setup:</span>
                   <ul className="list-disc list-inside space-y-0.5 mt-1 text-slate-400">
@@ -936,7 +928,7 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
           <button
             type="button"
             data-testid="configure-split-folio-btn"
-            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded text-xs font-mono"
+            className="btn btn-secondary btn-sm font-mono"
             onClick={props.onRouteFolioSplit}
           >
             Edit Routing Rules
@@ -952,11 +944,11 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
             >
               <div className="flex justify-between items-center mb-2">
                 <span className="font-bold text-white text-sm">{rule.windowTitle}</span>
-                <span className="bg-blue-950 text-blue-300 border border-blue-800 px-2 py-0.5 rounded text-[11px]">
+                <span className="bg-slate-800 text-slate-200 border border-slate-700 px-2 py-0.5 rounded text-[11px]">
                   Window #{rule.windowIndex}
                 </span>
               </div>
-              <div className="text-purple-300 font-semibold mb-3">Billed To: {rule.targetBilling}</div>
+              <div className="text-slate-200 font-semibold mb-3">Billed To: {rule.targetBilling}</div>
               <div className="text-slate-400">
                 <span className="text-slate-500 block mb-1">Covered Charges:</span>
                 <ul className="list-disc list-inside space-y-1">
@@ -969,6 +961,14 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
           ))}
         </div>
       </section>
+
+      {/* Live Banquet & MICE Telemetry Strip (Footer Inspector) */}
+      <CommercialLiveTelemetryStrip
+        screenSlug="banquet-mice"
+        screenSlugAlias="banquet-and-mice"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -1083,20 +1083,12 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           <button
             type="button"
             data-testid="verify-sgk-btn"
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={props.onVerifySgk}
           >
             Run SGK Gate Verification
           </button>
         </div>
-
-        {/* Live HR, PDKS & KVKK Telemetry Strip */}
-        <CommercialLiveTelemetryStrip
-          screenSlug="hr-pdks-kvkk"
-          screenSlugAlias="hr-pdks-and-kvkk"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
 
         {/* SGK Active Verified Gate Badge */}
         <div
@@ -1104,7 +1096,6 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           className="sgk-gate-badge bg-emerald-950 border border-emerald-500 text-emerald-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🛡️</span>
             <div>
               <div className="font-bold text-base">
                 SGK Active Verified: Gate Clear (100% Shift Attendance Registered with Law 4857 Compliance)
@@ -1124,42 +1115,42 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           data-testid="hr-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Biometric PDKS Shift Compliance
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               100% SGK Verified ({roster.length} Staff)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               11h Daily Rest &amp; 7.5h Night Guard
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Law 4857 Denkleştirme Bank
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">+12.5h Balanced</div>
-            <span className="text-[11px] font-mono text-indigo-300">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">+12.5h Balanced</div>
+            <span className="text-[11px] font-mono text-slate-400">
               4-Month Tourism Equalization Window
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               KVKK Art. 7 Crypto-Shredding
             </span>
-            <div className="text-lg font-bold font-mono text-rose-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {isShredded ? 'KEY ZEROIZED' : `${dsarList.length} Active DSARs`}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               AES-256-GCM Envelope Destruction
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Statutory SLA Countdown
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">4 Days Remaining</div>
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">4 Days Remaining</div>
             <span className="text-[11px] font-mono text-slate-400">
               Law 6698 30-Day Mandatory Window
             </span>
@@ -1197,7 +1188,7 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
                       className={`px-2 py-0.5 rounded text-xs ${
                         staff.status === 'ON_DUTY'
                           ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                          : 'bg-blue-950 text-blue-400 border border-blue-800'
+                          : 'bg-slate-800 text-slate-200 border border-slate-700'
                       }`}
                     >
                       {staff.status}
@@ -1251,9 +1242,9 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {dsarList.map((dsar) => (
                 <tr key={dsar.ticketId} data-testid={`dsar-row-${dsar.ticketId}`} className="hover:bg-slate-900">
-                  <td className="p-2.5 text-purple-400 font-semibold">{dsar.ticketId}</td>
+                  <td className="p-2.5 text-slate-100 font-semibold">{dsar.ticketId}</td>
                   <td className="p-2.5">{dsar.subjectIdentifier}</td>
-                  <td className="p-2.5 text-blue-300">{dsar.requestType}</td>
+                  <td className="p-2.5 text-slate-200">{dsar.requestType}</td>
                   <td className="p-2.5 text-center text-amber-300 font-bold">{dsar.statutoryDaysRemaining} Days Left</td>
                   <td className="p-2.5 text-center">
                     <span
@@ -1271,7 +1262,7 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
                       <button
                         type="button"
                         data-testid={`crypto-shred-btn-${dsar.ticketId}`}
-                        className="px-2.5 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded font-sans text-xs transition"
+                        className="btn btn-primary btn-sm"
                         onClick={() => props.onCryptoShredDsar?.(dsar.ticketId)}
                       >
                         Crypto-Shred PII (Zeroize Key)
@@ -1289,6 +1280,14 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           <span>Zero-Knowledge Proof: AES-256-GCM Subject Salt Erased</span>
         </div>
       </section>
+
+      {/* Live HR, PDKS & KVKK Telemetry Strip (Footer Inspector) */}
+      <CommercialLiveTelemetryStrip
+        screenSlug="hr-pdks-kvkk"
+        screenSlugAlias="hr-pdks-and-kvkk"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };

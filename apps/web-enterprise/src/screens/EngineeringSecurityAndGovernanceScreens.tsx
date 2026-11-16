@@ -105,16 +105,17 @@ export const EngineeringLiveTelemetryStrip: FC<EngineeringLiveTelemetryStripProp
     for (const item of state.liveOutboxItems) {
       recentOutbox.push({
         id: (item['id'] as string) ?? 'OUTBOX-ITEM',
-        desc: `${item['voucherType'] ?? item['eventType'] ?? 'EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? ''}`,
+        desc: `${String(item['voucherType'] ?? item['eventType'] ?? item['type'] ?? item['event'] ?? item['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Status: ${String(item['status'] ?? 'STAGED')} | Doc: ${String(item['docNumber'] ?? item['id'] ?? '')}`,
       });
     }
   }
   if (resortDb?.outboxEvents) {
     for (const item of resortDb.outboxEvents) {
+      const rec = item as Record<string, unknown>;
       if (!recentOutbox.some((o) => o.id === item.eventId)) {
         recentOutbox.push({
           id: item.eventId,
-          desc: `${item.eventType} | Channel: ${item.channel} | Status: ${item.status}`,
+          desc: `${String(rec['eventType'] ?? rec['type'] ?? rec['event'] ?? rec['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Channel: ${String(rec['channel'] ?? 'DEFAULT')} | Status: ${String(rec['status'] ?? 'STAGED')}`,
         });
       }
     }
@@ -146,14 +147,14 @@ export const EngineeringLiveTelemetryStrip: FC<EngineeringLiveTelemetryStripProp
       data-live-revision={String(revision)}
       data-live-bizdate={businessDate}
       data-live-mutated="true"
-      className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2.5 my-3"
+      className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-950/80 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-slate-400" />
           <span
             data-testid={screenSlugAlias ? `${screenSlugAlias}-live-telemetry` : undefined}
-            className="font-bold text-indigo-300"
+            className="font-bold text-slate-200"
           >
             Live Domain State &amp; Telemetry Stream ({screenSlug})
           </span>
@@ -161,13 +162,13 @@ export const EngineeringLiveTelemetryStrip: FC<EngineeringLiveTelemetryStripProp
         <div className="flex items-center gap-3 font-mono text-[11px]">
           <span
             data-testid={`${screenSlug}-live-revision`}
-            className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             Revision #{revision}
           </span>
           <span
             data-testid={`${screenSlug}-live-bizdate`}
-            className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             BizDate: {businessDate}
           </span>
@@ -175,91 +176,91 @@ export const EngineeringLiveTelemetryStrip: FC<EngineeringLiveTelemetryStripProp
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-9 gap-2 font-mono text-[11px]">
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Reservations:</span>
-          <span className="font-bold text-indigo-300">{reservationsCount}</span>
+          <span className="font-bold text-slate-100">{reservationsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Units:</span>
           <span className="font-bold text-slate-100">{unitsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Active Stays:</span>
-          <span className="font-bold text-emerald-300">{staysCount}</span>
+          <span className="font-bold text-slate-100">{staysCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Open Folios:</span>
-          <span className="font-bold text-amber-300">{foliosCount}</span>
+          <span className="font-bold text-slate-100">{foliosCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">POS Checks:</span>
-          <span className="font-bold text-teal-300">{posChecksCount}</span>
+          <span className="font-bold text-slate-100">{posChecksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">HK Tasks:</span>
-          <span className="font-bold text-cyan-300">{hkTasksCount}</span>
+          <span className="font-bold text-slate-100">{hkTasksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Outbox:</span>
-          <span className="font-bold text-purple-300">{outboxCount}</span>
+          <span className="font-bold text-slate-100">{outboxCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Spa Appts:</span>
-          <span className="font-bold text-pink-300">{spaAppointmentsCount}</span>
+          <span className="font-bold text-slate-100">{spaAppointmentsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Work Orders:</span>
-          <span className="font-bold text-rose-300">{workOrdersCount}</span>
+          <span className="font-bold text-slate-100">{workOrdersCount}</span>
         </div>
       </div>
 
       {(recentReservations.length > 0 || recentFolios.length > 0 || recentPosChecks.length > 0 || recentOutbox.length > 0 || recentHkTasks.length > 0 || recentSpaAppointments.length > 0 || recentWorkOrders.length > 0 || recentUnits.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800">
           {recentOutbox.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-outbox-item-${item.id}`} className="text-purple-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-outbox-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentReservations.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-reservation-row-${item.id}`} className="text-indigo-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-reservation-row-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentFolios.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-folio-item-${item.id}`} className="text-amber-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-folio-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentPosChecks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-pos-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-pos-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentUnits.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-unit-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-unit-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentHkTasks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-hktask-item-${item.id}`} className="text-cyan-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-hktask-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentSpaAppointments.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-spa-item-${item.id}`} className="text-pink-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-spa-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentWorkOrders.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-wo-item-${item.id}`} className="text-rose-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-wo-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
@@ -434,20 +435,12 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           <button
             type="button"
             data-testid="dispatch-work-order-btn"
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={() => props.onDispatchWorkOrder?.('WO-804', 'Mehmet Usta')}
           >
             + Dispatch New Work Order
           </button>
         </div>
-
-        {/* Live CMMS & Utility Telemetry Strip */}
-        <EngineeringLiveTelemetryStrip
-          screenSlug="cmms-utility"
-          screenSlugAlias="cmms-and-utility-plant"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
 
         {/* Bidirectional OOO / OOS Room-Lock Interlock with Front Office */}
         <div
@@ -455,7 +448,6 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           className="cmms-ooo-badge bg-amber-950/80 border border-amber-500 text-amber-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🔒</span>
             <div>
               <div className="font-bold text-base">
                 Bidirectional OOO / OOS Room-Lock Interlock: {isRoomLocked ? 'SYNCHRONIZED WITH FRONT OFFICE (PMS-01)' : 'STANDBY'}
@@ -469,7 +461,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           <button
             type="button"
             data-testid="toggle-room-lock-btn"
-            className="bg-amber-800 hover:bg-amber-700 text-amber-100 font-mono text-xs px-3 py-1.5 rounded font-bold transition"
+            className="btn btn-secondary btn-sm font-mono"
             onClick={props.onToggleRoomLock}
           >
             {isRoomLocked ? 'RELEASE OOO LOCK (UNIT 402)' : 'ENGAGE OOO LOCK (UNIT 402)'}
@@ -482,7 +474,6 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           className="legionella-flush-pill bg-rose-950/80 border border-rose-500 text-rose-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">♨️</span>
             <div>
               <div className="font-bold text-base flex items-center gap-2">
                 <span>ENG-05: Geothermal Heat-Exchanger &amp; Legionella Telemetry</span>
@@ -501,7 +492,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           <button
             type="button"
             data-testid="trigger-auto-flush-btn"
-            className="bg-rose-800 hover:bg-rose-700 text-rose-100 font-mono text-xs px-3 py-1.5 rounded font-bold transition"
+            className="btn btn-primary btn-sm font-mono"
             onClick={props.onTriggerAutoFlush}
           >
             Trigger Thermal Auto-Flush Cycle
@@ -513,44 +504,44 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           data-testid="eng-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Geothermal Wellhead kWh / COP
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               14,820 kWh / COP 4.85
             </div>
-            <span className="text-[11px] font-mono text-rose-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Supply: {telemetry.primarySupplyTemp} | ΔT: {telemetry.exchangerDeltaT}
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Preventive CMMS SLA
             </span>
-            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               98.4% On-Time ({workOrders.length} Active WOs)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Mean Time To Repair: 42m
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               OOO / OOS Room-Lock Interlock
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {lockedUnits.length} Units Blocked
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Synchronized with PMS-01 Rack
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Taşeron Hakediş &amp; İSG Gate
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               517,500.00 TRY Certified
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -579,7 +570,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {workOrders.map((wo) => (
                 <tr key={wo.id} data-testid={`work-order-row-${wo.id}`} className="hover:bg-slate-800/50">
-                  <td className="p-3 font-semibold text-blue-400">{wo.id}</td>
+                  <td className="p-3 font-semibold text-slate-100">{wo.id}</td>
                   <td className="p-3 font-sans font-medium text-white">{wo.location}</td>
                   <td className="p-3 font-sans text-xs text-slate-300">{wo.title}</td>
                   <td className="p-3 text-center">
@@ -596,14 +587,14 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
                     </span>
                   </td>
                   <td className="p-3 text-center text-xs font-sans text-slate-200">{wo.technician}</td>
-                  <td className="p-3 text-center text-xs text-cyan-300">{wo.sparePartCode}</td>
+                  <td className="p-3 text-center text-xs text-slate-200">{wo.sparePartCode}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-xs ${
                         wo.status === 'VERIFIED'
                           ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
                           : wo.status === 'IN_REPAIR'
-                          ? 'bg-blue-950 text-blue-400 border border-blue-800'
+                          ? 'bg-slate-800 text-slate-200 border border-slate-700'
                           : 'bg-slate-800 text-slate-400 border border-slate-700'
                       }`}
                     >
@@ -629,7 +620,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           <button
             type="button"
             data-testid="approve-hakedis-btn"
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={() => props.onApproveHakedis?.('HAKEDIS-2026-04')}
           >
             Approve Hakediş Claim (HAKEDIS-2026-04)
@@ -653,11 +644,11 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {hakedisList.map((claim) => (
                 <tr key={claim.id} data-testid={`hakedis-row-${claim.id}`} className="hover:bg-slate-900">
-                  <td className="p-3 text-purple-400 font-semibold">{claim.id}</td>
+                  <td className="p-3 text-slate-100 font-semibold">{claim.id}</td>
                   <td className="p-3 font-sans font-semibold text-white">{claim.contractorName}</td>
                   <td className="p-3 font-sans text-slate-300">{claim.tradeScope}</td>
-                  <td className="p-3 text-center text-blue-400 font-bold">{claim.progressPercentLabel}</td>
-                  <td className="p-3 text-right text-emerald-400 font-bold">{claim.certifiedAmountFormatted}</td>
+                  <td className="p-3 text-center text-slate-100 font-bold">{claim.progressPercentLabel}</td>
+                  <td className="p-3 text-right text-slate-100 font-bold">{claim.certifiedAmountFormatted}</td>
                   <td className="p-3 text-center text-slate-400">{claim.retainagePercentLabel}</td>
                   <td className="p-3 text-center">
                     <span
@@ -675,7 +666,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
                       <button
                         type="button"
                         data-testid={`approve-hakedis-btn-${claim.id}`}
-                        className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded font-sans text-xs transition"
+                        className="btn btn-primary btn-sm"
                         onClick={() => props.onApproveHakedis?.(claim.id)}
                       >
                         Certify &amp; Post
@@ -688,6 +679,14 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
           </table>
         </div>
       </section>
+
+      {/* Live CMMS & Utility Telemetry Strip (Footer Inspector) */}
+      <EngineeringLiveTelemetryStrip
+        screenSlug="cmms-utility"
+        screenSlugAlias="cmms-and-utility-plant"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -868,41 +867,32 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
           <button
             type="button"
             data-testid="scan-rfid-batch-btn"
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={props.onScanRfidBatch}
           >
             Trigger RFID Chute Batch Scan
           </button>
         </div>
 
-        {/* Live Industrial Laundry & Demirbaş Telemetry Strip */}
-        <EngineeringLiveTelemetryStrip
-          screenSlug="industrial-laundry"
-          screenSlugAlias="industrial-laundry-and-demirbas"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
-
         {/* UHF-RFID Linen Chute & Wash-Cycle Counter */}
         <div
           data-testid="rfid-linen-counter"
-          className="rfid-chute-badge bg-cyan-950/80 border border-cyan-500 text-cyan-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
+          className="rfid-chute-badge bg-slate-900 border border-slate-700 text-slate-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🧺</span>
             <div>
               <div className="font-bold text-base flex items-center gap-2">
                 <span>UHF-RFID Linen Chute Counter: {totalScanned} pieces processed today</span>
-                <span className="bg-cyan-900 border border-cyan-600 text-cyan-100 text-[11px] font-mono px-2 py-0.5 rounded">
+                <span className="bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-mono px-2 py-0.5 rounded">
                   ANTENNA TUNNEL #3 LIVE
                 </span>
               </div>
-              <div className="text-xs text-cyan-300 font-mono mt-1">
+              <div className="text-xs text-slate-400 font-mono mt-1">
                 Linen items tagged with Alien Higgs-9 UHF silicon tags. Real-time wash count tracking prevents fiber failure in guest rooms.
               </div>
             </div>
           </div>
-          <span className="bg-cyan-900 text-cyan-100 border border-cyan-700 px-3 py-1 rounded font-mono text-xs font-bold">
+          <span className="bg-slate-800 text-slate-200 border border-slate-700 px-3 py-1 rounded font-mono text-xs font-bold">
             CHUTE THROUGHPUT: 98.6% READ RATE
           </span>
         </div>
@@ -912,44 +902,44 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
           data-testid="ops-04-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               UHF RFID Linen Par Level
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {totalScanned} Scanned / 3.0 Par Target
             </div>
-            <span className="text-[11px] font-mono text-cyan-300">
+            <span className="text-[11px] font-mono text-slate-400">
               4,700 Total Tagged Pieces Active
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               150-Wash Lifespan Guard
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {linenBatches.length} Tracked Categories
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               1 Batch Near Cycle Limit (118/120)
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Par-Level Shortage Alerts
             </span>
-            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               1 Shortage (2.4 Par)
             </div>
-            <span className="text-[11px] font-mono text-rose-300/80">
+            <span className="text-[11px] font-mono text-slate-400">
               Bath Sheet 650GSM Replenishment
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Demirbaş Checkout Interlock
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {demirbasAudits.length} Serialized Assets
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -977,10 +967,10 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {linenBatches.map((b) => (
                 <tr key={b.category} data-testid={`linen-batch-row-${b.category}`} className="hover:bg-slate-800/50">
-                  <td className="p-3 font-semibold text-blue-400">{b.category}</td>
+                  <td className="p-3 font-semibold text-slate-100">{b.category}</td>
                   <td className="p-3 font-sans text-xs text-white">{b.description}</td>
-                  <td className="p-3 text-center font-bold text-cyan-400">{b.scannedCount}</td>
-                  <td className="p-3 text-center text-amber-300 font-bold">{b.avgWashCycles} cycles</td>
+                  <td className="p-3 text-center font-bold text-slate-100">{b.scannedCount}</td>
+                  <td className="p-3 text-center text-slate-100 font-bold">{b.avgWashCycles} cycles</td>
                   <td className="p-3 text-center text-slate-400">{b.maxLifespanCycles} cycles</td>
                   <td className="p-3 text-center">
                     <span
@@ -1060,7 +1050,7 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
           <button
             type="button"
             data-testid="flag-missing-demirbas-btn"
-            className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={() => props.onFlagMissingDemirbas?.('DEM-101-BATHROBE', '1,200.00 TRY')}
           >
             Post Missing Asset Charge to Guest Folio
@@ -1083,8 +1073,8 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {demirbasAudits.map((d) => (
                 <tr key={d.id} data-testid={`demirbas-row-${d.id}`} className="hover:bg-slate-900">
-                  <td className="p-3 text-purple-400 font-semibold">{d.id}</td>
-                  <td className="p-3 font-sans font-bold text-blue-400">{d.unitNumber}</td>
+                  <td className="p-3 text-slate-100 font-semibold">{d.id}</td>
+                  <td className="p-3 font-sans font-bold text-slate-200">{d.unitNumber}</td>
                   <td className="p-3 font-sans font-medium text-white">{d.assetName}</td>
                   <td className="p-3 text-center text-slate-400">{d.serialNumber}</td>
                   <td className="p-3 text-center">
@@ -1098,13 +1088,13 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
                       {d.condition}
                     </span>
                   </td>
-                  <td className="p-3 text-right text-emerald-300 font-semibold">{d.replacementAmountFormatted}</td>
+                  <td className="p-3 text-right text-slate-100 font-semibold">{d.replacementAmountFormatted}</td>
                   <td className="p-3 text-center">
                     {d.condition === 'MISSING' && (
                       <button
                         type="button"
                         data-testid={`flag-missing-demirbas-btn-${d.id}`}
-                        className="px-2.5 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded font-sans text-xs transition"
+                        className="btn btn-primary btn-sm"
                         onClick={() => props.onFlagMissingDemirbas?.(d.id, d.replacementAmountFormatted)}
                       >
                         {d.chargedToFolio ? 'Folio Charged' : 'Charge to Folio'}
@@ -1117,6 +1107,14 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
           </table>
         </div>
       </section>
+
+      {/* Live Industrial Laundry & Demirbaş Telemetry Strip (Footer Inspector) */}
+      <EngineeringLiveTelemetryStrip
+        screenSlug="industrial-laundry"
+        screenSlugAlias="industrial-laundry-and-demirbas"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -1314,24 +1312,12 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           <button
             type="button"
             data-testid="anpr-barrier-open-btn"
-            className={`px-4 py-2 rounded font-semibold text-sm transition ${
-              isBarrierOpen
-                ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
+            className="btn btn-primary"
             onClick={isBarrierOpen ? props.onCloseBarrier : props.onOpenBarrier}
           >
             {isBarrierOpen ? 'Lower Barrier Arm (CLOSE)' : 'Open Barrier Gate (ANPR OVERRIDE)'}
           </button>
         </div>
-
-        {/* Live Security & ANPR Telemetry Strip */}
-        <EngineeringLiveTelemetryStrip
-          screenSlug="security-anpr"
-          screenSlugAlias="security-anpr-and-muster"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
 
         {/* Barrier Status Pill */}
         <div
@@ -1343,7 +1329,6 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           }`}
         >
           <div className="flex items-center gap-3">
-            <span className="text-2xl">{isBarrierOpen ? '🟢' : '🛑'}</span>
             <div>
               <div className="font-bold text-base">
                 Main Gate Barrier Arm: {isBarrierOpen ? 'OPEN (VEHICLE CLEARANCE ACTIVE)' : 'CLOSED (SECURE MODE)'}
@@ -1363,44 +1348,44 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           data-testid="sec-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               ANPR Gate Whitelist &amp; OCR
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               99.4% OCR ({anprMatches.length} Captures)
             </div>
-            <span className="text-[11px] font-mono text-emerald-400">
+            <span className="text-[11px] font-mono text-slate-400">
               VIP &amp; In-House Auto-Clearance
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Fire Evacuation Muster Headcount
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {accountedCount} / {totalEvacuees} Safe (97.1%)
             </div>
-            <span className="text-[11px] font-mono text-rose-400">
+            <span className="text-[11px] font-mono text-slate-400">
               {unaccountedCount} Unaccounted — Search Active
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Kale Kilit Lock Forensics
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {kaleKilitAudits.length} Offline Events
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               1 Deadbolt Tamper Alert Logged
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Perimeter Barrier State
             </span>
-            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {isBarrierOpen ? 'OPEN_OVERRIDE' : 'SECURE_LOCKED'}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -1427,17 +1412,13 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {anprMatches.map((m) => (
                 <tr key={m.id} data-testid={`anpr-row-${m.id}`} className="hover:bg-slate-800/50">
-                  <td className="p-3 font-mono font-bold text-yellow-400">{m.licensePlate}</td>
+                  <td className="p-3 font-mono font-bold text-slate-100">{m.licensePlate}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-xs font-bold ${
-                        m.matchCategory === 'VIP'
-                          ? 'bg-purple-950 text-purple-300 border border-purple-800'
-                          : m.matchCategory === 'In-House'
-                          ? 'bg-blue-950 text-blue-300 border border-blue-800'
-                          : m.matchCategory === 'Blacklist'
+                        m.matchCategory === 'Blacklist'
                           ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                          : 'bg-amber-950 text-amber-300 border border-amber-800'
+                          : 'bg-slate-800 text-slate-200 border border-slate-700'
                       }`}
                     >
                       {m.matchCategory}
@@ -1491,10 +1472,10 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {kaleKilitAudits.map((k) => (
                 <tr key={k.id} data-testid={`kale-kilit-row-${k.id}`} className="hover:bg-slate-900">
-                  <td className="p-3 text-purple-400 font-semibold">{k.id}</td>
-                  <td className="p-3 font-sans font-bold text-blue-400">{k.unitNumber}</td>
+                  <td className="p-3 text-slate-100 font-semibold">{k.id}</td>
+                  <td className="p-3 font-sans font-bold text-slate-200">{k.unitNumber}</td>
                   <td className="p-3 text-slate-400">{k.eventTimestamp}</td>
-                  <td className="p-3 text-yellow-300">{k.cardUid}</td>
+                  <td className="p-3 text-slate-200">{k.cardUid}</td>
                   <td className="p-3 font-sans text-slate-200">{k.cardholderDescription}</td>
                   <td className="p-3 text-center">
                     <span
@@ -1532,7 +1513,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           <button
             type="button"
             data-testid="muster-mark-safe-btn"
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-semibold text-sm transition"
+            className="btn btn-primary"
             onClick={() => props.onMarkPersonSafe?.('MST-01')}
           >
             Mark Marcus Vance Accounted Safe
@@ -1573,11 +1554,11 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {musterRecords.map((r) => (
                 <tr key={r.id} data-testid={`muster-row-${r.id}`} className="hover:bg-slate-900">
-                  <td className="p-3 text-purple-400 font-semibold">{r.id}</td>
+                  <td className="p-3 text-slate-100 font-semibold">{r.id}</td>
                   <td className="p-3 font-sans font-semibold text-white">{r.name}</td>
                   <td className="p-3 text-center text-slate-400">{r.type}</td>
                   <td className="p-3 text-slate-300">{r.assignedZone}</td>
-                  <td className="p-3 text-cyan-300">{r.musterPoint}</td>
+                  <td className="p-3 text-slate-200">{r.musterPoint}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-[11px] font-bold ${
@@ -1594,7 +1575,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
                       <button
                         type="button"
                         data-testid={`muster-mark-safe-btn-${r.id}`}
-                        className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded font-sans text-xs transition"
+                        className="btn btn-primary btn-sm"
                         onClick={() => props.onMarkPersonSafe?.(r.id)}
                       >
                         Verify Safe
@@ -1607,6 +1588,14 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           </table>
         </div>
       </section>
+
+      {/* Live Security & ANPR Telemetry Strip (Footer Inspector) */}
+      <EngineeringLiveTelemetryStrip
+        screenSlug="security-anpr"
+        screenSlugAlias="security-anpr-and-muster"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -1752,29 +1741,20 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
           </p>
         </div>
 
-        {/* Live Policy Governance Telemetry Strip */}
-        <EngineeringLiveTelemetryStrip
-          screenSlug="two-tier-policy"
-          screenSlugAlias="two-tier-policy-governance"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
-
         {/* Founder Architectural Directive Banner */}
-        <div className="bg-blue-950/70 border border-blue-500 text-blue-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between">
+        <div className="bg-slate-900 border border-slate-700 text-slate-200 px-5 py-4 rounded-lg my-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="text-2xl">🏛️</span>
             <div>
               <div className="font-bold text-base">
                 Architectural Policy Isolation Plane: Active
               </div>
-              <div className="text-xs text-blue-300">
+              <div className="text-xs text-slate-400">
                 Tier 1 allows business agility (Strict Block / PIN Override / Warning / Disabled).
                 Tier 2 enforces non-negotiable Turkish statutory laws with zero override capability.
               </div>
             </div>
           </div>
-          <span className="bg-blue-900 border border-blue-600 text-blue-100 font-mono text-xs px-3 py-1 rounded font-bold">
+          <span className="bg-slate-800 border border-slate-700 text-slate-200 font-mono text-xs px-3 py-1 rounded font-bold">
             STATUTORY GUARDS: FAIL-CLOSED
           </span>
         </div>
@@ -1784,47 +1764,47 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
           data-testid="exec-04c-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-blue-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-blue-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Two-Tier Policy Architecture
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {operationalPolicies.length} Tunable / {statutoryGuards.length} Immutable
             </div>
-            <span className="text-[11px] font-mono text-blue-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Strict Plane Isolation Active
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Tier 2 Hard Statutory Invariants
             </span>
-            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               100% LOCKED (0 Overrides)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Law 1774, TKHK 6502 &amp; KVKK 6698
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Tier 1 Tunable Business Modes
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               4 Governance States
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Strict / PIN / Warning / Disabled
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Audit &amp; Compliance Posture
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               FAIL-CLOSED VERIFIED
             </div>
-            <span className="text-[11px] font-mono text-emerald-300/80">
+            <span className="text-[11px] font-mono text-slate-400">
               Zero Unauthenticated Bypass
             </span>
           </div>
@@ -1862,7 +1842,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {operationalPolicies.map((p) => (
                 <tr key={p.policyCode} data-testid={`tier1-row-${p.policyCode}`} className="hover:bg-slate-900">
-                  <td className="p-3 font-semibold text-blue-400">{p.policyCode}</td>
+                  <td className="p-3 font-semibold text-slate-100">{p.policyCode}</td>
                   <td className="p-3 font-sans">
                     <div className="font-bold text-white text-sm">{p.policyName}</div>
                     <div className="text-xs text-slate-400">{p.description}</div>
@@ -1877,7 +1857,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                           : p.currentMode === 'PIN_OVERRIDE'
                           ? 'bg-amber-950 text-amber-300 border border-amber-800'
                           : p.currentMode === 'WARNING_AUDIT'
-                          ? 'bg-blue-950 text-blue-300 border border-blue-800'
+                          ? 'bg-slate-800 text-slate-200 border border-slate-700'
                           : 'bg-slate-800 text-slate-400 border border-slate-700'
                       }`}
                     >
@@ -1888,7 +1868,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                     <button
                       type="button"
                       data-testid={`toggle-policy-btn-${p.policyCode}`}
-                      className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded font-sans text-xs border border-slate-600 transition"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => props.onTogglePolicyMode?.(p.policyCode)}
                     >
                       Cycle Mode (Next)
@@ -1909,7 +1889,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
         <div className="flex justify-between items-center mb-4">
           <div>
             <h2 className="text-lg font-bold text-rose-400 flex items-center gap-2">
-              <span>🛡️ Tier 2: Protected Statutory Turkish Compliance Guards</span>
+              <span>Tier 2: Protected Statutory Turkish Compliance Guards</span>
               <span className="bg-rose-950 text-rose-300 text-xs px-2 py-0.5 rounded border border-rose-800 font-mono">
                 IMMUTABLE LAW
               </span>
@@ -1942,7 +1922,7 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                     <div className="font-bold text-white text-sm">{g.statutoryTitle}</div>
                     <div className="text-[11px] text-slate-400">{g.guardCode}</div>
                   </td>
-                  <td className="p-3 text-amber-300 font-semibold">{g.legalCitation}</td>
+                  <td className="p-3 text-slate-200 font-semibold">{g.legalCitation}</td>
                   <td className="p-3 font-sans text-xs text-slate-300">{g.statutorySummary}</td>
                   <td className="p-3 text-center">
                     <span
@@ -1961,11 +1941,11 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                     <button
                       type="button"
                       data-testid={`toggle-policy-btn-${g.guardCode}`}
-                      className="px-2.5 py-1 bg-slate-800 text-slate-500 rounded font-sans text-xs border border-slate-700 cursor-not-allowed"
+                      className="btn btn-secondary btn-sm opacity-60 cursor-not-allowed"
                       title="Statutory Turkish law cannot be bypassed or modified"
                       onClick={() => props.onAttemptStatutoryOverride?.(g.guardCode)}
                     >
-                      🔒 Locked (Law)
+                      Locked (Law)
                     </button>
                   </td>
                 </tr>
@@ -1974,6 +1954,14 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
           </table>
         </div>
       </section>
+
+      {/* Live Policy Governance Telemetry Strip (Footer Inspector) */}
+      <EngineeringLiveTelemetryStrip
+        screenSlug="two-tier-policy"
+        screenSlugAlias="two-tier-policy-governance"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };

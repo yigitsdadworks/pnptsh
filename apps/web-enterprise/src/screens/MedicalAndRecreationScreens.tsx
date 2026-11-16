@@ -106,16 +106,17 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
     for (const item of state.liveOutboxItems) {
       recentOutbox.push({
         id: (item['id'] as string) ?? 'OUTBOX-ITEM',
-        desc: `${item['voucherType'] ?? item['eventType'] ?? 'EVENT'} | Status: ${item['status'] ?? 'STAGED'} | Doc: ${item['docNumber'] ?? item['id'] ?? ''}`,
+        desc: `${String(item['voucherType'] ?? item['eventType'] ?? item['type'] ?? item['event'] ?? item['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Status: ${String(item['status'] ?? 'STAGED')} | Doc: ${String(item['docNumber'] ?? item['id'] ?? '')}`,
       });
     }
   }
   if (resortDb?.outboxEvents) {
     for (const item of resortDb.outboxEvents) {
+      const rec = item as Record<string, unknown>;
       if (!recentOutbox.some((o) => o.id === item.eventId)) {
         recentOutbox.push({
           id: item.eventId,
-          desc: `${item.eventType} | Channel: ${item.channel} | Status: ${item.status}`,
+          desc: `${String(rec['eventType'] ?? rec['type'] ?? rec['event'] ?? rec['topic'] ?? 'OUTBOX_SYNC_EVENT')} | Channel: ${String(rec['channel'] ?? 'DEFAULT')} | Status: ${String(rec['status'] ?? 'STAGED')}`,
         });
       }
     }
@@ -147,14 +148,14 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
       data-live-revision={String(revision)}
       data-live-bizdate={businessDate}
       data-live-mutated="true"
-      className="live-telemetry-strip p-3 bg-slate-950 border border-indigo-900/60 rounded-lg text-xs space-y-2.5 my-3"
+      className="live-telemetry-strip p-3 bg-slate-900 border border-slate-700 rounded text-xs space-y-2 mt-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-950/80 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-slate-400" />
           <span
             data-testid={screenSlugAlias ? `${screenSlugAlias}-live-telemetry` : undefined}
-            className="font-bold text-indigo-300"
+            className="font-bold text-slate-200"
           >
             Live Domain State &amp; Telemetry Stream ({screenSlug})
           </span>
@@ -162,13 +163,13 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
         <div className="flex items-center gap-3 font-mono text-[11px]">
           <span
             data-testid={`${screenSlug}-live-revision`}
-            className="px-2 py-0.5 rounded bg-indigo-900/50 text-indigo-300 border border-indigo-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             Revision #{revision}
           </span>
           <span
             data-testid={`${screenSlug}-live-bizdate`}
-            className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50"
+            className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700"
           >
             BizDate: {businessDate}
           </span>
@@ -176,91 +177,91 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-9 gap-2 font-mono text-[11px]">
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Reservations:</span>
-          <span className="font-bold text-indigo-300">{reservationsCount}</span>
+          <span className="font-bold text-slate-100">{reservationsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Units:</span>
           <span className="font-bold text-slate-100">{unitsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Active Stays:</span>
-          <span className="font-bold text-emerald-300">{staysCount}</span>
+          <span className="font-bold text-slate-100">{staysCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Open Folios:</span>
-          <span className="font-bold text-amber-300">{foliosCount}</span>
+          <span className="font-bold text-slate-100">{foliosCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">POS Checks:</span>
-          <span className="font-bold text-teal-300">{posChecksCount}</span>
+          <span className="font-bold text-slate-100">{posChecksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">HK Tasks:</span>
-          <span className="font-bold text-cyan-300">{hkTasksCount}</span>
+          <span className="font-bold text-slate-100">{hkTasksCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Outbox:</span>
-          <span className="font-bold text-purple-300">{outboxCount}</span>
+          <span className="font-bold text-slate-100">{outboxCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Spa Appts:</span>
-          <span className="font-bold text-pink-300">{spaAppointmentsCount}</span>
+          <span className="font-bold text-slate-100">{spaAppointmentsCount}</span>
         </div>
-        <div className="p-1.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
+        <div className="p-1.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
           <span className="text-slate-400 block text-[10px]">Work Orders:</span>
-          <span className="font-bold text-rose-300">{workOrdersCount}</span>
+          <span className="font-bold text-slate-100">{workOrdersCount}</span>
         </div>
       </div>
 
       {(recentReservations.length > 0 || recentFolios.length > 0 || recentPosChecks.length > 0 || recentOutbox.length > 0 || recentHkTasks.length > 0 || recentSpaAppointments.length > 0 || recentWorkOrders.length > 0 || recentUnits.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800">
           {recentOutbox.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-outbox-item-${item.id}`} className="text-purple-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-outbox-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-outbox-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentReservations.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-reservation-row-${item.id}`} className="text-indigo-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-res-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-reservation-row-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentFolios.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-folio-item-${item.id}`} className="text-amber-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-folio-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-folio-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentPosChecks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-pos-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-pos-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-pos-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentUnits.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-unit-item-${item.id}`} className="text-teal-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-unit-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-unit-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentHkTasks.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-hktask-item-${item.id}`} className="text-cyan-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-hktask-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-hktask-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentSpaAppointments.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-spa-item-${item.id}`} className="text-pink-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-spa-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-spa-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
           {recentWorkOrders.slice(-3).map((item) => (
-            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 truncate flex justify-between">
-              <span data-testid={`live-wo-item-${item.id}`} className="text-rose-300 font-bold">{item.id}</span>
+            <div key={item.id} data-testid={`live-wo-record-${item.id}`} data-live-mutated="true" className="p-1 rounded bg-slate-950 border border-slate-800 text-slate-300 truncate flex justify-between">
+              <span data-testid={`live-wo-item-${item.id}`} className="text-slate-100 font-bold">{item.id}</span>
               <span className="truncate ml-2">{item.desc}</span>
             </div>
           ))}
@@ -507,60 +508,52 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
           </div>
         </div>
 
-        {/* Live Medical & FTR Telemetry Strip */}
-        <MedicalLiveTelemetryStrip
-          screenSlug="medical-ftr"
-          screenSlugAlias="medical-ftr-and-health-tourism"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
-
         {/* Executive KPI Summary Ribbon (MED-01..04) */}
         <div
           data-testid="med-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-teal-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-teal-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Active FTR Prescriptions
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {prescriptions.length} Cure Protocols
             </div>
-            <span className="text-[11px] font-mono text-teal-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Balneotherapy, Radon &amp; Peloid Mud
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-blue-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-blue-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               USHAŞ / E-Nabız Sync
             </span>
-            <div className="text-lg font-bold font-mono text-blue-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               REGISTERED_ACK (Live)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               MoH Permit: AKR-SAGTUR-2026-8812
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               KDVK Art. 13/l Unbundling
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               18,500.00 TRY (0% KDV)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               8 / 8 Statutory Audit Gates Passed
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Narcotics Dual-Custody Vault
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               +2.8°C | {narcotics.length} Controlled Lots
             </div>
-            <span className="text-[11px] font-mono text-emerald-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Seal SEAL-998412 Intact
             </span>
           </div>
@@ -572,14 +565,14 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
         <div className="flex justify-between items-center mb-4">
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span className="text-teal-400 font-mono">FTR-01</span>
+              <span className="text-slate-300 font-mono">FTR-01</span>
               Doctor Prescription Matrix & Balneotherapy / Radon / Mud Bath Cure Scheduler
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Individual hydro-thermal thermal pool sessions, peloid wrap therapy & radon inhalation cure management
             </p>
           </div>
-          <span className="text-xs font-mono text-teal-400 bg-teal-950/60 border border-teal-800/80 px-2.5 py-1 rounded">
+          <span className="text-xs font-mono text-slate-200 bg-slate-800 border border-slate-700 px-2.5 py-1 rounded">
             Active Prescriptions: {prescriptions.length} Patients
           </span>
         </div>
@@ -601,24 +594,24 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {prescriptions.map((rx) => (
                 <tr key={rx.id} data-testid={`ftr-rx-row-${rx.id}`} className="hover:bg-slate-900/60">
-                  <td className="p-3 font-semibold text-teal-400">{rx.id}</td>
+                  <td className="p-3 font-semibold text-slate-100">{rx.id}</td>
                   <td className="p-3 font-medium text-white">
                     {rx.guestName} <span className="text-slate-400">({rx.roomNumber})</span>
                   </td>
                   <td className="p-3 text-slate-300">{rx.diagnosis}</td>
-                  <td className="p-3 text-amber-200/90">{rx.therapyProtocol}</td>
+                  <td className="p-3 text-slate-200">{rx.therapyProtocol}</td>
                   <td className="p-3 text-center font-bold">
-                    <span className="text-teal-300">{rx.completedSessions}</span>
+                    <span className="text-slate-100">{rx.completedSessions}</span>
                     <span className="text-slate-500"> / </span>
                     <span className="text-slate-200">{rx.prescribedSessions}</span>
                   </td>
-                  <td className="p-3 text-blue-300">{rx.scheduledSlot}</td>
+                  <td className="p-3 text-slate-200">{rx.scheduledSlot}</td>
                   <td className="p-3 text-slate-300">{rx.attendingPhysician}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-[11px] ${
                         rx.status === 'ACTIVE_IN_CURE'
-                          ? 'bg-teal-950 text-teal-300 border border-teal-700'
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
                           : rx.status === 'COMPLETED'
                           ? 'bg-emerald-950 text-emerald-400 border border-emerald-700'
                           : 'bg-slate-800 text-slate-300 border border-slate-700'
@@ -660,7 +653,7 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
             <button
               type="button"
               data-testid="approve-kdv-exemption-btn"
-              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-semibold transition flex items-center gap-1.5"
+              className="btn btn-primary"
               onClick={() => props.onApproveKdvExemption?.(audits[0]?.auditId ?? 'HT-AUDIT-2026-089')}
             >
               Approve KDVK 13/l Exemption
@@ -684,47 +677,47 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               </div>
               <div>
                 <span className="text-slate-400 block">MoH Clinic Accreditation:</span>
-                <span className="font-bold text-teal-300">{audit.clinicAccreditationCode}</span>
+                <span className="font-bold text-slate-100">{audit.clinicAccreditationCode}</span>
                 <span className="text-slate-400 block">Doctor Rx Verified (0% KDV Valid)</span>
               </div>
               <div>
                 <span className="text-slate-400 block">e-Invoice Statutory Code:</span>
-                <span className="font-semibold text-purple-300">{audit.exemptionInvoiceCode}</span>
-                <span className="text-blue-300 block">USHAŞ Sync: {audit.ushasSyncStatus}</span>
+                <span className="font-semibold text-slate-100">{audit.exemptionInvoiceCode}</span>
+                <span className="text-slate-300 block">USHAŞ Sync: {audit.ushasSyncStatus}</span>
               </div>
             </div>
 
             {/* Unbundled Folio Comparison Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 bg-emerald-950/40 rounded border border-emerald-800">
-                <span className="text-xs font-mono text-emerald-400 uppercase font-bold block">
+              <div className="p-4 bg-slate-950 rounded border border-slate-700">
+                <span className="text-xs font-mono text-slate-400 uppercase font-bold block">
                   Unbundled Medical Cure (0% KDV)
                 </span>
-                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                <span className="text-2xl font-bold font-mono text-slate-100 mt-1 block">
                   {audit.unbundledMedicalCureFormatted}
                 </span>
-                <p className="text-[11px] text-emerald-300/80 mt-1">
+                <p className="text-[11px] text-slate-400 mt-1">
                   Exempt under KDVK Art. 13/l (Thermal FTR cure, Balneotherapy & Doctor consultations)
                 </p>
               </div>
 
-              <div className="p-4 bg-amber-950/40 rounded border border-amber-800">
-                <span className="text-xs font-mono text-amber-400 uppercase font-bold block">
+              <div className="p-4 bg-slate-950 rounded border border-slate-700">
+                <span className="text-xs font-mono text-slate-400 uppercase font-bold block">
                   Thermal Accommodation (Taxable)
                 </span>
-                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                <span className="text-2xl font-bold font-mono text-slate-100 mt-1 block">
                   {audit.taxableThermalAccommodationFormatted}
                 </span>
-                <p className="text-[11px] text-amber-300/80 mt-1">
+                <p className="text-[11px] text-slate-400 mt-1">
                   Statutory unbundled: Subject to 10% KDV + 2% Konaklama Vergisi (KV)
                 </p>
               </div>
 
-              <div className="p-4 bg-slate-950 rounded border border-slate-800">
+              <div className="p-4 bg-slate-950 rounded border border-slate-700">
                 <span className="text-xs font-mono text-slate-400 uppercase font-bold block">
                   Combined Health Package Total
                 </span>
-                <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                <span className="text-2xl font-bold font-mono text-slate-100 mt-1 block">
                   {audit.combinedPackageTotalFormatted}
                 </span>
                 <p className="text-[11px] text-slate-400 mt-1">
@@ -806,7 +799,7 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
                     </span>
                   </td>
                   <td className="p-3 text-slate-200">{c.chiefComplaint}</td>
-                  <td className="p-3 text-teal-300">{c.vitalsSummary}</td>
+                  <td className="p-3 text-slate-200">{c.vitalsSummary}</td>
                   <td className="p-3 text-slate-400">{c.attendingMedicalStaff}</td>
                   <td className="p-3 text-slate-300">{c.actionDisposition}</td>
                 </tr>
@@ -822,7 +815,7 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
               Controlled Substances & Cold-Chain Narcotics Safe (Red & Green Prescription Roster)
             </h3>
-            <span className="text-xs font-mono text-purple-400">Dual-Nurse Witness Enforced</span>
+            <span className="text-xs font-mono text-slate-300">Dual-Nurse Witness Enforced</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -830,13 +823,13 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               <div key={idx} data-testid={`narcotics-safe-${n.safeId}`} className="p-3 bg-slate-900 rounded border border-slate-800 text-xs font-mono">
                 <div className="flex justify-between items-center mb-1">
                   <span className="font-bold text-white">{n.drugName}</span>
-                  <span className="text-rose-400 font-bold">{n.vialsCount} Vials</span>
+                  <span className="text-slate-100 font-bold">{n.vialsCount} Vials</span>
                 </div>
                 <div className="text-slate-400 text-[11px] space-y-0.5">
-                  <div>Safe ID: <span className="text-teal-300 font-semibold">{n.safeId}</span></div>
+                  <div>Safe ID: <span className="text-slate-200 font-semibold">{n.safeId}</span></div>
                   <div>Batch: <span className="text-slate-200">{n.batchNumber}</span></div>
                   <div>Safe Temp: <span className="text-emerald-400 font-bold">{n.currentTempFormatted} (Compliant)</span></div>
-                  <div>Tamper Seal: <span className="text-teal-300">{n.tamperSealNumber} (INTACT)</span></div>
+                  <div>Tamper Seal: <span className="text-slate-200">{n.tamperSealNumber} (INTACT)</span></div>
                   <div className="text-[10px] text-slate-500 mt-1">Witness: {n.dualNurseWitness}</div>
                 </div>
               </div>
@@ -844,6 +837,14 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
           </div>
         </div>
       </section>
+
+      {/* Live Medical & FTR Telemetry Strip (Footer Inspector) */}
+      <MedicalLiveTelemetryStrip
+        screenSlug="medical-ftr"
+        screenSlugAlias="medical-ftr-and-health-tourism"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -1085,60 +1086,52 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           </div>
         </div>
 
-        {/* Live Kids Club & Recreation Telemetry Strip */}
-        <MedicalLiveTelemetryStrip
-          screenSlug="kids-club-recreation"
-          screenSlugAlias="kids-club-and-recreation"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
-
         {/* Executive KPI Summary Ribbon (REC-01..05) */}
         <div
           data-testid="rec-01-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Kids Club Active Dual-PIN Custody
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {custodyRecords.length} Children Locked
             </div>
-            <span className="text-[11px] font-mono text-amber-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Anti-Stranger QR + PIN Guard Active
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Severe Allergy Alerts
             </span>
-            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {allergyAlerts.length} Epipen Ready Cases
             </div>
-            <span className="text-[11px] font-mono text-rose-300/80">
+            <span className="text-[11px] font-mono text-slate-400">
               Zero Food Sharing Enforced
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               TBK Art. 115 Activity Waivers
             </span>
-            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {waivers.length} Signed SHA-256
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Zipline &amp; Off-Road Safari Verified
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               ATV &amp; E-Bike Fleet Custody
             </span>
-            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {fleet.length} Units / 100% DOT Helmets
             </div>
-            <span className="text-[11px] font-mono text-emerald-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Tire &amp; Brake Pre-Flight Passed
             </span>
           </div>
@@ -1184,7 +1177,7 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
         <div className="flex justify-between items-center mb-4">
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span className="text-amber-400 font-mono">REC-01</span>
+              <span className="text-slate-300 font-mono">REC-01</span>
               Kids Club Dual-Custodian PIN + QR Check-In/Out Handoff Lock
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -1207,7 +1200,7 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
             <button
               type="button"
               data-testid="verify-custodian-release-btn"
-              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold transition"
+              className="btn btn-primary"
               onClick={() => props.onVerifyCustodianRelease?.(custodyRecords[0]?.childId ?? 'KID-2026-001', '7a8f')}
             >
               Verify Custodian Release
@@ -1232,7 +1225,7 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {custodyRecords.map((c) => (
                 <tr key={c.childId} data-testid={`custody-row-${c.childId}`} className="hover:bg-slate-900/60">
-                  <td className="p-3 font-semibold text-amber-400">{c.childId}</td>
+                  <td className="p-3 font-semibold text-slate-100">{c.childId}</td>
                   <td className="p-3 font-medium text-white">{c.childName} ({c.age} yrs)</td>
                   <td className="p-3 text-slate-400">{c.roomNumber}</td>
                   <td className="p-3">
@@ -1242,7 +1235,7 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
                   </td>
                   <td className="p-3 text-slate-300">{c.primaryCustodian}</td>
                   <td className="p-3 text-slate-400">{c.secondaryCustodian}</td>
-                  <td className="p-3 text-teal-300 font-mono text-[11px]">{c.qrToken}</td>
+                  <td className="p-3 text-slate-200 font-mono text-[11px]">{c.qrToken}</td>
                   <td className="p-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -1270,14 +1263,14 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           <div className="flex justify-between items-center mb-3">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <span className="text-purple-400 font-mono">REC-03</span>
+                <span className="text-slate-300 font-mono">REC-03</span>
                 Digital Activity Liability Waiver Pad
               </h2>
               <p className="text-xs text-slate-400">
                 High-risk activities: High-Ropes Zipline, Forest ATV Safari & Aquatic Sports
               </p>
             </div>
-            <span className="text-xs font-mono text-purple-300 bg-purple-950 border border-purple-800 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono text-slate-200 bg-slate-800 border border-slate-700 px-2 py-0.5 rounded">
               TBK Art. 115 Compliance
             </span>
           </div>
@@ -1291,7 +1284,7 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
                     {w.status}
                   </span>
                 </div>
-                <div className="text-purple-300 font-semibold mb-0.5">Waiver ID: {w.waiverId}</div>
+                <div className="text-slate-200 font-semibold mb-0.5">Waiver ID: {w.waiverId}</div>
                 <div className="text-slate-300">Participant: {w.participantName} (Room {w.roomNumber})</div>
                 <div className="text-slate-400 text-[11px]">Guardian: {w.guardianName}</div>
                 <div className="text-slate-500 text-[10px] truncate mt-1">SHA256: {w.signatureHash}</div>
@@ -1305,14 +1298,14 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           <div className="flex justify-between items-center mb-3">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <span className="text-cyan-400 font-mono">REC-05</span>
+                <span className="text-slate-300 font-mono">REC-05</span>
                 ATV, Quad & Forest Mountain Bike Fleet Board
               </h2>
               <p className="text-xs text-slate-400">
                 Pre-authorized deposit holding, driver license scan & mandatory helmet custody log
               </p>
             </div>
-            <span className="text-xs font-mono text-cyan-300 bg-cyan-950 border border-cyan-800 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono text-slate-200 bg-slate-800 border border-slate-700 px-2 py-0.5 rounded">
               Fleet: 100% DOT Helmets
             </span>
           </div>
@@ -1334,15 +1327,23 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
                 </div>
                 <div className="text-slate-300 flex justify-between">
                   <span>Unit: {f.unitId}</span>
-                  <span className="text-emerald-400 font-bold">Deposit: {f.depositFormatted}</span>
+                  <span className="text-slate-100 font-bold">Deposit: {f.depositFormatted}</span>
                 </div>
                 <div className="text-slate-400 text-[11px] mt-0.5">Helmet: {f.helmetSerialAssigned} (Custody Signed)</div>
-                <div className="text-teal-400 text-[10px] mt-0.5">Inspection: {f.safetyInspectionStatus}</div>
+                <div className="text-emerald-400 text-[10px] mt-0.5">Inspection: {f.safetyInspectionStatus}</div>
               </div>
             ))}
           </div>
         </section>
       </div>
+
+      {/* Live Kids Club & Recreation Telemetry Strip (Footer Inspector) */}
+      <MedicalLiveTelemetryStrip
+        screenSlug="kids-club-recreation"
+        screenSlugAlias="kids-club-and-recreation"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
@@ -1459,7 +1460,7 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded bg-indigo-900 border border-indigo-600 text-indigo-300 font-mono text-xs">
+              <span className="px-2.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 font-mono text-xs">
                 FNB-09 / FIN-09
               </span>
               Kapalı Sokaklar Commercial Arcade Tenant Lease Studio & Sub-Meter Utility Engine
@@ -1469,67 +1470,59 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
             </p>
           </div>
           <div className="flex gap-2">
-            <span className="bg-indigo-950 text-indigo-300 border border-indigo-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-indigo-400 inline-block animate-pulse"></span>
+            <span className="bg-slate-900 text-slate-200 border border-slate-700 text-xs font-mono px-3 py-1.5 rounded flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
               Arcade Occupancy: 100% (8 Shops)
             </span>
-            <span className="bg-blue-950 text-blue-300 border border-blue-700 text-xs font-mono px-3 py-1.5 rounded">
+            <span className="bg-slate-900 text-slate-200 border border-slate-700 text-xs font-mono px-3 py-1.5 rounded">
               Sub-Meter IoT Gateway: Online
             </span>
           </div>
         </div>
-
-        {/* Live Retail & Concession Telemetry Strip */}
-        <MedicalLiveTelemetryStrip
-          screenSlug="retail-concession"
-          screenSlugAlias="retail-and-concession-leasing"
-          tenantId={props.tenantId}
-          liveState={props.liveState}
-        />
 
         {/* Executive KPI Summary Ribbon (FNB-09 / FIN-09) */}
         <div
           data-testid="fnb-09-kpi-summary-strip"
           className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
         >
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Concession Turnover Rent
             </span>
-            <div className="text-lg font-bold font-mono text-white mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               296,250.00 TRY Invoiced
             </div>
-            <span className="text-[11px] font-mono text-indigo-300">
+            <span className="text-[11px] font-mono text-slate-400">
               Higher of Base vs Turnover % ({tenants.length} Units)
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Sub-Meter Utility Deduction
             </span>
-            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               43,270.00 TRY Chargeback
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               7,150 kWh Elec + 117 m³ Thermal Water
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               Combined Arcade Receivable
             </span>
-            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               339,520.00 TRY Total AR
             </div>
-            <span className="text-[11px] font-mono text-emerald-300/80">
+            <span className="text-[11px] font-mono text-slate-400">
               100% Kapalı Sokaklar Occupancy
             </span>
           </div>
-          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
-            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+          <div className="bg-slate-900 border border-slate-700 rounded p-3">
+            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
               City Ledger Posting Gate
             </span>
-            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
               {isPosted ? 'POSTED_ACK' : 'READY_FOR_AR'}
             </div>
             <span className="text-[11px] font-mono text-slate-400">
@@ -1544,7 +1537,7 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
         <div className="flex justify-between items-center mb-4">
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span className="text-indigo-400 font-mono">FIN-09</span>
+              <span className="text-slate-300 font-mono">FIN-09</span>
               Commercial Arcade Tenant Lease Studio & Sub-Meter Chargeback Engine
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -1565,7 +1558,7 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
             <button
               type="button"
               data-testid="post-retail-chargeback-btn"
-              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold transition"
+              className="btn btn-primary"
               onClick={() => props.onPostRetailChargeback?.(tenants[0]?.shopUnitCode ?? 'SHOP-KAPALI-01')}
             >
               Post Retail Utility Chargeback
@@ -1592,29 +1585,23 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
             <tbody className="divide-y divide-slate-800 text-slate-300">
               {tenants.map((t) => (
                 <tr key={t.shopUnitCode} data-testid={`tenant-row-${t.shopUnitCode}`} className="hover:bg-slate-900/60">
-                  <td className="p-3 font-semibold text-indigo-400">{t.shopUnitCode}</td>
+                  <td className="p-3 font-semibold text-slate-100">{t.shopUnitCode}</td>
                   <td className="p-3">
                     <span className="font-bold text-white block">{t.brandTradeName}</span>
                     <span className="text-[11px] text-slate-400">{t.tenantCompany}</span>
                   </td>
-                  <td className="p-3 text-right text-slate-300">{t.minimumBaseRentFormatted}</td>
-                  <td className="p-3 text-right text-slate-300">{t.turnoverReportedFormatted}</td>
-                  <td className="p-3 text-center text-amber-300">{t.turnoverPercentageLabel}</td>
-                  <td className="p-3 text-right text-amber-400 font-semibold">{t.turnoverRentFormatted}</td>
-                  <td className="p-3 text-right font-bold text-emerald-400">{t.invoicedRentFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{t.minimumBaseRentFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{t.turnoverReportedFormatted}</td>
+                  <td className="p-3 text-center text-slate-300">{t.turnoverPercentageLabel}</td>
+                  <td className="p-3 text-right text-slate-100 font-semibold">{t.turnoverRentFormatted}</td>
+                  <td className="p-3 text-right font-bold text-slate-100">{t.invoicedRentFormatted}</td>
                   <td className="p-3 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        t.rentRuleApplied === 'TURNOVER_PERCENTAGE'
-                          ? 'bg-amber-950 text-amber-300 border border-amber-700'
-                          : 'bg-blue-950 text-blue-300 border border-blue-700'
-                      }`}
-                    >
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700">
                       {t.rentRuleApplied}
                     </span>
                   </td>
-                  <td className="p-3 text-right text-cyan-300">{t.utilitySubtotalFormatted}</td>
-                  <td className="p-3 text-right font-bold text-white">{t.totalReceivableFormatted}</td>
+                  <td className="p-3 text-right text-slate-100">{t.utilitySubtotalFormatted}</td>
+                  <td className="p-3 text-right font-bold text-slate-100">{t.totalReceivableFormatted}</td>
                 </tr>
               ))}
             </tbody>
@@ -1629,23 +1616,23 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono">
             {tenants.map((t) => (
               <div key={`sub-${t.shopUnitCode}`} className="p-3 bg-slate-900 rounded border border-slate-800">
-                <span className="font-bold text-indigo-300 block mb-1">{t.shopUnitCode} - {t.brandTradeName}</span>
+                <span className="font-bold text-slate-200 block mb-1">{t.shopUnitCode} - {t.brandTradeName}</span>
                 <div className="space-y-0.5 text-slate-400 text-[11px]">
                   <div className="flex justify-between">
                     <span>Electric Meter ({t.electricSubMeterKwh}):</span>
-                    <span className="text-slate-200">{t.electricChargeFormatted}</span>
+                    <span className="text-slate-100">{t.electricChargeFormatted}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>Thermal Water ({t.thermalWaterSubMeterM3}):</span>
-                    <span className="text-slate-200">{t.thermalWaterChargeFormatted}</span>
+                    <span className="text-slate-100">{t.thermalWaterChargeFormatted}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>Cold Water ({t.coldWaterSubMeterM3}):</span>
-                    <span className="text-slate-200">{t.coldWaterChargeFormatted}</span>
+                    <span className="text-slate-100">{t.coldWaterChargeFormatted}</span>
                   </div>
                   <div className="flex justify-between border-t border-slate-800 pt-1 font-bold">
-                    <span className="text-cyan-400">Utility Total:</span>
-                    <span className="text-cyan-300">{t.utilitySubtotalFormatted}</span>
+                    <span className="text-slate-300">Utility Total:</span>
+                    <span className="text-slate-100">{t.utilitySubtotalFormatted}</span>
                   </div>
                 </div>
               </div>
@@ -1653,6 +1640,14 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
           </div>
         </div>
       </section>
+
+      {/* Live Retail & Concession Telemetry Strip (Footer Inspector) */}
+      <MedicalLiveTelemetryStrip
+        screenSlug="retail-concession"
+        screenSlugAlias="retail-and-concession-leasing"
+        tenantId={props.tenantId}
+        liveState={props.liveState}
+      />
     </div>
   );
 };
