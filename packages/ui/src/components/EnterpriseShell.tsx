@@ -200,15 +200,15 @@ export const WanPartitionAmberBanner: FC<WanPartitionAmberBannerProps> = ({
           {isPartitioned ? 'WAN PARTITION ACTIVE (CAMPUS EDGE LEASE)' : 'WAN ONLINE (SYNCHRONIZED)'}
         </span>
 
-        <span data-testid="edge-lease-telemetry" class="telemetry-pill">
+        <span data-testid="edge-lease-telemetry" class="telemetry-pill tabular-nums">
           Lease: {edgeAutonomousLeaseRemainingMinutes} min remaining
         </span>
 
-        <span data-testid="partition-duration" class="telemetry-pill">
+        <span data-testid="partition-duration" class="telemetry-pill tabular-nums">
           Partition Duration: {partitionDurationMinutes} min
         </span>
 
-        <span data-testid="pending-outbox-count" class="telemetry-pill">
+        <span data-testid="pending-outbox-count" class="telemetry-pill tabular-nums">
           Pending Outbox: {pendingOutboxTxCount} tx queued
         </span>
 
@@ -273,70 +273,70 @@ export const EightStepWaterfallCard: FC<EightStepWaterfallCardProps> = ({
       <div class="waterfall-steps-list">
         {/* Step 1: Base Contract Rate */}
         <div data-testid="waterfall-step-1" class="waterfall-row step-1">
-          <span class="step-num">Step 1</span>
+          <span class="step-num tabular-nums">Step 1</span>
           <span class="step-label">Base Contract Rate</span>
-          <span class="step-value">{waterfallResult.step1BaseRate.format()}</span>
+          <span class="step-value tabular-nums">{waterfallResult.step1BaseRate.format()}</span>
         </div>
 
         {/* Step 2: Early-Bird Discount */}
         <div data-testid="waterfall-step-2" class="waterfall-row step-2">
-          <span class="step-num">Step 2</span>
+          <span class="step-num tabular-nums">Step 2</span>
           <span class="step-label">Early-Bird Discount</span>
-          <span class="step-value discount">
+          <span class="step-value discount tabular-nums">
             -{waterfallResult.step2EarlyBirdDiscount.format()}
           </span>
         </div>
 
         {/* Step 3: Campaign / Sequential Discount */}
         <div data-testid="waterfall-step-3" class="waterfall-row step-3">
-          <span class="step-num">Step 3</span>
+          <span class="step-num tabular-nums">Step 3</span>
           <span class="step-label">Campaign / Sequential Discount</span>
-          <span class="step-value discount">
+          <span class="step-value discount tabular-nums">
             -{waterfallResult.step3CampaignDiscount.format()}
           </span>
         </div>
 
         {/* Step 4: Child Tier Supplements */}
         <div data-testid="waterfall-step-4" class="waterfall-row step-4">
-          <span class="step-num">Step 4</span>
+          <span class="step-num tabular-nums">Step 4</span>
           <span class="step-label">Completed-Month Child Supplements</span>
-          <span class="step-value">
+          <span class="step-value tabular-nums">
             +{waterfallResult.step4ChildSupplementsTotal.format()}
           </span>
         </div>
 
         {/* Step 5: Net Accommodation Matrah */}
         <div data-testid="waterfall-step-5" class="waterfall-row step-5 matrah">
-          <span class="step-num">Step 5</span>
+          <span class="step-num tabular-nums">Step 5</span>
           <span class="step-label">Net Accommodation Base (Matrah)</span>
-          <span class="step-value bold">
+          <span class="step-value bold tabular-nums">
             {waterfallResult.step5NetAccommodationBase.format()}
           </span>
         </div>
 
         {/* Step 6: Konaklama Vergisi */}
         <div data-testid="waterfall-step-6" class="waterfall-row step-6 tax">
-          <span class="step-num">Step 6</span>
+          <span class="step-num tabular-nums">Step 6</span>
           <span class="step-label">
             Konaklama Vergisi (KV Law 7194) ({kvRateDisplay})
           </span>
-          <span class="step-value">
+          <span class="step-value tabular-nums">
             +{waterfallResult.step6KonaklamaVergisi.format()}
           </span>
         </div>
 
         {/* Step 7: Statutory KDV */}
         <div data-testid="waterfall-step-7" class="waterfall-row step-7 tax">
-          <span class="step-num">Step 7</span>
+          <span class="step-num tabular-nums">Step 7</span>
           <span class="step-label">Statutory KDV ({kdvRateDisplay})</span>
-          <span class="step-value">+{waterfallResult.step7Kdv.format()}</span>
+          <span class="step-value tabular-nums">+{waterfallResult.step7Kdv.format()}</span>
         </div>
 
         {/* Step 8: Gross Folio Total */}
         <div data-testid="waterfall-step-8" class="waterfall-row step-8 gross-total">
-          <span class="step-num">Step 8</span>
+          <span class="step-num tabular-nums">Step 8</span>
           <span class="step-label">Gross Folio Total</span>
-          <span class="step-value grand-total">
+          <span class="step-value grand-total tabular-nums">
             {waterfallResult.step8GrossFolioTotal.format()}
           </span>
         </div>
@@ -418,7 +418,7 @@ export const UniversalScreenWorkspace: FC<UniversalScreenWorkspaceProps> = ({
       >
         <div data-testid="access-denied-boundary" class="access-denied-card">
           <div class="access-denied-header">
-            <span class="denied-icon">🚫</span>
+            <span class="denied-icon">403</span>
             <h2 class="denied-title">403 Access Denied</h2>
           </div>
           <div class="access-denied-details">

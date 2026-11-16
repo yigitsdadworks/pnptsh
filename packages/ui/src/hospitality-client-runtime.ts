@@ -46,35 +46,27 @@ export function getHospitalityClientStyles(): string {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.95);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #f8fafc;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.55), 0 8px 10px -6px rgba(0, 0, 0, 0.45);
-  border-left: 4px solid #10b981;
-  border-top: 1px solid rgba(148, 163, 184, 0.22);
-  border-right: 1px solid rgba(148, 163, 184, 0.22);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  background: #0F2038;
+  border: 1px solid #213B5E;
+  border-left: 4px solid #3E9C76;
+  border-radius: 6px;
+  color: #E6EDF7;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   transition: opacity 0.25s ease, transform 0.25s ease;
   animation: panopteshToastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .panoptesh-toast-card[data-tone="success"] {
-  border-left-color: #10b981;
-  background: linear-gradient(135deg, rgba(6, 78, 59, 0.92), rgba(15, 23, 42, 0.96));
+  border-left-color: #3E9C76;
 }
 .panoptesh-toast-card[data-tone="info"] {
-  border-left-color: #0ea5e9;
-  background: linear-gradient(135deg, rgba(12, 74, 110, 0.92), rgba(15, 23, 42, 0.96));
+  border-left-color: #5B8BD0;
 }
 .panoptesh-toast-card[data-tone="warning"] {
-  border-left-color: #f59e0b;
-  background: linear-gradient(135deg, rgba(120, 53, 15, 0.92), rgba(15, 23, 42, 0.96));
+  border-left-color: #C2953A;
 }
 .panoptesh-toast-card[data-tone="error"] {
-  border-left-color: #f43f5e;
-  background: linear-gradient(135deg, rgba(136, 19, 55, 0.92), rgba(15, 23, 42, 0.96));
+  border-left-color: #C25050;
 }
 .panoptesh-toast-content {
   flex: 1;
@@ -82,21 +74,21 @@ export function getHospitalityClientStyles(): string {
 }
 .panoptesh-toast-title {
   font-size: 13.5px;
-  font-weight: 700;
-  color: #ffffff;
+  font-weight: 600;
+  color: #E6EDF7;
   margin-bottom: 3px;
   line-height: 1.35;
 }
 .panoptesh-toast-message {
   font-size: 12.5px;
-  color: #cbd5e1;
+  color: #A9B8CE;
   line-height: 1.45;
   word-break: break-word;
 }
 .panoptesh-toast-close {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: #7F92AD;
   cursor: pointer;
   font-size: 15px;
   line-height: 1;
@@ -104,21 +96,22 @@ export function getHospitalityClientStyles(): string {
   border-radius: 6px;
 }
 .panoptesh-toast-close:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
+  color: #E6EDF7;
+  background: #1A2F4D;
 }
 @keyframes panopteshToastSlideIn {
   from { opacity: 0; transform: translateY(-10px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+#panoptesh-modal-backdrop,
 .panoptesh-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 99990;
-  background: rgba(9, 13, 22, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(4, 9, 18, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -128,11 +121,11 @@ export function getHospitalityClientStyles(): string {
 .panoptesh-modal-card {
   width: 100%;
   max-width: 560px;
-  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 16px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
-  color: #f8fafc;
+  background: #0F2038;
+  border: 1px solid #213B5E;
+  border-radius: 6px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  color: #E6EDF7;
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
@@ -141,26 +134,26 @@ export function getHospitalityClientStyles(): string {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid #334155;
-  background: rgba(15, 23, 42, 0.6);
+  background: #14263F;
+  border-bottom: 1px solid #182D4A;
+  padding: 14px 20px;
 }
 .panoptesh-modal-title {
   font-size: 16px;
-  font-weight: 700;
-  color: #f8fafc;
+  font-weight: 600;
+  color: #E6EDF7;
   margin: 0;
 }
 .panoptesh-modal-subtitle {
   font-size: 12px;
-  color: #38bdf8;
+  color: #7F92AD;
   margin-top: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: inherit;
 }
 .panoptesh-modal-body {
-  padding: 18px 22px;
+  padding: 18px 20px;
   font-size: 13.5px;
-  color: #e2e8f0;
+  color: #E6EDF7;
   max-height: 70vh;
   overflow-y: auto;
 }
@@ -169,31 +162,32 @@ export function getHospitalityClientStyles(): string {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding: 14px 22px;
-  border-top: 1px solid #334155;
-  background: rgba(15, 23, 42, 0.8);
+  padding: 14px 20px;
+  border-top: 1px solid #182D4A;
+  background: #14263F;
 }
 .panoptesh-modal-btn {
   padding: 8px 16px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid #475569;
-  background: #1e293b;
-  color: #e2e8f0;
+  background: transparent;
+  border: 1px solid #2E4F7A;
+  color: #E6EDF7;
   transition: all 0.15s ease;
 }
 .panoptesh-modal-btn:hover {
-  background: #334155;
+  background: #1A2F4D;
 }
 .panoptesh-modal-btn-primary {
-  background: linear-gradient(135deg, #0284c7, #0369a1);
-  border-color: #38bdf8;
-  color: #ffffff;
+  background: #1F4E8C;
+  border: 1px solid #2A60A8;
+  color: #FFFFFF;
+  border-radius: 6px;
 }
 .panoptesh-modal-btn-primary:hover {
-  background: linear-gradient(135deg, #0369a1, #075985);
+  background: #2A60A8;
 }
 .panoptesh-modal-grid {
   display: grid;
@@ -209,18 +203,18 @@ export function getHospitalityClientStyles(): string {
 }
 .panoptesh-modal-field label {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: #7F92AD;
   letter-spacing: 0.04em;
 }
 .panoptesh-modal-field input,
 .panoptesh-modal-field select {
   padding: 9px 12px;
-  border-radius: 8px;
-  border: 1px solid #475569;
-  background: #090d16;
-  color: #f8fafc;
+  border-radius: 6px;
+  border: 1px solid #213B5E;
+  background: #0B1626;
+  color: #E6EDF7;
   font-size: 13.5px;
 }
 .panoptesh-role-preset-btn {
@@ -228,27 +222,27 @@ export function getHospitalityClientStyles(): string {
   flex-direction: column;
   align-items: flex-start;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #334155;
-  background: #0f172a;
-  color: #f8fafc;
+  background: #14263F;
+  border: 1px solid #213B5E;
+  border-radius: 6px;
+  color: #E6EDF7;
   cursor: pointer;
   text-align: left;
   transition: all 0.15s ease;
 }
 .panoptesh-role-preset-btn:hover,
 .panoptesh-role-preset-btn.selected {
-  border-color: #38bdf8;
-  background: rgba(2, 132, 199, 0.22);
+  background: #1D3659;
+  border-color: #5B8BD0;
 }
 .panoptesh-role-preset-btn .role-title {
   font-size: 12.5px;
-  font-weight: 700;
-  color: #38bdf8;
+  font-weight: 600;
+  color: #E6EDF7;
 }
 .panoptesh-role-preset-btn .role-code {
   font-size: 10.5px;
-  color: #94a3b8;
+  color: #7F92AD;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .unit-card, .tape-res-bar, [data-action], [data-has-onclick="true"] {
@@ -317,7 +311,7 @@ export function getHospitalityInteractiveClientScript(
     var titleEl = document.createElement('div');
     titleEl.className = 'panoptesh-toast-title';
     titleEl.setAttribute('data-testid', 'panoptesh-toast-title');
-    titleEl.textContent = String(title || 'Panoptesh Bildirimi');
+    titleEl.textContent = String(title || 'System Notification');
 
     var msgEl = document.createElement('div');
     msgEl.className = 'panoptesh-toast-message';
@@ -391,7 +385,7 @@ export function getHospitalityInteractiveClientScript(
     var titleEl = document.createElement('h3');
     titleEl.className = 'panoptesh-modal-title';
     titleEl.setAttribute('data-testid', 'panoptesh-modal-title');
-    titleEl.textContent = String(opts.title || 'İşlem Penceresi');
+    titleEl.textContent = String(opts.title || 'Workspace Dialog');
     headerText.appendChild(titleEl);
 
     if (opts.subtitle) {
@@ -424,7 +418,7 @@ export function getHospitalityInteractiveClientScript(
     cancelBtn.type = 'button';
     cancelBtn.className = 'panoptesh-modal-btn';
     cancelBtn.setAttribute('data-testid', 'panoptesh-modal-close-btn');
-    cancelBtn.textContent = opts.cancelLabel || 'Kapat (Esc)';
+    cancelBtn.textContent = opts.cancelLabel || 'Close (Esc)';
     cancelBtn.addEventListener('click', closeModal);
     footer.appendChild(cancelBtn);
 
@@ -495,39 +489,46 @@ export function getHospitalityInteractiveClientScript(
 
   function openRoomModal(contextData, sourceEl) {
     var data = contextData || {};
-    var unitCode = data.unitCode || data.roomNumber || data.unitId || '101';
+    var roomNumber = data.unitCode || data.roomNumber || data.unitId || '101';
+    var unitCode = roomNumber;
     var guestName = data.guestName || 'Prof. Dr. İrem Çelik';
-    var reservationId = data.reservationId || data.pnr || 'RES-NRV-' + unitCode;
+    var resId = data.reservationId || data.pnr || 'RES-NRV-' + roomNumber;
+    var reservationId = resId;
     var foStatus = data.foStatus || 'VACANT';
-    var hkCondition = data.hkCondition || 'INSPECTED';
+    var hkStatus = data.hkCondition || data.hkStatus || 'INSPECTED';
+    var hkCondition = hkStatus;
+
+    var guestDisplay = String(guestName).indexOf(resId) !== -1
+      ? String(guestName)
+      : (String(guestName) + ' (' + resId + ')');
 
     var bodyHtml = [
-      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#090d16;border:1px solid #334155;border-radius:8px;margin-bottom:14px;">',
-      '  <div><div style="font-size:11px;color:#94a3b8;">ODA / ÜNİTE</div><div style="font-size:16px;font-weight:700;color:#38bdf8;">' + unitCode + '</div></div>',
-      '  <div><div style="font-size:11px;color:#94a3b8;">MİSAFİR / PNR</div><div style="font-size:13.5px;font-weight:600;color:#f8fafc;">' + guestName + ' (' + reservationId + ')</div></div>',
-      '  <div><span style="padding:4px 8px;border-radius:6px;background:#064e3b;color:#6ee7b7;font-size:11px;font-weight:700;">' + foStatus + ' × ' + hkCondition + '</span></div>',
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#0B1626;border:1px solid #213B5E;border-radius:6px;margin-bottom:14px;">',
+      '  <div><div style="font-size:11px;color:#7F92AD;">ROOM / UNIT</div><div style="font-size:16px;font-weight:600;color:#E6EDF7;">' + roomNumber + '</div></div>',
+      '  <div><div style="font-size:11px;color:#7F92AD;">GUEST / PNR</div><div style="font-size:13.5px;font-weight:600;color:#E6EDF7;">' + guestDisplay + '</div></div>',
+      '  <div><span style="padding:4px 8px;border-radius:4px;background:#142F2B;border:1px solid #2A6B58;color:#76D1AE;font-size:11px;font-weight:600;">' + foStatus + ' × ' + hkStatus + '</span></div>',
       '</div>',
       '<div class="panoptesh-modal-field">',
-      '  <label>Housekeeping Durumu Değiştir (OPS-01)</label>',
+      '  <label>Housekeeping Status (OPS-01)</label>',
       '  <select id="panoptesh-room-modal-hk-select" data-testid="room-modal-hk-select">',
-      '    <option value="INSPECTED"' + (hkCondition === 'INSPECTED' ? ' selected' : '') + '>INSPECTED (Denetlendi — Check-In Hazır)</option>',
-      '    <option value="CLEAN"' + (hkCondition === 'CLEAN' ? ' selected' : '') + '>CLEAN (Temiz — Denetim Bekliyor)</option>',
-      '    <option value="DIRTY"' + (hkCondition === 'DIRTY' ? ' selected' : '') + '>DIRTY (Kirli — Kat Hizmetleri Çağır)</option>',
+      '    <option value="INSPECTED"' + (hkStatus === 'INSPECTED' ? ' selected' : '') + '>INSPECTED — Ready for Check-In</option>',
+      '    <option value="CLEAN"' + (hkStatus === 'CLEAN' ? ' selected' : '') + '>CLEAN — Awaiting Inspection</option>',
+      '    <option value="DIRTY"' + (hkStatus === 'DIRTY' ? ' selected' : '') + '>DIRTY — Housekeeping Required</option>',
       '  </select>',
       '</div>',
       '<div class="panoptesh-modal-grid">',
-      '  <button type="button" class="panoptesh-modal-btn panoptesh-modal-btn-primary" data-modal-action="room-checkin-keycard" data-testid="modal-btn-checkin-keycard">🗝️ Check-In &amp; Kale Kart Kodla</button>',
-      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-hk-status" data-testid="modal-btn-update-hk">🧹 HK Durumunu Kaydet</button>',
-      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-open-folio-charge" data-testid="modal-btn-post-charge">💳 Folyo Harcaması İşle</button>',
-      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-jump-folio" data-testid="modal-btn-open-folio">📂 8-Pencere Folyo Aç (PMS-05)</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-hk-inspected" data-testid="modal-btn-checkin-keycard">Set HK: Inspected</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-hk-status" data-testid="modal-btn-update-hk">Set HK: Clean</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-open-folio-charge" data-testid="modal-btn-post-charge">Post Folio Charge</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-jump-folio" data-testid="modal-btn-open-folio">Open 4-Window Folio (PMS-05)</button>',
       '</div>'
     ].join('\\n');
 
     openModal({
-      title: 'Oda & Rezervasyon Hızlı İşlem Merkezi — ' + unitCode,
-      subtitle: 'PMS-01 / PMS-03 / PMS-04 Orthogonal Room & Keycard Controller',
+      title: 'Room ' + roomNumber + ' — Reservation & Front Desk Actions',
+      subtitle: 'Stay Status: ' + foStatus + ' · Housekeeping: ' + hkStatus,
       bodyHtml: bodyHtml,
-      primaryLabel: 'Check-In & Anahtar Kodla',
+      primaryLabel: 'Complete Check-In & Issue Key',
       onConfirm: function() {
         postJson('/api/screen-action', {
           screenCode: 'PMS-03',
@@ -537,30 +538,33 @@ export function getHospitalityInteractiveClientScript(
           if (sourceEl) {
             sourceEl.setAttribute('data-fo-status', 'OCCUPIED_STAYOVER');
           }
-          toast('🗝️ Express Check-In & Kale Kilit', unitCode + ' odası için MIFARE DESFire EV3 kart kodlandı ve KBS bildirimi kuyruğa alındı.', 'success');
+          toast('Check-In Completed & Key Issued', 'MIFARE DESFire EV3 keycard encoded and KBS registration queued for Room ' + unitCode + '.', 'success');
           closeModal();
         });
       },
       onMount: function(modalCard) {
-        var checkinBtn = modalCard.querySelector('[data-modal-action="room-checkin-keycard"]');
-        if (checkinBtn) {
-          checkinBtn.addEventListener('click', function() {
+        var hkInspectedBtn = modalCard.querySelector('[data-modal-action="room-hk-inspected"]');
+        if (hkInspectedBtn) {
+          hkInspectedBtn.addEventListener('click', function() {
             postJson('/api/screen-action', {
-              screenCode: 'PMS-03',
+              screenCode: 'OPS-01',
               actionType: 'MUTATION',
-              payload: { reservationId: reservationId, roomNumber: unitCode, guestName: guestName }
+              payload: { roomNumber: unitCode, condition: 'INSPECTED' }
             }).then(function() {
-              toast('🗝️ Express Check-In & Kale Kilit', unitCode + ' odası için MIFARE kart kodlandı ve KBS bildirimi iletildi.', 'success');
+              if (sourceEl) {
+                sourceEl.setAttribute('data-hk-condition', 'INSPECTED');
+              }
+              toast('Housekeeping Status Updated: INSPECTED', 'Room ' + unitCode + ' status saved as INSPECTED.', 'success');
               closeModal();
             });
           });
         }
 
-        var hkBtn = modalCard.querySelector('[data-modal-action="room-hk-status"]');
-        if (hkBtn) {
-          hkBtn.addEventListener('click', function() {
+        var hkCleanBtn = modalCard.querySelector('[data-modal-action="room-hk-status"]');
+        if (hkCleanBtn) {
+          hkCleanBtn.addEventListener('click', function() {
             var selectEl = modalCard.querySelector('#panoptesh-room-modal-hk-select');
-            var nextCond = selectEl && selectEl.value ? selectEl.value : 'INSPECTED';
+            var nextCond = selectEl && selectEl.value && selectEl.value !== hkStatus ? selectEl.value : 'CLEAN';
             postJson('/api/screen-action', {
               screenCode: 'OPS-01',
               actionType: 'MUTATION',
@@ -569,7 +573,7 @@ export function getHospitalityInteractiveClientScript(
               if (sourceEl) {
                 sourceEl.setAttribute('data-hk-condition', nextCond);
               }
-              toast('🧹 Oda Durumu Güncellendi: ' + nextCond, unitCode + ' ünitesi durumu ' + nextCond + ' olarak kaydedildi.', 'success');
+              toast('Housekeeping Status Updated: ' + nextCond, 'Room ' + unitCode + ' status saved as ' + nextCond + '.', 'success');
               closeModal();
             });
           });
@@ -586,7 +590,7 @@ export function getHospitalityInteractiveClientScript(
         if (jumpFolioBtn) {
           jumpFolioBtn.addEventListener('click', function() {
             closeModal();
-            toast('📂 PMS-05 Multi-VKN Folyo Stüdyosu', unitCode + ' odası folyosu açılıyor...', 'info');
+            toast('PMS-05 4-Window Folio Studio', 'Opening folio workspace for Room ' + unitCode + '...', 'info');
             if (window.location.pathname === '/' || window.location.pathname === '/portal') {
               window.location.href = '/?screen=PMS-05&room=' + encodeURIComponent(unitCode);
             }
@@ -611,20 +615,20 @@ export function getHospitalityInteractiveClientScript(
         'data-preset-role="' + p.roleCode + '" data-preset-actor="' + p.actorId + '" data-preset-badge="' + p.badgeUid + '" ' +
         'data-testid="badge-preset-' + p.roleCode.toLowerCase() + '">' +
         '<span class="role-title">' + p.label + '</span>' +
-        '<span class="role-code">' + p.roleCode + ' • ' + p.badgeUid + '</span>' +
+        '<span class="role-code">' + p.roleCode + ' · ' + p.badgeUid + '</span>' +
         '</button>';
     }).join('');
 
     var bodyHtml = [
-      '<p style="font-size:12.5px;color:#94a3b8;margin-bottom:10px;">mTLS İstasyon Bağlantılı &amp; SGK İşe Giriş Doğrulamalı Hızlı Operatör Değişimi (&lt;200ms SLA):</p>',
+      '<p style="font-size:12.5px;color:#A9B8CE;margin-bottom:10px;">Select an operator role profile below or enter your staff badge UID and station PIN:</p>',
       '<div class="panoptesh-modal-grid" id="panoptesh-badge-presets-grid">' + presetButtonsHtml + '</div>',
       '<div class="panoptesh-modal-grid" style="margin-top:14px;">',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Personel Rozet UID</label>',
+      '    <label>Staff Badge UID</label>',
       '    <input type="text" id="panoptesh-badge-uid-input" data-testid="badge-uid-input" value="BADGE-GM-01" />',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
-      '    <label>4-Haneli İstasyon PIN</label>',
+      '    <label>4-Digit Operator PIN</label>',
       '    <input type="password" id="panoptesh-badge-pin-input" data-testid="badge-pin-input" value="1923" maxlength="8" />',
       '  </div>',
       '</div>',
@@ -633,10 +637,10 @@ export function getHospitalityInteractiveClientScript(
     ].join('\\n');
 
     openModal({
-      title: 'F12 Hızlı Operatör Rozet & PIN Değiştirici (<200ms)',
-      subtitle: 'STATION: WORKSTATION-EDGE-01 • mTLS BOUND • SGK PRE-SHIFT VERIFIED',
+      title: 'Switch Operator Session (F12)',
+      subtitle: 'Select role profile and enter operator PIN',
       bodyHtml: bodyHtml,
-      primaryLabel: 'Rozet Değiştir & Oturumu Devral',
+      primaryLabel: 'Switch Operator Session',
       onMount: function(modalCard) {
         var presetBtns = modalCard.querySelectorAll('.panoptesh-role-preset-btn');
         var uidInput = modalCard.querySelector('#panoptesh-badge-uid-input');
@@ -672,7 +676,7 @@ export function getHospitalityInteractiveClientScript(
           sgkVerified: true
         }).then(function(res) {
           if (!res.ok) {
-            toast('🚫 Rozet Değişimi Reddedildi', (res.data && res.data.error) || 'Geçersiz PIN veya SGK Doğrulama Hatası', 'error');
+            toast('Operator Session Switch Denied', (res.data && res.data.error) || 'Invalid PIN or pre-shift verification error', 'error');
             return;
           }
           var opRoleEl = document.querySelector('[data-testid="operator-role"]');
@@ -682,7 +686,7 @@ export function getHospitalityInteractiveClientScript(
           var portalActorEl = document.querySelector('[data-testid="portal-active-actor-pill"]');
           if (portalActorEl) portalActorEl.textContent = actorId + ' (' + roleCode + ')';
 
-          toast('🪪 Operatör Rozeti Değiştirildi (<200ms)', actorId + ' (' + roleCode + ') oturumu devraldı.', 'success');
+          toast('Operator Session Switched', actorId + ' (' + roleCode + ') is now active.', 'success');
           closeModal();
         });
       }
@@ -697,52 +701,52 @@ export function getHospitalityInteractiveClientScript(
     var bodyHtml = [
       '<div class="panoptesh-modal-grid">',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Folyo ID / Oda</label>',
+      '    <label>Folio ID / Room</label>',
       '    <input type="text" id="panoptesh-folio-id-input" data-testid="folio-modal-id-input" value="' + folioId + '" />',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Hedef Folyo Penceresi (1 Window = 1 VKN)</label>',
+      '    <label>Target Folio Window (1 Window = 1 VKN)</label>',
       '    <select id="panoptesh-folio-window-select" data-testid="folio-modal-window-select">',
-      '      <option value="1">Window 1: Konaklama &amp; Paket (Otelcilik A.Ş. VKN)</option>',
-      '      <option value="2">Window 2: Devremülk Aidat (İşletme Koop. VKN)</option>',
-      '      <option value="3">Window 3: Termal Klinik &amp; FTR (Sağlık Ltd. VKN)</option>',
-      '      <option value="4">Window 4: Perakende &amp; Çarşı (Ticari A.Ş. VKN)</option>',
+      '      <option value="1">Window 1: Accommodation &amp; Package (Hotel OpCo VKN)</option>',
+      '      <option value="2">Window 2: Timeshare Maintenance (Co-Op VKN)</option>',
+      '      <option value="3">Window 3: Thermal Clinic &amp; FTR (Health Ltd. VKN)</option>',
+      '      <option value="4">Window 4: Retail &amp; Arcade (Commercial VKN)</option>',
       '    </select>',
       '  </div>',
       '</div>',
       '<div class="panoptesh-modal-grid">',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Departman Kodu</label>',
+      '    <label>Department Code</label>',
       '    <select id="panoptesh-folio-dept-select" data-testid="folio-modal-dept-select">',
-      '      <option value="THERMAL_SPA">THERMAL_SPA (5D Spa &amp; Aile Banyosu)</option>',
-      '      <option value="FNB_RESTAURANT">FNB_RESTAURANT (Restoran &amp; Bar)</option>',
-      '      <option value="MINIBAR">MINIBAR (Oda Minibar)</option>',
-      '      <option value="MEDICAL_FTR">MEDICAL_FTR (FTR KlinikKDVK 13/l)</option>',
-      '      <option value="ROOM_CHARGE">ROOM_CHARGE (Konaklama Matrah)</option>',
+      '      <option value="THERMAL_SPA">THERMAL_SPA (Thermal Spa &amp; Family Bath)</option>',
+      '      <option value="FNB_RESTAURANT">FNB_RESTAURANT (Restaurant &amp; Bar)</option>',
+      '      <option value="MINIBAR">MINIBAR (Room Minibar)</option>',
+      '      <option value="MEDICAL_FTR">MEDICAL_FTR (FTR Clinic KDVK 13/l)</option>',
+      '      <option value="ROOM_CHARGE">ROOM_CHARGE (Accommodation Base)</option>',
       '    </select>',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Brüt Tutar (TRY — Kuruş Kesinlikli)</label>',
+      '    <label>Gross Amount (TRY)</label>',
       '    <input type="text" id="panoptesh-folio-amount-input" data-testid="folio-modal-amount-input" value="1250.00" />',
       '  </div>',
       '</div>',
       '<div class="panoptesh-modal-field">',
-      '  <label>Harcama Açıklaması</label>',
-      '  <input type="text" id="panoptesh-folio-desc-input" data-testid="folio-modal-desc-input" value="Özel Aile Banyosu &amp; Balneoterapi Paketi (' + roomNumber + ')" />',
+      '  <label>Charge Description</label>',
+      '  <input type="text" id="panoptesh-folio-desc-input" data-testid="folio-modal-desc-input" value="Private Family Bath &amp; Balneotherapy Package (' + roomNumber + ')" />',
       '</div>'
     ].join('\\n');
 
     openModal({
-      title: 'PMS-05 Çoklu-VKN Folyo Harcama & Virman Girişi',
-      subtitle: '8-Adımlı Konaklama Vergisi (%2) + KDV (%10) Şelalesi Doğrulamalı',
+      title: 'PMS-05 Multi-VKN Folio Charge & Transfer Entry',
+      subtitle: '8-Step Accommodation Tax (2%) + KDV (10%) Waterfall Verified',
       bodyHtml: bodyHtml,
-      primaryLabel: 'Folyoya İşle & Şelale Hesapla',
+      primaryLabel: 'Post Charge & Compute Waterfall',
       onConfirm: function(modalCard) {
         var fId = (modalCard.querySelector('#panoptesh-folio-id-input') || {}).value || folioId;
         var winNo = (modalCard.querySelector('#panoptesh-folio-window-select') || {}).value || '1';
         var dept = (modalCard.querySelector('#panoptesh-folio-dept-select') || {}).value || 'THERMAL_SPA';
         var amt = (modalCard.querySelector('#panoptesh-folio-amount-input') || {}).value || '1250.00';
-        var desc = (modalCard.querySelector('#panoptesh-folio-desc-input') || {}).value || 'Folyo Harcaması';
+        var desc = (modalCard.querySelector('#panoptesh-folio-desc-input') || {}).value || 'Folio Charge';
 
         postJson('/api/screen-action', {
           screenCode: 'PMS-05',
@@ -755,7 +759,7 @@ export function getHospitalityInteractiveClientScript(
             description: desc
           }
         }).then(function() {
-          toast('💳 Folyo Harcaması İşlendi', fId + ' (Pencere #' + winNo + ') üzerine ' + amt + ' TRY (' + desc + ') kaydedildi.', 'success');
+          toast('Folio Charge Posted', fId + ' (Window #' + winNo + ') recorded ' + amt + ' TRY (' + desc + ').', 'success');
           closeModal();
         });
       }
@@ -795,17 +799,17 @@ export function getHospitalityInteractiveClientScript(
       var statusPill = document.querySelector('#ble-key-status-pill, [data-testid="ble-key-status-pill"], .status-pill');
       if (statusPill) {
         statusPill.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
-        statusPill.style.background = '#064e3b';
-        statusPill.style.color = '#6ee7b7';
+        statusPill.style.background = '#142F2B';
+        statusPill.style.color = '#76D1AE';
       }
-      bleBtn.textContent = '🔓 UNLOCKED — KAPI AÇILDI (39.8°C)';
+      bleBtn.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
 
       postJson('/api/superapp/mobile-checkin', {
         reservationId: resId,
         guestName: guestName,
         unitNumber: unitNumber
       }).then(function() {
-        toast('🗝️ Kale Kilit BLE v5.2 Anahtar Aktif — Kapı Kilidi Açıldı', unitNumber + ' (' + guestName + ') kapı kilidi BLE v5.2 yakınlık anahtarı ile açıldı.', 'success');
+        toast('Kale Kilit BLE v5.2 Digital Key Active — Door Unlocked', unitNumber + ' (' + guestName + ') unlocked via BLE v5.2 proximity key.', 'success');
       });
       return;
     }
@@ -815,17 +819,17 @@ export function getHospitalityInteractiveClientScript(
     if (bathBtn) {
       ev.preventDefault();
       var bds = bathBtn.dataset || {};
-      var slotLabel = bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Özel Aile Banyosu #3 (14:00)';
-      bathBtn.textContent = '✓ Rezerve Edildi (Onaylandı)';
-      bathBtn.style.background = '#059669';
-      bathBtn.style.color = '#ffffff';
+      var slotLabel = bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Private Family Bath #3 (14:00)';
+      bathBtn.textContent = 'Reserved (Confirmed)';
+      bathBtn.style.background = '#142F2B';
+      bathBtn.style.color = '#76D1AE';
 
       postJson('/api/superapp/mobile-checkin', {
         reservationId: bds.reservationId || 'RES-SPA-BATH-01',
         guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
         unitNumber: slotLabel
       }).then(function() {
-        toast('♨️ Özel Aile Banyosu Rezervasyonunuz Onaylandı', slotLabel + ' seansı 45 dk jeotermal dolum tamponu ile ayrıldı.', 'success');
+        toast('Private Family Bath Reservation Confirmed', slotLabel + ' reserved with 45-min geothermal fill buffer.', 'success');
       });
       return;
     }
@@ -837,11 +841,11 @@ export function getHospitalityInteractiveClientScript(
       var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
       if (balanceBadge) {
         balanceBadge.textContent = 'Balance: 0.00 TRY (PAID — e-Arşiv #GIB2026000491)';
-        balanceBadge.style.background = '#064e3b';
-        balanceBadge.style.color = '#6ee7b7';
+        balanceBadge.style.background = '#142F2B';
+        balanceBadge.style.color = '#76D1AE';
       }
-      checkoutBtn.textContent = '✓ Hızlı Çıkış & e-Arşiv Onaylandı (0.00 TRY)';
-      toast('🧾 Hızlı Çıkış Tamamlandı — e-Arşiv Faturanız Hazır', 'Folyo bakiyeniz sıfırlandı (Balance: 0.00 TRY — e-Arşiv #GIB2026000491).', 'success');
+      checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (0.00 TRY)';
+      toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: 0.00 TRY — e-Arşiv #GIB2026000491).', 'success');
       return;
     }
 
@@ -857,8 +861,8 @@ export function getHospitalityInteractiveClientScript(
         annualPeriodNumber: 10,
         periodDurationDays: 15
       }).then(function() {
-        rciBtn.textContent = '✓ RCI Spacebank Havuzuna Yatırıldı';
-        toast('🌍 Döneminiz RCI Spacebank Havuzuna Yatırıldı (2,400 TP)', 'KMK Md. 59 (15 gün) doğrulandı ve RCI takas puanınız tanımlandı.', 'success');
+        rciBtn.textContent = 'Deposited to RCI Spacebank Pool';
+        toast('Period Deposited to RCI Spacebank Pool (2,400 TP)', 'KMK Art. 59 (15 days) verified and RCI trading power credited.', 'success');
       });
       return;
     }
@@ -875,8 +879,8 @@ export function getHospitalityInteractiveClientScript(
         grossRentalShareTry: mds.grossTry || '70000.00',
         aidatDueTry: mds.aidatTry || '25000.00'
       }).then(function() {
-        mahsupBtn.textContent = '✓ Aidat Mahsup & Gider Pusulası Onaylandı';
-        toast('💰 Kira Havuzu Stopaj (%20) & Aidat Mahsup Kesintisi Onaylandı', 'GVK Md. 94/5-a (%20 Stopaj) ve VUK Md. 234 Gider Pusulası oluşturuldu.', 'success');
+        mahsupBtn.textContent = 'Aidat Offset & Expense Voucher Confirmed';
+        toast('Rental Pool Withholding (20%) & Aidat Offset Confirmed', 'GVK Art. 94/5-a (20% Stopaj) and VUK Art. 234 Expense Voucher generated.', 'success');
       });
       return;
     }
@@ -893,8 +897,8 @@ export function getHospitalityInteractiveClientScript(
         arsaPayi: vds.arsaPayi || '1/24',
         agendaType: vds.agendaType || 'STANDARD'
       }).then(function() {
-        voteBtn.textContent = '✓ Oyunuz Kaydedildi (' + (vds.vote || 'KABUL') + ')';
-        toast('🗳️ Genel Kurul Oyunuz Kaydedildi (KMK Md. 31 Doğrulandı)', 'Çifte çoğunluk (Sayı ve Arsa Payı) kriptografik oy pusulası işlendi.', 'success');
+        voteBtn.textContent = 'Vote Recorded (' + (vds.vote || 'KABUL') + ')';
+        toast('General Assembly Vote Recorded (KMK Art. 31 Verified)', 'Dual-majority (Headcount and Land Share) cryptographic ballot processed.', 'success');
       });
       return;
     }
@@ -904,7 +908,7 @@ export function getHospitalityInteractiveClientScript(
     if (posAddBtn) {
       ev.preventDefault();
       var pds = posAddBtn.dataset || {};
-      var itemName = pds.itemName || pds.name || (posAddBtn.textContent || 'Termal Menü Ürünü').trim();
+      var itemName = pds.itemName || pds.name || (posAddBtn.textContent || 'Thermal Menu Item').trim();
       var unitPriceTry = pds.priceTry || pds.unitPriceTry || '280.00';
       postJson('/api/pos/open-check', {
         checkId: pds.checkId || 'CHK-101',
@@ -915,7 +919,7 @@ export function getHospitalityInteractiveClientScript(
         unitPriceTry: unitPriceTry,
         totalTryFormatted: unitPriceTry + ' TRY'
       }).then(function() {
-        toast('🍽️ Ürün Adisyona Eklendi', itemName + ' (' + unitPriceTry + ' TRY) aktif masa adisyonuna eklendi.', 'success');
+        toast('Item Added to Check', itemName + ' (' + unitPriceTry + ' TRY) added to active table check.', 'success');
       });
       return;
     }
@@ -931,7 +935,7 @@ export function getHospitalityInteractiveClientScript(
         station: fds.station || 'KDS-HOT-LINE',
         itemName: fds.itemName || 'Kıymalı Narven Pidesi'
       }).then(function() {
-        toast('🔥 Sipariş Mutfak KDS Ekranına Gönderildi', 'Course #' + (fds.courseNumber || 1) + ' mutfak istasyonuna ateşlendi.', 'success');
+        toast('Course Fired to Kitchen KDS', 'Course #' + (fds.courseNumber || 1) + ' dispatched to kitchen station.', 'success');
       });
       return;
     }
@@ -947,7 +951,7 @@ export function getHospitalityInteractiveClientScript(
         roomNumber: sds.roomNumber || '304',
         folioId: sds.folioId || 'FOL-104'
       }).then(function() {
-        toast('💳 Adisyon Tahsilatı & Folyo Aktarımı Tamamlandı', (sds.checkId || 'CHK-101') + ' adisyonu MIFARE bileklik ile oda folyosuna aktarıldı.', 'success');
+        toast('Check Settled & Posted to Folio', (sds.checkId || 'CHK-101') + ' transferred to room folio via MIFARE wristband.', 'success');
       });
       return;
     }
@@ -960,8 +964,8 @@ export function getHospitalityInteractiveClientScript(
         ticketId: kds.ticketId || 'TKT-201',
         station: kds.station || 'KDS-HOT-LINE'
       }).then(function() {
-        kdsBumpBtn.textContent = '✓ BUMPED (SERVED)';
-        toast('✅ Mutfak Fişi Tamamlandı (Bumped)', (kds.ticketId || 'TKT-201') + ' fişi servise hazır olarak işaretlendi.', 'success');
+        kdsBumpBtn.textContent = 'BUMPED (SERVED)';
+        toast('Kitchen Ticket Bumped', (kds.ticketId || 'TKT-201') + ' marked ready for service.', 'success');
       });
       return;
     }
@@ -980,7 +984,7 @@ export function getHospitalityInteractiveClientScript(
         attendantName: hds.attendantName || 'Ayşe Yılmaz',
         effortCredits: '1.5'
       }).then(function() {
-        toast('🧹 Oda Durumu Güncellendi: ' + cond, roomNo + ' durumu ' + cond + ' olarak PMS Tape Chart ekranına senkronize edildi.', 'success');
+        toast('Room Status Updated: ' + cond, roomNo + ' synchronized to PMS Tape Chart as ' + cond + '.', 'success');
       });
       return;
     }
@@ -992,11 +996,11 @@ export function getHospitalityInteractiveClientScript(
       postJson('/api/staff/minibar-post', {
         roomNumber: mbds.roomNumber || 'Room 304 (Deluxe Thermal)',
         itemCode: mbds.itemCode || 'MB-WATER',
-        itemName: mbds.itemName || 'Minibar Tüketim Paketi',
+        itemName: mbds.itemName || 'Minibar Consumption Package',
         amountTryFormatted: mbds.amountTry || '85.00 TRY',
         folioId: mbds.folioId || 'FOL-104'
       }).then(function() {
-        toast('🥤 Minibar Tüketimi Oda Folyosuna İşlendi', (mbds.roomNumber || 'Room 304') + ' folyosuna minibar harcaması kaydedildi.', 'success');
+        toast('Minibar Charge Posted to Folio', 'Minibar charge recorded on folio for ' + (mbds.roomNumber || 'Room 304') + '.', 'success');
       });
       return;
     }
@@ -1012,7 +1016,7 @@ export function getHospitalityInteractiveClientScript(
         phLevel: plds.ph || '7.40',
         tempCelsius: plds.temp || '38.8'
       }).then(function() {
-        toast('🌡️ Termal Havuz Sensör Ölçümü Kaydedildi', 'Sağlık Bakanlığı serbest klor ve pH telemetri kaydı doğrulandı.', 'success');
+        toast('Thermal Pool Sensor Telemetry Recorded', 'Ministry of Health free chlorine and pH telemetry log verified.', 'success');
       });
       return;
     }
@@ -1026,7 +1030,7 @@ export function getHospitalityInteractiveClientScript(
         plateNumber: vlds.plateNumber || '34 NRV 402',
         newStatus: vlds.status || 'DELIVERED'
       }).then(function() {
-        toast('🚗 Vale Araç Çağrısı İletildi', (vlds.plateNumber || '34 NRV 402') + ' plakalı araç teslim durumu güncellendi.', 'success');
+        toast('Valet Vehicle Retrieval Dispatched', 'Retrieval status updated for vehicle ' + (vlds.plateNumber || '34 NRV 402') + '.', 'success');
       });
       return;
     }
@@ -1071,7 +1075,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var gds = genericBtn.dataset || {};
       var screenCode = gds.screenCode || detectActiveScreenCode();
-      var label = (genericBtn.textContent || gds.action || 'Ekran İşlemi').trim().slice(0, 60);
+      var label = (genericBtn.textContent || gds.action || 'Screen Action').trim().slice(0, 60);
 
       postJson('/api/screen-action', {
         screenCode: screenCode,
@@ -1082,9 +1086,9 @@ export function getHospitalityInteractiveClientScript(
         }
       }).then(function(res) {
         if (res.ok) {
-          toast('⚡ ' + screenCode + ' İşlemi Yürütüldü', label + ' komutu Edge RPC üzerinden başarıyla tamamlandı.', 'success');
+          toast(screenCode + ' Action Executed', label + ' completed via Edge RPC.', 'success');
         } else {
-          toast('ℹ️ ' + screenCode + ' Komutu Gönderildi', label + ' işlemi çalıştırıldı.', 'info');
+          toast(screenCode + ' Command Dispatched', label + ' executed.', 'info');
         }
       });
     }
@@ -1107,13 +1111,13 @@ export function getHospitalityInteractiveClientScript(
     var actionUrl = form.getAttribute('action') || window.location.pathname;
     postJson(actionUrl, payload).then(function(res) {
       if (res.ok) {
-        toast('✅ İşlem Başarıyla Kaydedildi', actionUrl + ' uç noktası üzerinden canlı durum güncellendi.', 'success');
+        toast('Changes Saved', 'Live workspace state updated via ' + actionUrl + '.', 'success');
         setTimeout(function() {
           window.location.reload();
         }, 650);
       } else {
         var errMsg = (res.data && (res.data.message || res.data.error)) || ('HTTP ' + res.status);
-        toast('⚠️ İşlem Doğrulama Uyarısı', String(errMsg), 'error');
+        toast('Validation Warning', String(errMsg), 'error');
       }
     });
   }
@@ -1143,7 +1147,7 @@ export function getHospitalityInteractiveClientScript(
 
   // Replace blocking browser alerts with non-blocking hospitality toasts
   window.alert = function(msg) {
-    toast('Sistem Bildirimi', String(msg || ''), 'info');
+    toast('System Notification', String(msg || ''), 'info');
   };
 
   function bindRuntimeListeners() {
