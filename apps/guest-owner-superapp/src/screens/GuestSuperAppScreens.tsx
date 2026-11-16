@@ -333,6 +333,7 @@ export interface GuestAndOwnerSuperAppScreenProps {
   readonly roomUnitCode?: string;
   readonly roomNumber?: string;
   readonly activeTab?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL';
+  readonly activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
   readonly bleUnlockStatus?: 'READY' | 'BROADCASTING' | 'UNLOCKED' | 'ERROR';
   readonly bleKeyToken?: string;
   readonly bathSlots?: readonly GuestBathSlotOption[];
@@ -355,6 +356,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   roomUnitCode = 'Thermal Suite 402',
   roomNumber,
   activeTab = 'ALL',
+  activeSubView = 'OVERVIEW',
   bleUnlockStatus = 'READY',
   bleKeyToken,
   bathSlots = DEFAULT_BATH_SLOTS,
@@ -372,12 +374,222 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   onExpressCheckout,
 }) => {
   const showAll = activeTab === 'ALL';
+  const isGeneralAssemblyView = activeSubView === 'GENERAL_ASSEMBLY';
+  const isRciExchangeView = activeSubView === 'RCI_EXCHANGE';
   const store = (liveState as LiveGuestOwnerSuperAppStore | undefined) ?? getLiveGuestOwnerSuperAppStore(tenantId);
 
   const effectiveRoom = roomNumber ?? roomUnitCode;
   const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry;
   const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
   const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'BLE-KALE-402-SEED-9A1F';
+
+  const heroTitleText = isGeneralAssemblyView
+    ? `General Assembly Proxy Ballot — ${guestName}`
+    : isRciExchangeView
+      ? `RCI Spacebank & Week Exchange — ${guestName}`
+      : `Welcome, ${guestName}`;
+
+  const heroSubtitleText = isGeneralAssemblyView
+    ? 'Law 634 KMK Art. 31 Statutory Shareholder Governance · Double-Majority Quorum & Proxy Voting Console'
+    : isRciExchangeView
+      ? 'Law 634 KMK Art. 59 Deeded 15-Day Period Exchange · RCI Global Spacebank Trading Power Statement'
+      : 'VIP Guest & Law 634 KMK Co-Owner Concierge · Balneotherapy & Private-Banking Tapu Statement';
+
+  // Reusable RCI Spacebank Card (promoted on /rci-exchange, embedded in Owner Portal grid otherwise)
+  const rciSpacebankPanelNode: VNode = (
+    <div class="owner-grid-panel rci-exchange-card" data-testid="rci-panel">
+      <div class="panel-header-row">
+        <span class="tkgm-crest">RCI GLOBAL SPACEBANK NETWORK</span>
+        <span class="badge badge-verified" data-testid="rci-quota-badge">
+          RED HIGH_THERMAL · 28 TP Points
+        </span>
+      </div>
+      <h4>RCI Spacebank &amp; Week Exchange</h4>
+
+      <div class="telemetry-row">
+        <span class="label">Exchange Status:</span>
+        {' '}
+        <span class="val font-bold">{rciExchangeStatus}</span>
+      </div>
+      <div class="telemetry-row">
+        <span class="label">Trading Power Allocation:</span>
+        {' '}
+        <span class="val font-mono">28 TP Points (KMK Art. 59 15-Day Tier)</span>
+      </div>
+      <div class="telemetry-row">
+        <span class="label">Eligible Deed Contract:</span>
+        {' '}
+        <span class="val font-mono">DEED-KMK-AYDIN-303-P10 (VILLA-303)</span>
+      </div>
+
+      <button
+        type="button"
+        data-testid="rci-deposit-btn"
+        data-action="superapp-rci-deposit"
+        data-deed-id="DEED-KMK-AYDIN-303-P10"
+        data-owner-id="OWNER-AYDIN-01"
+        data-unit="VILLA-303"
+        data-period="10"
+        data-days="15"
+        class="btn btn-owner-action"
+      >
+        Deposit 15-Day Period into RCI Spacebank
+      </button>
+    </div>
+  );
+
+  // Reusable Live Tapu Deeds Subpanel (promoted on /rci-exchange, embedded in Live Registry otherwise)
+  const liveDeedsSubpanelNode: VNode = (
+    <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
+      <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
+      <div class="records-list deed-cards-grid" data-testid="superapp-live-deeds-list">
+        {store.ownerTapuDeeds.map((deed) => {
+          const canDepositRci =
+            deed.rciSpacebankStatus === 'OWNED_ACTIVE' ||
+            deed.rciSpacebankStatus === 'HOME_RESORT';
+          return (
+            <div
+              key={deed.deedId}
+              class="record-row deed-card"
+              data-testid={`live-deed-${deed.deedId}`}
+            >
+              <div class="deed-card-head">
+                <span class="font-bold font-mono">{deed.deedId}</span>
+                {' '}
+                <span
+                  class={`status-pill status-${deed.rciSpacebankStatus.toLowerCase()}`}
+                  data-testid={`live-deed-rci-${deed.deedId}`}
+                >
+                  <span data-testid={`deed-rci-status-${deed.deedId}`}>
+                    {deed.rciSpacebankStatus}
+                  </span>
+                </span>
+              </div>
+              <div class="deed-card-meta">
+                <span>Owner: {deed.ownerId}</span>
+                <span class="meta-sep" aria-hidden="true"> · </span>
+                <span class="font-mono">Unit: {deed.unitNumber}</span>
+                <span class="meta-sep" aria-hidden="true"> · </span>
+                <span class="font-mono">
+                  Period: #{deed.annualPeriodNumber} ({deed.periodDurationDays} days)
+                </span>
+                <span class="meta-sep" aria-hidden="true"> · </span>
+                <span class="font-mono">
+                  Share: {deed.unitShare} | Arsa: {deed.arsaPayi}
+                </span>
+              </div>
+              {canDepositRci && (
+                <button
+                  type="button"
+                  data-action="superapp-rci-deposit"
+                  data-deed-id={deed.deedId}
+                  data-owner-id={deed.ownerId}
+                  data-unit={deed.unitNumber}
+                  data-period={String(deed.annualPeriodNumber)}
+                  data-days={String(deed.periodDurationDays)}
+                  class="btn btn-sm-action"
+                >
+                  1-Click Deposit to RCI Spacebank
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  // Reusable General Assembly Ballots Subpanel (promoted on /general-assembly, embedded in Live Registry otherwise)
+  const liveBallotsSubpanelNode: VNode = (
+    <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
+      <h4>
+        Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})
+      </h4>
+
+      {/* Quick 1-Click General Assembly Voting Bar */}
+      <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
+        <span class="quick-vote-label font-mono">
+          Quick Vote (AGENDA-2027-THERMAL-FACILITY · Arsa Payı 1/24):
+        </span>
+        <div class="quick-vote-buttons">
+          <button
+            type="button"
+            data-action="superapp-assembly-vote"
+            data-vote="KABUL"
+            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-voter="OWNER-AYDIN-01"
+            data-arsa-payi="1/24"
+            class="btn btn-vote-kabul"
+          >
+            ✓ KABUL
+          </button>
+          <button
+            type="button"
+            data-action="superapp-assembly-vote"
+            data-vote="RED"
+            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-voter="OWNER-AYDIN-01"
+            data-arsa-payi="1/24"
+            class="btn btn-vote-red"
+          >
+            ✕ RED
+          </button>
+          <button
+            type="button"
+            data-action="superapp-assembly-vote"
+            data-vote="CEKIMSER"
+            data-resolution="AGENDA-2027-THERMAL-FACILITY"
+            data-voter="OWNER-AYDIN-01"
+            data-arsa-payi="1/24"
+            class="btn btn-vote-cekimser"
+          >
+            ◯ CEKIMSER
+          </button>
+        </div>
+      </div>
+
+      <div class="records-list deed-cards-grid" data-testid="superapp-live-ballots-list">
+        {store.assemblyBallots.map((b) => (
+          <div
+            key={b.ballotId}
+            class="record-row assembly-card"
+            data-testid={`live-ballot-${b.ballotId}`}
+          >
+            <div class="deed-card-head">
+              <span class="font-bold font-mono">{b.ballotId}</span>
+              {' '}
+              {b.vote && <span class="badge font-mono">{b.vote}</span>}
+            </div>
+            <div class="deed-card-meta">
+              <span class="font-mono">Resolution: {b.resolutionId}</span>
+              <span class="meta-sep" aria-hidden="true"> · </span>
+              <span>Voter: {b.voterOwnerId}</span>
+              <span class="meta-sep" aria-hidden="true"> · </span>
+              <span class="font-mono">EffectiveVotes: {b.EffectiveVotesCount}</span>
+              {b.cappedAtOneThird && <span class="meta-sep" aria-hidden="true"> · </span>}
+              {b.cappedAtOneThird && (
+                <span
+                  class="badge badge-warning"
+                  data-testid={`ballot-capped-${b.ballotId}`}
+                >
+                  KMK 31/1 1/3 Capped
+                </span>
+              )}
+              {b.boardIbraExcluded && <span class="meta-sep" aria-hidden="true"> · </span>}
+              {b.boardIbraExcluded && (
+                <span
+                  class="badge badge-danger"
+                  data-testid={`ballot-excluded-${b.ballotId}`}
+                >
+                  KMK 31/3 Board İbra Excluded
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div class="superapp-container" data-testid="guest-owner-superapp-root">
@@ -386,19 +598,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         <header class="superapp-header superapp-hero" data-testid="superapp-header">
           <div class="hero-top-row">
             <span class="resort-campus-badge">
-              NARVEN THERMAL TOWN &amp; DEVREMÜLK RESORT • BOLU GEOTHERMAL CAMPUS
+              NARVEN THERMAL TOWN &amp; DEVREMÜLK RESORT · BOLU GEOTHERMAL CAMPUS
             </span>
             <span class="spring-status-pill" data-testid="geothermal-spring-pill">
-              🌡️ 41.8°C NaHCO₃ Mineral Spring Active
+              41.8°C NaHCO₃ Mineral Spring Active
             </span>
           </div>
 
           <div class="hero-main-row">
             <div class="superapp-brand">
-              <h1 class="brand-title">Hoş Geldiniz, {guestName}</h1>
-              <p class="user-greeting">
-                VIP Guest &amp; Law 634 KMK Co-Owner Concierge • Balneotherapy &amp; Tapu Governance
-              </p>
+              <h1 class="brand-title">{heroTitleText}</h1>
+              <p class="user-greeting">{heroSubtitleText}</p>
             </div>
             <div class="room-pill font-mono">{effectiveRoom}</div>
           </div>
@@ -406,22 +616,30 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <div class="hero-metrics-grid">
             <div class="hero-metric-box">
               <span class="metric-label">ASSIGNED SUITE / VILLA</span>
+              {' · '}
               <span class="metric-value font-mono">{effectiveRoom}</span>
+              {' · '}
               <span class="metric-sub">Kale Kilit BLE v5.2 Active</span>
             </div>
             <div class="hero-metric-box">
               <span class="metric-label">LIVE FOLIO NET PAYABLE</span>
+              {' · '}
               <span class="metric-value font-mono">{effectiveFolioBalanceTry} TRY</span>
+              {' · '}
               <span class="metric-sub">2% KV &amp; 10% KDV Verified</span>
             </div>
             <div class="hero-metric-box">
               <span class="metric-label">DEVREMÜLK TAPU PERIOD</span>
+              {' · '}
               <span class="metric-value font-mono">{tapuSummary.periodCode} (Week {tapuSummary.weekNumber})</span>
+              {' · '}
               <span class="metric-sub">{tapuSummary.deededShare}</span>
             </div>
             <div class="hero-metric-box">
               <span class="metric-label">STATUTORY LAND SHARE</span>
+              {' · '}
               <span class="metric-value font-mono">{tapuSummary.arsaPayi}</span>
+              {' · '}
               <span class="metric-sub">TKGM Official Registry</span>
             </div>
           </div>
@@ -442,41 +660,127 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               data-tab-target="DIGITAL_KEY"
               class={`superapp-tab-btn ${activeTab === 'DIGITAL_KEY' ? 'active' : ''}`}
             >
-              🗝️ BLE Digital Key
+              BLE Digital Key
             </a>
             <a
-              href="/guest"
+              href="/thermal-spa"
               data-testid="tab-thermal-spa"
               data-tab-target="THERMAL_SPA"
               class={`superapp-tab-btn ${activeTab === 'THERMAL_SPA' ? 'active' : ''}`}
             >
-              ♨️ Thermal Aile Banyosu
+              Thermal Aile Banyosu
             </a>
             <a
-              href="/guest"
+              href="/folio-checkout"
               data-testid="tab-folio-checkout"
               data-tab-target="FOLIO_CHECKOUT"
               class={`superapp-tab-btn ${activeTab === 'FOLIO_CHECKOUT' ? 'active' : ''}`}
             >
-              🧾 Live Folio &amp; Checkout
+              Live Folio &amp; Checkout
             </a>
             <a
               href="/owner-portal"
               data-testid="tab-owner-portal"
               data-tab-target="OWNER_PORTAL"
-              class={`superapp-tab-btn ${activeTab === 'OWNER_PORTAL' ? 'active' : ''}`}
+              class={`superapp-tab-btn ${activeTab === 'OWNER_PORTAL' && !isGeneralAssemblyView && !isRciExchangeView ? 'active' : ''}`}
             >
-              🏛️ Devremülk Co-Owner Portal
+              Devremülk Co-Owner Portal
             </a>
           </nav>
         </header>
+
+        {/* PROMOTED SUBVIEW A: /general-assembly — Private-Banking Shareholder Proxy Ballot Console */}
+        {isGeneralAssemblyView && (
+          <section
+            data-testid="general-assembly-promoted-console"
+            class="superapp-card assembly-promoted-card"
+          >
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">GENERAL ASSEMBLY &amp; SHAREHOLDER PROXY GOVERNANCE</span>
+                <h3>Genel Kurul Voting &amp; Statutory Resolution Console (Law 634 KMK Art. 31)</h3>
+              </div>
+              <span class="badge badge-verified font-mono">
+                Quorum Active · Double Majority (Headcount + Arsa Payı)
+              </span>
+            </div>
+
+            <div class="card-body">
+              <div class="folio-table-container">
+                <table class="folio-table" data-testid="assembly-proxy-ballot-table">
+                  <thead>
+                    <tr>
+                      <th>Resolution</th>
+                      <th>Statutory Rule</th>
+                      <th>Quorum</th>
+                      <th class="text-right">Vote Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="font-mono font-bold">
+                        AGENDA-2027-THERMAL-FACILITY — Geothermal Balneotherapy Wing Expansion
+                      </td>
+                      <td>Law 634 KMK Art. 31/1 (1/3 Single-Owner Voting Cap)</td>
+                      <td class="font-mono">Double Majority (&gt;50% Headcount &amp; Arsa Payı)</td>
+                      <td class="text-right font-mono">Active Ballot Below (KABUL / RED / CEKIMSER)</td>
+                    </tr>
+                    <tr>
+                      <td class="font-mono font-bold">
+                        AGENDA-2026-BOARD-FINANCIAL-DISCHARGE — Annual Board Financial Discharge (İbra)
+                      </td>
+                      <td>Law 634 KMK Art. 31/3 (Board Member Conflict Exclusion)</td>
+                      <td class="font-mono">Independent Co-Owner Majority</td>
+                      <td class="text-right font-mono">Conflict Filter Enforced</td>
+                    </tr>
+                    <tr>
+                      <td class="font-mono font-bold">
+                        AGENDA-2026-BUDGET — 2026 Fiscal Year HOA Aidat &amp; Thermal Maintenance Tariff
+                      </td>
+                      <td>Law 634 KMK Art. 20 &amp; Art. 31/4 (5% Proxy Representation Cap)</td>
+                      <td class="font-mono">Ratified · 1/10,800 Arsa Payı Weighted</td>
+                      <td class="text-right font-mono">RATIFIED (KABUL)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {liveBallotsSubpanelNode}
+            </div>
+          </section>
+        )}
+
+        {/* PROMOTED SUBVIEW B: /rci-exchange — RCI Spacebank & Deeded Weeks Exchange Console */}
+        {isRciExchangeView && (
+          <section
+            data-testid="rci-exchange-promoted-console"
+            class="superapp-card rci-promoted-card"
+          >
+            <div class="card-header">
+              <div>
+                <span class="section-eyebrow">RCI GLOBAL SPACEBANK &amp; DEEDED WEEK EXCHANGE</span>
+                <h3>Deeded Tapulu Devremülk Spacebank &amp; Seasonal Trading Console (Law 634 KMK Art. 59)</h3>
+              </div>
+              <span class="badge badge-verified font-mono">
+                RED HIGH_THERMAL · Min 15-Day Statutory Period
+              </span>
+            </div>
+
+            <div class="card-body">
+              <div class="promoted-subview-grid">
+                {rciSpacebankPanelNode}
+                {liveDeedsSubpanelNode}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* 2. APP-02: Interactive BLE / NFC Kale Kilit Digital Key Card */}
         {(showAll || activeTab === 'DIGITAL_KEY') && (
           <section data-testid="app-02-digital-key" class="superapp-card digital-key-card">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">APP-02 • KALE KİLİT MIFARE DESFIRE EV3 &amp; BLE 5.2</span>
+                <span class="section-eyebrow">DIGITAL ROOM KEY</span>
                 <h3>Guest Digital Key &amp; Proximity Door Unlocker</h3>
               </div>
               <span
@@ -490,18 +794,21 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             <div class="card-body digital-key-body">
               <div class="smart-keycard-visual">
                 <div class="ble-proximity-ring">
-                  <span class="key-icon">🗝️</span>
+                  <span class="key-icon font-mono">BLE</span>
                 </div>
                 <div class="key-details">
-                  <span class="key-resort-tag">NARVEN THERMAL TOWN • VIP ACCESS CREDENTIAL</span>
+                  <span class="key-resort-tag">NARVEN THERMAL TOWN · VIP ACCESS CREDENTIAL</span>
+                  {' · '}
                   <span class="assigned-unit font-bold">{effectiveRoom}</span>
+                  {' · '}
                   <span class="key-type">
-                    Kale Kilit 433MHz / BLE 5.2 Direct Proximity • AES-128 Encrypted Sector
+                    Kale Kilit 433MHz / BLE 5.2 Direct Proximity · AES-128 Encrypted Sector
                   </span>
                   <div class="key-badges-row">
                     <span class="badge-token font-mono" data-testid="ble-token-badge">
                       Token: {activeBleToken}
                     </span>
+                    <span class="meta-sep" aria-hidden="true"> · </span>
                     <span class="badge-door-state">Door Lock: Armed &amp; In Range (0.4m)</span>
                   </div>
                 </div>
@@ -530,10 +837,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <section data-testid="app-03-bath-booker" class="superapp-card bath-booker-card">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">APP-03 • 5D GEOTHERMAL BALNEOTHERAPY &amp; CABANAS</span>
+                <span class="section-eyebrow">THERMAL SPA &amp; PRIVATE BATHS</span>
                 <h3>Thermal Aile Banyosu &amp; Private Cabana Slot Booker</h3>
               </div>
-              <span class="badge badge-thermal">Geothermal Mineral Water • GiST Zero-Overlap</span>
+              <span class="badge badge-thermal">Geothermal Mineral Water · GiST Zero-Overlap</span>
             </div>
 
             <div class="card-body">
@@ -552,14 +859,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     >
                       <div class="slot-card-top">
                         <div class="slot-name font-bold">{slot.bathName}</div>
+                        {' '}
                         <span class="meta-pill temp-pill font-mono">
-                          🌡️ {slot.thermalTempCelsius}°C Termal
+                          {slot.thermalTempCelsius}°C Termal
                         </span>
                       </div>
-                      <div class="slot-time font-mono">🕒 {slot.slotTime}</div>
+                      <div class="slot-time font-mono">Slot: {slot.slotTime}</div>
                       <div class="slot-meta">
-                        <span class="meta-pill">👥 {slot.capacityPersons} Kişilik Private</span>
+                        <span class="meta-pill">{slot.capacityPersons} Guests Private</span>
+                        {' · '}
                         <span class="meta-pill">{slot.mineralProfile ?? 'NaHCO₃ Mineral'}</span>
+                        {' · '}
                         <span class="meta-pill price font-bold font-mono">{slot.priceTry} TRY</span>
                       </div>
                       <div class="slot-amenities">
@@ -595,7 +905,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <section data-testid="app-05-guest-folio" class="superapp-card guest-folio-card">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">APP-05 • 8-STEP TURKISH TAX WATERFALL &amp; GİB E-ARŞİV</span>
+                <span class="section-eyebrow">GUEST FOLIO &amp; CHECKOUT</span>
                 <h3>Itemized Guest Folio &amp; 1-Click Express Checkout</h3>
               </div>
               <span class="balance-badge font-mono" data-testid="folio-balance-badge">
@@ -606,7 +916,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             <div class="card-body">
               <div class="tax-compliance-strip">
                 <span class="tax-pill">✓ 2% Konaklama Vergisi Included</span>
+                {' · '}
                 <span class="tax-pill">✓ 10% KDV Verified</span>
+                {' · '}
                 <span class="tax-pill">✓ GİB UBL-TR 1.2.1 e-Arşiv Ready</span>
               </div>
 
@@ -644,7 +956,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
 
               <div class="checkout-footer">
                 <span class="checkout-note">
-                  Encrypted 3D-Secure card token on file • Zero front desk queues • Automatic Kale Kilit BLE release
+                  Encrypted 3D-Secure card token on file · Zero front desk queues · Automatic Kale Kilit BLE release
                 </span>
                 <button
                   type="button"
@@ -666,7 +978,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <section data-testid="app-06-owner-portal" class="superapp-card owner-portal-card">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">APP-06..08 • LAW 634 KMK ART. 57–65 &amp; GVK ART. 70/94</span>
+                <span class="section-eyebrow">CO-OWNER DEED &amp; FINANCIAL STATEMENT</span>
                 <h3>Devremülk Co-Owner Portal &amp; Statutory Tapu Governance</h3>
               </div>
               <span class="badge badge-gold">KMK Kat Mülkiyeti Kanunu Law 634</span>
@@ -677,7 +989,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               <div class="owner-grid-panel tapu-deed-card" data-testid="tapu-summary-card">
                 <div data-testid="tapu-status-panel">
                   <div class="panel-header-row">
-                    <span class="tkgm-crest">🏛️ T.C. TAPU VE KADASTRO (TKGM)</span>
+                    <span class="tkgm-crest">T.C. TAPU VE KADASTRO (TKGM)</span>
                     <span class="badge badge-verified" data-testid="tapu-status-badge">
                       {tapuSummary.tapuStatus}
                     </span>
@@ -686,18 +998,21 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
 
                   <div class="telemetry-row">
                     <span class="label">Statutory Period Code:</span>
+                    {' '}
                     <span class="val font-bold font-mono" data-testid="tapu-period-code">
                       {tapuSummary.periodCode} (Week {tapuSummary.weekNumber})
                     </span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">Müstakil Tapu Payı:</span>
+                    {' '}
                     <span class="val font-mono" data-testid="tapu-deeded-share">
                       {tapuSummary.deededShare}
                     </span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">Resort Arsa Payı:</span>
+                    {' '}
                     <span class="val font-mono" data-testid="tapu-arsa-payi">
                       {tapuSummary.arsaPayi}
                     </span>
@@ -712,7 +1027,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
               <div class="owner-grid-panel aidat-dues-card" data-testid="aidat-ledger-card">
                 <div data-testid="aidat-ledger-panel">
                   <div class="panel-header-row">
-                    <span class="tkgm-crest">⚖️ LAW 634 KMK ART. 20 HOA LEDGER</span>
+                    <span class="tkgm-crest">LAW 634 KMK ART. 20 HOA LEDGER</span>
                     <span class="badge badge-warning">Late Penalty: {aidatLedger.latePenaltyPercent}/mo</span>
                   </div>
                   <h4>Annual Aidat &amp; Maintenance Dues ({aidatLedger.fiscalYear})</h4>
@@ -728,14 +1043,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
 
                   <div class="telemetry-row">
                     <span class="label">Annual Dues Assessed:</span>
+                    {' '}
                     <span class="val font-mono">{aidatLedger.annualDuesDueTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">Paid to Date:</span>
+                    {' '}
                     <span class="val font-mono text-success">{aidatLedger.paidDuesTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">Remaining Balance:</span>
+                    {' '}
                     <span
                       class="val font-mono font-bold text-warning"
                       data-testid="aidat-remaining-balance"
@@ -756,67 +1074,36 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 </div>
               </div>
 
-              {/* Card 3: RCI Spacebank & Internal Week Exchange Card */}
-              <div class="owner-grid-panel rci-exchange-card" data-testid="rci-panel">
-                <div class="panel-header-row">
-                  <span class="tkgm-crest">🌐 RCI GLOBAL SPACEBANK NETWORK</span>
-                  <span class="badge badge-verified" data-testid="rci-quota-badge">
-                    RED HIGH_THERMAL • 28 TP Points
-                  </span>
-                </div>
-                <h4>RCI Spacebank &amp; Week Exchange</h4>
-
-                <div class="telemetry-row">
-                  <span class="label">Exchange Status:</span>
-                  <span class="val font-bold">{rciExchangeStatus}</span>
-                </div>
-                <div class="telemetry-row">
-                  <span class="label">Trading Power Allocation:</span>
-                  <span class="val font-mono">28 TP Points (KMK Art. 59 15-Day Tier)</span>
-                </div>
-                <div class="telemetry-row">
-                  <span class="label">Eligible Deed Contract:</span>
-                  <span class="val font-mono">DEED-KMK-AYDIN-303-P10 (VILLA-303)</span>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="rci-deposit-btn"
-                  data-action="superapp-rci-deposit"
-                  data-deed-id="DEED-KMK-AYDIN-303-P10"
-                  data-owner-id="OWNER-AYDIN-01"
-                  data-unit="VILLA-303"
-                  data-period="10"
-                  data-days="15"
-                  class="btn btn-owner-action"
-                >
-                  Deposit 15-Day Period into RCI Spacebank
-                </button>
-              </div>
+              {/* Card 3: RCI Spacebank & Internal Week Exchange Card (when not already promoted) */}
+              {!isRciExchangeView && rciSpacebankPanelNode}
 
               {/* Card 4: Rental Pool Revenue, 20% Stopaj & Gider Pusulası Card */}
               <div class="owner-grid-panel rental-payout-card" data-testid="rental-payout-panel">
                 <div data-testid="rci-rental-pool-panel">
                   <div class="panel-header-row">
-                    <span class="tkgm-crest">🧾 GVK ART. 94 STOPAJ &amp; VUK 234</span>
+                    <span class="tkgm-crest">GVK ART. 94 STOPAJ &amp; VUK 234</span>
                     <span class="badge badge-gold">Muhtasar Code 041</span>
                   </div>
                   <h4>Rental Pool Revenue, 20% Stopaj &amp; Gider Pusulası</h4>
 
                   <div class="telemetry-row">
                     <span class="label">1. Gross Rental Pool Share:</span>
+                    {' '}
                     <span class="val font-mono">{rentalPayout.grossIncomeTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">2. -20% GVK Art. 94 Stopaj (Code 041):</span>
+                    {' '}
                     <span class="val font-mono text-warning">-{rentalPayout.operatorFeeTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">3. VUK Art. 234 Gider Pusulası:</span>
+                    {' '}
                     <span class="val font-mono">Statutory Electronic Voucher Issued</span>
                   </div>
                   <div class="telemetry-row">
                     <span class="label">4. Net Payout to Co-Owner:</span>
+                    {' '}
                     <span
                       class="val font-mono font-bold text-success"
                       data-testid="rental-net-payout"
@@ -848,11 +1135,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           <div data-testid="superapp-live-domain-records">
             <div class="card-header">
               <div>
-                <span class="section-eyebrow">LIVE EDGE &amp; POSTGRESQL 17 STATUTORY TELEMETRY</span>
-                <h3>Live Workstation Telemetry &amp; Statutory Records</h3>
+                <span class="section-eyebrow">VERIFIED STAY &amp; STATUTORY CO-OWNER REGISTRY</span>
+                <h3>Active Stay Credentials, Tapu Deeds &amp; Governance Statements</h3>
               </div>
               <span class="revision-badge font-mono" data-testid="superapp-live-revision">
-                Rev #{store.revision}
+                Statement Rev #{store.revision}
               </span>
             </div>
 
@@ -869,11 +1156,14 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     >
                       <div class="deed-card-head">
                         <span class="font-bold">{ci.guestName}</span>
+                        {' '}
                         <span class="status-pill status-checked-in">{ci.status}</span>
                       </div>
                       <div class="deed-card-meta">
                         <span class="font-mono">Unit: {ci.unitNumber}</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono text-xs">Res: {ci.reservationId}</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span
                           class="font-mono badge-token"
                           data-testid={`live-ble-token-${ci.reservationId}`}
@@ -886,60 +1176,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 </div>
               </div>
 
-              {/* Subpanel B: Owner Tapu Deeds */}
-              <div class="live-subpanel" data-testid="superapp-live-deeds-panel">
-                <h4>Law 634 KMK Art. 57/59 Tapu Deeds ({store.ownerTapuDeeds.length})</h4>
-                <div class="records-list deed-cards-grid" data-testid="superapp-live-deeds-list">
-                  {store.ownerTapuDeeds.map((deed) => {
-                    const canDepositRci =
-                      deed.rciSpacebankStatus === 'OWNED_ACTIVE' ||
-                      deed.rciSpacebankStatus === 'HOME_RESORT';
-                    return (
-                      <div
-                        key={deed.deedId}
-                        class="record-row deed-card"
-                        data-testid={`live-deed-${deed.deedId}`}
-                      >
-                        <div class="deed-card-head">
-                          <span class="font-bold font-mono">{deed.deedId}</span>
-                          <span
-                            class={`status-pill status-${deed.rciSpacebankStatus.toLowerCase()}`}
-                            data-testid={`live-deed-rci-${deed.deedId}`}
-                          >
-                            <span data-testid={`deed-rci-status-${deed.deedId}`}>
-                              {deed.rciSpacebankStatus}
-                            </span>
-                          </span>
-                        </div>
-                        <div class="deed-card-meta">
-                          <span>Owner: {deed.ownerId}</span>
-                          <span class="font-mono">Unit: {deed.unitNumber}</span>
-                          <span class="font-mono">
-                            Period: #{deed.annualPeriodNumber} ({deed.periodDurationDays} days)
-                          </span>
-                          <span class="font-mono">
-                            Share: {deed.unitShare} | Arsa: {deed.arsaPayi}
-                          </span>
-                        </div>
-                        {canDepositRci && (
-                          <button
-                            type="button"
-                            data-action="superapp-rci-deposit"
-                            data-deed-id={deed.deedId}
-                            data-owner-id={deed.ownerId}
-                            data-unit={deed.unitNumber}
-                            data-period={String(deed.annualPeriodNumber)}
-                            data-days={String(deed.periodDurationDays)}
-                            class="btn btn-sm-action"
-                          >
-                            1-Click Deposit to RCI Spacebank
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              {/* Subpanel B: Owner Tapu Deeds (when not promoted to /rci-exchange top) */}
+              {!isRciExchangeView && liveDeedsSubpanelNode}
 
               {/* Subpanel C: Aidat Mahsup Statements */}
               <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
@@ -955,19 +1193,26 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     >
                       <div class="deed-card-head">
                         <span class="font-bold font-mono">{stmt.statementId}</span>
+                        {' '}
                         <span class="badge font-mono">Muhtasar: {stmt.muhtasarCode}</span>
                       </div>
                       <div class="deed-card-meta">
                         <span>Owner: {stmt.ownerId}</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono">Gross: {stmt.grossRentalShareTry} TRY</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono text-warning">
                           Stopaj (20%): -{stmt.stopajWithholding20PctTry} TRY [041]
                         </span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono">Net After Tax: {stmt.netAfterTaxTry} TRY</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono">Aidat Offset: -{stmt.aidatOffsetTry} TRY</span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono font-bold text-success">
                           Net Payout: {stmt.netPayoutTry} TRY
                         </span>
+                        <span class="meta-sep" aria-hidden="true"> · </span>
                         <span class="font-mono text-xs">
                           VUK 234 Doc: {stmt.giderPusulasiDocNo}
                         </span>
@@ -977,90 +1222,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 </div>
               </div>
 
-              {/* Subpanel D: General Assembly Ballots & 1-Click Voting Bar */}
-              <div class="live-subpanel" data-testid="superapp-live-ballots-panel">
-                <h4>
-                  Law 634 KMK Art. 31 General Assembly Ballots ({store.assemblyBallots.length})
-                </h4>
-
-                {/* Quick 1-Click General Assembly Voting Bar */}
-                <div class="assembly-quick-vote-bar" data-testid="assembly-quick-vote-bar">
-                  <span class="quick-vote-label font-mono">
-                    Quick Vote (AGENDA-2027-THERMAL-FACILITY • Arsa Payı 1/24):
-                  </span>
-                  <div class="quick-vote-buttons">
-                    <button
-                      type="button"
-                      data-action="superapp-assembly-vote"
-                      data-vote="KABUL"
-                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
-                      data-voter="OWNER-AYDIN-01"
-                      data-arsa-payi="1/24"
-                      class="btn btn-vote-kabul"
-                    >
-                      ✓ KABUL
-                    </button>
-                    <button
-                      type="button"
-                      data-action="superapp-assembly-vote"
-                      data-vote="RED"
-                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
-                      data-voter="OWNER-AYDIN-01"
-                      data-arsa-payi="1/24"
-                      class="btn btn-vote-red"
-                    >
-                      ✕ RED
-                    </button>
-                    <button
-                      type="button"
-                      data-action="superapp-assembly-vote"
-                      data-vote="CEKIMSER"
-                      data-resolution="AGENDA-2027-THERMAL-FACILITY"
-                      data-voter="OWNER-AYDIN-01"
-                      data-arsa-payi="1/24"
-                      class="btn btn-vote-cekimser"
-                    >
-                      ◯ CEKIMSER
-                    </button>
-                  </div>
-                </div>
-
-                <div class="records-list deed-cards-grid" data-testid="superapp-live-ballots-list">
-                  {store.assemblyBallots.map((b) => (
-                    <div
-                      key={b.ballotId}
-                      class="record-row assembly-card"
-                      data-testid={`live-ballot-${b.ballotId}`}
-                    >
-                      <div class="deed-card-head">
-                        <span class="font-bold font-mono">{b.ballotId}</span>
-                        {b.vote && <span class="badge font-mono">{b.vote}</span>}
-                      </div>
-                      <div class="deed-card-meta">
-                        <span class="font-mono">Resolution: {b.resolutionId}</span>
-                        <span>Voter: {b.voterOwnerId}</span>
-                        <span class="font-mono">EffectiveVotes: {b.EffectiveVotesCount}</span>
-                        {b.cappedAtOneThird && (
-                          <span
-                            class="badge badge-warning"
-                            data-testid={`ballot-capped-${b.ballotId}`}
-                          >
-                            KMK 31/1 1/3 Capped
-                          </span>
-                        )}
-                        {b.boardIbraExcluded && (
-                          <span
-                            class="badge badge-danger"
-                            data-testid={`ballot-excluded-${b.ballotId}`}
-                          >
-                            KMK 31/3 Board İbra Excluded
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {/* Subpanel D: General Assembly Ballots (when not promoted to /general-assembly top) */}
+              {!isGeneralAssemblyView && liveBallotsSubpanelNode}
             </div>
           </div>
         </section>

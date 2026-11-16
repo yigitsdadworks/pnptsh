@@ -60,8 +60,8 @@ export const PWA_MANIFEST_CONTENT = {
   description: 'Narven Termal Resort Guest BLE Digital Key, Thermal Spa Booker & Devremülk Co-Owner Portal PWA',
   start_url: '/',
   display: 'standalone',
-  background_color: '#0f172a',
-  theme_color: '#0284c7',
+  background_color: '#0A1628',
+  theme_color: '#060D1A',
   icons: [
     {
       src: '/icons/icon-192.png',
@@ -140,6 +140,7 @@ self.addEventListener('fetch', (event) => {
 export function renderGuestSuperAppDocumentHtml(options: {
   activePath: string;
   activeTabOverride?: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' | undefined;
+  activeSubView?: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' | undefined;
   tenantId?: string | undefined;
   store?: LiveGuestOwnerSuperAppStore | undefined;
 }): string {
@@ -150,10 +151,13 @@ export function renderGuestSuperAppDocumentHtml(options: {
   const path = pathOnly || '/';
 
   let queryTab: string | undefined;
+  let querySubView: string | undefined;
   if (queryPart) {
     const searchParams = new URLSearchParams(queryPart);
     const t = searchParams.get('tab');
     if (t) queryTab = t.toUpperCase();
+    const sv = searchParams.get('subview');
+    if (sv) querySubView = sv.toUpperCase();
   }
 
   let activeTab: 'DIGITAL_KEY' | 'THERMAL_SPA' | 'FOLIO_CHECKOUT' | 'OWNER_PORTAL' | 'ALL' = 'ALL';
@@ -177,43 +181,58 @@ export function renderGuestSuperAppDocumentHtml(options: {
     activeTab = 'OWNER_PORTAL';
   }
 
+  let activeSubView: 'OVERVIEW' | 'RCI_EXCHANGE' | 'GENERAL_ASSEMBLY' = 'OVERVIEW';
+  if (options.activeSubView) {
+    activeSubView = options.activeSubView;
+  } else if (
+    querySubView === 'OVERVIEW' ||
+    querySubView === 'RCI_EXCHANGE' ||
+    querySubView === 'GENERAL_ASSEMBLY'
+  ) {
+    activeSubView = querySubView;
+  } else if (path === '/general-assembly') {
+    activeSubView = 'GENERAL_ASSEMBLY';
+  } else if (path === '/rci-exchange') {
+    activeSubView = 'RCI_EXCHANGE';
+  }
+
   const vnode: VNode = (
     <div class="panoptesh-superapp-viewport" data-testid="panoptesh-superapp-viewport">
-      {/* Luxury Resort Top Shell & Interactive Workstation Navigation */}
+      {/* Luxury Resort Top Shell & Private-Banking Co-Owner Navigation */}
       <header class="superapp-top-shell" data-testid="superapp-top-shell">
         <div class="superapp-brand-bar">
           <div class="superapp-emblem-group">
-            <span class="superapp-emblem-crest" aria-hidden="true">♨️</span>
-            <div>
+            <span class="superapp-emblem-crest font-mono" aria-hidden="true">NRV</span>
+            <div class="superapp-emblem-titles">
               <div class="superapp-emblem-title">NARVEN THERMAL TOWN &amp; RESORT</div>
-              <div class="superapp-emblem-subtitle">Bolu Geothermal Wellness Sanctuary &amp; Law 634 KMK Co-Owner SuperApp</div>
+              <div class="superapp-emblem-subtitle">Bolu Geothermal Wellness Sanctuary &amp; Private Co-Owner Concierge</div>
             </div>
           </div>
           <div class="superapp-sync-pills">
-            <span class="status-pill status-checked-in font-mono" data-testid="superapp-bridge-sync-pill">
-              ● LIVE POSTGRESQL + CROSS-APP BRIDGE ACTIVE
+            <span class="status-pill status-checked-in" data-testid="superapp-bridge-sync-pill">
+              Resort Digital Concierge · Connected
             </span>
-            <span class="badge font-mono" data-testid="superapp-revision-pill">
-              Tenant: {tenantId} • Rev #{store.revision}
+            <span class="badge" data-testid="superapp-revision-pill">
+              Stay &amp; Co-Owner Services Active
             </span>
           </div>
         </div>
 
         <nav class="superapp-nav-bar" data-testid="superapp-nav-bar">
           <a href="/" class={`nav-link ${path === '/' && activeTab === 'ALL' ? 'active' : ''}`} data-testid="nav-link-home">
-            🏨 Resort SuperApp
+            Resort SuperApp
           </a>
           <a href="/guest" class={`nav-link ${path === '/guest' || activeTab === 'DIGITAL_KEY' ? 'active' : ''}`} data-testid="nav-link-guest">
-            🗝️ Guest Key &amp; Spa
+            Guest Key &amp; Spa
           </a>
-          <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' ? 'active' : ''}`} data-testid="nav-link-owner">
-            📜 Devremülk Portal
+          <a href="/owner-portal" class={`nav-link ${path === '/owner-portal' && activeSubView === 'OVERVIEW' ? 'active' : ''}`} data-testid="nav-link-owner">
+            Devremülk Portal
           </a>
-          <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' ? 'active' : ''}`} data-testid="nav-link-rci">
-            🌍 RCI Spacebank
+          <a href="/rci-exchange" class={`nav-link ${path === '/rci-exchange' || activeSubView === 'RCI_EXCHANGE' ? 'active' : ''}`} data-testid="nav-link-rci">
+            RCI Spacebank
           </a>
-          <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' ? 'active' : ''}`} data-testid="nav-link-assembly">
-            🗳️ Genel Kurul Voting
+          <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' || activeSubView === 'GENERAL_ASSEMBLY' ? 'active' : ''}`} data-testid="nav-link-assembly">
+            Genel Kurul Voting
           </a>
         </nav>
       </header>
@@ -221,6 +240,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
       {/* Main Screen */}
       <GuestAndOwnerSuperAppScreen
         activeTab={activeTab}
+        activeSubView={activeSubView}
         tenantId={tenantId}
         liveState={store}
       />
@@ -228,8 +248,8 @@ export function renderGuestSuperAppDocumentHtml(options: {
       {/* Collapsible Statutory RPC Test Workstations & Custom Payload Inspector Drawer */}
       <details class="inspector-drawer" data-testid="superapp-inspector-drawer">
         <summary class="inspector-drawer-summary">
-          <span>🛠️ Statutory RPC Test Workstations &amp; Custom Payload Inspector (Law 634 KMK / GVK Art. 94 / BLE Key — Click to Expand)</span>
-          <span class="badge font-mono">4 LIVE RPC ENDPOINTS</span>
+          <span>Statutory Verification Workstations &amp; Custom Payload Inspector (Law 634 KMK / GVK Art. 94 / BLE Key)</span>
+          <span class="badge font-mono">Tenant: {tenantId} · Rev #{store.revision} · 4 RPC Endpoints</span>
         </summary>
         <section class="superapp-interactive-workstations" data-testid="superapp-interactive-workstations">
           <div class="workstation-box" data-testid="workstation-checkin-box">
@@ -296,20 +316,21 @@ export function renderGuestSuperAppDocumentHtml(options: {
   const screenHtml = renderToHtml(vnode);
 
   return `<!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Narven Guest &amp; Devremülk Co-Owner SuperApp</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#0284c7" />
+  <meta name="theme-color" content="#060D1A" />
   <style>
 ${getHospitalityDesignSystemCss()}
 ${getHospitalityClientStyles()}
-    /* Luxury Thermal Resort Viewport & Top Shell Overrides */
+    /* Panoptesh Dark Navy & Private-Banking Statement Aesthetic (:4103) */
     body {
-      background: radial-gradient(circle at top right, #0d2838 0%, #090d16 55%, #070b14 100%);
-      color: #f8fafc;
+      background: #0A1628;
+      background-image: none;
+      color: #F0F6FC;
       min-height: 100vh;
       padding: 16px;
     }
@@ -318,14 +339,24 @@ ${getHospitalityClientStyles()}
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 16px;
+    }
+    .superapp-container {
+      max-width: 100%;
+      margin: 0;
+      padding: 0;
+      background: #0A1628;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
     .superapp-top-shell {
-      background: linear-gradient(145deg, rgba(15, 23, 42, 0.94) 0%, rgba(11, 21, 38, 0.96) 100%);
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      border-radius: 16px;
+      background: #060D1A;
+      background-image: none;
+      border: 1px solid #182D4A;
+      border-radius: 6px;
       padding: 16px 20px;
-      box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.6);
+      box-shadow: none;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -337,34 +368,43 @@ ${getHospitalityClientStyles()}
       justify-content: space-between;
       gap: 12px;
       padding-bottom: 12px;
-      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+      border-bottom: 1px solid #182D4A;
     }
     .superapp-emblem-group {
       display: flex;
       align-items: center;
       gap: 12px;
     }
+    .superapp-emblem-titles {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
     .superapp-emblem-crest {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, rgba(245, 158, 11, 0.25), rgba(20, 184, 166, 0.25));
-      border: 1px solid #f59e0b;
+      width: 42px;
+      height: 42px;
+      border-radius: 6px;
+      background: #0F2038;
+      background-image: none;
+      border: 1px solid #213B5E;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 22px;
-      box-shadow: 0 0 18px rgba(245, 158, 11, 0.25);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #F0F6FC;
+      box-shadow: none;
     }
     .superapp-emblem-title {
       font-size: 15px;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      color: #fbbf24;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: #F0F6FC;
     }
     .superapp-emblem-subtitle {
       font-size: 12px;
-      color: #94a3b8;
+      color: #B4C6DD;
     }
     .superapp-sync-pills {
       display: flex;
@@ -372,98 +412,217 @@ ${getHospitalityClientStyles()}
       align-items: center;
       gap: 8px;
     }
-    .superapp-nav-bar {
+    .superapp-nav-bar,
+    .superapp-tabs-bar {
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
       padding: 6px;
-      background: rgba(9, 13, 22, 0.75);
-      border-radius: 12px;
-      border: 1px solid rgba(51, 65, 85, 0.7);
+      background: #060D1A;
+      border-radius: 6px;
+      border: 1px solid #182D4A;
     }
-    .nav-link {
+    .nav-link,
+    .superapp-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       padding: 8px 14px;
-      border-radius: 8px;
+      border-radius: 4px;
       font-weight: 600;
-      font-size: 13px;
-      color: #cbd5e1;
-      transition: all 0.15s ease;
+      font-size: 12.5px;
+      color: #B4C6DD;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      box-shadow: none;
     }
-    .nav-link:hover {
-      background: rgba(30, 41, 59, 0.85);
-      color: #ffffff;
+    .nav-link:hover,
+    .superapp-tab-btn:hover {
+      background: #152A47;
+      border-color: #2A5F9E;
+      color: #FFFFFF;
     }
-    .nav-link.active {
-      background: linear-gradient(135deg, #0284c7 0%, #0d9488 100%);
-      color: #ffffff;
-      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35);
+    .nav-link.active,
+    .superapp-tab-btn.active {
+      background: #1F4E8C;
+      background-image: none;
+      border: 1px solid #2A5F9E;
+      color: #FFFFFF;
+      box-shadow: none;
+    }
+    /* Panels & Cards — Uniform #0F2038 / #152A47 with 1px solid #213B5E */
+    .superapp-header,
+    .superapp-hero,
+    .superapp-card {
+      background: #0F2038;
+      background-image: none;
+      border: 1px solid #213B5E;
+      border-radius: 6px;
+      padding: 18px 20px;
+      box-shadow: none;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .hero-main-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hero-metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .hero-metric-box {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      border-radius: 6px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .hero-metric-box > span {
+      display: block;
+    }
+    .bath-slot-card,
+    .deed-card,
+    .assembly-card,
+    .owner-grid-panel,
+    .live-subpanel {
+      background: #152A47;
+      background-image: none;
+      border: 1px solid #213B5E;
+      border-radius: 6px;
+      padding: 14px 16px;
+      box-shadow: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .key-details {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .key-details > span {
+      display: block;
+    }
+    .key-badges-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .deed-card-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: #B4C6DD;
+    }
+    .meta-sep {
+      color: #4D6A8F;
+      user-select: none;
+    }
+    /* Primary CTA Buttons — Solid #1F4E8C with #FFFFFF text */
+    .btn-unlock-key,
+    .btn-book-slot,
+    .btn-express-checkout,
+    .btn-owner-action,
+    .btn-sm-action,
+    [data-testid="rci-deposit-btn"],
+    .workstation-box button {
+      background: #1F4E8C;
+      background-image: none;
+      color: #FFFFFF;
+      border: 1px solid #2A5F9E;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: none;
+    }
+    .btn-unlock-key:hover,
+    .btn-book-slot:hover,
+    .btn-express-checkout:hover,
+    .btn-owner-action:hover,
+    .btn-sm-action:hover,
+    [data-testid="rci-deposit-btn"]:hover,
+    .workstation-box button:hover {
+      background: #2A5F9E;
+      color: #FFFFFF;
+    }
+    .promoted-subview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
     }
     .inspector-drawer {
-      background: rgba(15, 23, 42, 0.78);
-      border: 1px solid rgba(71, 85, 105, 0.55);
-      border-radius: 14px;
+      background: #060D1A;
+      border: 1px solid #182D4A;
+      border-radius: 6px;
       overflow: hidden;
       margin-top: 8px;
     }
     .inspector-drawer-summary {
-      padding: 12px 18px;
+      padding: 10px 16px;
       cursor: pointer;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      font-size: 12.5px;
-      font-weight: 700;
-      color: #94a3b8;
+      font-size: 12px;
+      font-weight: 600;
+      color: #7D97B8;
       user-select: none;
       list-style: none;
     }
     .inspector-drawer-summary:hover {
-      color: #f8fafc;
-      background: rgba(30, 41, 59, 0.5);
+      color: #F0F6FC;
+      background: #0F2038;
     }
     .superapp-interactive-workstations {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 16px;
-      padding: 16px 18px 20px;
-      border-top: 1px solid rgba(51, 65, 85, 0.6);
+      gap: 14px;
+      padding: 16px;
+      border-top: 1px solid #182D4A;
+      background: #0A1628;
     }
     .workstation-box {
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid #334155;
-      border-radius: 10px;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      border-radius: 6px;
       padding: 16px;
     }
     .workstation-box h4 {
-      margin-bottom: 12px;
-      color: #fbbf24;
-      font-size: 14px;
+      margin-bottom: 10px;
+      color: #F0F6FC;
+      font-size: 13.5px;
+      font-weight: 600;
     }
     .workstation-box form {
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-    .workstation-box input, .workstation-box select, .workstation-box button {
+    .workstation-box input,
+    .workstation-box select {
       padding: 8px 12px;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      background: #090d16;
-      color: #f8fafc;
-      font-size: 13px;
-    }
-    .workstation-box button {
-      background: linear-gradient(135deg, #0284c7, #2563eb);
-      color: #fff;
-      font-weight: 600;
-      cursor: pointer;
-      border: none;
-      margin-top: 4px;
-    }
-    .workstation-box button:hover {
-      opacity: 0.92;
+      border-radius: 4px;
+      border: 1px solid #213B5E;
+      background: #060D1A;
+      color: #F0F6FC;
+      font-size: 12.5px;
     }
   </style>
 </head>

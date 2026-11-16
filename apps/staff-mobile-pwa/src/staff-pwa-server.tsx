@@ -189,10 +189,31 @@ function renderStaffDocumentHtml(
   <style>
     ${designSystemCss}
     ${clientStyles}
+    :root {
+      --navy-950: #060D1A;
+      --bg-primary: #0A1628;
+      --bg-surface: #0F2038;
+      --bg-card: #152A47;
+      --text-main: #E6EDF7;
+      --text-muted: #9FB2CC;
+      --border: #213B5E;
+      --accent: #1F4E8C;
+      --accent-hover: #2A60A8;
+      --success: #3E9C76;
+      --warning: #C2953A;
+      --danger: #C25050;
+    }
+    body {
+      background-color: #060D1A;
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
     .top-nav {
-      background: linear-gradient(180deg, #0b192c 0%, #091220 100%);
-      border-bottom: 1px solid #1e293b;
-      padding: 0.85rem 1.25rem;
+      background: #060D1A;
+      border-bottom: 1px solid var(--border);
+      padding: 0.75rem 1rem;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -201,7 +222,6 @@ function renderStaffDocumentHtml(
       position: sticky;
       top: 0;
       z-index: 50;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
     }
     .top-nav .brand-group {
       display: flex;
@@ -209,16 +229,16 @@ function renderStaffDocumentHtml(
       gap: 0.2rem;
     }
     .top-nav .brand {
-      font-weight: 800;
-      font-size: 1.05rem;
-      color: #2dd4bf;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: #E6EDF7;
       display: flex;
       align-items: center;
       gap: 0.5rem;
     }
     .top-nav .shift-subtitle {
       font-size: 0.72rem;
-      color: #94a3b8;
+      color: var(--text-muted);
       font-family: var(--font-mono);
     }
     .top-nav .nav-links {
@@ -228,132 +248,163 @@ function renderStaffDocumentHtml(
       gap: 0.5rem;
     }
     .top-nav .nav-link {
-      color: #cbd5e1;
+      color: var(--text-muted);
       text-decoration: none;
-      padding: 0.45rem 0.9rem;
-      border-radius: 8px;
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
       font-weight: 600;
-      font-size: 0.82rem;
-      border: 1px solid #1e293b;
-      background: #0f172a;
+      font-size: 0.8rem;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
       transition: all 0.15s ease;
     }
     .top-nav .nav-link:hover {
-      border-color: #2dd4bf;
-      color: #ffffff;
+      border-color: #5B8BD0;
+      color: #E6EDF7;
     }
     .top-nav .nav-link.active {
-      color: #ffffff;
-      background: linear-gradient(135deg, #0d9488 0%, #0284c7 100%);
-      border-color: #5eead4;
-      box-shadow: 0 0 14px rgba(20, 184, 166, 0.35);
+      color: #E6EDF7;
+      background: var(--accent);
+      border-color: #5B8BD0;
     }
     main {
       flex: 1;
-      padding: 1rem;
-      max-width: 1400px;
+      padding: 14px;
+      max-width: 560px;
       margin: 0 auto;
       width: 100%;
+      background-color: var(--bg-primary);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+    }
+    .turnover-grid,
+    .pool-plant-grid,
+    .valet-grid {
+      display: grid !important;
+      grid-template-columns: 1fr !important;
+      gap: 0.75rem !important;
+    }
+    .minibar-grid,
+    .minibar-items-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, 1fr) !important;
+      gap: 0.65rem !important;
+    }
+    .sensor-readings-grid {
+      display: grid !important;
+      grid-template-columns: 1fr !important;
+      gap: 0.5rem !important;
     }
     .inspector-drawer {
-      margin-top: 1.75rem;
-      background: #0b1324;
-      border: 1px solid #1e293b;
-      border-radius: 10px;
+      margin-top: 1.5rem;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
       overflow: hidden;
     }
     .inspector-drawer-summary {
-      padding: 0.85rem 1.15rem;
+      padding: 0.85rem 1rem;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 0.75rem;
-      font-size: 0.82rem;
-      font-weight: 700;
-      color: #94a3b8;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
       user-select: none;
       list-style: none;
     }
     .inspector-drawer-summary:hover {
-      color: #e2e8f0;
-      background: rgba(30, 41, 59, 0.45);
+      color: #E6EDF7;
+      background: var(--bg-card);
     }
     .interactive-forms-section {
-      background: #0f172a;
-      border-top: 1px solid #1e293b;
-      padding: 1.15rem;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      padding: 1rem;
     }
     .forms-header {
-      margin-bottom: 1rem;
+      margin-bottom: 0.85rem;
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
-    .forms-header h3 { font-size: 0.95rem; color: #2dd4bf; }
+    .forms-header h3 { font-size: 0.9rem; color: #E6EDF7; }
     .forms-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 1rem;
+      grid-template-columns: 1fr;
+      gap: 0.85rem;
     }
     .rpc-form-card {
-      background: #091326;
-      border: 1px solid #1e293b;
-      border-radius: 8px;
-      padding: 1rem;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.9rem;
     }
     .rpc-form-card h4 {
-      font-size: 0.88rem;
-      color: #e2e8f0;
-      margin-bottom: 0.75rem;
-      border-bottom: 1px solid #1e293b;
-      padding-bottom: 0.4rem;
+      font-size: 0.85rem;
+      color: #E6EDF7;
+      margin-bottom: 0.65rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.35rem;
     }
     .form-group {
-      margin-bottom: 0.6rem;
+      margin-bottom: 0.55rem;
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
     }
     .form-group label {
       font-size: 0.72rem;
-      color: #99f6e4;
+      color: var(--text-muted);
       font-weight: 600;
       text-transform: uppercase;
     }
     .form-group input, .form-group select {
-      background: #0f172a;
-      border: 1px solid #334155;
-      color: #fff;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: #E6EDF7;
       padding: 0.45rem 0.6rem;
       border-radius: 6px;
       font-size: 0.82rem;
     }
+    .btn-submit {
+      margin-top: 0.45rem;
+      width: 100%;
+      background: var(--accent);
+      color: #E6EDF7;
+      border: 1px solid #2D5A8E;
+      padding: 0.55rem;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-submit:hover { background: var(--accent-hover); }
   </style>
 </head>
 <body>
   <nav class="top-nav">
     <div class="brand-group">
       <div class="brand">
-        <span>🌿</span>
         <span>Panoptesh Staff Mobile PWA Workstation</span>
         <span class="badge badge-green font-mono">HLC SYNC ONLINE</span>
       </div>
       <div class="shift-subtitle">
-        Narven Field Operations PWA • HLC Offline Sync Ready • Port :4102
+        Narven Field Operations PWA · HLC Offline Sync Ready · Port :4102
       </div>
     </div>
     <div class="nav-links">
-      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">🧹 Housekeeping &amp; Turnover</a>
-      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">🚗 Valet &amp; Thermal Pool</a>
-      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">🌡️ Geothermal Telemetry</a>
+      <a href="/hk" class="nav-link ${activeRoute === 'hk' ? 'active' : ''}">Housekeeping &amp; Turnover</a>
+      <a href="/valet" class="nav-link ${activeRoute === 'valet' ? 'active' : ''}">Valet &amp; Thermal Pool</a>
+      <a href="/pool-plant" class="nav-link ${activeRoute === 'pool-plant' ? 'active' : ''}">Geothermal Telemetry</a>
     </div>
   </nav>
   <main>
     ${renderedContent}
     <details class="inspector-drawer" data-testid="staff-pwa-inspector-drawer">
       <summary class="inspector-drawer-summary">
-        <span>🛠️ Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
+        <span>Staff Mobile Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
         <span class="badge font-mono">4 LIVE ENDPOINTS</span>
       </summary>
       <div class="interactive-forms-section">
@@ -780,7 +831,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 <label for="tempCelsius">Temperature (°C)</label>
                 <input id="tempCelsius" name="tempCelsius" value="39.0" />
               </div>
-              <button type="submit" class="btn-submit" style="background:#0284c7;">Log Sensor Reading</button>
+              <button type="submit" class="btn-submit">Log Sensor Reading</button>
             </form>
           </div>
         `;
@@ -856,7 +907,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 <label for="amountTryFormatted">Amount (TRY)</label>
                 <input id="amountTryFormatted" name="amountTryFormatted" value="45.00 TRY" />
               </div>
-              <button type="submit" class="btn-submit" style="background:#059669;">+ Post Minibar Charge</button>
+              <button type="submit" class="btn-submit">+ Post Minibar Charge</button>
             </form>
           </div>
         `;

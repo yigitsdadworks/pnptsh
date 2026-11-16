@@ -183,17 +183,18 @@ function renderPosDocumentHtml(
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
     :root {
-      --bg-primary: #0b1120;
-      --bg-surface: #1e293b;
-      --bg-card: #0f172a;
-      --text-main: #f8fafc;
-      --text-muted: #94a3b8;
-      --border: #334155;
-      --accent: #0284c7;
-      --accent-hover: #0369a1;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #ef4444;
+      --navy-950: #060D1A;
+      --bg-primary: #0A1628;
+      --bg-surface: #0F2038;
+      --bg-card: #152A47;
+      --text-main: #E6EDF7;
+      --text-muted: #9FB2CC;
+      --border: #213B5E;
+      --accent: #1F4E8C;
+      --accent-hover: #2A60A8;
+      --success: #3E9C76;
+      --warning: #C2953A;
+      --danger: #C25050;
     }
     body {
       background-color: var(--bg-primary);
@@ -203,7 +204,7 @@ function renderPosDocumentHtml(
       flex-direction: column;
     }
     .top-nav {
-      background: linear-gradient(180deg, #111c33 0%, #0b1324 100%);
+      background: #060D1A;
       border-bottom: 1px solid var(--border);
       padding: 0.75rem 1.5rem;
       display: flex;
@@ -214,8 +215,8 @@ function renderPosDocumentHtml(
     }
     .top-nav .brand {
       font-weight: 700;
-      font-size: 1rem;
-      color: #38bdf8;
+      font-size: 0.95rem;
+      color: #E6EDF7;
       display: flex;
       align-items: center;
       gap: 0.65rem;
@@ -228,13 +229,13 @@ function renderPosDocumentHtml(
       border-radius: 6px;
       font-weight: 600;
       font-size: 0.85rem;
-      border: 1px solid #334155;
-      background: #0f172a;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
     }
     .top-nav .nav-link.active {
-      color: #fff;
+      color: #E6EDF7;
       background: var(--accent);
-      border-color: #38bdf8;
+      border-color: #5B8BD0;
     }
     main { flex: 1; padding: 1.25rem; max-width: 1540px; margin: 0 auto; width: 100%; }
     .interactive-forms-section {
@@ -250,7 +251,7 @@ function renderPosDocumentHtml(
       justify-content: space-between;
       align-items: center;
     }
-    .forms-header h3 { font-size: 1.05rem; color: #38bdf8; }
+    .forms-header h3 { font-size: 1rem; color: #E6EDF7; }
     .forms-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -263,8 +264,8 @@ function renderPosDocumentHtml(
       padding: 1rem;
     }
     .rpc-form-card h4 {
-      font-size: 0.95rem;
-      color: #e2e8f0;
+      font-size: 0.9rem;
+      color: #E6EDF7;
       margin-bottom: 0.75rem;
       border-bottom: 1px solid var(--border);
       padding-bottom: 0.4rem;
@@ -284,7 +285,7 @@ function renderPosDocumentHtml(
     .form-group input, .form-group select {
       background: var(--bg-surface);
       border: 1px solid var(--border);
-      color: #fff;
+      color: #E6EDF7;
       padding: 0.45rem 0.6rem;
       border-radius: 4px;
       font-size: 0.85rem;
@@ -293,24 +294,23 @@ function renderPosDocumentHtml(
       margin-top: 0.5rem;
       width: 100%;
       background: var(--accent);
-      color: white;
-      border: none;
+      color: #E6EDF7;
+      border: 1px solid #2D5A8E;
       padding: 0.6rem;
       border-radius: 4px;
       font-weight: 600;
       cursor: pointer;
     }
     .btn-submit:hover { background: var(--accent-hover); }
-    .btn-submit.btn-bump { background: #d97706; }
-    .btn-submit.btn-bump:hover { background: #b45309; }
+    .btn-submit.btn-bump { background: var(--accent); }
+    .btn-submit.btn-bump:hover { background: var(--accent-hover); }
   </style>
 </head>
 <body>
   <nav class="top-nav">
     <div class="brand">
-      <span>⚡</span>
       <span>Narven Panorama Thermal Restaurant &amp; Pool Bar • Terminal POS-01</span>
-      <span class="badge badge-green font-mono">🟢 GMP3 ÖKC ONLINE • TLS 1.3</span>
+      <span class="badge badge-green font-mono">GMP3 ÖKC ONLINE • TLS 1.3</span>
     </div>
     <div class="nav-links">
       <a href="/pos" class="nav-link ${activeRoute === 'pos' ? 'active' : ''}">Touch POS Workstation</a>
@@ -321,13 +321,13 @@ function renderPosDocumentHtml(
     ${renderedContent}
     <details class="inspector-drawer" data-testid="pos-kds-inspector-drawer">
       <summary class="inspector-drawer-summary">
-        <span>🛠️ POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
+        <span>POS / KDS Raw RPC Test Harness &amp; Payload Inspector (Click to Expand)</span>
         <span class="badge font-mono">4 LIVE ENDPOINTS</span>
       </summary>
       <div class="interactive-forms-section">
         <div class="forms-header">
           <h3>Interactive Workstation Actions (data-rpc-form)</h3>
-          <span class="badge" style="background:#0284c7;">Direct Dispatch</span>
+          <span class="badge badge-blue">Direct Dispatch</span>
         </div>
         <div class="forms-grid">
           ${formsHtml}
@@ -811,7 +811,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 <label for="station">Kitchen Station</label>
                 <input id="station" name="station" value="KDS-HOT-LINE" />
               </div>
-              <button type="submit" class="btn-submit" style="background:#e11d48;">🔥 Fire Course to KDS</button>
+              <button type="submit" class="btn-submit">Fire Course to KDS</button>
             </form>
           </div>
 
@@ -839,7 +839,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   <option value="SETTLED_OKC_FISCAL">ÖKC GMP-3 Fiscal Receipt</option>
                 </select>
               </div>
-              <button type="submit" class="btn-submit" style="background:#059669;">💳 Settle Check</button>
+              <button type="submit" class="btn-submit">Settle Check</button>
             </form>
           </div>
         `;

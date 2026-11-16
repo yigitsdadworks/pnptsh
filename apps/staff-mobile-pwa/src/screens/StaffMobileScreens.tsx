@@ -83,12 +83,12 @@ export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[] = [
     blockCode: 'BLOCK-B2',
     hkCondition: 'CLEANING_IN_PROGRESS',
     foStatus: 'DUE_IN',
-    guestEta: 'ETA 14:00 • Queue-Room Priority',
+    guestEta: 'ETA 14:00 · Queue-Room Priority',
     vipTier: 'VIP PLATINUM',
     effortCredits: '2.5',
     isLockOffVilla: true,
     nextCondition: 'INSPECTED',
-    nextStageLabel: '✓ Mark INSPECTED & Release Queue-Room',
+    nextStageLabel: 'Mark INSPECTED & Release Queue-Room',
   },
   {
     unitCode: '305',
@@ -97,12 +97,12 @@ export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[] = [
     blockCode: 'BLOCK-B2',
     hkCondition: 'DIRTY',
     foStatus: 'CHECKED_OUT',
-    guestEta: 'ETA 15:30 • Deep Linen Turnover',
+    guestEta: 'ETA 15:30 · Deep Linen Turnover',
     vipTier: 'DEVREMÜLK OWNER',
     effortCredits: '2.5',
     isLockOffVilla: true,
     nextCondition: 'CLEAN',
-    nextStageLabel: '🧹 Advance to CLEAN (Linen Kit Verified)',
+    nextStageLabel: 'Advance to CLEAN (Linen Kit Verified)',
   },
   {
     unitCode: '101',
@@ -115,7 +115,7 @@ export const DEFAULT_TURNOVER_ROOMS: readonly TurnoverRoomCard[] = [
     effortCredits: '1.0',
     isLockOffVilla: false,
     nextCondition: 'INSPECTED',
-    nextStageLabel: '★ Approve INSPECTED (Activate Kale Key)',
+    nextStageLabel: 'Approve INSPECTED (Activate Kale Key)',
   },
 ];
 
@@ -381,13 +381,13 @@ export interface MaidRoomTurnoverScreenProps {
 function getConditionBorderStyle(condition: StaffHkCondition): string {
   switch (condition) {
     case 'DIRTY':
-      return 'border-left: 4px solid #f43f5e; background: linear-gradient(135deg, rgba(76, 5, 25, 0.35), rgba(15, 23, 42, 0.95));';
+      return 'background: #152A47; border: 1px solid #213B5E; border-left: 4px solid #C2953A;';
     case 'CLEANING_IN_PROGRESS':
-      return 'border-left: 4px solid #38bdf8; background: linear-gradient(135deg, rgba(12, 74, 110, 0.35), rgba(15, 23, 42, 0.95));';
+      return 'background: #152A47; border: 1px solid #213B5E; border-left: 4px solid #5B8BD0;';
     case 'CLEAN':
-      return 'border-left: 4px solid #2dd4bf; background: linear-gradient(135deg, rgba(19, 78, 74, 0.35), rgba(15, 23, 42, 0.95));';
+      return 'background: #152A47; border: 1px solid #213B5E; border-left: 4px solid #4A90D9;';
     case 'INSPECTED':
-      return 'border-left: 4px solid #10b981; background: linear-gradient(135deg, rgba(6, 78, 59, 0.45), rgba(15, 23, 42, 0.95));';
+      return 'background: #152A47; border: 1px solid #213B5E; border-left: 4px solid #3E9C76;';
   }
 }
 
@@ -417,13 +417,13 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
         <header class="pwa-header" data-testid="hk-header">
           <div class="pwa-title-row">
             <div>
-              <div class="text-xs uppercase tracking-wider text-teal-400 font-bold">
-                OPS-02 • Mobile Housekeeping &amp; Corridor Telemetry
+              <div class="text-xs uppercase tracking-wider text-slate-400 font-bold">
+                OPS-02 · Mobile Housekeeping &amp; Corridor Telemetry
               </div>
-              <div class="pwa-unit text-lg font-extrabold text-white">{roomNumber}</div>
+              <div class="pwa-unit text-lg font-extrabold text-slate-100">{roomNumber}</div>
             </div>
             <span class="pwa-staff badge badge-blue font-mono">
-              👩‍💼 {maidName} ({maidStaffId})
+              {maidName} ({maidStaffId})
             </span>
           </div>
 
@@ -446,14 +446,14 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           <div class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5">
             <div class="flex items-center justify-between text-xs">
               <span class="text-slate-300 font-semibold">
-                Shift Effort Credit Quota: <strong class="text-amber-300 font-mono">{effortCredits} / 14.0 Target Credits</strong>
+                Shift Effort Credit Quota: <strong class="text-slate-100 font-mono">{effortCredits} / 14.0 Target Credits</strong>
               </span>
-              <span class="text-teal-300 font-mono">HLC Offline Sync Ready • Sub-Corridor Timestamps Active</span>
+              <span class="text-slate-400 font-mono">HLC Offline Sync Ready</span>
             </div>
-            <div class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+            <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background: #060D1A; border-color: #213B5E;">
               <div
-                class="h-full bg-gradient-to-r rounded-full"
-                style="width: 68%; background: linear-gradient(90deg, #0d9488 0%, #10b981 55%, #f59e0b 100%);"
+                class="h-full rounded-full"
+                style="width: 68%; background: #5B8BD0;"
               />
             </div>
           </div>
@@ -463,7 +463,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
         <section class="turnover-stage-section">
           <div class="check-header">
             <div>
-              <h3 class="text-sm font-bold text-white">
+              <h3 class="text-sm font-bold text-slate-100">
                 Assigned Villa &amp; Suite Turnover Queue
               </h3>
               <p class="text-xs text-slate-400">
@@ -490,31 +490,31 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               data-condition="CLEANING_IN_PROGRESS"
               onClick={() => onTransitionStage?.('STRIP_DONE')}
             >
-              ✓ Strip Bed &amp; Linen (STRIP_DONE)
+              Strip Bed &amp; Linen (STRIP_DONE)
             </button>
             <button
               type="button"
               data-testid="stage-clean-btn"
-              class="btn btn-primary"
+              class="btn btn-secondary"
               data-action="staff-hk-status"
               data-unit-id={roomNumber}
               data-room-number={roomNumber}
               data-condition="CLEAN"
               onClick={() => onTransitionStage?.('CLEAN_DONE')}
             >
-              ✓ Cleaning Completed (CLEAN_DONE)
+              Cleaning Completed (CLEAN_DONE)
             </button>
             <button
               type="button"
               data-testid="stage-inspect-request-btn"
-              class="btn btn-highlight"
+              class="btn btn-primary"
               data-action="staff-hk-status"
               data-unit-id={roomNumber}
               data-room-number={roomNumber}
               data-condition="INSPECTED"
               onClick={() => onTransitionStage?.('INSPECTOR_REQUESTED')}
             >
-              ★ Call Inspector &amp; Release Room
+              Call Inspector &amp; Release Room
             </button>
           </div>
 
@@ -529,9 +529,9 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
               >
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <span class="font-bold text-base text-white">{room.roomNumber}</span>
+                    <span class="font-bold text-base text-slate-100">{room.roomNumber}</span>
                     <div class="text-xs text-slate-400 font-mono">
-                      {room.unitType} • {room.blockCode}
+                      {room.unitType} · {room.blockCode}
                     </div>
                   </div>
                   <span
@@ -550,13 +550,13 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   )}
                 </div>
 
-                <div class="text-xs text-teal-300 font-mono">{room.guestEta}</div>
+                <div class="text-xs text-slate-300 font-mono">{room.guestEta}</div>
 
                 <div class="flex items-center gap-2 mt-2">
                   <button
                     type="button"
                     data-testid={`advance-stage-btn-${room.unitCode}`}
-                    class="btn btn-book-slot w-full"
+                    class="btn btn-primary w-full"
                     data-action="staff-hk-status"
                     data-unit-id={room.roomNumber}
                     data-unit-number={room.unitCode}
@@ -578,7 +578,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
         <section data-testid="ops-03-minibar-logger" class="minibar-logger-section">
           <div class="minibar-header">
             <div>
-              <h3 class="text-sm font-bold text-white">
+              <h3 class="text-sm font-bold text-slate-100">
                 OPS-03 Minibar Quick-Tap Consumption Logger
               </h3>
               <span class="minibar-hint text-xs text-slate-400">
@@ -588,7 +588,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
             <span class="badge badge-green font-mono">Zero-Float Kuruş Ledger</span>
           </div>
 
-          <div data-testid="minibar-quick-logger" class="minibar-items-grid">
+          <div data-testid="minibar-quick-logger" class="minibar-items-grid minibar-grid">
             {minibarItems.map((item) => {
               const sku = item.sku ?? item.itemCode;
               const priceTry = item.priceTry ?? item.itemPriceTry;
@@ -597,6 +597,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   key={item.itemCode}
                   data-testid={`minibar-item-${item.itemCode}`}
                   class="minibar-tap-card"
+                  style="background: #152A47; border: 1px solid #213B5E;"
                   onClick={() => {
                     onTapMinibar?.(item.itemCode);
                     onTapMinibarItem?.(sku);
@@ -604,16 +605,16 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 >
                   <div class="flex items-center justify-between gap-1">
                     <span class="badge badge-token font-mono">{item.itemCode}</span>
-                    <span class="mb-count-badge badge badge-amber font-mono" data-testid={`mb-count-${item.itemCode}`}>
+                    <span class="mb-count-badge badge font-mono" data-testid={`mb-count-${item.itemCode}`}>
                       Logged: {item.count}
                     </span>
                   </div>
-                  <div class="mb-name font-bold text-white text-sm mt-1">{item.name}</div>
-                  <div class="mb-price font-mono text-teal-300 font-bold">{priceTry} TRY</div>
+                  <div class="mb-name font-semibold text-slate-100 text-sm mt-1">{item.name}</div>
+                  <div class="mb-price font-mono text-slate-100 font-bold">{priceTry} TRY</div>
                   <button
                     type="button"
                     data-testid={`minibar-tap-btn-${item.itemCode}`}
-                    class="btn btn-primary w-full mt-1"
+                    class="btn btn-secondary w-full mt-1"
                     data-action="staff-minibar-post"
                     data-room="101"
                     data-room-number={roomNumber}
@@ -636,49 +637,40 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           </div>
         </section>
 
-        {/* Live Telemetry & Active Records Section */}
+        {/* Compact Footer Summary for Live Telemetry & Active Records */}
         <section data-testid="staff-mobile-live-turnovers" class="staff-mobile-live-section">
-          <div data-testid="staff-live-hk-section" class="flex flex-col gap-3">
+          <div data-testid="staff-live-hk-section" class="flex flex-col gap-2">
             <div class="live-turnovers-header flex items-center justify-between">
-              <h4 class="text-sm font-bold text-teal-300">
-                Live Maid Room Turnovers &amp; Minibar Telemetry (Revision: {liveStore.revision})
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Live Turnover &amp; Minibar Sync Ledger (Revision: {liveStore.revision})
               </h4>
               <span class="badge badge-rooms-count font-mono">
                 {liveStore.roomTurnovers.length} rooms tracked
               </span>
             </div>
 
-            <div data-testid="staff-live-turnovers-list" class="live-turnover-cards">
+            <div data-testid="staff-live-turnovers-list" class="flex flex-col gap-1.5">
               {liveStore.roomTurnovers.map((room) => (
                 <div
                   key={room.roomNumber}
-                  class={`live-room-card condition-${room.hkCondition.toLowerCase()}`}
+                  class={`live-room-card condition-${room.hkCondition.toLowerCase()} p-2 rounded border`}
                   data-testid={`live-turnover-room-${room.roomNumber}`}
-                  style={getConditionBorderStyle(room.hkCondition)}
+                  style="background: #152A47; border-color: #213B5E;"
                 >
-                  <div data-testid={`live-turnover-${room.roomNumber}`} class="flex flex-col gap-2">
-                    <div class="room-hdr flex items-center justify-between gap-2">
-                      <div>
-                        <span class="room-num font-bold text-white">{room.roomNumber}</span>
-                        <span class="block-code font-mono text-xs text-slate-400 ml-2">
-                          ({room.blockCode})
-                        </span>
-                      </div>
+                  <div data-testid={`live-turnover-${room.roomNumber}`} class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-1.5">
+                      <span class="room-num font-semibold text-slate-100">{room.roomNumber}</span>
+                      <span class="block-code font-mono text-slate-400">
+                        · {room.blockCode} · {room.assignedMaidId} · RFID: {room.linenKitScanned ? 'SCANNED' : 'PENDING'}
+                      </span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
                       <span
                         data-testid={`live-turnover-status-${room.roomNumber}`}
                         class={`badge condition-badge condition-${room.hkCondition.toLowerCase()} font-mono`}
                       >
                         {room.hkCondition}
                       </span>
-                    </div>
-
-                    <div class="room-meta flex items-center justify-between text-xs text-slate-300 font-mono">
-                      <span>Maid: {room.assignedMaidId}</span>
-                      <span>Linen RFID: {room.linenKitScanned ? '✓ SCANNED' : '⏳ PENDING'}</span>
-                    </div>
-
-                    {/* Quick 1-Tap Status Progression Pills */}
-                    <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
                       <button
                         type="button"
                         class="btn btn-sm btn-secondary"
@@ -693,7 +685,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                       </button>
                       <button
                         type="button"
-                        class="btn btn-sm btn-book-slot"
+                        class="btn btn-sm btn-primary"
                         data-action="staff-hk-status"
                         data-unit-id={room.roomNumber}
                         data-unit-number={room.roomNumber}
@@ -701,11 +693,11 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                         data-condition="INSPECTED"
                         data-status="INSPECTED"
                       >
-                        ✓ INSPECTED
+                        INSPECTED
                       </button>
                       <button
                         type="button"
-                        class="btn btn-sm btn-danger"
+                        class="btn btn-sm btn-secondary"
                         data-action="staff-hk-status"
                         data-unit-id={room.roomNumber}
                         data-unit-number={room.roomNumber}
@@ -734,8 +726,8 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                   <div data-testid={`live-minibar-${mb.postingId}`} class="flex items-center justify-between w-full gap-2">
                     <span class="mb-post-id badge badge-token">{mb.postingId}</span>
                     <span class="mb-room text-slate-200">{mb.roomNumber}</span>
-                    <span class="mb-item text-teal-300 font-semibold">{mb.itemCode}</span>
-                    <span class="mb-amount font-bold text-emerald-400">{mb.amountTryFormatted}</span>
+                    <span class="mb-item text-slate-300 font-semibold">{mb.itemCode}</span>
+                    <span class="mb-amount font-bold text-slate-100">{mb.amountTryFormatted}</span>
                   </div>
                 </div>
               ))}
@@ -748,10 +740,10 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           <button
             type="button"
             data-testid="demirbas-discrepancy-btn"
-            class="btn btn-danger-outline w-full"
+            class="btn btn-secondary w-full"
             onClick={onReportDemirbas}
           >
-            ⚠ Report Missing / Damaged Demirbaş Fixture (Auto-Create CMMS Ticket)
+            Report Missing / Damaged Demirbaş Fixture (Auto-Create CMMS Ticket)
           </button>
         </footer>
       </div>
@@ -810,11 +802,12 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                 key={vehicle.ticketId}
                 data-testid={`valet-vehicle-${vehicle.ticketId}`}
                 class="valet-vehicle-card"
+                style="background: #152A47; border: 1px solid #213B5E;"
               >
                 <div data-testid={`valet-card-${code}`} class="flex flex-col gap-2">
                   <div class="flex items-center justify-between gap-2">
                     <div class="vehicle-plate-badge badge badge-token font-mono font-bold text-sm">
-                      🚗 {vehicle.licensePlate}
+                      {vehicle.licensePlate}
                     </div>
                     <span class={`status-pill status-${vehicle.status.toLowerCase()} font-mono`}>
                       {vehicle.status}
@@ -822,8 +815,8 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                   </div>
 
                   <div class="vehicle-meta flex flex-wrap items-center gap-2 text-xs text-slate-200">
-                    <span class="guest-name font-bold text-white">{vehicle.guestName}</span>
-                    <span class="room-pill badge badge-green font-mono">{vehicle.roomNumber}</span>
+                    <span class="guest-name font-bold text-slate-100">{vehicle.guestName}</span>
+                    <span class="room-pill badge badge-blue font-mono">{vehicle.roomNumber}</span>
                     <span class="bay-pill badge font-mono">Bay: {vehicle.parkingBay}</span>
                   </div>
 
@@ -844,7 +837,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                     <button
                       type="button"
                       data-testid={`retrieve-vehicle-btn-${code}`}
-                      class="btn btn-book-slot"
+                      class="btn btn-secondary"
                       data-action="staff-valet-dispatch"
                       data-ticket-id={code}
                       data-plate={vehicle.licensePlate}
@@ -852,7 +845,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                       data-status="DELIVERED"
                       onClick={() => onRetrieveVehicle?.(vehicle.ticketId)}
                     >
-                      ✓ Hand Keys
+                      Hand Keys
                     </button>
                   </div>
                 </div>
@@ -866,14 +859,14 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
       <section data-testid="ops-05-pool-telemetry" class="pool-telemetry-panel">
         <header class="pool-header">
           <div>
-            <h2 class="text-base font-bold text-white">
+            <h2 class="text-base font-bold text-slate-100">
               OPS-05 &amp; SPA-06 Thermal Pool Plant Telemetry
             </h2>
             <p class="text-xs text-slate-400">
-              Ministry of Health Statutory Compliance (Free Cl 1.0–3.0 ppm • pH 7.2–7.6 • Legionella Return ≥ 50.0°C)
+              Ministry of Health Statutory Compliance (Free Cl 1.0–3.0 ppm · pH 7.2–7.6 · Legionella Return &ge; 50.0°C)
             </p>
           </div>
-          <span class="loop-badge badge badge-thermal font-mono">
+          <span class="loop-badge badge badge-blue font-mono">
             Loop: Geothermal Primary Circuit
           </span>
         </header>
@@ -886,7 +879,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
           >
             <div data-testid="backwash-alert-banner" class="flex flex-wrap items-center justify-between gap-3 w-full">
               <div class="flex items-start gap-2.5">
-                <span class="alert-icon text-xl">⚠️</span>
+                <span class="badge badge-danger font-mono font-bold">INTERLOCK</span>
                 <div class="alert-text text-xs">
                   <div class="font-extrabold text-sm text-rose-200">
                     BACKWASH SAFETY INTERLOCK ACTIVE (TURNSTILE GATE BARRED)
@@ -913,84 +906,121 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
           </div>
         )}
 
-        {/* Primary Sensor Telemetry Badges */}
+        {/* Primary Sensor Telemetry Badges — All 5 compliant readings in neutral #E6EDF7 with ● OK */}
         <div class="sensor-readings-grid">
-          <div class="sensor-card" data-testid="sensor-free-cl">
-            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Free Cl</span>
-            <span class="sensor-val font-bold font-mono text-lg text-emerald-400">
-              {poolSensors.freeChlorinePpm} ppm
-            </span>
-            <span class="sensor-safe-badge badge badge-safe">Safe (1.0–3.0)</span>
+          <div class="sensor-card flex items-center justify-between p-2.5 rounded border" style="background: #152A47; border-color: #213B5E;" data-testid="sensor-free-cl">
+            <div>
+              <span class="sensor-name text-xs text-slate-400 uppercase font-bold block">Free Cl</span>
+              <span class="text-[11px] text-slate-400 font-mono">Safe (1.0–3.0)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="sensor-val text-slate-100 font-mono font-bold text-base">
+                {poolSensors.freeChlorinePpm} ppm
+              </span>
+              <span class="text-xs font-mono text-emerald-400">● OK</span>
+            </div>
           </div>
 
-          <div class="sensor-card" data-testid="sensor-comb-cl">
-            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Combined Cl</span>
-            <span class="sensor-val font-bold font-mono text-lg text-sky-300">
-              {poolSensors.combinedChlorinePpm} ppm
-            </span>
-            <span class="sensor-safe-badge badge badge-safe">Safe (&lt;0.2)</span>
+          <div class="sensor-card flex items-center justify-between p-2.5 rounded border" style="background: #152A47; border-color: #213B5E;" data-testid="sensor-comb-cl">
+            <div>
+              <span class="sensor-name text-xs text-slate-400 uppercase font-bold block">Combined Cl</span>
+              <span class="text-[11px] text-slate-400 font-mono">Safe (&lt;0.2)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="sensor-val text-slate-100 font-mono font-bold text-base">
+                {poolSensors.combinedChlorinePpm} ppm
+              </span>
+              <span class="text-xs font-mono text-emerald-400">● OK</span>
+            </div>
           </div>
 
-          <div class="sensor-card" data-testid="sensor-ph">
-            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">pH Level</span>
-            <span class="sensor-val font-bold font-mono text-lg text-teal-300">
-              {poolSensors.phValue}
-            </span>
-            <span class="sensor-safe-badge badge badge-safe">Target (7.2–7.6)</span>
+          <div class="sensor-card flex items-center justify-between p-2.5 rounded border" style="background: #152A47; border-color: #213B5E;" data-testid="sensor-ph">
+            <div>
+              <span class="sensor-name text-xs text-slate-400 uppercase font-bold block">pH Level</span>
+              <span class="text-[11px] text-slate-400 font-mono">Target (7.2–7.6)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="sensor-val text-slate-100 font-mono font-bold text-base">
+                {poolSensors.phValue}
+              </span>
+              <span class="text-xs font-mono text-emerald-400">● OK</span>
+            </div>
           </div>
 
-          <div class="sensor-card" data-testid="sensor-orp">
-            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">ORP Redox</span>
-            <span class="sensor-val font-bold font-mono text-lg text-amber-300">
-              {poolSensors.orpMv} mV
-            </span>
-            <span class="sensor-safe-badge badge badge-safe">Optimal (&gt;700 mV)</span>
+          <div class="sensor-card flex items-center justify-between p-2.5 rounded border" style="background: #152A47; border-color: #213B5E;" data-testid="sensor-orp">
+            <div>
+              <span class="sensor-name text-xs text-slate-400 uppercase font-bold block">ORP Redox</span>
+              <span class="text-[11px] text-slate-400 font-mono">Optimal (&gt;700 mV)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="sensor-val text-slate-100 font-mono font-bold text-base">
+                {poolSensors.orpMv} mV
+              </span>
+              <span class="text-xs font-mono text-emerald-400">● OK</span>
+            </div>
           </div>
 
-          <div class="sensor-card" data-testid="sensor-temp">
-            <span class="sensor-name text-xs text-slate-400 uppercase font-bold">Geothermal Temp</span>
-            <span class="sensor-val font-bold font-mono text-lg text-rose-300">
-              {poolSensors.tempCelsius} °C
-            </span>
-            <span class="sensor-safe-badge badge badge-thermal">Thermal (38–40 °C)</span>
+          <div class="sensor-card flex items-center justify-between p-2.5 rounded border" style="background: #152A47; border-color: #213B5E;" data-testid="sensor-temp">
+            <div>
+              <span class="sensor-name text-xs text-slate-400 uppercase font-bold block">Geothermal Temp</span>
+              <span class="text-[11px] text-slate-400 font-mono">Thermal (38–40 °C)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="sensor-val text-slate-100 font-mono font-bold text-base">
+                {poolSensors.tempCelsius} °C
+              </span>
+              <span class="text-xs font-mono text-emerald-400">● OK</span>
+            </div>
           </div>
         </div>
 
-        {/* Pool Plant Circuit Cards Grid */}
+        {/* Pool Plant Circuit Cards Grid — Clean Vertical Reading List */}
         <div data-testid="pool-plant-grid" class="pool-plant-grid mt-2">
           {poolCircuits.map((p) => (
             <div
               key={p.poolId}
               data-testid={`pool-card-${p.poolId}`}
-              class="pool-card"
+              class="pool-card flex flex-col gap-2 p-3 rounded border"
+              style="background: #152A47; border-color: #213B5E;"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-bold text-white text-sm">{p.poolName}</span>
-                <span class={`badge ${p.compliant ? 'badge-safe' : 'badge-danger'} font-mono`}>
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <span class="font-bold text-slate-100 text-sm block">{p.poolName}</span>
+                  <span class="text-xs text-slate-400 font-mono">
+                    {p.poolId} · {p.loopCode}
+                  </span>
+                </div>
+                <span class={`badge ${p.compliant ? 'badge-safe' : 'badge-danger'} font-mono shrink-0`}>
                   {p.compliant ? 'MOH COMPLIANT' : 'INTERLOCK BREACH'}
                 </span>
               </div>
-              <div class="text-xs text-slate-400 font-mono">
-                {p.poolId} • {p.loopCode}
-              </div>
 
-              <div class="grid grid-cols-3 gap-2 my-1">
-                <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                  <div class="text-[10px] text-slate-400 uppercase">Free Cl ({p.statutoryBandCl})</div>
-                  <div data-testid={`pool-chl-${p.poolId}`} class="font-mono font-bold text-emerald-400">
-                    {p.freeChlorinePpm} ppm
+              <div class="flex flex-col gap-1.5 my-1 p-2 rounded border" style="background: #0F2038; border-color: #213B5E;">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-slate-400">Free Cl ({p.statutoryBandCl})</span>
+                  <div class="flex items-center gap-1.5">
+                    <span data-testid={`pool-chl-${p.poolId}`} class="text-slate-100 font-mono font-bold">
+                      {p.freeChlorinePpm} ppm
+                    </span>
+                    <span class="text-emerald-400 font-mono">● OK</span>
                   </div>
                 </div>
-                <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                  <div class="text-[10px] text-slate-400 uppercase">pH ({p.statutoryBandPh})</div>
-                  <div data-testid={`pool-ph-${p.poolId}`} class="font-mono font-bold text-teal-300">
-                    {p.phLevel}
+                <div class="flex items-center justify-between text-xs border-t pt-1" style="border-color: #213B5E;">
+                  <span class="text-slate-400">pH ({p.statutoryBandPh})</span>
+                  <div class="flex items-center gap-1.5">
+                    <span data-testid={`pool-ph-${p.poolId}`} class="text-slate-100 font-mono font-bold">
+                      {p.phLevel}
+                    </span>
+                    <span class="text-emerald-400 font-mono">● OK</span>
                   </div>
                 </div>
-                <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                  <div class="text-[10px] text-slate-400 uppercase">Temp (°C)</div>
-                  <div data-testid={`pool-temp-${p.poolId}`} class="font-mono font-bold text-amber-300">
-                    {p.tempCelsius} °C
+                <div class="flex items-center justify-between text-xs border-t pt-1" style="border-color: #213B5E;">
+                  <span class="text-slate-400">Temp (°C)</span>
+                  <div class="flex items-center gap-1.5">
+                    <span data-testid={`pool-temp-${p.poolId}`} class="text-slate-100 font-mono font-bold">
+                      {p.tempCelsius} °C
+                    </span>
+                    <span class="text-emerald-400 font-mono">● OK</span>
                   </div>
                 </div>
               </div>
@@ -1005,7 +1035,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                 data-ph={p.phLevel}
                 data-temp={p.tempCelsius}
               >
-                🌡️ Log Statutory Pool Sample ({p.poolId})
+                Log Statutory Pool Sample ({p.poolId})
               </button>
             </div>
           ))}
@@ -1016,7 +1046,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
       <section data-testid="staff-mobile-live-pool-valet" class="staff-mobile-live-section">
         <div data-testid="staff-live-ops-section" class="flex flex-col gap-3">
           <div class="live-pool-valet-header flex items-center justify-between">
-            <h4 class="text-sm font-bold text-teal-300">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">
               Live Pool Plant Telemetry &amp; Valet Retrieval (Revision: {liveStore.revision})
             </h4>
             <span class="badge badge-green font-mono">Cross-App Bridge Synced</span>
@@ -1034,14 +1064,14 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
               >
                 <div
                   data-testid={`live-pool-${reading.poolId}`}
-                  class="flex flex-wrap items-center justify-between w-full gap-2"
+                  class="flex flex-wrap items-center justify-between w-full gap-2 text-xs"
                 >
-                  <span class="pool-id font-bold text-white">{reading.poolId}</span>
-                  <span class="reading-cl font-mono text-emerald-300">
+                  <span class="pool-id font-bold text-slate-100">{reading.poolId}</span>
+                  <span class="reading-cl text-slate-100 font-mono font-bold">
                     Free Cl: {reading.freeChlorinePpm} ppm
                   </span>
-                  <span class="reading-ph font-mono text-teal-300">pH: {reading.phLevel}</span>
-                  <span class="reading-temp font-mono text-amber-300">
+                  <span class="reading-ph text-slate-100 font-mono font-bold">pH: {reading.phLevel}</span>
+                  <span class="reading-temp text-slate-100 font-mono font-bold">
                     {reading.tempCelsius} °C
                   </span>
                   <span
@@ -1069,7 +1099,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
                   data-testid={`live-valet-${valet.ticketId}`}
                   class="flex items-center justify-between w-full gap-2"
                 >
-                  <span class="ticket-id font-bold text-white">{valet.ticketId}</span>
+                  <span class="ticket-id font-bold text-slate-100">{valet.ticketId}</span>
                   <span class="plate-number badge badge-token">{valet.plateNumber}</span>
                   <span class={`badge valet-status-${valet.status.toLowerCase()} status-${valet.status.toLowerCase()}`}>
                     {valet.status}

@@ -514,13 +514,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               class="btn btn-sm btn-secondary"
               data-action="open-badge-switch-modal"
             >
-              🪪 F12 Fast Waiter Switch (&lt;200ms)
+              F12 Fast Waiter Switch (&lt;200ms)
             </button>
           </div>
 
           <div class="pos-fiscal-zone flex items-center gap-2">
             <span data-testid="fiscal-status-pill" class="badge badge-green font-mono">
-              🟢 GMP3 ÖKC ONLINE • TLS 1.3
+              GMP3 ÖKC ONLINE • TLS 1.3
             </span>
             {/* GMP3 / ÖKC Fiscal Receipt Status Pill */}
             <div
@@ -552,7 +552,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="flex items-center gap-2">
                 {FLOOR_PLAN_TABLES.map((tbl) => (
                   <span key={tbl.code} class={`badge badge-${tbl.tone === 'emerald' ? 'green' : tbl.tone === 'amber' ? 'amber' : 'blue'} font-mono`}>
-                    {tbl.label} ({tbl.covers}p • {tbl.courseStatus})
+                    {tbl.label} ({tbl.covers}p · {tbl.courseStatus})
                   </span>
                 ))}
                 <span class="badge badge-checks-count font-mono">
@@ -571,7 +571,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <div data-testid={`live-pos-check-${chk.checkId}`} class="space-y-2">
                     <div class="chk-hdr flex items-center justify-between gap-2">
                       <div class="flex items-center gap-2">
-                        <span class="chk-id font-mono font-bold text-sky-400">{chk.checkId}</span>
+                        <span class="chk-id font-mono font-bold text-slate-100">{chk.checkId}</span>
+                        <span class="text-slate-400">·</span>
                         <span class="chk-table font-semibold text-slate-100">{chk.tableCode}</span>
                       </div>
                       <span
@@ -582,16 +583,17 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                       </span>
                     </div>
 
-                    <div class="chk-meta flex items-center justify-between text-xs text-slate-300">
-                      <span class="chk-covers">{chk.covers} Covers • [{chk.outletCode}]</span>
-                      <span class="chk-vkn font-mono text-slate-400">VKN: {chk.sellerVkn}</span>
-                      <span class="chk-total font-mono font-bold text-emerald-400">{chk.totalTryFormatted}</span>
+                    <div class="chk-meta flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                      <span class="chk-covers font-mono text-slate-400">
+                        {chk.covers} Covers · [{chk.outletCode}] · {chk.sellerVkn}
+                      </span>
+                      <span class="chk-total font-mono font-bold text-slate-100">{chk.totalTryFormatted}</span>
                     </div>
 
                     <div class="chk-items-preview flex flex-wrap gap-1.5">
                       {chk.items.map((it) => (
                         <span key={it.lineId} class="chk-item-pill badge font-mono">
-                          {it.quantity}x {it.name} ({it.grossTry})
+                          {it.quantity}x {it.name} · {it.grossTry}
                         </span>
                       ))}
                     </div>
@@ -599,25 +601,25 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                       <button
                         type="button"
-                        class="btn btn-sm btn-highlight flex-1"
+                        class="btn btn-sm btn-secondary flex-1"
                         data-action="pos-fire-course"
                         data-check-id={chk.checkId}
                         data-table-code={chk.tableCode}
                         data-course="2"
                         data-course-number="2"
                       >
-                        🔥 Fire Next Course
+                        Fire Next Course
                       </button>
                       <button
                         type="button"
-                        class="btn btn-sm btn-book-slot flex-1"
+                        class="btn btn-sm btn-primary flex-1"
                         data-action="pos-settle-check"
                         data-check-id={chk.checkId}
                         data-room="101"
                         data-room-number="101"
                         data-tender-type="ROOM_CHARGE"
                       >
-                        🏨 Settle to Room Folio
+                        Settle to Room Folio
                       </button>
                     </div>
                   </div>
@@ -659,15 +661,17 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   onClick={() => onAddMenuItem?.(item.code)}
                 >
                   <div class="flex items-center justify-between gap-1 w-full">
-                    <span class="badge badge-blue font-mono">COURSE {item.courseNumber}</span>
-                    <span class={`badge font-mono ${item.kdvPercent === 20 ? 'badge-amber' : 'badge-green'}`}>
+                    <span class="text-slate-400 text-xs font-mono">
+                      COURSE {item.courseNumber} · {item.category}
+                    </span>
+                    <span class="text-slate-400 text-xs font-mono">
                       {item.kdvPercent}% KDV
                     </span>
                   </div>
-                  <div class="font-bold text-slate-100 text-sm mt-1">{item.name}</div>
+                  <div class="text-slate-100 font-semibold text-sm mt-1">{item.name}</div>
                   <div class="flex items-center justify-between w-full mt-2 pt-1.5 border-t border-slate-700/60">
                     <span class="text-xs text-slate-400 font-mono">{item.code}</span>
-                    <span class="font-mono font-bold text-emerald-400">{item.priceTry} TRY</span>
+                    <span class="text-slate-100 font-mono font-bold">{item.priceTry} TRY</span>
                   </div>
                 </button>
               ))}
@@ -679,28 +683,28 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  class="btn btn-sm btn-highlight"
+                  class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
                   data-check-id="CHK-101"
                   data-course="1"
                   data-course-number="1"
                 >
-                  🔥 Fire Course 1 (Starters)
+                  Fire Course 1 (Starters)
                 </button>
                 <button
                   type="button"
-                  class="btn btn-sm btn-highlight"
+                  class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
                   data-check-id="CHK-101"
                   data-course="2"
                   data-course-number="2"
                 >
-                  🔥 Fire Course 2 (Mains)
+                  Fire Course 2 (Mains)
                 </button>
                 <button
                   type="button"
-                   data-testid="pos-send-order-btn"
-                  class="btn btn-sm btn-action-fire"
+                  data-testid="pos-send-order-btn"
+                  class="btn btn-sm btn-primary"
                   data-action="pos-fire-course"
                   data-check-id="CHK-101"
                   data-course="1"
@@ -718,13 +722,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="check-header">
                 <div>
                   <h3 class="text-sm font-bold text-slate-100">Active Check ({orderLines.length} items)</h3>
-                  <span class="text-xs text-slate-400 font-mono">{activeTable} • Seller VKN: VKN_HOTEL_OPCO_01</span>
+                  <span class="text-xs text-slate-400 font-mono">{activeTable} · Seller VKN: VKN_HOTEL_OPCO_01</span>
                 </div>
                 <div class="split-controls">
                   <button
                     type="button"
                     data-testid="split-by-seat-btn"
-                    class={`btn btn-sm btn-split ${splitMode === 'SEAT' ? 'btn-primary active' : 'btn-secondary'}`}
+                    class={`btn btn-sm btn-split btn-secondary ${splitMode === 'SEAT' ? 'active' : ''}`}
                     onClick={onSplitBySeat}
                   >
                     Split by Seat
@@ -732,7 +736,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <button
                     type="button"
                     data-testid="split-by-item-btn"
-                    class={`btn btn-sm btn-split ${splitMode === 'ITEM' ? 'btn-primary active' : 'btn-secondary'}`}
+                    class={`btn btn-sm btn-split btn-secondary ${splitMode === 'ITEM' ? 'active' : ''}`}
                     onClick={onSplitByItem}
                   >
                     Split by Item
@@ -759,11 +763,11 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                           <div class="line-details flex flex-col">
                             <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
                             <span class="line-tax-cat text-xs text-slate-400 font-mono">
-                              {line.plu.code} • KDV %{line.plu.kdvPercent}
+                              {line.plu.code} · KDV %{line.plu.kdvPercent}
                             </span>
                           </div>
                         </div>
-                        <div class="line-gross font-mono font-bold text-emerald-400">
+                        <div class="line-gross font-mono font-bold text-slate-100">
                           {line.lineGross.format()}
                         </div>
                       </div>
@@ -794,7 +798,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             <div data-testid="nfc-wristband-panel" class="nfc-wristband-panel">
               <div class="wristband-header flex items-center justify-between">
                 <div class="flex items-center gap-2">
-                  <span class="nfc-icon text-sky-400 font-bold">📶</span>
+                  <span class="nfc-icon text-xs font-mono font-bold badge badge-blue">NFC</span>
                   <h4 class="text-sm font-bold text-slate-100">MIFARE DESFire EV3 Wristband Tap-to-Pay</h4>
                 </div>
                 <span data-testid="nfc-wristband-uid" class="badge badge-blue font-mono">
@@ -805,7 +809,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="wristband-telemetry grid grid-cols-2 gap-2 text-xs">
                 <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
                   <span class="label block text-slate-400">Offline Floor Limit:</span>
-                  <span class="val font-mono font-bold text-emerald-400">{offlineFloorLimitTry} TRY</span>
+                  <span class="val font-mono font-bold text-slate-100">{offlineFloorLimitTry} TRY</span>
                 </div>
                 <div class="telemetry-item p-2 bg-slate-900/80 rounded border border-slate-800">
                   <span class="label block text-slate-400">Zone Age Policy:</span>
@@ -834,7 +838,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <button
                     type="button"
                     data-testid="nfc-charge-folio-btn"
-                    class="btn btn-sm btn-book-slot"
+                    class="btn btn-sm btn-primary"
                     data-action="pos-settle-check"
                     data-check-id="CHK-101"
                     data-room="101"
@@ -845,15 +849,15 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                       onWristbandTap?.(wristbandUid);
                     }}
                   >
-                    💳 Charge to Room Folio (101)
+                    Charge to Room Folio (101)
                   </button>
                   <button
                     type="button"
                     data-testid="pos-print-fiscal-btn"
-                    class="btn btn-sm btn-action-fiscal"
+                    class="btn btn-sm btn-secondary"
                     onClick={onPrintFiscalReceipt}
                   >
-                    🧾 Print ÖKC Fiscal Slip
+                    Print ÖKC Fiscal Slip
                   </button>
                 </div>
               </div>
@@ -967,6 +971,12 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   : slaStatus === 'WARNING'
                     ? 'badge-amber'
                     : 'badge-red';
+              const slaBarColor =
+                slaStatus === 'ON_TIME'
+                  ? '#3E9C76'
+                  : slaStatus === 'WARNING'
+                    ? '#C2953A'
+                    : '#C25050';
               const pacingLabel = ticket.state === 'HOLD_COURSE' ? 'HOLD' : 'FIRED';
 
               return (
@@ -974,10 +984,11 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                   key={ticket.ticketId}
                   data-testid={`kds-ticket-${ticket.ticketId}`}
                   class={`kds-ticket-card state-${ticket.state.toLowerCase()}`}
+                  style={`background: #152A47; border: 1px solid #213B5E; border-top: 4px solid ${slaBarColor};`}
                 >
                   <div class="ticket-top flex items-center justify-between gap-2">
                     <span class="ticket-table font-bold text-slate-100">Table {ticket.tableNumber}</span>
-                    <span class="ticket-id font-mono text-xs text-sky-400">#{ticket.ticketId.slice(-6)}</span>
+                    <span class="ticket-id font-mono text-xs text-slate-400">#{ticket.ticketId.slice(-6)}</span>
                     {/* SLA countdown badge */}
                     <span
                       data-testid={`sla-badge-${ticket.ticketId}`}
@@ -991,7 +1002,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
 
                   <div class="ticket-state-pill flex items-center justify-between text-xs">
                     <span class="font-mono text-slate-300">Status: {ticket.state}</span>
-                    <span class={`badge font-mono ${pacingLabel === 'FIRED' ? 'badge-green' : 'badge-amber'}`}>
+                    <span class="badge font-mono">
                       {pacingLabel}
                     </span>
                   </div>
@@ -1002,10 +1013,10 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                         courseLabels[parseInt(new Decimal(it.courseIndex).minus(new Decimal(1)).toFixed(0), 10)] ??
                         'MAIN';
                       return (
-                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-1.5 bg-slate-900/80 rounded border border-slate-800">
+                        <div key={`item-${idx}`} class="ticket-item-row flex items-center justify-between p-1.5 rounded border" style="background: #0F2038; border-color: #213B5E;">
                           <div class="flex items-center gap-2">
-                            <span class="item-course-badge badge badge-blue font-mono">{courseName}</span>
-                            <span class="item-qty font-mono font-bold text-emerald-400">{it.quantity}x</span>
+                            <span class="item-course-badge badge font-mono">{courseName}</span>
+                            <span class="item-qty font-mono font-bold text-slate-100">{it.quantity}x</span>
                             <span class="item-name font-medium text-slate-100">{it.pluName}</span>
                           </div>
                           <span class="text-xs font-mono text-slate-400">{it.stationCode}</span>
@@ -1024,7 +1035,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
                       class="btn btn-primary btn-kds-bump w-full"
                       onClick={() => onBumpTicket?.(ticket.ticketId)}
                     >
-                      ✓ BUMP TICKET
+                      BUMP TICKET
                     </button>
                   </div>
                 </div>
@@ -1033,56 +1044,55 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
           )}
         </div>
 
-        {/* Live KDS Expediter Queue & Kitchen Tickets Section */}
+        {/* Live KDS Expediter Queue & Kitchen Tickets Compact Single-Row Status Ledger */}
         <section data-testid="kds-screen-live-tickets" class="kds-live-tickets-section">
-          <div data-testid="kds-live-tickets-section" class="space-y-3">
-            <div class="kds-live-tickets-header">
-              <h4 class="text-sm font-bold text-slate-100">
-                Live KDS Tickets &amp; Expediter Telemetry (Revision: {liveStore.revision})
+          <div data-testid="kds-live-tickets-section" class="space-y-2">
+            <div class="kds-live-tickets-header flex items-center justify-between">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Live KDS Status Ledger (Revision: {liveStore.revision})
               </h4>
               <span class="badge badge-tickets-count font-mono">{liveTickets.length} tickets on board</span>
             </div>
-            <div data-testid="kds-live-tickets-list" class="kds-live-tickets-grid">
+            <div data-testid="kds-live-tickets-list" class="flex flex-col gap-1.5">
               {liveTickets.map((tkt) => (
                 <div
                   key={tkt.ticketId}
-                  class={`kds-live-ticket-card status-${tkt.status.toLowerCase()}`}
+                  class={`kds-live-ticket-card status-${tkt.status.toLowerCase()} p-2 rounded border`}
+                  style="background: #152A47; border-color: #213B5E;"
                   data-testid={`live-ticket-${tkt.ticketId}`}
                 >
-                  <div data-testid={`live-kds-ticket-${tkt.ticketId}`} class="space-y-2">
-                    <div class="tkt-hdr flex flex-wrap items-center justify-between gap-2">
-                      <div class="flex items-center gap-2">
-                        <span class="tkt-id font-mono font-bold text-sky-400">#{tkt.ticketId}</span>
-                        <span class="tkt-tbl font-semibold text-slate-100">{tkt.tableCode}</span>
-                      </div>
-                      <span
-                        data-testid={`live-kds-status-${tkt.ticketId}`}
-                        class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}
-                      >
-                        {tkt.status}
-                      </span>
+                  <div data-testid={`live-kds-ticket-${tkt.ticketId}`} class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <span class="tkt-id font-mono font-bold text-slate-100">#{tkt.ticketId}</span>
+                      <span class="text-slate-400">·</span>
+                      <span class="tkt-tbl font-semibold text-slate-100">{tkt.tableCode}</span>
+                      <span class="text-slate-400">·</span>
+                      <span class="tkt-chk font-mono text-slate-400">Check: {tkt.checkId}</span>
+                      <span class="text-slate-400">·</span>
+                      <span class="tkt-station font-mono text-slate-400">{tkt.station} (Course #{tkt.courseNumber})</span>
                     </div>
-                    <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
-                      <span class="tkt-chk">Check: {tkt.checkId}</span>
-                      <span class="tkt-station">Station: {tkt.station}</span>
-                      <span class="badge tkt-course-badge">Course #{tkt.courseNumber}</span>
-                    </div>
-                    <div class="tkt-items-preview flex flex-wrap gap-1.5">
+                    <div class="tkt-items-preview flex flex-wrap items-center gap-1.5">
                       {tkt.items.map((it, idx) => (
                         <span key={it.itemId || `it-${idx}`} class="tkt-item-pill badge font-mono">
                           {it.quantity}x {it.name}
                         </span>
                       ))}
                     </div>
-                    <div class="pt-2 border-t border-slate-800">
+                    <div class="flex items-center gap-2">
+                      <span
+                        data-testid={`live-kds-status-${tkt.ticketId}`}
+                        class={`badge tkt-status-badge status-${tkt.status.toLowerCase()}`}
+                      >
+                        {tkt.status}
+                      </span>
                       <button
                         type="button"
-                        class="btn btn-sm btn-primary w-full"
+                        class="btn btn-sm btn-secondary"
                         data-action="kds-bump-ticket"
                         data-ticket-id={tkt.ticketId}
                         data-station={tkt.station}
                       >
-                        ✓ BUMP TICKET ({tkt.ticketId})
+                        Bump ({tkt.ticketId})
                       </button>
                     </div>
                   </div>
