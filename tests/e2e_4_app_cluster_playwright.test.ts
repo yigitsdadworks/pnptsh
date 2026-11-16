@@ -826,4 +826,110 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(guestStylesAndRuntime.panopteshUiType).toBe('object');
     expect(guestStylesAndRuntime.inspectorDrawerTag).toBe('details');
   });
+
+  // ===========================================================================
+  // Test 6 — Panoptesh Maritime Navy & Dark Navy Visual Token, Orphaned Selector
+  // & Right-Docked Drawer E2E Verification Across All 4 Ports (:4100–:4103)
+  // ===========================================================================
+  it('6. Test 6 — Panoptesh Maritime Navy & Dark Navy Visual Token, Orphaned Selector & Right-Docked Drawer E2E Verification', async () => {
+    const allowedNavyRgbSet = new Set([
+      'rgb(6, 13, 26)',   // #060D1A (--navy-950)
+      'rgb(10, 22, 40)',  // #0A1628 (--navy-900)
+      'rgb(15, 32, 56)',  // #0F2038 (--navy-850)
+      'rgb(21, 42, 71)',  // #152A47 (--navy-800)
+      'rgb(5, 11, 20)',   // #050B14 (Deepest Navy)
+    ]);
+
+    // 6A. Check PMS-01 + Drawer Overlay PMS-DRW-01 on App 1 (:4100)
+    await pagePortal.goto(`${cluster.urls.portal}/?screen=PMS-01&drawer=PMS-DRW-01`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    const portalDrawerAudit = await pagePortal.evaluate(() => {
+      const htmlLang = document.documentElement.getAttribute('lang');
+      const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+      const kpiPill = document.querySelector('.kpi-pill');
+      const filterPill = document.querySelector('.filter-pill');
+      const drawerOverlay = document.querySelector('.portal-contextual-drawer-overlay');
+
+      return {
+        htmlLang,
+        bodyBg,
+        kpiPillDisplay: kpiPill ? window.getComputedStyle(kpiPill).display : null,
+        kpiPillRadius: kpiPill ? window.getComputedStyle(kpiPill).borderRadius : '0px',
+        filterPillDisplay: filterPill ? window.getComputedStyle(filterPill).display : null,
+        filterPillBg: filterPill ? window.getComputedStyle(filterPill).backgroundColor : null,
+        drawerPosition: drawerOverlay ? window.getComputedStyle(drawerOverlay).position : null,
+        drawerRight: drawerOverlay ? window.getComputedStyle(drawerOverlay).right : null,
+      };
+    });
+
+    expect(portalDrawerAudit.htmlLang).toBe('en');
+    expect(allowedNavyRgbSet.has(portalDrawerAudit.bodyBg)).toBe(true);
+    expect(['inline-flex', 'flex', 'block']).toContain(portalDrawerAudit.kpiPillDisplay);
+    expect(portalDrawerAudit.kpiPillRadius).not.toBe('0px');
+    expect(['inline-flex', 'flex', 'block']).toContain(portalDrawerAudit.filterPillDisplay);
+    expect(portalDrawerAudit.filterPillBg).not.toBe('rgb(255, 255, 255)');
+    expect(portalDrawerAudit.drawerPosition).toBe('fixed');
+    expect(portalDrawerAudit.drawerRight).toBe('0px');
+
+    // 6B. Check EXEC-01 (.widgets-grid-18) and EXEC-01A KPI grid on App 1 (:4100)
+    await pagePortal.goto(`${cluster.urls.portal}/?screen=EXEC-01`, {
+      waitUntil: 'domcontentloaded',
+    });
+    const exec01GridDisplay = await pagePortal.evaluate(() => {
+      const grid = document.querySelector('.widgets-grid-18');
+      return grid ? window.getComputedStyle(grid).display : null;
+    });
+    expect(exec01GridDisplay).toBe('grid');
+
+    await pagePortal.goto(`${cluster.urls.portal}/?screen=EXEC-01A`, {
+      waitUntil: 'domcontentloaded',
+    });
+    const exec01aHeroGridDisplay = await pagePortal.evaluate(() => {
+      const grid =
+        document.querySelector('[data-testid="exec-01a-flash-dashboard"] .grid') ??
+        document.querySelector('.grid');
+      return grid ? window.getComputedStyle(grid).display : null;
+    });
+    expect(exec01aHeroGridDisplay).toBe('grid');
+
+    // 6C. Check App 2 (:4101 POS), App 3 (:4102 Staff Mobile PWA /pool-plant), and App 4 (:4103 SuperApp)
+    await Promise.all([
+      pagePosKds.goto(`${cluster.urls.posKds}/pos`, { waitUntil: 'domcontentloaded' }),
+      pageStaffPwa.goto(`${cluster.urls.staffPwa}/pool-plant`, { waitUntil: 'domcontentloaded' }),
+      pageGuestSuperApp.goto(`${cluster.urls.guestSuperApp}/general-assembly`, {
+        waitUntil: 'domcontentloaded',
+      }),
+    ]);
+
+    const [posBodyBg, staffPoolAudit, guestAssemblyAudit] = await Promise.all([
+      pagePosKds.evaluate(() => window.getComputedStyle(document.body).backgroundColor),
+      pageStaffPwa.evaluate(() => {
+        const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+        const shell =
+          document.querySelector('.staff-pwa-shell') ??
+          document.querySelector('.staff-mobile-container') ??
+          document.querySelector('main');
+        const shellMaxWidth = shell ? window.getComputedStyle(shell).maxWidth : null;
+        return { bodyBg, shellMaxWidth };
+      }),
+      pageGuestSuperApp.evaluate(() => {
+        const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+        const bodyBgImage = window.getComputedStyle(document.body).backgroundImage;
+        const heroGrid = document.querySelector('.hero-metrics-grid');
+        const heroGridDisplay = heroGrid ? window.getComputedStyle(heroGrid).display : null;
+        const hasAssemblyHeading = document.body.innerText.includes('Genel Kurul Voting');
+        return { bodyBg, bodyBgImage, heroGridDisplay, hasAssemblyHeading };
+      }),
+    ]);
+
+    expect(allowedNavyRgbSet.has(posBodyBg)).toBe(true);
+    expect(allowedNavyRgbSet.has(staffPoolAudit.bodyBg)).toBe(true);
+    expect(staffPoolAudit.shellMaxWidth).toBe('560px');
+    expect(allowedNavyRgbSet.has(guestAssemblyAudit.bodyBg)).toBe(true);
+    expect(guestAssemblyAudit.bodyBgImage).toBe('none');
+    expect(guestAssemblyAudit.heroGridDisplay).toBe('grid');
+    expect(guestAssemblyAudit.hasAssemblyHeading).toBe(true);
+  });
 });
