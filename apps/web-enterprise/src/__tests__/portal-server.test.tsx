@@ -532,6 +532,72 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(data.error).toBe('SGK_PRE_SHIFT_GATE_BLOCKED');
     });
 
+    it('POST /api/session/switch-badge performs PBKDF2-SHA256 & HMAC-SHA256 cryptographic verification and rejects 0000 / INVALID_PIN with 401', async () => {
+      // 1. Valid canonical staff member (ACTOR-FO-CASHIER-01, PIN 1234)
+      const validRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+          pinCode: '1234',
+          stationId: 'STATION-FO-01',
+        }),
+      });
+      expect(validRes.status).toBe(200);
+      const validData = (await validRes.json()) as SwitchBadgeResponse;
+      expect(validData.ok).toBe(true);
+      expect(validData.authenticated).toBe(true);
+      expect(validData.actorId).toBe('ACTOR-FO-CASHIER-01');
+      expect(validData.roleCode).toBe('FRONT_DESK_CASHIER');
+      expect(validData.stationId).toBe('STATION-FO-01');
+      expect(validData.authMethod).toBe('PBKDF2_SHA256_PIN_AND_BADGE');
+      expect(validData.sessionSignatureVerified).toBe(true);
+      expect(validData.allowedVknIds).toContain('9990001111');
+
+      const setCookie = validRes.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain('panoptesh_session=');
+      expect(setCookie).toContain('.');
+
+      // 2. Reject '0000' with 401 Unauthorized
+      const badZeroRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+          pinCode: '0000',
+        }),
+      });
+      expect(badZeroRes.status).toBe(401);
+      const badZeroData = (await badZeroRes.json()) as SwitchBadgeResponse;
+      expect(badZeroData.ok).toBe(false);
+      expect(badZeroData.authenticated).toBe(false);
+
+      // 3. Reject 'INVALID_PIN' with 401 Unauthorized
+      const invalidPinRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+          pinCode: 'INVALID_PIN',
+        }),
+      });
+      expect(invalidPinRes.status).toBe(401);
+      const invalidPinData = (await invalidPinRes.json()) as SwitchBadgeResponse;
+      expect(invalidPinData.ok).toBe(false);
+      expect(invalidPinData.authenticated).toBe(false);
+
+      // 4. Verify /documents/pdf-download streams binary PDF with WINANSI_TR_ISO8859_9_DIFFERENCES
+      const pdfRes = await fetch(`${baseUrl}/documents/pdf-download?type=FOLIO_INVOICE&window=1&vkn=9990001111`);
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+      const pdfText = await pdfRes.text();
+      expect(pdfText).toContain('%PDF-1.4');
+      expect(pdfText).toContain('/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla');
+    });
+
     it('POST /api/screen-action executes live RPC mutation for PMS-01 (Tape Chart) and emits SCREEN_ACTION_EXECUTED event', async () => {
       const payload = {
         screenCode: 'PMS-01',

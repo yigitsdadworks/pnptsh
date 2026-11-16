@@ -376,4 +376,93 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(profileBody.arrival['guestName']).toBe('Ali & Zeynep Kaya');
     expect(profileBody.arrival['vipTier']).toBe('VIP_PLATINUM');
   });
+
+  // ===========================================================================
+  // 5. Wave 57-A: GET /documents/pdf-download & ?format=pdf Binary PDF Streaming
+  // ===========================================================================
+  it('5. GET /documents/pdf-download?type=FOLIO_INVOICE&window=1 returns HTTP 200 with content-type: application/pdf, Turkish /Differences encoding, and live folio charges', async () => {
+    // Post a live folio split/transfer charge first so live charges are reflected
+    await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/folio-split-transfer',
+      headers: { 'x-tenant-id': tenantId },
+      body: {
+        folioId: 'FOL-001',
+        sourceWindow: 1,
+        targetWindow: 2,
+        amountTry: '1200.00',
+        splitPercent: 50,
+        description: 'Şifa Termal A.Ş. Balneoterapi Kür Paketi - Prof. Dr. İrem Çelik',
+      },
+    });
+
+    let streamedChunk: Buffer | undefined;
+    const pdfRes = await gateway.handleRequest(
+      {
+        method: 'GET',
+        path: '/documents/pdf-download?type=FOLIO_INVOICE&window=1&vkn=9990001111&id=FOL-001',
+        headers: { 'x-tenant-id': tenantId },
+      },
+      {
+        end: (chunk) => {
+          if (Buffer.isBuffer(chunk)) {
+            streamedChunk = chunk;
+          }
+        },
+      },
+    );
+
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toBe('application/pdf');
+    expect(pdfRes.headers['Content-Type']).toBe('application/pdf');
+    expect(pdfRes.headers['X-Panoptesh-Pdf-Encoding']).toBe('WINANSI_TR_ISO8859_9_DIFFERENCES');
+    expect(pdfRes.headers['X-Panoptesh-Pdf-Sha256']).toMatch(/^[0-9a-f]{64}$/);
+    expect(pdfRes.headers['Content-Disposition']).toContain('inline; filename="');
+
+    const pdfBuf = pdfRes.body as Buffer;
+    expect(Buffer.isBuffer(pdfBuf)).toBe(true);
+    expect(streamedChunk).toBeDefined();
+    expect(streamedChunk?.equals(pdfBuf)).toBe(true);
+
+    const pdfText = pdfBuf.toString('utf8');
+    expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true);
+    expect(pdfText).toContain('/BaseEncoding /WinAnsiEncoding');
+    expect(pdfText).toContain(
+      '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla',
+    );
+    // Live folio balance after 600.00 TRY transfer out of 8500.00 TRY = 7900.00 TRY
+    expect(pdfText).toContain('7900.00');
+    expect(pdfText).toContain('Şifa Termal A.Ş. Balneoterapi Kür Paketi');
+    expect(pdfText).toContain('Prof. Dr. İrem Çelik');
+
+    // Also verify ?format=pdf on /documents/ubl-tr-invoice, /documents/gider-pusulasi-041, and /documents/devremulk-cayma-pack
+    const ublPdfRes = await gateway.handleRequest({
+      method: 'GET',
+      path: '/documents/ubl-tr-invoice?format=pdf&window=1',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(ublPdfRes.status).toBe(200);
+    expect(ublPdfRes.headers['content-type']).toBe('application/pdf');
+    expect(Buffer.isBuffer(ublPdfRes.body)).toBe(true);
+    expect((ublPdfRes.body as Buffer).toString('utf8').startsWith('%PDF-1.4')).toBe(true);
+
+    const gpPdfRes = await gateway.handleRequest({
+      method: 'GET',
+      path: '/documents/gider-pusulasi-041?format=pdf&window=1',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(gpPdfRes.status).toBe(200);
+    expect(gpPdfRes.headers['content-type']).toBe('application/pdf');
+    expect((gpPdfRes.body as Buffer).toString('utf8')).toContain('GIDER_PUSULASI_041');
+
+    const caymaPdfRes = await gateway.handleRequest({
+      method: 'GET',
+      path: '/documents/devremulk-cayma-pack?format=pdf&window=1',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(caymaPdfRes.status).toBe(200);
+    expect(caymaPdfRes.headers['content-type']).toBe('application/pdf');
+    expect((caymaPdfRes.body as Buffer).toString('utf8')).toContain('CAYMA_FORM');
+  });
 });

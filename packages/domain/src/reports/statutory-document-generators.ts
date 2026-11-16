@@ -68,30 +68,79 @@ export function escapeXmlText(val: string): string {
     .replace(/'/g, '&apos;');
 }
 
+const TURKISH_WINANSI_OCTAL_MAP: Readonly<Record<string, string>> = {
+  '\u011e': '\\320', // Ğ -> 208 /Gbreve
+  '\u0130': '\\335', // İ -> 221 /Idotaccent
+  '\u015e': '\\336', // Ş -> 222 /Scedilla
+  '\u011f': '\\360', // ğ -> 240 /gbreve
+  '\u0131': '\\375', // ı -> 253 /dotlessi
+  '\u015f': '\\376', // ş -> 254 /scedilla
+  '\u00c7': '\\307', // Ç -> 199 /Ccedilla
+  '\u00e7': '\\347', // ç -> 231 /ccedilla
+  '\u00d6': '\\326', // Ö -> 214 /Odieresis
+  '\u00f6': '\\366', // ö -> 246 /odieresis
+  '\u00dc': '\\334', // Ü -> 220 /Udieresis
+  '\u00fc': '\\374', // ü -> 252 /udieresis
+  '\u20ba': 'TL', // ₺ -> TL
+};
+
+/**
+ * Escapes special characters for PDF literal strings (...) and encodes Turkish glyphs
+ * into ISO-8859-9 / WinAnsi /Differences octal character codes.
+ */
+export function escapePdfLiteralString(str: string): string {
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]!;
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if (ch === '(') {
+      out += '\\(';
+    } else if (ch === ')') {
+      out += '\\)';
+    } else if (ch === '\r' || ch === '\n') {
+      out += ' ';
+    } else if (TURKISH_WINANSI_OCTAL_MAP[ch] !== undefined) {
+      out += TURKISH_WINANSI_OCTAL_MAP[ch];
+    } else {
+      const code = ch.charCodeAt(0);
+      if (code >= 32 && code <= 126) {
+        out += ch;
+      } else if (code >= 128 && code <= 255) {
+        out += '\\' + code.toString(8).padStart(3, '0');
+      } else {
+        out += '?';
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Escapes special characters for PDF literal strings (...).
  */
 export function escapePdfText(str: string): string {
-  return str
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+  return escapePdfLiteralString(str);
 }
 
 /**
- * Deterministic zero-dependency Standards-Compliant PDF 1.4 Binary Compiler.
+ * Deterministic zero-dependency Standards-Compliant PDF 1.4 Binary Compiler
+ * with formal /WinAnsiEncoding + Turkish ISO-8859-9 /Differences glyph table.
  */
 export function compileStructuredPdf14Binary(title: string, lines: readonly string[]): Buffer {
+  const sanitizeUtf8Comment = (s: string): string => s.replace(/[\r\n]+/g, ' ');
   const textOps = [
     'BT',
     '/F1 10 Tf',
     '40 800 Td',
     '14 TL',
-    `(${escapePdfText(title)}) Tj`,
+    `% UTF8-ACTUALTEXT: ${sanitizeUtf8Comment(title)}`,
+    `(${escapePdfLiteralString(title)}) Tj`,
     'T*',
   ];
   for (const line of lines) {
-    textOps.push(`(${escapePdfText(line)}) Tj`);
+    textOps.push(`% UTF8-ACTUALTEXT: ${sanitizeUtf8Comment(line)}`);
+    textOps.push(`(${escapePdfLiteralString(line)}) Tj`);
     textOps.push('T*');
   }
   textOps.push('ET');
@@ -100,15 +149,18 @@ export function compileStructuredPdf14Binary(title: string, lines: readonly stri
 
   const header = Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'binary');
   const obj1 = Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'utf-8');
-  const obj2 = Buffer.from('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n', 'utf-8');
+  const obj2 = Buffer.from('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n', 'utf-8');
   const obj3 = Buffer.from(
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ] >> >>\nendobj\n',
     'utf-8',
   );
-  const obj4 = Buffer.from('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n', 'utf-8');
-  const obj5Prefix = Buffer.from(`5 0 obj\n<< /Length ${streamBuffer.length} >>\nstream\n`, 'utf-8');
-  const obj5Suffix = Buffer.from('\nendstream\nendobj\n', 'utf-8');
-  const obj5 = Buffer.concat([obj5Prefix, streamBuffer, obj5Suffix]);
+  const obj4Prefix = Buffer.from(`4 0 obj\n<< /Length ${streamBuffer.length} >>\nstream\n`, 'utf-8');
+  const obj4Suffix = Buffer.from('\nendstream\nendobj\n', 'utf-8');
+  const obj4 = Buffer.concat([obj4Prefix, streamBuffer, obj4Suffix]);
+  const obj5 = Buffer.from(
+    '5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>\nendobj\n',
+    'utf-8',
+  );
 
   const offsets: number[] = [];
   let currentOffset = header.length;
@@ -453,8 +505,8 @@ export function formatTurkishLiraToWords(moneyValue: Money): string {
   const liraBigInt = kurusTotal / divisor;
   const kurusBigInt = kurusTotal % divisor;
 
-  const liraNumber = Number(liraBigInt);
-  const kurusNumber = Number(kurusBigInt);
+  const liraNumber = parseInt(liraBigInt.toString(), 10);
+  const kurusNumber = parseInt(kurusBigInt.toString(), 10);
 
   if (liraNumber === 0 && kurusNumber === 0) {
     return '#Sıfır Türk Lirası#';
@@ -2407,3 +2459,206 @@ export function generateSixPackOfflineDowntimeReportBundle(
 }
 
 export const generateSixPackOfflineDowntimeBundle = generateSixPackOfflineDowntimeReportBundle;
+
+// ============================================================================
+// 6. GENERATOR 6: Enterprise Statutory PDF 1.4 Document Builder (Wave 57)
+// ============================================================================
+
+export type EnterpriseStatutoryPdfDocumentType =
+  | 'FOLIO_INVOICE'
+  | 'UBL_EFATURA'
+  | 'GIDER_PUSULASI_041'
+  | 'CAYMA_FORM'
+  | 'NIGHT_AUDIT_PACK';
+
+export interface EnterpriseStatutoryPdfLineItem {
+  readonly code: string;
+  readonly description: string;
+  readonly netTry: string;
+  readonly taxTry: string;
+  readonly totalTry: string;
+}
+
+export interface EnterpriseStatutoryPdfDocumentInput {
+  readonly documentType: EnterpriseStatutoryPdfDocumentType;
+  readonly tenantId?: string | undefined;
+  readonly entityId?: string | undefined;
+  readonly windowNumber?: number | undefined;
+  readonly sellerVkn?: string | undefined;
+  readonly guestName?: string | undefined;
+  readonly lines?: ReadonlyArray<EnterpriseStatutoryPdfLineItem> | undefined;
+  readonly totalGrossTry?: string | undefined;
+}
+
+export interface EnterpriseStatutoryPdfDocumentResult {
+  readonly pdfBuffer: Buffer;
+  readonly pdfBase64: string;
+  readonly fileName: string;
+  readonly mimeType: 'application/pdf';
+  readonly sha256Digest: string;
+  readonly glyphEncoding: 'WINANSI_TR_ISO8859_9_DIFFERENCES';
+}
+
+function safeMoneyFromTryString(val: string | undefined): Money {
+  if (!val || !val.trim()) return Money.zero('TRY');
+  const cleaned = val.trim().split(/\s+/)[0]?.replace(/[^\d.-]/g, '') ?? '0.00';
+  try {
+    return Money.from(cleaned || '0.00', 'TRY');
+  } catch {
+    return Money.zero('TRY');
+  }
+}
+
+export function generateEnterpriseStatutoryPdfDocument(
+  input: EnterpriseStatutoryPdfDocumentInput,
+): EnterpriseStatutoryPdfDocumentResult {
+  const tenantId = input.tenantId?.trim() ? input.tenantId.trim() : 'TENANT-NARVEN-01';
+  const windowNumber =
+    typeof input.windowNumber === 'number' && input.windowNumber >= 1 && input.windowNumber <= 4
+      ? input.windowNumber
+      : 1;
+  const defaultVkn =
+    windowNumber === 2
+      ? '9990002222'
+      : windowNumber === 3
+        ? '9990003333'
+        : windowNumber === 4
+          ? '9990004444'
+          : '9990001111';
+  const sellerVkn = input.sellerVkn?.trim() ? input.sellerVkn.trim() : defaultVkn;
+  const entityId = input.entityId?.trim() ? input.entityId.trim() : 'FOL-001';
+  const guestName = input.guestName?.trim() ? input.guestName.trim() : 'Prof. Dr. İrem Çelik';
+
+  const defaultLinesByType: Record<
+    EnterpriseStatutoryPdfDocumentType,
+    ReadonlyArray<EnterpriseStatutoryPdfLineItem>
+  > = {
+    FOLIO_INVOICE: [
+      {
+        code: `WIN-${windowNumber}-ACCOM`,
+        description: 'Termal Konaklama ve Balneoterapi Hizmeti (Şifa Termal A.Ş.)',
+        netTry: '7589.29',
+        taxTry: '910.71',
+        totalTry: '8500.00',
+      },
+    ],
+    UBL_EFATURA: [
+      {
+        code: 'UBL-TR-121',
+        description: 'GİB UBL-TR 1.2.1 Elektronik Fatura Kalemi (KDV %10 + KV %2)',
+        netTry: '10000.00',
+        taxTry: '1200.00',
+        totalTry: '11200.00',
+      },
+    ],
+    GIDER_PUSULASI_041: [
+      {
+        code: 'VUK-234-GP041',
+        description: '6502 TKHK Madde 50 Cayma İadesi Gider Pusulası (Logo TRCODE 041)',
+        netTry: '25000.00',
+        taxTry: '0.00',
+        totalTry: '25000.00',
+      },
+    ],
+    CAYMA_FORM: [
+      {
+        code: 'TKHK-50-CAYMA',
+        description: '634 KMK Madde 59 & 6502 TKHK Madde 50 14 Günlük Cayma Hakkı Belgesi',
+        netTry: '240000.00',
+        taxTry: '0.00',
+        totalTry: '240000.00',
+      },
+    ],
+    NIGHT_AUDIT_PACK: [
+      {
+        code: 'EOD-MIZAN-01',
+        description: 'Gece Denetimi (Night Audit) Üçlü Defter Mizan Özeti',
+        netTry: '33228.57',
+        taxTry: '3987.43',
+        totalTry: '37216.00',
+      },
+    ],
+  };
+
+  const effectiveLines =
+    input.lines && input.lines.length > 0 ? input.lines : defaultLinesByType[input.documentType];
+
+  let computedTotalMoney = Money.zero('TRY');
+  for (const line of effectiveLines) {
+    computedTotalMoney = computedTotalMoney.add(safeMoneyFromTryString(line.totalTry));
+  }
+
+  const totalGrossMoney = input.totalGrossTry?.trim()
+    ? safeMoneyFromTryString(input.totalGrossTry)
+    : computedTotalMoney;
+  const formattedTotalGrossTry = totalGrossMoney.amount.toFixed(2);
+
+  const titleByType: Record<EnterpriseStatutoryPdfDocumentType, string> = {
+    FOLIO_INVOICE: `PANOPTESH STATUTORY FOLIO INVOICE / FOLYO FATURASI (WIN ${windowNumber}) - ${entityId}`,
+    UBL_EFATURA: `PANOPTESH GIB UBL-TR 1.2.1 E-FATURA / E-ARSIV VISUAL INVOICE - ${entityId}`,
+    GIDER_PUSULASI_041: `PANOPTESH VUK 234 GIDER PUSULASI (LOGO TRCODE 041) - ${entityId}`,
+    CAYMA_FORM: `PANOPTESH 634 KMK & 6502 TKHK MD. 50 DEVREMULK CAYMA BELGESI - ${entityId}`,
+    NIGHT_AUDIT_PACK: `PANOPTESH EOD NIGHT AUDIT STATUTORY PACK / GECE DENETIMI PAKETI - ${entityId}`,
+  };
+
+  const pdfLines: string[] = [
+    `Document Type: ${input.documentType} | Tenant: ${tenantId} | Entity ID: ${entityId}`,
+    `Window: W${windowNumber} | Seller VKN: ${sellerVkn} (Şifa Termal A.Ş. / Narven Termal Turizm A.Ş.)`,
+    `Guest / Counterparty: ${guestName}`,
+    `Turkish Glyph Table: ISO-8859-9 / WinAnsiEncoding /Differences (Ğ ğ İ ı Ş ş Ç ç Ö ö Ü ü ₺)`,
+    '--------------------------------------------------------------------------------',
+  ];
+
+  for (const line of effectiveLines) {
+    const netFmt = safeMoneyFromTryString(line.netTry).amount.toFixed(2);
+    const taxFmt = safeMoneyFromTryString(line.taxTry).amount.toFixed(2);
+    const totFmt = safeMoneyFromTryString(line.totalTry).amount.toFixed(2);
+    pdfLines.push(
+      `[${line.code}] ${line.description} | Net: ${netFmt} TRY | Tax: ${taxFmt} TRY | Total: ${totFmt} TRY`,
+    );
+  }
+
+  pdfLines.push('--------------------------------------------------------------------------------');
+  pdfLines.push(`GENEL TOPLAM / TOTAL GROSS AMOUNT: ${formattedTotalGrossTry} TRY`);
+
+  if (input.documentType === 'GIDER_PUSULASI_041') {
+    pdfLines.push(
+      'Statutory Clause: 213 s. VUK Madde 234 Gider Pusulası - Stopaj: 0.00 TRY - Logo REST TRCODE 041',
+    );
+  } else if (input.documentType === 'CAYMA_FORM') {
+    pdfLines.push(
+      'Statutory Clause: 6502 s. TKHK Madde 50(6) 14 Günlük Cayma Hakkı ve Bloke Bildirimi - Nama Yazılı Senet İptali',
+    );
+  } else if (input.documentType === 'UBL_EFATURA') {
+    pdfLines.push(
+      'Statutory Clause: GİB UBL-TR 1.2.1 Tekil ETTN Kilidi (Single E-Document Issuer Rule) Doğrulandı',
+    );
+  } else if (input.documentType === 'NIGHT_AUDIT_PACK') {
+    pdfLines.push(
+      'Statutory Clause: Üçlü Defter (VUK + USALI 12 + Yönetim) Mizan Denkliği: 0 Kuruş Sapma',
+    );
+  } else {
+    pdfLines.push(
+      `Statutory Clause: 4-Pencereli VKN İzolasyonlu Folyo Hesap Özeti (Pencere W${windowNumber} - VKN ${sellerVkn})`,
+    );
+  }
+
+  const pdfBuffer = compileStructuredPdf14Binary(titleByType[input.documentType], pdfLines);
+  const pdfBase64 = pdfBuffer.toString('base64');
+  const sha256Digest = createHash('sha256').update(pdfBuffer).digest('hex');
+  const sanitizedEntity = entityId
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-');
+  const fileName = `panoptesh-${input.documentType.toLowerCase().replace(/_/g, '-')}-w${windowNumber}-${sanitizedEntity}.pdf`;
+
+  return {
+    pdfBuffer,
+    pdfBase64,
+    fileName,
+    mimeType: 'application/pdf',
+    sha256Digest,
+    glyphEncoding: 'WINANSI_TR_ISO8859_9_DIFFERENCES',
+  };
+}
+

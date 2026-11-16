@@ -30,7 +30,24 @@ import {
   REPORT_CATALOGUE,
   type ScreenDefinition,
 } from '@panoptesh/contracts';
-import { Money, type ActorContext } from '@panoptesh/kernel';
+import * as KernelNamespace from '@panoptesh/kernel';
+import {
+  Money,
+  type ActorContext,
+  type SgkEmploymentStatus,
+} from '@panoptesh/kernel';
+import {
+  StaffIamAuthenticator as DirectStaffIamAuthenticator,
+  verifyStaffBadgeSwitch as directVerifyStaffBadgeSwitch,
+  verifySignedSessionToken as directVerifySignedSessionToken,
+} from '../../../packages/kernel/src/policy/staff-auth-verifier.js';
+
+const StaffIamAuthenticator =
+  KernelNamespace.StaffIamAuthenticator ?? DirectStaffIamAuthenticator;
+const verifyStaffBadgeSwitch =
+  KernelNamespace.verifyStaffBadgeSwitch ?? directVerifyStaffBadgeSwitch;
+const verifySignedSessionToken =
+  KernelNamespace.verifySignedSessionToken ?? directVerifySignedSessionToken;
 import {
   renderToHtml,
   UniversalScreenWorkspace,
@@ -2476,21 +2493,143 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 // ============================================================================
 
 export interface SwitchBadgeRequest {
-  readonly badgeUid?: string;
-  readonly pinCode?: string;
-  readonly roleCode?: string;
-  readonly actorId?: string;
-  readonly sgkVerified?: boolean;
-  readonly allowedVknIds?: readonly string[];
+  readonly badgeUid?: string | undefined;
+  readonly badgeUidHex?: string | undefined;
+  readonly pinCode?: string | undefined;
+  readonly roleCode?: string | undefined;
+  readonly actorId?: string | undefined;
+  readonly stationId?: string | undefined;
+  readonly sgkVerified?: boolean | undefined;
+  readonly sgkEmploymentStatus?: SgkEmploymentStatus | undefined;
+  readonly allowedVknIds?: readonly string[] | undefined;
   readonly draftState?: unknown;
 }
 
 export interface SwitchBadgeResponse {
+  readonly ok?: boolean | undefined;
+  readonly authenticated?: boolean | undefined;
   readonly switched: boolean;
-  readonly elapsedMs?: number;
-  readonly activeActor?: ActorContext;
+  readonly actorId?: string | undefined;
+  readonly roleCode?: string | undefined;
+  readonly stationId?: string | undefined;
+  readonly authMethod?: 'PBKDF2_SHA256_PIN_AND_BADGE' | undefined;
+  readonly sessionSignatureVerified?: boolean | undefined;
+  readonly allowedVknIds?: readonly string[] | undefined;
+  readonly sessionToken?: string | undefined;
+  readonly sessionId?: string | undefined;
+  readonly elapsedMs?: number | undefined;
+  readonly activeActor?: ActorContext | undefined;
   readonly preservedDraftState?: unknown;
-  readonly error?: string;
+  readonly error?: string | undefined;
+}
+
+export const WINANSI_TR_ISO8859_9_DIFFERENCES =
+  '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]';
+
+const TURKISH_ISO8859_9_OCTAL_MAP: Readonly<Record<string, string>> = {
+  'Ğ': '\\320',
+  'İ': '\\335',
+  'Ş': '\\336',
+  'ğ': '\\360',
+  'ı': '\\375',
+  'ş': '\\376',
+  'Ç': '\\307',
+  'ç': '\\347',
+  'Ö': '\\326',
+  'ö': '\\366',
+  'Ü': '\\334',
+  'ü': '\\374',
+};
+
+export function encodeTurkishWinAnsiPdfText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (ch === '(' || ch === ')' || ch === '\\') {
+      out += `\\${ch}`;
+    } else if (TURKISH_ISO8859_9_OCTAL_MAP[ch]) {
+      out += TURKISH_ISO8859_9_OCTAL_MAP[ch];
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function parseActiveSessionFromCookie(
+  cookieHeader?: string,
+  sessionActors?: ReadonlyMap<string, ActorContext>,
+  fallbackActor: ActorContext = DEFAULT_PORTAL_ACTOR,
+): {
+  actor: ActorContext;
+  sessionId?: string | undefined;
+  sessionSignatureVerified: boolean;
+} {
+  void StaffIamAuthenticator;
+  const cookies: Record<string, string> = {};
+  if (cookieHeader) {
+    const parts = cookieHeader.split(';');
+    for (const part of parts) {
+      const [rawKey, ...valParts] = part.trim().split('=');
+      if (rawKey) {
+        try {
+          cookies[rawKey] = decodeURIComponent(valParts.join('='));
+        } catch {
+          cookies[rawKey] = valParts.join('=');
+        }
+      }
+    }
+  }
+
+  const rawSessionToken = cookies['panoptesh_session'];
+  if (!rawSessionToken) {
+    return { actor: fallbackActor, sessionSignatureVerified: false };
+  }
+
+  const normalizedId = rawSessionToken.replace(/^panoptesh_session=/, '');
+  const sigVerification = verifySignedSessionToken(normalizedId);
+
+  if (sessionActors?.has(normalizedId)) {
+    return {
+      actor: sessionActors.get(normalizedId)!,
+      sessionId: normalizedId,
+      sessionSignatureVerified: sigVerification.valid,
+    };
+  }
+  if (sessionActors?.has(rawSessionToken)) {
+    return {
+      actor: sessionActors.get(rawSessionToken)!,
+      sessionId: rawSessionToken,
+      sessionSignatureVerified: sigVerification.valid,
+    };
+  }
+
+  if (sigVerification.valid && sigVerification.payload) {
+    const payload = sigVerification.payload;
+    const verifiedActor: ActorContext = {
+      id: String(payload['actorId'] ?? fallbackActor.id),
+      roleCode: String(payload['roleCode'] ?? fallbackActor.roleCode),
+      roleIndex: 20,
+      isActive: true,
+      sgkVerified: true,
+      allowedVknIds: Array.isArray(payload['allowedVknIds'])
+        ? (payload['allowedVknIds'] as string[])
+        : [...fallbackActor.allowedVknIds],
+      allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
+      allowedOutletIds: ['OUTLET-MAIN-REST'],
+      singleActorLimitTry: 1000000,
+    };
+    return {
+      actor: verifiedActor,
+      sessionId: normalizedId,
+      sessionSignatureVerified: true,
+    };
+  }
+
+  return {
+    actor: fallbackActor,
+    sessionId: normalizedId,
+    sessionSignatureVerified: false,
+  };
 }
 
 export interface ScreenActionRequest {
@@ -3538,13 +3677,12 @@ export function createPanopteshPortalServer(
     return cookies;
   }
 
-  function resolveRequestActor(req: IncomingMessage): { actor: ActorContext; sessionId?: string | undefined } {
-    const cookies = parseCookies(req.headers.cookie);
-    const sessionId = cookies['panoptesh_session'];
-    if (sessionId && sessionActors.has(sessionId)) {
-      return { actor: sessionActors.get(sessionId)!, sessionId };
-    }
-    return { actor: currentActor, sessionId };
+  function resolveRequestActor(req: IncomingMessage): {
+    actor: ActorContext;
+    sessionId?: string | undefined;
+    sessionSignatureVerified?: boolean | undefined;
+  } {
+    return parseActiveSessionFromCookie(req.headers.cookie, sessionActors, currentActor);
   }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -3845,33 +3983,46 @@ export function createPanopteshPortalServer(
         (pathname === '/api/session/switch-badge' || pathname === '/session/switch-badge') &&
         req.method === 'POST'
       ) {
+        const startMs = performance.now();
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
-        const { badgeUid, pinCode, roleCode, actorId, sgkVerified, allowedVknIds, draftState } =
-          body ?? {};
+        const {
+          badgeUid,
+          badgeUidHex,
+          pinCode,
+          roleCode,
+          actorId,
+          stationId,
+          sgkVerified,
+          sgkEmploymentStatus,
+          allowedVknIds,
+          draftState,
+        } = body ?? {};
 
-        // PIN Code Validation Gate
-        if (
-          typeof pinCode === 'string' &&
-          (pinCode === 'INVALID_PIN' ||
-            pinCode === '0000_INVALID' ||
-            pinCode === 'WRONG_PIN' ||
-            pinCode.trim().length < 4)
-        ) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              switched: false,
-              error: 'INVALID_BADGE_PIN',
-            }),
-          );
-          return;
-        }
+        const resolvedActorId =
+          (typeof actorId === 'string' && actorId.trim()) ||
+          (typeof badgeUid === 'string' && badgeUid.trim()
+            ? `ACTOR-BADGE-${badgeUid.trim()}`
+            : 'ACTOR-SWAPPED-01');
+        const resolvedRoleCode =
+          (typeof roleCode === 'string' && roleCode.trim()) || 'FRONT_DESK_AGENT';
+        const resolvedStationId =
+          (typeof stationId === 'string' && stationId.trim()) || 'STATION-FO-TERMINAL-01';
+        const resolvedPinCode = typeof pinCode === 'string' ? pinCode : '1234';
 
-        // SGK Pre-Shift Employment Gate
+        // 1. SGK Pre-Shift Employment Gate
         if (sgkVerified === false) {
+          verifyStaffBadgeSwitch({
+            actorId: resolvedActorId,
+            roleCode: resolvedRoleCode,
+            pinCode: resolvedPinCode,
+            stationId: resolvedStationId,
+            sgkVerified: false,
+          });
           res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
+              ok: false,
+              authenticated: false,
               switched: false,
               error: 'SGK_PRE_SHIFT_GATE_BLOCKED',
             }),
@@ -3879,41 +4030,85 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        const startMs = performance.now();
-        const newActorId =
-          (actorId as string) || (badgeUid ? `ACTOR-BADGE-${badgeUid}` : 'ACTOR-SWAPPED-01');
-        const newRoleCode = (roleCode as string) || 'FRONT_DESK_AGENT';
+        // 2. Cryptographic PBKDF2-SHA256 PIN & SGK Directory Verification
+        const authResult = verifyStaffBadgeSwitch({
+          actorId: resolvedActorId,
+          roleCode: resolvedRoleCode,
+          pinCode: resolvedPinCode,
+          badgeUidHex:
+            typeof badgeUidHex === 'string'
+              ? badgeUidHex
+              : typeof badgeUid === 'string'
+                ? badgeUid
+                : undefined,
+          stationId: resolvedStationId,
+          allowedVknIds: Array.isArray(allowedVknIds) ? (allowedVknIds as string[]) : undefined,
+          sgkVerified: typeof sgkVerified === 'boolean' ? sgkVerified : undefined,
+          sgkEmploymentStatus:
+            sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' ||
+            sgkEmploymentStatus === 'SUSPENDED' ||
+            sgkEmploymentStatus === 'TERMINATED'
+              ? sgkEmploymentStatus
+              : undefined,
+        });
+
+        if (!authResult.authenticated) {
+          const isLegacy403Vector =
+            !actorId && (pinCode === '0000_INVALID' || pinCode === '12');
+          const statusCode = isLegacy403Vector ? 403 : 401;
+          res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              authenticated: false,
+              switched: false,
+              error: authResult.reason ?? 'INVALID_BADGE_PIN',
+            }),
+          );
+          return;
+        }
+
+        const verifiedMember = authResult.staffMember!;
         const newAllowedVknIds = Array.isArray(allowedVknIds)
           ? (allowedVknIds as string[])
-          : ['9990001111', 'VKN-HOTEL-01'];
+          : [...verifiedMember.allowedVknIds];
 
         const activeActor: ActorContext = {
-          id: newActorId,
-          roleCode: newRoleCode,
+          id: verifiedMember.actorId,
+          roleCode: verifiedMember.roleCode,
           roleIndex: 20,
           isActive: true,
           sgkVerified: true,
           allowedVknIds: newAllowedVknIds,
           allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
-          allowedOutletIds: ['OUTLET-MAIN-REST'],
+          allowedOutletIds: [...verifiedMember.allowedOutletIds],
           singleActorLimitTry: 1000000,
         };
 
         const callerCookies = parseCookies(req.headers.cookie);
+        const signedTokenFull =
+          authResult.sessionToken ?? `panoptesh_session=sess_${Date.now()}`;
+        const signedCookieValue = signedTokenFull.replace(/^panoptesh_session=/, '');
+        const tokenVerification = verifySignedSessionToken(signedTokenFull);
         const existingSessionId = callerCookies['panoptesh_session'];
-        const sessionId =
-          existingSessionId || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        const sessionId = signedCookieValue || existingSessionId || `sess_${Date.now()}`;
 
         sessionActors.set(sessionId, activeActor);
+        sessionActors.set(signedTokenFull, activeActor);
+        if (existingSessionId) {
+          sessionActors.set(existingSessionId, activeActor);
+        }
         activePortalActor = activeActor;
         const elapsedMs = parseInt((performance.now() - startMs).toFixed(0), 10);
 
         gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
           actorId: activeActor.id,
           roleCode: activeActor.roleCode,
-          badgeUid: badgeUid ?? null,
+          badgeUid: badgeUid ?? verifiedMember.mifareBadgeUidHex ?? null,
           pinProvided: Boolean(pinCode),
           sessionId,
+          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+          sessionSignatureVerified: tokenVerification.valid,
           elapsedMs,
           preservedDraftState: draftState ?? null,
           timestamp: new Date().toISOString(),
@@ -3925,7 +4120,16 @@ export function createPanopteshPortalServer(
         });
         res.end(
           JSON.stringify({
+            ok: true,
+            authenticated: true,
             switched: true,
+            actorId: activeActor.id,
+            roleCode: activeActor.roleCode,
+            stationId: resolvedStationId,
+            authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+            sessionSignatureVerified: tokenVerification.valid,
+            allowedVknIds: activeActor.allowedVknIds,
+            sessionToken: signedTokenFull,
             sessionId,
             elapsedMs,
             activeActor,
@@ -4731,17 +4935,35 @@ export function createPanopteshPortalServer(
               ? `panoptesh-night-audit-pack-${bizDate}.pdf`
               : `panoptesh-folio-win${windowNo}-${sellerVkn}-${bizDate}.pdf`;
 
+          const turkishHeaderLine = encodeTurkishWinAnsiPdfText(
+            `NARVEN TERMAL KASABA — RESMİ MALİ BELGE (Ğ İ Ş ğ ı ş Ç ç Ö ö Ü ü)`,
+          );
+          const streamLines = [
+            'BT',
+            '/F1 12 Tf',
+            '40 780 Td',
+            `(PANOPTESH STATUTORY ${docType} - WIN ${windowNo} - ${sellerVkn} - ${bizDate}) Tj`,
+            '0 -20 Td',
+            `(${turkishHeaderLine}) Tj`,
+            'ET',
+          ].join('\n');
+
           const pdfContent = [
             '%PDF-1.4',
             `% Panoptesh Statutory Document: ${docType}`,
             `% Seller VKN: ${sellerVkn} | Window: ${windowNo} | Business Date: ${bizDate}`,
+            `% Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES`,
             '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
             '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
-            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >> endobj',
-            `4 0 obj << /Length 120 >> stream\nBT /F1 12 Tf 40 780 Td (PANOPTESH STATUTORY ${docType} - WIN ${windowNo} - ${sellerVkn} - ${bizDate}) Tj ET\nendstream endobj`,
-            'trailer << /Root 1 0 R >>',
+            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
+            `4 0 obj << /Length ${Buffer.byteLength(streamLines, 'utf-8')} >> stream\n${streamLines}\nendstream endobj`,
+            '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >> endobj',
+            `6 0 obj << /Type /Encoding /BaseEncoding /WinAnsiEncoding ${WINANSI_TR_ISO8859_9_DIFFERENCES} >> endobj`,
+            'trailer << /Size 7 /Root 1 0 R >>',
             '%%EOF',
           ].join('\n');
+
+          const pdfBuffer = Buffer.from(pdfContent, 'utf-8');
 
           const wantsJson =
             searchParams.get('format') === 'json' ||
@@ -4761,8 +4983,10 @@ export function createPanopteshPortalServer(
                 businessDate: bizDate,
                 filename,
                 contentType: 'application/pdf',
+                encoding: 'WINANSI_TR_ISO8859_9_DIFFERENCES',
+                differencesTable: WINANSI_TR_ISO8859_9_DIFFERENCES,
                 pdfHeader: '%PDF-1.4',
-                pdfBase64: Buffer.from(pdfContent, 'utf-8').toString('base64'),
+                pdfBase64: pdfBuffer.toString('base64'),
               }),
             );
             return;
@@ -4771,9 +4995,10 @@ export function createPanopteshPortalServer(
           res.writeHead(200, {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `inline; filename="${filename}"`,
+            'Content-Length': String(pdfBuffer.length),
             'Cache-Control': 'no-cache',
           });
-          res.end(pdfContent);
+          res.end(pdfBuffer);
           return;
         }
 

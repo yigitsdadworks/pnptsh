@@ -33,6 +33,10 @@ import {
   generateSixPackOfflineDowntimeReportBundle,
   generateSixPackOfflineDowntimeBundle,
   SixPackOfflineDowntimeReportInput,
+
+  // Generator 6 (Wave 57-A)
+  generateEnterpriseStatutoryPdfDocument,
+  escapePdfLiteralString,
 } from '../reports/statutory-document-generators.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -976,6 +980,59 @@ describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () =
       const bundleAlias = generateSixPackOfflineDowntimeBundle(downtimeInput);
       expect(bundleAlias.bundleId).toBe(bundle.bundleId);
       expect(bundleAlias.pdfBinarySha256).toBe(bundle.pdfBinarySha256);
+    });
+  });
+
+  // ===========================================================================
+  // GENERATOR 6: Wave 57-A True Turkish PDF 1.4 Glyph Encoding & Statutory PDF Builder
+  // ===========================================================================
+  describe('Generator 6: generateEnterpriseStatutoryPdfDocument & True Turkish PDF 1.4 Glyph Encoding (Wave 57-A)', () => {
+    it('includes /BaseEncoding /WinAnsiEncoding and /Differences Turkish glyph dictionary in compileStructuredPdf14Binary and generateEnterpriseStatutoryPdfDocument', () => {
+      const res = generateEnterpriseStatutoryPdfDocument({
+        documentType: 'FOLIO_INVOICE',
+        tenantId: 'TENANT-NARVEN-01',
+        entityId: 'FOL-TR-001',
+        windowNumber: 1,
+        sellerVkn: '9990001111',
+        guestName: 'Prof. Dr. İrem Çelik',
+        lines: [
+          {
+            code: 'TRM-01',
+            description: 'Şifa Termal A.Ş. - Balneoterapi & Ğ Ü Ö Ç İ ı ş ğ ö ü ç Paketi',
+            netTry: '12500.00',
+            taxTry: '1500.00',
+            totalTry: '14000.00',
+          },
+        ],
+        totalGrossTry: '14000.00',
+      });
+
+      expect(Buffer.isBuffer(res.pdfBuffer)).toBe(true);
+      expect(res.mimeType).toBe('application/pdf');
+      expect(res.glyphEncoding).toBe('WINANSI_TR_ISO8859_9_DIFFERENCES');
+      expect(res.sha256Digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(res.fileName).toContain('panoptesh-folio-invoice-w1');
+
+      const decodedUtf8 = Buffer.from(res.pdfBase64, 'base64').toString('utf8');
+      expect(decodedUtf8.startsWith('%PDF-1.4')).toBe(true);
+      expect(decodedUtf8.trimEnd().endsWith('%%EOF')).toBe(true);
+
+      // Formal PDF 1.4 /Encoding dictionary with /BaseEncoding /WinAnsiEncoding and /Differences
+      expect(decodedUtf8).toContain('/BaseEncoding /WinAnsiEncoding');
+      expect(decodedUtf8).toContain(
+        '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]',
+      );
+
+      // Preserves both PostScript octal glyph escapes AND UTF-8 text
+      expect(escapePdfLiteralString('Prof. Dr. İrem Çelik')).toContain('\\335rem \\307elik');
+      expect(decodedUtf8).toContain('\\335rem \\307elik');
+      expect(decodedUtf8).toContain('Prof. Dr. İrem Çelik');
+      expect(decodedUtf8).toContain('Şifa Termal A.Ş.');
+      expect(decodedUtf8).toContain('Ğ');
+      expect(decodedUtf8).toContain('Ü');
+      expect(decodedUtf8).toContain('Ö');
+      expect(decodedUtf8).toContain('Ç');
+      expect(decodedUtf8).toContain('14000.00 TRY');
     });
   });
 
