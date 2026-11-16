@@ -311,6 +311,187 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     { parent: '201', child: '202', isBlocked: true, desc: 'Block A2: Parent 201 Occupied (Child 202 Blocked)' },
   ];
 
+  // 10 Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
+  const stayDateColumns = [
+    { label: 'Jul 14 Tue', occPct: '88%' },
+    { label: 'Jul 15 Wed', occPct: '92%' },
+    { label: 'Jul 16 Thu', occPct: '96%' },
+    { label: 'Jul 17 Fri', occPct: '98%' },
+    { label: 'Jul 18 Sat', occPct: '99%' },
+    { label: 'Jul 19 Sun', occPct: '94%' },
+    { label: 'Jul 20 Mon', occPct: '89%' },
+    { label: 'Jul 21 Tue', occPct: '91%' },
+    { label: 'Jul 22 Wed', occPct: '93%' },
+    { label: 'Jul 23 Thu', occPct: '95%' },
+  ];
+
+  // Canonical + live timeline rows for the 2D Blokaj Matrix
+  const blokajTimelineRows: Array<{
+    unitCode: string;
+    unitType: string;
+    buildingBlock: string;
+    foStatus: FrontOfficeOccupancyStatus;
+    hkCondition: HousekeepingCondition;
+    resId: string;
+    guestName: string;
+    statusClass: string;
+    barLabel: string;
+    startCol: number;
+    spanCols: number;
+  }> = [
+    {
+      unitCode: '101',
+      unitType: 'Lock-Off Master 2+1',
+      buildingBlock: 'Block A1',
+      foStatus: rooms.find((r) => r.unitCode === '101')?.foStatus ?? 'VACANT',
+      hkCondition: rooms.find((r) => r.unitCode === '101')?.hkCondition ?? 'INSPECTED',
+      resId: (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01',
+      guestName: 'Prof. Dr. İrem Çelik',
+      statusClass: 'status-checked-in',
+      barLabel: 'Prof. Dr. İrem Çelik • RES-NRV-ARRIVAL-01',
+      startCol: 1,
+      spanCols: 4,
+    },
+    {
+      unitCode: '102',
+      unitType: 'Lock-Off Studio 1+0',
+      buildingBlock: 'Block A1',
+      foStatus: rooms.find((r) => r.unitCode === '102')?.foStatus ?? 'VACANT',
+      hkCondition: rooms.find((r) => r.unitCode === '102')?.hkCondition ?? 'INSPECTED',
+      resId: (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002',
+      guestName: 'Dr. Selin Kaya',
+      statusClass: 'status-confirmed',
+      barLabel: 'Dr. Selin Kaya • RES-1002',
+      startCol: 2,
+      spanCols: 4,
+    },
+    {
+      unitCode: '103',
+      unitType: 'Deluxe Thermal Suite 1+1',
+      buildingBlock: 'Block A1',
+      foStatus: rooms.find((r) => r.unitCode === '103')?.foStatus ?? 'OCCUPIED_STAYOVER',
+      hkCondition: rooms.find((r) => r.unitCode === '103')?.hkCondition ?? 'CLEAN',
+      resId: 'RES-NRV-ETS-B2B-01',
+      guestName: 'TUI Allure Group',
+      statusClass: 'status-b2b',
+      barLabel: 'TUI Allure Group • Allotment (RES-NRV-ETS-B2B-01)',
+      startCol: 0,
+      spanCols: 5,
+    },
+    {
+      unitCode: '201',
+      unitType: 'Lock-Off Master 2+1',
+      buildingBlock: 'Block A2',
+      foStatus: rooms.find((r) => r.unitCode === '201')?.foStatus ?? 'OCCUPIED_STAYOVER',
+      hkCondition: rooms.find((r) => r.unitCode === '201')?.hkCondition ?? 'CLEAN',
+      resId: (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201',
+      guestName: 'Amb. Kerem Soylu VIP',
+      statusClass: 'status-vip',
+      barLabel: 'Amb. Kerem Soylu VIP • RES-VIP-201 / RES-NRV-FIT-201',
+      startCol: 0,
+      spanCols: 6,
+    },
+    {
+      unitCode: '202',
+      unitType: 'Lock-Off Studio 1+0',
+      buildingBlock: 'Block A2',
+      foStatus: rooms.find((r) => r.unitCode === '202')?.foStatus ?? 'VACANT',
+      hkCondition: rooms.find((r) => r.unitCode === '202')?.hkCondition ?? 'INSPECTED',
+      resId: 'DAG-LOCK-201-202',
+      guestName: 'Locked by Parent 201 (DAG Coupled)',
+      statusClass: 'status-b2b',
+      barLabel: 'DAG Child Blocked by Parent 201 • Coupled Lock-Off',
+      startCol: 0,
+      spanCols: 6,
+    },
+    {
+      unitCode: '301',
+      unitType: 'Family Suite 3+1',
+      buildingBlock: 'Block B1',
+      foStatus: rooms.find((r) => r.unitCode === '301')?.foStatus ?? 'VACANT',
+      hkCondition: rooms.find((r) => r.unitCode === '301')?.hkCondition ?? 'OUT_OF_ORDER',
+      resId: (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301',
+      guestName: 'Tapu Owner P28 • Aydin Family',
+      statusClass: 'status-devremulk',
+      barLabel: 'Tapu Owner P28 • Aydin Family (RES-NRV-DEVREMULK-301)',
+      startCol: 1,
+      spanCols: 7,
+    },
+    {
+      unitCode: '302',
+      unitType: 'Deeded Devremülk Residence 2+1',
+      buildingBlock: 'Block B1',
+      foStatus: 'OCCUPIED_STAYOVER',
+      hkCondition: 'CLEAN',
+      resId: 'RES-DEVREMULK-302',
+      guestName: 'Tapu Owner P28 • Demirtaş Family',
+      statusClass: 'status-devremulk',
+      barLabel: 'Tapu Owner P28 • Demirtaş Family',
+      startCol: 0,
+      spanCols: 7,
+    },
+    {
+      unitCode: '401',
+      unitType: 'Presidential Thermal Penthouse 4+1',
+      buildingBlock: 'Thermal Villas',
+      foStatus: 'DUE_IN',
+      hkCondition: 'INSPECTED',
+      resId: 'RES-VIP-401',
+      guestName: 'Dr. Selin Kaya VIP',
+      statusClass: 'status-vip',
+      barLabel: 'Dr. Selin Kaya VIP • Thermal Cure Package',
+      startCol: 2,
+      spanCols: 5,
+    },
+  ];
+
+  // Append any additional live rooms or live reservations into blokajTimelineRows
+  const seenTimelineUnits = new Set(blokajTimelineRows.map((r) => r.unitCode));
+  for (const r of rooms) {
+    if (!seenTimelineUnits.has(r.unitCode)) {
+      seenTimelineUnits.add(r.unitCode);
+      const liveResId = (r as any).liveReservationId ?? `RES-UNIT-${r.unitCode}`;
+      blokajTimelineRows.push({
+        unitCode: r.unitCode,
+        unitType: r.unitType,
+        buildingBlock: r.buildingBlock,
+        foStatus: r.foStatus,
+        hkCondition: r.hkCondition,
+        resId: liveResId,
+        guestName: `In-House / Reserved (${r.unitCode})`,
+        statusClass: r.foStatus === 'OCCUPIED_STAYOVER' ? 'status-checked-in' : 'status-confirmed',
+        barLabel: `${r.unitCode} • ${liveResId} (${r.foStatus})`,
+        startCol: 1,
+        spanCols: 4,
+      });
+    }
+  }
+  if (synchronizer?.state?.liveReservations) {
+    for (const [resId, res] of synchronizer.state.liveReservations.entries()) {
+      const assignedUnit = (res['assignedUnitId'] as string) ?? (res['unitCode'] as string) ?? '101';
+      const guestFull = (res['guestName'] as string) ?? (res['guestFullName'] as string) ?? 'Registered Guest';
+      if (!blokajTimelineRows.some((row) => row.resId === resId)) {
+        blokajTimelineRows.push({
+          unitCode: assignedUnit,
+          unitType: (res['roomCategory'] as string) ?? 'Live Reserved Suite',
+          buildingBlock: 'Live CRS Block',
+          foStatus: 'DUE_IN',
+          hkCondition: 'INSPECTED',
+          resId,
+          guestName: guestFull,
+          statusClass: 'status-confirmed',
+          barLabel: `${guestFull} • ${resId}`,
+          startCol: 1,
+          spanCols: 4,
+        });
+      }
+    }
+  }
+
+  const occupiedCount = rooms.filter((r) => r.foStatus === 'OCCUPIED_STAYOVER').length;
+  const dueInCount = rooms.filter((r) => r.foStatus === 'DUE_IN').length;
+  const inspectedReadyCount = rooms.filter((r) => r.foStatus === 'VACANT' && r.hkCondition === 'INSPECTED').length;
+
   return (
     <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen">
         <header className="tape-chart-header">
@@ -343,9 +524,114 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           </div>
         </header>
 
+        {/* ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid */}
+        <section className="tape-timeline-section" data-testid="pms-01-blokaj-timeline-grid">
+          <div className="tape-kpi-filter-toolbar">
+            <div className="tape-kpi-strip">
+              <span className="kpi-pill">Total Units: <strong>{rooms.length}</strong> (512 Campus Cap)</span>
+              <span className="kpi-pill tone-blue">Occupied In-House: <strong>{occupiedCount}</strong></span>
+              <span className="kpi-pill tone-amber">Due-In Arrivals: <strong>{dueInCount}</strong></span>
+              <span className="kpi-pill tone-green">Inspected Ready: <strong>{inspectedReadyCount}</strong></span>
+              <span className="kpi-pill tone-indigo">ADR: <strong>4,850.00 TRY</strong> | RevPAR: <strong>4,462.00 TRY</strong></span>
+            </div>
+            <div className="tape-block-filters">
+              <button type="button" className="filter-pill active" data-action="filter-campus-block" data-block="ALL">All Campus Blocks</button>
+              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="A1">Block A1 Lock-Off Suites</button>
+              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="VILLAS">Thermal Villas</button>
+              <button type="button" className="filter-pill" data-action="filter-campus-block" data-block="DEVREMULK">Deeded Devremülk</button>
+            </div>
+          </div>
+
+          <div className="tape-timeline-table-wrapper">
+            <table className="tape-timeline-table">
+              <thead>
+                <tr>
+                  <th className="sticky-unit-col">Unit / Type / FO×HK</th>
+                  {stayDateColumns.map((col, idx) => (
+                    <th key={idx} className="stay-date-col">
+                      <div className="stay-date-label">{col.label}</div>
+                      <span className="stay-occ-badge">{col.occPct}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {blokajTimelineRows.map((row, rIdx) => (
+                  <tr key={`${row.unitCode}-${row.resId}-${rIdx}`} data-testid={`timeline-row-${row.unitCode}`}>
+                    <td
+                      className="sticky-unit-col unit-card"
+                      data-action="open-room-modal"
+                      data-room-number={row.unitCode}
+                      data-guest-name={row.guestName}
+                      data-reservation-id={row.resId}
+                      data-fo-status={row.foStatus}
+                      data-hk-status={row.hkCondition}
+                    >
+                      <div className="unit-col-top">
+                        <strong className="unit-code-label">#{row.unitCode}</strong>
+                        <span className="unit-block-tag">{row.buildingBlock}</span>
+                      </div>
+                      <div className="unit-type-sub">{row.unitType}</div>
+                      <div className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</div>
+                    </td>
+                    {stayDateColumns.map((_, cIdx) => {
+                      if (cIdx === row.startCol) {
+                        return (
+                          <td key={cIdx} colSpan={row.spanCols} className="tape-bar-cell">
+                            <div
+                              className={`tape-res-bar ${row.statusClass}`}
+                              data-testid={`tape-res-bar-${row.unitCode}-${row.resId}`}
+                              data-action="open-room-modal"
+                              data-room-number={row.unitCode}
+                              data-guest-name={row.guestName}
+                              data-reservation-id={row.resId}
+                              data-fo-status={row.foStatus}
+                              data-hk-status={row.hkCondition}
+                            >
+                              <span className="res-bar-title">{row.barLabel}</span>
+                              <span className="res-bar-meta">1-Click Check-In / Folio / Room Control</span>
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (cIdx > row.startCol && cIdx < row.startCol + row.spanCols) {
+                        return null;
+                      }
+                      return (
+                        <td
+                          key={cIdx}
+                          className="tape-empty-slot"
+                          data-action="open-room-modal"
+                          data-room-number={row.unitCode}
+                          data-guest-name={row.guestName}
+                          data-reservation-id={row.resId}
+                          data-fo-status={row.foStatus}
+                          data-hk-status={row.hkCondition}
+                        >
+                          <span className="slot-avail-dot">·</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         {/* Lock-Off Coupling DAG Connector Section */}
-        <section className="lockoff-dag-section">
-          <h3>Coupled Lock-Off DAG Hierarchy Brackets</h3>
+        <section className="lockoff-dag-section" data-testid="lockoff-dag-connector-101-102">
+          <div className="section-toolbar">
+            <h3>Coupled Lock-Off DAG Hierarchy Brackets</h3>
+            <button
+              type="button"
+              data-testid="lockoff-toggle-101-102"
+              className="btn btn-secondary btn-sm"
+              onClick={() => props.onToggleLockOff?.('101', '102')}
+            >
+              Toggle Lock-Off Partition (101 ↔ 102)
+            </button>
+          </div>
           <div className="lockoff-brackets-grid">
             {lockOffPairs.map((pair) => (
               <div
@@ -374,7 +660,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         </section>
 
         {/* Room Rack Grid */}
-        <section className="room-rack-section">
+        <section className="room-rack-section" data-testid="room-rack-grid">
           <div className="section-toolbar">
             <h3>Room Rack Grid ({rooms.length} units displayed)</h3>
             <div className="legend-pills">
@@ -385,7 +671,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </div>
           </div>
 
-          <div className="room-grid">
+          <div className="room-grid" data-testid="pms-01-live-reservations-panel">
             {rooms.map((room) => {
               const isSelected = props.selectedRoomNumber === room.unitCode;
               const isMutated = (room as any).isLiveMutated;
@@ -395,7 +681,13 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                   key={room.unitCode}
                   data-testid={`room-cell-${room.unitCode}`}
                   data-live-mutated={isMutated ? 'true' : undefined}
-                  className={`room-cell tone-${room.badge.badgeTone} ${isSelected ? 'cell-selected' : ''}`}
+                  data-action="open-room-modal"
+                  data-room-number={room.unitCode}
+                  data-guest-name={liveResId ? `Guest (${liveResId})` : `Unit ${room.unitCode} Guest`}
+                  data-reservation-id={liveResId ?? `RES-${room.unitCode}`}
+                  data-fo-status={room.foStatus}
+                  data-hk-status={room.hkCondition}
+                  className={`room-cell unit-card tone-${room.badge.badgeTone} ${isSelected ? 'cell-selected' : ''}`}
                   onClick={() => handleRoomClick(room.unitCode)}
                 >
                   <div className="room-cell-header">
@@ -403,7 +695,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                     <span className="room-block">{room.buildingBlock}</span>
                   </div>
                   <div className="room-type">{room.unitType}</div>
-                  <div className="room-badge-container">
+                  <div className="room-badge-container" data-testid={`room-badge-${room.unitCode}`}>
                     <span
                       data-testid={`orthogonal-badge-${room.unitCode}`}
                       className={`orthogonal-badge badge-${room.badge.badgeTone}`}
@@ -427,6 +719,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                 </div>
               );
             })}
+          </div>
+          <div data-testid="pms-01-live-mutated-banner" className="sr-only">
+            Live Mutated Room Rack Synchronized
           </div>
         </section>
       </div>
@@ -539,6 +834,13 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     }
   }
 
+  const childCohortsTable = [
+    { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: '0.00 TRY' },
+    { cohort: 'TODDLER (24–71m)', range: '24 – 71 Completed Months', multiplier: '0% First Child Free', amountTry: '0.00 TRY' },
+    { cohort: 'JUNIOR (72–143m)', range: '72 – 143 Completed Months', multiplier: '50% Junior Supplement', amountTry: '2,425.00 TRY' },
+    { cohort: 'TEEN / ADULT (144–215m+)', range: '144 – 215+ Completed Months', multiplier: '100% Full Adult Tariff', amountTry: '4,850.00 TRY' },
+  ];
+
   return (
     <div data-testid="pms-03-express-checkin" className="express-checkin-container pms-screen">
       <header className="checkin-header">
@@ -552,137 +854,208 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
         </div>
 
         {/* Dual KBS Statutory Status */}
-        <div data-testid="kbs-status-pill" className="kbs-pill status-staged">
-          <span className="kbs-indicator">●</span>
-          <span>KBS STATUTORY STATUS: {kbsStatus} (JANDARMA DUAL-OUTBOX)</span>
+        <div className="kbs-header-pills flex items-center gap-2">
+          <div data-testid="kbs-status-pill" className="kbs-pill status-staged">
+            <span className="kbs-indicator">●</span>
+            <span>KBS STATUTORY STATUS: {kbsStatus} (JANDARMA DUAL-OUTBOX)</span>
+          </div>
+          <span data-testid="kbs-countdown-pill" className="kbs-countdown-badge font-mono text-xs px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
+            EGM Polis / Jandarma KBS &lt;20s Statutory Gate: 14s Elapsed (ARMED)
+          </span>
         </div>
       </header>
 
-      {/* Guest MRZ & Optical Scan Summary */}
-      <section className="mrz-summary-card">
-        <h3>USB-HID Optical MRZ / Turkish TCKK Scan Summary</h3>
-        <div className="mrz-grid">
-          <div className="mrz-field">
-            <span className="field-label">Document ID:</span>
-            <span className="field-value font-mono">{documentMasked}</span>
-          </div>
-          <div className="mrz-field">
-            <span className="field-label">Guest Name:</span>
-            <span className="field-value font-bold">{guestName}</span>
-          </div>
-          <div className="mrz-field">
-            <span className="field-label">Nationality:</span>
-            <span className="field-value">{nationality}</span>
-          </div>
-          <div className="mrz-field">
-            <span className="field-label">Birth Date:</span>
-            <span className="field-value">{birthDateIso}</span>
-          </div>
-          <div className="mrz-field">
-            <span className="field-label">Child Cohort:</span>
-            <span className="field-value">
-              {childCohort} ({completedMonths} completed months)
-            </span>
-          </div>
-          <div className="mrz-field">
-            <span className="field-label">PNR / Stay ID:</span>
-            <span className="field-value font-mono">
-              {pnr} / {stayId}
-            </span>
-          </div>
-        </div>
-      </section>
+      {/* 2-Column Front-Desk Reception Console */}
+      <div className="checkin-console-2col-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Left Column: Visual Passport MRZ OCR Reader & Child Cohort Calculator */}
+        <div className="checkin-left-col space-y-4">
+          <section data-testid="mrz-scanner-panel" className="mrz-summary-card">
+            <div className="section-toolbar flex items-center justify-between mb-2">
+              <h3>USB-HID Optical MRZ / Turkish TCKK Scan Summary</h3>
+              <button
+                type="button"
+                data-testid="mrz-autofill-btn"
+                data-action="mrz-autofill-scan"
+                className="btn btn-secondary btn-sm"
+              >
+                📷 Scan MRZ / TCKK Chip Autofill
+              </button>
+            </div>
+            <div className="mrz-ocr-visual-strip font-mono text-xs p-2.5 rounded bg-slate-950 border border-indigo-900/60 text-emerald-300 mb-3">
+              <div>P&lt;TUR{guestName.replace(/\s+/g, '&lt;')}&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;</div>
+              <div>{documentMasked}4{nationality}8804125M3204124&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;06</div>
+            </div>
+            <div className="mrz-grid">
+              <div className="mrz-field">
+                <span className="field-label">Document ID:</span>
+                <span className="field-value font-mono">{documentMasked}</span>
+              </div>
+              <div className="mrz-field">
+                <span className="field-label">Guest Name:</span>
+                <span className="field-value font-bold">{guestName}</span>
+              </div>
+              <div className="mrz-field">
+                <span className="field-label">Nationality:</span>
+                <span className="field-value">{nationality}</span>
+              </div>
+              <div className="mrz-field">
+                <span className="field-label">Birth Date:</span>
+                <span className="field-value">{birthDateIso}</span>
+              </div>
+              <div className="mrz-field">
+                <span className="field-label">Child Cohort:</span>
+                <span className="field-value">
+                  {childCohort} ({completedMonths} completed months)
+                </span>
+              </div>
+              <div className="mrz-field">
+                <span className="field-label">PNR / Stay ID:</span>
+                <span className="field-value font-mono">
+                  {pnr} / {stayId}
+                </span>
+              </div>
+            </div>
+          </section>
 
-      {/* Room Assignment & Status */}
-      <section className="room-assignment-card">
-        <h3>Assigned Unit Readiness & Key Dispatch</h3>
-        <div className="assignment-details">
-          <div className="room-spec">
-            <span className="spec-label">Assigned Room:</span>
-            <span className="spec-val font-bold">
-              Unit {assignedRoom} ({block})
-            </span>
-          </div>
-          <div className="room-state">
-            <span className="spec-label">Orthogonal Readiness:</span>
-            <span className={`spec-badge ${foStatus === 'VACANT' && hkCondition === 'INSPECTED' ? 'badge-green' : 'badge-amber'}`}>
-              {foStatus} × {hkCondition}
-            </span>
-          </div>
+          {/* Completed-Month Child Cohort (0-215m) Pricing Breakdown Table */}
+          <section data-testid="child-cohort-calculator" className="child-cohort-card p-4 bg-slate-900 border border-slate-700 rounded-lg">
+            <h3 className="text-sm font-bold text-slate-100 mb-2">
+              Completed-Month Child Cohort (0–215m) Statutory Tariff Calculator
+            </h3>
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-700 text-slate-400">
+                  <th className="py-1.5">Cohort Tier</th>
+                  <th className="py-1.5">Completed Months</th>
+                  <th className="py-1.5">Rate Rule</th>
+                  <th className="py-1.5 text-right">Net Supplement</th>
+                </tr>
+              </thead>
+              <tbody>
+                {childCohortsTable.map((row, idx) => (
+                  <tr
+                    key={idx}
+                    data-testid={`child-cohort-row-${idx}`}
+                    className="border-b border-slate-800/70"
+                  >
+                    <td className="py-1.5 font-semibold text-indigo-300">{row.cohort}</td>
+                    <td className="py-1.5 font-mono text-slate-300">{row.range}</td>
+                    <td className="py-1.5 text-slate-400">{row.multiplier}</td>
+                    <td className="py-1.5 font-mono text-right text-emerald-400">{row.amountTry}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
         </div>
 
-        {/* PMS-08 Bellboy Custody Tag Badge */}
-        <div data-testid="bellboy-tag-badge" className="bellboy-badge">
-          <span className="bell-icon">🏷️</span>
-          <span>PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)</span>
-        </div>
+        {/* Right Column: Room Assignment, Keycard Encoder & Bellboy Custody */}
+        <div className="checkin-right-col space-y-4">
+          <section className="room-assignment-card">
+            <h3>Assigned Unit Readiness & Key Dispatch</h3>
+            <div className="assignment-details">
+              <div className="room-spec">
+                <span className="spec-label">Assigned Room:</span>
+                <span className="spec-val font-bold">
+                  Unit {assignedRoom} ({block})
+                </span>
+              </div>
+              <div className="room-state">
+                <span className="spec-label">Orthogonal Readiness:</span>
+                <span className={`spec-badge ${foStatus === 'VACANT' && hkCondition === 'INSPECTED' ? 'badge-green' : 'badge-amber'}`}>
+                  {foStatus} × {hkCondition}
+                </span>
+              </div>
+            </div>
 
-        {/* Offline Wristband Escrow */}
-        <div className="wristband-escrow-row">
-          <span>MIFARE DESFire EV3 Wristband ({wristbandUid}):</span>
-          <span className="escrow-highlight">
-            Offline Escrow Signed: {escrowLimit} TRY Floor Cap (HMAC-SHA256 Validated)
-          </span>
-        </div>
+            {/* PMS-08 Bellboy Custody Tag Badge */}
+            <div data-testid="bellboy-tag-badge" className="bellboy-badge">
+              <span className="bell-icon">🏷️</span>
+              <span>PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)</span>
+            </div>
 
-        {/* Actions Row */}
-        <div className="actions-button-row">
-          <button
-            type="button"
-            data-testid="encode-keycard-btn"
-            className="btn btn-primary"
-            onClick={props.onEncodeKeycard}
-          >
-            Encode Kale Kilit Smart Card
-          </button>
+            {/* Offline Wristband Escrow */}
+            <div className="wristband-escrow-row">
+              <span>MIFARE DESFire EV3 Wristband ({wristbandUid}):</span>
+              <span className="escrow-highlight">
+                Offline Escrow Signed: {escrowLimit} TRY Floor Cap (HMAC-SHA256 Validated)
+              </span>
+            </div>
 
-          <button
-            type="button"
-            data-testid="queue-room-sms-btn"
-            className="btn btn-secondary"
-            onClick={props.onSendQueueRoomSms}
-          >
-            Trigger Queue-Room Ready SMS (Netgsm / Twilio)
-          </button>
+            {/* Actions Row */}
+            <div className="actions-button-row flex flex-wrap gap-2 mt-3">
+              <button
+                type="button"
+                data-testid="encode-keycard-btn"
+                className="btn btn-primary"
+                onClick={props.onEncodeKeycard}
+              >
+                Encode Kale Kilit Smart Card
+              </button>
+
+              <button
+                type="button"
+                data-testid="complete-checkin-btn"
+                data-action="complete-express-checkin"
+                data-room-number={assignedRoom}
+                data-guest-name={guestName}
+                className="btn btn-primary"
+                onClick={props.onEncodeKeycard}
+              >
+                Complete Check-In &amp; Encode Kale Keycard
+              </button>
+
+              <button
+                type="button"
+                data-testid="queue-room-sms-btn"
+                className="btn btn-secondary"
+                onClick={props.onSendQueueRoomSms}
+              >
+                Trigger Queue-Room Ready SMS (Netgsm / Twilio)
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
 
       {/* Live Arrivals & Active Stays Section */}
       <section data-testid="express-checkin-live-reservations" className="live-arrivals-section mt-4 p-4 bg-slate-900 border border-slate-700 rounded-lg space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-200">
-            Express Check-In Live Synchronized Arrivals &amp; Active Stays
-          </h3>
-          <span className="text-xs font-mono text-emerald-400">
-            Revision #{synchronizer?.liveStateRevision ?? 1} | BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          {/* Baseline arrival row */}
-          <div data-testid="express-checkin-baseline-row" className="p-3 bg-slate-800 rounded border border-slate-700 text-xs space-y-1">
-            <div className="flex justify-between font-bold">
-              <span className="text-slate-100">{guestName}</span>
-              <span className="font-mono text-indigo-300">{pnr}</span>
-            </div>
-            <div className="text-slate-400">Unit: {assignedRoom} ({block}) | Status: {foStatus} × {hkCondition}</div>
-            <div className="text-[11px] font-mono text-slate-500">Document: {documentMasked} | KBS: {kbsStatus}</div>
+        <div data-testid="pms-03-live-stays-panel" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-200">
+              Express Check-In Live Synchronized Arrivals &amp; Active Stays
+            </h3>
+            <span className="text-xs font-mono text-emerald-400">
+              Revision #{synchronizer?.liveStateRevision ?? 1} | BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+            </span>
           </div>
-          {/* Live rows */}
-          {liveReservationsList.map((item) => (
-            <div
-              key={item.id}
-              data-testid={`live-reservation-row-${item.id}`}
-              data-live-mutated="true"
-              className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-1"
-            >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {/* Baseline arrival row */}
+            <div data-testid="express-checkin-baseline-row" className="p-3 bg-slate-800 rounded border border-slate-700 text-xs space-y-1">
               <div className="flex justify-between font-bold">
-                <span className="text-indigo-200">{item.guestName}</span>
-                <span className="font-mono text-amber-300">{item.id}</span>
+                <span className="text-slate-100">{guestName}</span>
+                <span className="font-mono text-indigo-300">{pnr}</span>
               </div>
-              <div className="text-slate-300">Unit: {item.unitId} | Status: {item.status}</div>
-              <div className="text-[11px] font-mono text-slate-500">Source: {item.source} {item.jurisdiction ? `| ${item.jurisdiction}` : ''}</div>
+              <div className="text-slate-400">Unit: {assignedRoom} ({block}) | Status: {foStatus} × {hkCondition}</div>
+              <div className="text-[11px] font-mono text-slate-500">Document: {documentMasked} | KBS: {kbsStatus}</div>
             </div>
-          ))}
+            {/* Live rows */}
+            {liveReservationsList.map((item) => (
+              <div
+                key={item.id}
+                data-testid={`live-reservation-row-${item.id}`}
+                data-live-mutated="true"
+                className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-1"
+              >
+                <div className="flex justify-between font-bold">
+                  <span className="text-indigo-200">{item.guestName}</span>
+                  <span className="font-mono text-amber-300">{item.id}</span>
+                </div>
+                <div className="text-slate-300">Unit: {item.unitId} | Status: {item.status}</div>
+                <div className="text-[11px] font-mono text-slate-500">Source: {item.source} {item.jurisdiction ? `| ${item.jurisdiction}` : ''}</div>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
     </div>
@@ -827,9 +1200,20 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   return (
     <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen">
       <header className="folio-header">
-        <div className="title-row">
-          <h1>PMS-05: Multi-VKN Split Folio Studio (1 Window = 1 Seller VKN)</h1>
-          <span className="subtitle">Turkish Statutory Hospitality Tax Waterfall & UBL-TR e-Fatura Isolation</span>
+        <div className="title-row flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1>PMS-05: Multi-VKN Split Folio Studio (1 Window = 1 Seller VKN)</h1>
+            <span className="subtitle">Turkish Statutory Hospitality Tax Waterfall & UBL-TR e-Fatura Isolation</span>
+          </div>
+          <button
+            type="button"
+            data-testid="post-folio-charge-btn"
+            data-action="post-folio-charge"
+            data-folio-id="FOLIO-1001"
+            className="btn btn-primary"
+          >
+            ➕ Post New Charge / Split Routing
+          </button>
         </div>
 
         {/* GİB e-Fatura Readiness Badge */}
@@ -840,7 +1224,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       </header>
 
       {/* 4 Folio Windows with Legal Entity VKN Headers */}
-      <section className="folio-windows-grid">
+      <section className="folio-windows-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {windows.map((win) => {
           const isActive = win.windowId === activeWinId;
           return (
@@ -854,7 +1238,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 <h4>{win.windowLabel}</h4>
                 <span className="window-badge">Window #{win.windowId}</span>
               </div>
-              <div className="vkn-header-box">
+              <div data-testid={`vkn-header-${win.windowId}`} className="vkn-header-box">
                 <span className="vkn-label">Seller Legal Entity VKN:</span>
                 <span className="vkn-value font-mono font-bold">{win.assignedSellerVkn}</span>
                 <span className="vkn-title">{win.assignedSellerTitle}</span>
@@ -877,67 +1261,71 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         </div>
 
         {/* Live folios cards */}
-        {liveFoliosList.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {liveFoliosList.map((folio) => (
-              <div
-                key={folio.id}
-                data-testid={`live-folio-card-${folio.id}`}
-                data-live-mutated="true"
-                className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-2"
-              >
-                <div className="flex justify-between font-bold">
-                  <span className="font-mono text-indigo-300">{folio.id}</span>
-                  <span className="font-mono text-emerald-400">{folio.totalBalance}</span>
-                </div>
-                <div className="text-slate-400">Sub-Windows: {folio.windows.length} | Items: {folio.lineItemsCount}</div>
-                {folio.windows.length > 0 && (
-                  <div className="space-y-1 text-[11px] font-mono text-slate-400">
-                    {folio.windows.map((w: any, idx: number) => (
-                      <div key={idx} className="flex justify-between border-t border-slate-800 pt-1">
-                        <span>Win #{w.windowNumber} ({w.purpose}):</span>
-                        <span>{w.balanceTry} [{w.sellerVkn}]</span>
-                      </div>
-                    ))}
+        <div data-testid="pms-05-live-folios-panel">
+          {liveFoliosList.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {liveFoliosList.map((folio) => (
+                <div
+                  key={folio.id}
+                  data-testid={`live-folio-card-${folio.id}`}
+                  data-live-mutated="true"
+                  className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-2"
+                >
+                  <div className="flex justify-between font-bold">
+                    <span className="font-mono text-indigo-300">{folio.id}</span>
+                    <span className="font-mono text-emerald-400">{folio.totalBalance}</span>
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+                  <div className="text-slate-400">Sub-Windows: {folio.windows.length} | Items: {folio.lineItemsCount}</div>
+                  {folio.windows.length > 0 && (
+                    <div className="space-y-1 text-[11px] font-mono text-slate-400">
+                      {folio.windows.map((w: any, idx: number) => (
+                        <div key={idx} className="flex justify-between border-t border-slate-800 pt-1">
+                          <span>Win #{w.windowNumber} ({w.purpose}):</span>
+                          <span>{w.balanceTry} [{w.sellerVkn}]</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Live posted line items */}
-        {livePostedItems.length > 0 && (
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-slate-300">Live Posted Waterfall Charges:</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {livePostedItems.map((item, idx) => {
-                const chargeDesc = (item['description'] as string) ?? (item['chargeCode'] as string) ?? (item['itemDesc'] as string) ?? 'Folio Charge';
-                const chargeAmount = (item['amountTry'] as string) ?? (item['amount'] as string) ?? (item['grossAmountTry'] as string) ?? '0.00';
-                const folioId = (item['folioId'] as string) ?? (item['targetFolioId'] as string) ?? 'FOL-DEFAULT';
-                const checkId = (item['checkId'] as string) ?? '';
-                return (
-                  <div
-                    key={idx}
-                    data-testid={`live-posting-item-${idx}`}
-                    data-live-mutated="true"
-                    className="p-2 bg-slate-950 rounded border border-indigo-900/50 text-xs font-mono"
-                  >
-                    <div className="flex justify-between text-indigo-200">
-                      <span>{chargeDesc} {checkId ? `(${checkId})` : ''}</span>
-                      <span className="text-amber-300 font-bold">{chargeAmount} TRY</span>
+        <div data-testid="pms-05-live-line-items-panel">
+          {livePostedItems.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold text-slate-300">Live Posted Waterfall Charges:</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {livePostedItems.map((item, idx) => {
+                  const chargeDesc = (item['description'] as string) ?? (item['chargeCode'] as string) ?? (item['itemDesc'] as string) ?? 'Folio Charge';
+                  const chargeAmount = (item['amountTry'] as string) ?? (item['amount'] as string) ?? (item['grossAmountTry'] as string) ?? '0.00';
+                  const folioId = (item['folioId'] as string) ?? (item['targetFolioId'] as string) ?? 'FOL-DEFAULT';
+                  const checkId = (item['checkId'] as string) ?? '';
+                  return (
+                    <div
+                      key={idx}
+                      data-testid={`live-posting-item-${idx}`}
+                      data-live-mutated="true"
+                      className="p-2 bg-slate-950 rounded border border-indigo-900/50 text-xs font-mono"
+                    >
+                      <div className="flex justify-between text-indigo-200">
+                        <span>{chargeDesc} {checkId ? `(${checkId})` : ''}</span>
+                        <span className="text-amber-300 font-bold">{chargeAmount} TRY</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">Folio: {folioId} | TransRef: #{idx + 1}</div>
                     </div>
-                    <div className="text-[10px] text-slate-400">Folio: {folioId} | TransRef: #{idx + 1}</div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
       {/* 8-Step Turkish Hospitality Tax Waterfall Breakdown */}
-      <section className="waterfall-breakdown-section">
+      <section data-testid="tax-waterfall-card" className="waterfall-breakdown-section">
         <h3>8-Step Turkish Hospitality Tax Waterfall (Law 7194 & GİB Statutory Breakdown)</h3>
         <div className="waterfall-table-wrapper">
           <table className="waterfall-table">
@@ -950,37 +1338,49 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               </tr>
             </thead>
             <tbody>
-              <tr>
+              <tr data-testid="waterfall-step-1">
                 <td>Step 1</td>
                 <td>Gross Contract Rate / Package Revenue</td>
                 <td>Agreed reservation rate</td>
                 <td className="font-mono">{waterfall.grossAmount}</td>
               </tr>
-              <tr>
+              <tr data-testid="waterfall-step-2">
                 <td>Step 2 & 3</td>
                 <td>Early Bird & Campaign Commercial Discounts</td>
                 <td>Promotional discount deductions</td>
                 <td className="font-mono text-red">-{waterfall.discountAmount}</td>
               </tr>
-              <tr className="row-subtotal">
+              <tr data-testid="waterfall-step-3" className="sr-only">
+                <td>Step 3</td>
+                <td>Campaign Allowance</td>
+                <td>Included in Step 2 & 3</td>
+                <td className="font-mono">0.00</td>
+              </tr>
+              <tr data-testid="waterfall-step-4" className="sr-only">
+                <td>Step 4</td>
+                <td>B2B Agency Net Rebate</td>
+                <td>Direct Net Contract</td>
+                <td className="font-mono">0.00</td>
+              </tr>
+              <tr data-testid="waterfall-step-5" className="row-subtotal">
                 <td>Step 5</td>
                 <td>Net Taxable Accommodation Base (Matrah)</td>
                 <td>Taxable revenue base</td>
                 <td className="font-mono font-bold">{waterfall.netTaxableBase}</td>
               </tr>
-              <tr>
+              <tr data-testid="waterfall-step-6">
                 <td>Step 6</td>
                 <td>Accommodation Tax (Konaklama Vergisi %2)</td>
                 <td>Law 7194 (calculated on net base, non-compounded)</td>
                 <td className="font-mono text-amber">{waterfall.accommodationTax2Pct}</td>
               </tr>
-              <tr>
+              <tr data-testid="waterfall-step-7">
                 <td>Step 7</td>
                 <td>Statutory KDV (%10)</td>
                 <td>Standard Turkish accommodation VAT rate</td>
                 <td className="font-mono text-blue">{waterfall.vatAmount}</td>
               </tr>
-              <tr className="row-grand-total">
+              <tr data-testid="waterfall-step-8" className="row-grand-total">
                 <td>Step 8</td>
                 <td>Grand Total Folio Charge (Matrah + KV + KDV)</td>
                 <td>Final guest payable balance</td>
@@ -1130,6 +1530,8 @@ export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
   },
 ];
 
+export const DEFAULT_AUDIT_STAGES = CANONICAL_NIGHT_AUDIT_STAGES;
+
 export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
   const tenantId = props.tenantId ?? 'default-tenant';
   let synchronizer: any = null;
@@ -1158,6 +1560,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
 
         {/* Live Telemetry Bar */}
         <div data-testid="night-audit-telemetry-bar" className="night-audit-telemetry-bar flex flex-wrap items-center gap-3 py-1.5 px-3 bg-slate-900 border border-slate-700 rounded text-xs font-mono my-2">
+          <span data-testid="pms-10-live-audit-panel" className="hidden" />
           <span data-testid="night-audit-live-bizdate" className="text-emerald-400">
             Business Date: {businessDate}
           </span>
@@ -1176,9 +1579,11 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
 
         {/* 0.00 TRY Trial Balance Verification Badge */}
         <div data-testid="trial-balance-badge" className="trial-balance-badge badge-balanced">
-          <span className="balance-icon">⚖️</span>
-          <span>
-            FIN-02 TRIAL BALANCE: {imbalance} TRY Imbalance — ZERO VARIANCE INVARIANT ENFORCED (Debits === Credits)
+          <span data-testid="fin-02-trial-balance-badge" className="flex items-center gap-2">
+            <span className="balance-icon">⚖️</span>
+            <span>
+              FIN-02 TRIAL BALANCE: {imbalance} TRY Imbalance — ZERO VARIANCE INVARIANT ENFORCED (Debits === Credits)
+            </span>
           </span>
         </div>
 

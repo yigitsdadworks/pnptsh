@@ -35,6 +35,9 @@ import {
   renderToHtml,
   UniversalScreenWorkspace,
   WanPartitionAmberBanner,
+  getHospitalityDesignSystemCss,
+  getHospitalityClientStyles,
+  renderHospitalityClientScriptTag,
 } from '@panoptesh/ui';
 import {
   EdgeHttpRpcGateway,
@@ -103,6 +106,7 @@ import { renderDept17To20Screen } from './screens/Depts17To20CompleteScreens.js'
 import {
   DRAWER_TO_PARENT_WORKSPACE_MAP,
   WorkspaceQuickDrawersStrip,
+  getDrawersForWorkspace,
 } from './drawer-overlay-engine.js';
 
 // Dedicated screens from sister apps
@@ -667,10 +671,11 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
   const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
+  const linkedDrawers = getDrawersForWorkspace(parentWorkspaceId);
 
   return (
-    <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell">
-      {/* 1. Top Enterprise Header & Suite Switcher */}
+    <div data-testid="panoptesh-unified-portal" class="panoptesh-portal-shell portal-shell">
+      {/* 1. Top Enterprise Header, Suite Switcher & Hospitality Quick-Launch Ribbon */}
       <header data-testid="portal-top-header" class="portal-header">
         <div class="brand-zone">
           <span class="brand-emblem">⚡</span>
@@ -716,11 +721,57 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </a>
         </nav>
 
+        {/* Hospitality Quick-Launch Ribbon (Core Workstations) */}
+        <nav data-testid="portal-quick-launch-ribbon" class="quick-launch-ribbon" aria-label="Core Hospitality Workstations">
+          <a
+            href="/?screen=PMS-01"
+            class={`quick-launch-pill ${activeScreenId === 'PMS-01' || activeScreenId === 'PMS-02' ? 'active' : ''}`}
+            data-testid="quick-launch-pms-01"
+          >
+            📅 Tape Chart (PMS-01)
+          </a>
+          <a
+            href="/?screen=PMS-03"
+            class={`quick-launch-pill ${activeScreenId === 'PMS-03' ? 'active' : ''}`}
+            data-testid="quick-launch-pms-03"
+          >
+            🛎️ Express Check-In (PMS-03)
+          </a>
+          <a
+            href="/?screen=PMS-05"
+            class={`quick-launch-pill ${activeScreenId === 'PMS-05' || activeScreenId === 'PMS-06' ? 'active' : ''}`}
+            data-testid="quick-launch-pms-05"
+          >
+            🧾 4-Window Folio (PMS-05)
+          </a>
+          <a
+            href="/?screen=PMS-10"
+            class={`quick-launch-pill ${activeScreenId === 'PMS-10' ? 'active' : ''}`}
+            data-testid="quick-launch-pms-10"
+          >
+            🌙 Night Audit (PMS-10)
+          </a>
+          <a
+            href="/?screen=EXEC-01"
+            class={`quick-launch-pill ${activeScreenId === 'EXEC-01' || activeScreenId === 'EXEC-01B' ? 'active' : ''}`}
+            data-testid="quick-launch-exec-01"
+          >
+            🛰️ God-View (EXEC-01)
+          </a>
+          <a
+            href="/?screen=EXEC-10"
+            class={`quick-launch-pill ${activeScreenId === 'EXEC-10' || activeScreenId === 'EXEC-06B' ? 'active' : ''}`}
+            data-testid="quick-launch-exec-10"
+          >
+            🏛️ Cutover &amp; HIL (EXEC-10)
+          </a>
+        </nav>
+
         {/* Operator Badge */}
-        <div class="operator-meta">
+        <div class="operator-meta" data-testid="portal-active-actor-pill">
           <span class="live-dot"></span>
-          <span class="operator-id">{actor.id}</span>
-          <span class="operator-role">[{actor.roleCode}]</span>
+          <span class="operator-id" data-testid="operator-id">{actor.id}</span>
+          <span class="operator-role" data-testid="operator-role">[{actor.roleCode}]</span>
           <span class="station-chip">STATION-01</span>
         </div>
       </header>
@@ -740,7 +791,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
       <div data-testid="portal-omnibox-bar" class="omnibox-strip">
         <form method="GET" action="/" class="omnibox-search-form">
           <input type="hidden" name="app" value={activeSuite} />
-          <div class="omnibox-field">
+          <div class="omnibox-field" data-testid="portal-omnibox-trigger">
             <span class="search-glyph">🔍</span>
             <input
               type="text"
@@ -774,6 +825,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           <button
             type="button"
             data-testid="portal-fast-badge-switch-btn"
+            data-action="open-badge-switch-modal"
             class="hotkey-badge-btn"
             title="Fast Badge / PIN Switch (<200ms)"
           >
@@ -863,54 +915,81 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           </div>
         </aside>
 
-        {/* Active Screen Viewport */}
-        <main data-testid="portal-active-screen-viewport" class="portal-viewport">
+        {/* Active Screen Viewport (Primary Hospitality Workstation First, Collapsible Bottom Workbench Drawer Below) */}
+        <main data-testid="portal-active-screen-viewport" class="portal-viewport portal-main-workspace">
           <div class="viewport-breadcrumb-strip">
             <span class="crumb-suite">{activeSuite.toUpperCase()}</span>
             <span class="crumb-arrow">/</span>
-            <span class="crumb-screen">{activeScreenId || 'HOME'}</span>
+            <span class="crumb-screen" data-testid="screen-code">{activeScreenId || 'HOME'}</span>
           </div>
 
-          {/* Active Screen Live RPC Action Trigger Bar */}
-          <div data-testid="portal-screen-rpc-action-bar" class="screen-rpc-action-strip">
-            <div class="screen-action-meta">
-              <span class="screen-code-pill">{activeScreenId || 'PMS-01'}</span>
-              <span class="action-router-tag">
-                RPC Binding: <code>{screenRpc.router}.{screenRpc.procedure}</code>
-              </span>
-            </div>
-            <div class="screen-action-controls">
-              <button
-                type="button"
-                data-testid="portal-execute-screen-action-btn"
-                data-screen-code={activeScreenId || 'PMS-01'}
-                class="execute-screen-action-btn"
-              >
-                ⚡ Execute Live RPC Action ({activeScreenId || 'PMS-01'})
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Contextual Drawers Launcher Bar */}
-          <WorkspaceQuickDrawersStrip
-            workspaceScreenId={parentWorkspaceId}
-            activeDrawerId={isDrawerScreen ? effectiveDrawerCode : undefined}
-            appSuite={activeSuite}
-            entityId={entityId}
-          />
-
-          {/* Live Stateful Screen Workbench */}
-          <LiveStatefulScreenWorkbench
-            screenCode={activeScreenId || 'PMS-01'}
-            router={screenRpc.router}
-            queryProcedure={resolveScreenToRpc(activeScreenId || 'PMS-01', 'QUERY').procedure}
-            mutationProcedure={screenRpc.procedure}
-            actor={actor}
-          />
-
-          <div class="viewport-canvas">
+          {/* 1. Primary Hospitality Screen Viewport Above the Fold */}
+          <div class="viewport-canvas portal-screen-viewport" data-testid="portal-screen-viewport">
             {activeVNode}
           </div>
+
+          {/* 2. Bottom Developer RPC Inspector, Context Drawers & Live State Workbench Drawer */}
+          <section
+            class="portal-workbench-drawer"
+            data-testid="portal-workbench-drawer"
+            data-workbench-state="expanded"
+          >
+            <div class="portal-workbench-drawer-summary" data-testid="portal-workbench-drawer-summary">
+              <div class="workbench-summary-title">
+                <span class="workbench-summary-icon">🛠️</span>
+                <span>
+                  Developer RPC Inspector, Context Drawers ({linkedDrawers.length}) &amp; Live State Workbench (
+                  <code>{screenRpc.router}.{screenRpc.procedure}</code>)
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="portal-workbench-toggle-btn"
+                class="workbench-drawer-toggle-btn badge font-mono"
+              >
+                Toggle Inspector Panel ▾
+              </button>
+            </div>
+
+            <div class="portal-workbench-drawer-content" data-testid="portal-workbench-drawer-content">
+              {/* Active Screen Live RPC Action Trigger Bar */}
+              <div data-testid="portal-screen-rpc-action-bar" class="screen-rpc-action-strip">
+                <div class="screen-action-meta">
+                  <span class="screen-code-pill">{activeScreenId || 'PMS-01'}</span>
+                  <span class="action-router-tag">
+                    RPC Binding: <code>{screenRpc.router}.{screenRpc.procedure}</code>
+                  </span>
+                </div>
+                <div class="screen-action-controls">
+                  <button
+                    type="button"
+                    data-testid="portal-execute-screen-action-btn"
+                    data-screen-code={activeScreenId || 'PMS-01'}
+                    class="execute-screen-action-btn"
+                  >
+                    ⚡ Execute Live RPC Action ({activeScreenId || 'PMS-01'})
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Contextual Drawers Launcher Bar */}
+              <WorkspaceQuickDrawersStrip
+                workspaceScreenId={parentWorkspaceId}
+                activeDrawerId={isDrawerScreen ? effectiveDrawerCode : undefined}
+                appSuite={activeSuite}
+                entityId={entityId}
+              />
+
+              {/* Live Stateful Screen Workbench */}
+              <LiveStatefulScreenWorkbench
+                screenCode={activeScreenId || 'PMS-01'}
+                router={screenRpc.router}
+                queryProcedure={resolveScreenToRpc(activeScreenId || 'PMS-01', 'QUERY').procedure}
+                mutationProcedure={screenRpc.procedure}
+                actor={actor}
+              />
+            </div>
+          </section>
 
           {/* Contextual Slide-Over Drawer Overlay */}
           {isDrawerScreen && (
@@ -998,6 +1077,9 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>Panoptesh Hospitality ERP — ${currentScreen || currentSuite.toUpperCase()}</title>
   <style>
+    ${getHospitalityDesignSystemCss()}
+    ${getHospitalityClientStyles()}
+
     /* Reset & Base */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -1023,17 +1105,19 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 48px;
+      min-height: 50px;
       background: #0f172a;
       border-bottom: 1px solid #1e293b;
-      padding: 0 16px;
+      padding: 4px 16px;
       flex-shrink: 0;
-      gap: 16px;
+      gap: 12px;
+      flex-wrap: wrap;
     }
     .brand-zone {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
     }
     .brand-emblem {
       font-size: 18px;
@@ -1062,15 +1146,17 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 3px;
       border-radius: 6px;
       border: 1px solid #1e293b;
+      flex-shrink: 0;
     }
     .suite-tab {
-      padding: 5px 12px;
+      padding: 5px 10px;
       border-radius: 4px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       color: #94a3b8;
       text-decoration: none;
       transition: all 0.15s ease;
+      white-space: nowrap;
     }
     .suite-tab:hover {
       color: #f8fafc;
@@ -1082,12 +1168,48 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       box-shadow: 0 1px 2px rgba(0,0,0,0.3);
     }
 
+    /* Hospitality Quick-Launch Ribbon */
+    .quick-launch-ribbon {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+    .quick-launch-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid #1e293b;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .quick-launch-pill:hover {
+      color: #ffffff;
+      background: #1e293b;
+      border-color: #38bdf8;
+    }
+    .quick-launch-pill.active {
+      color: #f8fafc;
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.35), rgba(37, 99, 235, 0.35));
+      border-color: #38bdf8;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
+    }
+
     /* Operator Meta */
     .operator-meta {
       display: flex;
       align-items: center;
       gap: 6px;
       font-size: 11px;
+      flex-shrink: 0;
     }
     .live-dot {
       width: 8px;
@@ -1158,7 +1280,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 
     /* Left Sidebar */
     .portal-sidebar {
-      width: 320px;
+      width: 280px;
       background: #0b1120;
       border-right: 1px solid #1e293b;
       display: flex;
@@ -1276,12 +1398,13 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-transform: uppercase;
     }
 
-    /* Active Viewport */
+    /* Active Viewport (Main Screen Above the Fold + Bottom Workbench Drawer Below) */
     .portal-viewport {
       flex: 1;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
       background: #090d16;
     }
     .viewport-breadcrumb-strip {
@@ -1293,14 +1416,67 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       border-bottom: 1px solid #1e293b;
       font-size: 11px;
       font-family: monospace;
+      flex-shrink: 0;
     }
     .crumb-suite { color: #38bdf8; font-weight: 700; }
     .crumb-arrow { color: #475569; }
     .crumb-screen { color: #10b981; font-weight: 600; }
     .viewport-canvas {
-      flex: 1;
-      overflow: auto;
+      flex: 1 0 auto;
+      min-height: calc(100vh - 208px);
       padding: 16px;
+    }
+
+    /* Bottom Developer RPC Inspector & Workbench Drawer */
+    .portal-workbench-drawer {
+      margin: 12px 16px 24px;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      background: #0b1120;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .portal-workbench-drawer-summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: linear-gradient(90deg, #0f172a 0%, #131c31 100%);
+      border-bottom: 1px solid #1e293b;
+      font-size: 12px;
+      font-weight: 700;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .workbench-summary-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .workbench-summary-title code {
+      color: #38bdf8;
+      font-family: monospace;
+    }
+    .workbench-drawer-toggle-btn {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #7dd3fc;
+      padding: 3px 10px;
+      border-radius: 9999px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .workbench-drawer-toggle-btn:hover {
+      background: #334155;
+      color: #ffffff;
+    }
+    .portal-workbench-drawer[data-workbench-state="collapsed"] .portal-workbench-drawer-content {
+      max-height: 0;
+      overflow: hidden;
+      padding: 0;
+      border: none;
     }
 
     /* Hotkey & Fast Badge Switcher Strip */
@@ -1912,20 +2088,21 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       }
     });
 
-    // Fast Badge Switch click handler
+    // Bottom Workbench Drawer Toggle & Screen Action Click Handler
     document.addEventListener('click', function(e) {
-      var badgeTarget = e.target && e.target.closest('button[data-testid="portal-fast-badge-switch-btn"]');
-      if (badgeTarget) {
-        var pin = prompt('Enter Operator PIN / Tap Badge:', '1234');
-        if (pin) {
-          fetch('/api/session/switch-badge', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pinCode: pin, roleCode: 'FRONT_DESK_AGENT' })
-          }).then(function(r) { return r.json(); }).then(function(data) {
-            if (data.switched) window.location.reload();
-          });
+      var toggleTarget = e.target && e.target.closest('[data-testid="portal-workbench-toggle-btn"], [data-testid="portal-workbench-drawer-summary"]');
+      if (toggleTarget) {
+        var drawerEl = document.querySelector('[data-testid="portal-workbench-drawer"]');
+        if (drawerEl) {
+          var currentState = drawerEl.getAttribute('data-workbench-state') || 'expanded';
+          var nextState = currentState === 'collapsed' ? 'expanded' : 'collapsed';
+          drawerEl.setAttribute('data-workbench-state', nextState);
+          var btnEl = drawerEl.querySelector('[data-testid="portal-workbench-toggle-btn"]');
+          if (btnEl) {
+            btnEl.textContent = nextState === 'collapsed' ? 'Expand Inspector Panel ▸' : 'Toggle Inspector Panel ▾';
+          }
         }
+        return;
       }
       var actionTarget = e.target && e.target.closest('button[data-testid="portal-execute-screen-action-btn"]');
       if (actionTarget) {
@@ -1988,6 +2165,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       }
     });
   </script>
+  ${renderHospitalityClientScriptTag('web-enterprise')}
 </body>
 </html>`;
 }
