@@ -639,7 +639,8 @@ export class BellboyLuggageAndBuggyController {
         // Compute exact elapsed minutes from curb tag to room delivery
         const startMs = new Date(item.timestamps.tagged_at).getTime();
         const endMs = new Date(eventTime).getTime();
-        const elapsedMinutes = Math.max(0, Math.round((endMs - startMs) / 60000));
+        const rawMin = parseInt(new Decimal(endMs - startMs).dividedBy(60000).toFixed(0), 10);
+        const elapsedMinutes = Math.max(0, rawMin);
         item.elapsedMinutes = elapsedMinutes;
         item.isSlaBreached = elapsedMinutes > item.slaTargetMinutes;
         break;
@@ -836,7 +837,7 @@ export class CmmsAndLegionellaFieldController {
       typeof params.temperatureCelsius === 'number'
         ? new Decimal(params.temperatureCelsius)
         : params.temperatureCelsius;
-    const numTemp = Number(decTemp.toFixed(2));
+    const numTemp = parseInt(decTemp.times(100).toFixed(0), 10) / 100;
     const isSafe = decTemp.greaterThanOrEqualTo(50.0);
     const nowIso = params.timestamp ?? new Date().toISOString();
 

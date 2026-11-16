@@ -1,3 +1,4 @@
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Money, Decimal } from '@panoptesh/kernel';
 import { InvalidStateTransitionError } from '@panoptesh/contracts';
@@ -7,6 +8,8 @@ import {
   BellboyLuggageAndBuggyController,
   CmmsAndLegionellaFieldController,
   EmergencyMusterRollCallController,
+  createStaffMobilePwaServer,
+  resetLiveStaffMobileStore,
 } from '../index.js';
 
 describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
@@ -618,6 +621,79 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
       expect(finalSummary.totalAccounted).toBe(5);
       expect(finalSummary.totalUnaccounted).toBe(0);
       expect(finalSummary.evacuationStatus).toBe('ALL_ACCOUNTED_SAFE');
+    });
+  });
+
+  describe('6. Wave 60 — Staff Mobile PWA CMMS Work-Order Builder & Effort-Credit Tracker', () => {
+    it('renders staff-hk-credit-tracker and staff-cmms-defect-reporter on GET /hk and handles POST /api/staff/create-cmms-ticket', async () => {
+      resetLiveStaffMobileStore('wave60-staff-test');
+      const bridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
+      const server = createStaffMobilePwaServer({
+        tenantId: 'wave60-staff-test',
+        onCrossAppMutation: (evt) => {
+          bridgeEvents.push({ eventType: evt.eventType, payload: evt.payload });
+        },
+      });
+
+      let baseUrl = '';
+      await new Promise<void>((resolve) => {
+        server.listen(0, '127.0.0.1', () => {
+          const addr = server.address() as AddressInfo;
+          baseUrl = `http://127.0.0.1:${addr.port}`;
+          resolve();
+        });
+      });
+
+      try {
+        const hkRes = await fetch(`${baseUrl}/hk`);
+        expect(hkRes.status).toBe(200);
+        const hkHtml = await hkRes.text();
+        expect(hkHtml).toContain('data-testid="staff-hk-credit-tracker"');
+        expect(hkHtml).toContain('14.5 / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied');
+        expect(hkHtml).toContain('data-testid="staff-cmms-defect-reporter"');
+
+        const cmmsRes = await fetch(`${baseUrl}/api/staff/create-cmms-ticket`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            unitId: 'UNIT-304',
+            roomNumber: 'Room 304 (Deluxe Thermal)',
+            defectCategory: 'HVAC_GEOTHERMAL',
+            severity: 'OOO_BLOCKING',
+            description: 'Geothermal radiant valve leak in thermal bath vestibule',
+            reportedByStaffId: 'HK-MAID-12',
+          }),
+        });
+
+        expect(cmmsRes.status).toBe(200);
+        const cmmsBody = (await cmmsRes.json()) as {
+          ok: boolean;
+          workOrderId: string;
+          unitId: string;
+          defectCategory: string;
+          severity: string;
+          status: string;
+        };
+
+        expect(cmmsBody.ok).toBe(true);
+        expect(cmmsBody.workOrderId).toMatch(/^WO-CMMS-/);
+        expect(cmmsBody.unitId).toBe('UNIT-304');
+        expect(cmmsBody.defectCategory).toBe('HVAC_GEOTHERMAL');
+        expect(cmmsBody.severity).toBe('OOO_BLOCKING');
+        expect(cmmsBody.status).toBe('DISPATCHED_TO_CMMS');
+
+        expect(
+          bridgeEvents.some(
+            (e) =>
+              e.eventType === 'STAFF_CMMS_WORK_ORDER_CREATED' &&
+              e.payload['unitId'] === 'UNIT-304',
+          ),
+        ).toBe(true);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          server.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
     });
   });
 });

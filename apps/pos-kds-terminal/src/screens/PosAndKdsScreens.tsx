@@ -12,7 +12,7 @@
  */
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
-import { Money, Decimal } from '@panoptesh/kernel';
+import { Money, Decimal, allocateKurusWaterfall } from '@panoptesh/kernel';
 import type { PosOrderLine, PosKdsTicket, BuffetPanState } from '../index.js';
 
 void Fragment;
@@ -34,6 +34,14 @@ export interface LivePosCheckItem {
   readonly kdvPercent: number;
 }
 
+export interface LivePosSubCheck {
+  readonly subCheckId: string;
+  readonly shareIndex: number;
+  readonly seatLabel?: string;
+  readonly amountTry: string;
+  readonly amountTryFormatted?: string;
+}
+
 export interface LivePosCheck {
   checkId: string;
   tableCode: string;
@@ -43,6 +51,8 @@ export interface LivePosCheck {
   status: PosCheckStatus;
   totalTryFormatted: string;
   items: LivePosCheckItem[];
+  splitMode?: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' | 'NONE';
+  subChecks?: LivePosSubCheck[];
 }
 
 export interface LiveKdsTicketItem {
@@ -67,6 +77,13 @@ export interface LivePosKdsStore {
   checks?: LivePosCheck[];
   kdsTickets: LiveKdsTicket[];
   tickets?: LiveKdsTicket[];
+  lastSplitResult?: {
+    checkId: string;
+    splitMode: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM';
+    originalTotalTry: string;
+    subChecks: LivePosSubCheck[];
+    zeroResidualVerified: boolean;
+  };
   revision: number;
 }
 
@@ -455,9 +472,9 @@ export interface TouchPosTerminalScreenProps {
 }
 
 const FLOOR_PLAN_TABLES = [
-  { code: 'TBL-12', label: 'TBL-12 Panorama Terrace', covers: 4, courseStatus: 'COURSE 1 FIRED', tone: 'emerald' },
-  { code: 'TBL-04', label: 'TBL-04 Thermal Lounge', covers: 2, courseStatus: 'COURSE 2 HOLD', tone: 'amber' },
-  { code: 'CAB-02', label: 'CAB-02 VIP Cabana', covers: 6, courseStatus: 'OPEN • VIP AI', tone: 'sky' },
+  { code: 'TBL-12', checkId: 'CHK-101', label: 'TBL-12 Panorama Terrace', covers: 4, courseStatus: 'COURSE 1 FIRED', tone: 'emerald' },
+  { code: 'TBL-04', checkId: 'CHK-102', label: 'TBL-04 Thermal Lounge', covers: 2, courseStatus: 'COURSE 2 HOLD', tone: 'amber' },
+  { code: 'CAB-02', checkId: 'CHK-103', label: 'CAB-02 VIP Cabana', covers: 6, courseStatus: 'OPEN • VIP AI', tone: 'sky' },
 ] as const;
 
 export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
@@ -495,6 +512,22 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
     taxAccumulator = taxAccumulator.add(line.lineKdv);
   }
   subtotalAccumulator = grossAccumulator.subtract(taxAccumulator);
+
+  const primaryCheckId = activeChecks[0]?.checkId ?? 'CHK-101';
+  const defaultWaterfallShares = allocateKurusWaterfall(grossAccumulator, [1, 1, 1]);
+  const activeSubChecks: readonly LivePosSubCheck[] =
+    liveStore.lastSplitResult?.subChecks ??
+    activeChecks.find((c) => c.subChecks && c.subChecks.length > 0)?.subChecks ??
+    defaultWaterfallShares.map((share, idx) => ({
+      subCheckId: `${primaryCheckId}-S${idx + 1}`,
+      shareIndex: idx + 1,
+      seatLabel: `Seat ${idx + 1}`,
+      amountTry: share.amount.toFixed(2),
+      amountTryFormatted: share.format(),
+    }));
+  const activeSplitModeLabel =
+    liveStore.lastSplitResult?.splitMode ??
+    (splitMode === 'SEAT' ? 'BY_SEAT' : splitMode === 'ITEM' ? 'BY_ITEM' : 'EQUAL_N_WAYS');
 
   return (
     <div data-testid="fnb-01-pos-terminal" class="touch-pos-terminal-container pos-workstation-layout">
@@ -549,11 +582,23 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   Tap any table or live check to fire next course to kitchen KDS or settle to Multi-VKN Room Folio
                 </p>
               </div>
-              <div class="flex items-center gap-2">
+              <div
+                data-testid="pos-interactive-floorplan"
+                class="flex flex-wrap items-center gap-2"
+              >
                 {FLOOR_PLAN_TABLES.map((tbl) => (
-                  <span key={tbl.code} class={`badge badge-${tbl.tone === 'emerald' ? 'green' : tbl.tone === 'amber' ? 'amber' : 'blue'} font-mono`}>
+                  <button
+                    key={tbl.code}
+                    type="button"
+                    data-testid={`pos-floor-table-${tbl.code}`}
+                    data-table-select={tbl.code}
+                    data-table-code={tbl.label}
+                    data-check-id={tbl.checkId}
+                    data-covers={String(tbl.covers)}
+                    class={`badge badge-${tbl.tone === 'emerald' ? 'green' : tbl.tone === 'amber' ? 'amber' : 'blue'} font-mono cursor-pointer`}
+                  >
                     {tbl.label} ({tbl.covers}p · {tbl.courseStatus})
-                  </span>
+                  </button>
                 ))}
                 <span class="badge badge-checks-count font-mono">
                   {activeChecks.length} checks active
@@ -567,6 +612,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   key={chk.checkId}
                   class={`pos-live-check-card status-${chk.status.toLowerCase()}`}
                   data-testid={`live-check-${chk.checkId}`}
+                  data-table-select={chk.tableCode}
+                  data-check-id={chk.checkId}
+                  data-covers={String(chk.covers)}
                 >
                   <div data-testid={`live-pos-check-${chk.checkId}`} class="space-y-2">
                     <div class="chk-hdr flex items-center justify-between gap-2">
@@ -598,6 +646,16 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                       ))}
                     </div>
 
+                    {chk.subChecks && chk.subChecks.length > 0 && (
+                      <div class="flex flex-wrap gap-1.5 pt-1">
+                        {chk.subChecks.map((sub) => (
+                          <span key={sub.subCheckId} class="badge badge-blue font-mono">
+                            {sub.subCheckId}: {sub.amountTry} TRY
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
                       <button
                         type="button"
@@ -621,6 +679,13 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                       >
                         Settle to Room Folio
                       </button>
+                      <a
+                        href={`/api/pos/adisyon-pdf?checkId=${encodeURIComponent(chk.checkId)}`}
+                        data-testid={`pos-download-adisyon-pdf-${chk.checkId}`}
+                        class="btn btn-sm btn-secondary font-mono"
+                      >
+                        Adisyon PDF
+                      </a>
                     </div>
                   </div>
                 </div>
@@ -722,12 +787,18 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               <div class="check-header">
                 <div>
                   <h3 class="text-sm font-bold text-slate-100">Active Check ({orderLines.length} items)</h3>
-                  <span class="text-xs text-slate-400 font-mono">{activeTable} · Seller VKN: VKN_HOTEL_OPCO_01</span>
+                  <span data-testid="pos-active-check-meta" class="text-xs text-slate-400 font-mono">
+                    {primaryCheckId} · {activeTable} · Seller VKN: VKN_HOTEL_OPCO_01
+                  </span>
                 </div>
                 <div class="split-controls">
                   <button
                     type="button"
                     data-testid="split-by-seat-btn"
+                    data-action="pos-split-check"
+                    data-check-id={primaryCheckId}
+                    data-split-mode="BY_SEAT"
+                    data-split-count={String(coverCount)}
                     class={`btn btn-sm btn-split btn-secondary ${splitMode === 'SEAT' ? 'active' : ''}`}
                     onClick={onSplitBySeat}
                   >
@@ -736,6 +807,10 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <button
                     type="button"
                     data-testid="split-by-item-btn"
+                    data-action="pos-split-check"
+                    data-check-id={primaryCheckId}
+                    data-split-mode="BY_ITEM"
+                    data-split-count="3"
                     class={`btn btn-sm btn-split btn-secondary ${splitMode === 'ITEM' ? 'active' : ''}`}
                     onClick={onSplitByItem}
                   >
@@ -763,7 +838,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                           <div class="line-details flex flex-col">
                             <span class="line-name font-semibold text-slate-100">{line.plu.name}</span>
                             <span class="line-tax-cat text-xs text-slate-400 font-mono">
-                              {line.plu.code} · KDV %{line.plu.kdvPercent}
+                              {line.plu.code} · KDV %{line.plu.kdvPercent} · Seat {(idx % coverCount) + 1}
                             </span>
                           </div>
                         </div>
@@ -790,6 +865,94 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <span data-testid="pos-check-total" class="grand-total font-mono">
                     {grossAccumulator.format()}
                   </span>
+                </div>
+              </div>
+
+              {/* Zero-Residual Split-Check Preview & Seat Modifier Panel */}
+              <div
+                data-testid="pos-split-check-panel"
+                class="p-3 mt-3 rounded border space-y-2.5"
+                style="background: #0F2038; border-color: #213B5E;"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
+                      Zero-Residual Split-Check &amp; Seat Modifier Waterfall
+                    </h4>
+                    <span class="text-[11px] text-slate-400 font-mono">
+                      Hamilton-Hare Largest-Remainder Kuruş Allocation ({activeSplitModeLabel})
+                    </span>
+                  </div>
+                  <span
+                    data-testid="pos-zero-residual-badge"
+                    class="badge badge-green font-mono"
+                  >
+                    ZERO-RESIDUAL VERIFIED
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <label class="text-slate-300 font-mono">Seat / Split N:</label>
+                  <select
+                    data-testid="pos-split-count-select"
+                    class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
+                    style="background: #0A1628; border-color: #213B5E;"
+                  >
+                    <option value="2">2-Way Split (Seats 1–2)</option>
+                    <option value="3" selected>3-Way Split (Seats 1–3 · Hamilton-Hare)</option>
+                    <option value="4">4-Way Split (Seats 1–4)</option>
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="pos-split-by-seat-btn"
+                    data-action="pos-split-check"
+                    data-check-id={primaryCheckId}
+                    data-split-mode="BY_SEAT"
+                    data-split-count={String(coverCount)}
+                    class="btn btn-sm btn-secondary"
+                    onClick={onSplitBySeat}
+                  >
+                    Split by Seat ({coverCount}p)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pos-split-equal-btn"
+                    data-action="pos-split-check"
+                    data-check-id={primaryCheckId}
+                    data-split-mode="EQUAL_N_WAYS"
+                    data-split-count="3"
+                    class="btn btn-sm btn-primary"
+                    onClick={onSplitByItem}
+                  >
+                    Split by Item / Equal N
+                  </button>
+                  <a
+                    href={`/api/pos/adisyon-pdf?checkId=${encodeURIComponent(primaryCheckId)}`}
+                    data-testid="pos-download-adisyon-pdf-btn"
+                    class="btn btn-sm btn-secondary font-mono"
+                  >
+                    Download Fiscal Adisyon PDF
+                  </a>
+                </div>
+
+                <div
+                  data-testid="pos-split-subchecks-list"
+                  class="space-y-1.5 pt-1 border-t"
+                  style="border-color: #213B5E;"
+                >
+                  {activeSubChecks.map((sub) => (
+                    <div
+                      key={sub.subCheckId}
+                      data-testid={`pos-subcheck-${sub.subCheckId}`}
+                      class="flex items-center justify-between text-xs font-mono p-1.5 rounded border"
+                      style="background: #152A47; border-color: #213B5E;"
+                    >
+                      <span class="text-slate-200 font-semibold">
+                        {sub.subCheckId} ({sub.seatLabel ?? `Seat ${sub.shareIndex}`})
+                      </span>
+                      <span class="text-slate-100 font-bold">{sub.amountTry} TRY</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>

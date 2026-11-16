@@ -32,8 +32,11 @@ import {
   type LiveMinibarPosting,
   type LivePoolReading,
   type LiveValetTicket,
+  type LiveCmmsWorkOrder,
   type StaffHkCondition,
   type StaffValetStatus,
+  type StaffCmmsDefectCategory,
+  type StaffCmmsSeverity,
 } from './screens/StaffMobileScreens.js';
 
 void Fragment;
@@ -424,6 +427,70 @@ function renderStaffDocumentHtml(
         navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Staff SW registration failed:', err));
       });
     }
+    (function() {
+      document.addEventListener('click', function(ev) {
+        var target = ev.target;
+        if (!target || typeof target.closest !== 'function') return;
+        var cmmsBtn = target.closest('[data-testid="cmms-defect-submit-btn"], [data-action="staff-create-cmms-ticket"]');
+        if (cmmsBtn) {
+          ev.preventDefault();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          var form = cmmsBtn.closest('form') || document.querySelector('[data-testid="staff-cmms-defect-form"]');
+          var unitInput = form && form.querySelector('input[name="unitId"]');
+          var catSelect = form && form.querySelector('select[name="defectCategory"]');
+          var sevSelect = form && form.querySelector('select[name="severity"]');
+          var descInput = form && form.querySelector('input[name="description"]');
+          var staffInput = form && form.querySelector('input[name="reportedByStaffId"]');
+
+          var unitIdVal = (unitInput && unitInput.value) || cmmsBtn.getAttribute('data-unit-id') || 'Room 304 (Deluxe Thermal)';
+          var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
+          var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
+          var descVal = (descInput && descInput.value) || 'Geothermal fan-coil actuator leak & demirbas inspection required';
+          var staffVal = (staffInput && staffInput.value) || 'HK-MAID-12';
+
+          fetch('/api/staff/create-cmms-ticket', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              unitId: unitIdVal,
+              roomNumber: unitIdVal,
+              defectCategory: catVal,
+              severity: sevVal,
+              description: descVal,
+              reportedByStaffId: staffVal
+            })
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && data.workOrderId) {
+              var listEl = document.querySelector('[data-testid="staff-live-cmms-list"]');
+              if (listEl) {
+                var row = document.createElement('div');
+                row.setAttribute('data-testid', 'live-cmms-ticket-' + data.workOrderId);
+                row.className = 'flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs font-mono';
+                row.style.background = '#152A47';
+                row.style.borderColor = '#213B5E';
+                row.innerHTML =
+                  '<span class="font-bold text-slate-100">' + data.workOrderId + '</span>' +
+                  '<span class="text-slate-300">' + data.unitId + '</span>' +
+                  '<span class="badge badge-blue">' + data.defectCategory + '</span>' +
+                  '<span class="badge badge-amber">' + data.severity + '</span>' +
+                  '<span class="badge badge-green">' + data.status + '</span>';
+                listEl.appendChild(row);
+              }
+              if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                window.PanopteshUI.toast(
+                  'CMMS Maintenance Ticket Dispatched',
+                  data.workOrderId + ' (' + data.defectCategory + ' · ' + data.severity + ') created for ' + data.unitId + '.',
+                  'success'
+                );
+              }
+            }
+          })
+          .catch(function() {});
+        }
+      }, true);
+    })();
   </script>
   ${clientScriptTag}
 </body>
@@ -772,6 +839,85 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, ticket, revision: store.revision }));
+        return;
+      }
+
+      // 7b. CMMS Room Defect / Maintenance Work-Order API
+      if (pathname === '/api/staff/create-cmms-ticket' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+        const workOrderId = String(
+          body['workOrderId'] || `WO-CMMS-${Date.now().toString(36).toUpperCase()}`,
+        );
+        const unitId = String(
+          body['unitId'] ||
+            body['roomNumber'] ||
+            body['unitNumber'] ||
+            store.roomTurnovers[0]?.roomNumber ||
+            'UNIT-304',
+        );
+        const roomNumber = String(body['roomNumber'] || unitId);
+        const rawCat = String(body['defectCategory'] || 'HVAC_GEOTHERMAL').toUpperCase();
+        const defectCategory: StaffCmmsDefectCategory =
+          rawCat === 'PLUMBING_THERMAL' ||
+          rawCat === 'KALE_LOCK_BATTERY' ||
+          rawCat === 'FURNITURE_DEMIRBAS'
+            ? rawCat
+            : 'HVAC_GEOTHERMAL';
+        const rawSev = String(body['severity'] || 'URGENT').toUpperCase();
+        const severity: StaffCmmsSeverity =
+          rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING' ? rawSev : 'URGENT';
+        const description = String(
+          body['description'] ||
+            'Geothermal fan-coil actuator leak & demirbaş maintenance inspection required',
+        );
+        const reportedByStaffId = String(body['reportedByStaffId'] || 'HK-MAID-12');
+
+        const workOrder: LiveCmmsWorkOrder = {
+          workOrderId,
+          unitId,
+          roomNumber,
+          defectCategory,
+          severity,
+          description,
+          reportedByStaffId,
+          status: 'DISPATCHED_TO_CMMS',
+          createdAtIso: new Date().toISOString(),
+        };
+
+        if (!Array.isArray(store.cmmsWorkOrders)) {
+          store.cmmsWorkOrders = [];
+        }
+        store.cmmsWorkOrders.push(workOrder);
+        store.revision += 1;
+
+        await emitCrossAppBridgeEvent('STAFF_CMMS_WORK_ORDER_CREATED', {
+          workOrderId: workOrder.workOrderId,
+          unitId: workOrder.unitId,
+          roomNumber: workOrder.roomNumber,
+          defectCategory: workOrder.defectCategory,
+          severity: workOrder.severity,
+          description: workOrder.description,
+          reportedByStaffId: workOrder.reportedByStaffId,
+          status: workOrder.status,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            workOrderId: workOrder.workOrderId,
+            unitId: workOrder.unitId,
+            roomNumber: workOrder.roomNumber,
+            defectCategory: workOrder.defectCategory,
+            severity: workOrder.severity,
+            description: workOrder.description,
+            reportedByStaffId: workOrder.reportedByStaffId,
+            status: 'DISPATCHED_TO_CMMS',
+            workOrder,
+            revision: store.revision,
+          }),
+        );
         return;
       }
 

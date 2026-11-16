@@ -203,6 +203,24 @@ export interface LiveAssemblyBallotRecord {
   readonly votedAtIso?: string | undefined;
 }
 
+export interface LiveThermalBathBookingRecord {
+  readonly bookingId: string;
+  readonly bathSuiteId: string;
+  readonly suiteName: string;
+  readonly slotWindow: string;
+  readonly guestName: string;
+  readonly roomNumber: string;
+  readonly priceTry: string;
+  readonly guestsCount: number;
+  readonly turnaroundMinutes: 25;
+  readonly turnaroundWindow: string;
+  readonly hydroSanitizationRequired: true;
+  readonly turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND' | 'CONFIRMED';
+  readonly geothermalHeaderValidated: boolean;
+  readonly folioWindow: 2;
+  readonly bookedAtIso: string;
+}
+
 export interface LiveGuestOwnerSuperAppStore {
   readonly tenantId: string;
   revision: number;
@@ -210,8 +228,14 @@ export interface LiveGuestOwnerSuperAppStore {
   ownerTapuDeeds: LiveOwnerTapuDeedRecord[];
   aidatMahsupStatements: LiveAidatMahsupStatementRecord[];
   assemblyBallots: LiveAssemblyBallotRecord[];
+  bathBookings: LiveThermalBathBookingRecord[];
+  folioBalanceTry: string;
+  folioItems: GuestFolioChargeItem[];
+  maxConcurrentHeaderRefills: number;
   reset: () => void;
 }
+
+export type LiveGuestSuperAppStore = LiveGuestOwnerSuperAppStore;
 
 const liveStoresByTenant = new Map<string, LiveGuestOwnerSuperAppStore>();
 
@@ -279,6 +303,10 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
         votedAtIso: '2026-11-01T10:00:00.000Z',
       },
     ],
+    bathBookings: [],
+    folioBalanceTry: '4050.00',
+    folioItems: DEFAULT_FOLIO_CHARGES.map((item) => ({ ...item })),
+    maxConcurrentHeaderRefills: 4,
     reset() {
       const fresh = createInitialStore(tenantId);
       store.revision = fresh.revision;
@@ -286,6 +314,10 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
       store.ownerTapuDeeds = fresh.ownerTapuDeeds.map((d) => ({ ...d }));
       store.aidatMahsupStatements = [...fresh.aidatMahsupStatements];
       store.assemblyBallots = [...fresh.assemblyBallots];
+      store.bathBookings = [...fresh.bathBookings];
+      store.folioBalanceTry = fresh.folioBalanceTry;
+      store.folioItems = fresh.folioItems.map((item) => ({ ...item }));
+      store.maxConcurrentHeaderRefills = fresh.maxConcurrentHeaderRefills;
     },
   };
   return store;
@@ -360,8 +392,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   bleUnlockStatus = 'READY',
   bleKeyToken,
   bathSlots = DEFAULT_BATH_SLOTS,
-  folioCharges = DEFAULT_FOLIO_CHARGES,
-  folioOutstandingBalanceTry = '4050.00',
+  folioCharges,
+  folioOutstandingBalanceTry,
   folioBalanceTry,
   tapuSummary = DEFAULT_TAPU_SUMMARY,
   aidatLedger = DEFAULT_AIDAT_LEDGER,
@@ -379,7 +411,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const store = (liveState as LiveGuestOwnerSuperAppStore | undefined) ?? getLiveGuestOwnerSuperAppStore(tenantId);
 
   const effectiveRoom = roomNumber ?? roomUnitCode;
-  const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry;
+  const effectiveFolioCharges = folioCharges ?? store.folioItems ?? DEFAULT_FOLIO_CHARGES;
+  const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry ?? store.folioBalanceTry ?? '4050.00';
   const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
   const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'BLE-KALE-402-SEED-9A1F';
 
@@ -851,6 +884,9 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     'Hydro-Massage Jets',
                     'Geothermal Mineral Feed',
                   ];
+                  const activeBathBooking = store.bathBookings.find(
+                    (b) => b.bathSuiteId === slot.slotId && b.slotWindow === slot.slotTime,
+                  );
                   return (
                     <div
                       key={slot.slotId}
@@ -872,6 +908,14 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                         {' · '}
                         <span class="meta-pill price font-bold font-mono">{slot.priceTry} TRY</span>
                       </div>
+                      {activeBathBooking && (
+                        <div
+                          class="badge font-mono"
+                          data-testid={`bath-slot-booked-badge-${slot.slotId}`}
+                        >
+                          BOOKED · {activeBathBooking.turnaroundStatus} ({activeBathBooking.turnaroundWindow})
+                        </div>
+                      )}
                       <div class="slot-amenities">
                         {amenities.map((tag, idx) => (
                           <span key={`${slot.slotId}-am-${idx}`} class="amenity-tag">
@@ -882,12 +926,19 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       <button
                         type="button"
                         data-testid={`book-slot-btn-${slot.slotId}`}
-                        data-action="superapp-book-bath"
+                        data-action="book-bath-slot"
+                        data-bath-suite-id={slot.slotId}
+                        data-suite-name={slot.bathName}
+                        data-slot-window={slot.slotTime}
                         data-slot-id={slot.slotId}
                         data-bath-name={slot.bathName}
                         data-slot-time={slot.slotTime}
                         data-price={slot.priceTry}
-                        class="btn btn-book-slot"
+                        data-price-try={slot.priceTry}
+                        data-guests-count={String(slot.capacityPersons)}
+                        data-guest-name={guestName}
+                        data-room-number={effectiveRoom}
+                        class="btn btn-book-slot book-bath-btn"
                         onClick={() => onBookBathSlot?.(slot.slotId)}
                       >
                         Book Slot &amp; Charge to Room
@@ -934,7 +985,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </tr>
                   </thead>
                   <tbody>
-                    {folioCharges.map((c, idx) => {
+                    {effectiveFolioCharges.map((c, idx) => {
                       const category = inferFolioCategory(c);
                       return (
                         <tr key={`charge-${idx}`} data-testid={`folio-item-${idx}`}>
@@ -958,16 +1009,28 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                 <span class="checkout-note">
                   Encrypted 3D-Secure card token on file · Zero front desk queues · Automatic Kale Kilit BLE release
                 </span>
-                <button
-                  type="button"
-                  data-testid="express-checkout-btn"
-                  data-action="superapp-express-checkout"
-                  data-total={effectiveFolioBalanceTry}
-                  class="btn btn-express-checkout"
-                  onClick={onExpressCheckout}
-                >
-                  1-Click Express Checkout &amp; e-Arşiv Invoice
-                </button>
+                <div class="key-badges-row">
+                  <button
+                    type="button"
+                    data-testid="superapp-download-folio-pdf"
+                    data-action="superapp-download-pdf"
+                    data-pdf-type="GUEST_FOLIO"
+                    data-href="/api/superapp/documents/pdf?type=GUEST_FOLIO"
+                    class="btn btn-owner-action"
+                  >
+                    Download Folio PDF
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="express-checkout-btn"
+                    data-action="superapp-express-checkout"
+                    data-total={effectiveFolioBalanceTry}
+                    class="btn btn-express-checkout"
+                    onClick={onExpressCheckout}
+                  >
+                    1-Click Express Checkout &amp; e-Arşiv Invoice
+                  </button>
+                </div>
               </div>
             </div>
           </section>
@@ -1020,6 +1083,16 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   <div class="statutory-footnote">
                     ✓ Law 634 KMK Art. 59 (&gt;= 15 Days Statutory Deeded Right) Verified
                   </div>
+                  <button
+                    type="button"
+                    data-testid="superapp-download-tapu-pdf"
+                    data-action="superapp-download-pdf"
+                    data-pdf-type="TAPU_DEED_SUMMARY"
+                    data-href="/api/superapp/documents/pdf?type=TAPU_DEED_SUMMARY"
+                    class="btn btn-owner-action"
+                  >
+                    Download Tapu Deed Summary PDF
+                  </button>
                 </div>
               </div>
 
@@ -1112,15 +1185,27 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    data-action="superapp-aidat-mahsup"
-                    data-gross={rentalPayout.grossIncomeTry}
-                    data-aidat={aidatLedger.annualDuesDueTry}
-                    class="btn btn-owner-action"
-                  >
-                    Generate Gider Pusulası &amp; Mahsup
-                  </button>
+                  <div class="key-badges-row">
+                    <button
+                      type="button"
+                      data-action="superapp-aidat-mahsup"
+                      data-gross={rentalPayout.grossIncomeTry}
+                      data-aidat={aidatLedger.annualDuesDueTry}
+                      class="btn btn-owner-action"
+                    >
+                      Generate Gider Pusulası &amp; Mahsup
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="superapp-download-gider-pusulasi-pdf"
+                      data-action="superapp-download-pdf"
+                      data-pdf-type="GIDER_PUSULASI_041"
+                      data-href="/api/superapp/documents/pdf?type=GIDER_PUSULASI_041"
+                      class="btn btn-owner-action"
+                    >
+                      Download Gider Pusulası (Code 041) PDF
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

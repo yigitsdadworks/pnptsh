@@ -1,9 +1,13 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
+import type { AddressInfo } from 'node:net';
 import { Money, Decimal, RationalShare } from '@panoptesh/kernel';
 import {
   DirectCommissionFreeIbeController,
   DevremulkOwnerPortalController,
   InStayGuestWalletAndSpaController,
+  createGuestOwnerSuperAppServer,
+  resetLiveGuestOwnerSuperAppStore,
+  type GuestOwnerSuperAppServer,
   type InventoryRoom,
 } from '../index.js';
 
@@ -610,6 +614,136 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       const prefs = walletSpa.getIysPreferences('GST-VOLKAN');
       expect(prefs.length).toBe(1);
       expect(prefs[0]?.status).toBe('ONAY');
+    });
+  });
+
+  describe('4. Wave 60 Real 5D Thermal Bath Solver & Official PDF 1.4 Statement Downloads', () => {
+    let server: GuestOwnerSuperAppServer;
+    let baseUrl: string;
+
+    beforeAll(async () => {
+      server = createGuestOwnerSuperAppServer({ tenantId: 'wave60-tenant' });
+      await new Promise<void>((resolvePromise) => {
+        server.listen(0, '127.0.0.1', () => {
+          const addr = server.address() as AddressInfo;
+          baseUrl = `http://127.0.0.1:${addr.port}`;
+          resolvePromise();
+        });
+      });
+    });
+
+    afterAll(async () => {
+      await new Promise<void>((resolvePromise, reject) => {
+        server.close((err) => (err ? reject(err) : resolvePromise()));
+      });
+    });
+
+    beforeEach(() => {
+      resetLiveGuestOwnerSuperAppStore('wave60-tenant');
+    });
+
+    it('POST /api/superapp/book-thermal-bath books a thermal family bath slot, validates 25m turnaround & geothermal header concurrency, charges the guest folio in exact Money arithmetic, and rejects duplicate overlapping bookings of the same (bathSuiteId, slotWindow) with HTTP 409', async () => {
+      const res1 = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=wave60-tenant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bathSuiteId: 'SLOT-BATH-10',
+          suiteName: 'Sultan Aile Banyosu #1',
+          slotWindow: '10:00 - 11:30',
+          guestName: 'Prof. Dr. İrem Çelik',
+          roomNumber: 'Thermal Suite 402',
+          priceTry: '1200.00',
+          guestsCount: 4,
+        }),
+      });
+
+      expect(res1.status).toBe(200);
+      const data1 = (await res1.json()) as {
+        ok: boolean;
+        bookingId: string;
+        bathSuiteId: string;
+        suiteName: string;
+        slotWindow: string;
+        turnaroundMinutes: number;
+        hydroSanitizationRequired: boolean;
+        geothermalHeaderValidated: boolean;
+        chargedTry: string;
+        updatedFolioBalanceTry: string;
+      };
+
+      expect(data1.ok).toBe(true);
+      expect(data1.bathSuiteId).toBe('SLOT-BATH-10');
+      expect(data1.suiteName).toBe('Sultan Aile Banyosu #1');
+      expect(data1.slotWindow).toBe('10:00 - 11:30');
+      expect(data1.turnaroundMinutes).toBe(25);
+      expect(data1.hydroSanitizationRequired).toBe(true);
+      expect(data1.geothermalHeaderValidated).toBe(true);
+      expect(data1.chargedTry).toBe('1200.00');
+      // 4050.00 initial + 1200.00 thermal bath charge = 5250.00 TRY
+      expect(data1.updatedFolioBalanceTry).toBe('5250.00');
+
+      // Duplicate overlapping booking of the same (bathSuiteId, slotWindow) must be rejected with HTTP 409
+      const resDup = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=wave60-tenant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bathSuiteId: 'SLOT-BATH-10',
+          suiteName: 'Sultan Aile Banyosu #1',
+          slotWindow: '10:00 - 11:30',
+          guestName: 'Prof. Dr. İrem Çelik',
+          roomNumber: 'Thermal Suite 402',
+          priceTry: '1200.00',
+          guestsCount: 4,
+        }),
+      });
+
+      expect(resDup.status).toBe(409);
+      const dupJson = (await resDup.json()) as {
+        ok: boolean;
+        error: string;
+        bathSuiteId: string;
+        slotWindow: string;
+      };
+      expect(dupJson.ok).toBe(false);
+      expect(dupJson.error).toBe('SLOT_ALREADY_BOOKED_GIST_EXCLUSION');
+      expect(dupJson.bathSuiteId).toBe('SLOT-BATH-10');
+      expect(dupJson.slotWindow).toBe('10:00 - 11:30');
+
+      // Verify bridge telemetry emitted SUPERAPP_THERMAL_BATH_BOOKED
+      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`);
+      const bridgeJson = (await bridgeRes.json()) as {
+        events: Array<{ eventType: string; payload: Record<string, unknown> }>;
+      };
+      expect(bridgeJson.events.some((e) => e.eventType === 'SUPERAPP_THERMAL_BATH_BOOKED')).toBe(true);
+    });
+
+    it('GET /api/superapp/documents/pdf?type=GIDER_PUSULASI_041 returns HTTP 200 with content-type: application/pdf and valid %PDF-1.4 binary bytes with /Differences Turkish glyph encoding', async () => {
+      const pdfRes = await fetch(
+        `${baseUrl}/api/superapp/documents/pdf?type=GIDER_PUSULASI_041&tenantId=wave60-tenant`,
+      );
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+      expect(pdfRes.headers.get('x-panoptesh-pdf-encoding')).toBe('WINANSI_TR_ISO8859_9_DIFFERENCES');
+
+      const pdfBytes = Buffer.from(await pdfRes.arrayBuffer());
+      const pdfText = pdfBytes.toString('utf-8');
+      expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdfText).toContain('/BaseEncoding /WinAnsiEncoding');
+      expect(pdfText).toContain(
+        '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]',
+      );
+      expect(pdfText).toContain('1/10800 Arsa Payı');
+      expect(pdfText).toContain('DÖNEM-K-24');
+      expect(pdfText).toContain('041');
+      expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true);
+
+      // Verify SSR HTML renders PDF download buttons and book-bath-slot action
+      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const html = await htmlRes.text();
+      expect(html).toContain('data-testid="superapp-download-folio-pdf"');
+      expect(html).toContain('data-testid="superapp-download-gider-pusulasi-pdf"');
+      expect(html).toContain('data-action="book-bath-slot"');
+      expect(html).toContain('/api/superapp/book-thermal-bath');
     });
   });
 });

@@ -13,6 +13,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
+import { Money, Decimal, toDecimal, allocateKurusWaterfall } from '@panoptesh/kernel';
 import {
   h,
   Fragment,
@@ -28,12 +29,46 @@ import {
   getLivePosKdsStore,
   type LivePosCheck,
   type LivePosCheckItem,
+  type LivePosSubCheck,
   type LiveKdsTicket,
   type LiveKdsTicketItem,
   type PosCheckStatus,
 } from './screens/PosAndKdsScreens.js';
 
 void Fragment;
+
+export const WINANSI_TR_ISO8859_9_DIFFERENCES =
+  '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]';
+
+const TURKISH_ISO8859_9_OCTAL_MAP: Readonly<Record<string, string>> = {
+  'Ğ': '\\320',
+  'İ': '\\335',
+  'Ş': '\\336',
+  'ğ': '\\360',
+  'ı': '\\375',
+  'ş': '\\376',
+  'Ç': '\\307',
+  'ç': '\\347',
+  'Ö': '\\326',
+  'ö': '\\366',
+  'Ü': '\\334',
+  'ü': '\\374',
+};
+
+export function encodeTurkishWinAnsiPdfText(text: string): string {
+  let out = '';
+  for (const ch of text) {
+    if (ch === '(' || ch === ')' || ch === '\\') {
+      out += `\\${ch}`;
+    } else if (TURKISH_ISO8859_9_OCTAL_MAP[ch]) {
+      out += TURKISH_ISO8859_9_OCTAL_MAP[ch];
+    } else {
+      const code = ch.charCodeAt(0);
+      out += code >= 32 && code <= 126 ? ch : ' ';
+    }
+  }
+  return out;
+}
 
 export type PosKdsTerminalServer = http.Server;
 
@@ -341,6 +376,81 @@ function renderPosDocumentHtml(
         navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed:', err));
       });
     }
+    (function() {
+      document.addEventListener('click', function(ev) {
+        var target = ev.target;
+        if (!target || typeof target.closest !== 'function') return;
+
+        var tblEl = target.closest('[data-table-select]');
+        if (tblEl && !target.closest('button[data-action]') && !target.closest('a[href]')) {
+          var tableCode = tblEl.getAttribute('data-table-code') || tblEl.getAttribute('data-table-select') || 'Table 14 (Terrace)';
+          var checkId = tblEl.getAttribute('data-check-id') || 'CHK-101';
+          var covers = tblEl.getAttribute('data-covers') || '4';
+          var badgeEl = document.querySelector('[data-testid="active-table-badge"]');
+          if (badgeEl) {
+            badgeEl.textContent = tableCode + ' • ' + covers + ' Covers';
+          }
+          var metaEl = document.querySelector('[data-testid="pos-active-check-meta"]');
+          if (metaEl) {
+            metaEl.textContent = checkId + ' · ' + tableCode + ' · Seller VKN: VKN_HOTEL_OPCO_01';
+          }
+          var splitBtns = document.querySelectorAll('[data-action="pos-split-check"]');
+          splitBtns.forEach(function(btn) {
+            btn.setAttribute('data-check-id', checkId);
+          });
+          var pdfBtn = document.querySelector('[data-testid="pos-download-adisyon-pdf-btn"]');
+          if (pdfBtn) {
+            pdfBtn.setAttribute('href', '/api/pos/adisyon-pdf?checkId=' + encodeURIComponent(checkId));
+          }
+          if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+            window.PanopteshUI.toast('Active Floor Table Selected', checkId + ' (' + tableCode + ') loaded into POS workstation.', 'info');
+          }
+          return;
+        }
+
+        var splitBtn = target.closest('[data-action="pos-split-check"], [data-testid="pos-split-by-seat-btn"], [data-testid="pos-split-equal-btn"], [data-testid="split-by-seat-btn"], [data-testid="split-by-item-btn"]');
+        if (splitBtn) {
+          ev.preventDefault();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          var chkId = splitBtn.getAttribute('data-check-id') || 'CHK-101';
+          var mode = splitBtn.getAttribute('data-split-mode') || 'EQUAL_N_WAYS';
+          var selectEl = document.querySelector('[data-testid="pos-split-count-select"]');
+          var countVal = (selectEl && selectEl.value) ? parseInt(String(selectEl.value), 10) : (parseInt(String(splitBtn.getAttribute('data-split-count') || '3'), 10) || 3);
+
+          fetch('/api/pos/split-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              checkId: chkId,
+              splitMode: mode,
+              splitCount: countVal
+            })
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && Array.isArray(data.subChecks)) {
+              var listEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
+              if (listEl) {
+                listEl.innerHTML = data.subChecks.map(function(sub) {
+                  return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-1.5 rounded border" style="background: #152A47; border-color: #213B5E;">' +
+                    '<span class="text-slate-200 font-semibold">' + sub.subCheckId + ' (Seat ' + sub.shareIndex + ')</span>' +
+                    '<span class="text-slate-100 font-bold">' + sub.amountTry + ' TRY</span>' +
+                  '</div>';
+                }).join('');
+              }
+              if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                window.PanopteshUI.toast(
+                  'Zero-Residual Check Split Verified',
+                  data.checkId + ' split (' + data.splitMode + ') into ' + data.subChecks.length + ' sub-checks totaling ' + data.originalTotalTry + ' TRY.',
+                  'success'
+                );
+              }
+            }
+          })
+          .catch(function() {});
+        }
+      }, true);
+    })();
   </script>
   ${renderHospitalityClientScriptTag('pos-kds')}
 </body>
@@ -665,6 +775,189 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, check: chk, revision: store.revision }));
+        return;
+      }
+
+      // 6b. POS Zero-Residual Split-Check API (Hamilton-Hare Kuruş Waterfall)
+      if (pathname === '/api/pos/split-check' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLivePosKdsStore(tenantId);
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const rawMode = String(body['splitMode'] || 'EQUAL_N_WAYS').toUpperCase();
+        const splitMode: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' =
+          rawMode === 'BY_SEAT' || rawMode === 'SEAT'
+            ? 'BY_SEAT'
+            : rawMode === 'BY_ITEM' || rawMode === 'ITEM'
+              ? 'BY_ITEM'
+              : 'EQUAL_N_WAYS';
+
+        let chk = store.openChecks.find((c) => c.checkId === checkId);
+        const rawTotalCandidate = String(
+          body['totalTry'] ||
+            body['amountTry'] ||
+            body['totalTryFormatted'] ||
+            chk?.totalTryFormatted ||
+            '1400.00 TRY',
+        );
+        const cleanTotalStr = rawTotalCandidate.replace(/[^0-9.-]/g, '').trim() || '1400.00';
+        const originalMoney = Money.from(cleanTotalStr, 'TRY');
+
+        let weights: Decimal[] = [];
+        if (Array.isArray(body['weights']) && body['weights'].length > 0) {
+          weights = (body['weights'] as unknown[]).map((w) => {
+            const dec = toDecimal(String(w ?? '1'));
+            return dec.isPositive() ? dec : new Decimal(1);
+          });
+        } else {
+          const requestedCount = parseInt(String(body['splitCount'] ?? '0'), 10);
+          if (requestedCount > 0) {
+            weights = Array.from({ length: requestedCount }, () => new Decimal(1));
+          } else if (splitMode === 'BY_SEAT') {
+            const seatCount = chk?.covers && chk.covers > 1 ? chk.covers : 3;
+            weights = Array.from({ length: seatCount }, () => new Decimal(1));
+          } else if (splitMode === 'BY_ITEM' && chk && chk.items.length > 1) {
+            weights = chk.items.map((it) => {
+              const cleaned = String(it.grossTry || it.unitPriceTry || '1').replace(/[^0-9.-]/g, '');
+              const d = toDecimal(cleaned || '1');
+              return d.isPositive() ? d : new Decimal(1);
+            });
+          } else {
+            weights = [new Decimal(1), new Decimal(1), new Decimal(1)];
+          }
+        }
+
+        const allocatedMoneyShares = allocateKurusWaterfall(originalMoney, weights);
+        let sumAllocated = Money.zero('TRY');
+        for (const share of allocatedMoneyShares) {
+          sumAllocated = sumAllocated.add(share);
+        }
+        const zeroResidualVerified = sumAllocated.equals(originalMoney);
+
+        const subChecks: LivePosSubCheck[] = allocatedMoneyShares.map((share, idx) => ({
+          subCheckId: `${checkId}-S${idx + 1}`,
+          shareIndex: idx + 1,
+          seatLabel: `Seat ${idx + 1}`,
+          amountTry: share.amount.toFixed(2),
+          amountTryFormatted: share.format(),
+        }));
+
+        if (chk) {
+          chk.splitMode = splitMode;
+          chk.subChecks = subChecks;
+        } else {
+          chk = {
+            checkId,
+            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
+            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+            covers: subChecks.length,
+            status: 'OPEN',
+            totalTryFormatted: originalMoney.format(),
+            items: [],
+            splitMode,
+            subChecks,
+          };
+          store.openChecks.push(chk);
+        }
+
+        store.lastSplitResult = {
+          checkId,
+          splitMode,
+          originalTotalTry: originalMoney.amount.toFixed(2),
+          subChecks,
+          zeroResidualVerified,
+        };
+        store.revision += 1;
+
+        await emitCrossAppBridgeEvent('POS_CHECK_SPLIT', {
+          checkId,
+          splitMode,
+          originalTotalTry: originalMoney.amount.toFixed(2),
+          subChecks,
+          zeroResidualVerified,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            checkId,
+            splitMode,
+            originalTotalTry: originalMoney.amount.toFixed(2),
+            subChecks,
+            zeroResidualVerified,
+            revision: store.revision,
+          }),
+        );
+        return;
+      }
+
+      // 6c. POS Fiscal Adisyon PDF Download API
+      if (pathname === '/api/pos/adisyon-pdf' && method === 'GET') {
+        const store = getLivePosKdsStore(tenantId);
+        const checkId = String(
+          parsedUrl.searchParams.get('checkId') || store.openChecks[0]?.checkId || 'CHK-101',
+        );
+        const chk = store.openChecks.find((c) => c.checkId === checkId) ?? store.openChecks[0];
+        const tableCode = chk?.tableCode ?? 'Table 14 (Terrace)';
+        const sellerVkn = chk?.sellerVkn ?? 'VKN_HOTEL_OPCO_01';
+        const totalFormatted = chk?.totalTryFormatted ?? '1400.00 TRY';
+
+        const headerText = encodeTurkishWinAnsiPdfText(
+          `NARVEN PANORAMA TERMAL RESTORAN - MALI ADISYON FISI (${checkId})`,
+        );
+        const metaText = encodeTurkishWinAnsiPdfText(
+          `Masa: ${tableCode} | VKN: ${sellerVkn} | Toplam: ${totalFormatted} | OKC GMP-3`,
+        );
+        const itemSummary = encodeTurkishWinAnsiPdfText(
+          chk && chk.items.length > 0
+            ? chk.items.map((it) => `${it.quantity}x ${it.name} (${it.grossTry})`).join(' | ')
+            : '1x Kiymali Narven Pidesi (250.00 TRY) | 1x Kuzu Incik (580.00 TRY)',
+        );
+        const splitSummary = encodeTurkishWinAnsiPdfText(
+          chk?.subChecks && chk.subChecks.length > 0
+            ? chk.subChecks.map((s) => `${s.subCheckId}: ${s.amountTry} TRY`).join(' | ')
+            : 'Zero-Residual Hamilton-Hare Kurus Waterfall Ready',
+        );
+
+        const streamLines = [
+          'BT',
+          '/F1 12 Tf',
+          '48 780 Td',
+          `(${headerText}) Tj`,
+          '0 -20 Td',
+          `(${metaText}) Tj`,
+          '0 -20 Td',
+          `(${itemSummary}) Tj`,
+          '0 -20 Td',
+          `(${splitSummary}) Tj`,
+          'ET',
+        ].join('\n');
+
+        const pdfContent = [
+          '%PDF-1.4',
+          `% Panoptesh POS Fiscal Adisyon Document: ${checkId}`,
+          `% Seller VKN: ${sellerVkn} | Table: ${tableCode}`,
+          '% Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES',
+          '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+          '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+          '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
+          `4 0 obj << /Length ${Buffer.byteLength(streamLines, 'utf-8')} >> stream\n${streamLines}\nendstream endobj`,
+          '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >> endobj',
+          `6 0 obj << /Type /Encoding /BaseEncoding /WinAnsiEncoding ${WINANSI_TR_ISO8859_9_DIFFERENCES} >> endobj`,
+          'trailer << /Size 7 /Root 1 0 R >>',
+          '%%EOF',
+        ].join('\n');
+
+        const pdfBuffer = Buffer.from(pdfContent, 'utf-8');
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="adisyon-${checkId}.pdf"`,
+          'X-Panoptesh-Pdf-Encoding': 'WINANSI_TR_ISO8859_9_DIFFERENCES',
+          'Content-Length': String(pdfBuffer.length),
+          'Cache-Control': 'no-cache',
+        });
+        res.end(pdfBuffer);
         return;
       }
 

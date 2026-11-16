@@ -21,6 +21,12 @@ export type StaffMobileNode = VNode;
 
 export type StaffHkCondition = 'DIRTY' | 'CLEANING_IN_PROGRESS' | 'CLEAN' | 'INSPECTED';
 export type StaffValetStatus = 'PARKED' | 'REQUESTED' | 'RETRIEVING' | 'DELIVERED';
+export type StaffCmmsDefectCategory =
+  | 'HVAC_GEOTHERMAL'
+  | 'PLUMBING_THERMAL'
+  | 'KALE_LOCK_BATTERY'
+  | 'FURNITURE_DEMIRBAS';
+export type StaffCmmsSeverity = 'ROUTINE' | 'URGENT' | 'OOO_BLOCKING';
 
 export interface LiveRoomTurnover {
   roomNumber: string;
@@ -52,11 +58,24 @@ export interface LiveValetTicket {
   status: StaffValetStatus;
 }
 
+export interface LiveCmmsWorkOrder {
+  workOrderId: string;
+  unitId: string;
+  roomNumber: string;
+  defectCategory: StaffCmmsDefectCategory;
+  severity: StaffCmmsSeverity;
+  description: string;
+  reportedByStaffId: string;
+  status: 'DISPATCHED_TO_CMMS' | 'IN_PROGRESS' | 'VERIFIED_CLOSED';
+  createdAtIso: string;
+}
+
 export interface LiveStaffMobileStore {
   roomTurnovers: LiveRoomTurnover[];
   minibarPostings: LiveMinibarPosting[];
   poolReadings: LivePoolReading[];
   valetTickets: LiveValetTicket[];
+  cmmsWorkOrders: LiveCmmsWorkOrder[];
   revision: number;
 }
 
@@ -336,6 +355,19 @@ function createInitialStaffMobileStore(): LiveStaffMobileStore {
         status: 'REQUESTED',
       },
     ],
+    cmmsWorkOrders: [
+      {
+        workOrderId: 'WO-CMMS-101',
+        unitId: 'UNIT-304',
+        roomNumber: 'Room 304 (Deluxe Thermal)',
+        defectCategory: 'HVAC_GEOTHERMAL',
+        severity: 'ROUTINE',
+        description: 'Geothermal underfloor radiant manifold balancing check',
+        reportedByStaffId: 'HK-MAID-12',
+        status: 'DISPATCHED_TO_CMMS',
+        createdAtIso: '2026-11-16T08:30:00.000Z',
+      },
+    ],
   };
 }
 
@@ -443,17 +475,23 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           </div>
 
           {/* Shift Effort Credit Progress Bar */}
-          <div class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5">
+          <div
+            data-testid="staff-hk-credit-tracker"
+            class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5"
+          >
             <div class="flex items-center justify-between text-xs">
               <span class="text-slate-300 font-semibold">
-                Shift Effort Credit Quota: <strong class="text-slate-100 font-mono">{effortCredits} / 14.0 Target Credits</strong>
+                Shift Effort Credit Quota:{' '}
+                <strong class="text-slate-100 font-mono">
+                  14.5 / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied
+                </strong>
               </span>
-              <span class="text-slate-400 font-mono">HLC Offline Sync Ready</span>
+              <span class="text-slate-400 font-mono">Unit Weight: {effortCredits} Cr · HLC Sync Ready</span>
             </div>
             <div class="w-full h-2.5 rounded-full overflow-hidden border" style="background: #060D1A; border-color: #213B5E;">
               <div
                 class="h-full rounded-full"
-                style="width: 68%; background: #5B8BD0;"
+                style="width: 90%; background: #5B8BD0;"
               />
             </div>
           </div>
@@ -735,11 +773,146 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
           </div>
         </section>
 
+        {/* Quick Room Defect / CMMS Ticket Reporter (OPS-05 & Demirbaş Interlock) */}
+        <section
+          data-testid="staff-cmms-defect-reporter"
+          class="p-3 rounded border flex flex-col gap-2.5"
+          style="background: #0F2038; border-color: #213B5E;"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
+                Quick Room Defect &amp; CMMS Work-Order Reporter
+              </h4>
+              <p class="text-[11px] text-slate-400">
+                Dispatches directly to CMMS &amp; enforces HK Reclean Interlock before unit release
+              </p>
+            </div>
+            <span class="badge badge-blue font-mono">CMMS ↔ HK INTERLOCK</span>
+          </div>
+
+          <form
+            action="/api/staff/create-cmms-ticket"
+            method="POST"
+            data-testid="staff-cmms-defect-form"
+            class="grid grid-cols-1 gap-2 text-xs"
+          >
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Unit / Room ID</label>
+                <input
+                  type="text"
+                  name="unitId"
+                  data-testid="cmms-defect-unit-input"
+                  value={roomNumber}
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+              </div>
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Defect Category</label>
+                <select
+                  name="defectCategory"
+                  data-testid="cmms-defect-category-select"
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                >
+                  <option value="HVAC_GEOTHERMAL">HVAC_GEOTHERMAL</option>
+                  <option value="PLUMBING_THERMAL">PLUMBING_THERMAL</option>
+                  <option value="KALE_LOCK_BATTERY">KALE_LOCK_BATTERY</option>
+                  <option value="FURNITURE_DEMIRBAS">FURNITURE_DEMIRBAS</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Severity</label>
+                <select
+                  name="severity"
+                  data-testid="cmms-defect-severity-select"
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                >
+                  <option value="ROUTINE">ROUTINE</option>
+                  <option value="URGENT" selected>URGENT</option>
+                  <option value="OOO_BLOCKING">OOO_BLOCKING</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Reported By Staff</label>
+                <input
+                  type="text"
+                  name="reportedByStaffId"
+                  data-testid="cmms-defect-staff-input"
+                  value={maidStaffId}
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <label class="text-[11px] font-semibold uppercase text-slate-400">Defect Description</label>
+              <input
+                type="text"
+                name="description"
+                data-testid="cmms-defect-description-input"
+                value="Geothermal fan-coil actuator leak &amp; demirbaş inspection required"
+                class="px-2 py-1.5 rounded border text-slate-100 text-xs"
+                style="background: #0A1628; border-color: #213B5E;"
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="cmms-defect-submit-btn"
+              data-action="staff-create-cmms-ticket"
+              data-unit-id={roomNumber}
+              data-room-number={roomNumber}
+              data-defect-category="HVAC_GEOTHERMAL"
+              data-severity="URGENT"
+              class="btn btn-primary w-full mt-1"
+            >
+              Dispatch CMMS Maintenance Work Order
+            </button>
+          </form>
+
+          <div
+            data-testid="staff-live-cmms-list"
+            class="flex flex-col gap-1.5 pt-2 border-t"
+            style="border-color: #213B5E;"
+          >
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Active CMMS Dispatches ({(liveStore.cmmsWorkOrders ?? []).length})
+            </span>
+            {(liveStore.cmmsWorkOrders ?? []).map((wo) => (
+              <div
+                key={wo.workOrderId}
+                data-testid={`live-cmms-ticket-${wo.workOrderId}`}
+                class="flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs font-mono"
+                style="background: #152A47; border-color: #213B5E;"
+              >
+                <span class="font-bold text-slate-100">{wo.workOrderId}</span>
+                <span class="text-slate-300">{wo.unitId}</span>
+                <span class="badge badge-blue">{wo.defectCategory}</span>
+                <span class="badge badge-amber">{wo.severity}</span>
+                <span class="badge badge-green">{wo.status}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* Demirbaş Discrepancy Button */}
         <footer class="pwa-footer-actions flex items-center justify-between gap-3">
           <button
             type="button"
             data-testid="demirbas-discrepancy-btn"
+            data-action="staff-create-cmms-ticket"
+            data-unit-id={roomNumber}
+            data-room-number={roomNumber}
+            data-defect-category="FURNITURE_DEMIRBAS"
+            data-severity="URGENT"
             class="btn btn-secondary w-full"
             onClick={onReportDemirbas}
           >

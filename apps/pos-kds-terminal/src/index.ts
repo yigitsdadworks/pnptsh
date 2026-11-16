@@ -642,11 +642,18 @@ export class CoursePacedKitchenKdsController {
     const best = durationsSec[0]!;
     const worst = durationsSec[N - 1]!;
     const sum = durationsSec.reduce((acc, v) => acc + v, 0);
-    const mean = Math.round((sum / N) * 100) / 100;
+    const meanHundredths = parseInt(
+      new Decimal(sum).dividedBy(N).times(100).toFixed(0),
+      10,
+    );
+    const mean = meanHundredths / 100;
 
-    const p10 = durationsSec[Math.round(0.1 * (N - 1))]!;
-    const medianP50 = durationsSec[Math.round(0.5 * (N - 1))]!;
-    const p90 = durationsSec[Math.round(0.9 * (N - 1))]!;
+    const p10Idx = parseInt(new Decimal('0.1').times(N - 1).toFixed(0), 10);
+    const p50Idx = parseInt(new Decimal('0.5').times(N - 1).toFixed(0), 10);
+    const p90Idx = parseInt(new Decimal('0.9').times(N - 1).toFixed(0), 10);
+    const p10 = durationsSec[p10Idx]!;
+    const medianP50 = durationsSec[p50Idx]!;
+    const p90 = durationsSec[p90Idx]!;
 
     const corridorWidthMaxMin = worst - best;
     const interdecileWidthP90P10 = p90 - p10;

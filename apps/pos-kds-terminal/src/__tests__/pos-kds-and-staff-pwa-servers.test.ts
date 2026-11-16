@@ -287,6 +287,53 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(kdsHtml).toContain('TKT-LIVE-301');
       expect(kdsHtml).toContain('BUMPED');
     });
+
+    it('executes POST /api/pos/split-check with Hamilton-Hare allocateKurusWaterfall (100.00 TRY -> 33.34, 33.33, 33.33) and serves GET /api/pos/adisyon-pdf', async () => {
+      const splitRes = await fetch(`${posBaseUrl}/api/pos/split-check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-SPLIT-100',
+          splitMode: 'EQUAL_N_WAYS',
+          splitCount: 3,
+          totalTry: '100.00',
+        }),
+      });
+      expect(splitRes.status).toBe(200);
+      const splitData = (await splitRes.json()) as {
+        ok: boolean;
+        checkId: string;
+        splitMode: string;
+        originalTotalTry: string;
+        zeroResidualVerified: boolean;
+        subChecks: Array<{ subCheckId: string; shareIndex: number; amountTry: string }>;
+      };
+      expect(splitData.ok).toBe(true);
+      expect(splitData.checkId).toBe('CHK-SPLIT-100');
+      expect(splitData.originalTotalTry).toBe('100.00');
+      expect(splitData.zeroResidualVerified).toBe(true);
+      expect(splitData.subChecks.map((s) => s.amountTry)).toEqual(['33.34', '33.33', '33.33']);
+
+      const pdfRes = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-SPLIT-100`);
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+      expect(pdfRes.headers.get('x-panoptesh-pdf-encoding')).toBe(
+        'WINANSI_TR_ISO8859_9_DIFFERENCES',
+      );
+      const pdfText = await pdfRes.text();
+      expect(pdfText).toContain('%PDF-1.4');
+      expect(pdfText).toContain('WINANSI_TR_ISO8859_9_DIFFERENCES');
+
+      const posResAfterSplit = await fetch(`${posBaseUrl}/pos`);
+      const posHtmlAfterSplit = await posResAfterSplit.text();
+      expect(posHtmlAfterSplit).toContain('data-testid="pos-interactive-floorplan"');
+      expect(posHtmlAfterSplit).toContain('data-table-select="TBL-12"');
+      expect(posHtmlAfterSplit).toContain('data-testid="pos-split-by-seat-btn"');
+      expect(posHtmlAfterSplit).toContain('data-testid="pos-split-equal-btn"');
+      expect(posHtmlAfterSplit).toContain('data-testid="pos-split-check-panel"');
+      expect(posHtmlAfterSplit).toContain('CHK-SPLIT-100-S1');
+      expect(posHtmlAfterSplit).toContain('33.34 TRY');
+    });
   });
 
   // ==========================================================================
