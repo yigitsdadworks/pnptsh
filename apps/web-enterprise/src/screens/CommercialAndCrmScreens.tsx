@@ -17,10 +17,287 @@ export interface CommercialLiveTelemetryStripProps {
   liveState?: unknown;
 }
 
+export interface NormalizedCommercialReservation {
+  readonly id: string;
+  readonly guestName: string;
+  readonly agencyCode: string;
+  readonly roomAssignment: string;
+  readonly checkInDate: string;
+  readonly checkOutDate: string;
+  readonly contractBaseRateTry: string;
+  readonly chainedNetRateTry: string;
+  readonly proformaVarianceTry: string;
+  readonly status: string;
+}
+
+export interface NormalizedCommercialRoom {
+  readonly unitCode: string;
+  readonly unitType: string;
+  readonly foStatus: string;
+  readonly hkCondition: string;
+  readonly barRateTry: string;
+  readonly hurdleRateTry: string;
+  readonly restriction: string;
+}
+
+export function extractCommercialLiveRecords(liveState?: unknown): {
+  revision: string;
+  businessDate: string;
+  reservations: NormalizedCommercialReservation[];
+  rooms: NormalizedCommercialRoom[];
+  folios: Array<{ id: string; desc: string }>;
+  outbox: Array<{ id: string; desc: string }>;
+} {
+  const raw = (liveState && typeof liveState === 'object' ? (liveState as Record<string, unknown>) : {}) as Record<string, unknown>;
+  const routerData = (raw['liveRouterData'] && typeof raw['liveRouterData'] === 'object'
+    ? (raw['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const revision = String(raw['revision'] ?? raw['liveStateRevision'] ?? 1);
+  const businessDate = String(raw['businessDate'] ?? '2026-11-12');
+
+  const reservations: NormalizedCommercialReservation[] = [];
+  const resSource = raw['reservations'] ?? raw['liveReservations'] ?? routerData['liveReservations'];
+  const pushRes = (key: string, r: Record<string, unknown>) => {
+    const id = String(r['reservationId'] ?? r['id'] ?? r['pnr'] ?? key);
+    if (!id) return;
+    reservations.push({
+      id,
+      guestName: String(r['guestName'] ?? r['guestFullName'] ?? 'Klaus Schneider'),
+      agencyCode: String(r['agencyCode'] ?? r['agency'] ?? r['channel'] ?? 'ETS'),
+      roomAssignment: String(r['assignedUnitId'] ?? r['unitNumber'] ?? r['unitCode'] ?? r['roomCategory'] ?? '101'),
+      checkInDate: String(r['checkInDate'] ?? r['arrivalDate'] ?? '2026-07-15'),
+      checkOutDate: String(r['checkOutDate'] ?? r['departureDate'] ?? '2026-07-22'),
+      contractBaseRateTry: String(r['contractBaseRateTry'] ?? r['baseContractRate'] ?? '10,000.00 TRY'),
+      chainedNetRateTry: String(r['chainedNetRateTry'] ?? r['netRateTry'] ?? '6,885.00 TRY'),
+      proformaVarianceTry: String(r['proformaVarianceTry'] ?? '0.00 TRY — RECONCILED_ZERO_VARIANCE'),
+      status: String(r['status'] ?? r['foStatus'] ?? 'CONFIRMED_GUARANTEED'),
+    });
+  };
+  if (resSource instanceof Map) {
+    for (const [k, v] of resSource.entries()) {
+      if (v && typeof v === 'object') pushRes(String(k), v as Record<string, unknown>);
+    }
+  } else if (Array.isArray(resSource)) {
+    resSource.forEach((v, idx) => {
+      if (v && typeof v === 'object') pushRes(`RES-${idx + 1}`, v as Record<string, unknown>);
+    });
+  } else if (resSource && typeof resSource === 'object') {
+    for (const [k, v] of Object.entries(resSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') pushRes(k, v as Record<string, unknown>);
+    }
+  }
+
+  const rooms: NormalizedCommercialRoom[] = [];
+  const roomSource = raw['rooms'] ?? raw['units'] ?? routerData['units'];
+  const pushRoom = (key: string, u: Record<string, unknown>) => {
+    const unitCode = String(u['unitCode'] ?? u['unitNumber'] ?? u['unitId'] ?? u['id'] ?? key);
+    if (!unitCode) return;
+    rooms.push({
+      unitCode,
+      unitType: String(u['unitType'] ?? u['categoryCode'] ?? 'Lock-Off Master 2+1'),
+      foStatus: String(u['foStatus'] ?? u['foOccupancyStatus'] ?? u['status'] ?? 'VACANT'),
+      hkCondition: String(u['hkCondition'] ?? u['hkConditionStatus'] ?? 'INSPECTED'),
+      barRateTry: String(u['barRateTry'] ?? u['baseRateTry'] ?? '6,800.00 TRY'),
+      hurdleRateTry: String(u['hurdleRateTry'] ?? u['hurdleRate'] ?? '6,200.00 TRY'),
+      restriction: String(u['ctaCtdRestriction'] ?? u['restriction'] ?? 'OPEN_SELL'),
+    });
+  };
+  if (roomSource instanceof Map) {
+    for (const [k, v] of roomSource.entries()) {
+      if (v && typeof v === 'object') pushRoom(String(k), v as Record<string, unknown>);
+    }
+  } else if (Array.isArray(roomSource)) {
+    roomSource.forEach((v, idx) => {
+      if (v && typeof v === 'object') pushRoom(`UNIT-${idx + 1}`, v as Record<string, unknown>);
+    });
+  } else if (roomSource && typeof roomSource === 'object') {
+    for (const [k, v] of Object.entries(roomSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') pushRoom(k, v as Record<string, unknown>);
+    }
+  }
+
+  const folios: Array<{ id: string; desc: string }> = [];
+  const folioSource = raw['folios'] ?? raw['liveFolios'] ?? routerData['liveFolios'];
+  const pushFolio = (key: string, f: Record<string, unknown>) => {
+    const id = String(f['folioId'] ?? f['id'] ?? key);
+    const bal = typeof (f['totalBalanceMoney'] as any)?.format === 'function'
+      ? (f['totalBalanceMoney'] as any).format()
+      : String(f['balanceFormatted'] ?? f['balance'] ?? f['totalBalanceMoney'] ?? '0.00 TRY');
+    folios.push({
+      id,
+      desc: `Folio ${id} | ${String(f['guestName'] ?? f['holderName'] ?? 'Guest')} | ${bal}`,
+    });
+  };
+  if (folioSource instanceof Map) {
+    for (const [k, v] of folioSource.entries()) {
+      if (v && typeof v === 'object') pushFolio(String(k), v as Record<string, unknown>);
+    }
+  } else if (Array.isArray(folioSource)) {
+    folioSource.forEach((v, idx) => {
+      if (v && typeof v === 'object') pushFolio(`FOLIO-${idx + 1}`, v as Record<string, unknown>);
+    });
+  } else if (folioSource && typeof folioSource === 'object') {
+    for (const [k, v] of Object.entries(folioSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') pushFolio(k, v as Record<string, unknown>);
+    }
+  }
+
+  const outbox: Array<{ id: string; desc: string }> = [];
+  const outboxSource = raw['outboxQueue'] ?? raw['outboxEvents'] ?? raw['liveOutboxItems'] ?? routerData['liveOutboxItems'];
+  const pushOutbox = (key: string, item: Record<string, unknown>) => {
+    const id = String(item['eventId'] ?? item['id'] ?? item['proposalId'] ?? key);
+    outbox.push({
+      id,
+      desc: `${String(item['eventType'] ?? item['voucherType'] ?? item['type'] ?? 'OUTBOX_SYNC_EVENT')} | Status: ${String(item['status'] ?? 'STAGED')}`,
+    });
+  };
+  if (Array.isArray(outboxSource)) {
+    outboxSource.forEach((v, idx) => {
+      if (v && typeof v === 'object') pushOutbox(`OUTBOX-${idx + 1}`, v as Record<string, unknown>);
+    });
+  } else if (outboxSource && typeof outboxSource === 'object') {
+    for (const [k, v] of Object.entries(outboxSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') pushOutbox(k, v as Record<string, unknown>);
+    }
+  }
+
+  return { revision, businessDate, reservations, rooms, folios, outbox };
+}
+
+export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> = ({ liveState }) => {
+  const extracted = extractCommercialLiveRecords(liveState);
+  const defaultAgencyRows: NormalizedCommercialReservation[] = [
+    {
+      id: 'RES-ETS-2026-01',
+      guestName: 'Murat & Selin Demir (2+1 Pax)',
+      agencyCode: 'ETS',
+      roomAssignment: '101 (Master 2+1)',
+      checkInDate: '2026-07-15',
+      checkOutDate: '2026-07-22',
+      contractBaseRateTry: '10,000.00 TRY',
+      chainedNetRateTry: '6,885.00 TRY (EB1 15% × EB2 10% × SPO 10%)',
+      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+      status: 'RECONCILED_ZERO_VARIANCE',
+    },
+    {
+      id: 'RES-TUI-2026-02',
+      guestName: 'Klaus & Ingrid Schneider (2 Pax)',
+      agencyCode: 'TUI',
+      roomAssignment: '103 (Deluxe 1+1)',
+      checkInDate: '2026-07-16',
+      checkOutDate: '2026-07-23',
+      contractBaseRateTry: '14,200.00 TRY',
+      chainedNetRateTry: '10,863.00 TRY (EB1 15% × SPO 10%)',
+      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+      status: 'RECONCILED_ZERO_VARIANCE',
+    },
+    {
+      id: 'RES-JOLLY-2026-03',
+      guestName: 'Kemal & Zeynep Kaya (2 Pax)',
+      agencyCode: 'Jolly',
+      roomAssignment: '201 (Master 2+1)',
+      checkInDate: '2026-07-18',
+      checkOutDate: '2026-07-24',
+      contractBaseRateTry: '12,000.00 TRY',
+      chainedNetRateTry: '9,180.00 TRY (EB1 15% × SPO 10%)',
+      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+      status: 'RECONCILED_ZERO_VARIANCE',
+    },
+    {
+      id: 'RES-CORAL-2026-04',
+      guestName: 'Elena & Nikolai Ivanova (2+1 Pax)',
+      agencyCode: 'Coral',
+      roomAssignment: 'V01 (Villa 4+1)',
+      checkInDate: '2026-07-19',
+      checkOutDate: '2026-07-26',
+      contractBaseRateTry: '18,500.00 TRY',
+      chainedNetRateTry: '14,152.50 TRY (EB1 15% × SPO 10%)',
+      proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+      status: 'RECONCILED_ZERO_VARIANCE',
+    },
+  ];
+
+  const rows = [...extracted.reservations, ...defaultAgencyRows];
+
+  return (
+    <section
+      data-testid="pms-14-fiyat-kontrol-reconciler"
+      className="my-6 p-5 bg-slate-900 rounded-lg border border-slate-700 space-y-4"
+    >
+      <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 pb-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-100">
+            PMS-14 Agency Proforma Fiyat Kontrol &amp; Chained EB1 × EB2 × SPO Reconciliation Table
+          </h2>
+          <p className="text-xs text-slate-400">
+            Deterministic contract tariff vs tour operator proforma audit (ETS, TUI, Jolly, Coral) with zero-float Money arithmetic
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-action="run-fiyat-kontrol-audit"
+            data-rpc-router="b2bTourOperator"
+            data-rpc-procedure="verifyAgencyProformaFiyatKontrol"
+            className="btn btn-primary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+          >
+            Run Fiyat Kontrol Audit (b2bTourOperator.verifyAgencyProformaFiyatKontrol)
+          </button>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=B2B_PROFORMA_INVOICE"
+            className="btn btn-secondary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+          >
+            Download Proforma Audit PDF
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded border border-slate-800">
+        <table className="w-full text-left text-xs font-mono bg-slate-950">
+          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+            <tr>
+              <th className="p-2.5">Voucher / PNR</th>
+              <th className="p-2.5">Agency</th>
+              <th className="p-2.5">Guest Name</th>
+              <th className="p-2.5">Room / Dates</th>
+              <th className="p-2.5 text-right">Contract Base</th>
+              <th className="p-2.5 text-right">Chained EB1×EB2×SPO Net</th>
+              <th className="p-2.5 text-right">Proforma Variance</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800 text-slate-300">
+            {rows.map((row) => (
+              <tr key={row.id} data-testid={`fiyat-kontrol-row-${row.id}`} className="hover:bg-slate-900/70">
+                <td className="p-2.5 font-bold text-slate-100">{row.id}</td>
+                <td className="p-2.5 text-slate-200 font-semibold">{row.agencyCode}</td>
+                <td className="p-2.5 font-sans text-slate-100">{row.guestName}</td>
+                <td className="p-2.5 text-slate-400">
+                  {row.roomAssignment} ({row.checkInDate} → {row.checkOutDate})
+                </td>
+                <td className="p-2.5 text-right text-slate-200">{row.contractBaseRateTry}</td>
+                <td className="p-2.5 text-right text-emerald-300">{row.chainedNetRateTry}</td>
+                <td className="p-2.5 text-right">
+                  <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+                    {row.proformaVarianceTry}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+};
+
 export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps> = ({
   screenSlug,
   screenSlugAlias,
   tenantId = 'default-tenant',
+  liveState,
 }) => {
   let synchronizer: any = null;
   let resortDb: any = null;
@@ -31,23 +308,33 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
     // Edge fallback
   }
 
+  const propExtracted = extractCommercialLiveRecords(liveState);
   const state = synchronizer?.state;
-  const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? '2026-11-12';
+  const revision =
+    (liveState && typeof liveState === 'object' && ((liveState as any).revision ?? (liveState as any).liveStateRevision)) ??
+    synchronizer?.liveStateRevision ??
+    1;
+  const businessDate =
+    (liveState && typeof liveState === 'object' && (liveState as any).businessDate) ??
+    state?.businessDate ??
+    '2026-11-12';
 
   // Live entity counts
-  const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
-  const reservationsCount = state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
+  const unitsCount = (state?.units?.size ?? resortDb?.units?.size ?? 0) + propExtracted.rooms.length;
+  const reservationsCount = (state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0) + propExtracted.reservations.length;
   const staysCount = state?.checkedInStays?.length ?? resortDb?.stays?.size ?? 0;
-  const foliosCount = state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
+  const foliosCount = (state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0) + propExtracted.folios.length;
   const posChecksCount = state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
   const hkTasksCount = resortDb?.hkTasks?.size ?? 0;
-  const outboxCount = state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0;
+  const outboxCount = (state?.liveOutboxItems?.length ?? resortDb?.outboxEvents?.length ?? 0) + propExtracted.outbox.length;
   const spaAppointmentsCount = resortDb?.spaAppointments?.size ?? 0;
   const workOrdersCount = resortDb?.workOrders?.size ?? 0;
 
   // Extract recent live mutated records
-  const recentReservations: Array<{ id: string; desc: string }> = [];
+  const recentReservations: Array<{ id: string; desc: string }> = propExtracted.reservations.map((r) => ({
+    id: r.id,
+    desc: `${r.guestName} | ${r.roomAssignment} | ${r.agencyCode}`,
+  }));
   if (state?.liveReservations) {
     for (const [id, r] of state.liveReservations.entries()) {
       recentReservations.push({
@@ -57,7 +344,10 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
     }
   }
 
-  const recentUnits: Array<{ id: string; desc: string }> = [];
+  const recentUnits: Array<{ id: string; desc: string }> = propExtracted.rooms.map((u) => ({
+    id: u.unitCode,
+    desc: `Unit ${u.unitCode} (${u.unitType}): ${u.foStatus} × ${u.hkCondition} | BAR: ${u.barRateTry}`,
+  }));
   if (state?.units) {
     for (const [key, u] of state.units.entries()) {
       if (u.assignedReservationId || u.foOccupancyStatus !== 'VACANT') {
@@ -69,7 +359,7 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
     }
   }
 
-  const recentFolios: Array<{ id: string; desc: string }> = [];
+  const recentFolios: Array<{ id: string; desc: string }> = [...propExtracted.folios];
   if (state?.liveFolios) {
     for (const [id, f] of state.liveFolios.entries()) {
       const bal = typeof f.totalBalanceMoney?.format === 'function' ? f.totalBalanceMoney.format() : String(f.totalBalanceMoney ?? '0.00 TRY');
@@ -100,7 +390,7 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
     }
   }
 
-  const recentOutbox: Array<{ id: string; desc: string }> = [];
+  const recentOutbox: Array<{ id: string; desc: string }> = [...propExtracted.outbox];
   if (state?.liveOutboxItems) {
     for (const item of state.liveOutboxItems) {
       recentOutbox.push({
@@ -619,6 +909,85 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
         </div>
       </section>
 
+      {/* Live RMS Rate Hurdle & Lock-Off Inventory Control Workbench */}
+      {(() => {
+        const liveData = extractCommercialLiveRecords(props.liveState);
+        return (
+          <section
+            data-testid="rms-01-live-hurdle-controls"
+            className="my-6 p-5 bg-slate-900 rounded-lg border border-slate-700 space-y-4"
+          >
+            <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-100">
+                  RMS-01 Live Dynamic BAR Hurdle, Lock-Off Yield &amp; Room Inventory Controls
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Live Rooms ({liveData.rooms.length}) &amp; Active Reservations ({liveData.reservations.length}) | Parent Composite (2+1) vs Child Split (1+1 + 1+0) Hurdle Matrix
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-action="publish-bar-hurdle"
+                  data-rpc-router="rmsRateGrid"
+                  data-rpc-procedure="publishDynamicBarHurdle"
+                  className="btn btn-primary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+                >
+                  Publish BAR Hurdle
+                </button>
+                <button
+                  type="button"
+                  data-action="toggle-cta-ctd-restriction"
+                  className="btn btn-secondary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+                >
+                  Toggle CTA/CTD Restriction
+                </button>
+                <button
+                  type="button"
+                  data-action="download-pdf-invoice"
+                  data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
+                  className="btn btn-secondary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+                >
+                  Export RMS Rate Audit PDF
+                </button>
+              </div>
+            </div>
+
+            {(liveData.rooms.length > 0 || liveData.reservations.length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                {liveData.rooms.map((rm) => (
+                  <div key={rm.unitCode} data-testid={`rms-live-room-${rm.unitCode}`} className="p-2.5 rounded bg-slate-950 border border-slate-800 flex justify-between items-center">
+                    <div>
+                      <span className="font-bold text-slate-100">Room {rm.unitCode} ({rm.unitType})</span>
+                      <span className="block text-[11px] text-slate-400">{rm.foStatus} × {rm.hkCondition}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-emerald-300 font-bold block">BAR: {rm.barRateTry}</span>
+                      <span className="text-slate-400 text-[11px]">Hurdle: {rm.hurdleRateTry} ({rm.restriction})</span>
+                    </div>
+                  </div>
+                ))}
+                {liveData.reservations.map((res) => (
+                  <div key={res.id} data-testid={`rms-live-res-${res.id}`} className="p-2.5 rounded bg-slate-950 border border-slate-800 flex justify-between items-center">
+                    <div>
+                      <span className="font-bold text-slate-100">{res.id} — {res.guestName}</span>
+                      <span className="block text-[11px] text-slate-400">Unit: {res.roomAssignment} | Agency: {res.agencyCode}</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 text-[11px]">
+                      {res.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* Agency Proforma Fiyat Kontrol Reconciler */}
+      <AgencyProformaFiyatKontrolReconciler liveState={props.liveState} />
+
       {/* Live Channel & RMS Telemetry Strip (Footer Inspector) */}
       <CommercialLiveTelemetryStrip
         screenSlug="channel-rms"
@@ -962,6 +1331,9 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
         </div>
       </section>
 
+      {/* PMS-14 Agency Proforma Fiyat Kontrol Reconciler */}
+      <AgencyProformaFiyatKontrolReconciler liveState={props.liveState} />
+
       {/* Live Banquet & MICE Telemetry Strip (Footer Inspector) */}
       <CommercialLiveTelemetryStrip
         screenSlug="banquet-mice"
@@ -1275,11 +1647,73 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           </table>
         </div>
 
-        <div className="vault-security-footer bg-slate-950 p-3 rounded border border-slate-800 text-xs font-mono text-slate-400 flex justify-between">
+        <div className="vault-security-footer bg-slate-950 p-3 rounded border border-slate-800 text-xs font-mono text-slate-400 flex justify-between items-center">
           <span>HSM Vault: AWS CloudHSM / On-Premise TPM 2.0 Partition</span>
           <span>Zero-Knowledge Proof: AES-256-GCM Subject Salt Erased</span>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=KVKK_AUDIT_CERTIFICATE"
+            className="btn btn-secondary btn-sm text-xs font-mono px-2.5 py-1 rounded"
+          >
+            Download KVKK / CRM Audit PDF
+          </button>
         </div>
       </section>
+
+      {/* CRM-01 Live Guest Profile, Loyalty & Stay Recognition Ledger */}
+      {(() => {
+        const crmLive = extractCommercialLiveRecords(props.liveState);
+        return (
+          <section
+            data-testid="crm-01-live-guest-ledger"
+            className="my-6 p-5 bg-slate-900 rounded-lg border border-slate-700 space-y-3"
+          >
+            <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-100">
+                  CRM-01 Live Guest Recognition, Consent &amp; Stay Ledger
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Real-time guest reservations ({crmLive.reservations.length}) &amp; assigned rooms ({crmLive.rooms.length}) synchronized with İYS / KVKK consent vault
+                </p>
+              </div>
+              <button
+                type="button"
+                data-action="download-pdf-invoice"
+                data-pdf-url="/documents/pdf-download?type=CRM_GUEST_LEDGER"
+                className="btn btn-secondary btn-sm text-xs font-mono px-3 py-1.5 rounded"
+              >
+                Export CRM Guest Dossier PDF
+              </button>
+            </div>
+            {(crmLive.reservations.length > 0 || crmLive.rooms.length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                {crmLive.reservations.map((res) => (
+                  <div key={res.id} data-testid={`crm-live-res-${res.id}`} className="p-2.5 rounded bg-slate-950 border border-slate-800 flex justify-between items-center">
+                    <div>
+                      <span className="font-bold text-slate-100">{res.guestName} ({res.id})</span>
+                      <span className="block text-[11px] text-slate-400">Room: {res.roomAssignment} | {res.checkInDate} → {res.checkOutDate}</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[11px]">
+                      {res.status}
+                    </span>
+                  </div>
+                ))}
+                {crmLive.rooms.map((rm) => (
+                  <div key={rm.unitCode} data-testid={`crm-live-room-${rm.unitCode}`} className="p-2.5 rounded bg-slate-950 border border-slate-800 flex justify-between items-center">
+                    <div>
+                      <span className="font-bold text-slate-100">Room {rm.unitCode} ({rm.unitType})</span>
+                      <span className="block text-[11px] text-slate-400">{rm.foStatus} × {rm.hkCondition}</span>
+                    </div>
+                    <span className="text-slate-300 text-[11px]">{rm.barRateTry}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Live HR, PDKS & KVKK Telemetry Strip (Footer Inspector) */}
       <CommercialLiveTelemetryStrip

@@ -29,6 +29,9 @@ import {
   LaundryAndDemirbasController,
   SecurityAnprAndMusterController,
   TwoTierPolicyGovernanceController,
+  renderDept05To08Screen,
+  renderLiveDept05To08OperationalSection,
+  type Dept05To08LiveStateViewModel,
 } from '../index.js';
 
 export { Fragment, type VNode, type FC };
@@ -467,6 +470,223 @@ describe('Wave 11: CMMS Engineering, Laundry, Security & Policy Governance Scree
       const unknownAttempt = controller.attemptModifyStatutoryGuard('NON_EXISTENT');
       expect(unknownAttempt.success).toBe(false);
       expect(unknownAttempt.reason).toBe('UNKNOWN_GUARD');
+    });
+  });
+
+  // ==========================================================================
+  // 5. Wave 58: Live State-Driven Workspaces for Departments 05–08
+  // ==========================================================================
+  describe('Wave 58: renderDept05To08Screen & renderLiveDept05To08OperationalSection Live State Hydration', () => {
+    const customLiveState: Dept05To08LiveStateViewModel = {
+      businessDate: '2026-11-16',
+      liveStateRevision: 58,
+      rooms: [
+        {
+          unitId: 'UNIT-VILLA-501',
+          roomNumber: '501',
+          unitType: 'Lock-Off Thermal Villa 4+1',
+          role: 'PARENT',
+          foOccupancyStatus: 'OCCUPIED',
+          hkConditionStatus: 'INSPECTED',
+          assignedReservationId: 'RES-WAVE58-501',
+          currentGuestName: 'Prof. Dr. İlber Ortaylı',
+          folioBalanceTry: '18450.00 TRY',
+          attendantId: 'MAID-FATMA-58',
+          effortCreditMultiplier: '2.5x Lock-Off Villa',
+        },
+        {
+          unitId: 'UNIT-STD-502',
+          roomNumber: '502',
+          unitType: 'Standard Thermal Room',
+          role: 'STANDALONE',
+          foOccupancyStatus: 'VACANT',
+          hkConditionStatus: 'DIRTY',
+          assignedReservationId: 'RES-WAVE58-502',
+          currentGuestName: 'Zeynep Bastık',
+          folioBalanceTry: '4200.00 TRY',
+          attendantId: 'MAID-AYSE-58',
+          effortCreditMultiplier: '1.0x Standard Unit',
+        },
+      ],
+      reservations: [
+        {
+          reservationId: 'RES-WAVE58-501',
+          guestName: 'Prof. Dr. İlber Ortaylı',
+          roomNumber: '501',
+          assignedUnitId: 'UNIT-VILLA-501',
+          status: 'CHECKED_IN',
+          vipTier: 'VIP1_PRESIDENTIAL',
+          specialTrace: 'Historical Archive Tour + Private Thermal Villa Butler',
+          folioBalanceTry: '18450.00 TRY',
+        },
+        {
+          reservationId: 'RES-WAVE58-502',
+          guestName: 'Zeynep Bastık',
+          roomNumber: '502',
+          assignedUnitId: 'UNIT-STD-502',
+          status: 'ARRIVING',
+          vipTier: 'VIP2_CELEBRITY',
+          specialTrace: 'Valet Custody VLT-58-99 + Acoustic Guitar Humidifier',
+          folioBalanceTry: '4200.00 TRY',
+        },
+      ],
+      folios: [
+        {
+          folioId: 'FOLIO-WAVE58-501',
+          reservationId: 'RES-WAVE58-501',
+          unitId: 'UNIT-VILLA-501',
+          roomNumber: '501',
+          guestName: 'Prof. Dr. İlber Ortaylı',
+          balanceTryString: '18450.00 TRY',
+          status: 'OPEN',
+        },
+        {
+          folioId: 'FOLIO-WAVE58-502',
+          reservationId: 'RES-WAVE58-502',
+          unitId: 'UNIT-STD-502',
+          roomNumber: '502',
+          guestName: 'Zeynep Bastık',
+          balanceTryString: '4200.00 TRY',
+          status: 'OPEN',
+        },
+      ],
+      hkTasks: [
+        {
+          taskId: 'HK-TASK-5801',
+          unitId: 'UNIT-VILLA-501',
+          roomNumber: '501',
+          attendantId: 'MAID-FATMA-58',
+          cleaningStage: 'CLEANING_IN_PROGRESS',
+          effortCreditMultiplier: '2.5x Lock-Off Villa',
+          isLockOffVilla: true,
+        },
+        {
+          taskId: 'HK-TASK-5802',
+          unitId: 'UNIT-STD-502',
+          roomNumber: '502',
+          attendantId: 'MAID-AYSE-58',
+          cleaningStage: 'DIRTY',
+          effortCreditMultiplier: '1.0x Standard Unit',
+          isLockOffVilla: false,
+        },
+      ],
+      cmmsWorkOrders: [
+        {
+          workOrderId: 'WO-WAVE58-901',
+          unitId: 'UNIT-VILLA-501',
+          poolId: 'GEOTHERMAL-LOOP-VILLA-SOUTH',
+          issueType: 'LEGIONELLA_RETURN_LOOP_INTERLOCK',
+          priority: 'P1_CRITICAL',
+          slaStatus: 'THERMAL_FLUSH_ACTIVE',
+          returnTempCelsius: 48.2,
+          oooHoldApplied: true,
+        },
+        {
+          workOrderId: 'WO-WAVE58-902',
+          unitId: 'POOL-OLYMPIC-THERMAL-02',
+          loopId: 'CHLORINE-DOSING-LOOP-02',
+          issueType: 'ORP_REDOX_SENSOR_CALIBRATION',
+          priority: 'P2_HIGH',
+          slaStatus: 'SLA_WITHIN_15M',
+          returnTempCelsius: 55.4,
+          oooHoldApplied: false,
+        },
+      ],
+    };
+
+    it('renders Dept 05 live FO operations grid (dept05-live-fo-operations-grid) with rooms, reservations, folios, and action buttons', () => {
+      const vnode = renderDept05To08Screen('PMS-03-OUT', customLiveState);
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+
+      expect(html).toContain('data-testid="dept05-live-fo-operations-grid"');
+      expect(html).toContain('UNIT-VILLA-501');
+      expect(html).toContain('OCCUPIED × INSPECTED');
+      expect(html).toContain('RES-WAVE58-501');
+      expect(html).toContain('Prof. Dr. İlber Ortaylı');
+      expect(html).toContain('FOLIO-WAVE58-501');
+      expect(html).toContain('18450.00 TRY');
+      expect(html).toContain('Zeynep Bastık');
+      expect(html).toContain('4200.00 TRY');
+
+      // Action buttons
+      expect(html).toContain('data-action="open-room-modal"');
+      expect(html).toContain('Open Room / Check-In');
+      expect(html).toContain('data-action="open-folio-split-modal"');
+      expect(html).toContain('Post / Split Charge');
+      expect(html).toContain('data-action="download-pdf-invoice"');
+      expect(html).toContain('Download Folio PDF');
+
+      const gridNode = queryByTestId(vnode!, 'dept05-live-fo-operations-grid');
+      expect(gridNode).toBeDefined();
+    });
+
+    it('renders Dept 06 live concierge & VIP trace grid (dept06-live-concierge-grid) with guests, VIP tiers, traces, and profile modal button', () => {
+      const vnode = renderDept05To08Screen('GX-01', customLiveState);
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+
+      expect(html).toContain('data-testid="dept06-live-concierge-grid"');
+      expect(html).toContain('Prof. Dr. İlber Ortaylı');
+      expect(html).toContain('VIP1_PRESIDENTIAL');
+      expect(html).toContain('501 (UNIT-VILLA-501)');
+      expect(html).toContain('Historical Archive Tour + Private Thermal Villa Butler');
+      expect(html).toContain('Zeynep Bastık');
+      expect(html).toContain('VIP2_CELEBRITY');
+      expect(html).toContain('Valet Custody VLT-58-99 + Acoustic Guitar Humidifier');
+      expect(html).toContain('data-action="open-guest-profile-modal"');
+      expect(html).toContain('Update Guest Trace / Profile');
+
+      const gridNode = queryByTestId(vnode!, 'dept06-live-concierge-grid');
+      expect(gridNode).toBeDefined();
+    });
+
+    it('renders Dept 07 live housekeeping turnover grid (dept07-live-hk-turnover-grid) with HK stages, maid IDs, 1.0x vs 2.5x multipliers, and inspect action', () => {
+      const vnode = renderDept05To08Screen('OPS-01', customLiveState);
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+
+      expect(html).toContain('data-testid="dept07-live-hk-turnover-grid"');
+      expect(html).toContain('HK-TASK-5801');
+      expect(html).toContain('HK-TASK-5802');
+      expect(html).toContain('CLEANING_IN_PROGRESS');
+      expect(html).toContain('DIRTY');
+      expect(html).toContain('MAID-FATMA-58');
+      expect(html).toContain('MAID-AYSE-58');
+      expect(html).toContain('2.5x Lock-Off Villa');
+      expect(html).toContain('1.0x Standard Unit');
+      expect(html).toContain('Mark Room Inspected (Queue Ready)');
+
+      const gridNode = queryByTestId(vnode!, 'dept07-live-hk-turnover-grid');
+      expect(gridNode).toBeDefined();
+    });
+
+    it('renders Dept 08 live CMMS & geothermal interlock grid (dept08-live-cmms-engineering-grid) with work orders, loop IDs, priorities, SLA, and dispatch button', () => {
+      const vnodeOps05 = renderDept05To08Screen('OPS-05', customLiveState);
+      expect(vnodeOps05).not.toBeNull();
+      const html = renderToHtml(vnodeOps05!);
+
+      expect(html).toContain('data-testid="dept08-live-cmms-engineering-grid"');
+      expect(html).toContain('WO-WAVE58-901');
+      expect(html).toContain('WO-WAVE58-902');
+      expect(html).toContain('UNIT-VILLA-501 / GEOTHERMAL-LOOP-VILLA-SOUTH');
+      expect(html).toContain('POOL-OLYMPIC-THERMAL-02 / CHLORINE-DOSING-LOOP-02');
+      expect(html).toContain('P1_CRITICAL');
+      expect(html).toContain('P2_HIGH');
+      expect(html).toContain('THERMAL_FLUSH_ACTIVE');
+      expect(html).toContain('SLA_WITHIN_15M');
+      expect(html).toContain('Dispatch Engineer / Clear Interlock');
+
+      const gridNode = queryByTestId(vnodeOps05!, 'dept08-live-cmms-engineering-grid');
+      expect(gridNode).toBeDefined();
+
+      // Also verify ENG-01 alias and direct helper call
+      const vnodeEng01 = renderDept05To08Screen('ENG-01', customLiveState);
+      expect(vnodeEng01).not.toBeNull();
+      expect(renderToHtml(vnodeEng01!)).toContain('data-testid="dept08-live-cmms-engineering-grid"');
+
+      const directSection = renderLiveDept05To08OperationalSection('OPS-05-LEG', customLiveState);
+      expect(renderToHtml(directSection)).toContain('WO-WAVE58-901');
     });
   });
 });

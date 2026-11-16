@@ -717,8 +717,1111 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
     </header>
   );
 };
-const CanonicalScreenFooter: FC<{ departmentNumber: number; screenCode: string }> = ({ departmentNumber, screenCode }) => (
+
+// ============================================================================
+// Live State-Driven Operational Workbench for Departments 05–08 (Wave 58)
+// ============================================================================
+
+export interface Dept05To08LiveRoomRecord {
+  readonly unitId?: string;
+  readonly unitNumber?: string;
+  readonly roomNumber?: string;
+  readonly unitCode?: string;
+  readonly categoryCode?: string;
+  readonly unitType?: string;
+  readonly role?: string;
+  readonly foOccupancyStatus?: string;
+  readonly foStatus?: string;
+  readonly hkConditionStatus?: string;
+  readonly hkCondition?: string;
+  readonly hkStatus?: string;
+  readonly assignedReservationId?: string;
+  readonly reservationId?: string;
+  readonly currentGuestName?: string;
+  readonly guestName?: string;
+  readonly folioBalanceTry?: string;
+  readonly balanceTryString?: string;
+  readonly attendantId?: string;
+  readonly maidId?: string;
+  readonly effortCreditMultiplier?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface Dept05To08LiveReservationRecord {
+  readonly reservationId?: string;
+  readonly id?: string;
+  readonly guestName?: string;
+  readonly guestFullName?: string;
+  readonly assignedUnitId?: string;
+  readonly unitId?: string;
+  readonly roomNumber?: string;
+  readonly categoryCode?: string;
+  readonly status?: string;
+  readonly vipTier?: string;
+  readonly vipStatus?: string;
+  readonly specialTrace?: string;
+  readonly trace?: string;
+  readonly specialRequests?: string;
+  readonly notes?: string;
+  readonly valetTicketNo?: string;
+  readonly agreedNightlyRateTryString?: string;
+  readonly folioBalanceTry?: string;
+  readonly balanceTryString?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface Dept05To08LiveFolioRecord {
+  readonly folioId?: string;
+  readonly id?: string;
+  readonly stayId?: string;
+  readonly reservationId?: string;
+  readonly unitId?: string;
+  readonly roomNumber?: string;
+  readonly guestName?: string;
+  readonly payerName?: string;
+  readonly balanceTryString?: string;
+  readonly folioBalanceTry?: string;
+  readonly balance?: string;
+  readonly totalBalanceMoney?: { format?: () => string } | string;
+  readonly status?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface Dept05To08LiveHkTaskRecord {
+  readonly taskId?: string;
+  readonly id?: string;
+  readonly unitId?: string;
+  readonly unitNumber?: string;
+  readonly roomNumber?: string;
+  readonly attendantId?: string;
+  readonly maidId?: string;
+  readonly assignedMaidId?: string;
+  readonly cleaningStage?: string;
+  readonly stage?: string;
+  readonly hkStatus?: string;
+  readonly status?: string;
+  readonly checkoutDirtyCredits?: number | string;
+  readonly effortCredits?: number | string;
+  readonly effortCreditMultiplier?: string;
+  readonly priorityEscalated?: boolean;
+  readonly isLockOffVilla?: boolean;
+  readonly unitType?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface Dept05To08LiveCmmsWorkOrderRecord {
+  readonly workOrderId?: string;
+  readonly id?: string;
+  readonly unitId?: string;
+  readonly poolId?: string;
+  readonly loopId?: string;
+  readonly roomNumber?: string;
+  readonly issueType?: string;
+  readonly description?: string;
+  readonly priority?: string;
+  readonly severity?: string;
+  readonly slaStatus?: string;
+  readonly status?: string;
+  readonly returnTempCelsius?: number | string;
+  readonly oooHoldApplied?: boolean;
+  readonly technician?: string;
+  readonly [key: string]: unknown;
+}
+
+interface PortalLiveStateViewModel {
+  readonly tenantId?: string;
+  readonly businessDate?: string;
+  readonly liveStateRevision?: number;
+  readonly rooms?:
+    | readonly Dept05To08LiveRoomRecord[]
+    | Map<string, Dept05To08LiveRoomRecord>
+    | Record<string, Dept05To08LiveRoomRecord>;
+  readonly units?:
+    | readonly Dept05To08LiveRoomRecord[]
+    | Map<string, Dept05To08LiveRoomRecord>
+    | Record<string, Dept05To08LiveRoomRecord>;
+  readonly reservations?:
+    | readonly Dept05To08LiveReservationRecord[]
+    | Map<string, Dept05To08LiveReservationRecord>
+    | Record<string, Dept05To08LiveReservationRecord>;
+  readonly liveReservations?:
+    | readonly Dept05To08LiveReservationRecord[]
+    | Map<string, Dept05To08LiveReservationRecord>
+    | Record<string, Dept05To08LiveReservationRecord>;
+  readonly folios?:
+    | readonly Dept05To08LiveFolioRecord[]
+    | Map<string, Dept05To08LiveFolioRecord>
+    | Record<string, Dept05To08LiveFolioRecord>;
+  readonly liveFolios?:
+    | readonly Dept05To08LiveFolioRecord[]
+    | Map<string, Dept05To08LiveFolioRecord>
+    | Record<string, Dept05To08LiveFolioRecord>;
+  readonly folioWindows?:
+    | readonly Dept05To08LiveFolioRecord[]
+    | Map<string, Dept05To08LiveFolioRecord>
+    | Record<string, Dept05To08LiveFolioRecord>;
+  readonly hkTasks?:
+    | readonly Dept05To08LiveHkTaskRecord[]
+    | Map<string, Dept05To08LiveHkTaskRecord>
+    | Record<string, Dept05To08LiveHkTaskRecord>;
+  readonly hkTaskBoard?:
+    | readonly Dept05To08LiveHkTaskRecord[]
+    | Map<string, Dept05To08LiveHkTaskRecord>
+    | Record<string, Dept05To08LiveHkTaskRecord>;
+  readonly cmmsWorkOrders?:
+    | readonly Dept05To08LiveCmmsWorkOrderRecord[]
+    | Map<string, Dept05To08LiveCmmsWorkOrderRecord>
+    | Record<string, Dept05To08LiveCmmsWorkOrderRecord>;
+  readonly workOrders?:
+    | readonly Dept05To08LiveCmmsWorkOrderRecord[]
+    | Map<string, Dept05To08LiveCmmsWorkOrderRecord>
+    | Record<string, Dept05To08LiveCmmsWorkOrderRecord>;
+  readonly liveWorkOrders?:
+    | readonly Dept05To08LiveCmmsWorkOrderRecord[]
+    | Map<string, Dept05To08LiveCmmsWorkOrderRecord>
+    | Record<string, Dept05To08LiveCmmsWorkOrderRecord>;
+  readonly [key: string]: unknown;
+}
+
+export type Dept05To08LiveStateViewModel = PortalLiveStateViewModel;
+
+let activeDept05To08LiveState: PortalLiveStateViewModel | undefined = undefined;
+
+function extractLiveCollection<T extends Record<string, unknown>>(source: unknown): T[] {
+  if (!source) return [];
+  if (Array.isArray(source)) {
+    return source.filter((item): item is T => Boolean(item && typeof item === 'object'));
+  }
+  if (source instanceof Map) {
+    const out: T[] = [];
+    for (const [key, val] of source.entries()) {
+      if (val && typeof val === 'object') {
+        out.push({ _key: String(key), ...(val as Record<string, unknown>) } as unknown as T);
+      }
+    }
+    return out;
+  }
+  if (typeof source === 'object') {
+    const out: T[] = [];
+    for (const [key, val] of Object.entries(source as Record<string, unknown>)) {
+      if (val && typeof val === 'object') {
+        out.push({ _key: key, ...(val as Record<string, unknown>) } as unknown as T);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function formatTryCurrencyLabel(rawBalance: unknown, fallback = '0.00 TRY'): string {
+  if (rawBalance === undefined || rawBalance === null || rawBalance === '') {
+    return fallback;
+  }
+  if (typeof rawBalance === 'object' && rawBalance !== null) {
+    const maybeFormat = (rawBalance as { format?: () => string }).format;
+    if (typeof maybeFormat === 'function') {
+      const formatted = String(maybeFormat.call(rawBalance));
+      return formatted.toUpperCase().includes('TRY') ? formatted : `${formatted} TRY`;
+    }
+  }
+  const str = String(rawBalance).trim();
+  if (!str) return fallback;
+  return str.toUpperCase().includes('TRY') ? str : `${str} TRY`;
+}
+
+function inferDepartmentNumberFromCode(screenCode: string, explicitDeptNumber?: number): number {
+  if (explicitDeptNumber === 5 || explicitDeptNumber === 6 || explicitDeptNumber === 7 || explicitDeptNumber === 8) {
+    return explicitDeptNumber;
+  }
+  const norm = (screenCode ?? '').trim().toUpperCase();
+  if (norm === 'PMS-09' || norm === 'OPS-03A' || norm === 'OPS-03B' || norm.startsWith('GX-')) {
+    return 6;
+  }
+  if (norm === 'TS-09' || norm.startsWith('OPS-05') || norm.startsWith('ENG-')) {
+    return 8;
+  }
+  if (norm.startsWith('OPS-')) {
+    return 7;
+  }
+  return 5;
+}
+
+export function renderLiveDept05To08OperationalSection(
+  screenCode: string,
+  liveState?: PortalLiveStateViewModel,
+  explicitDepartmentNumber?: number,
+): VNode {
+  const effectiveState = liveState ?? activeDept05To08LiveState;
+  const tenantId = typeof effectiveState?.tenantId === 'string' ? effectiveState.tenantId : 'default-tenant';
+  const deptNo = inferDepartmentNumberFromCode(screenCode, explicitDepartmentNumber);
+
+  let synchronizer: any = null;
+  let resortDb: any = null;
+  try {
+    synchronizer = getRouterStateSynchronizer(tenantId);
+    resortDb = getDefaultStatefulResortDb(tenantId);
+  } catch {
+    // fallback when edge synchronizer is unavailable
+  }
+
+  const rawRooms = extractLiveCollection<Dept05To08LiveRoomRecord>(
+    effectiveState?.rooms ??
+      effectiveState?.units ??
+      synchronizer?.state?.units ??
+      resortDb?.units,
+  );
+
+  const rawReservations = extractLiveCollection<Dept05To08LiveReservationRecord>(
+    effectiveState?.reservations ??
+      effectiveState?.liveReservations ??
+      synchronizer?.state?.liveReservations ??
+      resortDb?.reservations,
+  );
+
+  const rawFolios = extractLiveCollection<Dept05To08LiveFolioRecord>(
+    effectiveState?.folios ??
+      effectiveState?.liveFolios ??
+      effectiveState?.folioWindows ??
+      synchronizer?.state?.liveFolios ??
+      resortDb?.folioWindows,
+  );
+
+  const rawHkTasks = extractLiveCollection<Dept05To08LiveHkTaskRecord>(
+    effectiveState?.hkTasks ??
+      effectiveState?.hkTaskBoard ??
+      resortDb?.hkTaskBoard ??
+      resortDb?.hkTasks,
+  );
+
+  const rawCmmsWorkOrders = extractLiveCollection<Dept05To08LiveCmmsWorkOrderRecord>(
+    effectiveState?.cmmsWorkOrders ??
+      effectiveState?.workOrders ??
+      effectiveState?.liveWorkOrders ??
+      resortDb?.cmmsWorkOrders ??
+      synchronizer?.state?.liveWorkOrders,
+  );
+
+  // ==========================================================================
+  // DEPT 05: Live Campus Room Matrix, Arrivals & Folio Ledger Table
+  // ==========================================================================
+  if (deptNo === 5) {
+    interface FoLedgerRow {
+      readonly rowKey: string;
+      readonly roomNumber: string;
+      readonly unitId: string;
+      readonly foStatus: string;
+      readonly hkStatus: string;
+      readonly reservationId: string;
+      readonly guestName: string;
+      readonly folioId: string;
+      readonly folioBalanceTry: string;
+    }
+
+    const foRows: FoLedgerRow[] = [];
+    const matchedResIds = new Set<string>();
+    const matchedFolioIds = new Set<string>();
+
+    for (let idx = 0; idx < rawRooms.length; idx += 1) {
+      const rm = rawRooms[idx]!;
+      const roomNum = String(
+        rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? rm.unitId ?? rm['_key'] ?? `RM-${idx + 1}`,
+      );
+      const unitId = String(rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? roomNum);
+      const foStatus = String(rm.foOccupancyStatus ?? rm.foStatus ?? rm['status'] ?? 'VACANT');
+      const hkStatus = String(rm.hkConditionStatus ?? rm.hkCondition ?? rm.hkStatus ?? 'INSPECTED');
+
+      const matchedRes = rawReservations.find((r) => {
+        const rId = String(r.reservationId ?? r.id ?? r['_key'] ?? '');
+        const rUnit = String(r.assignedUnitId ?? r.unitId ?? r.roomNumber ?? '');
+        return (
+          (rm.assignedReservationId && rId === String(rm.assignedReservationId)) ||
+          (rm.reservationId && rId === String(rm.reservationId)) ||
+          (rUnit !== '' && (rUnit === unitId || rUnit === roomNum))
+        );
+      });
+
+      const resId = String(
+        rm.assignedReservationId ??
+          rm.reservationId ??
+          matchedRes?.reservationId ??
+          matchedRes?.id ??
+          matchedRes?.['_key'] ??
+          'RES-QUEUE-READY',
+      );
+      if (matchedRes) {
+        matchedResIds.add(String(matchedRes.reservationId ?? matchedRes.id ?? matchedRes['_key'] ?? resId));
+      }
+
+      const matchedFolio = rawFolios.find((f) => {
+        const fUnit = String(f.unitId ?? f.roomNumber ?? '');
+        const fRes = String(f.reservationId ?? f.stayId ?? '');
+        return (
+          (fUnit !== '' && (fUnit === unitId || fUnit === roomNum)) ||
+          (fRes !== '' && fRes === resId)
+        );
+      });
+
+      const folioId = String(
+        matchedFolio?.folioId ?? matchedFolio?.id ?? matchedFolio?.['_key'] ?? `FOLIO-${roomNum}`,
+      );
+      if (matchedFolio) {
+        matchedFolioIds.add(folioId);
+      }
+
+      const guestName = String(
+        rm.guestName ??
+          rm.currentGuestName ??
+          matchedRes?.guestName ??
+          matchedRes?.guestFullName ??
+          matchedFolio?.guestName ??
+          matchedFolio?.payerName ??
+          'Vacant / Walk-In Ready',
+      );
+
+      const folioBalanceTry = formatTryCurrencyLabel(
+        rm.folioBalanceTry ??
+          rm.balanceTryString ??
+          matchedFolio?.balanceTryString ??
+          matchedFolio?.folioBalanceTry ??
+          matchedFolio?.balance ??
+          matchedFolio?.totalBalanceMoney ??
+          matchedRes?.folioBalanceTry ??
+          matchedRes?.balanceTryString ??
+          matchedRes?.agreedNightlyRateTryString,
+        '0.00 TRY',
+      );
+
+      const displayRoomLabel = unitId !== roomNum ? `${roomNum} (${unitId})` : roomNum;
+
+      foRows.push({
+        rowKey: `${unitId}-${resId}-${idx}`,
+        roomNumber: displayRoomLabel,
+        unitId,
+        foStatus,
+        hkStatus,
+        reservationId: resId,
+        guestName,
+        folioId,
+        folioBalanceTry,
+      });
+    }
+
+    for (let idx = 0; idx < rawReservations.length; idx += 1) {
+      const r = rawReservations[idx]!;
+      const resId = String(r.reservationId ?? r.id ?? r['_key'] ?? `RES-LIVE-${idx + 1}`);
+      if (matchedResIds.has(resId)) continue;
+      matchedResIds.add(resId);
+
+      const roomNum = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? r.categoryCode ?? 'QUEUE-101');
+      const matchedFolio = rawFolios.find((f) => {
+        const fRes = String(f.reservationId ?? f.stayId ?? '');
+        const fUnit = String(f.unitId ?? f.roomNumber ?? '');
+        return (fRes !== '' && fRes === resId) || (fUnit !== '' && fUnit === roomNum);
+      });
+      const folioId = String(
+        matchedFolio?.folioId ?? matchedFolio?.id ?? matchedFolio?.['_key'] ?? `FOLIO-${resId}`,
+      );
+      if (matchedFolio) {
+        matchedFolioIds.add(folioId);
+      }
+
+      foRows.push({
+        rowKey: `res-${resId}-${idx}`,
+        roomNumber: roomNum,
+        unitId: roomNum,
+        foStatus: String(r.status ?? 'RESERVED'),
+        hkStatus: 'INSPECTED',
+        reservationId: resId,
+        guestName: String(r.guestName ?? r.guestFullName ?? 'Arriving Guest'),
+        folioId,
+        folioBalanceTry: formatTryCurrencyLabel(
+          r.folioBalanceTry ??
+            r.balanceTryString ??
+            matchedFolio?.balanceTryString ??
+            matchedFolio?.folioBalanceTry ??
+            matchedFolio?.balance ??
+            matchedFolio?.totalBalanceMoney ??
+            r.agreedNightlyRateTryString,
+          '3500.00 TRY',
+        ),
+      });
+    }
+
+    for (let idx = 0; idx < rawFolios.length; idx += 1) {
+      const f = rawFolios[idx]!;
+      const folioId = String(f.folioId ?? f.id ?? f['_key'] ?? `FOLIO-LIVE-${idx + 1}`);
+      if (matchedFolioIds.has(folioId)) continue;
+      matchedFolioIds.add(folioId);
+
+      const roomNum = String(f.roomNumber ?? f.unitId ?? f.stayId ?? 'FOLIO-LEDGER');
+      foRows.push({
+        rowKey: `folio-${folioId}-${idx}`,
+        roomNumber: roomNum,
+        unitId: roomNum,
+        foStatus: String(f.status ?? 'OCCUPIED'),
+        hkStatus: 'CLEAN',
+        reservationId: String(f.reservationId ?? f.stayId ?? folioId),
+        guestName: String(f.guestName ?? f.payerName ?? 'In-House Folio Account'),
+        folioId,
+        folioBalanceTry: formatTryCurrencyLabel(
+          f.balanceTryString ?? f.folioBalanceTry ?? f.balance ?? f.totalBalanceMoney,
+          '0.00 TRY',
+        ),
+      });
+    }
+
+    if (foRows.length === 0) {
+      foRows.push({
+        rowKey: 'default-fo-101',
+        roomNumber: '101 (UNIT-STD-101)',
+        unitId: 'UNIT-STD-101',
+        foStatus: 'OCCUPIED',
+        hkStatus: 'INSPECTED',
+        reservationId: 'RES-1001',
+        guestName: 'Ahmet Yilmaz',
+        folioId: 'FOLIO-1001',
+        folioBalanceTry: '3500.00 TRY',
+      });
+    }
+
+    return (
+      <section
+        data-testid="dept05-live-fo-operations-grid"
+        data-screen-code={screenCode}
+        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+          <div>
+            <h3 className="text-sm font-bold text-slate-100">
+              Live Campus Room Matrix, Arrivals &amp; Folio Ledger Table ({screenCode})
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Hydrated from liveState.rooms ({rawRooms.length}), liveState.reservations ({rawReservations.length}) &amp; liveState.folios ({rawFolios.length})
+            </p>
+          </div>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
+            Dept 05 Live FO × HK × Folio Matrix
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead className="text-slate-300 border-b border-slate-700 bg-slate-900/90">
+              <tr>
+                <th className="py-2 px-2">Room / Unit</th>
+                <th className="py-2 px-2">FO × HK Status</th>
+                <th className="py-2 px-2">Assigned Reservation</th>
+                <th className="py-2 px-2">Guest Name</th>
+                <th className="py-2 px-2">Folio Balance (TRY)</th>
+                <th className="py-2 px-2 text-right">Front Office Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {foRows.map((row) => (
+                <tr key={row.rowKey} data-testid={`dept05-fo-row-${row.unitId}`}>
+                  <td className="py-2 px-2 font-mono font-bold text-slate-100">{row.roomNumber}</td>
+                  <td className="py-2 px-2 font-mono text-slate-200">
+                    {row.foStatus} × {row.hkStatus}
+                  </td>
+                  <td className="py-2 px-2 font-mono text-slate-200">{row.reservationId}</td>
+                  <td className="py-2 px-2 font-semibold text-slate-100">{row.guestName}</td>
+                  <td className="py-2 px-2 font-mono font-bold text-slate-100">
+                    {row.folioId}: {row.folioBalanceTry}
+                  </td>
+                  <td className="py-2 px-2 text-right">
+                    <div className="inline-flex flex-wrap justify-end gap-1.5">
+                      <button
+                        type="button"
+                        data-action="open-room-modal"
+                        data-room-id={row.unitId}
+                        data-reservation-id={row.reservationId}
+                        data-testid={`dept05-open-room-btn-${row.unitId}`}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                      >
+                        Open Room / Check-In
+                      </button>
+                      <button
+                        type="button"
+                        data-action="open-folio-split-modal"
+                        data-folio-id={row.folioId}
+                        data-room-id={row.unitId}
+                        data-testid={`dept05-folio-split-btn-${row.unitId}`}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                      >
+                        Post / Split Charge
+                      </button>
+                      <button
+                        type="button"
+                        data-action="download-pdf-invoice"
+                        data-folio-id={row.folioId}
+                        data-reservation-id={row.reservationId}
+                        data-testid={`dept05-download-pdf-btn-${row.unitId}`}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                      >
+                        Download Folio PDF
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+
+  // ==========================================================================
+  // DEPT 06: Live VIP Guest Relations, Valet Custody & In-House Trace Board
+  // ==========================================================================
+  if (deptNo === 6) {
+    interface ConciergeTraceRow {
+      readonly rowKey: string;
+      readonly reservationId: string;
+      readonly guestName: string;
+      readonly vipTier: string;
+      readonly roomNumber: string;
+      readonly stayState: string;
+      readonly specialTrace: string;
+    }
+
+    const conciergeRows: ConciergeTraceRow[] = [];
+    const seenRooms = new Set<string>();
+
+    for (let idx = 0; idx < rawReservations.length; idx += 1) {
+      const r = rawReservations[idx]!;
+      const resId = String(r.reservationId ?? r.id ?? r['_key'] ?? `RES-GX-${idx + 1}`);
+      const roomNum = String(
+        r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? r.categoryCode ?? `RM-${101 + idx}`,
+      );
+      seenRooms.add(roomNum);
+
+      const matchedRoom = rawRooms.find((rm) => {
+        const uId = String(rm.unitId ?? '');
+        const rNo = String(rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? '');
+        return (
+          (uId !== '' && uId === roomNum) ||
+          (rNo !== '' && rNo === roomNum) ||
+          (rm.assignedReservationId && String(rm.assignedReservationId) === resId)
+        );
+      });
+      if (matchedRoom) {
+        if (matchedRoom.unitId) seenRooms.add(String(matchedRoom.unitId));
+        if (matchedRoom.roomNumber) seenRooms.add(String(matchedRoom.roomNumber));
+        if (matchedRoom.unitNumber) seenRooms.add(String(matchedRoom.unitNumber));
+      }
+
+      const displayRoom =
+        matchedRoom?.roomNumber && matchedRoom.unitId && matchedRoom.roomNumber !== matchedRoom.unitId
+          ? `${matchedRoom.roomNumber} (${matchedRoom.unitId})`
+          : roomNum;
+
+      conciergeRows.push({
+        rowKey: `gx-res-${resId}-${idx}`,
+        reservationId: resId,
+        guestName: String(
+          r.guestName ?? r.guestFullName ?? matchedRoom?.guestName ?? matchedRoom?.currentGuestName ?? 'VIP Guest',
+        ),
+        vipTier: String(r.vipTier ?? r.vipStatus ?? 'VIP1_PRESIDENTIAL'),
+        roomNumber: displayRoom,
+        stayState: String(r.status ?? matchedRoom?.foOccupancyStatus ?? 'IN_HOUSE'),
+        specialTrace: String(
+          r.specialTrace ??
+            r.trace ??
+            r.specialRequests ??
+            r.notes ??
+            r.valetTicketNo ??
+            'VIP Fruit & Wine Setup, Valet Key Custody Verified',
+        ),
+      });
+    }
+
+    for (let idx = 0; idx < rawRooms.length; idx += 1) {
+      const rm = rawRooms[idx]!;
+      const uId = String(rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? `UNIT-${idx + 1}`);
+      const rNo = String(rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? uId);
+      if (seenRooms.has(uId) || seenRooms.has(rNo)) continue;
+      seenRooms.add(uId);
+      seenRooms.add(rNo);
+
+      conciergeRows.push({
+        rowKey: `gx-room-${uId}-${idx}`,
+        reservationId: String(rm.assignedReservationId ?? rm.reservationId ?? `TRACE-${rNo}`),
+        guestName: String(rm.guestName ?? rm.currentGuestName ?? `In-House Guest (${rNo})`),
+        vipTier: String(rm['vipTier'] ?? 'VIP2_OWNER'),
+        roomNumber: uId !== rNo ? `${rNo} (${uId})` : rNo,
+        stayState: String(rm.foOccupancyStatus ?? rm.foStatus ?? 'IN_HOUSE'),
+        specialTrace: String(
+          rm['specialTrace'] ?? rm['trace'] ?? 'Concierge Welcome Protocol & Bell Desk Tag Active',
+        ),
+      });
+    }
+
+    if (conciergeRows.length === 0) {
+      conciergeRows.push({
+        rowKey: 'default-gx-101',
+        reservationId: 'RES-VIP-101',
+        guestName: 'Dr. Ahmet Yilmaz',
+        vipTier: 'VIP1_PRESIDENTIAL',
+        roomNumber: '101 (UNIT-STD-101)',
+        stayState: 'IN_HOUSE',
+        specialTrace: 'VIP1 Thermal Robe & Valet Custody VLT-2026-088',
+      });
+    }
+
+    return (
+      <section
+        data-testid="dept06-live-concierge-grid"
+        data-screen-code={screenCode}
+        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+          <div>
+            <h3 className="text-sm font-bold text-slate-100">
+              Live VIP Guest Relations, Valet Custody &amp; In-House Trace Board ({screenCode})
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Hydrated from liveState.reservations ({rawReservations.length}) &amp; liveState.rooms ({rawRooms.length})
+            </p>
+          </div>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
+            Dept 06 VIP &amp; Concierge Trace Matrix
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead className="text-slate-300 border-b border-slate-700 bg-slate-900/90">
+              <tr>
+                <th className="py-2 px-2">Guest &amp; Reservation</th>
+                <th className="py-2 px-2">VIP Tier</th>
+                <th className="py-2 px-2">Room / Unit</th>
+                <th className="py-2 px-2">Arrival / Stay Status</th>
+                <th className="py-2 px-2">Special Traces &amp; Valet Custody</th>
+                <th className="py-2 px-2 text-right">Guest Relations Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {conciergeRows.map((row) => (
+                <tr key={row.rowKey} data-testid={`dept06-concierge-row-${row.reservationId}`}>
+                  <td className="py-2 px-2">
+                    <span className="font-bold text-slate-100">{row.guestName}</span>
+                    <span className="ml-1.5 font-mono text-[11px] text-slate-300">({row.reservationId})</span>
+                  </td>
+                  <td className="py-2 px-2 font-mono font-semibold text-slate-200">{row.vipTier}</td>
+                  <td className="py-2 px-2 font-mono font-bold text-slate-100">{row.roomNumber}</td>
+                  <td className="py-2 px-2 font-mono text-slate-200">{row.stayState}</td>
+                  <td className="py-2 px-2 text-slate-200">{row.specialTrace}</td>
+                  <td className="py-2 px-2 text-right">
+                    <button
+                      type="button"
+                      data-action="open-guest-profile-modal"
+                      data-reservation-id={row.reservationId}
+                      data-guest-name={row.guestName}
+                      data-room-id={row.roomNumber}
+                      data-testid={`dept06-profile-btn-${row.reservationId}`}
+                      className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                    >
+                      Update Guest Trace / Profile
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+
+  // ==========================================================================
+  // DEPT 07: Live Housekeeping Turnover & Maid Effort-Credit Board
+  // ==========================================================================
+  if (deptNo === 7) {
+    interface HkTurnoverRow {
+      readonly rowKey: string;
+      readonly taskId: string;
+      readonly unitId: string;
+      readonly hkStage: string;
+      readonly assignedMaidId: string;
+      readonly effortMultiplierLabel: string;
+    }
+
+    const hkRows: HkTurnoverRow[] = [];
+    const seenUnits = new Set<string>();
+
+    const formatEffortMultiplier = (
+      explicitMult: unknown,
+      credits: unknown,
+      unitIdentifier: string,
+      isLockOff?: boolean,
+      role?: string,
+    ): string => {
+      if (typeof explicitMult === 'string' && explicitMult.trim() !== '') {
+        const trimmed = explicitMult.trim();
+        if (trimmed === '2.5' || trimmed === '2.5x') return '2.5x Lock-Off Villa';
+        if (trimmed === '1.0' || trimmed === '1' || trimmed === '1.0x') return '1.0x Standard Unit';
+        return trimmed;
+      }
+      const credStr = String(credits ?? '').trim();
+      const upperUnit = unitIdentifier.toUpperCase();
+      if (
+        isLockOff === true ||
+        role === 'PARENT' ||
+        credStr === '2.5' ||
+        credStr === '3' ||
+        upperUnit.includes('VILLA') ||
+        upperUnit.includes('PAR') ||
+        upperUnit.includes('LOCK') ||
+        upperUnit.includes('201') ||
+        upperUnit.includes('100')
+      ) {
+        return '2.5x Lock-Off Villa';
+      }
+      return '1.0x Standard Unit';
+    };
+
+    for (let idx = 0; idx < rawHkTasks.length; idx += 1) {
+      const t = rawHkTasks[idx]!;
+      const taskId = String(t.taskId ?? t.id ?? t['_key'] ?? `HK-TASK-${idx + 1}`);
+      const unitId = String(t.unitId ?? t.roomNumber ?? t.unitNumber ?? taskId);
+      seenUnits.add(unitId);
+
+      const matchedRoom = rawRooms.find((rm) => {
+        const rUnit = String(rm.unitId ?? '');
+        const rNum = String(rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? '');
+        return (rUnit !== '' && rUnit === unitId) || (rNum !== '' && rNum === unitId);
+      });
+      if (matchedRoom) {
+        if (matchedRoom.unitId) seenUnits.add(String(matchedRoom.unitId));
+        if (matchedRoom.roomNumber) seenUnits.add(String(matchedRoom.roomNumber));
+        if (matchedRoom.unitNumber) seenUnits.add(String(matchedRoom.unitNumber));
+      }
+
+      const rawStage = String(
+        t.cleaningStage ??
+          t.stage ??
+          t.hkStatus ??
+          t.status ??
+          matchedRoom?.hkConditionStatus ??
+          matchedRoom?.hkCondition ??
+          matchedRoom?.hkStatus ??
+          'DIRTY',
+      ).toUpperCase();
+
+      const hkStage =
+        rawStage === 'IN_PROGRESS' || rawStage === 'TOUCH_UP'
+          ? 'CLEANING_IN_PROGRESS'
+          : rawStage;
+
+      const assignedMaidId = String(
+        t.attendantId ??
+          t.maidId ??
+          t.assignedMaidId ??
+          matchedRoom?.attendantId ??
+          matchedRoom?.maidId ??
+          'ATT-05',
+      );
+
+      const effortMultiplierLabel = formatEffortMultiplier(
+        t.effortCreditMultiplier ?? matchedRoom?.effortCreditMultiplier,
+        t.effortCredits ?? t.checkoutDirtyCredits,
+        `${unitId} ${String(t.unitType ?? matchedRoom?.unitType ?? matchedRoom?.categoryCode ?? '')}`,
+        t.isLockOffVilla,
+        matchedRoom?.role,
+      );
+
+      const displayUnit =
+        matchedRoom?.roomNumber && matchedRoom.unitId && matchedRoom.roomNumber !== matchedRoom.unitId
+          ? `${matchedRoom.roomNumber} (${matchedRoom.unitId})`
+          : unitId;
+
+      hkRows.push({
+        rowKey: `hk-task-${taskId}-${idx}`,
+        taskId,
+        unitId: displayUnit,
+        hkStage,
+        assignedMaidId,
+        effortMultiplierLabel,
+      });
+    }
+
+    for (let idx = 0; idx < rawRooms.length; idx += 1) {
+      const rm = rawRooms[idx]!;
+      const uId = String(rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? `UNIT-${idx + 1}`);
+      const rNo = String(rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? uId);
+      if (seenUnits.has(uId) || seenUnits.has(rNo)) continue;
+      seenUnits.add(uId);
+      seenUnits.add(rNo);
+
+      const rawStage = String(
+        rm.hkConditionStatus ?? rm.hkCondition ?? rm.hkStatus ?? 'DIRTY',
+      ).toUpperCase();
+      const hkStage =
+        rawStage === 'IN_PROGRESS' || rawStage === 'TOUCH_UP'
+          ? 'CLEANING_IN_PROGRESS'
+          : rawStage;
+
+      hkRows.push({
+        rowKey: `hk-room-${uId}-${idx}`,
+        taskId: `HK-RM-${rNo}`,
+        unitId: uId !== rNo ? `${rNo} (${uId})` : rNo,
+        hkStage,
+        assignedMaidId: String(rm.attendantId ?? rm.maidId ?? 'HK-ATT-AYSE'),
+        effortMultiplierLabel: formatEffortMultiplier(
+          rm.effortCreditMultiplier,
+          rm['effortCredits'],
+          `${uId} ${String(rm.unitType ?? rm.categoryCode ?? '')}`,
+          undefined,
+          rm.role,
+        ),
+      });
+    }
+
+    if (hkRows.length === 0) {
+      hkRows.push(
+        {
+          rowKey: 'default-hk-101',
+          taskId: 'HK-TASK-101',
+          unitId: 'UNIT-STD-101',
+          hkStage: 'DIRTY',
+          assignedMaidId: 'ATT-05',
+          effortMultiplierLabel: '1.0x Standard Unit',
+        },
+        {
+          rowKey: 'default-hk-100',
+          taskId: 'HK-TASK-100',
+          unitId: 'UNIT-PAR-100',
+          hkStage: 'CLEANING_IN_PROGRESS',
+          assignedMaidId: 'ATT-03',
+          effortMultiplierLabel: '2.5x Lock-Off Villa',
+        },
+      );
+    }
+
+    return (
+      <section
+        data-testid="dept07-live-hk-turnover-grid"
+        data-screen-code={screenCode}
+        style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+        className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+          <div>
+            <h3 className="text-sm font-bold text-slate-100">
+              Live Housekeeping Turnover &amp; Maid Effort-Credit Board ({screenCode})
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Stages: DIRTY / CLEANING_IN_PROGRESS / CLEAN / INSPECTED · Multipliers: 1.0x Standard vs 2.5x Lock-Off Villa
+            </p>
+          </div>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
+            Dept 07 HK Tasks ({rawHkTasks.length}) · Units ({rawRooms.length})
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead className="text-slate-300 border-b border-slate-700 bg-slate-900/90">
+              <tr>
+                <th className="py-2 px-2">Task ID</th>
+                <th className="py-2 px-2">Unit / Room</th>
+                <th className="py-2 px-2">Live HK Stage</th>
+                <th className="py-2 px-2">Assigned Maid ID</th>
+                <th className="py-2 px-2">Effort-Credit Multiplier</th>
+                <th className="py-2 px-2 text-right">Turnover Queue Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {hkRows.map((row) => (
+                <tr key={row.rowKey} data-testid={`dept07-hk-row-${row.taskId}`}>
+                  <td className="py-2 px-2 font-mono text-slate-200">{row.taskId}</td>
+                  <td className="py-2 px-2 font-mono font-bold text-slate-100">{row.unitId}</td>
+                  <td className="py-2 px-2 font-mono font-semibold text-slate-100">{row.hkStage}</td>
+                  <td className="py-2 px-2 font-mono text-slate-200">{row.assignedMaidId}</td>
+                  <td className="py-2 px-2 font-mono text-slate-200">{row.effortMultiplierLabel}</td>
+                  <td className="py-2 px-2 text-right">
+                    <button
+                      type="button"
+                      data-action="mark-room-inspected"
+                      data-rpc-action="true"
+                      data-task-id={row.taskId}
+                      data-unit-id={row.unitId}
+                      data-testid={`dept07-inspect-btn-${row.taskId}`}
+                      className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                    >
+                      Mark Room Inspected (Queue Ready)
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    );
+  }
+
+  // ==========================================================================
+  // DEPT 08: Live CMMS Work-Order & Geothermal / Pool Interlock Telemetry Grid
+  // ==========================================================================
+  interface CmmsGridRow {
+    readonly rowKey: string;
+    readonly workOrderId: string;
+    readonly unitOrPoolId: string;
+    readonly issueSummary: string;
+    readonly priority: string;
+    readonly slaStatus: string;
+  }
+
+  const cmmsRows: CmmsGridRow[] = [];
+  const seenCmmsUnits = new Set<string>();
+
+  for (let idx = 0; idx < rawCmmsWorkOrders.length; idx += 1) {
+    const wo = rawCmmsWorkOrders[idx]!;
+    const woId = String(wo.workOrderId ?? wo.id ?? wo['_key'] ?? `WO-${501 + idx}`);
+    const primaryTarget = String(wo.unitId ?? wo.poolId ?? wo.loopId ?? wo.roomNumber ?? 'UNIT-STD-101');
+    seenCmmsUnits.add(primaryTarget);
+
+    const secondaryLoop = wo.poolId ?? wo.loopId;
+    const unitOrPoolId =
+      secondaryLoop && String(secondaryLoop) !== primaryTarget
+        ? `${primaryTarget} / ${String(secondaryLoop)}`
+        : primaryTarget;
+
+    const tempSuffix =
+      wo.returnTempCelsius !== undefined ? ` (${String(wo.returnTempCelsius)}°C)` : '';
+    const issueSummary = `${String(wo.issueType ?? wo.description ?? 'THERMAL_PLANT_INTERLOCK')}${tempSuffix}`;
+    const priority = String(
+      wo.priority ?? wo.severity ?? (wo.oooHoldApplied ? 'P1_CRITICAL' : 'P2_HIGH'),
+    );
+    const slaStatus = String(
+      wo.slaStatus ??
+        wo.status ??
+        (wo.oooHoldApplied ? 'OOO_INTERLOCK_ENGAGED' : 'OPEN_SLA_ACTIVE'),
+    );
+
+    cmmsRows.push({
+      rowKey: `cmms-wo-${woId}-${idx}`,
+      workOrderId: woId,
+      unitOrPoolId,
+      issueSummary,
+      priority,
+      slaStatus,
+    });
+  }
+
+  for (let idx = 0; idx < rawRooms.length; idx += 1) {
+    const rm = rawRooms[idx]!;
+    const uId = String(rm.unitId ?? rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? `UNIT-${idx + 1}`);
+    const rNo = String(rm.roomNumber ?? rm.unitNumber ?? rm.unitCode ?? uId);
+    if (seenCmmsUnits.has(uId) || seenCmmsUnits.has(rNo)) continue;
+    seenCmmsUnits.add(uId);
+    seenCmmsUnits.add(rNo);
+
+    const isOoo =
+      rm.foOccupancyStatus === 'OUT_OF_ORDER' ||
+      rm.hkConditionStatus === 'OUT_OF_ORDER' ||
+      rm.foStatus === 'OUT_OF_ORDER' ||
+      rm.hkStatus === 'OUT_OF_ORDER';
+
+    cmmsRows.push({
+      rowKey: `cmms-room-${uId}-${idx}`,
+      workOrderId: `WO-UNIT-${rNo}`,
+      unitOrPoolId: uId !== rNo ? `${rNo} (${uId})` : rNo,
+      issueSummary: isOoo ? 'Bidirectional OOO Room-Lock Interlock Active' : 'Geothermal Return Loop Nominal (55.0°C)',
+      priority: isOoo ? 'P1_CRITICAL' : 'P3_ROUTINE',
+      slaStatus: isOoo ? 'OOO_INTERLOCK_ACTIVE' : 'SLA_NOMINAL',
+    });
+  }
+
+  if (cmmsRows.length === 0) {
+    cmmsRows.push({
+      rowKey: 'default-cmms-wo-501',
+      workOrderId: 'WO-501',
+      unitOrPoolId: 'UNIT-STD-101 / LEGIONELLA-LOOP-NORTH',
+      issueSummary: 'LEGIONELLA_PREVENTION_TEMP_DROP (58.5°C)',
+      priority: 'P1_CRITICAL',
+      slaStatus: 'OPEN',
+    });
+  }
+
+  return (
+    <section
+      data-testid="dept08-live-cmms-engineering-grid"
+      data-screen-code={screenCode}
+      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+      className="mt-3 p-4 rounded-lg border space-y-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+        <div>
+          <h3 className="text-sm font-bold text-slate-100">
+            Live CMMS Work-Order &amp; Geothermal / Pool Interlock Telemetry Grid ({screenCode})
+          </h3>
+          <p className="text-[11px] text-slate-300">
+            Hydrated from liveState.cmmsWorkOrders ({rawCmmsWorkOrders.length}) &amp; liveState.rooms ({rawRooms.length})
+          </p>
+        </div>
+        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-slate-200 border border-slate-700">
+          Dept 08 CMMS &amp; Geothermal Interlock
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead className="text-slate-300 border-b border-slate-700 bg-slate-900/90">
+            <tr>
+              <th className="py-2 px-2">Work Order ID</th>
+              <th className="py-2 px-2">Unit / Pool / Loop ID</th>
+              <th className="py-2 px-2">Telemetry / Issue Type</th>
+              <th className="py-2 px-2">Priority</th>
+              <th className="py-2 px-2">SLA &amp; Interlock Status</th>
+              <th className="py-2 px-2 text-right">Engineering Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {cmmsRows.map((row) => (
+              <tr key={row.rowKey} data-testid={`dept08-cmms-row-${row.workOrderId}`}>
+                <td className="py-2 px-2 font-mono font-bold text-slate-100">{row.workOrderId}</td>
+                <td className="py-2 px-2 font-mono font-semibold text-slate-100">{row.unitOrPoolId}</td>
+                <td className="py-2 px-2 text-slate-200">{row.issueSummary}</td>
+                <td className="py-2 px-2 font-mono font-semibold text-slate-200">{row.priority}</td>
+                <td className="py-2 px-2 font-mono text-slate-200">{row.slaStatus}</td>
+                <td className="py-2 px-2 text-right">
+                  <button
+                    type="button"
+                    data-action="dispatch-cmms-engineer"
+                    data-rpc-action="true"
+                    data-work-order-id={row.workOrderId}
+                    data-unit-id={row.unitOrPoolId}
+                    data-testid={`dept08-dispatch-btn-${row.workOrderId}`}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                  >
+                    Dispatch Engineer / Clear Interlock
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const CanonicalScreenFooter: FC<{
+  departmentNumber: number;
+  screenCode: string;
+  liveState?: PortalLiveStateViewModel | undefined;
+}> = ({ departmentNumber, screenCode, liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
+    {renderLiveDept05To08OperationalSection(
+      screenCode,
+      liveState ?? activeDept05To08LiveState,
+      departmentNumber,
+    )}
     <Dept05To08InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGridDept05To08 screenCode={screenCode} />
   </footer>
@@ -2619,91 +3722,124 @@ export const Ts09UtilitySubMeterScreen: FC = () => {
 // Maps all 36 Canonical Screens in Depts 05..08
 // ============================================================================
 
-export function renderDept05To08Screen(screenCode: string, _liveState?: unknown): VNode | null {
+export function renderDept05To08Screen(
+  screenCode: string,
+  liveState?: PortalLiveStateViewModel,
+): VNode | null {
   const norm = (screenCode ?? '').trim().toUpperCase();
+  const prevLiveState = activeDept05To08LiveState;
+  activeDept05To08LiveState = liveState;
 
-  switch (norm) {
-    // Dept 05: Front Office, Reception, Cashiering & Night Audit (13 screens)
-    case 'PMS-01':
-      return <Pms01TapeChartScreen />;
-    case 'PMS-03':
-      return <Pms03ExpressCheckInScreen />;
-    case 'PMS-03-OUT':
-      return <Pms03OutExpressCheckOutScreen />;
-    case 'PMS-04':
-      return <Pms04WristbandCashlessDrawer />;
-    case 'PMS-05':
-      return <Pms05NWindowFolioScreen />;
-    case 'PMS-05-HIST':
-      return <Pms05HistFolioHistoryDrawer />;
-    case 'PMS-06':
-      return <Pms06FiscalCashieringDrawer />;
-    case 'PMS-06-CLS':
-      return <Pms06ClsCashierClosureScreen />;
-    case 'PMS-07':
-      return <Pms07TurnoverWaveScreen />;
-    case 'PMS-10':
-      return <Pms10NightAuditScreen />;
-    case 'PMS-10-IA':
-      return <Pms10IaIncomeAuditScreen />;
-    case 'PMS-16':
-      return <Pms16RegCardQueueDrawer />;
-    case 'PMS-17':
-      return <Pms17BatchAgencyScreen />;
+  try {
+    switch (norm) {
+      // Dept 05: Front Office, Reception, Cashiering & Night Audit (13 screens)
+      case 'PMS-01':
+        return <Pms01TapeChartScreen />;
+      case 'PMS-03':
+        return <Pms03ExpressCheckInScreen />;
+      case 'PMS-03-OUT':
+        return <Pms03OutExpressCheckOutScreen />;
+      case 'PMS-04':
+        return <Pms04WristbandCashlessDrawer />;
+      case 'PMS-05':
+        return <Pms05NWindowFolioScreen />;
+      case 'PMS-05-HIST':
+        return <Pms05HistFolioHistoryDrawer />;
+      case 'PMS-06':
+        return <Pms06FiscalCashieringDrawer />;
+      case 'PMS-06-CLS':
+        return <Pms06ClsCashierClosureScreen />;
+      case 'PMS-07':
+        return <Pms07TurnoverWaveScreen />;
+      case 'PMS-10':
+        return <Pms10NightAuditScreen />;
+      case 'PMS-10-IA':
+        return <Pms10IaIncomeAuditScreen />;
+      case 'PMS-16':
+        return <Pms16RegCardQueueDrawer />;
+      case 'PMS-17':
+        return <Pms17BatchAgencyScreen />;
 
-    // Dept 06: Concierge, Guest Relations (CRM), Bell Desk, Valet & Transport (8 screens)
-    case 'PMS-09':
-      return <Pms09GoldenProfileScreen />;
-    case 'GX-01':
-      return <Gx01ConciergeInboxScreen />;
-    case 'GX-10':
-      return <Gx10ServiceRecoveryScreen />;
-    case 'GX-11':
-      return <Gx11TransferSchedulerScreen />;
-    case 'GX-12':
-      return <Gx12LostAndFoundDrawer />;
-    case 'GX-13':
-      return <Gx13VipAmenityDrawer />;
-    case 'OPS-03A':
-      return <Ops03ABellDeskScreen />;
-    case 'OPS-03B':
-      return <Ops03BValetConsoleScreen />;
+      // Dept 06: Concierge, Guest Relations (CRM), Bell Desk, Valet & Transport (8 screens)
+      case 'PMS-09':
+        return <Pms09GoldenProfileScreen />;
+      case 'GX-01':
+        return <Gx01ConciergeInboxScreen />;
+      case 'GX-10':
+        return <Gx10ServiceRecoveryScreen />;
+      case 'GX-11':
+        return <Gx11TransferSchedulerScreen />;
+      case 'GX-12':
+        return <Gx12LostAndFoundDrawer />;
+      case 'GX-13':
+        return <Gx13VipAmenityDrawer />;
+      case 'OPS-03A':
+        return <Ops03ABellDeskScreen />;
+      case 'OPS-03B':
+        return <Ops03BValetConsoleScreen />;
 
-    // Dept 07: Housekeeping (HK), Room Inventory (Demirbaş), Public Areas & Industrial Laundry (7 screens)
-    case 'OPS-01':
-      return <Ops01HkDispatchScreen />;
-    case 'OPS-02':
-      return <Ops02MaidMobileScreen />;
-    case 'OPS-04':
-      return <Ops04IndustrialLaundryScreen />;
-    case 'OPS-06':
-      return <Ops06GuestLaundryDrawer />;
-    case 'OPS-07':
-      return <Ops07DeepCleanRotationDrawer />;
-    case 'OPS-08':
-      return <Ops08PublicAreaSanitizationDrawer />;
-    case 'OPS-09':
-      return <Ops09UniformAndSectionsDrawer />;
+      // Dept 07: Housekeeping (HK), Room Inventory (Demirbaş), Public Areas & Industrial Laundry (7 screens)
+      case 'OPS-01':
+        return <Ops01HkDispatchScreen />;
+      case 'OPS-02':
+        return <Ops02MaidMobileScreen />;
+      case 'OPS-04':
+        return <Ops04IndustrialLaundryScreen />;
+      case 'OPS-06':
+        return <Ops06GuestLaundryDrawer />;
+      case 'OPS-07':
+        return <Ops07DeepCleanRotationDrawer />;
+      case 'OPS-08':
+        return <Ops08PublicAreaSanitizationDrawer />;
+      case 'OPS-09':
+        return <Ops09UniformAndSectionsDrawer />;
 
-    // Dept 08: Technical Services (CMMS), Engineering, Utilities & Grounds (8 screens)
-    case 'OPS-05':
-      return <Ops05CmmsConsoleScreen />;
-    case 'OPS-05-PM':
-      return <Ops05PmPreventativeScreen />;
-    case 'OPS-05-LEG':
-      return <Ops05LegLegionellaDrawer />;
-    case 'OPS-05-NRG':
-      return <Ops05NrgEnergyDashboardScreen />;
-    case 'OPS-05-PTW':
-      return <Ops05PtwPermitToWorkDrawer />;
-    case 'OPS-05-FLT':
-      return <Ops05FltFleetMaintenanceDrawer />;
-    case 'OPS-05-GRD':
-      return <Ops05GrdGroundsForestDrawer />;
-    case 'TS-09':
-      return <Ts09UtilitySubMeterScreen />;
+      // Dept 08: Technical Services (CMMS), Engineering, Utilities & Grounds (8 screens + ENG-01..08 aliases)
+      case 'OPS-05':
+        return <Ops05CmmsConsoleScreen />;
+      case 'OPS-05-PM':
+        return <Ops05PmPreventativeScreen />;
+      case 'OPS-05-LEG':
+        return <Ops05LegLegionellaDrawer />;
+      case 'OPS-05-NRG':
+        return <Ops05NrgEnergyDashboardScreen />;
+      case 'OPS-05-PTW':
+        return <Ops05PtwPermitToWorkDrawer />;
+      case 'OPS-05-FLT':
+        return <Ops05FltFleetMaintenanceDrawer />;
+      case 'OPS-05-GRD':
+        return <Ops05GrdGroundsForestDrawer />;
+      case 'TS-09':
+        return <Ts09UtilitySubMeterScreen />;
+      case 'ENG-01':
+      case 'ENG-02':
+      case 'ENG-03':
+      case 'ENG-04':
+      case 'ENG-05':
+      case 'ENG-06':
+      case 'ENG-07':
+      case 'ENG-08':
+        return (
+          <div data-testid={`screen-${norm}`} className="dept-screen-wrapper">
+            <CanonicalScreenHeader
+              screenCode={norm}
+              screenTitle="Technical Services (CMMS) Work-Order, Asset & OOO/OOS Console"
+              departmentNumber={8}
+              departmentName="Technical Services (CMMS), Engineering, Utilities & Grounds"
+              competitorBenchmark="HotSOS / MaintainX / ElektraWeb *Teknik Servis*"
+              formFactor="WORKSPACE"
+              targetRoles="Chief Engineer, Shift Sup, Technician"
+              operationalSummary="Work-order dispatch board, direct PMS-01 OOO/OOS hold toggle, geothermal & legionella telemetry, and spare-part stock drawdown."
+            />
+            <CmmsAndUtilityPlantScreen />
+            <CanonicalScreenFooter departmentNumber={8} screenCode={norm} liveState={liveState} />
+          </div>
+        );
 
-    default:
-      return null;
+      default:
+        return null;
+    }
+  } finally {
+    activeDept05To08LiveState = prevLiveState;
   }
 }

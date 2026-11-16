@@ -643,4 +643,128 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
       expect(beoHtml).toContain('Service Timeline &amp; Courses');
     });
   });
+
+  describe('Wave 58: Live State-Driven Operational Workspaces for Depts 01–04 (EXEC, RMS, CRS, B2B/MICE)', () => {
+    const sampleLiveState = {
+      revision: 88,
+      businessDate: '2026-11-16',
+      reservations: {
+        'RES-W58-LIVE-901': {
+          reservationId: 'RES-W58-LIVE-901',
+          pnr: 'PNR-W58-901',
+          guestName: 'Prof. Dr. Leyla Şahin',
+          checkInDate: '2026-11-16',
+          checkOutDate: '2026-11-21',
+          assignedUnitId: '402',
+          roomCategory: 'SUITE_2BR_LOCKOFF',
+          status: 'CHECKED_IN_LIVE',
+          agencyCode: 'Jolly',
+          childCompletedMonths: '60m (Free Toddler), 108m (50% Junior)',
+          contractBaseRateTry: '15,000.00 TRY',
+          chainedNetRateTry: '10,327.50 TRY (EB1 × EB2 × SPO)',
+          proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
+        },
+      },
+      rooms: {
+        '402': {
+          unitCode: '402',
+          unitType: 'Lock-Off Grand Suite 2+1',
+          foStatus: 'OCCUPIED_STAYOVER',
+          hkCondition: 'INSPECTED',
+          barRateTry: '7,900.00 TRY',
+          hurdleRateTry: '7,250.00 TRY',
+          restriction: 'CTA_ACTIVE',
+        },
+      },
+      folios: {
+        'FOLIO-W58-777': {
+          folioId: 'FOLIO-W58-777',
+          holderName: 'Prof. Dr. Leyla Şahin Master Folio',
+          balanceFormatted: '28,450.00 TRY',
+          status: 'OPEN_AUDITED',
+        },
+      },
+      outboxQueue: [
+        {
+          eventId: 'OUTBOX-W58-MC-55',
+          eventType: 'MAKER_CHECKER_RATE_OVERRIDE',
+          channel: 'EXEC_GOVERNANCE_QUEUE',
+          status: 'PENDING_2FA_APPROVAL',
+          summary: 'SHA-256 Precondition Verified for Suite 402',
+        },
+      ],
+    };
+
+    it('dynamically renders live governance records in dept01-live-governance-grid for EXEC-01A', () => {
+      const vnode = renderDept01To04Screen('EXEC-01A', sampleLiveState);
+      expect(vnode).not.toBeNull();
+      const grid = queryByTestId(vnode!, 'dept01-live-governance-grid');
+      expect(grid).toBeDefined();
+
+      const gridHtml = renderToHtml(grid!);
+      expect(gridHtml).toContain('Revision #88');
+      expect(gridHtml).toContain('2026-11-16');
+      expect(gridHtml).toContain('OUTBOX-W58-MC-55');
+      expect(gridHtml).toContain('FOLIO-W58-777');
+      expect(gridHtml).toContain('28,450.00 TRY');
+      expect(gridHtml).toContain('RES-W58-LIVE-901');
+      expect(gridHtml).toContain('Prof. Dr. Leyla Şahin');
+      expect(gridHtml).toContain('data-action="maker-checker-approve"');
+      expect(gridHtml).toContain('data-action="download-pdf-invoice"');
+      expect(gridHtml).toContain('/documents/pdf-download?type=NIGHT_AUDIT_PACK');
+    });
+
+    it('dynamically renders live rooms and reservations in dept02-live-rms-rate-grid for RMS-01A', () => {
+      const vnode = renderDept01To04Screen('RMS-01A', sampleLiveState);
+      expect(vnode).not.toBeNull();
+      const grid = queryByTestId(vnode!, 'dept02-live-rms-rate-grid');
+      expect(grid).toBeDefined();
+
+      const gridHtml = renderToHtml(grid!);
+      expect(gridHtml).toContain('402');
+      expect(gridHtml).toContain('Lock-Off Grand Suite 2+1');
+      expect(gridHtml).toContain('7,900.00 TRY');
+      expect(gridHtml).toContain('7,250.00 TRY');
+      expect(gridHtml).toContain('RES-W58-LIVE-901');
+      expect(gridHtml).toContain('Publish BAR Hurdle');
+      expect(gridHtml).toContain('Toggle CTA/CTD Restriction');
+    });
+
+    it('dynamically renders live CRS reservations and child completed-month cohorts in dept03-live-crs-reservations-grid for CRS-01', () => {
+      const vnode = renderDept01To04Screen('CRS-01', sampleLiveState);
+      expect(vnode).not.toBeNull();
+      const grid = queryByTestId(vnode!, 'dept03-live-crs-reservations-grid');
+      expect(grid).toBeDefined();
+
+      const gridHtml = renderToHtml(grid!);
+      expect(gridHtml).toContain('PNR-W58-901');
+      expect(gridHtml).toContain('RES-W58-LIVE-901');
+      expect(gridHtml).toContain('Prof. Dr. Leyla Şahin');
+      expect(gridHtml).toContain('2026-11-16');
+      expect(gridHtml).toContain('2026-11-21');
+      expect(gridHtml).toContain('402');
+      expect(gridHtml).toContain('60m (Free Toddler), 108m (50% Junior)');
+      expect(gridHtml).toContain('data-action="open-guest-profile-modal"');
+      expect(gridHtml).toContain('data-action="open-room-modal"');
+    });
+
+    it('dynamically renders live B2B agency reservations and Fiyat Kontrol reconciler in dept04-live-b2b-fiyat-kontrol-grid for PMS-14A', () => {
+      const vnode = renderDept01To04Screen('PMS-14A', sampleLiveState);
+      expect(vnode).not.toBeNull();
+      const grid = queryByTestId(vnode!, 'dept04-live-b2b-fiyat-kontrol-grid');
+      expect(grid).toBeDefined();
+
+      const gridHtml = renderToHtml(grid!);
+      expect(gridHtml).toContain('RES-W58-LIVE-901');
+      expect(gridHtml).toContain('Prof. Dr. Leyla Şahin');
+      expect(gridHtml).toContain('Jolly');
+      expect(gridHtml).toContain('ETS');
+      expect(gridHtml).toContain('TUI');
+      expect(gridHtml).toContain('Coral');
+      expect(gridHtml).toContain('15,000.00 TRY');
+      expect(gridHtml).toContain('10,327.50 TRY (EB1 × EB2 × SPO)');
+      expect(gridHtml).toContain('0.00 TRY — RECONCILED_ZERO_VARIANCE');
+      expect(gridHtml).toContain('b2bTourOperator.verifyAgencyProformaFiyatKontrol');
+    });
+  });
 });
