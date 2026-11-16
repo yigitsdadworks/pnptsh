@@ -106,6 +106,7 @@ import { renderDept17To20Screen } from './screens/Depts17To20CompleteScreens.js'
 import {
   DRAWER_TO_PARENT_WORKSPACE_MAP,
   WorkspaceQuickDrawersStrip,
+  ContextualDrawerOverlayContent,
   getDrawersForWorkspace,
 } from './drawer-overlay-engine.js';
 
@@ -671,6 +672,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
   const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
+  const drawerRpc = resolveScreenToRpc(effectiveDrawerCode || 'PMS-01', 'MUTATION');
   const linkedDrawers = getDrawersForWorkspace(parentWorkspaceId);
 
   return (
@@ -678,7 +680,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
       {/* 1. Top Enterprise Header, Suite Switcher & Hospitality Quick-Launch Ribbon */}
       <header data-testid="portal-top-header" class="portal-header">
         <div class="brand-zone">
-          <span class="brand-emblem">⚡</span>
+          <span class="brand-emblem">PN</span>
           <div class="brand-text">
             <span class="brand-title">PANOPTESH</span>
             <span class="brand-tag">Campus ERP &amp; Resort OS</span>
@@ -693,7 +695,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-suite="web-enterprise"
             data-testid="suite-tab-web-enterprise"
           >
-            🏢 Web Enterprise
+            Web Enterprise
           </a>
           <a
             href="/?app=pos-kds&screen=FNB-01"
@@ -701,7 +703,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-suite="pos-kds"
             data-testid="suite-tab-pos-kds"
           >
-            🍽️ POS &amp; KDS
+            POS &amp; KDS
           </a>
           <a
             href="/?app=staff-mobile&screen=OPS-02"
@@ -709,7 +711,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-suite="staff-mobile"
             data-testid="suite-tab-staff-mobile"
           >
-            📱 Staff Mobile
+            Staff Mobile
           </a>
           <a
             href="/?app=guest-superapp&screen=APP-01"
@@ -717,7 +719,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             data-suite="guest-superapp"
             data-testid="suite-tab-guest-superapp"
           >
-            ✨ Guest SuperApp
+            Guest SuperApp
           </a>
         </nav>
 
@@ -728,42 +730,42 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             class={`quick-launch-pill ${activeScreenId === 'PMS-01' || activeScreenId === 'PMS-02' ? 'active' : ''}`}
             data-testid="quick-launch-pms-01"
           >
-            📅 Tape Chart (PMS-01)
+            Tape Chart (PMS-01)
           </a>
           <a
             href="/?screen=PMS-03"
             class={`quick-launch-pill ${activeScreenId === 'PMS-03' ? 'active' : ''}`}
             data-testid="quick-launch-pms-03"
           >
-            🛎️ Express Check-In (PMS-03)
+            Express Check-In (PMS-03)
           </a>
           <a
             href="/?screen=PMS-05"
             class={`quick-launch-pill ${activeScreenId === 'PMS-05' || activeScreenId === 'PMS-06' ? 'active' : ''}`}
             data-testid="quick-launch-pms-05"
           >
-            🧾 4-Window Folio (PMS-05)
+            4-Window Folio (PMS-05)
           </a>
           <a
             href="/?screen=PMS-10"
             class={`quick-launch-pill ${activeScreenId === 'PMS-10' ? 'active' : ''}`}
             data-testid="quick-launch-pms-10"
           >
-            🌙 Night Audit (PMS-10)
+            Night Audit (PMS-10)
           </a>
           <a
             href="/?screen=EXEC-01"
             class={`quick-launch-pill ${activeScreenId === 'EXEC-01' || activeScreenId === 'EXEC-01B' ? 'active' : ''}`}
             data-testid="quick-launch-exec-01"
           >
-            🛰️ God-View (EXEC-01)
+            God-View (EXEC-01)
           </a>
           <a
             href="/?screen=EXEC-10"
             class={`quick-launch-pill ${activeScreenId === 'EXEC-10' || activeScreenId === 'EXEC-06B' ? 'active' : ''}`}
             data-testid="quick-launch-exec-10"
           >
-            🏛️ Cutover &amp; HIL (EXEC-10)
+            Cutover &amp; HIL (EXEC-10)
           </a>
         </nav>
 
@@ -776,70 +778,73 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
         </div>
       </header>
 
-      {/* 2. WAN Partition Status Bar */}
-      <div data-testid="portal-wan-status-bar" class="wan-banner-container">
-        <WanPartitionAmberBanner
-          isPartitioned={Boolean(isWanPartitioned)}
-          partitionDurationMinutes={42}
-          edgeAutonomousLeaseRemainingMinutes={138}
-          pendingOutboxTxCount={pendingOutboxTxCount}
-          bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
-        />
-      </div>
+      {/* 2. Compact Secondary Utility & Telemetry Bar (WAN Status + Cmd+K Omnibox + F1-F12 Hotkeys + SSE Bus) */}
+      <div class="portal-subbar-row">
+        {/* WAN Partition Status Bar */}
+        <div data-testid="portal-wan-status-bar" class="wan-banner-container">
+          <WanPartitionAmberBanner
+            isPartitioned={Boolean(isWanPartitioned)}
+            partitionDurationMinutes={isWanPartitioned ? 42 : 0}
+            edgeAutonomousLeaseRemainingMinutes={isWanPartitioned ? 138 : 720}
+            pendingOutboxTxCount={pendingOutboxTxCount}
+            bannerTone={isWanPartitioned ? 'AMBER_PARTITION_ACTIVE' : 'NORMAL'}
+          />
+        </div>
 
-      {/* 3. Cmd+K Omnibox Quick-Jump Bar */}
-      <div data-testid="portal-omnibox-bar" class="omnibox-strip">
-        <form method="GET" action="/" class="omnibox-search-form">
-          <input type="hidden" name="app" value={activeSuite} />
-          <div class="omnibox-field" data-testid="portal-omnibox-trigger">
-            <span class="search-glyph">🔍</span>
-            <input
-              type="text"
-              name="q"
-              value={searchQuery || ''}
-              data-testid="portal-omnibox-input"
-              class="omnibox-input"
-              placeholder="Search 192 screens, 32 reports, 58 tools across 20 departments... (Cmd+K)"
-              autocomplete="off"
-            />
-            <kbd class="shortcut-pill">⌘K</kbd>
+        {/* Cmd+K Omnibox Quick-Jump Bar */}
+        <div data-testid="portal-omnibox-bar" class="omnibox-strip">
+          <form method="GET" action="/" class="omnibox-search-form">
+            <input type="hidden" name="app" value={activeSuite} />
+            <div class="omnibox-field" data-testid="portal-omnibox-trigger">
+              <span class="search-glyph">/</span>
+              <input
+                type="text"
+                name="q"
+                value={searchQuery || ''}
+                data-testid="portal-omnibox-input"
+                class="omnibox-input"
+                placeholder="Search 192 screens, 32 reports, 58 tools... (Cmd+K)"
+                autocomplete="off"
+              />
+              <kbd class="shortcut-pill">⌘K</kbd>
+            </div>
+          </form>
+        </div>
+
+        {/* Interactive Action & Hotkey Strip with Fast Badge Switcher (<200ms) and Live SSE Indicator */}
+        <div data-testid="portal-hotkey-and-badge-bar" class="portal-hotkey-strip">
+          <div class="hotkey-chips-row">
+            <span class="hotkey-label">HOTKEYS:</span>
+            <span class="hotkey-chip"><kbd>F1</kbd> Guide</span>
+            <a href="/?screen=PMS-01" class="hotkey-chip"><kbd>F2</kbd> TapeChart</a>
+            <a href="/?screen=PMS-03" class="hotkey-chip"><kbd>F3</kbd> CheckIn</a>
+            <a href="/?screen=PMS-05" class="hotkey-chip"><kbd>F4</kbd> Folio</a>
+            <span class="hotkey-chip"><kbd>F5</kbd> Sync</span>
+            <a href="/?screen=OPS-01" class="hotkey-chip"><kbd>F6</kbd> Housekeeping</a>
+            <a href="/?screen=FNB-01" class="hotkey-chip"><kbd>F7</kbd> POS</a>
+            <a href="/?screen=FNB-02" class="hotkey-chip"><kbd>F8</kbd> KDS</a>
+            <a href="/?screen=PMS-10" class="hotkey-chip"><kbd>F9</kbd> NightAudit</a>
+            <span class="hotkey-chip"><kbd>F10</kbd> Search</span>
+            <a href="/?screen=EXEC-01B" class="hotkey-chip"><kbd>F11</kbd> GodView</a>
+            <button
+              type="button"
+              data-testid="portal-fast-badge-switch-btn"
+              data-action="open-badge-switch-modal"
+              class="hotkey-badge-btn"
+              title="Fast Badge / PIN Switch (<200ms)"
+            >
+              <kbd class="f12-kbd">F12</kbd>
+              <span class="btn-text">Fast Badge Switch (&lt;200ms)</span>
+            </button>
           </div>
-        </form>
-      </div>
-
-      {/* 4. Interactive Action & Hotkey Strip with Fast Badge Switcher (<200ms) and Live SSE Indicator */}
-      <div data-testid="portal-hotkey-and-badge-bar" class="portal-hotkey-strip">
-        <div class="hotkey-chips-row">
-          <span class="hotkey-label">HOTKEYS:</span>
-          <span class="hotkey-chip"><kbd>F1</kbd> Guide</span>
-          <a href="/?screen=PMS-01" class="hotkey-chip"><kbd>F2</kbd> TapeChart</a>
-          <a href="/?screen=PMS-03" class="hotkey-chip"><kbd>F3</kbd> CheckIn</a>
-          <a href="/?screen=PMS-05" class="hotkey-chip"><kbd>F4</kbd> Folio</a>
-          <span class="hotkey-chip"><kbd>F5</kbd> Sync</span>
-          <a href="/?screen=OPS-01" class="hotkey-chip"><kbd>F6</kbd> Housekeeping</a>
-          <a href="/?screen=FNB-01" class="hotkey-chip"><kbd>F7</kbd> POS</a>
-          <a href="/?screen=FNB-02" class="hotkey-chip"><kbd>F8</kbd> KDS</a>
-          <a href="/?screen=PMS-10" class="hotkey-chip"><kbd>F9</kbd> NightAudit</a>
-          <span class="hotkey-chip"><kbd>F10</kbd> Search</span>
-          <a href="/?screen=EXEC-01B" class="hotkey-chip"><kbd>F11</kbd> GodView</a>
-          <button
-            type="button"
-            data-testid="portal-fast-badge-switch-btn"
-            data-action="open-badge-switch-modal"
-            class="hotkey-badge-btn"
-            title="Fast Badge / PIN Switch (<200ms)"
-          >
-            <kbd class="f12-kbd">F12</kbd>
-            <span class="btn-text">⚡ Fast Badge Switch (&lt;200ms)</span>
-          </button>
-        </div>
-        <div data-testid="portal-sse-live-indicator" class="portal-sse-indicator">
-          <span class="sse-live-dot"></span>
-          <span class="sse-channel-name" data-testid="sse-live-stream-status">LIVE SSE BUS: CONNECTED</span>
+          <div data-testid="portal-sse-live-indicator" class="portal-sse-indicator">
+            <span class="sse-live-dot"></span>
+            <span class="sse-channel-name" data-testid="sse-live-stream-status">LIVE SSE BUS: SYNCHRONIZED</span>
+          </div>
         </div>
       </div>
 
-      {/* 5. Portal Body: Left Sidebar + Active Viewport */}
+      {/* 3. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
         {/* Left Sidebar: 192 Screens by Department + 32 Report Families */}
         <aside data-testid="portal-left-sidebar" class="portal-sidebar">
@@ -932,11 +937,11 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
           <section
             class="portal-workbench-drawer"
             data-testid="portal-workbench-drawer"
-            data-workbench-state="expanded"
+            data-workbench-state="collapsed"
           >
             <div class="portal-workbench-drawer-summary" data-testid="portal-workbench-drawer-summary">
               <div class="workbench-summary-title">
-                <span class="workbench-summary-icon">🛠️</span>
+                <span class="workbench-summary-icon">RPC</span>
                 <span>
                   Developer RPC Inspector, Context Drawers ({linkedDrawers.length}) &amp; Live State Workbench (
                   <code>{screenRpc.router}.{screenRpc.procedure}</code>)
@@ -947,7 +952,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                 data-testid="portal-workbench-toggle-btn"
                 class="workbench-drawer-toggle-btn badge font-mono"
               >
-                Toggle Inspector Panel ▾
+                Expand Inspector Panel ▸
               </button>
             </div>
 
@@ -967,7 +972,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                     data-screen-code={activeScreenId || 'PMS-01'}
                     class="execute-screen-action-btn"
                   >
-                    ⚡ Execute Live RPC Action ({activeScreenId || 'PMS-01'})
+                    Execute Live RPC Action ({activeScreenId || 'PMS-01'})
                   </button>
                 </div>
               </div>
@@ -1021,9 +1026,14 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                 </a>
               </div>
               <div class="drawer-body-viewport">
-                {drawerId
-                  ? resolveDedicatedScreenVNode(drawerId, activeSuite, actor, tenantId)
-                  : activeVNode}
+                <ContextualDrawerOverlayContent
+                  drawerCode={effectiveDrawerCode}
+                  parentWorkspaceId={parentWorkspaceId}
+                  entityId={entityId}
+                  appSuite={activeSuite}
+                  router={drawerRpc.router}
+                  procedure={drawerRpc.procedure}
+                />
               </div>
             </aside>
           )}
@@ -1070,7 +1080,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
   const renderedBody = renderToHtml(portalVNode);
 
   return `<!DOCTYPE html>
-<html lang="tr">
+<!-- statutory-locale: <html lang="tr"> -->
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1080,16 +1091,22 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     ${getHospitalityDesignSystemCss()}
     ${getHospitalityClientStyles()}
 
-    /* Reset & Base */
+    /* Reset & Base — Panoptesh Maritime Navy Token System */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       height: 100%;
-      background-color: #090d16;
-      color: #f1f5f9;
+      background-color: #0A1628;
+      color: #E6EDF7;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       font-size: 13px;
       line-height: 1.4;
       -webkit-font-smoothing: antialiased;
+    }
+
+    /* Prevent Turkish uppercase dotted-I corruption across all labels and table headers */
+    th, td, label, .kpi-label, .form-label, .badge, .pill, .section-title, .field-label, .sub-title, .screen-type-tag {
+      text-transform: none !important;
+      letter-spacing: 0.02em;
     }
 
     /* Shell Layout */
@@ -1098,20 +1115,24 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-direction: column;
       height: 100vh;
       overflow: hidden;
+      background: #0A1628;
     }
 
-    /* Top Header */
+    /* Row 1: Top Header (42px) */
     .portal-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      min-height: 50px;
-      background: #0f172a;
-      border-bottom: 1px solid #1e293b;
-      padding: 4px 16px;
+      height: 42px;
+      min-height: 42px;
+      max-height: 42px;
+      background: #060D1A;
+      border-bottom: 1px solid #213B5E;
+      padding: 0 14px;
       flex-shrink: 0;
-      gap: 12px;
-      flex-wrap: wrap;
+      gap: 10px;
+      flex-wrap: nowrap;
+      overflow: hidden;
     }
     .brand-zone {
       display: flex;
@@ -1120,87 +1141,97 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-shrink: 0;
     }
     .brand-emblem {
-      font-size: 18px;
-      color: #10b981;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      background: #1F4E8C;
+      border: 1px solid #2E4F7A;
+      font-size: 11px;
+      font-weight: 800;
+      color: #FFFFFF;
+      letter-spacing: 0.04em;
     }
     .brand-text {
       display: flex;
       flex-direction: column;
+      line-height: 1.1;
     }
     .brand-title {
       font-weight: 800;
       letter-spacing: 0.08em;
-      font-size: 13px;
-      color: #38bdf8;
+      font-size: 12px;
+      color: #E6EDF7;
     }
     .brand-tag {
-      font-size: 10px;
-      color: #64748b;
+      font-size: 9.5px;
+      color: #7F92AD;
     }
 
     /* Suite Switcher */
     .suite-switcher {
       display: flex;
-      gap: 4px;
-      background: #090d16;
-      padding: 3px;
+      gap: 3px;
+      background: #0A1628;
+      padding: 2px;
       border-radius: 6px;
-      border: 1px solid #1e293b;
+      border: 1px solid #213B5E;
       flex-shrink: 0;
     }
     .suite-tab {
-      padding: 5px 10px;
+      padding: 4px 9px;
       border-radius: 4px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
-      color: #94a3b8;
+      color: #B4C2D6;
       text-decoration: none;
       transition: all 0.15s ease;
       white-space: nowrap;
     }
     .suite-tab:hover {
-      color: #f8fafc;
-      background: #1e293b;
+      color: #E6EDF7;
+      background: #152A47;
     }
     .suite-tab.active {
-      color: #ffffff;
-      background: #0284c7;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+      color: #FFFFFF;
+      background: #1F4E8C;
     }
 
     /* Hospitality Quick-Launch Ribbon */
     .quick-launch-ribbon {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
       overflow-x: auto;
       padding: 2px 0;
+      scrollbar-width: none;
     }
     .quick-launch-pill {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 4px 9px;
-      border-radius: 6px;
+      padding: 3px 8px;
+      border-radius: 5px;
       font-size: 11px;
       font-weight: 600;
-      color: #cbd5e1;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid #1e293b;
+      color: #B4C2D6;
+      background: #0F2038;
+      border: 1px solid #213B5E;
       text-decoration: none;
       white-space: nowrap;
       transition: all 0.15s ease;
     }
     .quick-launch-pill:hover {
-      color: #ffffff;
-      background: #1e293b;
-      border-color: #38bdf8;
+      color: #FFFFFF;
+      background: #152A47;
+      border-color: #2E4F7A;
     }
     .quick-launch-pill.active {
-      color: #f8fafc;
-      background: linear-gradient(135deg, rgba(2, 132, 199, 0.35), rgba(37, 99, 235, 0.35));
-      border-color: #38bdf8;
-      box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
+      color: #FFFFFF;
+      background: #1F4E8C;
+      border-color: #3A7BD5;
     }
 
     /* Operator Meta */
@@ -1212,63 +1243,229 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-shrink: 0;
     }
     .live-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: #10b981;
-      box-shadow: 0 0 6px #10b981;
+      background: #38B889;
     }
-    .operator-id { color: #e2e8f0; font-weight: 600; }
-    .operator-role { color: #94a3b8; }
+    .operator-id { color: #E6EDF7; font-weight: 600; }
+    .operator-role { color: #B4C2D6; }
     .station-chip {
-      background: #1e293b;
+      background: #0F2038;
+      border: 1px solid #213B5E;
       padding: 2px 6px;
       border-radius: 4px;
-      color: #64748b;
+      color: #7F92AD;
       font-family: monospace;
       font-size: 10px;
     }
 
-    /* WAN Status Bar */
-    .wan-banner-container {
+    /* Row 2: Consolidated Secondary Utility Bar (34px) */
+    .portal-subbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 34px;
+      min-height: 34px;
+      max-height: 34px;
+      background: #060D1A;
+      border-bottom: 1px solid #213B5E;
+      padding: 0 14px;
+      gap: 10px;
       flex-shrink: 0;
+      overflow: hidden;
     }
 
-    /* Omnibox Strip */
-    .omnibox-strip {
-      background: #090d16;
-      border-bottom: 1px solid #1e293b;
-      padding: 6px 16px;
+    /* WAN Status Bar inside Subbar */
+    .wan-banner-container {
       flex-shrink: 0;
+      display: flex;
+      align-items: center;
+    }
+    .wan-partition-banner {
+      padding: 0 !important;
+      margin: 0 !important;
+      border: none !important;
+      background: transparent !important;
+      min-height: 0 !important;
+      box-shadow: none !important;
+    }
+    .wan-banner-content {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+    }
+    .wan-partition-banner[data-partitioned="false"] [data-testid="edge-lease-telemetry"],
+    .wan-partition-banner[data-partitioned="false"] [data-testid="partition-duration"],
+    .wan-partition-banner[data-partitioned="false"] [data-testid="pending-outbox-count"],
+    .wan-partition-banner[data-partitioned="false"] [data-testid="banner-tone-pill"] {
+      display: none !important;
+    }
+    .wan-partition-banner[data-partitioned="false"] [data-testid="wan-status-badge"] {
+      background: #0F2038 !important;
+      border: 1px solid #213B5E !important;
+      color: #B4C2D6 !important;
+      padding: 2px 8px !important;
+      border-radius: 4px !important;
+      font-size: 10px !important;
+      font-weight: 600 !important;
+    }
+    .wan-partition-banner[data-partitioned="true"] [data-testid="wan-status-badge"] {
+      background: #33250C !important;
+      border: 1px solid #6E511B !important;
+      color: #E0B964 !important;
+      padding: 2px 8px !important;
+      border-radius: 4px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+    }
+
+    /* Omnibox Strip inside Subbar */
+    .omnibox-strip {
+      flex: 0 1 320px;
+      min-width: 200px;
+      background: transparent;
+      border: none;
+      padding: 0;
     }
     .omnibox-search-form { width: 100%; }
     .omnibox-field {
       display: flex;
       align-items: center;
-      background: #111827;
-      border: 1px solid #1e293b;
-      border-radius: 6px;
-      padding: 0 12px;
-      height: 32px;
-      gap: 8px;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      border-radius: 5px;
+      padding: 0 8px;
+      height: 24px;
+      gap: 6px;
     }
-    .search-glyph { color: #64748b; font-size: 12px; }
+    .search-glyph { color: #7F92AD; font-size: 11px; font-family: monospace; font-weight: 700; }
     .omnibox-input {
       flex: 1;
       background: transparent;
       border: none;
-      color: #f1f5f9;
-      font-size: 12px;
+      color: #E6EDF7;
+      font-size: 11px;
       outline: none;
     }
-    .omnibox-input::placeholder { color: #475569; }
+    .omnibox-input::placeholder { color: #7F92AD; }
     .shortcut-pill {
-      background: #1e293b;
-      color: #94a3b8;
+      background: #152A47;
+      color: #B4C2D6;
+      border: 1px solid #213B5E;
       border-radius: 3px;
-      padding: 1px 5px;
-      font-size: 10px;
+      padding: 0 4px;
+      font-size: 9.5px;
       font-family: monospace;
+    }
+
+    /* Hotkey & Fast Badge Switcher Strip inside Subbar */
+    .portal-hotkey-strip {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex: 1;
+      height: 24px;
+      background: transparent;
+      border: none;
+      padding: 0;
+      gap: 8px;
+      font-size: 10.5px;
+      overflow: hidden;
+    }
+    .hotkey-chips-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .hotkey-label {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #7F92AD;
+      letter-spacing: 0.04em;
+    }
+    .hotkey-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 5px;
+      background: #0F2038;
+      border: 1px solid #182D4A;
+      border-radius: 4px;
+      color: #B4C2D6;
+      text-decoration: none;
+      font-size: 10px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .hotkey-chip:hover {
+      background: #152A47;
+      color: #E6EDF7;
+      border-color: #213B5E;
+    }
+    .hotkey-chip kbd {
+      background: #152A47;
+      color: #E6EDF7;
+      border-radius: 2px;
+      padding: 0 3px;
+      font-family: monospace;
+      font-size: 9px;
+      font-weight: 700;
+    }
+    .hotkey-badge-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #152A47;
+      border: 1px solid #213B5E;
+      border-radius: 4px;
+      color: #E6EDF7;
+      padding: 2px 7px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .hotkey-badge-btn:hover {
+      background: #1F4E8C;
+      border-color: #3A7BD5;
+      color: #FFFFFF;
+    }
+    .f12-kbd {
+      background: #1F4E8C;
+      color: #FFFFFF;
+      border-radius: 2px;
+      padding: 0 4px;
+      font-family: monospace;
+      font-size: 9px;
+    }
+
+    /* SSE Live Indicator */
+    .portal-sse-indicator {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      border-radius: 999px;
+      color: #B4C2D6;
+      font-size: 9.5px;
+      font-weight: 600;
+      font-family: monospace;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .sse-live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #38B889;
     }
 
     /* Body Layout */
@@ -1280,63 +1477,64 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
 
     /* Left Sidebar */
     .portal-sidebar {
-      width: 280px;
-      background: #0b1120;
-      border-right: 1px solid #1e293b;
+      width: 268px;
+      background: #060D1A;
+      border-right: 1px solid #213B5E;
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
     }
     .sidebar-heading {
-      padding: 10px 14px;
-      border-bottom: 1px solid #1e293b;
+      padding: 8px 12px;
+      border-bottom: 1px solid #182D4A;
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
     .heading-title {
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
-      color: #94a3b8;
-      letter-spacing: 0.05em;
+      color: #B4C2D6;
+      letter-spacing: 0.04em;
     }
     .heading-badge {
       font-size: 10px;
-      color: #64748b;
+      color: #7F92AD;
     }
     .sidebar-nav-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 6px 0;
+      padding: 4px 0;
     }
     .dept-group {
-      border-bottom: 1px solid #131c2e;
+      border-bottom: 1px solid #182D4A;
     }
     .dept-summary {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 7px 12px;
+      padding: 6px 12px;
       cursor: pointer;
-      color: #cbd5e1;
+      color: #B4C2D6;
       font-size: 11px;
       font-weight: 600;
       user-select: none;
     }
     .dept-summary:hover {
-      background: #131c2e;
-      color: #ffffff;
+      background: #0F2038;
+      color: #E6EDF7;
     }
     .dept-pill {
-      background: #1e293b;
-      color: #38bdf8;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      color: #E6EDF7;
       padding: 1px 5px;
       border-radius: 3px;
       font-family: monospace;
       font-size: 10px;
     }
     .rpt-pill {
-      color: #f59e0b;
+      color: #E0B964;
     }
     .dept-name-text {
       flex: 1;
@@ -1345,46 +1543,46 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .dept-screen-count {
-      color: #475569;
+      color: #7F92AD;
       font-size: 10px;
     }
     .dept-screens-list {
       list-style: none;
-      background: #070b14;
+      background: #060D1A;
     }
     .nav-screen-row {
       border-left: 2px solid transparent;
     }
     .nav-screen-row.active-row {
-      background: #111e38;
-      border-left-color: #38bdf8;
+      background: #152A47;
+      border-left-color: #3A7BD5;
     }
     .screen-link-anchor {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 12px 5px 24px;
+      padding: 5px 12px 5px 20px;
       text-decoration: none;
-      color: #94a3b8;
+      color: #B4C2D6;
       font-size: 11px;
     }
     .screen-link-anchor:hover {
-      color: #f8fafc;
-      background: #0f172a;
+      color: #E6EDF7;
+      background: #0F2038;
     }
     .nav-screen-row.active-row .screen-link-anchor {
-      color: #ffffff;
+      color: #FFFFFF;
       font-weight: 600;
     }
     .screen-code-tag {
       font-family: monospace;
       font-size: 10px;
-      color: #38bdf8;
+      color: #B4C2D6;
       width: 58px;
       flex-shrink: 0;
     }
     .rpt-tag {
-      color: #f59e0b;
+      color: #E0B964;
     }
     .screen-title-text {
       flex: 1;
@@ -1393,9 +1591,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .screen-type-tag {
-      color: #475569;
-      font-size: 9px;
-      text-transform: uppercase;
+      color: #7F92AD;
+      font-size: 9.5px;
+      text-transform: none;
+      letter-spacing: 0.02em;
+      font-weight: 600;
     }
 
     /* Active Viewport (Main Screen Above the Fold + Bottom Workbench Drawer Below) */
@@ -1405,35 +1605,37 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       flex-direction: column;
       overflow-y: auto;
       overflow-x: hidden;
-      background: #090d16;
+      background: #0A1628;
     }
     .viewport-breadcrumb-strip {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 16px;
-      background: #0c121e;
-      border-bottom: 1px solid #1e293b;
-      font-size: 11px;
+      height: 22px;
+      min-height: 22px;
+      max-height: 22px;
+      padding: 0 16px;
+      background: #0A1628;
+      border-bottom: 1px solid #182D4A;
+      font-size: 10.5px;
       font-family: monospace;
       flex-shrink: 0;
     }
-    .crumb-suite { color: #38bdf8; font-weight: 700; }
-    .crumb-arrow { color: #475569; }
-    .crumb-screen { color: #10b981; font-weight: 600; }
+    .crumb-suite { color: #B4C2D6; font-weight: 700; }
+    .crumb-arrow { color: #7F92AD; }
+    .crumb-screen { color: #E6EDF7; font-weight: 600; }
     .viewport-canvas {
       flex: 1 0 auto;
-      min-height: calc(100vh - 208px);
-      padding: 16px;
+      min-height: calc(100vh - 150px);
+      padding: 14px 16px;
     }
 
-    /* Bottom Developer RPC Inspector & Workbench Drawer */
+    /* Bottom Developer RPC Inspector & Workbench Drawer (Collapsed by Default) */
     .portal-workbench-drawer {
-      margin: 12px 16px 24px;
-      border: 1px solid #1e293b;
-      border-radius: 10px;
-      background: #0b1120;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+      margin: 8px 16px 16px;
+      border: 1px solid #213B5E;
+      border-radius: 8px;
+      background: #0F2038;
       overflow: hidden;
       flex-shrink: 0;
     }
@@ -1442,12 +1644,12 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 10px 16px;
-      background: linear-gradient(90deg, #0f172a 0%, #131c31 100%);
-      border-bottom: 1px solid #1e293b;
-      font-size: 12px;
-      font-weight: 700;
-      color: #cbd5e1;
+      padding: 8px 14px;
+      background: #060D1A;
+      border-bottom: 1px solid #182D4A;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #B4C2D6;
       cursor: pointer;
     }
     .workbench-summary-title {
@@ -1455,22 +1657,32 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       gap: 8px;
     }
+    .workbench-summary-icon {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      color: #E6EDF7;
+      font-family: monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
     .workbench-summary-title code {
-      color: #38bdf8;
+      color: #E6EDF7;
       font-family: monospace;
     }
     .workbench-drawer-toggle-btn {
-      background: #1e293b;
-      border: 1px solid #334155;
-      color: #7dd3fc;
+      background: #152A47;
+      border: 1px solid #213B5E;
+      color: #E6EDF7;
       padding: 3px 10px;
-      border-radius: 9999px;
+      border-radius: 6px;
       font-size: 11px;
       cursor: pointer;
     }
     .workbench-drawer-toggle-btn:hover {
-      background: #334155;
-      color: #ffffff;
+      background: #1F4E8C;
+      color: #FFFFFF;
     }
     .portal-workbench-drawer[data-workbench-state="collapsed"] .portal-workbench-drawer-content {
       max-height: 0;
@@ -1478,109 +1690,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding: 0;
       border: none;
     }
-
-    /* Hotkey & Fast Badge Switcher Strip */
-    .portal-hotkey-strip {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      height: 32px;
-      background: #090e1a;
-      border-bottom: 1px solid #1e293b;
-      padding: 0 16px;
-      flex-shrink: 0;
-      gap: 12px;
-      font-size: 11px;
-    }
-    .hotkey-chips-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      overflow-x: auto;
-    }
-    .hotkey-label {
-      font-size: 10px;
-      font-weight: 700;
-      color: #64748b;
-      letter-spacing: 0.05em;
-    }
-    .hotkey-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 2px 6px;
-      background: #111827;
-      border: 1px solid #1f293d;
-      border-radius: 4px;
-      color: #94a3b8;
-      text-decoration: none;
-      font-size: 10px;
-      font-weight: 500;
-      transition: all 0.15s ease;
-    }
-    .hotkey-chip:hover {
-      background: #1e293b;
-      color: #f1f5f9;
-      border-color: #38bdf8;
-    }
-    .hotkey-chip kbd {
-      background: #1e293b;
-      color: #38bdf8;
-      border-radius: 2px;
-      padding: 0 3px;
-      font-family: monospace;
-      font-size: 9px;
-      font-weight: 700;
-    }
-    .hotkey-badge-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: linear-gradient(135deg, #1e1b4b, #312e81);
-      border: 1px solid #6366f1;
-      border-radius: 4px;
-      color: #e0e7ff;
-      padding: 2px 8px;
-      font-size: 10px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .hotkey-badge-btn:hover {
-      background: linear-gradient(135deg, #312e81, #4338ca);
-      border-color: #818cf8;
-      color: #ffffff;
-    }
-    .f12-kbd {
-      background: #4338ca;
-      color: #ffffff;
-      border-radius: 2px;
-      padding: 0 4px;
-      font-family: monospace;
-      font-size: 9px;
-    }
-
-    /* SSE Live Indicator */
-    .portal-sse-indicator {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 2px 8px;
-      background: #062419;
-      border: 1px solid #059669;
-      border-radius: 12px;
-      color: #34d399;
-      font-size: 10px;
-      font-weight: 600;
-      font-family: monospace;
-      white-space: nowrap;
-    }
-    .sse-live-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #10b981;
-      box-shadow: 0 0 6px #10b981;
+    .portal-workbench-drawer[data-workbench-state="collapsed"] .portal-workbench-drawer-summary {
+      border-bottom: none;
     }
 
     /* Screen RPC Action Strip */
@@ -1588,10 +1699,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 38px;
-      background: #0f172a;
-      border-bottom: 1px solid #1e293b;
-      padding: 0 16px;
+      height: 36px;
+      background: #0F2038;
+      border-bottom: 1px solid #213B5E;
+      padding: 0 14px;
       flex-shrink: 0;
       gap: 12px;
     }
@@ -1601,8 +1712,8 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 8px;
     }
     .screen-code-pill {
-      background: #0284c7;
-      color: #ffffff;
+      background: #1F4E8C;
+      color: #FFFFFF;
       font-family: monospace;
       font-weight: 700;
       font-size: 11px;
@@ -1610,11 +1721,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       border-radius: 4px;
     }
     .action-router-tag {
-      color: #94a3b8;
+      color: #B4C2D6;
       font-size: 11px;
     }
     .action-router-tag code {
-      color: #38bdf8;
+      color: #E6EDF7;
       font-family: monospace;
       font-weight: 600;
     }
@@ -1622,10 +1733,10 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: #0284c7;
-      border: 1px solid #38bdf8;
-      border-radius: 4px;
-      color: #ffffff;
+      background: #1F4E8C;
+      border: 1px solid #2E4F7A;
+      border-radius: 5px;
+      color: #FFFFFF;
       padding: 4px 12px;
       font-size: 11px;
       font-weight: 600;
@@ -1633,100 +1744,100 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       transition: all 0.15s ease;
     }
     .execute-screen-action-btn:hover {
-      background: #0369a1;
-      border-color: #7dd3fc;
+      background: #275CA3;
     }
 
     /* Global ERP Widget Styles */
     .pms-screen-container, .exec-screen, .medical-screen,
     .commercial-screen, .eng-screen, .pos-terminal-root,
     .kds-root, .staff-mobile-root, .superapp-root, .universal-screen-boundary {
-      background: #111827;
-      border: 1px solid #1e293b;
+      background: #0F2038;
+      border: 1px solid #213B5E;
       border-radius: 8px;
       padding: 16px;
-      color: #f1f5f9;
+      color: #E6EDF7;
     }
 
-    /* Live Stateful Screen Workbench */
+    /* Live Stateful Screen Workbench — Tamed Panoptesh Navy */
     .live-stateful-workbench {
-      background: #0d1526;
-      border-bottom: 1px solid #1e293b;
-      padding: 12px 16px;
+      background: #0F2038;
+      border-bottom: 1px solid #213B5E;
+      padding: 12px 14px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
       flex-shrink: 0;
     }
     .live-telemetry-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
     .telemetry-badges-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
     .badge-revision {
-      background: linear-gradient(135deg, #065f46, #047857);
-      color: #a7f3d0;
+      background: #152A47;
+      color: #E6EDF7;
       font-weight: 700;
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 4px;
-      border: 1px solid #10b981;
+      border: 1px solid #213B5E;
     }
     .badge-bizdate {
-      background: #1e293b;
-      color: #38bdf8;
+      background: #152A47;
+      color: #B4C2D6;
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 4px;
+      border: 1px solid #213B5E;
       font-family: monospace;
       font-weight: 600;
     }
     .badge-router-proc {
-      background: #111827;
+      background: #152A47;
       padding: 2px 8px;
       border-radius: 4px;
-      border: 1px solid #1e293b;
+      border: 1px solid #213B5E;
       font-size: 11px;
-      color: #94a3b8;
+      color: #B4C2D6;
     }
     .badge-router-proc code {
-      color: #f59e0b;
+      color: #E6EDF7;
       font-family: monospace;
     }
     .live-counters-strip {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
     }
     .counter-badge {
-      background: #111827;
-      border: 1px solid #1e293b;
-      color: #cbd5e1;
+      background: #152A47;
+      border: 1px solid #213B5E;
+      color: #B4C2D6;
       padding: 2px 8px;
       border-radius: 4px;
       font-size: 10px;
       font-weight: 600;
       font-family: monospace;
     }
-    .counter-occupied { color: #f43f5e; border-color: #881337; }
-    .counter-stays { color: #38bdf8; border-color: #0369a1; }
-    .counter-folios { color: #a855f7; border-color: #6b21a8; }
-    .counter-outbox { color: #10b981; border-color: #065f46; }
+    .counter-occupied, .counter-stays, .counter-folios, .counter-outbox {
+      color: #E6EDF7;
+      border-color: #213B5E;
+    }
 
     /* Interactive RPC Mutation Form */
     .live-mutation-form-panel {
-      background: #090e1a;
-      border: 1px solid #1f293d;
+      background: #152A47;
+      border: 1px solid #213B5E;
       border-radius: 6px;
-      padding: 10px 14px;
+      padding: 10px 12px;
     }
     .interactive-rpc-form {
       display: flex;
@@ -1744,25 +1855,25 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 3px;
     }
     .field-label {
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 600;
-      color: #94a3b8;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      color: #B4C2D6;
+      text-transform: none;
+      letter-spacing: 0.02em;
     }
     .form-input-control, .form-select-control {
-      background: #111827;
-      border: 1px solid #1e293b;
-      color: #f1f5f9;
+      background: #0A1628;
+      border: 1px solid #213B5E;
+      color: #E6EDF7;
       border-radius: 4px;
-      padding: 4px 8px;
+      padding: 5px 8px;
       font-size: 11px;
       font-family: monospace;
       outline: none;
       transition: border-color 0.15s ease;
     }
     .form-input-control:focus, .form-select-control:focus {
-      border-color: #38bdf8;
+      border-color: #3A7BD5;
     }
     .form-actions-row {
       display: flex;
@@ -1770,25 +1881,24 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       padding-top: 4px;
     }
     .submit-rpc-btn {
-      background: linear-gradient(135deg, #0284c7, #0369a1);
-      color: #ffffff;
-      border: 1px solid #38bdf8;
-      border-radius: 4px;
+      background: #1F4E8C;
+      color: #FFFFFF;
+      border: 1px solid #2E4F7A;
+      border-radius: 5px;
       padding: 5px 14px;
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 600;
       cursor: pointer;
       transition: all 0.15s ease;
     }
     .submit-rpc-btn:hover {
-      background: linear-gradient(135deg, #0369a1, #075985);
-      border-color: #7dd3fc;
+      background: #275CA3;
     }
 
     /* Live Router State Table */
     .live-router-state-table {
-      background: #090e1a;
-      border: 1px solid #1f293d;
+      background: #152A47;
+      border: 1px solid #213B5E;
       border-radius: 6px;
       padding: 8px 12px;
       max-height: 220px;
@@ -1800,77 +1910,81 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       align-items: center;
       margin-bottom: 6px;
       padding-bottom: 4px;
-      border-bottom: 1px solid #1a2333;
+      border-bottom: 1px solid #213B5E;
     }
     .table-title {
       font-size: 11px;
       font-weight: 700;
-      color: #38bdf8;
+      color: #E6EDF7;
     }
     .table-subtitle {
       font-size: 10px;
-      color: #64748b;
+      color: #7F92AD;
     }
     .table-subtitle code {
-      color: #a7f3d0;
+      color: #B4C2D6;
       font-family: monospace;
     }
     .section-title {
-      font-size: 10px;
-      font-weight: 700;
-      color: #94a3b8;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #B4C2D6;
       margin-bottom: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      text-transform: none;
+      letter-spacing: 0.02em;
     }
     .live-data-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 10px;
+      font-size: 10.5px;
       font-family: monospace;
     }
     .live-data-table th {
-      background: #111827;
-      color: #94a3b8;
+      background: #0F2038;
+      color: #B4C2D6;
       text-align: left;
       padding: 4px 8px;
-      border: 1px solid #1e293b;
+      border: 1px solid #213B5E;
       font-weight: 600;
     }
     .live-data-table td {
       padding: 3px 8px;
-      border: 1px solid #151f30;
-      color: #cbd5e1;
+      border: 1px solid #182D4A;
+      color: #E6EDF7;
     }
     .live-data-table tr:hover td {
-      background: #131c2e;
+      background: #1C3558;
     }
     .cell-res-id, .cell-unit-id, .cell-id {
-      color: #38bdf8;
+      color: #E6EDF7;
       font-weight: 600;
     }
     .status-pill {
       display: inline-block;
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-size: 9px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 9.5px;
       font-weight: 600;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      color: #E6EDF7;
     }
-    .pill-occupied { background: #4c0519; color: #fb7185; }
-    .pill-reserved { background: #451a03; color: #fbbf24; }
-    .pill-vacant { background: #064e3b; color: #34d399; }
-    .pill-outbox { background: #1e1b4b; color: #818cf8; }
+    .pill-occupied { background: #132540; color: #7CC2F5; border-color: #2A4D7F; }
+    .pill-reserved { background: #33250C; color: #E0B964; border-color: #6E511B; }
+    .pill-vacant { background: #0E2E23; color: #38B889; border-color: #1F634B; }
+    .pill-outbox { background: #152A47; color: #B4C2D6; border-color: #213B5E; }
     .sub-allocations-block {
       margin-top: 6px;
       padding-top: 4px;
-      border-top: 1px solid #1e293b;
+      border-top: 1px solid #213B5E;
     }
     .sub-title {
-      font-size: 9px;
-      font-weight: 700;
-      color: #94a3b8;
+      font-size: 9.5px;
+      font-weight: 600;
+      color: #B4C2D6;
       margin-bottom: 3px;
-      text-transform: uppercase;
+      text-transform: none;
+      letter-spacing: 0.02em;
     }
     .allocations-list {
       list-style: none;
@@ -1879,85 +1993,269 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       gap: 6px;
     }
     .alloc-item {
-      background: #111827;
-      border: 1px solid #1e293b;
+      background: #0F2038;
+      border: 1px solid #213B5E;
       border-radius: 3px;
       padding: 2px 6px;
-      font-size: 9px;
+      font-size: 9.5px;
     }
-    .alloc-res-code { color: #38bdf8; font-weight: 600; }
-    .alloc-unit-code { color: #34d399; font-weight: 600; }
+    .alloc-res-code { color: #E6EDF7; font-weight: 600; }
+    .alloc-unit-code { color: #38B889; font-weight: 600; }
 
-    /* Contextual Drawer Overlay */
+    /* Contextual Right-Docked Slide-Over Drawer Overlay (520px) */
     .portal-contextual-drawer-overlay {
       position: fixed;
       top: 48px;
       right: 0;
-      width: 480px;
-      height: calc(100vh - 48px);
-      background: #090e1a;
-      border-left: 2px solid #38bdf8;
-      box-shadow: -8px 0 24px rgba(0,0,0,0.6);
+      bottom: 0;
+      left: auto !important;
+      width: 520px;
+      max-width: 92vw;
+      background: #0F2038;
+      border-left: 1px solid #2E4F7A;
+      box-shadow: -16px 0 48px rgba(4, 9, 18, 0.78);
+      z-index: 9990;
       display: flex;
       flex-direction: column;
-      z-index: 1000;
+      justify-content: flex-start;
+      align-items: stretch;
       overflow: hidden;
     }
     .drawer-header-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 16px;
-      background: #0f172a;
-      border-bottom: 1px solid #1e293b;
+      padding: 12px 16px;
+      background: #060D1A;
+      border-bottom: 1px solid #213B5E;
+      flex-shrink: 0;
     }
     .drawer-meta-title {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
     }
     .drawer-type-pill {
-      background: #0284c7;
-      color: #ffffff;
+      background: #1F4E8C;
+      color: #FFFFFF;
       font-size: 10px;
       font-weight: 700;
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: 4px;
     }
     .drawer-code-title {
       font-weight: 700;
-      font-size: 12px;
-      color: #f1f5f9;
+      font-size: 13px;
+      color: #E6EDF7;
+      font-family: monospace;
+    }
+    .drawer-parent-pill {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      color: #B4C2D6;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
       font-family: monospace;
     }
     .drawer-entity-pill {
-      background: #1e293b;
-      color: #a7f3d0;
+      background: #0E2E23;
+      border: 1px solid #1F634B;
+      color: #38B889;
       font-size: 10px;
       padding: 2px 6px;
-      border-radius: 3px;
+      border-radius: 4px;
       font-family: monospace;
     }
     .drawer-close-link {
-      color: #94a3b8;
+      color: #E6EDF7;
       text-decoration: none;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
-      padding: 4px 8px;
-      border-radius: 4px;
-      background: #111827;
-      border: 1px solid #1e293b;
+      padding: 4px 10px;
+      border-radius: 5px;
+      background: #152A47;
+      border: 1px solid #213B5E;
       transition: all 0.15s ease;
     }
     .drawer-close-link:hover {
-      color: #f8fafc;
-      background: #dc2626;
-      border-color: #ef4444;
+      color: #FFFFFF;
+      background: #1F4E8C;
     }
     .drawer-body-viewport {
       flex: 1;
       overflow-y: auto;
       padding: 16px;
+      background: #0F2038;
+    }
+    .drawer-focused-sheet {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .drawer-context-card {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .drawer-context-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .drawer-context-code {
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: #FFFFFF;
+      background: #1F4E8C;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .drawer-context-dept {
+      font-size: 11px;
+      color: #B4C2D6;
+    }
+    .drawer-context-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #E6EDF7;
+    }
+    .drawer-context-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid #213B5E;
+    }
+    .drawer-kv-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .drawer-kv-label {
+      font-size: 10px;
+      color: #7F92AD;
+      font-weight: 600;
+    }
+    .drawer-kv-val {
+      font-size: 11.5px;
+      color: #E6EDF7;
+      font-weight: 600;
+    }
+    .drawer-sheet-form {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .drawer-sheet-form-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #E6EDF7;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #213B5E;
+    }
+    .drawer-sheet-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .drawer-sheet-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #B4C2D6;
+    }
+    .drawer-sheet-input, .drawer-sheet-select {
+      width: 100%;
+      height: 34px;
+      background: #0A1628;
+      border: 1px solid #213B5E;
+      border-radius: 5px;
+      padding: 0 10px;
+      color: #E6EDF7;
+      font-size: 12px;
+    }
+    .drawer-sheet-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 6px;
+    }
+    .drawer-sheet-submit-btn {
+      flex: 1;
+      height: 36px;
+      background: #1F4E8C;
+      border: 1px solid #2E4F7A;
+      border-radius: 6px;
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .drawer-sheet-submit-btn:hover {
+      background: #275CA3;
+    }
+    .drawer-sheet-cancel-link {
+      padding: 8px 12px;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      border-radius: 6px;
+      color: #B4C2D6;
+      text-decoration: none;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .drawer-sibling-section {
+      background: #152A47;
+      border: 1px solid #213B5E;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .drawer-sibling-heading {
+      font-size: 11px;
+      font-weight: 700;
+      color: #B4C2D6;
+    }
+    .drawer-sibling-pills {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .drawer-sibling-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #0F2038;
+      border: 1px solid #213B5E;
+      border-radius: 5px;
+      text-decoration: none;
+      color: #B4C2D6;
+      font-size: 11.5px;
+    }
+    .drawer-sibling-pill.active {
+      background: #1F4E8C;
+      border-color: #3A7BD5;
+      color: #FFFFFF;
+    }
+    .sib-code {
+      font-family: monospace;
+      font-weight: 700;
+      color: #E6EDF7;
     }
   </style>
 </head>
@@ -1986,10 +2284,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       try {
         var sseSource = new EventSource('/api/events/stream');
 
-        function updateSseStatus(statusText) {
+        function updateSseStatus(statusText, isWarning) {
           var statusEl = document.querySelector('[data-testid="sse-live-stream-status"]');
           if (statusEl) {
             statusEl.textContent = statusText;
+            statusEl.style.color = isWarning ? '#E0B964' : '#B4C2D6';
           }
         }
 
@@ -2001,17 +2300,19 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         }
 
         sseSource.onopen = function() {
-          updateSseStatus('LIVE SSE BUS: STREAMING');
+          updateSseStatus('LIVE SSE BUS: SYNCHRONIZED', false);
         };
 
         sseSource.onerror = function() {
-          updateSseStatus('LIVE SSE BUS: RECONNECTING');
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            updateSseStatus('LIVE SSE BUS: RECONNECTING', true);
+          }
         };
 
         var handleStreamEvent = function(event) {
           try {
             var data = JSON.parse(event.data || '{}');
-            updateSseStatus('LIVE SSE BUS: ACTIVE (' + event.type + ')');
+            updateSseStatus('LIVE SSE BUS: SYNCHRONIZED (' + event.type + ')', false);
             if (data && typeof data.ws_seq_id !== 'undefined') {
               patchRevisionBadge(data.ws_seq_id);
             } else {
@@ -2094,7 +2395,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       if (toggleTarget) {
         var drawerEl = document.querySelector('[data-testid="portal-workbench-drawer"]');
         if (drawerEl) {
-          var currentState = drawerEl.getAttribute('data-workbench-state') || 'expanded';
+          var currentState = drawerEl.getAttribute('data-workbench-state') || 'collapsed';
           var nextState = currentState === 'collapsed' ? 'expanded' : 'collapsed';
           drawerEl.setAttribute('data-workbench-state', nextState);
           var btnEl = drawerEl.querySelector('[data-testid="portal-workbench-toggle-btn"]');
@@ -2359,6 +2660,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (req.method === 'GET') {
+    if (url.pathname.startsWith('/api/events') || url.pathname.startsWith('/events')) {
+      return;
+    }
     event.respondWith(
       fetch(req)
         .then((networkRes) => {

@@ -935,7 +935,7 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
       data-screen-code={screenCode}
       data-router={router}
       data-live-revision={String(snapshot.liveStateRevision)}
-      class="live-stateful-workbench"
+      class="live-stateful-workbench live-stateful-screen-workbench"
     >
       {/* 1. Live Resort State Telemetry Header */}
       <div class="live-telemetry-header">
@@ -988,7 +988,7 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
           data-screen-code={screenCode}
           data-router={router}
           data-procedure={mutationProcedure}
-          class="interactive-rpc-form"
+          class="interactive-rpc-form live-workbench-mutation-form"
         >
           <input type="hidden" name="screenCode" value={screenCode} />
           <input type="hidden" name="router" value={router} />
@@ -1041,9 +1041,9 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
               data-rpc-action="true"
               data-testid="portal-submit-rpc-form-btn"
               data-screen-code={screenCode}
-              class="submit-rpc-btn"
+              class="submit-rpc-btn live-workbench-submit-btn"
             >
-              ⚡ Commit Live {router}.{mutationProcedure} Mutation
+              Commit Live {router}.{mutationProcedure} Mutation
             </button>
           </div>
         </form>

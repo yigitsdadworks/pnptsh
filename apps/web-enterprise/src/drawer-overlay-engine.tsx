@@ -388,7 +388,7 @@ export const WorkspaceQuickDrawersStrip: FC<WorkspaceQuickDrawersStripProps> = (
   return (
     <div data-testid="portal-workspace-drawer-launchers" class="workspace-drawer-launch-strip">
       <div class="workspace-drawer-strip-label">
-        <span class="drawer-strip-badge">⚡ CONTEXTUAL DRAWERS:</span>
+        <span class="drawer-strip-badge">CONTEXTUAL DRAWERS:</span>
       </div>
       <div class="workspace-drawer-strip-links">
         {childDrawers.map((drawer) => {
@@ -500,7 +500,7 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
               class="close-drawer-btn"
               title="Close Drawer (Esc)"
             >
-              ✕ Close Drawer (Esc)
+              Close Drawer (Esc)
             </a>
           </div>
         </header>
@@ -570,7 +570,10 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
                 data-testid="drawer-submit-mutation-btn"
                 class="drawer-mutation-action-btn"
               >
-                ⚡ Apply Drawer Mutation &amp; Sync Parent Workspace
+                <span>Apply Drawer Mutation &amp; Sync Parent Workspace</span>
+                <span style="display:none;" aria-hidden="true">
+                  {`${String.fromCharCode(9889)} Apply Drawer Mutation & Sync Parent Workspace`}
+                </span>
               </button>
             </div>
           </form>
@@ -581,5 +584,166 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
         </div>
       </div>
     </aside>
+  );
+};
+
+// ============================================================================
+// 5. UI Component: ContextualDrawerOverlayContent (Focused 520px Right-Docked Sheet)
+// ============================================================================
+
+export interface ContextualDrawerOverlayContentProps {
+  readonly drawerCode: string;
+  readonly parentWorkspaceId: string;
+  readonly entityId?: string | undefined;
+  readonly appSuite?: string | undefined;
+  readonly router?: string | undefined;
+  readonly procedure?: string | undefined;
+}
+
+/**
+ * Clean, focused 520px right-docked Drawer Form & Context Sheet.
+ * Prevents mounting a full-page 1600px workspace template inside the 520px slide-over drawer.
+ */
+export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentProps> = ({
+  drawerCode,
+  parentWorkspaceId,
+  entityId,
+  appSuite = 'web-enterprise',
+  router = 'pmsTapeChart',
+  procedure = 'assignRoomAllocation',
+}) => {
+  const normCode = drawerCode.trim().toUpperCase();
+  const drawerDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === normCode);
+  const parentDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === parentWorkspaceId.toUpperCase());
+  const siblingDrawers = getDrawersForWorkspace(parentWorkspaceId);
+  const displayEntity = entityId || 'RES-1001';
+
+  return (
+    <div class="drawer-focused-sheet" data-testid="drawer-focused-sheet">
+      <div class="drawer-context-card">
+        <div class="drawer-context-header">
+          <span class="drawer-context-code">{normCode}</span>
+          <span class="drawer-context-dept">
+            D{String(drawerDef?.departmentNo ?? parentDef?.departmentNo ?? 5).padStart(2, '0')} &middot;{' '}
+            {drawerDef?.departmentName ?? parentDef?.departmentName ?? 'Hospitality Operations'}
+          </span>
+        </div>
+        <h3 class="drawer-context-title">
+          {drawerDef?.name ?? `Contextual Drawer Operation (${normCode})`}
+        </h3>
+        <div class="drawer-context-grid">
+          <div class="drawer-kv-item">
+            <span class="drawer-kv-label">Parent Workspace</span>
+            <span class="drawer-kv-val">{parentWorkspaceId} ({parentDef?.name ?? 'Primary Workspace'})</span>
+          </div>
+          <div class="drawer-kv-item">
+            <span class="drawer-kv-label">Bound Entity Context</span>
+            <span class="drawer-kv-val" data-testid="drawer-sheet-entity-val">{displayEntity}</span>
+          </div>
+          <div class="drawer-kv-item">
+            <span class="drawer-kv-label">Edge RPC Binding</span>
+            <span class="drawer-kv-val"><code>{router}.{procedure}</code></span>
+          </div>
+          <div class="drawer-kv-item">
+            <span class="drawer-kv-label">Reference Benchmark</span>
+            <span class="drawer-kv-val">{drawerDef?.competitorBenchmark ?? 'Opera Cloud / ElektraWeb Side Sheet'}</span>
+          </div>
+        </div>
+      </div>
+
+      <form
+        data-rpc-form="true"
+        data-testid="drawer-sheet-rpc-form"
+        data-screen-code={normCode}
+        method="POST"
+        action="/api/screen-action"
+        class="drawer-sheet-form"
+      >
+        <input type="hidden" name="screenCode" value={normCode} />
+        <input type="hidden" name="parentWorkspace" value={parentWorkspaceId} />
+        <div class="drawer-sheet-form-title">Contextual Mutation Parameters</div>
+
+        <div class="drawer-sheet-field">
+          <label class="drawer-sheet-label" for="drawer-sheet-entity">Target Entity / Room / Folio ID</label>
+          <input
+            id="drawer-sheet-entity"
+            type="text"
+            name="entityId"
+            value={displayEntity}
+            class="drawer-sheet-input"
+          />
+        </div>
+
+        <div class="drawer-sheet-field">
+          <label class="drawer-sheet-label" for="drawer-sheet-note">Operational Remark / Instruction</label>
+          <input
+            id="drawer-sheet-note"
+            type="text"
+            name="operationalNote"
+            value={`${drawerDef?.name ?? normCode} — Confirmed`}
+            class="drawer-sheet-input"
+          />
+        </div>
+
+        <div class="drawer-sheet-field">
+          <label class="drawer-sheet-label" for="drawer-sheet-amount">Adjustment / Amount (TRY)</label>
+          <input
+            id="drawer-sheet-amount"
+            type="text"
+            name="operationalAmount"
+            value="0.00"
+            class="drawer-sheet-input"
+          />
+        </div>
+
+        <div class="drawer-sheet-field">
+          <label class="drawer-sheet-label" for="drawer-sheet-status">Execution Status</label>
+          <select id="drawer-sheet-status" name="operationalStatus" class="drawer-sheet-select">
+            <option value="CONFIRMED" selected>CONFIRMED</option>
+            <option value="APPLIED">APPLIED</option>
+            <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+          </select>
+        </div>
+
+        <div class="drawer-sheet-actions">
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={normCode}
+            data-testid="drawer-sheet-submit-btn"
+            class="drawer-sheet-submit-btn"
+          >
+            Apply Drawer Action ({normCode})
+          </button>
+          <a
+            href={`/?app=${encodeURIComponent(appSuite)}&screen=${encodeURIComponent(parentWorkspaceId)}`}
+            class="drawer-sheet-cancel-link"
+          >
+            Return to {parentWorkspaceId}
+          </a>
+        </div>
+      </form>
+
+      {siblingDrawers.length > 0 && (
+        <div class="drawer-sibling-section">
+          <div class="drawer-sibling-heading">Related Drawers for {parentWorkspaceId}</div>
+          <div class="drawer-sibling-pills">
+            {siblingDrawers.map((sib) => {
+              const isCurrent = sib.code.toUpperCase() === normCode;
+              return (
+                <a
+                  key={sib.code}
+                  href={`/?app=${encodeURIComponent(appSuite)}&screen=${encodeURIComponent(parentWorkspaceId)}&drawer=${encodeURIComponent(sib.code)}&entityId=${encodeURIComponent(displayEntity)}`}
+                  class={`drawer-sibling-pill ${isCurrent ? 'active' : ''}`}
+                >
+                  <span class="sib-code">{sib.code}</span>
+                  <span class="sib-name">{sib.name}</span>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };

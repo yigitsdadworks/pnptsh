@@ -336,6 +336,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     guestName: string;
     statusClass: string;
     barLabel: string;
+    metaLabel: string;
     startCol: number;
     spanCols: number;
   }> = [
@@ -348,7 +349,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       resId: (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01',
       guestName: 'Prof. Dr. İrem Çelik',
       statusClass: 'status-checked-in',
-      barLabel: 'Prof. Dr. İrem Çelik • RES-NRV-ARRIVAL-01',
+      barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
+      metaLabel: '2A · Thermal FB+ · 4,850 TRY',
       startCol: 1,
       spanCols: 4,
     },
@@ -361,7 +363,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       resId: (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002',
       guestName: 'Dr. Selin Kaya',
       statusClass: 'status-confirmed',
-      barLabel: 'Dr. Selin Kaya • RES-1002',
+      barLabel: 'Dr. Selin Kaya · RES-1002',
+      metaLabel: '1A · Cure HB · 3,600 TRY',
       startCol: 2,
       spanCols: 4,
     },
@@ -373,8 +376,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '103')?.hkCondition ?? 'CLEAN',
       resId: 'RES-NRV-ETS-B2B-01',
       guestName: 'TUI Allure Group',
-      statusClass: 'status-b2b',
-      barLabel: 'TUI Allure Group • Allotment (RES-NRV-ETS-B2B-01)',
+      statusClass: 'status-checked-in',
+      barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
+      metaLabel: '2A · Allotment FB+ · Paid',
       startCol: 0,
       spanCols: 5,
     },
@@ -386,8 +390,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '201')?.hkCondition ?? 'CLEAN',
       resId: (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201',
       guestName: 'Amb. Kerem Soylu VIP',
-      statusClass: 'status-vip',
-      barLabel: 'Amb. Kerem Soylu VIP • RES-VIP-201 / RES-NRV-FIT-201',
+      statusClass: 'status-checked-in',
+      barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
+      metaLabel: 'VIP · 2A 1C · Paid',
       startCol: 0,
       spanCols: 6,
     },
@@ -399,8 +404,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '202')?.hkCondition ?? 'INSPECTED',
       resId: 'DAG-LOCK-201-202',
       guestName: 'Locked by Parent 201 (DAG Coupled)',
-      statusClass: 'status-b2b',
-      barLabel: 'DAG Child Blocked by Parent 201 • Coupled Lock-Off',
+      statusClass: 'status-checked-in',
+      barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
+      metaLabel: 'DAG Coupled · Auto-Blocked',
       startCol: 0,
       spanCols: 6,
     },
@@ -411,9 +417,10 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       foStatus: rooms.find((r) => r.unitCode === '301')?.foStatus ?? 'VACANT',
       hkCondition: rooms.find((r) => r.unitCode === '301')?.hkCondition ?? 'OUT_OF_ORDER',
       resId: (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301',
-      guestName: 'Tapu Owner P28 • Aydin Family',
-      statusClass: 'status-devremulk',
-      barLabel: 'Tapu Owner P28 • Aydin Family (RES-NRV-DEVREMULK-301)',
+      guestName: 'Tapu Owner P28 · Aydin Family',
+      statusClass: 'status-confirmed',
+      barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
+      metaLabel: 'Owner Period P28 · Dues Paid',
       startCol: 1,
       spanCols: 7,
     },
@@ -424,9 +431,10 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       foStatus: 'OCCUPIED_STAYOVER',
       hkCondition: 'CLEAN',
       resId: 'RES-DEVREMULK-302',
-      guestName: 'Tapu Owner P28 • Demirtaş Family',
-      statusClass: 'status-devremulk',
-      barLabel: 'Tapu Owner P28 • Demirtaş Family',
+      guestName: 'Tapu Owner P28 · Demirtaş Family',
+      statusClass: 'status-checked-in',
+      barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
+      metaLabel: 'Owner Period P28 · In-House',
       startCol: 0,
       spanCols: 7,
     },
@@ -438,8 +446,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: 'INSPECTED',
       resId: 'RES-VIP-401',
       guestName: 'Dr. Selin Kaya VIP',
-      statusClass: 'status-vip',
-      barLabel: 'Dr. Selin Kaya VIP • Thermal Cure Package',
+      statusClass: 'status-confirmed',
+      barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
+      metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
       startCol: 2,
       spanCols: 5,
     },
@@ -460,7 +469,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         resId: liveResId,
         guestName: `In-House / Reserved (${r.unitCode})`,
         statusClass: r.foStatus === 'OCCUPIED_STAYOVER' ? 'status-checked-in' : 'status-confirmed',
-        barLabel: `${r.unitCode} • ${liveResId} (${r.foStatus})`,
+        barLabel: `${r.unitCode} · ${liveResId} (${r.foStatus})`,
+        metaLabel: '2A · Thermal FB+ · 4,850 TRY',
         startCol: 1,
         spanCols: 4,
       });
@@ -480,7 +490,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           resId,
           guestName: guestFull,
           statusClass: 'status-confirmed',
-          barLabel: `${guestFull} • ${resId}`,
+          barLabel: `${guestFull} · ${resId}`,
+          metaLabel: '2A · Confirmed Arrival · 4,850 TRY',
           startCol: 1,
           spanCols: 4,
         });
@@ -503,10 +514,10 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           {/* Live Synchronizer Telemetry */}
           {synchronizer && (
             <div data-testid="tape-chart-header-live-telemetry" className="tape-chart-live-telemetry flex items-center gap-3 py-1">
-              <span data-testid="tape-chart-live-revision" className="font-mono text-xs text-indigo-300 px-2 py-0.5 rounded bg-indigo-950 border border-indigo-800">
+              <span data-testid="tape-chart-live-revision" className="font-mono text-xs text-slate-200 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">
                 Revision #{synchronizer.liveStateRevision}
               </span>
-              <span data-testid="tape-chart-business-date" className="font-mono text-xs text-emerald-300 px-2 py-0.5 rounded bg-emerald-950 border border-emerald-800">
+              <span data-testid="tape-chart-business-date" className="font-mono text-xs text-slate-200 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">
                 Business Date: {synchronizer.state.businessDate}
               </span>
             </div>
@@ -517,7 +528,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             data-testid="wan-lease-badge"
             className={`lease-badge ${isPartitioned ? 'lease-partitioned' : 'lease-normal'}`}
           >
-            <span className="lease-icon">●</span>
+            <span className="lease-icon">● </span>
             <span className="lease-text">
               WAN Lease: {leaseStatus} | Campus Edge Autonomy Active (718m remaining) | Outbox Sync: 0 tx pending
             </span>
@@ -532,7 +543,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               <span className="kpi-pill tone-blue">Occupied In-House: <strong>{occupiedCount}</strong></span>
               <span className="kpi-pill tone-amber">Due-In Arrivals: <strong>{dueInCount}</strong></span>
               <span className="kpi-pill tone-green">Inspected Ready: <strong>{inspectedReadyCount}</strong></span>
-              <span className="kpi-pill tone-indigo">ADR: <strong>4,850.00 TRY</strong> | RevPAR: <strong>4,462.00 TRY</strong></span>
+              <span className="kpi-pill tone-slate">ADR: <strong>4,850.00 TRY</strong> | RevPAR: <strong>4,462.00 TRY</strong></span>
             </div>
             <div className="tape-block-filters">
               <button type="button" className="filter-pill active" data-action="filter-campus-block" data-block="ALL">All Campus Blocks</button>
@@ -546,7 +557,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             <table className="tape-timeline-table">
               <thead>
                 <tr>
-                  <th className="sticky-unit-col">Unit / Type / FO×HK</th>
+                  <th className="sticky-unit-col tape-unit-sticky-col">Unit · Block · Type · FO×HK</th>
                   {stayDateColumns.map((col, idx) => (
                     <th key={idx} className="stay-date-col">
                       <div className="stay-date-label">{col.label}</div>
@@ -557,9 +568,13 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               </thead>
               <tbody>
                 {blokajTimelineRows.map((row, rIdx) => (
-                  <tr key={`${row.unitCode}-${row.resId}-${rIdx}`} data-testid={`timeline-row-${row.unitCode}`}>
+                  <tr
+                    key={`${row.unitCode}-${row.resId}-${rIdx}`}
+                    data-testid={`timeline-row-${row.unitCode}`}
+                    className="h-[34px]"
+                  >
                     <td
-                      className="sticky-unit-col unit-card"
+                      className="sticky-unit-col tape-unit-sticky-col unit-card py-1 px-2"
                       data-action="open-room-modal"
                       data-room-number={row.unitCode}
                       data-guest-name={row.guestName}
@@ -567,17 +582,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       data-fo-status={row.foStatus}
                       data-hk-status={row.hkCondition}
                     >
-                      <div className="unit-col-top">
+                      <div className="unit-col-top leading-tight">
                         <strong className="unit-code-label">#{row.unitCode}</strong>
+                        <span className="text-slate-500">{' · '}</span>
                         <span className="unit-block-tag">{row.buildingBlock}</span>
                       </div>
-                      <div className="unit-type-sub">{row.unitType}</div>
-                      <div className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</div>
+                      <div className="unit-type-sub text-[11px] leading-tight">
+                        {row.unitType} · <span className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</span>
+                      </div>
                     </td>
                     {stayDateColumns.map((_, cIdx) => {
                       if (cIdx === row.startCol) {
                         return (
-                          <td key={cIdx} colSpan={row.spanCols} className="tape-bar-cell">
+                          <td key={cIdx} colSpan={row.spanCols} className="tape-bar-cell py-1">
                             <div
                               className={`tape-res-bar ${row.statusClass}`}
                               data-testid={`tape-res-bar-${row.unitCode}-${row.resId}`}
@@ -589,7 +606,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                               data-hk-status={row.hkCondition}
                             >
                               <span className="res-bar-title">{row.barLabel}</span>
-                              <span className="res-bar-meta">1-Click Check-In / Folio / Room Control</span>
+                              <span className="res-bar-meta">{row.metaLabel}</span>
                             </div>
                           </td>
                         );
@@ -691,7 +708,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                   onClick={() => handleRoomClick(room.unitCode)}
                 >
                   <div className="room-cell-header">
-                    <span className="room-number">{room.unitCode}</span>
+                    <span className="room-number">#{room.unitCode}</span>
+                    <span className="text-slate-500">{' · '}</span>
                     <span className="room-block">{room.buildingBlock}</span>
                   </div>
                   <div className="room-type">{room.unitType}</div>
@@ -704,7 +722,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                     </span>
                   </div>
                   {liveResId && (
-                    <span data-testid={`live-res-${room.unitCode}`} className="live-res-badge font-mono text-[11px] text-amber-300 block mt-1">
+                    <span data-testid={`live-res-${room.unitCode}`} className="live-res-badge font-mono text-[11px] text-slate-300 block mt-1">
                       Res: {liveResId}
                     </span>
                   )}
@@ -853,13 +871,35 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
           <span className="sla-badge">SLA: &lt; 45 Seconds | Active Workflow</span>
         </div>
 
+        {/* 4-Step Reception Workflow Strip */}
+        <div
+          data-testid="reception-workflow-strip"
+          className="reception-workflow-strip flex flex-wrap items-center gap-2 p-2.5 my-2 bg-slate-900 border border-slate-700 rounded text-xs font-mono text-slate-200"
+        >
+          <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-100 font-semibold">
+            1. Passport / TCKN Scan
+          </span>
+          <span className="text-slate-500">→</span>
+          <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-100 font-semibold">
+            2. KBS Law 1774 Verification
+          </span>
+          <span className="text-slate-500">→</span>
+          <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-100 font-semibold">
+            3. Room &amp; Lock-Off Assignment
+          </span>
+          <span className="text-slate-500">→</span>
+          <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-100 font-semibold">
+            4. Keycard Encoding
+          </span>
+        </div>
+
         {/* Dual KBS Statutory Status */}
         <div className="kbs-header-pills flex items-center gap-2">
           <div data-testid="kbs-status-pill" className="kbs-pill status-staged">
-            <span className="kbs-indicator">●</span>
+            <span className="kbs-indicator">● </span>
             <span>KBS STATUTORY STATUS: {kbsStatus} (JANDARMA DUAL-OUTBOX)</span>
           </div>
-          <span data-testid="kbs-countdown-pill" className="kbs-countdown-badge font-mono text-xs px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">
+          <span data-testid="kbs-countdown-pill" className="kbs-countdown-badge font-mono text-xs px-2.5 py-1 rounded bg-slate-900 text-slate-200 border border-slate-700">
             EGM Polis / Jandarma KBS &lt;20s Statutory Gate: 14s Elapsed (ARMED)
           </span>
         </div>
@@ -878,38 +918,38 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                 data-action="mrz-autofill-scan"
                 className="btn btn-secondary btn-sm"
               >
-                📷 Scan MRZ / TCKK Chip Autofill
+                Scan MRZ / TCKK Chip Autofill
               </button>
             </div>
-            <div className="mrz-ocr-visual-strip font-mono text-xs p-2.5 rounded bg-slate-950 border border-indigo-900/60 text-emerald-300 mb-3">
+            <div className="mrz-ocr-visual-strip font-mono text-xs p-2.5 rounded bg-slate-950 border border-slate-700 text-slate-200 mb-3">
               <div>P&lt;TUR{guestName.replace(/\s+/g, '&lt;')}&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;</div>
               <div>{documentMasked}4{nationality}8804125M3204124&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;&lt;06</div>
             </div>
             <div className="mrz-grid">
               <div className="mrz-field">
-                <span className="field-label">Document ID:</span>
+                <span className="field-label">Document ID: </span>
                 <span className="field-value font-mono">{documentMasked}</span>
               </div>
               <div className="mrz-field">
-                <span className="field-label">Guest Name:</span>
+                <span className="field-label">Guest Name: </span>
                 <span className="field-value font-bold">{guestName}</span>
               </div>
               <div className="mrz-field">
-                <span className="field-label">Nationality:</span>
+                <span className="field-label">Nationality: </span>
                 <span className="field-value">{nationality}</span>
               </div>
               <div className="mrz-field">
-                <span className="field-label">Birth Date:</span>
+                <span className="field-label">Birth Date: </span>
                 <span className="field-value">{birthDateIso}</span>
               </div>
               <div className="mrz-field">
-                <span className="field-label">Child Cohort:</span>
+                <span className="field-label">Child Cohort: </span>
                 <span className="field-value">
                   {childCohort} ({completedMonths} completed months)
                 </span>
               </div>
               <div className="mrz-field">
-                <span className="field-label">PNR / Stay ID:</span>
+                <span className="field-label">PNR / Stay ID: </span>
                 <span className="field-value font-mono">
                   {pnr} / {stayId}
                 </span>
@@ -938,10 +978,10 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                     data-testid={`child-cohort-row-${idx}`}
                     className="border-b border-slate-800/70"
                   >
-                    <td className="py-1.5 font-semibold text-indigo-300">{row.cohort}</td>
+                    <td className="py-1.5 font-semibold text-slate-100">{row.cohort}</td>
                     <td className="py-1.5 font-mono text-slate-300">{row.range}</td>
                     <td className="py-1.5 text-slate-400">{row.multiplier}</td>
-                    <td className="py-1.5 font-mono text-right text-emerald-400">{row.amountTry}</td>
+                    <td className="py-1.5 font-mono text-right text-slate-200">{row.amountTry}</td>
                   </tr>
                 ))}
               </tbody>
@@ -955,13 +995,13 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
             <h3>Assigned Unit Readiness & Key Dispatch</h3>
             <div className="assignment-details">
               <div className="room-spec">
-                <span className="spec-label">Assigned Room:</span>
+                <span className="spec-label">Assigned Room: </span>
                 <span className="spec-val font-bold">
                   Unit {assignedRoom} ({block})
                 </span>
               </div>
               <div className="room-state">
-                <span className="spec-label">Orthogonal Readiness:</span>
+                <span className="spec-label">Orthogonal Readiness: </span>
                 <span className={`spec-badge ${foStatus === 'VACANT' && hkCondition === 'INSPECTED' ? 'badge-green' : 'badge-amber'}`}>
                   {foStatus} × {hkCondition}
                 </span>
@@ -970,13 +1010,13 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
 
             {/* PMS-08 Bellboy Custody Tag Badge */}
             <div data-testid="bellboy-tag-badge" className="bellboy-badge">
-              <span className="bell-icon">🏷️</span>
+              <span className="bell-icon font-mono font-bold">[TAG] </span>
               <span>PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)</span>
             </div>
 
             {/* Offline Wristband Escrow */}
             <div className="wristband-escrow-row">
-              <span>MIFARE DESFire EV3 Wristband ({wristbandUid}):</span>
+              <span>MIFARE DESFire EV3 Wristband ({wristbandUid}): </span>
               <span className="escrow-highlight">
                 Offline Escrow Signed: {escrowLimit} TRY Floor Cap (HMAC-SHA256 Validated)
               </span>
@@ -1018,43 +1058,62 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
         </div>
       </div>
 
-      {/* Live Arrivals & Active Stays Section */}
+      {/* Live Arrivals & Active Stays High-Density Data Table */}
       <section data-testid="express-checkin-live-reservations" className="live-arrivals-section mt-4 p-4 bg-slate-900 border border-slate-700 rounded-lg space-y-3">
         <div data-testid="pms-03-live-stays-panel" className="space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-200">
+            <h3 className="text-sm font-bold text-slate-100">
               Express Check-In Live Synchronized Arrivals &amp; Active Stays
             </h3>
-            <span className="text-xs font-mono text-emerald-400">
-              Revision #{synchronizer?.liveStateRevision ?? 1} | BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+            <span className="text-xs font-mono text-slate-300">
+              Revision #{synchronizer?.liveStateRevision ?? 1} · BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
             </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {/* Baseline arrival row */}
-            <div data-testid="express-checkin-baseline-row" className="p-3 bg-slate-800 rounded border border-slate-700 text-xs space-y-1">
-              <div className="flex justify-between font-bold">
-                <span className="text-slate-100">{guestName}</span>
-                <span className="font-mono text-indigo-300">{pnr}</span>
-              </div>
-              <div className="text-slate-400">Unit: {assignedRoom} ({block}) | Status: {foStatus} × {hkCondition}</div>
-              <div className="text-[11px] font-mono text-slate-500">Document: {documentMasked} | KBS: {kbsStatus}</div>
-            </div>
-            {/* Live rows */}
-            {liveReservationsList.map((item) => (
-              <div
-                key={item.id}
-                data-testid={`live-reservation-row-${item.id}`}
-                data-live-mutated="true"
-                className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-1"
-              >
-                <div className="flex justify-between font-bold">
-                  <span className="text-indigo-200">{item.guestName}</span>
-                  <span className="font-mono text-amber-300">{item.id}</span>
-                </div>
-                <div className="text-slate-300">Unit: {item.unitId} | Status: {item.status}</div>
-                <div className="text-[11px] font-mono text-slate-500">Source: {item.source} {item.jurisdiction ? `| ${item.jurisdiction}` : ''}</div>
-              </div>
-            ))}
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-700 text-slate-400">
+                  <th className="py-1.5 px-2">Reservation ID</th>
+                  <th className="py-1.5 px-2">Guest Name</th>
+                  <th className="py-1.5 px-2">Assigned Unit</th>
+                  <th className="py-1.5 px-2">Status</th>
+                  <th className="py-1.5 px-2">KBS Gate</th>
+                  <th className="py-1.5 px-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  data-testid="express-checkin-baseline-row"
+                  className="border-b border-slate-800 text-slate-200"
+                >
+                  <td className="py-1.5 px-2 font-mono font-semibold text-slate-100">{pnr}</td>
+                  <td className="py-1.5 px-2 font-semibold text-slate-100">{guestName}</td>
+                  <td className="py-1.5 px-2 font-mono">Unit {assignedRoom} ({block})</td>
+                  <td className="py-1.5 px-2 font-mono">{foStatus} × {hkCondition}</td>
+                  <td className="py-1.5 px-2 font-mono text-slate-300">{documentMasked} · {kbsStatus}</td>
+                  <td className="py-1.5 px-2 text-right font-mono text-slate-300">Ready for Key Dispatch</td>
+                </tr>
+                {liveReservationsList.map((item) => (
+                  <tr
+                    key={item.id}
+                    data-testid={`live-reservation-row-${item.id}`}
+                    data-live-mutated="true"
+                    className="border-b border-slate-800 text-slate-200"
+                  >
+                    <td className="py-1.5 px-2 font-mono font-semibold text-slate-100">
+                      <span data-testid={`live-res-card-${item.id}`}>
+                        <span data-testid={`live-stay-card-${item.id}`}>{item.id}</span>
+                      </span>
+                    </td>
+                    <td className="py-1.5 px-2 font-semibold text-slate-100">{item.guestName}</td>
+                    <td className="py-1.5 px-2 font-mono">Unit {item.unitId}</td>
+                    <td className="py-1.5 px-2 font-mono">{item.status}</td>
+                    <td className="py-1.5 px-2 font-mono text-slate-300">{item.jurisdiction ?? 'EGM_POLIS'} · {item.source}</td>
+                    <td className="py-1.5 px-2 text-right font-mono text-slate-300">Synchronized</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -1121,6 +1180,44 @@ export const DEFAULT_TAX_WATERFALL: FolioTaxWaterfallView = {
   grandTotal: '14616.00',
 };
 
+const WINDOW_ITEMIZED_LINES: Record<
+  number,
+  {
+    subtotalTry: string;
+    lines: Array<{ date: string; code: string; desc: string; amountTry: string }>;
+  }
+> = {
+  1: {
+    subtotalTry: '14,616.00 TRY',
+    lines: [
+      { date: '2026-11-12', code: 'RM-101', desc: 'Thermal Suite Nightly Tariff', amountTry: '9,600.00' },
+      { date: '2026-11-12', code: 'PKG-FB', desc: 'Full-Board Thermal Buffet', amountTry: '3,450.00' },
+      { date: '2026-11-12', code: 'TAX-KV', desc: 'Konaklama Vergisi (%2) + KDV (%10)', amountTry: '1,566.00' },
+    ],
+  },
+  2: {
+    subtotalTry: '3,500.00 TRY',
+    lines: [
+      { date: '2026-11-12', code: 'HOA-P28', desc: 'Period 28 Annual Maintenance Dues', amountTry: '2,850.00' },
+      { date: '2026-11-12', code: 'UTIL-MTR', desc: 'Sub-Meter Thermal Heating Share', amountTry: '650.00' },
+    ],
+  },
+  3: {
+    subtotalTry: '4,200.00 TRY',
+    lines: [
+      { date: '2026-11-12', code: 'FTR-BAL', desc: 'Balneotherapy & Peloid Cure (KDV 13/l)', amountTry: '2,800.00' },
+      { date: '2026-11-12', code: 'MED-HYD', desc: 'Physician Hydrotherapy Consultation', amountTry: '1,400.00' },
+    ],
+  },
+  4: {
+    subtotalTry: '1,850.00 TRY',
+    lines: [
+      { date: '2026-11-12', code: 'POS-CHK', desc: 'Anatolian Grill A-La-Carte Adisyon', amountTry: '1,250.00' },
+      { date: '2026-11-12', code: 'SPA-RET', desc: 'Organic Thermal Mineral Retail Kit', amountTry: '600.00' },
+    ],
+  },
+};
+
 export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   const tenantId = props.tenantId ?? 'default-tenant';
   let synchronizer: any = null;
@@ -1142,13 +1239,29 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     }
   };
 
-  // Gather live folios and live posted line items
+  // Gather live folios and live posted line items (deduplicated & sanitized)
   const liveFoliosList: Array<{
     id: string;
-    windows: any[];
+    windows: Array<{
+      windowNumber: number;
+      purpose: string;
+      sellerVkn: string;
+      balanceTry: string;
+    }>;
     totalBalance: string;
     lineItemsCount: number;
   }> = [];
+
+  const normalizeSubWindow = (w: any, fallbackIdx: number) => {
+    const windowNumber = w?.windowNumber ?? w?.windowNo ?? w?.windowId ?? fallbackIdx + 1;
+    const purpose = String(w?.purpose ?? w?.windowCode ?? w?.payerName ?? '').trim();
+    const sellerVkn = String(w?.sellerVkn ?? w?.sellerVknId ?? w?.vknOrTckn ?? '').trim();
+    const balanceTry =
+      typeof w?.balanceMoney?.format === 'function'
+        ? w.balanceMoney.format()
+        : String(w?.balanceTry ?? w?.balanceTryString ?? '0.00 TRY').trim();
+    return { windowNumber, purpose, sellerVkn, balanceTry };
+  };
 
   if (synchronizer?.state?.liveFolios) {
     for (const [folioId, f] of synchronizer.state.liveFolios.entries()) {
@@ -1156,9 +1269,12 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         typeof f.totalBalanceMoney?.format === 'function'
           ? f.totalBalanceMoney.format()
           : String(f.totalBalanceMoney ?? '0.00 TRY');
+      const validWindows = (Array.isArray(f.windows) ? f.windows : [])
+        .map((w: any, idx: number) => normalizeSubWindow(w, idx))
+        .filter((w: { purpose: string; sellerVkn: string }) => w.purpose.length > 0 || w.sellerVkn.length > 0);
       liveFoliosList.push({
         id: folioId,
-        windows: f.windows ?? [],
+        windows: validWindows,
         totalBalance: balanceStr,
         lineItemsCount: f.lineItems?.length ?? 0,
       });
@@ -1171,29 +1287,48 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         const balStr =
           typeof w.balanceMoney?.format === 'function'
             ? w.balanceMoney.format()
-            : String(w.balanceMoney ?? '0.00 TRY');
-        liveFoliosList.push({
-          id: fid,
-          windows: [{
-            windowNumber: w.windowNumber,
-            purpose: w.windowCode,
-            sellerVkn: w.sellerVkn,
-            balanceTry: balStr,
-          }],
-          totalBalance: balStr,
-          lineItemsCount: w.lineItems?.length ?? 0,
-        });
+            : String(w.balanceTryString ?? w.balanceMoney ?? '0.00 TRY');
+        const subWin = normalizeSubWindow(w, 0);
+        const validWindows =
+          subWin.purpose.length > 0 && subWin.sellerVkn.length > 0 ? [subWin] : [];
+        if (validWindows.length > 0 || (w.lineItems?.length ?? 0) > 0) {
+          liveFoliosList.push({
+            id: fid,
+            windows: validWindows,
+            totalBalance: balStr,
+            lineItemsCount: w.lineItems?.length ?? 0,
+          });
+        }
       }
     }
   }
 
   const livePostedItems: Array<Record<string, unknown>> = [];
+  const seenPostingKeys = new Set<string>();
+  const pushUniquePosting = (item: Record<string, unknown>) => {
+    const chargeDesc = String(
+      item['description'] ?? item['chargeCode'] ?? item['itemDesc'] ?? item['trxCode'] ?? 'Folio Charge'
+    );
+    const chargeAmount = String(
+      item['amountTry'] ?? item['chargeTry'] ?? item['amount'] ?? item['grossAmountTry'] ?? '0.00'
+    );
+    const checkId = String(item['checkId'] ?? item['lineId'] ?? item['entryId'] ?? '');
+    const folioId = String(item['folioId'] ?? item['targetFolioId'] ?? 'FOL-DEFAULT');
+    const dedupKey = checkId ? `${folioId}::${checkId}` : `${folioId}::${chargeDesc}::${chargeAmount}`;
+    if (!seenPostingKeys.has(dedupKey)) {
+      seenPostingKeys.add(dedupKey);
+      livePostedItems.push(item);
+    }
+  };
+
   if (synchronizer?.state?.livePostedLineItems) {
-    livePostedItems.push(...synchronizer.state.livePostedLineItems);
+    for (const item of synchronizer.state.livePostedLineItems) {
+      pushUniquePosting(item as Record<string, unknown>);
+    }
   }
   if (resortDb?.folioLedgerEntries) {
     for (const entry of resortDb.folioLedgerEntries) {
-      livePostedItems.push(entry as any);
+      pushUniquePosting(entry as unknown as Record<string, unknown>);
     }
   }
 
@@ -1212,21 +1347,22 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             data-folio-id="FOLIO-1001"
             className="btn btn-primary"
           >
-            ➕ Post New Charge / Split Routing
+            Post New Charge / Split Routing
           </button>
         </div>
 
         {/* GİB e-Fatura Readiness Badge */}
         <div data-testid="gib-efatura-badge" className="gib-badge">
-          <span className="gib-icon">🏛️</span>
+          <span className="gib-icon font-mono font-bold">[GİB] </span>
           <span>GİB E-FATURA READY: VKN Verified, UBL-TR 1.2.1 Canonical XML Staged, ETTN Locked</span>
         </div>
       </header>
 
-      {/* 4 Folio Windows with Legal Entity VKN Headers */}
+      {/* 4 Folio Windows with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
       <section className="folio-windows-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {windows.map((win) => {
           const isActive = win.windowId === activeWinId;
+          const ledgerData = WINDOW_ITEMIZED_LINES[win.windowId] ?? WINDOW_ITEMIZED_LINES[1]!;
           return (
             <div
               key={win.windowId}
@@ -1239,11 +1375,38 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 <span className="window-badge">Window #{win.windowId}</span>
               </div>
               <div data-testid={`vkn-header-${win.windowId}`} className="vkn-header-box">
-                <span className="vkn-label">Seller Legal Entity VKN:</span>
+                <span className="vkn-label">Seller Legal Entity VKN: </span>
                 <span className="vkn-value font-mono font-bold">{win.assignedSellerVkn}</span>
+                <span className="text-slate-500">{' · '}</span>
                 <span className="vkn-title">{win.assignedSellerTitle}</span>
               </div>
               <div className="vkn-rule-pill">Rule: 1 Window = 1 Seller VKN Strict Separation</div>
+
+              {/* Itemized Posting Lines Inside Window Card */}
+              <div className="window-ledger-lines mt-2 pt-2 border-t border-slate-700 text-[11px]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-slate-400">
+                      <th className="py-1">Date · Code</th>
+                      <th className="py-1">Description</th>
+                      <th className="py-1 text-right">Amount TRY</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ledgerData.lines.map((line, lIdx) => (
+                      <tr key={lIdx} className="border-b border-slate-800/60 text-slate-300">
+                        <td className="py-1 font-mono whitespace-nowrap">{line.date.slice(5)} · {line.code}</td>
+                        <td className="py-1 pr-1">{line.desc}</td>
+                        <td className="py-1 font-mono text-right text-slate-100">{line.amountTry}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="flex justify-between items-center pt-1.5 mt-1 font-mono font-bold text-slate-100">
+                  <span>Window #{win.windowId} Subtotal:</span>
+                  <span>{ledgerData.subtotalTry}</span>
+                </div>
+              </div>
             </div>
           );
         })}
@@ -1255,8 +1418,8 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
           <h3 className="text-sm font-bold text-slate-100">
             N-Window Folio Live Mutated Postings &amp; Statutory Ledgers
           </h3>
-          <span className="text-xs font-mono text-emerald-400">
-            Live Revision #{synchronizer?.liveStateRevision ?? 1} | Business Date: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+          <span className="text-xs font-mono text-slate-300">
+            Live Revision #{synchronizer?.liveStateRevision ?? 1} · Business Date: {synchronizer?.state?.businessDate ?? '2026-11-12'}
           </span>
         </div>
 
@@ -1269,16 +1432,16 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                   key={folio.id}
                   data-testid={`live-folio-card-${folio.id}`}
                   data-live-mutated="true"
-                  className="p-3 bg-slate-950 rounded border border-indigo-800 text-xs space-y-2"
+                  className="p-3 bg-slate-950 rounded border border-slate-700 text-xs space-y-2"
                 >
                   <div className="flex justify-between font-bold">
-                    <span className="font-mono text-indigo-300">{folio.id}</span>
-                    <span className="font-mono text-emerald-400">{folio.totalBalance}</span>
+                    <span className="font-mono text-slate-100">{folio.id}</span>
+                    <span className="font-mono text-slate-200">{folio.totalBalance}</span>
                   </div>
-                  <div className="text-slate-400">Sub-Windows: {folio.windows.length} | Items: {folio.lineItemsCount}</div>
+                  <div className="text-slate-400">Sub-Windows: {folio.windows.length} · Items: {folio.lineItemsCount}</div>
                   {folio.windows.length > 0 && (
-                    <div className="space-y-1 text-[11px] font-mono text-slate-400">
-                      {folio.windows.map((w: any, idx: number) => (
+                    <div className="space-y-1 text-[11px] font-mono text-slate-300">
+                      {folio.windows.map((w, idx) => (
                         <div key={idx} className="flex justify-between border-t border-slate-800 pt-1">
                           <span>Win #{w.windowNumber} ({w.purpose}):</span>
                           <span>{w.balanceTry} [{w.sellerVkn}]</span>
@@ -1300,7 +1463,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {livePostedItems.map((item, idx) => {
                   const chargeDesc = (item['description'] as string) ?? (item['chargeCode'] as string) ?? (item['itemDesc'] as string) ?? 'Folio Charge';
-                  const chargeAmount = (item['amountTry'] as string) ?? (item['amount'] as string) ?? (item['grossAmountTry'] as string) ?? '0.00';
+                  const chargeAmount = (item['amountTry'] as string) ?? (item['chargeTry'] as string) ?? (item['amount'] as string) ?? (item['grossAmountTry'] as string) ?? '0.00';
                   const folioId = (item['folioId'] as string) ?? (item['targetFolioId'] as string) ?? 'FOL-DEFAULT';
                   const checkId = (item['checkId'] as string) ?? '';
                   return (
@@ -1308,13 +1471,13 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                       key={idx}
                       data-testid={`live-posting-item-${idx}`}
                       data-live-mutated="true"
-                      className="p-2 bg-slate-950 rounded border border-indigo-900/50 text-xs font-mono"
+                      className="p-2 bg-slate-950 rounded border border-slate-700 text-xs font-mono"
                     >
-                      <div className="flex justify-between text-indigo-200">
+                      <div className="flex justify-between text-slate-100">
                         <span>{chargeDesc} {checkId ? `(${checkId})` : ''}</span>
-                        <span className="text-amber-300 font-bold">{chargeAmount} TRY</span>
+                        <span className="text-slate-200 font-bold">{chargeAmount} TRY</span>
                       </div>
-                      <div className="text-[10px] text-slate-400">Folio: {folioId} | TransRef: #{idx + 1}</div>
+                      <div className="text-[10px] text-slate-400">Folio: {folioId} · TransRef: #{idx + 1}</div>
                     </div>
                   );
                 })}
@@ -1561,18 +1724,20 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* Live Telemetry Bar */}
         <div data-testid="night-audit-telemetry-bar" className="night-audit-telemetry-bar flex flex-wrap items-center gap-3 py-1.5 px-3 bg-slate-900 border border-slate-700 rounded text-xs font-mono my-2">
           <span data-testid="pms-10-live-audit-panel" className="hidden" />
-          <span data-testid="night-audit-live-bizdate" className="text-emerald-400">
+          <span data-testid="night-audit-live-bizdate" className="text-slate-200">
             Business Date: {businessDate}
           </span>
-          <span data-testid="night-audit-live-revision" className="text-indigo-300">
+          <span className="text-slate-500">·</span>
+          <span data-testid="night-audit-live-revision" className="text-slate-200">
             Revision #{liveRevision}
           </span>
-          <span data-testid="night-audit-open-folios" className="text-amber-300">
+          <span className="text-slate-500">·</span>
+          <span data-testid="night-audit-open-folios" className="text-slate-300">
             Open Folios: {openFoliosCount}
           </span>
           {synchronizer?.state?.auditCompletedCount !== undefined && (
             <span className="text-slate-400">
-              Completed Cycles: {synchronizer.state.auditCompletedCount}
+              · Completed Cycles: {synchronizer.state.auditCompletedCount}
             </span>
           )}
         </div>
@@ -1580,7 +1745,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         {/* 0.00 TRY Trial Balance Verification Badge */}
         <div data-testid="trial-balance-badge" className="trial-balance-badge badge-balanced">
           <span data-testid="fin-02-trial-balance-badge" className="flex items-center gap-2">
-            <span className="balance-icon">⚖️</span>
+            <span className="balance-icon font-mono font-bold">[FIN-02] </span>
             <span>
               FIN-02 TRIAL BALANCE: {imbalance} TRY Imbalance — ZERO VARIANCE INVARIANT ENFORCED (Debits === Credits)
             </span>
@@ -1600,29 +1765,47 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
         </div>
       </header>
 
-      {/* 13 Stage Pipeline Rows */}
-      <section className="audit-stages-section">
-        <h3>Sequential Zero-Downtime Pipeline Execution (13 Ordered Stages)</h3>
-        <div className="stages-list">
-          {stages.map((st) => (
-            <div
-              key={st.stageKey}
-              data-testid={`audit-stage-${st.stageNumber}`}
-              className={`stage-row stage-${st.status.toLowerCase()}`}
-            >
-              <div className="stage-left">
-                <span className="stage-num-badge">{st.stageNumber}</span>
-                <div className="stage-text">
-                  <h4 className="stage-title">{st.stageTitle}</h4>
-                  <p className="stage-desc">{st.description}</p>
-                </div>
-              </div>
-              <div className="stage-right">
-                <span className={`status-pill pill-${st.status.toLowerCase()}`}>{st.status}</span>
-                <span className="stage-proof">{st.proofNote}</span>
-              </div>
-            </div>
-          ))}
+      {/* 13 Stage Pipeline Structured Table */}
+      <section className="audit-stages-section p-4 bg-slate-900 border border-slate-700 rounded-lg mt-4">
+        <h3 className="text-sm font-bold text-slate-100 mb-3">
+          Sequential Zero-Downtime Pipeline Execution (13 Ordered Stages)
+        </h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-400">
+                <th className="py-2 px-2 w-12">#</th>
+                <th className="py-2 px-2">Pipeline Stage &amp; Operational Scope</th>
+                <th className="py-2 px-2 w-36">Status</th>
+                <th className="py-2 px-2">Verification Proof Note</th>
+              </tr>
+            </thead>
+            <tbody className="stages-list">
+              {stages.map((st) => (
+                <tr
+                  key={st.stageKey}
+                  data-testid={`audit-stage-${st.stageNumber}`}
+                  className="border-b border-slate-800 bg-slate-900/60"
+                >
+                  <td className="py-2 px-2 font-mono font-semibold text-slate-400">
+                    {st.stageNumber}
+                  </td>
+                  <td className="py-2 px-2">
+                    <div className="font-semibold text-slate-100">{st.stageTitle}</div>
+                    <div className="text-[11px] text-slate-400">{st.description}</div>
+                  </td>
+                  <td className="py-2 px-2">
+                    <span className="inline-block font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+                      {st.status === 'COMPLETED' ? '✓ COMPLETED' : st.status}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 font-mono text-[11px] text-slate-300">
+                    {st.proofNote}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
