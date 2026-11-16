@@ -31,6 +31,26 @@ model resort_tenant_campus {
   night_audit_cutoff_time  DateTime @default(dbgenerated("'03:00:00'::time")) @db.Time(6)
   default_currency         String   @default("TRY") @db.Char(3)
   created_at               DateTime @default(now()) @db.Timestamptz(6)
+
+  legal_entities           legal_entity_vkn[]
+  profit_centers           profit_center_facility[]
+  building_blocks          campus_building_block[]
+  unit_categories          unit_category[]
+  physical_units           physical_unit[]
+  golden_profiles          golden_profile[]
+  reservations             reservation_master[]
+  stay_occupants           reservation_stay_occupant[]
+  folio_windows            folio_window[]
+  folio_ledger_entries     folio_ledger_entry[]
+  night_audit_runs         night_audit_run_log[]
+  integration_outbox_events integration_transactional_outbox[]
+  timeshare_contracts      timeshare_deed_contract[]
+  promissory_senet_notes   promissory_senet_note[]
+  pos_checks               pos_check_header[]
+  kds_tickets              pos_kds_ticket_state[]
+  spa_appointments         spa_appointment_booking[]
+  hk_cleaning_tasks        hk_room_cleaning_task[]
+
   @@map("resort_tenant_campus")
 }
 
@@ -49,6 +69,13 @@ model legal_entity_vkn {
   logo_period_nr          Int      @db.SmallInt
   e_defter_locked_until   DateTime @default(dbgenerated("'2025-12-31'::date")) @db.Date
   created_at              DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant_campus           resort_tenant_campus     @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  profit_centers          profit_center_facility[]
+  fiscal_series           fiscal_series_registry[]
+  folio_windows           folio_window[]
+  e_document_invoices     e_document_invoice[]
+
   @@index([tenant_id])
   @@map("legal_entity_vkn")
 }
@@ -66,6 +93,10 @@ model profit_center_facility {
   scheduling_engine_mode  String  @default("NONE") @db.VarChar(16)
   e_adisyon_obligated     Boolean @default(false)
   is_active               Boolean @default(true)
+
+  tenant_campus           resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  seller_vkn              legal_entity_vkn     @relation(fields: [seller_vkn_id], references: [vkn_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("profit_center_facility")
 }
@@ -80,6 +111,8 @@ model fiscal_series_registry {
   series_prefix      String @db.Char(3)
   fiscal_year        Int    @db.SmallInt
   last_assigned_seq  BigInt @default(0)
+
+  legal_entity       legal_entity_vkn @relation(fields: [vkn_id], references: [vkn_id], onDelete: Cascade)
 
   @@unique([vkn_id, document_type, series_prefix, fiscal_year])
   @@index([tenant_id])
@@ -503,6 +536,7 @@ model campus_building_block {
   kbs_tesis_kodu          String? @db.VarChar(32)
 
 
+  tenant_campus           resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   units                   physical_unit[]
 
   @@unique([tenant_id, block_code])
@@ -527,6 +561,7 @@ model unit_category {
   edge_offline_lease_pct  Decimal @default("20.00") @db.Decimal(5, 2)
 
 
+  tenant_campus           resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   units                     physical_unit[]
 
   @@unique([tenant_id, category_code])
@@ -555,10 +590,12 @@ model physical_unit {
   tapu_ada_parsel_meta       Json?  
 
 
+  tenant_campus              resort_tenant_campus    @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   building_block             campus_building_block @relation(fields: [block_id], references: [block_id], onDelete: Cascade)
   category                   unit_category         @relation(fields: [category_id], references: [category_id], onDelete: Cascade)
   hk_tasks                   hk_room_cleaning_task[]
   reservations               reservation_master[]
+  timeshare_contracts        timeshare_deed_contract[]
 
   @@unique([tenant_id, unit_number])
   @@index([tenant_id])
@@ -786,8 +823,10 @@ model golden_profile {
   iys_last_synced_at      DateTime? @db.Timestamptz(6)
   created_at              DateTime  @default(now()) @db.Timestamptz(6)
 
+  tenant_campus          resort_tenant_campus        @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   reservations           reservation_master[]
   stay_occupants         reservation_stay_occupant[]
+  timeshare_contracts    timeshare_deed_contract[]
 
   @@index([tenant_id])
   @@map("golden_profile")
@@ -848,6 +887,10 @@ model b2b_cari_account {
   contract_currency         String  @default("EUR") @db.Char(3)
   city_ledger_credit_limit  Decimal @default("0.00") @db.Decimal(18, 2)
   is_active                 Boolean @default(true)
+
+  tour_operator_contracts   b2b_tour_operator_contract[]
+  ar_settlements            city_ledger_ar_settlement[]
+
   @@index([tenant_id])
   @@map("b2b_cari_account")
 }
@@ -866,6 +909,11 @@ model b2b_tour_operator_contract {
   free_driver_guide_rooms   Int      @default(1) @db.SmallInt
   anti_name_swap_after_eb   Boolean  @default(true)
   contract_status           String   @default("APPROVED") @db.VarChar(24)
+
+  cari_account              b2b_cari_account         @relation(fields: [cari_id], references: [cari_id], onDelete: Cascade)
+  eb_tiers                  b2b_contract_eb_tier[]
+  spo_offers                b2b_contract_spo_offer[]
+
   @@index([tenant_id])
   @@map("b2b_tour_operator_contract")
 }
@@ -882,6 +930,9 @@ model b2b_contract_eb_tier {
   stay_window_end       DateTime @db.Date
   discount_pct          Decimal  @db.Decimal(5, 2)
   payment_due_date      DateTime @db.Date
+
+  to_contract           b2b_tour_operator_contract @relation(fields: [to_contract_id], references: [to_contract_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("b2b_contract_eb_tier")
 }
@@ -900,6 +951,9 @@ model b2b_contract_spo_offer {
   spo_value                 Decimal  @db.Decimal(18, 2)
   combinable_with_eb        Boolean  @default(false)
   combinable_with_longstay  Boolean  @default(true)
+
+  to_contract               b2b_tour_operator_contract @relation(fields: [to_contract_id], references: [to_contract_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("b2b_contract_spo_offer")
 }
@@ -1070,6 +1124,7 @@ model reservation_master {
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
 
 
+  tenant_campus          resort_tenant_campus        @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   occupants              reservation_stay_occupant[]
   folio_windows          folio_window[]
   primary_profile        golden_profile                @relation(fields: [primary_profile_id], references: [profile_id], onDelete: Cascade)
@@ -1104,6 +1159,7 @@ model reservation_stay_occupant {
   occupant_status          String   @default("IN_HOUSE") @db.VarChar(24)
   business_date            DateTime? @db.Date
 
+  tenant_campus            resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   reservation              reservation_master @relation(fields: [reservation_id], references: [reservation_id], onDelete: Cascade)
   profile                  golden_profile     @relation(fields: [profile_id], references: [profile_id], onDelete: Cascade)
 
@@ -1164,8 +1220,11 @@ model folio_window {
   window_status     String  @default("OPEN") @db.VarChar(24)
 
 
+  tenant_campus     resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  seller_vkn        legal_entity_vkn     @relation(fields: [seller_vkn_id], references: [vkn_id], onDelete: Cascade)
   reservation       reservation_master? @relation(fields: [reservation_id], references: [reservation_id], onDelete: Cascade)
   ledger_entries    folio_ledger_entry[]
+  e_document_invoices e_document_invoice[]
 
   @@unique([reservation_id, window_number])
   @@unique([folio_window_id, seller_vkn_id])
@@ -1222,6 +1281,7 @@ model folio_ledger_entry {
   credit_amount_try          Decimal? @default("0.00") @db.Decimal(18, 2)
   amount_net_try             Decimal? @default("0.00") @db.Decimal(18, 2)
 
+  tenant_campus              resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   folio_window               folio_window @relation(fields: [folio_window_id], references: [folio_window_id], onDelete: Cascade)
 
   @@index([tenant_id])
@@ -1276,6 +1336,9 @@ model night_audit_run_log {
   income_auditor_user_id  String?   @db.Uuid
   income_audit_signed_at  DateTime? @db.Timestamptz(6)
   logo_mahsup_pushed      Boolean   @default(false)
+
+  tenant_campus           resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("night_audit_run_log")
 }
@@ -1420,6 +1483,11 @@ model e_document_invoice {
   panoptesh_ext_ref_uid   String    @default(dbgenerated("gen_random_uuid()")) @unique @db.Uuid
   logo_sync_status        String    @default("PENDING") @db.VarChar(24)
   logo_logical_ref        Int?      @db.Integer
+
+  folio_window            folio_window?               @relation(fields: [folio_window_id], references: [folio_window_id], onDelete: SetNull)
+  seller_vkn              legal_entity_vkn            @relation(fields: [seller_vkn_id], references: [vkn_id], onDelete: Cascade)
+  ar_settlements          city_ledger_ar_settlement[]
+
   @@index([tenant_id])
   @@map("e_document_invoice")
 }
@@ -1445,6 +1513,10 @@ model city_ledger_ar_settlement {
   open_balance_try                Decimal? @default("0.00") @db.Decimal(18, 2)
   settlement_status               String?  @default("OPEN_RECEIVABLE") @db.VarChar(24)
   invoice_date                    DateTime? @db.Date
+
+  invoice                         e_document_invoice @relation(fields: [invoice_id], references: [invoice_id], onDelete: Cascade)
+  cari_account                    b2b_cari_account   @relation(fields: [cari_id], references: [cari_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("city_ledger_ar_settlement")
 }
@@ -1507,6 +1579,9 @@ model integration_transactional_outbox {
   next_retry_at      DateTime @default(now()) @db.Timestamptz(6)
   last_error_detail  String?  @db.Text
   created_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant_campus      resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("integration_transactional_outbox")
 }
@@ -1617,6 +1692,13 @@ model timeshare_deed_contract {
   contract_id                String?          @db.Uuid
   signing_date               DateTime?        @db.Date
 
+  tenant_campus              resort_tenant_campus            @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  unit                       physical_unit                   @relation(fields: [unit_id], references: [unit_id], onDelete: Cascade)
+  buyer_profile              golden_profile                  @relation(fields: [buyer_profile_id], references: [profile_id], onDelete: Cascade)
+  promissory_senet_notes     promissory_senet_note[]
+  annual_usage_elections     ts_annual_usage_election[]
+  aidat_accruals             hoa_aidat_installment_accrual[]
+
   @@unique([tenant_id, contract_no])
   @@index([tenant_id])
   @@map("timeshare_deed_contract")
@@ -1654,6 +1736,9 @@ model promissory_senet_note {
   custody_status             String           @default("PRINTED_AWAITING_SIGNATURE") @db.VarChar(40)
   tkhk19_warning_served_at   DateTime?        @db.Date
 
+  tenant_campus              resort_tenant_campus    @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  timeshare_contract         timeshare_deed_contract @relation(fields: [ts_contract_id], references: [ts_contract_id], onDelete: Cascade)
+
   @@unique([ts_contract_id, installment_seq_no])
   @@index([tenant_id])
   @@map("promissory_senet_note")
@@ -1671,6 +1756,8 @@ model ts_annual_usage_election {
   authorized_guest_tckn      String?          @db.VarChar(32)
   tri_party_mahsup_signed    Boolean          @default(false)
   elected_at                 DateTime         @default(now()) @db.Timestamptz(6)
+
+  timeshare_contract         timeshare_deed_contract @relation(fields: [ts_contract_id], references: [ts_contract_id], onDelete: Cascade)
 
   @@unique([ts_contract_id, usage_year])
   @@index([tenant_id])
@@ -1724,6 +1811,8 @@ model hoa_annual_budget_project {
   objection_window_ends      DateTime         @db.Date
   project_status             String           @default("NOTIFIED_7D_WAIT") @db.VarChar(32)
 
+  aidat_accruals             hoa_aidat_installment_accrual[]
+
   @@index([tenant_id])
   @@map("hoa_annual_budget_project")
 }
@@ -1741,6 +1830,9 @@ model hoa_aidat_installment_accrual {
   simple_delay_comp_try      Decimal          @default(0.00) @db.Decimal(18, 2)
   settlement_source          String?          @db.VarChar(24)
   fiscal_doc_id              String?          @db.Uuid
+
+  budget_project             hoa_annual_budget_project @relation(fields: [budget_project_id], references: [budget_project_id], onDelete: Cascade)
+  timeshare_contract         timeshare_deed_contract   @relation(fields: [ts_contract_id], references: [ts_contract_id], onDelete: Cascade)
 
   @@index([tenant_id])
   @@map("hoa_aidat_installment_accrual")
@@ -1833,6 +1925,8 @@ model wms_depot_location {
   profit_center_id           String?          @db.Uuid
   temperature_regime         String           @default("AMBIENT") @db.VarChar(16)
 
+  physical_lots              wms_depot_physical_lot[]
+
   @@index([tenant_id])
   @@map("wms_depot_location")
 }
@@ -1853,6 +1947,8 @@ model wms_sku_master {
   logo_inventory_gl_code     String           @db.VarChar(32)
   logo_cogs_gl_code          String           @db.VarChar(32)
 
+  physical_lots              wms_depot_physical_lot[]
+
   @@index([tenant_id])
   @@map("wms_sku_master")
 }
@@ -1871,6 +1967,9 @@ model wms_depot_physical_lot {
   qty_on_hand_stock_uom      Decimal          @db.Decimal(18, 4)
   lot_purchase_unit_cost     Decimal          @db.Decimal(18, 4)
 
+  depot                      wms_depot_location @relation(fields: [depot_id], references: [depot_id], onDelete: Cascade)
+  sku                        wms_sku_master     @relation(fields: [sku_id], references: [sku_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("wms_depot_physical_lot")
 }
@@ -1887,6 +1986,8 @@ model culinary_recipe_bom_header {
   rolled_up_allergen_mask    String           @default("00000000000000") @db.VarChar(14)
   calculated_portion_cost    Decimal          @default(0.0000) @db.Decimal(18, 4)
 
+  bom_lines                  culinary_recipe_bom_line[]
+
   @@index([tenant_id])
   @@map("culinary_recipe_bom_header")
 }
@@ -1900,6 +2001,8 @@ model culinary_recipe_bom_line {
   component_sub_recipe_id    String?          @db.Uuid
   gross_qty_recipe_uom       Decimal          @db.Decimal(12, 4)
   trim_yield_pct             Decimal          @default(100.00) @db.Decimal(5, 2)
+
+  parent_recipe              culinary_recipe_bom_header @relation(fields: [parent_recipe_id], references: [recipe_id], onDelete: Cascade)
 
   @@index([tenant_id])
   @@map("culinary_recipe_bom_line")
@@ -2019,6 +2122,7 @@ model pos_check_header {
   outlet_id                  String?          @db.Uuid
 
 
+  tenant_campus              resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   check_lines                pos_check_line[]
 
   @@index([tenant_id])
@@ -2048,7 +2152,8 @@ model pos_check_line {
   created_at                 DateTime         @default(now()) @db.Timestamptz(6)
 
 
-  pos_check                  pos_check_header @relation(fields: [pos_check_id], references: [pos_check_id], onDelete: Cascade)
+  pos_check                  pos_check_header      @relation(fields: [pos_check_id], references: [pos_check_id], onDelete: Cascade)
+  kds_ticket_state           pos_kds_ticket_state?
 
   @@index([tenant_id])
   @@map("pos_check_line")
@@ -2070,6 +2175,9 @@ model pos_kds_ticket_state {
   expo_acknowledged_by       String?          @db.Uuid
   is_experiment              Boolean          @default(false)
   is_reconstructed           Boolean          @default(false)
+
+  tenant_campus              resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
+  check_line                 pos_check_line       @relation(fields: [check_line_id], references: [check_line_id], onDelete: Cascade)
 
   @@index([tenant_id])
   @@map("pos_kds_ticket_state")
@@ -2152,6 +2260,8 @@ model wms_purchase_order {
   po_lines_jsonb             Json            
   po_status                  String           @default("OPEN_AWAITING_DOCK") @db.VarChar(24)
 
+  receiving_slips            wms_blind_receiving_slip[]
+
   @@index([tenant_id])
   @@map("wms_purchase_order")
 }
@@ -2167,6 +2277,8 @@ model wms_blind_receiving_slip {
   received_lines_jsonb       Json            
   received_by_user_id        String           @db.Uuid
   received_at                DateTime         @default(now()) @db.Timestamptz(6)
+
+  purchase_order             wms_purchase_order @relation(fields: [po_id], references: [po_id], onDelete: Cascade)
 
   @@index([tenant_id])
   @@map("wms_blind_receiving_slip")
@@ -2328,6 +2440,7 @@ model spa_appointment_booking {
   is_reconstructed           Boolean          @default(false)
 
 
+  tenant_campus              resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   cabin                      spa_cabin_resource @relation(fields: [cabin_id], references: [cabin_id], onDelete: Cascade)
 
   @@index([tenant_id])
@@ -2564,6 +2677,7 @@ model hk_room_cleaning_task {
   is_reconstructed           Boolean          @default(false)
 
 
+  tenant_campus              resort_tenant_campus @relation(fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   unit                       physical_unit    @relation(fields: [unit_id], references: [unit_id], onDelete: Cascade)
 
   @@index([tenant_id])
@@ -2797,6 +2911,9 @@ model hr_employee_operational_card {
   max_advance_limit_try      Decimal          @default(0.00) @db.Decimal(18, 2)
   employment_status          String           @default("ACTIVE") @db.VarChar(24)
 
+  shift_assignments          hr_shift_roster_assignment[]
+  attendance_punches         hr_pdks_attendance_punch[]
+
   @@unique([tenant_id, tckn_no])
   @@unique([tenant_id, mifare_pdks_badge_uid])
   @@index([tenant_id])
@@ -2815,6 +2932,8 @@ model hr_shift_roster_assignment {
   is_night_shift             Boolean          @default(false)
   shuttle_route_code         String?          @db.VarChar(24)
 
+  employee                   hr_employee_operational_card @relation(fields: [employee_id], references: [employee_id], onDelete: Cascade)
+
   @@index([tenant_id])
   @@map("hr_shift_roster_assignment")
 }
@@ -2831,6 +2950,8 @@ model hr_pdks_attendance_punch {
   sgk_e_rapor_leave_ref      String?          @db.VarChar(32)
   overtime_hours_ytd         Decimal?         @default("0.00") @db.Decimal(8, 2)
   attendance_year            Int?             @db.SmallInt
+
+  employee                   hr_employee_operational_card @relation(fields: [employee_id], references: [employee_id], onDelete: Cascade)
 
   @@index([tenant_id])
   @@map("hr_pdks_attendance_punch")

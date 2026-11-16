@@ -46,6 +46,9 @@ import { DOMAIN_ROUTER_REGISTRY } from './domain-routers.js';
 import {
   synchronizeRouterProcedureExecution,
   resetAllLiveRouterState,
+  getTenantRouterState,
+  getLinkedStatefulResortDb,
+  resolveTenantId,
 } from '../state/router-state-synchronizer.js';
 import {
   getDefaultStatefulResortDb as getStatefulResortDatabase,
@@ -156,7 +159,12 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   pmsTapeChart: {
     getTapeChartGrid: (input, ctx) => {
-      const units: PhysicalUnitNode[] = [
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
+
+      // Canonical 5 Lock-Off DAG seed units (preserving exact compatibility with unit tests)
+      const canonicalSeedUnits: PhysicalUnitNode[] = [
         {
           unitId: 'UNIT-PAR-100',
           unitNumber: '100',
@@ -192,6 +200,45 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         },
       ];
 
+      const unitsMap = new Map<string, PhysicalUnitNode>();
+      for (const u of canonicalSeedUnits) {
+        unitsMap.set(u.unitId, u);
+      }
+
+      // Merge in all live units from TenantLiveRouterState
+      for (const u of liveState.liveUnits.values()) {
+        if (!u.unitId) continue;
+        unitsMap.set(u.unitId, {
+          unitId: u.unitId,
+          unitNumber: u.unitNumber,
+          categoryCode: u.categoryCode,
+          role: u.role,
+          ...(u.parentUnitId ? { parentUnitId: u.parentUnitId } : {}),
+          ...(u.childUnitIds ? { childUnitIds: [...u.childUnitIds] } : {}),
+        });
+      }
+
+      // Merge in any extra physical units from StatefulResortOperationalDatabase
+      for (const dbU of resortDb.physicalUnits.values()) {
+        if (!dbU.unitId || unitsMap.has(dbU.unitId)) continue;
+        const mappedRole: PhysicalUnitNode['role'] =
+          dbU.role === 'PARENT'
+            ? 'PARENT_COMPOSITE'
+            : dbU.role === 'CHILD'
+              ? 'CHILD_LEAF'
+              : 'STANDALONE_UNIT';
+        unitsMap.set(dbU.unitId, {
+          unitId: dbU.unitId,
+          unitNumber: dbU.unitNumber,
+          categoryCode: dbU.categoryCode,
+          role: mappedRole,
+          ...(dbU.parentUnitId ? { parentUnitId: dbU.parentUnitId } : {}),
+          ...(dbU.childUnitIds ? { childUnitIds: [...dbU.childUnitIds] } : {}),
+        });
+      }
+
+      const units: PhysicalUnitNode[] = Array.from(unitsMap.values());
+
       const stayDates = (input['stayDates'] as string[]) ?? [
         '2026-11-12',
         '2026-11-13',
@@ -199,36 +246,131 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       ];
       const solver = new LockOffDagSolver(units);
 
-      const existingBookings: UnitStayDateStatus[] = [
-        {
+      const bookingKeySet = new Set<string>();
+      const existingBookings: UnitStayDateStatus[] = [];
+
+      const addBookingBlock = (b: UnitStayDateStatus): void => {
+        const key = `${b.unitId}:${b.stayDate}`;
+        if (!bookingKeySet.has(key)) {
+          bookingKeySet.add(key);
+          existingBookings.push(b);
+        }
+      };
+
+      // Seed booking for UNIT-STD-102 (unless moved/vacated in liveState)
+      const liveUnit102 = liveState.liveUnits.get('UNIT-STD-102');
+      if (!liveUnit102 || liveUnit102.foOccupancyStatus !== 'VACANT') {
+        addBookingBlock({
           unitId: 'UNIT-STD-102',
           stayDate: '2026-11-12',
           isFree: false,
           blockReason: 'DIRECT_RESERVATION',
-          reservationId: 'RES-INIT-001',
-        },
-      ];
+          reservationId: liveUnit102?.assignedReservationId ?? 'RES-INIT-001',
+        });
+      }
+
+      // Merge live unit statuses (OOO, OCCUPIED, RESERVED, LOCKED_BY_PARENT, LOCKED_BY_CHILD)
+      for (const u of liveState.liveUnits.values()) {
+        if (!u.unitId) continue;
+        if (u.isOutOfOrder || u.foOccupancyStatus === 'OUT_OF_ORDER' || u.foOccupancyStatus === 'OOO') {
+          for (const d of stayDates) {
+            addBookingBlock({
+              unitId: u.unitId,
+              stayDate: d,
+              isFree: false,
+              blockReason: 'OOO_MAINTENANCE',
+            });
+          }
+        } else if (
+          (u.foOccupancyStatus === 'OCCUPIED' || u.foOccupancyStatus === 'RESERVED') &&
+          u.assignedReservationId
+        ) {
+          const linkedRes = liveState.liveReservations.get(u.assignedReservationId);
+          const checkIn = String(linkedRes?.['checkInDate'] ?? linkedRes?.['arrivalDate'] ?? stayDates[0] ?? '2026-11-12');
+          const checkOut = String(linkedRes?.['checkOutDate'] ?? linkedRes?.['departureDate'] ?? '2026-11-15');
+          for (const d of stayDates) {
+            if (d >= checkIn && d < checkOut) {
+              addBookingBlock({
+                unitId: u.unitId,
+                stayDate: d,
+                isFree: false,
+                blockReason: 'DIRECT_RESERVATION',
+                reservationId: u.assignedReservationId,
+              });
+            }
+          }
+        }
+      }
+
+      // Merge liveReservations assigned to units across stayDates
+      for (const [resId, res] of liveState.liveReservations.entries()) {
+        const assignedUnitId = (res['assignedUnitId'] as string | undefined) ?? (res['unitId'] as string | undefined);
+        if (!assignedUnitId) continue;
+        const resolvedUnit =
+          liveState.liveUnits.get(assignedUnitId) ??
+          Array.from(liveState.liveUnits.values()).find(
+            (lu) => lu.unitId === assignedUnitId || lu.unitNumber === assignedUnitId,
+          );
+        const unitId = resolvedUnit?.unitId ?? assignedUnitId;
+        const checkIn = String(res['checkInDate'] ?? res['arrivalDate'] ?? stayDates[0] ?? '2026-11-12');
+        const checkOut = String(res['checkOutDate'] ?? res['departureDate'] ?? '2026-11-15');
+        for (const d of stayDates) {
+          if (d >= checkIn && d < checkOut) {
+            addBookingBlock({
+              unitId,
+              stayDate: d,
+              isFree: false,
+              blockReason: 'DIRECT_RESERVATION',
+              reservationId: resId,
+            });
+          }
+        }
+      }
 
       const snapshots = solver.computeSellableInventory(stayDates, existingBookings);
 
-      const foHkMatrix = [
-        { unitId: 'UNIT-PAR-100', unitNumber: '100', foOccupancy: 'VACANT', hkCondition: 'INSPECTED', lockOffCoupled: true },
-        { unitId: 'UNIT-CH-100A', unitNumber: '100A', foOccupancy: 'VACANT', hkCondition: 'INSPECTED', lockOffCoupled: true },
-        { unitId: 'UNIT-CH-100B', unitNumber: '100B', foOccupancy: 'VACANT', hkCondition: 'INSPECTED', lockOffCoupled: true },
-        { unitId: 'UNIT-STD-101', unitNumber: '101', foOccupancy: 'VACANT', hkCondition: 'CLEAN', lockOffCoupled: false },
-        { unitId: 'UNIT-STD-102', unitNumber: '102', foOccupancy: 'OCCUPIED', hkCondition: 'DIRTY', lockOffCoupled: false },
-      ];
+      const seenMatrixUnitIds = new Set<string>();
+      const foHkMatrix: Array<{
+        unitId: string;
+        unitNumber: string;
+        foOccupancy: string;
+        hkCondition: string;
+        lockOffCoupled: boolean;
+        assignedReservationId?: string;
+        isOutOfOrder?: boolean;
+      }> = [];
+
+      for (const u of liveState.liveUnits.values()) {
+        if (!u.unitId || seenMatrixUnitIds.has(u.unitId)) continue;
+        seenMatrixUnitIds.add(u.unitId);
+        foHkMatrix.push({
+          unitId: u.unitId,
+          unitNumber: u.unitNumber,
+          foOccupancy: u.foOccupancyStatus,
+          hkCondition: u.hkConditionStatus,
+          lockOffCoupled: u.lockOffCoupled,
+          ...(u.assignedReservationId ? { assignedReservationId: u.assignedReservationId } : {}),
+          isOutOfOrder: u.isOutOfOrder,
+        });
+      }
+
+      const liveReservationsList = Array.from(liveState.liveReservations.values()).map((r) => ({ ...r }));
+      const coupledTreesCount = solver.getTrees().length || 1;
 
       const domainResult = {
         physicalUnitsCount: units.length,
         stayDates,
         sellableInventory: snapshots,
         foOccupancyTimesHkConditionMatrix: foHkMatrix,
-        lockOffCoupledTreesCount: 1,
+        lockOffCoupledTreesCount: coupledTreesCount,
+        reservations: liveReservationsList,
+        liveReservations: liveReservationsList,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         grid: snapshots,
+        reservations: liveReservationsList,
+        liveReservations: liveReservationsList,
         coupledFreeParentsCount: snapshots[0]?.coupledFreeParentTreesCount ?? 1,
         sellableParentSuitesCount: snapshots[0]?.sellableParentSuitesCount ?? 1,
         sellableChildACount: snapshots[0]?.sellableChildACount ?? 2,
@@ -279,41 +421,111 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   reservationCrs: {
     fetchReservation: (input, ctx) => {
       const reservationId = (input['reservationId'] as string) ?? 'RES-CRS-1001';
-      const pnr = (input['pnr'] as string) ?? `PNR-${reservationId.slice(-6).toUpperCase()}`;
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
 
-      const domainResult = {
+      const liveRes =
+        liveState.liveReservations.get(reservationId) ??
+        (resortDb.reservations.get(reservationId) as Record<string, unknown> | undefined);
+
+      const pnr =
+        (input['pnr'] as string) ??
+        (liveRes?.['pnr'] as string | undefined) ??
+        `PNR-${reservationId.slice(-6).toUpperCase()}`;
+
+      const guestFullName = String(
+        liveRes?.['guestFullName'] ??
+          liveRes?.['guestName'] ??
+          'Ayse Demir',
+      );
+      const checkInDate = String(
+        liveRes?.['checkInDate'] ??
+          liveRes?.['arrivalDate'] ??
+          '2026-12-01',
+      );
+      const checkOutDate = String(
+        liveRes?.['checkOutDate'] ??
+          liveRes?.['departureDate'] ??
+          '2026-12-05',
+      );
+      const status = String(
+        liveRes?.['status'] ??
+          liveRes?.['reservationStatus'] ??
+          'CONFIRMED',
+      );
+      const roomCategoryCode = String(
+        liveRes?.['roomCategoryCode'] ??
+          liveRes?.['categoryCode'] ??
+          liveRes?.['roomCategory'] ??
+          'STD_ROOM_A',
+      );
+      const wfStep5 = (liveRes?.['waterfall'] as Record<string, unknown> | undefined)?.['step5NetAccommodationBase'];
+      const netAccommodationAmount = String(
+        liveRes?.['netAccommodationAmount'] ??
+          (typeof wfStep5 === 'string' ? wfStep5.replace(/\s+TRY$/, '') : undefined) ??
+          liveRes?.['agreedNightlyRateTryString'] ??
+          liveRes?.['grossFolioTotal'] ??
+          '7200.00',
+      );
+
+      const domainResult: Record<string, unknown> = {
         pnr,
         reservationId,
+        guestFullName,
+        guestName: guestFullName,
         guestProfile: {
-          guestId: 'GST-9901',
-          fullName: 'Ayse Demir',
-          phone: '+905321112233',
+          guestId: (liveRes?.['guestId'] as string) ?? 'GST-9901',
+          fullName: guestFullName,
+          phone: (liveRes?.['phone'] as string) ?? '+905321112233',
+          ...(liveRes?.['tcknOrPassport'] ? { tcknOrPassport: liveRes['tcknOrPassport'] } : {}),
         },
-        categoryCode: 'STD_ROOM_A',
-        arrivalDate: '2026-12-01',
-        departureDate: '2026-12-05',
-        adultCount: 2,
+        categoryCode: roomCategoryCode,
+        roomCategoryCode,
+        arrivalDate: checkInDate,
+        checkInDate,
+        departureDate: checkOutDate,
+        checkOutDate,
+        adultCount: (liveRes?.['adultCount'] as number) ?? 2,
         childrenCount: 1,
         evaluatedChildrenAgeMonths: [84], // 7 years = 84 months (<= 215m child tier)
         guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
-        reservationStatus: 'CONFIRMED',
-        ratePlanCode: 'BAR_DIRECT',
+        reservationStatus: status,
+        status,
+        ratePlanCode: (liveRes?.['ratePlanCode'] as string) ?? 'BAR_DIRECT',
+        netAccommodationAmount,
+        ...(liveRes?.['assignedUnitId'] ? { assignedUnitId: liveRes['assignedUnitId'] } : {}),
+        ...(liveRes?.['tcknOrPassport'] ? { tcknOrPassport: liveRes['tcknOrPassport'] } : {}),
+        ...(liveRes?.['vipTier'] ? { vipTier: liveRes['vipTier'] } : {}),
+        ...(liveRes?.['sharers'] ? { sharers: liveRes['sharers'] } : {}),
+        ...(liveRes?.['routingRule'] ? { routingRule: liveRes['routingRule'] } : {}),
+        ...(liveRes?.['specialTrace'] ? { specialTrace: liveRes['specialTrace'] } : {}),
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         pnr,
         reservationId,
+        guestFullName,
+        guestName: guestFullName,
+        checkInDate,
+        arrivalDate: checkInDate,
+        checkOutDate,
+        departureDate: checkOutDate,
+        roomCategoryCode,
+        categoryCode: roomCategoryCode,
+        netAccommodationAmount,
         guaranteeStatus: 'CREDIT_CARD_GUARANTEED',
-        reservationStatus: 'CONFIRMED',
+        reservationStatus: status,
+        status,
       });
     },
 
     createReservationBooking: (input, ctx) => {
       const pnr = `PNR-${randomUUID().slice(0, 8).toUpperCase()}`;
-      const reservationId = `RES-${Date.now().toString().slice(-6)}`;
-      const arrivalDate = (input['arrivalDate'] as string) ?? '2026-12-01';
-      const departureDate = (input['departureDate'] as string) ?? '2026-12-05';
-      const adultCount = Number(input['adultCount'] ?? 2);
+      const reservationId = (input['reservationId'] as string) ?? `RES-${Date.now().toString().slice(-6)}`;
+      const arrivalDate = (input['arrivalDate'] as string) ?? (input['checkInDate'] as string) ?? '2026-12-01';
+      const departureDate = (input['departureDate'] as string) ?? (input['checkOutDate'] as string) ?? '2026-12-05';
+      const adultCount = parseInt(String(input['adultCount'] ?? 2), 10) || 2;
       const childBirthDates = (input['childBirthDates'] as string[]) ?? ['2018-06-15'];
 
       // Evaluate completed-month age
@@ -1010,7 +1222,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     retryFailedOutboxVoucher: (input, ctx) => {
       const rawExtRef = (input['panopteshExtRefUid'] as string) ?? randomUUID();
       const rawAuxil = (input['auxilCode'] as string) ?? 'HOTEL_VUK';
-      const existingRef = Number(input['existingLogicalRef'] ?? 0);
+      const existingRef = parseInt(String(input['existingLogicalRef'] ?? 0), 10) || 0;
 
       const dispatchResult = buildLogoRestPayloadAndDeduplicate(
         {
@@ -1360,7 +1572,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     closeAdisyonCheckToFolio: (input, ctx) => {
       const checkId = (input['checkId'] as string) ?? 'CHK-001';
-      const covers = Number(input['covers'] ?? 3);
+      const covers = parseInt(String(input['covers'] ?? 3), 10) || 3;
       const checkMoney = safeMoney(input['chargeMoney'] ?? input['amountTry'] ?? '900.00');
 
       // Hamilton-Hare largest-remainder kuruş allocation across covers
@@ -2361,6 +2573,7 @@ export const COMMON_PROCEDURE_ALIASES: Partial<
   pmsTapeChart: {
     assignRoom: 'assignRoomAndEncodeKey',
     assignRoomAndEncodeKey: 'assignRoomAllocation',
+    moveOrResizeTapeChartReservation: 'assignRoomAllocation',
   },
   folioBilling: {
     splitTransferWindow: 'splitTransferFolioLine',

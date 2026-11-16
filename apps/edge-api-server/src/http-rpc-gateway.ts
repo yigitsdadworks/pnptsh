@@ -104,6 +104,7 @@ import {
 } from './state/stateful-resort-database.js';
 import {
   getRouterStateSynchronizer,
+  synchronizeRouterExecutionWithLiveState,
   type StatefulRouterSynchronizer,
 } from './state/router-state-synchronizer.js';
 import {
@@ -1310,6 +1311,18 @@ export class EdgeHttpRpcGateway {
     this.wanPartitionActive = active;
   }
 
+  public broadcastSseEvent(
+    eventName: string,
+    payload: unknown,
+    topic = 'god-view-telemetry',
+  ): string {
+    const eventId = this.sseHub.publish(topic, eventName, payload);
+    if (topic !== 'all') {
+      this.sseHub.publish('all', eventName, payload);
+    }
+    return eventId;
+  }
+
   async handleRequest(req: HttpRpcGatewayRequest): Promise<HttpRpcGatewayResponse> {
     return this.handleRpcRequest(req);
   }
@@ -2178,6 +2191,15 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
+    // 5f. /pms/* or /api/pms/* PMS Convenience Endpoints
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/pms/') || path.startsWith('/api/pms/')) {
+      const prefix = path.startsWith('/api/pms/') ? '/api/pms/' : '/pms/';
+      const pmsRoute = path.slice(prefix.length);
+      return this.handlePmsConvenienceRoute(pmsRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
     // 6. /rpc or /api/rpc RPC Dispatcher
     // -------------------------------------------------------------------------
     if (path === '/rpc' || path === '/api/rpc') {
@@ -2348,6 +2370,363 @@ export class EdgeHttpRpcGateway {
           body: {
             error: 'PERSISTENCE_ROUTE_NOT_FOUND',
             message: `Persistence route '/persistence/${persistenceRoute}' is not registered`,
+          },
+        };
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // PMS Convenience Endpoints (/api/pms/tape-chart-move, /api/pms/folio-split-transfer, /api/pms/guest-profile-update)
+  // ---------------------------------------------------------------------------
+  private async handlePmsConvenienceRoute(
+    pmsRoute: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
+        ? body['tenantId'].trim()
+        : undefined);
+
+    if (!tenantId && queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+    }
+
+    const effectiveTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
+
+    const resolveUnitHelper = (rawUnit: string) => {
+      const direct = synchronizer.state.units.get(rawUnit);
+      if (direct) return direct;
+      const candidates = [
+        `UNIT-STD-${rawUnit}`,
+        `UNIT-PAR-${rawUnit}`,
+        `UNIT-CH-${rawUnit}`,
+        `ROOM-${rawUnit}`,
+        rawUnit.replace(/^ROOM-/, ''),
+        rawUnit.replace(/^UNIT-(?:STD|PAR|CH)-/, ''),
+      ];
+      for (const c of candidates) {
+        const found = synchronizer.state.units.get(c);
+        if (found) return found;
+      }
+      for (const u of synchronizer.state.units.values()) {
+        if (u.unitId === rawUnit || u.unitNumber === rawUnit) {
+          return u;
+        }
+      }
+      return undefined;
+    };
+
+    switch (pmsRoute) {
+      case 'tape-chart-move': {
+        const reservationId = String(body['reservationId'] ?? 'RES-901');
+        const rawTargetUnit =
+          typeof body['targetUnitId'] === 'string' && body['targetUnitId'].trim().length > 0
+            ? body['targetUnitId'].trim()
+            : typeof body['unitId'] === 'string' && body['unitId'].trim().length > 0
+              ? body['unitId'].trim()
+              : typeof body['toUnitId'] === 'string' && body['toUnitId'].trim().length > 0
+                ? body['toUnitId'].trim()
+                : typeof body['roomNumber'] === 'string' && body['roomNumber'].trim().length > 0
+                  ? body['roomNumber'].trim()
+                  : undefined;
+
+        const checkInDate =
+          typeof body['checkInDate'] === 'string'
+            ? body['checkInDate']
+            : typeof body['arrivalDate'] === 'string'
+              ? body['arrivalDate']
+              : undefined;
+        const checkOutDate =
+          typeof body['checkOutDate'] === 'string'
+            ? body['checkOutDate']
+            : typeof body['departureDate'] === 'string'
+              ? body['departureDate']
+              : undefined;
+
+        const existingRes = synchronizer.state.liveReservations.get(reservationId);
+        const effectiveTargetRaw =
+          rawTargetUnit ??
+          (typeof existingRes?.['assignedUnitId'] === 'string'
+            ? existingRes['assignedUnitId']
+            : 'UNIT-STD-101');
+        const targetUnit = resolveUnitHelper(effectiveTargetRaw);
+        const resolvedUnitId = targetUnit?.unitId ?? effectiveTargetRaw;
+
+        if (targetUnit) {
+          // 1. Out-of-Order (OOO) Guard
+          if (
+            targetUnit.isOutOfOrder ||
+            targetUnit.foOccupancyStatus === 'OUT_OF_ORDER' ||
+            targetUnit.foOccupancyStatus === 'OOO' ||
+            targetUnit.hkConditionStatus === 'OUT_OF_ORDER'
+          ) {
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                status: 'CONFLICT_REJECTED',
+                error: 'UNIT_OUT_OF_ORDER',
+                reason: `Unit ${targetUnit.unitId} (${targetUnit.unitNumber}) is OUT_OF_ORDER (OOO) and cannot accept reservations.`,
+              },
+            };
+          }
+
+          // 2. Direct Lock-Off DAG status guard (LOCKED_BY_PARENT / LOCKED_BY_CHILD)
+          if (
+            (targetUnit.foOccupancyStatus === 'LOCKED_BY_PARENT' ||
+              targetUnit.foOccupancyStatus === 'LOCKED_BY_CHILD' ||
+              targetUnit.lockOffStatus === 'LOCKED_BY_PARENT' ||
+              targetUnit.lockOffStatus === 'LOCKED_BY_CHILD') &&
+            targetUnit.assignedReservationId !== reservationId
+          ) {
+            const lockType =
+              targetUnit.lockOffStatus ?? targetUnit.foOccupancyStatus;
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                status: 'CONFLICT_REJECTED',
+                error: 'LOCK_OFF_DAG_CONFLICT',
+                reason: `Unit ${targetUnit.unitId} (${targetUnit.unitNumber}) is ${lockType} in the Lock-Off DAG.`,
+              },
+            };
+          }
+
+          // 3. Parent occupied/reserved by another reservation -> Child is LOCKED_BY_PARENT
+          const parentId =
+            targetUnit.parentUnitId ??
+            (targetUnit.unitId === 'UNIT-CH-100A' || targetUnit.unitId === 'UNIT-CH-100B'
+              ? 'UNIT-PAR-100'
+              : undefined);
+          if (parentId) {
+            const parentUnit = resolveUnitHelper(parentId);
+            if (
+              parentUnit &&
+              (parentUnit.foOccupancyStatus === 'OCCUPIED' ||
+                parentUnit.foOccupancyStatus === 'RESERVED') &&
+              parentUnit.assignedReservationId &&
+              parentUnit.assignedReservationId !== reservationId
+            ) {
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  status: 'CONFLICT_REJECTED',
+                  error: 'LOCK_OFF_DAG_CONFLICT',
+                  reason: `Child unit ${targetUnit.unitId} is LOCKED_BY_PARENT (${parentUnit.unitId} occupied by ${parentUnit.assignedReservationId}).`,
+                },
+              };
+            }
+          }
+
+          // 4. Child occupied/reserved by another reservation -> Parent is LOCKED_BY_CHILD
+          const childIds =
+            targetUnit.childUnitIds && targetUnit.childUnitIds.length > 0
+              ? targetUnit.childUnitIds
+              : targetUnit.unitId === 'UNIT-PAR-100'
+                ? ['UNIT-CH-100A', 'UNIT-CH-100B']
+                : [];
+          for (const cId of childIds) {
+            const childUnit = resolveUnitHelper(cId);
+            if (
+              childUnit &&
+              (childUnit.foOccupancyStatus === 'OCCUPIED' ||
+                childUnit.foOccupancyStatus === 'RESERVED') &&
+              childUnit.assignedReservationId &&
+              childUnit.assignedReservationId !== reservationId
+            ) {
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  status: 'CONFLICT_REJECTED',
+                  error: 'LOCK_OFF_DAG_CONFLICT',
+                  reason: `Parent unit ${targetUnit.unitId} is LOCKED_BY_CHILD (${childUnit.unitId} occupied by ${childUnit.assignedReservationId}).`,
+                },
+              };
+            }
+          }
+        }
+
+        const syncOut = synchronizeRouterExecutionWithLiveState(
+          effectiveTenantId,
+          'pmsTapeChart',
+          'moveOrResizeTapeChartReservation',
+          {
+            ...body,
+            tenantId: effectiveTenantId,
+            reservationId,
+            targetUnitId: resolvedUnitId,
+            unitId: resolvedUnitId,
+            ...(checkInDate ? { checkInDate } : {}),
+            ...(checkOutDate ? { checkOutDate } : {}),
+          },
+          {},
+        );
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const updatedRes = synchronizer.state.liveReservations.get(reservationId);
+        const updatedUnit = resolveUnitHelper(resolvedUnitId);
+        const seenIds = new Set<string>();
+        const unitsList = Array.from(synchronizer.state.units.values())
+          .filter((u) => {
+            if (!u.unitId || seenIds.has(u.unitId)) return false;
+            seenIds.add(u.unitId);
+            return true;
+          })
+          .map((u) => ({ ...u }));
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          reservationId,
+          targetUnitId: resolvedUnitId,
+          checkInDate: updatedRes?.['checkInDate'] ?? checkInDate,
+          checkOutDate: updatedRes?.['checkOutDate'] ?? checkOutDate,
+          reservation: updatedRes ? { ...updatedRes } : undefined,
+          unit: updatedUnit ? { ...updatedUnit } : undefined,
+          units: unitsList,
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('PMS_TAPE_CHART_MOVED', ssePayload);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ...ssePayload,
+            syncResult: syncOut,
+          },
+        };
+      }
+
+      case 'folio-split-transfer': {
+        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const sourceWindowNumber =
+          parseInt(
+            String(body['sourceWindowNumber'] ?? body['sourceWindow'] ?? body['fromWindow'] ?? 1),
+            10,
+          ) || 1;
+        const targetWindowNumber =
+          parseInt(
+            String(body['targetWindowNumber'] ?? body['targetWindow'] ?? body['toWindow'] ?? 2),
+            10,
+          ) || 2;
+        const rawSplitPct = body['splitPercent'] ?? body['splitRatioPercent'];
+        const splitPercent =
+          rawSplitPct !== undefined ? parseInt(String(rawSplitPct), 10) || 50 : undefined;
+
+        const syncOut = synchronizeRouterExecutionWithLiveState(
+          effectiveTenantId,
+          'folioBilling',
+          'splitTransferFolioLine',
+          {
+            ...body,
+            tenantId: effectiveTenantId,
+            folioId,
+            actionType: 'SPLIT_TRANSFER',
+            sourceWindowNumber,
+            targetWindowNumber,
+            ...(splitPercent !== undefined ? { splitPercent } : {}),
+          },
+          {},
+        );
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const folio = synchronizer.state.liveFolios.get(folioId);
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          folioId,
+          sourceWindowNumber,
+          targetWindowNumber,
+          splitRatioPercent: syncOut['splitRatioPercent'] ?? splitPercent ?? 100,
+          transferredAmountTry: syncOut['transferredAmountTry'],
+          totalFolioBalanceTry:
+            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
+          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
+          windows: folio ? folio.windows.map((w) => ({ ...w })) : syncOut['windows'],
+          lineItems: folio ? [...folio.lineItems] : [],
+          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
+      case 'guest-profile-update': {
+        const reservationId = String(body['reservationId'] ?? 'RES-901');
+        const syncOut = synchronizeRouterExecutionWithLiveState(
+          effectiveTenantId,
+          'reservationCrs',
+          'updateGuestProfile',
+          {
+            ...body,
+            tenantId: effectiveTenantId,
+            actionType: 'GUEST_PROFILE_UPDATE',
+            reservationId,
+          },
+          {},
+        );
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const updatedRes = synchronizer.state.liveReservations.get(reservationId);
+        const updatedArrival = synchronizer.state.arrivals.find(
+          (a) => a['reservationId'] === reservationId,
+        );
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          reservationId,
+          reservation: updatedRes ? { ...updatedRes } : syncOut['updatedReservation'],
+          arrival: updatedArrival ? { ...updatedArrival } : undefined,
+          arrivals: [...synchronizer.state.arrivals],
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload);
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
+      default:
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'PMS_ROUTE_NOT_FOUND',
+            message: `PMS route '/api/pms/${pmsRoute}' is not registered`,
           },
         };
     }
