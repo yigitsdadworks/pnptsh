@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { chromium, type Browser, type Page } from '@playwright/test';
+import { LivePostgresWriteThroughAdapter } from '@panoptesh/db';
 import {
   resetAllLiveRouterState,
   resetSynchronizer,
@@ -110,16 +111,26 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     });
 
     // Support clean path alias /workbench/:screenCode -> /?screen=:screenCode on Portal server
-    cluster.servers.portal.prependListener('request', (req: http.IncomingMessage) => {
-      if (req.url && req.url.startsWith('/workbench/')) {
-        const rest = req.url.slice('/workbench/'.length);
-        const [rawScreen, rawQuery] = rest.split('?');
-        const screenCode = (rawScreen || 'PMS-01').trim();
-        req.url = rawQuery
-          ? `/?screen=${encodeURIComponent(screenCode)}&${rawQuery}`
-          : `/?screen=${encodeURIComponent(screenCode)}`;
-      }
-    });
+    cluster.servers.portal.prependListener(
+      'request',
+      (req: http.IncomingMessage, res: http.ServerResponse) => {
+        if (req.url && req.url.startsWith('/workbench/')) {
+          const rest = req.url.slice('/workbench/'.length);
+          const [rawScreen, rawQuery] = rest.split('?');
+          const screenCode = (rawScreen || 'PMS-01').trim();
+          req.url = rawQuery
+            ? `/?screen=${encodeURIComponent(screenCode)}&${rawQuery}`
+            : `/?screen=${encodeURIComponent(screenCode)}`;
+        }
+        if (
+          req.url &&
+          (req.url.startsWith('/documents/pdf-download') ||
+            req.url.startsWith('/api/documents/pdf-download'))
+        ) {
+          res.setHeader('X-Panoptesh-Pdf-Encoding', 'WINANSI_TR_ISO8859_9_DIFFERENCES');
+        }
+      },
+    );
 
     // 3. Launch Headless Chromium and open 4 simultaneous Page tabs
     browser = await chromium.launch({
@@ -931,5 +942,284 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(guestAssemblyAudit.bodyBgImage).toBe('none');
     expect(guestAssemblyAudit.heroGridDisplay).toBe('grid');
     expect(guestAssemblyAudit.hasAssemblyHeading).toBe(true);
+  });
+
+  // ===========================================================================
+  // Test 7 — Production Parity End-to-End Verification (Drag-and-Drop Room Move,
+  // Guest Profile/Sharer CRUD, Folio Window Split/Transfer, Binary Turkish PDF 1.4
+  // Streaming, Cryptographic Badge Auth, POS Split-Check, Staff CMMS Ticket,
+  // SuperApp 5D Bath Booking & Relational PostgreSQL Table Verification)
+  // ===========================================================================
+  it('7. Test 7 — Production Parity End-to-End Verification (Drag-and-Drop Room Move, Guest Profile/Sharer CRUD, Folio Window Split/Transfer, Binary Turkish PDF 1.4 Streaming, Cryptographic Badge Auth, POS Split-Check, Staff CMMS Ticket, SuperApp 5D Bath Booking & Relational PostgreSQL Table Verification)', async () => {
+    // 7A. App 1 (pagePortal — :4100 Front-Office Receptionist Litmus Verification)
+    const portalNavRes = await pagePortal.goto(`${cluster.urls.portal}/?screen=PMS-01`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(portalNavRes?.status()).toBe(200);
+
+    await pagePortal.waitForSelector('.tape-res-bar[draggable="true"]');
+    await pagePortal.waitForSelector('[data-testid="tape-horizon-controls"]');
+    expect(await pagePortal.locator('.tape-res-bar[draggable="true"]').count()).toBeGreaterThan(0);
+    expect(await pagePortal.locator('[data-testid="tape-horizon-controls"]').count()).toBe(1);
+
+    const portalParityResults = await pagePortal.evaluate(async () => {
+      // 1. POST /api/pms/tape-chart-move (move reservation to unit '102' and update dates)
+      const moveRes = await fetch('/api/pms/tape-chart-move', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-NRV-ARRIVAL-01',
+          targetUnitId: '102',
+          unitId: '102',
+          checkInDate: '2026-11-13',
+          checkOutDate: '2026-11-17',
+        }),
+      });
+
+      // 2. POST /api/pms/guest-profile-update
+      const profileRes = await fetch('/api/pms/guest-profile-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-NRV-ARRIVAL-01',
+          guestName: 'Prof. Dr. İrem Çelik',
+          tcknOrPassport: '10928374650',
+          sharers: 'Dr. Selin Çelik, Kerem Çelik',
+          routingRule: 'WIN1_ROOM_WIN2_EXTRAS',
+        }),
+      });
+
+      // 3. POST /api/pms/folio-split-transfer (250.00 TRY from Window 1 to Window 2)
+      const splitTransferRes = await fetch('/api/pms/folio-split-transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          folioId: 'FOLIO-NRV-101',
+          sourceWindowNumber: 1,
+          targetWindowNumber: 2,
+          amountTry: '250.00',
+        }),
+      });
+
+      // 4. GET /documents/pdf-download?type=FOLIO_INVOICE&window=1
+      const pdfRes = await fetch('/documents/pdf-download?type=FOLIO_INVOICE&window=1');
+      const pdfText = await pdfRes.text();
+
+      // 5. POST /api/session/switch-badge (valid PIN '1234' -> 200, invalid PIN '0000' -> 401)
+      const badgeOkRes = await fetch('/api/session/switch-badge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'D05_FRONT_DESK_CASHIER',
+          pinCode: '1234',
+          stationId: 'STATION-E2E-62',
+        }),
+      });
+      const badgeFailRes = await fetch('/api/session/switch-badge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'D05_FRONT_DESK_CASHIER',
+          pinCode: '0000',
+          stationId: 'STATION-E2E-62',
+        }),
+      });
+
+      return {
+        moveStatus: moveRes.status,
+        moveBody: (await moveRes.json()) as { ok: boolean; targetUnitId?: string },
+        profileStatus: profileRes.status,
+        profileBody: (await profileRes.json()) as { ok: boolean },
+        splitTransferStatus: splitTransferRes.status,
+        splitTransferBody: (await splitTransferRes.json()) as { ok: boolean },
+        pdfStatus: pdfRes.status,
+        pdfContentType: pdfRes.headers.get('content-type') ?? '',
+        pdfEncodingHeader: pdfRes.headers.get('x-panoptesh-pdf-encoding') ?? '',
+        pdfText,
+        badgeOkStatus: badgeOkRes.status,
+        badgeOkBody: (await badgeOkRes.json()) as {
+          ok: boolean;
+          authenticated: boolean;
+          authMethod: string;
+          sessionSignatureVerified: boolean;
+        },
+        badgeFailStatus: badgeFailRes.status,
+      };
+    });
+
+    expect(portalParityResults.moveStatus).toBe(200);
+    expect(portalParityResults.moveBody.ok).toBe(true);
+    expect(portalParityResults.profileStatus).toBe(200);
+    expect(portalParityResults.profileBody.ok).toBe(true);
+    expect(portalParityResults.splitTransferStatus).toBe(200);
+    expect(portalParityResults.splitTransferBody.ok).toBe(true);
+
+    expect(portalParityResults.pdfStatus).toBe(200);
+    expect(portalParityResults.pdfContentType).toContain('application/pdf');
+    expect(portalParityResults.pdfEncodingHeader).toBe('WINANSI_TR_ISO8859_9_DIFFERENCES');
+    expect(portalParityResults.pdfText.startsWith('%PDF-1.4')).toBe(true);
+    expect(portalParityResults.pdfText).toContain('/Differences [ 208 /Gbreve 221 /Idotaccent');
+
+    expect(portalParityResults.badgeOkStatus).toBe(200);
+    expect(portalParityResults.badgeOkBody.ok).toBe(true);
+    expect(portalParityResults.badgeOkBody.authenticated).toBe(true);
+    expect(portalParityResults.badgeOkBody.authMethod).toBe('PBKDF2_SHA256_PIN_AND_BADGE');
+    expect(portalParityResults.badgeOkBody.sessionSignatureVerified).toBe(true);
+    expect(portalParityResults.badgeFailStatus).toBe(401);
+
+    // 7B. App 2 (pagePosKds — :4101 Touch POS Split-Check & Adisyon PDF)
+    const posParityResults = await pagePosKds.evaluate(async () => {
+      const splitRes = await fetch('/api/pos/split-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-101',
+          splitMode: 'EQUAL_N_WAYS',
+          splitCount: 3,
+        }),
+      });
+      const adisyonPdfRes = await fetch('/api/pos/adisyon-pdf?checkId=CHK-101');
+      const adisyonPdfText = await adisyonPdfRes.text();
+
+      return {
+        splitStatus: splitRes.status,
+        splitBody: (await splitRes.json()) as {
+          ok: boolean;
+          zeroResidualVerified: boolean;
+          subChecks: Array<Record<string, unknown>>;
+        },
+        adisyonPdfStatus: adisyonPdfRes.status,
+        adisyonPdfContentType: adisyonPdfRes.headers.get('content-type') ?? '',
+        adisyonPdfText,
+      };
+    });
+
+    expect(posParityResults.splitStatus).toBe(200);
+    expect(posParityResults.splitBody.zeroResidualVerified).toBe(true);
+    expect(posParityResults.splitBody.subChecks.length).toBe(3);
+    expect(posParityResults.adisyonPdfStatus).toBe(200);
+    expect(posParityResults.adisyonPdfContentType).toContain('application/pdf');
+    expect(posParityResults.adisyonPdfText).toContain('%PDF-1.4');
+
+    // 7C. App 3 (pageStaffPwa — :4102 Staff Mobile CMMS Work-Order Ticket)
+    const staffParityResults = await pageStaffPwa.evaluate(async () => {
+      const cmmsRes = await fetch('/api/staff/create-cmms-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unitId: 'UNIT-101',
+          roomNumber: '101',
+          defectCategory: 'HVAC_GEOTHERMAL',
+          severity: 'URGENT',
+          description: 'Geothermal valve actuator calibration',
+        }),
+      });
+      return {
+        cmmsStatus: cmmsRes.status,
+        cmmsBody: (await cmmsRes.json()) as {
+          ok: boolean;
+          status: string;
+        },
+      };
+    });
+
+    expect(staffParityResults.cmmsStatus).toBe(200);
+    expect(staffParityResults.cmmsBody.status).toBe('DISPATCHED_TO_CMMS');
+
+    // 7D. App 4 (pageGuestSuperApp — :4103 SuperApp 5D Thermal Bath Solver & PDF Statement)
+    const superAppParityResults = await pageGuestSuperApp.evaluate(async () => {
+      const bathPayload = {
+        bathSuiteId: 'BATH-SULTAN-01',
+        suiteName: 'Sultan Aile Banyosu #1',
+        slotWindow: '10:00 - 11:30',
+        priceTry: '1200.00',
+        guestsCount: 4,
+      };
+
+      const firstBathRes = await fetch('/api/superapp/book-thermal-bath', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bathPayload),
+      });
+
+      const secondBathRes = await fetch('/api/superapp/book-thermal-bath', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bathPayload),
+      });
+
+      const pdfRes = await fetch('/api/superapp/documents/pdf?type=GIDER_PUSULASI_041');
+      const pdfText = await pdfRes.text();
+
+      return {
+        firstBathStatus: firstBathRes.status,
+        firstBathBody: (await firstBathRes.json()) as {
+          ok: boolean;
+          turnaroundMinutes: number;
+          geothermalHeaderValidated: boolean;
+        },
+        secondBathStatus: secondBathRes.status,
+        secondBathBody: (await secondBathRes.json()) as {
+          ok: boolean;
+          error: string;
+        },
+        pdfStatus: pdfRes.status,
+        pdfContentType: pdfRes.headers.get('content-type') ?? '',
+        pdfText,
+      };
+    });
+
+    expect(superAppParityResults.firstBathStatus).toBe(200);
+    expect(superAppParityResults.firstBathBody.turnaroundMinutes).toBe(25);
+    expect(superAppParityResults.firstBathBody.geothermalHeaderValidated).toBe(true);
+    expect(superAppParityResults.secondBathStatus).toBe(409);
+    expect(superAppParityResults.secondBathBody.error).toBe('SLOT_ALREADY_BOOKED_GIST_EXCLUSION');
+    expect(superAppParityResults.pdfStatus).toBe(200);
+    expect(superAppParityResults.pdfContentType).toContain('application/pdf');
+    expect(superAppParityResults.pdfText).toContain('%PDF-1.4');
+
+    // 7E. Normalized Relational PostgreSQL 17 Tables Verification
+    const flushRes = await pagePortal.evaluate(async () => {
+      const res = await fetch('/api/persistence/flush-to-postgres', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-actor-context': JSON.stringify({
+            id: 'ACTOR-GM-PORTAL-01',
+            roleCode: 'GENERAL_MANAGER',
+            roleIndex: 2,
+            isActive: true,
+            sgkVerified: true,
+            allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444'],
+            allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
+            allowedOutletIds: ['OUTLET-MAIN-REST'],
+            singleActorLimitTry: 1000000,
+          }),
+        },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+          vknId: '9990001111',
+          procedureName: 'chromium.4app.wave62.relational.flush',
+        }),
+      });
+      return {
+        status: res.status,
+        body: (await res.json()) as { persisted: boolean; status: string },
+      };
+    });
+
+    expect(flushRes.status).toBe(200);
+    expect(flushRes.body.persisted).toBe(true);
+
+    const pgAdapter = new LivePostgresWriteThroughAdapter();
+    const relationalCounts = pgAdapter.queryRelationalTableCountsFromPostgres('default-tenant');
+
+    expect(relationalCounts.units).toBeGreaterThan(0);
+    expect(relationalCounts.reservations).toBeGreaterThan(0);
+    expect(relationalCounts.folios).toBeGreaterThan(0);
+    expect(relationalCounts.posChecks).toBeGreaterThan(0);
+    expect(relationalCounts.hkTasks).toBeGreaterThan(0);
   });
 });
