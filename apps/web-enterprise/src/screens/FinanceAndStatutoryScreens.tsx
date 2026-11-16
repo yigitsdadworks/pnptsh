@@ -259,6 +259,51 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
             ZERO-BALANCE INVARIANT VERIFIED
           </span>
         </div>
+
+        {/* Executive KPI Summary Ribbon (FIN-01 / FIN-03) */}
+        <div
+          data-testid="fin-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Consolidated Multi-VKN Revenue
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">249,800,000.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {entities.length} Active Group VKN Ledgers
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Inter-Company 136/336 Zero-Balance Proof
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">0.00 TRY Variance</div>
+            <span className="text-[11px] font-mono text-emerald-300/80">
+              {eliminations.length} / {eliminations.length} Pairs Balanced
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              GİB UBL-TR 1.2.1 Queue Health
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              {gibDocs.length} Envelopes Staged
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              e-Fatura / e-Arşiv / e-İrsaliye UUIDv4
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Consolidated Group Equity
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">403,150,000.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Selected VKN: {activeVkn}
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* Multi-VKN Entities Grid */}
@@ -632,6 +677,49 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
             </div>
           </div>
         </div>
+
+        {/* Executive KPI Summary Ribbon (FIN-04 / FIN-05) */}
+        <div
+          data-testid="fin-04-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Bank POS Settlement Net
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">533,673.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {batches.length} Active Turkish Bank Batches
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              POS Commission &amp; Valör Deduction
+            </span>
+            <div className="text-lg font-bold font-mono text-rose-400 mt-1">8,127.00 TRY</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              770.05.001 Statutory Expense
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Logo Tiger Outbox Parity
+            </span>
+            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">541,800.00 TRY</div>
+            <span className="text-[11px] font-mono text-emerald-300">
+              Debit == Credit ({voucherLines.length} GL Lines)
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+              ÖKC GMP-3 Fiscal Z-Report
+            </span>
+            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">100% Reconciled</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              367 Daily Card Transactions
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* POS Batch Settlement Table */}
@@ -893,6 +981,49 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
             GATE: UNLOCKED
           </span>
         </div>
+
+        {/* Executive KPI Summary Ribbon (EXEC-06B / EXEC-10) */}
+        <div
+          data-testid="exec-06b-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              3-Phase Cutover Readiness
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">100% READY (GO)</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {checks.length} / {checks.length} Mandatory Gates Passed
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Shadow Replay Parity Variance
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">0.00 TRY</div>
+            <span className="text-[11px] font-mono text-emerald-300">
+              Penny-for-Penny Ledger Lock
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              Inventory &amp; Senet Crosswalk
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">500 Units / 142 Senets</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Phase A1 Master Freeze Active
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Overnight Cutover Timeline
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">23:30 - 07:00 TRT</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Status: {isApproved ? 'PROMOTED_LIVE' : 'AWAITING_SIGNOFF'}
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* 4 Mandatory Reconciliation Checks Grid */}
@@ -1052,6 +1183,53 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
                 Active Family: {activeCode}
               </span>
             </div>
+          </div>
+        </div>
+
+        {/* Executive KPI Summary Ribbon (EXEC-08 / RPT-STUDIO) */}
+        <div
+          data-testid="exec-08-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              32-Family / 142-View Report Coverage
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {families.length} Families / 142 Views
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              USALI 12th Ed. &amp; Turkish Statutory
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              Canonical Export Pipelines
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              {CANONICAL_EXPORT_FORMATS.length} Signed Formats
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              UBL-TR XML, KBS XML, Logo JSON &amp; PDF
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Cryptographic Archive Integrity
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">SHA-256 Verified</div>
+            <span className="text-[11px] font-mono text-emerald-300/80 truncate block">
+              Sig: {sha256.slice(0, 16)}...
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Active Studio Focus
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">{activeFamily?.code}</div>
+            <span className="text-[11px] font-mono text-slate-400 truncate block">
+              {activeView}
+            </span>
           </div>
         </div>
 

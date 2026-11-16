@@ -688,4 +688,142 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     };
     expect(restoredLiveState.reservations['RES-NRV-ARRIVAL-01']?.status).toBe('CHECKED_IN');
   });
+
+  // ===========================================================================
+  // Test 5 — Multi-App Computed CSS Layout, 2D ElektraWeb/Amadeus Tape Chart &
+  // Interactive Client Runtime (window.PanopteshUI) Verification Across All 4 Ports
+  // ===========================================================================
+  it('5. Test 5 — Multi-App Computed CSS Layout, 2D ElektraWeb/Amadeus Tape Chart & Interactive Client Runtime (window.PanopteshUI) Verification Across All 4 Ports (:4100–:4103)', async () => {
+    // 1. App 1 (pagePortal — Enterprise PMS & ERP :4100)
+    const portalNavRes = await pagePortal.goto(`${cluster.urls.portal}/?screen=PMS-01`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(portalNavRes?.status()).toBe(200);
+
+    await pagePortal.waitForSelector('[data-testid="pms-01-blokaj-timeline-grid"]');
+    expect(
+      await pagePortal.locator('[data-testid="pms-01-blokaj-timeline-grid"]').isVisible(),
+    ).toBe(true);
+    expect(await pagePortal.locator('[data-testid="room-rack-grid"]').isVisible()).toBe(true);
+
+    const portalStylesAndRuntime = await pagePortal.evaluate(() => {
+      const rackSection = document.querySelector('[data-testid="room-rack-grid"]');
+      const rackGrid =
+        document.querySelector('[data-testid="room-rack-grid"] .room-grid') ?? rackSection;
+      const unitCard = document.querySelector('.unit-card');
+      const timelineTable = document.querySelector('.tape-timeline-table');
+      const resBar = document.querySelector('.tape-res-bar');
+      const ui = (window as unknown as { PanopteshUI?: Record<string, unknown> }).PanopteshUI;
+
+      return {
+        rackGridDisplay: rackGrid ? window.getComputedStyle(rackGrid).display : null,
+        unitCardBorderRadius: unitCard ? window.getComputedStyle(unitCard).borderRadius : '0px',
+        timelineTableTag: timelineTable?.tagName.toLowerCase() ?? null,
+        hasResBar: Boolean(resBar),
+        panopteshUiType: typeof ui,
+        openRoomModalType: typeof ui?.openRoomModal,
+        toastType: typeof ui?.toast,
+        closeModalType: typeof ui?.closeModal,
+        hasQuickLaunchRibbon: Boolean(
+          document.querySelector('[data-testid="portal-quick-launch-ribbon"]'),
+        ),
+        hasWorkbenchDrawer: Boolean(
+          document.querySelector('[data-testid="portal-workbench-drawer"]'),
+        ),
+      };
+    });
+
+    expect(portalStylesAndRuntime.rackGridDisplay).toBe('grid');
+    expect(portalStylesAndRuntime.unitCardBorderRadius).not.toBe('0px');
+    expect(portalStylesAndRuntime.timelineTableTag).toBe('table');
+    expect(portalStylesAndRuntime.hasResBar).toBe(true);
+    expect(portalStylesAndRuntime.panopteshUiType).toBe('object');
+    expect(portalStylesAndRuntime.openRoomModalType).toBe('function');
+    expect(portalStylesAndRuntime.toastType).toBe('function');
+    expect(portalStylesAndRuntime.closeModalType).toBe('function');
+    expect(portalStylesAndRuntime.hasQuickLaunchRibbon).toBe(true);
+    expect(portalStylesAndRuntime.hasWorkbenchDrawer).toBe(true);
+
+    // Click room-cell-101 (.unit-card) to open the interactive glassmorphic Room / Reservation modal
+    await pagePortal.locator('[data-testid="room-cell-101"]').click();
+    await pagePortal.waitForSelector('#panoptesh-modal-backdrop');
+    expect(await pagePortal.locator('#panoptesh-modal-backdrop').isVisible()).toBe(true);
+
+    // Close modal cleanly via PanopteshUI.closeModal() and verify backdrop is removed
+    await pagePortal.evaluate(() => {
+      (window as unknown as { PanopteshUI: { closeModal: () => void } }).PanopteshUI.closeModal();
+    });
+    expect(await pagePortal.locator('#panoptesh-modal-backdrop').count()).toBe(0);
+
+    // 2. App 2 (pagePosKds — Touch POS & Course KDS :4101)
+    const posNavRes = await pagePosKds.goto(`${cluster.urls.posKds}/pos`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(posNavRes?.status()).toBe(200);
+
+    const posStylesAndRuntime = await pagePosKds.evaluate(() => {
+      const menuGrid = document.querySelector('[data-testid="pos-menu-grid"]');
+      const ui = (window as unknown as { PanopteshUI?: Record<string, unknown> }).PanopteshUI;
+      const inspectorDrawer = document.querySelector('[data-testid="pos-kds-inspector-drawer"]');
+      return {
+        menuGridDisplay: menuGrid ? window.getComputedStyle(menuGrid).display : null,
+        panopteshUiType: typeof ui,
+        inspectorDrawerTag: inspectorDrawer?.tagName.toLowerCase() ?? null,
+      };
+    });
+
+    expect(posStylesAndRuntime.menuGridDisplay).toBe('grid');
+    expect(posStylesAndRuntime.panopteshUiType).toBe('object');
+    expect(posStylesAndRuntime.inspectorDrawerTag).toBe('details');
+
+    // 3. App 3 (pageStaffPwa — Staff Mobile PWA :4102)
+    const staffNavRes = await pageStaffPwa.goto(`${cluster.urls.staffPwa}/hk`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(staffNavRes?.status()).toBe(200);
+
+    const staffStylesAndRuntime = await pageStaffPwa.evaluate(() => {
+      const turnoverGrid = document.querySelector('[data-testid="turnover-grid"]');
+      const ui = (window as unknown as { PanopteshUI?: Record<string, unknown> }).PanopteshUI;
+      const inspectorDrawer = document.querySelector('[data-testid="staff-pwa-inspector-drawer"]');
+      return {
+        turnoverGridDisplay: turnoverGrid ? window.getComputedStyle(turnoverGrid).display : null,
+        panopteshUiType: typeof ui,
+        inspectorDrawerTag: inspectorDrawer?.tagName.toLowerCase() ?? null,
+      };
+    });
+
+    expect(staffStylesAndRuntime.turnoverGridDisplay).toBe('grid');
+    expect(staffStylesAndRuntime.panopteshUiType).toBe('object');
+    expect(staffStylesAndRuntime.inspectorDrawerTag).toBe('details');
+
+    // 4. App 4 (pageGuestSuperApp — Luxury Guest & Devremülk Co-Owner SuperApp :4103)
+    const guestNavRes = await pageGuestSuperApp.goto(`${cluster.urls.guestSuperApp}/`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(guestNavRes?.status()).toBe(200);
+
+    const guestStylesAndRuntime = await pageGuestSuperApp.evaluate(() => {
+      const bathSlotsGrid = document.querySelector('.bath-slots-grid');
+      const ownerCardGrid =
+        document.querySelector('.owner-portal-card .card-body') ??
+        document.querySelector('.deed-cards-grid');
+      const ownerPanel = document.querySelector('.owner-grid-panel');
+      const ui = (window as unknown as { PanopteshUI?: Record<string, unknown> }).PanopteshUI;
+      const inspectorDrawer = document.querySelector('[data-testid="superapp-inspector-drawer"]');
+      return {
+        bathSlotsDisplay: bathSlotsGrid ? window.getComputedStyle(bathSlotsGrid).display : null,
+        ownerCardGridDisplay: ownerCardGrid ? window.getComputedStyle(ownerCardGrid).display : null,
+        ownerPanelDisplay: ownerPanel ? window.getComputedStyle(ownerPanel).display : null,
+        panopteshUiType: typeof ui,
+        inspectorDrawerTag: inspectorDrawer?.tagName.toLowerCase() ?? null,
+      };
+    });
+
+    expect(guestStylesAndRuntime.bathSlotsDisplay).toBe('grid');
+    expect(guestStylesAndRuntime.ownerCardGridDisplay).toBe('grid');
+    expect(['grid', 'flex']).toContain(guestStylesAndRuntime.ownerPanelDisplay);
+    expect(guestStylesAndRuntime.panopteshUiType).toBe('object');
+    expect(guestStylesAndRuntime.inspectorDrawerTag).toBe('details');
+  });
 });

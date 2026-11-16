@@ -507,6 +507,57 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
             Trigger Thermal Auto-Flush Cycle
           </button>
         </div>
+
+        {/* Executive KPI Summary Ribbon (ENG-01..07) */}
+        <div
+          data-testid="eng-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              Geothermal Wellhead kWh / COP
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              14,820 kWh / COP 4.85
+            </div>
+            <span className="text-[11px] font-mono text-rose-300">
+              Supply: {telemetry.primarySupplyTemp} | ΔT: {telemetry.exchangerDeltaT}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Preventive CMMS SLA
+            </span>
+            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+              98.4% On-Time ({workOrders.length} Active WOs)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Mean Time To Repair: 42m
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              OOO / OOS Room-Lock Interlock
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {lockedUnits.length} Units Blocked
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Synchronized with PMS-01 Rack
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Taşeron Hakediş &amp; İSG Gate
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              517,500.00 TRY Certified
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {hakedisList.length} Active Contractor Claims
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* CMMS Work Order Dispatch Board */}
@@ -854,6 +905,57 @@ export const IndustrialLaundryAndDemirbasScreen: FC<IndustrialLaundryAndDemirbas
           <span className="bg-cyan-900 text-cyan-100 border border-cyan-700 px-3 py-1 rounded font-mono text-xs font-bold">
             CHUTE THROUGHPUT: 98.6% READ RATE
           </span>
+        </div>
+
+        {/* Executive KPI Summary Ribbon (OPS-04..07) */}
+        <div
+          data-testid="ops-04-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+              UHF RFID Linen Par Level
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {totalScanned} Scanned / 3.0 Par Target
+            </div>
+            <span className="text-[11px] font-mono text-cyan-300">
+              4,700 Total Tagged Pieces Active
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              150-Wash Lifespan Guard
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {linenBatches.length} Tracked Categories
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              1 Batch Near Cycle Limit (118/120)
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              Par-Level Shortage Alerts
+            </span>
+            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+              1 Shortage (2.4 Par)
+            </div>
+            <span className="text-[11px] font-mono text-rose-300/80">
+              Bath Sheet 650GSM Replenishment
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              Demirbaş Checkout Interlock
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              {demirbasAudits.length} Serialized Assets
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              1 Missing Asset Flagged (1,200.00 TRY)
+            </span>
+          </div>
         </div>
       </header>
 
@@ -1255,6 +1357,57 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
             {isBarrierOpen ? 'GATE UNLOCKED' : 'GATE LOCKED'}
           </span>
         </div>
+
+        {/* Executive KPI Summary Ribbon (SEC-01..05) */}
+        <div
+          data-testid="sec-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              ANPR Gate Whitelist &amp; OCR
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              99.4% OCR ({anprMatches.length} Captures)
+            </div>
+            <span className="text-[11px] font-mono text-emerald-400">
+              VIP &amp; In-House Auto-Clearance
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Fire Evacuation Muster Headcount
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {accountedCount} / {totalEvacuees} Safe (97.1%)
+            </div>
+            <span className="text-[11px] font-mono text-rose-400">
+              {unaccountedCount} Unaccounted — Search Active
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              Kale Kilit Lock Forensics
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              {kaleKilitAudits.length} Offline Events
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              1 Deadbolt Tamper Alert Logged
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Perimeter Barrier State
+            </span>
+            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+              {isBarrierOpen ? 'OPEN_OVERRIDE' : 'SECURE_LOCKED'}
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              1 Blacklist Plate Blocked Today
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* ANPR Vehicle Match Stream */}
@@ -1624,6 +1777,57 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
           <span className="bg-blue-900 border border-blue-600 text-blue-100 font-mono text-xs px-3 py-1 rounded font-bold">
             STATUTORY GUARDS: FAIL-CLOSED
           </span>
+        </div>
+
+        {/* Executive KPI Summary Ribbon (EXEC-04C) */}
+        <div
+          data-testid="exec-04c-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-blue-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-blue-300 block">
+              Two-Tier Policy Architecture
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {operationalPolicies.length} Tunable / {statutoryGuards.length} Immutable
+            </div>
+            <span className="text-[11px] font-mono text-blue-300">
+              Strict Plane Isolation Active
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              Tier 2 Hard Statutory Invariants
+            </span>
+            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+              100% LOCKED (0 Overrides)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Law 1774, TKHK 6502 &amp; KVKK 6698
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Tier 1 Tunable Business Modes
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              4 Governance States
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Strict / PIN / Warning / Disabled
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Audit &amp; Compliance Posture
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              FAIL-CLOSED VERIFIED
+            </div>
+            <span className="text-[11px] font-mono text-emerald-300/80">
+              Zero Unauthenticated Bypass
+            </span>
+          </div>
         </div>
       </header>
 

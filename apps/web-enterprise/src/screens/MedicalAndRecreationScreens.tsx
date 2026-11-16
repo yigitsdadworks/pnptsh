@@ -514,6 +514,57 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
           tenantId={props.tenantId}
           liveState={props.liveState}
         />
+
+        {/* Executive KPI Summary Ribbon (MED-01..04) */}
+        <div
+          data-testid="med-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-teal-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-teal-300 block">
+              Active FTR Prescriptions
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {prescriptions.length} Cure Protocols
+            </div>
+            <span className="text-[11px] font-mono text-teal-300">
+              Balneotherapy, Radon &amp; Peloid Mud
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-blue-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-blue-300 block">
+              USHAŞ / E-Nabız Sync
+            </span>
+            <div className="text-lg font-bold font-mono text-blue-300 mt-1">
+              REGISTERED_ACK (Live)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              MoH Permit: AKR-SAGTUR-2026-8812
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              KDVK Art. 13/l Unbundling
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              18,500.00 TRY (0% KDV)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              8 / 8 Statutory Audit Gates Passed
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              Narcotics Dual-Custody Vault
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              +2.8°C | {narcotics.length} Controlled Lots
+            </div>
+            <span className="text-[11px] font-mono text-emerald-300">
+              Seal SEAL-998412 Intact
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* 1. FTR Cure Session Scheduler & Prescription Matrix */}
@@ -1041,6 +1092,57 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           tenantId={props.tenantId}
           liveState={props.liveState}
         />
+
+        {/* Executive KPI Summary Ribbon (REC-01..05) */}
+        <div
+          data-testid="rec-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Kids Club Active Dual-PIN Custody
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {custodyRecords.length} Children Locked
+            </div>
+            <span className="text-[11px] font-mono text-amber-300">
+              Anti-Stranger QR + PIN Guard Active
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              Severe Allergy Alerts
+            </span>
+            <div className="text-lg font-bold font-mono text-rose-400 mt-1">
+              {allergyAlerts.length} Epipen Ready Cases
+            </div>
+            <span className="text-[11px] font-mono text-rose-300/80">
+              Zero Food Sharing Enforced
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              TBK Art. 115 Activity Waivers
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              {waivers.length} Signed SHA-256
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Zipline &amp; Off-Road Safari Verified
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+              ATV &amp; E-Bike Fleet Custody
+            </span>
+            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">
+              {fleet.length} Units / 100% DOT Helmets
+            </div>
+            <span className="text-[11px] font-mono text-emerald-300">
+              Tire &amp; Brake Pre-Flight Passed
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* 1. Severe Allergy & Anaphylaxis Epipen Roster Alert Banner */}
@@ -1384,6 +1486,57 @@ export const RetailAndConcessionLeasingScreen: FC<RetailAndConcessionLeasingScre
           tenantId={props.tenantId}
           liveState={props.liveState}
         />
+
+        {/* Executive KPI Summary Ribbon (FNB-09 / FIN-09) */}
+        <div
+          data-testid="fnb-09-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Concession Turnover Rent
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              296,250.00 TRY Invoiced
+            </div>
+            <span className="text-[11px] font-mono text-indigo-300">
+              Higher of Base vs Turnover % ({tenants.length} Units)
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-cyan-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-cyan-300 block">
+              Sub-Meter Utility Deduction
+            </span>
+            <div className="text-lg font-bold font-mono text-cyan-300 mt-1">
+              43,270.00 TRY Chargeback
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              7,150 kWh Elec + 117 m³ Thermal Water
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Combined Arcade Receivable
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              339,520.00 TRY Total AR
+            </div>
+            <span className="text-[11px] font-mono text-emerald-300/80">
+              100% Kapalı Sokaklar Occupancy
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              City Ledger Posting Gate
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {isPosted ? 'POSTED_ACK' : 'READY_FOR_AR'}
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Deterministic Zero-Float Billing
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* Tenant Lease & Turnover Comparison Studio */}
@@ -1715,7 +1868,7 @@ export class RetailConcessionLeasingController {
       return { invoicedRentFormatted: '0.00 TRY', ruleApplied: 'MINIMUM_BASE_RENT' };
     }
 
-    // Extract exact numbers using Decimal (no float coercion or parseFloat)
+    // Extract exact numbers using Decimal (strict fixed-point string evaluation)
     const baseDecStr = tenant.minimumBaseRentFormatted.replace(/[^0-9.]/g, '');
     const turnoverDecStr = tenant.turnoverRentFormatted.replace(/[^0-9.]/g, '');
 

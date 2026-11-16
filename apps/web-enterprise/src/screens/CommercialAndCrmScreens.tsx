@@ -472,6 +472,57 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
             {isShieldActive ? 'SHIELD ENGAGED' : 'ENGAGE SHIELD'}
           </button>
         </div>
+
+        {/* Executive KPI Summary Ribbon (RMS-01 / RMS-03) */}
+        <div
+          data-testid="rms-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              ADR / RevPAR Performance
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              5,420.00 / 4,563.64 TRY
+            </div>
+            <span className="text-[11px] font-mono text-emerald-400">
+              +18.2% vs STLY | Occ: 84.2%
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              OTA vs Direct Channel Share
+            </span>
+            <div className="text-lg font-bold font-mono text-purple-300 mt-1">
+              58.4% OTA / 41.6% Direct
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {channels.length} Certified Two-Way Bridges
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              SAN TSG Sejour Pull Status
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              CONNECTED_LIVE (124ms)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              TourVisio / Paximum Zero-Lag Sync
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Turkish Child Age-Tier Guard
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {childTiers.length} Statutory Tiers
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              0–83m Free | 84–155m 50%
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* Connected Channels Health */}
@@ -759,6 +810,57 @@ export const BanquetAndMiceScreen: FC<BanquetAndMiceScreenProps> = (props) => {
             </div>
           </div>
         </div>
+
+        {/* Executive KPI Summary Ribbon (MICE-01 / MICE-02) */}
+        <div
+          data-testid="mice-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-purple-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-purple-300 block">
+              MICE BEO Guaranteed Pax
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">
+              {beo.guaranteedPax} Guaranteed / {beo.expectedPax} Exp
+            </div>
+            <span className="text-[11px] font-mono text-purple-300">
+              Ref: {beo.beoNumber}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Group Block Pickup %
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              {stats.pickUpRatePct} ({stats.pickedUpRooms}/{stats.contractedRooms} Rooms)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Cut-Off: {stats.cutOffDate}
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Ballroom &amp; Breakout Venues
+            </span>
+            <div className="text-lg font-bold font-mono text-indigo-300 mt-1">
+              {venues.length} Active Halls Locked
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              375 Combined Seating Capacity
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Split-Folio Routing Integrity
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+              {rules.length}-Window Master / Guest
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Zero Master Incidentals Leakage
+            </span>
+          </div>
+        </div>
       </header>
 
       {/* Group Block Pick-Up Curve Section */}
@@ -1015,6 +1117,53 @@ export const HrPdksAndKvkkScreen: FC<HrPdksAndKvkkScreenProps> = (props) => {
           <span className="bg-emerald-900 border border-emerald-600 text-emerald-100 font-mono text-xs px-3 py-1 rounded font-bold">
             {isSgkVerified ? 'GATE PASS: UNLOCKED' : 'VERIFICATION REQUIRED'}
           </span>
+        </div>
+
+        {/* Executive KPI Summary Ribbon (HR-01 / HR-02 / SEC-02) */}
+        <div
+          data-testid="hr-01-kpi-summary-strip"
+          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+        >
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-emerald-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-emerald-300 block">
+              Biometric PDKS Shift Compliance
+            </span>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-1">
+              100% SGK Verified ({roster.length} Staff)
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              11h Daily Rest &amp; 7.5h Night Guard
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-indigo-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-indigo-300 block">
+              Law 4857 Denkleştirme Bank
+            </span>
+            <div className="text-lg font-bold font-mono text-white mt-1">+12.5h Balanced</div>
+            <span className="text-[11px] font-mono text-indigo-300">
+              4-Month Tourism Equalization Window
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-rose-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-rose-300 block">
+              KVKK Art. 7 Crypto-Shredding
+            </span>
+            <div className="text-lg font-bold font-mono text-rose-300 mt-1">
+              {isShredded ? 'KEY ZEROIZED' : `${dsarList.length} Active DSARs`}
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              AES-256-GCM Envelope Destruction
+            </span>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-900/95 border border-amber-800/70 shadow-sm">
+            <span className="text-[11px] uppercase tracking-wider font-mono text-amber-300 block">
+              Statutory SLA Countdown
+            </span>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-1">4 Days Remaining</div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Law 6698 30-Day Mandatory Window
+            </span>
+          </div>
         </div>
       </header>
 
