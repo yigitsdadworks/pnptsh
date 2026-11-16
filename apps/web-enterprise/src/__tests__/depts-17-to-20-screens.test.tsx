@@ -47,6 +47,15 @@ import {
   Dept17To20InteractiveWorkbench,
 } from '../screens/Depts17To20CompleteScreens.js';
 
+import {
+  MultiVknFinanceAndGibScreen,
+} from '../screens/FinanceAndStatutoryScreens.js';
+import {
+  CmmsAndUtilityPlantScreen,
+  SecurityAnprAndMusterScreen,
+  TwoTierPolicyGovernanceScreen,
+} from '../screens/EngineeringSecurityAndGovernanceScreens.js';
+
 // Ensure JSX Fragment and types are actively utilized
 void Fragment;
 const _nodeRef: VNode | null = null;
@@ -632,6 +641,264 @@ describe('Depts 17 to 20 Complete Screen Suite (35 Canonical Screens)', () => {
           expect(html).toContain('href="/?screen=WEB-01&amp;drawer=IBE-03&amp;entityId=SUMMER2026VIP"');
         });
       }
+    });
+  });
+
+  describe('Wave 59: Live State-Driven Operational Grids (Depts 17–20, 32 RPT-* Families & Finance/Engineering Outbox)', () => {
+    it('renders dept17-live-hr-pdks-grid populated from liveState.hkTasks and liveState.rooms with Verify SGK & Clock-In Staff buttons', () => {
+      const vnode = renderDept17To20Screen('HR-01', {
+        revision: 42,
+        businessDate: '2026-11-16',
+        hkTasks: [
+          {
+            taskId: 'HK-PDKS-901',
+            attendantName: 'Zeynep Karaca (Senior Attendant)',
+            unitNumber: '408',
+            cleaningStage: 'INSPECTED_READY',
+            denklestirmeHours: '+12.5h Bank',
+            sgkStatus: 'SGK_4A_VERIFIED',
+          },
+        ],
+        rooms: [
+          {
+            unitNumber: '512',
+            attendantId: 'HK-ATT-BURAK',
+            foOccupancyStatus: 'OCCUPIED_STAYOVER',
+            hkConditionStatus: 'CLEAN',
+          },
+        ],
+      });
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+      expect(html).toContain('data-testid="dept17-live-hr-pdks-grid"');
+      expect(html).toContain('HK-PDKS-901');
+      expect(html).toContain('Zeynep Karaca (Senior Attendant)');
+      expect(html).toContain('HK-ATT-BURAK');
+      expect(html).toContain('Verify SGK &amp; Clock-In Staff');
+      expect(queryByTestId(vnode!, 'dept17-live-hr-pdks-grid')).toBeDefined();
+    });
+
+    it('renders dept18-live-owner-assembly-grid populated from liveState.devremulkContracts, reservations, and folios with KMK Art. 31 & Gider Pusulası 041 buttons', () => {
+      const vnode = renderDept17To20Screen('APP-04', {
+        revision: 43,
+        businessDate: '2026-11-16',
+        devremulkContracts: [
+          {
+            contractId: 'DVM-CNT-2026-77',
+            buyerFullName: 'Prof. Dr. Orhan Velioğlu',
+            unitNumber: 'Villa 1502',
+            periodWeek: 'Week 29 Red',
+            aidatAmountTry: '18,200.00 TRY',
+          },
+        ],
+        reservations: [
+          {
+            reservationId: 'RES-OWN-881',
+            guestName: 'Selma Velioğlu',
+            assignedUnitId: '1502',
+            folioBalanceTry: '6,400.00 TRY',
+          },
+        ],
+        folios: [
+          {
+            folioId: 'FOL-AIDAT-992',
+            holderName: 'Velioğlu Family Trust',
+            balanceFormatted: '3,200.00 TRY',
+          },
+        ],
+      });
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+      expect(html).toContain('data-testid="dept18-live-owner-assembly-grid"');
+      expect(html).toContain('DVM-CNT-2026-77');
+      expect(html).toContain('Prof. Dr. Orhan Velioğlu');
+      expect(html).toContain('RES-OWN-881');
+      expect(html).toContain('FOL-AIDAT-992');
+      expect(html).toContain('Cast KMK Art. 31 Vote');
+      expect(html).toContain('Download Gider Pusulası (Code 041) PDF');
+      expect(html).toContain('data-action="download-pdf-invoice"');
+      expect(html).toContain('data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"');
+      expect(queryByTestId(vnode!, 'dept18-live-owner-assembly-grid')).toBeDefined();
+    });
+
+    it('renders dept19-live-security-muster-grid populated from liveState.reservations, rooms, and outboxQueue', () => {
+      const vnode = renderDept17To20Screen('SEC-05', {
+        revision: 44,
+        businessDate: '2026-11-16',
+        reservations: [
+          {
+            reservationId: 'RES-SEC-501',
+            guestName: 'Ambassador Timur Erdem',
+            licensePlate: '06 DIP 2026',
+            buildingBlock: 'Block C1 VIP Villas',
+            assignedUnitId: '1604',
+            kbsStatus: 'JANDARMA_KBS_VERIFIED',
+          },
+        ],
+        rooms: [
+          {
+            unitNumber: '1605',
+            guestName: 'Leyla Erdem',
+            buildingBlock: 'Block C1 VIP Villas',
+          },
+        ],
+        outboxQueue: [
+          {
+            eventId: 'KBS-EVT-771',
+            summary: 'Dual KBS XML Batch #771 Dispatched',
+            status: 'TRANSMITTED_ACK',
+          },
+        ],
+      });
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+      expect(html).toContain('data-testid="dept19-live-security-muster-grid"');
+      expect(html).toContain('Ambassador Timur Erdem');
+      expect(html).toContain('06 DIP 2026');
+      expect(html).toContain('Block C1 VIP Villas');
+      expect(html).toContain('KBS-EVT-771');
+      expect(queryByTestId(vnode!, 'dept19-live-security-muster-grid')).toBeDefined();
+    });
+
+    it('renders dept20-live-marketing-crm-grid populated from liveState.reservations', () => {
+      const vnode = renderDept17To20Screen('MKT-01', {
+        revision: 45,
+        businessDate: '2026-11-16',
+        reservations: [
+          {
+            reservationId: 'RES-CDP-301',
+            guestName: 'Dr. Helena Vance',
+            assignedUnitId: '304',
+            vipTier: 'DIAMOND_AMBASSADOR',
+            iysConsent: 'IYS_VERIFIED_OPT_IN',
+            npsScore: 'NPS 10/10 — Thermal Cure Promoter',
+          },
+        ],
+      });
+      expect(vnode).not.toBeNull();
+      const html = renderToHtml(vnode!);
+      expect(html).toContain('data-testid="dept20-live-marketing-crm-grid"');
+      expect(html).toContain('RES-CDP-301');
+      expect(html).toContain('Dr. Helena Vance');
+      expect(html).toContain('DIAMOND_AMBASSADOR');
+      expect(html).toContain('IYS_VERIFIED_OPT_IN');
+      expect(queryByTestId(vnode!, 'dept20-live-marketing-crm-grid')).toBeDefined();
+    });
+
+    it('renders rpt-live-consolidated-report-grid across all 32 RPT-* report families with liveState metrics and PDF 1.4 export buttons', () => {
+      for (let i = 1; i <= 32; i += 1) {
+        const code = `RPT-${String(i).padStart(2, '0')}`;
+        const vnode = renderDept17To20Screen(code, {
+          revision: 50 + i,
+          businessDate: '2026-11-16',
+          rooms: [{ unitNumber: '101', foOccupancyStatus: 'OCCUPIED' }],
+          reservations: [{ reservationId: `RES-RPT-${i}`, guestName: `Report Guest ${i}` }],
+          folios: [{ folioId: `FOL-RPT-${i}`, balanceFormatted: '14,200.00 TRY' }],
+          posChecks: [{ checkId: `POS-RPT-${i}`, grossAmountTry: '950.00 TRY' }],
+          hkTasks: [{ taskId: `HK-RPT-${i}`, attendantId: 'ATT-01' }],
+          outboxQueue: [{ eventId: `OB-RPT-${i}`, eventType: 'NIGHT_AUDIT_SNAP' }],
+        });
+        expect(vnode, `Expected non-null VNode for ${code}`).not.toBeNull();
+        const html = renderToHtml(vnode!);
+        expect(html).toContain(`data-testid="screen-${code}"`);
+        expect(html).toContain('data-testid="rpt-live-consolidated-report-grid"');
+        expect(html).toContain(`RES-RPT-${i}`);
+        expect(html).toContain(`FOL-RPT-${i}`);
+        expect(html).toContain(`POS-RPT-${i}`);
+        expect(html).toContain(`HK-RPT-${i}`);
+        expect(html).toContain(`OB-RPT-${i}`);
+        expect(html).toContain('Download Statutory Report (PDF 1.4)');
+        expect(html).toContain('Export Report Snapshot');
+        expect(html).toContain(`data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK&amp;id=${code}"`);
+      }
+    });
+
+    it('wires row-specific GİB Retry/Void/PDF actions and merges liveState.outboxQueue in FIN-01 MultiVknFinanceAndGibScreen', () => {
+      const tree = (
+        <MultiVknFinanceAndGibScreen
+          liveState={{
+            outboxQueue: [
+              {
+                id: 'GIB-LIVE-999',
+                ettn: '11112222-3333-4444-5555-666677778888',
+                docNo: 'TRM202600009999',
+                recipientTitle: 'Anadolu Termal Acentesi A.Ş.',
+                amountFormatted: '92,400.00 TRY',
+                status: 'FAILED_RETRYABLE',
+              },
+            ],
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+      expect(html).toContain('data-testid="fin-01-gib-outbox-table"');
+      expect(html).toContain('TRM202600009999');
+      expect(html).toContain('Anadolu Termal Acentesi A.Ş.');
+      expect(html).toContain('data-action="gib-retry-doc"');
+      expect(html).toContain('data-action="gib-void-doc"');
+      expect(html).toContain('data-ettn="11112222-3333-4444-5555-666677778888"');
+      expect(html).toContain('data-doc-id="TRM202600009999"');
+      expect(html).toContain('data-pdf-url="/documents/pdf-download?type=UBL_EFATURA&amp;id=TRM202600009999"');
+    });
+
+    it('renders structured live tables and PDF buttons in ENG-01, SEC-01, and EXEC-03 screens', () => {
+      const engTree = (
+        <CmmsAndUtilityPlantScreen
+          liveState={{
+            cmmsWorkOrders: [
+              {
+                workOrderId: 'WO-LIVE-909',
+                location: 'Geothermal Well #4',
+                title: 'Primary Heat Exchanger Descaling',
+                priority: 'CRITICAL',
+              },
+            ],
+          }}
+        />
+      );
+      const engHtml = renderToHtml(engTree);
+      expect(engHtml).toContain('data-testid="eng-01-live-workorders-table"');
+      expect(engHtml).toContain('WO-LIVE-909');
+      expect(engHtml).toContain('data-pdf-url="/documents/pdf-download?type=CMMS_WORK_ORDER&amp;id=WO-LIVE-909"');
+
+      const secTree = (
+        <SecurityAnprAndMusterScreen
+          liveState={{
+            reservations: [
+              {
+                reservationId: 'MST-LIVE-701',
+                guestName: 'General Kemal Arslan',
+                buildingBlock: 'Heliport Villa 101',
+              },
+            ],
+          }}
+        />
+      );
+      const secHtml = renderToHtml(secTree);
+      expect(secHtml).toContain('data-testid="sec-01-live-muster-table"');
+      expect(secHtml).toContain('MST-LIVE-701');
+      expect(secHtml).toContain('General Kemal Arslan');
+      expect(secHtml).toContain('data-pdf-url="/documents/pdf-download?type=EMERGENCY_MUSTER_ROLL&amp;id=MST-LIVE-701"');
+
+      const execTree = (
+        <TwoTierPolicyGovernanceScreen
+          liveState={{
+            outboxQueue: [
+              {
+                eventId: 'MC-GOV-808',
+                eventType: 'MAKER_CHECKER_PROPOSAL',
+                summary: 'High-Value Rebate Approval Proposal',
+                status: 'PENDING_2FA_APPROVAL',
+              },
+            ],
+          }}
+        />
+      );
+      const execHtml = renderToHtml(execTree);
+      expect(execHtml).toContain('data-testid="exec-03-live-governance-table"');
+      expect(execHtml).toContain('MC-GOV-808');
+      expect(execHtml).toContain('High-Value Rebate Approval Proposal');
+      expect(execHtml).toContain('data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK&amp;id=MC-GOV-808"');
     });
   });
 });

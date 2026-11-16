@@ -605,4 +605,192 @@ describe('Depts 09 to 12 Complete Screen Suite (31 Canonical Screens)', () => {
       }
     });
   });
+
+  describe('Wave 59: Live State-Driven Operational Grids for Depts 09–12', () => {
+    it('dynamically renders custom posChecks and folios inside dept09-live-fnb-checks-grid across Dept 09 screens', () => {
+      const liveState = {
+        posChecks: [
+          {
+            checkId: 'CHK-W59-9901',
+            table: 'Table 42 (VIP Cabana)',
+            outletId: 'OUTLET-POOL-BAR',
+            sellerVkn: '9990001111',
+            grossAmountTry: '4850.00 TRY',
+            settlementStatus: 'WRISTBAND_DESFIRE_EV3_AUTHORIZED',
+            guestName: 'Selim Soydan',
+          },
+        ],
+        folios: [
+          {
+            folioId: 'FOLIO-W59-202',
+            roomNumber: 'Room 1508',
+            sellerVkn: '9990001111',
+            balanceTryString: '3200.00 TRY',
+            status: 'WINDOW_2_EXTRAS_POSTED',
+            guestName: 'Zeynep Soydan',
+          },
+        ],
+      };
+
+      for (const code of DEPT_09_SCREEN_CODES) {
+        const vnode = renderDept09To12Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept09-live-fnb-checks-grid');
+        expect(grid, `Missing dept09-live-fnb-checks-grid on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('CHK-W59-9901');
+        expect(html).toContain('Table 42 (VIP Cabana)');
+        expect(html).toContain('9990001111');
+        expect(html).toContain('4850.00 TRY');
+        expect(html).toContain('WRISTBAND_DESFIRE_EV3_AUTHORIZED');
+        expect(html).toContain('FOLIO-W59-202');
+        expect(html).toContain('3200.00 TRY');
+        expect(html).toContain('Settle Check to Folio');
+        expect(html).toContain('Download Adisyon PDF');
+        expect(html).toContain('data-action="download-pdf-invoice"');
+      }
+    });
+
+    it('dynamically renders custom kdsTickets and posChecks inside dept10-live-culinary-kds-grid across Dept 10 screens', () => {
+      const liveState = {
+        kdsTickets: [
+          {
+            ticketId: 'KDS-W59-7711',
+            station: 'KDS-BUTCHERY-GRILL',
+            courseState: 'COURSE_2_FIRED_TO_STATION',
+            slaAging: '04m / 12m SLA_GREEN',
+            itemsSummary: 'LOT-AFYON-DANA-88 (145.00 kg Carcass Yield)',
+          },
+        ],
+        posChecks: [
+          {
+            checkId: 'CHK-KDS-8802',
+            table: 'Table 09',
+            outletId: 'KDS-PASTRY-PASS',
+            grossAmountTry: '920.00 TRY',
+            status: 'PLATED_AT_EXPO',
+          },
+        ],
+      };
+
+      for (const code of DEPT_10_SCREEN_CODES) {
+        const vnode = renderDept09To12Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept10-live-culinary-kds-grid');
+        expect(grid, `Missing dept10-live-culinary-kds-grid on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('KDS-W59-7711');
+        expect(html).toContain('KDS-BUTCHERY-GRILL');
+        expect(html).toContain('COURSE_2_FIRED_TO_STATION');
+        expect(html).toContain('04m / 12m SLA_GREEN');
+        expect(html).toContain('LOT-AFYON-DANA-88');
+        expect(html).toContain('CHK-KDS-8802');
+        expect(html).toContain('Bump KDS Course');
+      }
+    });
+
+    it('dynamically renders custom spaAppointments and rooms with 5D columns inside dept11-live-5d-spa-gantt across Dept 11 screens', () => {
+      const liveState = {
+        spaAppointments: [
+          {
+            appointmentId: 'SPA-W59-5001',
+            guestName: 'Ingrid Lindqvist',
+            roomNumber: '2401',
+            cabinId: 'SUITE-AB-02 (Frigya Termal)',
+            turnaroundState: 'HYDRO_OZONE_25M_COMPLETE',
+            therapistName: 'Leyla Kaya (Female)',
+            fatigueMinutes: '165/240m Fatigue Cap',
+            portableEquipment: 'PORT-PELOID-JET-09',
+            hydroTubId: 'TUB-MINERAL-02 (41.5°C)',
+            geothermalHeaderStatus: 'GEO-HDR-NORTH (2/4 Refills Open)',
+          },
+        ],
+        rooms: [
+          {
+            unitId: 'BATH-SUITE-06',
+            guestName: 'VIP Family Bath Suite #06',
+            hkConditionStatus: 'VACANT_SANITIZED',
+          },
+        ],
+      };
+
+      for (const code of DEPT_11_SCREEN_CODES) {
+        const vnode = renderDept09To12Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept11-live-5d-spa-gantt');
+        expect(grid, `Missing dept11-live-5d-spa-gantt on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('1. Cabin + 25m Turnaround');
+        expect(html).toContain('2. Therapist Gender &amp; Fatigue Cap');
+        expect(html).toContain('3. Portable Equipment');
+        expect(html).toContain('4. Hydrotherapy/Peloid Tub');
+        expect(html).toContain('5. Geothermal Header Refill Pool');
+        expect(html).toContain('SPA-W59-5001');
+        expect(html).toContain('Ingrid Lindqvist');
+        expect(html).toContain('PORT-PELOID-JET-09');
+        expect(html).toContain('BATH-SUITE-06');
+        expect(html).toContain('Book 5D Spa Slot');
+        expect(html).toContain('Complete 25m Hydro-Sanitization Turnaround');
+      }
+    });
+
+    it('dynamically renders custom reservations and folios with all 8 KDVK Art. 13/l checkpoints inside dept12-live-med-13l-checklist and med-01-live-13l-dossier-grid', () => {
+      const liveState = {
+        reservations: [
+          {
+            dossierId: 'FTR-DOS-W59-901',
+            guestName: 'Dr. Heinrich Becker',
+            roomNumber: '1604',
+            passportCountry: 'DE',
+            therapyProtocol: 'M54.5 Radon + Peloid 14-Session Cure',
+            folioBalanceTry: '28400.00 TRY',
+            status: 'CODE_325_EXEMPT_VERIFIED',
+          },
+        ],
+        folios: [
+          {
+            folioId: 'FOLIO-MED-W59-303',
+            guestName: 'Dr. Heinrich Becker',
+            roomNumber: '1604',
+            balanceTryString: '28400.00 TRY',
+            status: 'WINDOW_3_SEALED_0_KDV',
+          },
+        ],
+      };
+
+      for (const code of DEPT_12_SCREEN_CODES) {
+        const vnode = renderDept09To12Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const checklist = queryByTestId(vnode!, 'dept12-live-med-13l-checklist');
+        expect(checklist, `Missing dept12-live-med-13l-checklist on ${code}`).toBeDefined();
+
+        const html = renderToHtml(checklist!);
+        expect(html).toContain('Foreign Non-Resident &lt;180d');
+        expect(html).toContain('MoH Clinic License VKN');
+        expect(html).toContain('FTR Physician Prescription');
+        expect(html).toContain('Signed Cure Session Logs');
+        expect(html).toContain('FX Payment Proof');
+        expect(html).toContain('Window 3 Unbundled');
+        expect(html).toContain('Medical Director Sign-Off');
+        expect(html).toContain('Income Auditor Sign-Off');
+        expect(html).toContain('FTR-DOS-W59-901');
+        expect(html).toContain('Dr. Heinrich Becker');
+        expect(html).toContain('FOLIO-MED-W59-303');
+        expect(html).toContain('28400.00 TRY');
+        expect(html).toContain('Verify &amp; Seal 0% KDV Code 325');
+        expect(html).toContain('Download FTR Clinical Dossier PDF');
+        expect(html).toContain('data-action="download-pdf-invoice"');
+      }
+
+      // Also verify SPA-02 delegates liveState into MedicalFtrAndHealthTourismScreen's med-01-live-13l-dossier-grid
+      const spa02 = renderDept09To12Screen('SPA-02', liveState);
+      const med01Grid = queryByTestId(spa02!, 'med-01-live-13l-dossier-grid');
+      expect(med01Grid).toBeDefined();
+      expect(renderToHtml(med01Grid!)).toContain('FTR-DOS-W59-901');
+      expect(renderToHtml(med01Grid!)).toContain('Dr. Heinrich Becker');
+    });
+  });
 });

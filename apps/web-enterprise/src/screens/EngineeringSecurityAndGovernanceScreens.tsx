@@ -412,8 +412,68 @@ export const DEFAULT_GEOTHERMAL_TELEMETRY: GeothermalTelemetry = {
 
 export const DEFAULT_LOCKED_ROOMS: readonly string[] = ['Unit 402', 'Unit 308'];
 
+function extractLiveRecordsArray(src: unknown): Array<Record<string, unknown>> {
+  if (!src) return [];
+  if (Array.isArray(src)) {
+    return src.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+  }
+  if (src instanceof Map) {
+    const out: Array<Record<string, unknown>> = [];
+    for (const [k, v] of src.entries()) {
+      if (v && typeof v === 'object') out.push({ _key: String(k), ...(v as Record<string, unknown>) });
+    }
+    return out;
+  }
+  if (typeof src === 'object') {
+    const out: Array<Record<string, unknown>> = [];
+    for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
+      if (v && typeof v === 'object') out.push({ _key: k, ...(v as Record<string, unknown>) });
+    }
+    return out;
+  }
+  return [];
+}
+
 export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (props) => {
-  const workOrders = props.workOrders ?? DEFAULT_WORK_ORDERS;
+  const baseWorkOrders = props.workOrders ?? DEFAULT_WORK_ORDERS;
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const liveWoItems = [
+    ...extractLiveRecordsArray(rawLive['cmmsWorkOrders']),
+    ...extractLiveRecordsArray(rawLive['workOrders']),
+    ...extractLiveRecordsArray(rawLive['liveWorkOrders']),
+  ];
+  const mergedWorkOrders: WorkOrder[] = [...baseWorkOrders];
+  const seenWoIds = new Set<string>(baseWorkOrders.map((w) => w.id));
+  liveWoItems.forEach((item, idx) => {
+    const id = String(item['workOrderId'] ?? item['id'] ?? item['_key'] ?? `WO-LIVE-${idx + 1}`);
+    if (seenWoIds.has(id)) return;
+    seenWoIds.add(id);
+    const rawPri = String(item['priority'] ?? item['severity'] ?? 'HIGH').toUpperCase();
+    const priority: WorkOrderPriority =
+      rawPri.includes('CRIT') || rawPri === 'P1_CRITICAL'
+        ? 'CRITICAL'
+        : rawPri.includes('MED')
+          ? 'MEDIUM'
+          : rawPri.includes('LOW')
+            ? 'LOW'
+            : 'HIGH';
+    const rawStatus = String(item['status'] ?? item['slaStatus'] ?? 'IN_REPAIR').toUpperCase();
+    const status: WorkOrderStatus =
+      rawStatus === 'VERIFIED' || rawStatus === 'REPORTED' || rawStatus === 'ASSIGNED' || rawStatus === 'SPARE_PART_RESERVED'
+        ? (rawStatus as WorkOrderStatus)
+        : 'IN_REPAIR';
+    mergedWorkOrders.push({
+      id,
+      location: String(item['location'] ?? item['unitId'] ?? item['roomNumber'] ?? item['poolId'] ?? 'Campus Unit'),
+      title: String(item['title'] ?? item['description'] ?? item['issueType'] ?? 'Live CMMS Telemetry Dispatch'),
+      priority,
+      status,
+      technician: String(item['technician'] ?? item['assignedTech'] ?? 'Mehmet Usta (HVAC Senior)'),
+      sparePartCode: String(item['sparePartCode'] ?? 'FCU-VALVE-DN20'),
+      createdAt: String(item['createdAt'] ?? '2026-11-12T09:00:00.000Z'),
+    });
+  });
+  const workOrders = mergedWorkOrders;
   const hakedisList = props.hakedisList ?? DEFAULT_HAKEDIS_LIST;
   const telemetry = props.telemetry ?? DEFAULT_GEOTHERMAL_TELEMETRY;
   const isRoomLocked = props.isRoomLocked ?? true;
@@ -553,8 +613,18 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
 
       {/* CMMS Work Order Dispatch Board */}
       <section className="work-order-section my-6">
-        <h2 className="text-lg font-bold mb-3">CMMS Work Order Dispatch Board</h2>
-        <div className="overflow-x-auto rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-3">
+          <h2 className="text-lg font-bold">CMMS Work Order Dispatch Board</h2>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=CMMS_WORK_ORDER_LOG&id=ENG-01"
+            className="btn btn-secondary btn-sm font-mono text-xs"
+          >
+            Download CMMS Work Order Log PDF
+          </button>
+        </div>
+        <div data-testid="eng-01-live-workorders-table" className="overflow-x-auto rounded-lg border border-slate-800">
           <table className="w-full text-left text-sm font-mono bg-slate-900">
             <thead className="bg-slate-800 text-slate-300 text-xs uppercase border-b border-slate-700">
               <tr>
@@ -565,6 +635,7 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
                 <th className="p-3 text-center">Assigned Tech</th>
                 <th className="p-3 text-center">Reserved Spare Part</th>
                 <th className="p-3 text-center">Status</th>
+                <th className="p-3 text-center">PDF</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-300">
@@ -600,6 +671,17 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
                     >
                       {wo.status}
                     </span>
+                  </td>
+                  <td className="p-3 text-center">
+                    <button
+                      type="button"
+                      data-testid={`wo-pdf-btn-${wo.id}`}
+                      data-action="download-pdf-invoice"
+                      data-pdf-url={`/documents/pdf-download?type=CMMS_WORK_ORDER&id=${wo.id}`}
+                      className="btn btn-secondary btn-sm text-xs"
+                    >
+                      PDF
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -1288,7 +1370,50 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
   const isBarrierOpen = props.barrierOpen ?? false;
   const anprMatches = props.anprMatches ?? DEFAULT_ANPR_MATCHES;
   const kaleKilitAudits = props.kaleKilitAudits ?? DEFAULT_KALE_KILIT_AUDITS;
-  const musterRecords = props.musterRecords ?? DEFAULT_MUSTER_RECORDS;
+  const baseMusterRecords = props.musterRecords ?? DEFAULT_MUSTER_RECORDS;
+
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const liveResList = [
+    ...extractLiveRecordsArray(rawLive['reservations']),
+    ...extractLiveRecordsArray(rawLive['liveReservations']),
+  ];
+  const liveOutboxList = [
+    ...extractLiveRecordsArray(rawLive['outboxQueue']),
+    ...extractLiveRecordsArray(rawLive['outboxEvents']),
+    ...extractLiveRecordsArray(rawLive['liveOutboxItems']),
+  ];
+
+  const mergedMusterRecords: MusterPersonRecord[] = [...baseMusterRecords];
+  const seenMusterIds = new Set<string>(baseMusterRecords.map((m) => m.id));
+  liveResList.forEach((res, idx) => {
+    const id = String(res['reservationId'] ?? res['id'] ?? res['_key'] ?? `MST-RES-${idx + 1}`);
+    if (seenMusterIds.has(id)) return;
+    seenMusterIds.add(id);
+    mergedMusterRecords.push({
+      id,
+      name: String(res['guestName'] ?? res['guestFullName'] ?? 'In-House Evacuee'),
+      type: 'IN_HOUSE_GUEST',
+      assignedZone: String(
+        res['buildingBlock'] ?? res['assignedUnitId'] ?? res['unitNumber'] ?? res['roomNumber'] ?? 'Block A1',
+      ),
+      musterPoint: 'Muster Alpha (Heliport)',
+      status: res['status'] === 'UNACCOUNTED_SEARCH' ? 'UNACCOUNTED_SEARCH' : 'ACCOUNTED_SAFE',
+    });
+  });
+  liveOutboxList.forEach((ob, idx) => {
+    const id = String(ob['eventId'] ?? ob['id'] ?? ob['_key'] ?? `MST-KBS-${idx + 1}`);
+    if (seenMusterIds.has(id)) return;
+    seenMusterIds.add(id);
+    mergedMusterRecords.push({
+      id,
+      name: String(ob['guestName'] ?? ob['summary'] ?? ob['eventType'] ?? 'KBS / Security Event'),
+      type: 'IN_HOUSE_GUEST',
+      assignedZone: String(ob['channel'] ?? ob['buildingBlock'] ?? 'EGM / Jandarma KBS'),
+      musterPoint: 'Muster Bravo (North Grove)',
+      status: 'ACCOUNTED_SAFE',
+    });
+  });
+  const musterRecords = mergedMusterRecords;
 
   const totalEvacuees = 482;
   const accountedCount = 468;
@@ -1510,14 +1635,24 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
               Kandilli Earthquake Early Warning &amp; Fire Alarm Evacuation Headcount (PDKS Staff + In-House Guests)
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="muster-mark-safe-btn"
-            className="btn btn-primary"
-            onClick={() => props.onMarkPersonSafe?.('MST-01')}
-          >
-            Mark Marcus Vance Accounted Safe
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="muster-mark-safe-btn"
+              className="btn btn-primary"
+              onClick={() => props.onMarkPersonSafe?.('MST-01')}
+            >
+              Mark Marcus Vance Accounted Safe
+            </button>
+            <button
+              type="button"
+              data-action="download-pdf-invoice"
+              data-pdf-url="/documents/pdf-download?type=EMERGENCY_MUSTER_ROLL&id=SEC-01"
+              className="btn btn-secondary btn-sm font-mono text-xs"
+            >
+              Download Muster Roll PDF
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -1538,7 +1673,7 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded border border-slate-800">
+        <div data-testid="sec-01-live-muster-table" className="overflow-x-auto rounded border border-slate-800">
           <table className="w-full text-left text-xs font-mono bg-slate-950">
             <thead className="bg-slate-800 text-slate-300 border-b border-slate-700">
               <tr>
@@ -1571,16 +1706,27 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
                     </span>
                   </td>
                   <td className="p-3 text-center">
-                    {r.status === 'UNACCOUNTED_SEARCH' && (
+                    <div className="flex justify-center gap-1.5">
+                      {r.status === 'UNACCOUNTED_SEARCH' && (
+                        <button
+                          type="button"
+                          data-testid={`muster-mark-safe-btn-${r.id}`}
+                          className="btn btn-primary btn-sm"
+                          onClick={() => props.onMarkPersonSafe?.(r.id)}
+                        >
+                          Verify Safe
+                        </button>
+                      )}
                       <button
                         type="button"
-                        data-testid={`muster-mark-safe-btn-${r.id}`}
-                        className="btn btn-primary btn-sm"
-                        onClick={() => props.onMarkPersonSafe?.(r.id)}
+                        data-testid={`muster-pdf-btn-${r.id}`}
+                        data-action="download-pdf-invoice"
+                        data-pdf-url={`/documents/pdf-download?type=EMERGENCY_MUSTER_ROLL&id=${r.id}`}
+                        className="btn btn-secondary btn-sm text-[11px]"
                       >
-                        Verify Safe
+                        PDF
                       </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1950,6 +2096,116 @@ export const TwoTierPolicyGovernanceScreen: FC<TwoTierPolicyGovernanceScreenProp
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/*EXEC-03 Live Maker-Checker & Outbox Governance Queue Table */}
+      <section className="exec-03-governance-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
+        <div className="flex justify-between items-center mb-3">
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              EXEC-03: Live Governance, Maker-Checker Proposal &amp; Outbox Audit Queue
+            </h2>
+            <p className="text-xs text-slate-400">
+              Synchronized outboxQueue, reservations, and CMMS work-order governance ledger with PDF audit pack download
+            </p>
+          </div>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK&id=EXEC-03"
+            className="btn btn-secondary btn-sm font-mono text-xs"
+          >
+            Download Governance Audit PDF
+          </button>
+        </div>
+
+        <div data-testid="exec-03-live-governance-table" className="overflow-x-auto rounded border border-slate-800">
+          <table className="w-full text-left text-xs font-mono bg-slate-950">
+            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700">
+              <tr>
+                <th className="p-3">Proposal / Event ID</th>
+                <th className="p-3">Category / Channel</th>
+                <th className="p-3">Subject / Summary</th>
+                <th className="p-3 text-center">Status</th>
+                <th className="p-3 text-center">Audit PDF</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800 text-slate-300">
+              {(() => {
+                const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+                const liveRows: Array<{ id: string; category: string; summary: string; status: string }> = [];
+                for (const ob of [
+                  ...extractLiveRecordsArray(rawLive['outboxQueue']),
+                  ...extractLiveRecordsArray(rawLive['outboxEvents']),
+                  ...extractLiveRecordsArray(rawLive['liveOutboxItems']),
+                ]) {
+                  const id = String(ob['eventId'] ?? ob['id'] ?? ob['proposalId'] ?? ob['_key'] ?? 'MC-OUTBOX-01');
+                  liveRows.push({
+                    id,
+                    category: String(ob['eventType'] ?? ob['voucherType'] ?? ob['channel'] ?? 'OUTBOX_GOVERNANCE'),
+                    summary: String(ob['summary'] ?? ob['description'] ?? ob['recipientTitle'] ?? ob['docNo'] ?? id),
+                    status: String(ob['status'] ?? 'PENDING_2FA_APPROVAL'),
+                  });
+                }
+                for (const res of [
+                  ...extractLiveRecordsArray(rawLive['reservations']),
+                  ...extractLiveRecordsArray(rawLive['liveReservations']),
+                ]) {
+                  const id = String(res['reservationId'] ?? res['id'] ?? res['_key'] ?? 'RES-GOV-01');
+                  liveRows.push({
+                    id,
+                    category: 'RESERVATION_GOVERNANCE',
+                    summary: `${String(res['guestName'] ?? res['guestFullName'] ?? 'Guest')} | Unit ${String(res['assignedUnitId'] ?? res['roomNumber'] ?? '101')}`,
+                    status: String(res['status'] ?? 'VERIFIED'),
+                  });
+                }
+                for (const wo of [
+                  ...extractLiveRecordsArray(rawLive['cmmsWorkOrders']),
+                  ...extractLiveRecordsArray(rawLive['workOrders']),
+                ]) {
+                  const id = String(wo['workOrderId'] ?? wo['id'] ?? wo['_key'] ?? 'WO-GOV-01');
+                  liveRows.push({
+                    id,
+                    category: 'CMMS_GOVERNANCE',
+                    summary: `${String(wo['title'] ?? wo['description'] ?? wo['issueType'] ?? 'Work Order')} (${String(wo['location'] ?? wo['unitId'] ?? 'Campus')})`,
+                    status: String(wo['status'] ?? 'ACTIVE'),
+                  });
+                }
+                if (liveRows.length === 0) {
+                  liveRows.push({
+                    id: 'MC-PROP-2026-01',
+                    category: 'MAKER_CHECKER_2FA',
+                    summary: 'Dynamic BAR Hurdle & Statutory Policy Precondition SHA-256 Verified',
+                    status: 'PENDING_2FA_APPROVAL',
+                  });
+                }
+                return liveRows.map((row) => (
+                  <tr key={row.id} data-testid={`exec-03-gov-row-${row.id}`} className="hover:bg-slate-900">
+                    <td className="p-3 font-semibold text-slate-100">{row.id}</td>
+                    <td className="p-3 text-slate-300">{row.category}</td>
+                    <td className="p-3 font-sans text-white">{row.summary}</td>
+                    <td className="p-3 text-center">
+                      <span className="bg-slate-800 text-emerald-300 border border-slate-700 px-2 py-0.5 rounded text-[11px]">
+                        {row.status}
+                      </span>
+                    </td>
+                    <td className="p-3 text-center">
+                      <button
+                        type="button"
+                        data-testid={`exec-03-pdf-btn-${row.id}`}
+                        data-action="download-pdf-invoice"
+                        data-pdf-url={`/documents/pdf-download?type=NIGHT_AUDIT_PACK&id=${row.id}`}
+                        className="btn btn-secondary btn-sm text-[11px]"
+                      >
+                        PDF
+                      </button>
+                    </td>
+                  </tr>
+                ));
+              })()}
             </tbody>
           </table>
         </div>

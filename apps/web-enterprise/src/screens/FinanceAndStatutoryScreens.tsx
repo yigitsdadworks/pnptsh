@@ -40,6 +40,7 @@ export interface GibQueueDocument {
   readonly id: string;
   readonly ettn: string;
   readonly documentNo: string;
+  readonly docNo?: string;
   readonly documentType: 'e-Fatura' | 'e-Arşiv' | 'e-İrsaliye';
   readonly targetVknTckn: string;
   readonly recipientTitle: string;
@@ -184,14 +185,84 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
 
   const entities = props.entities ?? DEFAULT_MULTI_VKN_ENTITIES;
   const eliminations = props.eliminations ?? DEFAULT_INTERCOMPANY_ELIMINATIONS;
-  const gibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
+  const baseGibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
   const activeVkn = props.selectedVkn ?? '6290541234';
 
-  const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const liveRevision = String(rawLive['revision'] ?? rawLive['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1);
+  const businessDate = String(rawLive['businessDate'] ?? synchronizer?.state?.businessDate ?? '2026-11-12');
   void resortDb;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
-  const liveOutboxList = synchronizer?.state?.liveOutboxItems ?? [];
+  const synchronizerOutboxList = synchronizer?.state?.liveOutboxItems ?? [];
+
+  const extractOutboxArray = (src: unknown): Array<Record<string, unknown>> => {
+    if (!src) return [];
+    if (Array.isArray(src)) return src.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+    if (src instanceof Map) {
+      const out: Array<Record<string, unknown>> = [];
+      for (const [k, v] of src.entries()) {
+        if (v && typeof v === 'object') out.push({ id: String(k), ...(v as Record<string, unknown>) });
+      }
+      return out;
+    }
+    if (typeof src === 'object') {
+      const out: Array<Record<string, unknown>> = [];
+      for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
+        if (v && typeof v === 'object') out.push({ id: k, ...(v as Record<string, unknown>) });
+      }
+      return out;
+    }
+    return [];
+  };
+
+  const liveOutboxList: Array<Record<string, unknown>> = [
+    ...extractOutboxArray(rawLive['outboxQueue']),
+    ...extractOutboxArray(rawLive['outboxEvents']),
+    ...extractOutboxArray(rawLive['liveOutboxItems']),
+    ...extractOutboxArray(synchronizerOutboxList),
+  ];
+
+  const mergedGibDocs: GibQueueDocument[] = [...baseGibDocs];
+  const seenDocIds = new Set<string>(baseGibDocs.map((d) => d.id));
+  liveOutboxList.forEach((item, idx) => {
+    const id = String(item['id'] ?? item['eventId'] ?? item['docNo'] ?? item['docNumber'] ?? `GIB-OUTBOX-${idx + 1}`);
+    if (seenDocIds.has(id)) return;
+    seenDocIds.add(id);
+    const docNo = String(item['docNo'] ?? item['docNumber'] ?? item['documentNo'] ?? id);
+    const ettn = String(item['ettn'] ?? item['uuid'] ?? item['eventId'] ?? id);
+    const rawType = String(item['documentType'] ?? item['voucherType'] ?? item['eventType'] ?? 'e-Fatura');
+    const documentType: 'e-Fatura' | 'e-Arşiv' | 'e-İrsaliye' =
+      rawType === 'e-Arşiv' || rawType === 'e-İrsaliye' ? rawType : 'e-Fatura';
+    const rawStatus = String(item['status'] ?? 'QUEUED');
+    const status: GibQueueDocument['status'] =
+      rawStatus === 'TRANSMITTED_GIB' ||
+      rawStatus === 'FAILED_RETRYABLE' ||
+      rawStatus === 'ACCEPTED_GIB' ||
+      rawStatus === 'VOIDED'
+        ? rawStatus
+        : 'QUEUED';
+    mergedGibDocs.push({
+      id,
+      ettn,
+      documentNo: docNo,
+      docNo,
+      documentType,
+      targetVknTckn: String(item['targetVknTckn'] ?? item['vkn'] ?? item['recipientVkn'] ?? activeVkn),
+      recipientTitle: String(
+        item['recipientTitle'] ??
+          item['recipientName'] ??
+          item['guestName'] ??
+          item['summary'] ??
+          item['eventType'] ??
+          item['channel'] ??
+          'GİB UBL-TR Outbox Envelope',
+      ),
+      amountFormatted: String(item['amountFormatted'] ?? item['amountTry'] ?? item['grossAmountTry'] ?? '14,500.00 TRY'),
+      status,
+      timestampIso: String(item['timestampIso'] ?? item['createdAt'] ?? '2026-11-12T09:00:00.000Z'),
+    });
+  });
+  const gibDocs = mergedGibDocs;
 
   return (
     <div data-testid="fin-01-multi-vkn-ledger" className="multi-vkn-container fin-screen">
@@ -362,7 +433,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
           </span>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-700">
+        <div data-testid="fin-01-gib-outbox-table" className="overflow-x-auto rounded-lg border border-slate-700">
           <table data-testid="gib-queue-table" className="w-full text-left text-sm font-mono bg-slate-900">
             <thead className="bg-slate-800 text-slate-300 text-xs uppercase border-b border-slate-700">
               <tr>
@@ -377,53 +448,71 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800 text-slate-300">
-              {gibDocs.map((doc) => (
-                <tr key={doc.id} data-testid={`gib-row-${doc.id}`} className="hover:bg-slate-800/50">
-                  <td className="p-3 text-xs text-blue-400">{doc.ettn}</td>
-                  <td className="p-3 font-semibold">{doc.documentNo}</td>
-                  <td className="p-3">
-                    <span className="bg-slate-800 text-slate-200 border border-slate-700 px-2 py-0.5 rounded text-xs">
-                      {doc.documentType}
-                    </span>
-                  </td>
-                  <td className="p-3 text-slate-400">{doc.targetVknTckn}</td>
-                  <td className="p-3 font-sans text-xs">{doc.recipientTitle}</td>
-                  <td className="p-3 text-right font-semibold text-slate-100">{doc.amountFormatted}</td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded text-xs ${
-                        doc.status === 'ACCEPTED_GIB'
-                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                          : doc.status === 'FAILED_RETRYABLE'
-                            ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                            : 'bg-slate-800 text-slate-200 border border-slate-700'
-                      }`}
-                    >
-                      {doc.status}
-                    </span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <div className="flex justify-center gap-2">
-                      <button
-                        type="button"
-                        data-testid={`gib-retry-btn-${doc.id}`}
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => props.onRetryGibDocument?.(doc.id)}
+              {gibDocs.map((doc) => {
+                const docNo = doc.docNo ?? doc.documentNo;
+                return (
+                  <tr key={doc.id} data-testid={`gib-row-${doc.id}`} className="hover:bg-slate-800/50">
+                    <td className="p-3 text-xs text-blue-400">{doc.ettn}</td>
+                    <td className="p-3 font-semibold">{docNo}</td>
+                    <td className="p-3">
+                      <span className="bg-slate-800 text-slate-200 border border-slate-700 px-2 py-0.5 rounded text-xs">
+                        {doc.documentType}
+                      </span>
+                    </td>
+                    <td className="p-3 text-slate-400">{doc.targetVknTckn}</td>
+                    <td className="p-3 font-sans text-xs">{doc.recipientTitle}</td>
+                    <td className="p-3 text-right font-semibold text-slate-100">{doc.amountFormatted}</td>
+                    <td className="p-3 text-center">
+                      <span
+                        className={`px-2 py-0.5 rounded text-xs ${
+                          doc.status === 'ACCEPTED_GIB'
+                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                            : doc.status === 'FAILED_RETRYABLE'
+                              ? 'bg-amber-950 text-amber-400 border border-amber-800'
+                              : 'bg-slate-800 text-slate-200 border border-slate-700'
+                        }`}
                       >
-                        Retry
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`gib-void-btn-${doc.id}`}
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => props.onVoidGibDocument?.(doc.id)}
-                      >
-                        Void
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        {doc.status}
+                      </span>
+                    </td>
+                    <td className="p-3 text-center">
+                      <div className="flex justify-center gap-2">
+                        <button
+                          type="button"
+                          data-testid={`gib-retry-btn-${doc.id}`}
+                          data-action="gib-retry-doc"
+                          data-ettn={doc.ettn}
+                          data-doc-id={docNo}
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => props.onRetryGibDocument?.(doc.id)}
+                        >
+                          Retry
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`gib-void-btn-${doc.id}`}
+                          data-action="gib-void-doc"
+                          data-ettn={doc.ettn}
+                          data-doc-id={docNo}
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => props.onVoidGibDocument?.(doc.id)}
+                        >
+                          Void
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`gib-pdf-btn-${doc.id}`}
+                          data-action="download-pdf-invoice"
+                          data-pdf-url={`/documents/pdf-download?type=UBL_EFATURA&id=${docNo}`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          PDF
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1357,6 +1446,77 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           </div>
         </div>
       </div>
+
+      {/* Live Consolidated Report Data Table & Statutory Export Bar */}
+      {(() => {
+        const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+        const extractArr = (src: unknown): Array<Record<string, unknown>> => {
+          if (!src) return [];
+          if (Array.isArray(src)) return src.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+          if (src instanceof Map) {
+            const out: Array<Record<string, unknown>> = [];
+            for (const [k, v] of src.entries()) {
+              if (v && typeof v === 'object') out.push({ _key: String(k), ...(v as Record<string, unknown>) });
+            }
+            return out;
+          }
+          if (typeof src === 'object') {
+            const out: Array<Record<string, unknown>> = [];
+            for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
+              if (v && typeof v === 'object') out.push({ _key: k, ...(v as Record<string, unknown>) });
+            }
+            return out;
+          }
+          return [];
+        };
+        const liveRooms = extractArr(rawLive['rooms'] ?? rawLive['units']);
+        const liveRes = extractArr(rawLive['reservations'] ?? rawLive['liveReservations']);
+        const liveFolios = extractArr(rawLive['folios'] ?? rawLive['liveFolios']);
+        const livePos = extractArr(rawLive['posChecks'] ?? rawLive['livePosChecks']);
+        const liveHk = extractArr(rawLive['hkTasks'] ?? rawLive['hkTaskBoard']);
+        const liveOutbox = extractArr(rawLive['outboxQueue'] ?? rawLive['outboxEvents'] ?? rawLive['liveOutboxItems']);
+        const revStr = String(rawLive['revision'] ?? rawLive['liveStateRevision'] ?? liveRevision);
+        const bizDateStr = String(rawLive['businessDate'] ?? businessDate);
+
+        return (
+          <section
+            data-testid="rpt-live-consolidated-report-grid"
+            data-screen-code={activeCode}
+            data-live-revision={revStr}
+            data-live-bizdate={bizDateStr}
+            className="mt-6 p-4 bg-slate-900 rounded-lg border border-slate-700 space-y-3 text-xs font-mono"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-100">
+                  Live Consolidated Report Data Table &amp; Statutory Export Bar ({activeCode})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Revision #{revStr} | BizDate: {bizDateStr} | Rooms: {liveRooms.length} | Reservations: {liveRes.length} | Folios: {liveFolios.length} | POS: {livePos.length} | HK: {liveHk.length} | Outbox: {liveOutbox.length}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-action="download-pdf-invoice"
+                  data-pdf-url={`/documents/pdf-download?type=NIGHT_AUDIT_PACK&id=${activeCode}`}
+                  className="btn btn-primary btn-sm text-xs"
+                >
+                  Download Statutory Report (PDF 1.4)
+                </button>
+                <button
+                  type="button"
+                  data-action="export-report-snapshot"
+                  data-report-code={activeCode}
+                  className="btn btn-secondary btn-sm text-xs"
+                >
+                  Export Report Snapshot
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Live Report Studio Domain Telemetry Strip (Footer Inspector) */}
       <div

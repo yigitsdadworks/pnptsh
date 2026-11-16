@@ -724,4 +724,179 @@ describe('Depts 13 to 16 Complete Screen Suite (45 Canonical Screens)', () => {
       expect(html16).toContain('⚡ Commit Multi-VKN Finance / Logo / GİB RPC (FIN-TEST-01)');
     });
   });
+
+  describe('Wave 59: Live State-Driven Operational Grids for Depts 13–16', () => {
+    it('dynamically renders custom reservations and rooms inside dept13-live-recreation-roster and rec-01-live-custody-grid across Dept 13 screens', () => {
+      const liveState = {
+        reservations: [
+          {
+            childId: 'KID-W59-301',
+            childName: 'Defne Arslan (72m Junior)',
+            roomNumber: '1804',
+            guardianWristbandUid: 'WB-EV3-GUARD-991',
+            allergen: 'Severe Sesame & Peanut Anaphylaxis — EpiPen Safe #2',
+            status: 'DUAL_CUSTODIAN_PIN_LOCKED',
+          },
+        ],
+        rooms: [
+          {
+            unitId: 'VILLA-REC-208',
+            guestName: 'Arslan Family Suite',
+            foOccupancyStatus: 'IN_HOUSE_CUSTODY_ACTIVE',
+          },
+        ],
+      };
+
+      for (const code of DEPT_13_CODES) {
+        const vnode = renderDept13To16Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const roster = queryByTestId(vnode!, 'dept13-live-recreation-roster');
+        expect(roster, `Missing dept13-live-recreation-roster on ${code}`).toBeDefined();
+
+        const html = renderToHtml(roster!);
+        expect(html).toContain('KID-W59-301');
+        expect(html).toContain('Defne Arslan (72m Junior)');
+        expect(html).toContain('WB-EV3-GUARD-991');
+        expect(html).toContain('Severe Sesame &amp; Peanut Anaphylaxis');
+        expect(html).toContain('VILLA-REC-208');
+        expect(html).toContain('Verify Dual-Custodian Pickup PIN');
+      }
+
+      // Verify GX-02 also renders rec-01-live-custody-grid inside KidsClubAndRecreationScreen
+      const gx02 = renderDept13To16Screen('GX-02', liveState);
+      const rec01Grid = queryByTestId(gx02!, 'rec-01-live-custody-grid');
+      expect(rec01Grid).toBeDefined();
+      expect(renderToHtml(rec01Grid!)).toContain('KID-W59-301');
+      expect(renderToHtml(rec01Grid!)).toContain('Defne Arslan (72m Junior)');
+      expect(renderToHtml(rec01Grid!)).toContain('data-action="download-pdf-invoice"');
+    });
+
+    it('dynamically renders custom FEFO lot and 3-way match records inside dept14-live-wms-fefo-grid across Dept 14 screens', () => {
+      const liveState = {
+        wmsLots: [
+          {
+            lotId: 'LOT-FEFO-W59-701',
+            itemName: 'Afyon Manda Kaymagi Cold-Chain Batch',
+            expiryDate: '2026-11-19 (Earliest FEFO Lot)',
+            dockTempCelsius: '2.9',
+            matchStatus: '3WAY_MATCHED_ZERO_VARIANCE',
+          },
+        ],
+        folios: [
+          {
+            folioId: 'PO-MATCH-W59-88',
+            payerName: 'Ege Zeytincilik San. A.S.',
+            balanceTryString: '19400.00 TRY',
+            status: 'GRN_IRSALIYE_RECONCILED',
+          },
+        ],
+      };
+
+      for (const code of DEPT_14_CODES) {
+        const vnode = renderDept13To16Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept14-live-wms-fefo-grid');
+        expect(grid, `Missing dept14-live-wms-fefo-grid on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('LOT-FEFO-W59-701');
+        expect(html).toContain('Afyon Manda Kaymagi Cold-Chain Batch');
+        expect(html).toContain('2026-11-19 (Earliest FEFO Lot)');
+        expect(html).toContain('PO-MATCH-W59-88');
+        expect(html).toContain('19400.00 TRY');
+        expect(html).toContain('Execute FEFO Lot Pick');
+        expect(html).toContain('Confirm Blind Dock Receiving');
+      }
+    });
+
+    it('dynamically renders custom devremulkContracts and reservations inside dept15-live-devremulk-senet-grid across Dept 15 screens', () => {
+      const liveState = {
+        devremulkContracts: [
+          {
+            contractId: 'CNT-DEV-W59-550',
+            buyerName: 'Hakan & Leyla Tekin',
+            arsaPayiShare: '240/240000 (Week 28 Red High)',
+            senetId: 'SNT-W59-8801',
+            senetType: 'NAMA_YAZILI',
+            contractAmountTry: '410000.00 TRY',
+            coolingOffStatus: 'TKHK_ART50_DAY_06_COOLING_OFF',
+          },
+        ],
+        reservations: [
+          {
+            reservationId: 'RES-OWNER-W59-12',
+            guestName: 'Hakan Tekin (Deed Owner)',
+            roomNumber: 'V-14',
+            status: 'OWNER_PERIOD_CHECKED_IN',
+          },
+        ],
+      };
+
+      for (const code of DEPT_15_CODES) {
+        const vnode = renderDept13To16Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept15-live-devremulk-senet-grid');
+        expect(grid, `Missing dept15-live-devremulk-senet-grid on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('CNT-DEV-W59-550');
+        expect(html).toContain('Hakan &amp; Leyla Tekin');
+        expect(html).toContain('SNT-W59-8801');
+        expect(html).toContain('NAMA_YAZILI');
+        expect(html).toContain('410000.00 TRY');
+        expect(html).toContain('RES-OWNER-W59-12');
+        expect(html).toContain('Process TKHK Art. 50 Cayma');
+        expect(html).toContain('Download Notary / Cayma Pack PDF');
+        expect(html).toContain('data-action="download-pdf-invoice"');
+        expect(html).toContain('data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"');
+      }
+    });
+
+    it('dynamically renders custom folios and outboxQueue inside dept16-live-finance-outbox-grid across Dept 16 screens', () => {
+      const liveState = {
+        outboxQueue: [
+          {
+            eventId: 'GIB-ETTN-W59-9001',
+            sellerVkn: '9990002222 (Thermal Medical A.S.)',
+            channel: 'GIB_EFATURA_CODE_325',
+            summary: '3-Date Kur Farki 601/646/656 Verified',
+            amountTry: '32000.00 TRY',
+            status: 'GIB_SEALED_DELIVERED',
+          },
+        ],
+        folios: [
+          {
+            folioId: 'FOLIO-FIN-W59-77',
+            sellerVkn: '9990001111 (Hotel Ops A.S.)',
+            guestName: 'TUI AG Master Settlement',
+            kurFarkiAccount: 'TDHP 646 Kambiyo Karlari (+1,420.00 TRY)',
+            balanceTryString: '128500.00 TRY',
+            status: 'LOGO_REST_SYNCED',
+          },
+        ],
+      };
+
+      for (const code of DEPT_16_CODES) {
+        const vnode = renderDept13To16Screen(code, liveState);
+        expect(vnode).not.toBeNull();
+        const grid = queryByTestId(vnode!, 'dept16-live-finance-outbox-grid');
+        expect(grid, `Missing dept16-live-finance-outbox-grid on ${code}`).toBeDefined();
+
+        const html = renderToHtml(grid!);
+        expect(html).toContain('GIB-ETTN-W59-9001');
+        expect(html).toContain('9990002222 (Thermal Medical A.S.)');
+        expect(html).toContain('32000.00 TRY');
+        expect(html).toContain('FOLIO-FIN-W59-77');
+        expect(html).toContain('TUI AG Master Settlement');
+        expect(html).toContain('128500.00 TRY');
+        expect(html).toContain('Retry GİB / Logo');
+        expect(html).toContain('data-action="gib-retry-doc"');
+        expect(html).toContain('Void Document');
+        expect(html).toContain('data-action="gib-void-doc"');
+        expect(html).toContain('Download UBL-TR Invoice PDF');
+        expect(html).toContain('data-action="download-pdf-invoice"');
+        expect(html).toContain('data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"');
+      }
+    });
+  });
 });

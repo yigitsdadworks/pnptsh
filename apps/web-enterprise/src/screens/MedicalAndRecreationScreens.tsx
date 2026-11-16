@@ -271,6 +271,375 @@ export const MedicalLiveTelemetryStrip: FC<MedicalLiveTelemetryStripProps> = ({
   );
 };
 
+function extractMedicalLiveCollection(source: unknown): Array<Record<string, unknown>> {
+  if (!source) return [];
+  if (Array.isArray(source)) {
+    return source.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (source instanceof Map) {
+    const out: Array<Record<string, unknown>> = [];
+    for (const [k, v] of source.entries()) {
+      if (v && typeof v === 'object') {
+        out.push({ _key: String(k), ...(v as Record<string, unknown>) });
+      }
+    }
+    return out;
+  }
+  if (typeof source === 'object') {
+    const out: Array<Record<string, unknown>> = [];
+    for (const [k, v] of Object.entries(source as Record<string, unknown>)) {
+      if (v && typeof v === 'object') {
+        out.push({ _key: k, ...(v as Record<string, unknown>) });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
+  const raw = (liveState && typeof liveState === 'object' ? (liveState as Record<string, unknown>) : {}) as Record<string, unknown>;
+  const reservations = [
+    ...extractMedicalLiveCollection(raw['reservations']),
+    ...extractMedicalLiveCollection(raw['liveReservations']),
+  ];
+  const spaAppointments = [
+    ...extractMedicalLiveCollection(raw['spaAppointments']),
+    ...extractMedicalLiveCollection(raw['liveSpaAppointments']),
+  ];
+  const folios = [
+    ...extractMedicalLiveCollection(raw['folios']),
+    ...extractMedicalLiveCollection(raw['liveFolios']),
+  ];
+
+  interface MedLiveDossierRow {
+    readonly rowId: string;
+    readonly patientName: string;
+    readonly roomAndPassport: string;
+    readonly protocolAndFacility: string;
+    readonly unbundledAmountTry: string;
+    readonly gateStatus: string;
+  }
+
+  const rows: MedLiveDossierRow[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < reservations.length; i += 1) {
+    const r = reservations[i]!;
+    const id = String(r['reservationId'] ?? r['dossierId'] ?? r['id'] ?? r['_key'] ?? `MED-RES-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      patientName: String(r['guestName'] ?? r['guestFullName'] ?? r['patientName'] ?? 'Foreign Patient'),
+      roomAndPassport: `Room ${String(r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? '1402')} | ${String(r['passportNumber'] ?? r['nationality'] ?? 'DE9872145 (Non-Resident <180d)')}`,
+      protocolAndFacility: String(r['therapyProtocol'] ?? r['diagnosis'] ?? r['specialTrace'] ?? 'Balneotherapy + Peloid 42C (MoH VKN 9990002222)'),
+      unbundledAmountTry: String(r['folioBalanceTry'] ?? r['balanceTryString'] ?? r['unbundledMedicalCureFormatted'] ?? '18500.00 TRY (0% KDV Code 325)'),
+      gateStatus: String(r['status'] ?? '8/8_KDVK_13L_VERIFIED'),
+    });
+  }
+
+  for (let i = 0; i < spaAppointments.length; i += 1) {
+    const a = spaAppointments[i]!;
+    const id = String(a['appointmentId'] ?? a['id'] ?? a['_key'] ?? `MED-APPT-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      patientName: String(a['guestName'] ?? a['patientName'] ?? 'Clinical Cure Guest'),
+      roomAndPassport: `Room ${String(a['roomNumber'] ?? a['unitId'] ?? '1402')} | ${String(a['therapistId'] ?? a['therapistName'] ?? 'Dr. Selim Arslan')}`,
+      protocolAndFacility: `${String(a['facilityCode'] ?? a['cabinId'] ?? 'FTR-HYDRO-01')} — ${String(a['treatmentName'] ?? a['serviceName'] ?? 'FTR Cure Session')}`,
+      unbundledAmountTry: String(a['priceTry'] ?? a['amountTry'] ?? '4200.00 TRY (Window 3 Unbundled)'),
+      gateStatus: String(a['status'] ?? 'CONFIRMED_CURE_SLOT'),
+    });
+  }
+
+  for (let i = 0; i < folios.length; i += 1) {
+    const f = folios[i]!;
+    const id = String(f['folioId'] ?? f['id'] ?? f['_key'] ?? `MED-FOLIO-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      patientName: String(f['guestName'] ?? f['payerName'] ?? 'Health Tourism Folio Holder'),
+      roomAndPassport: `Room ${String(f['roomNumber'] ?? f['unitId'] ?? 'Window 3')} | VKN 9990002222`,
+      protocolAndFacility: 'Window 3 Unbundled Medical Cure Ledger (KDVK Art. 13/l Code 325)',
+      unbundledAmountTry: String(f['balanceTryString'] ?? f['folioBalanceTry'] ?? f['balance'] ?? '18500.00 TRY'),
+      gateStatus: String(f['status'] ?? 'WINDOW_3_UNBUNDLED_READY'),
+    });
+  }
+
+  if (rows.length === 0) {
+    rows.push({
+      rowId: 'FTR-DOS-801',
+      patientName: 'Hans Gruber',
+      roomAndPassport: 'Room 1402 | DE9872145 (Foreign Non-Resident <180d)',
+      protocolAndFacility: 'M54.5 Lumbar Balneotherapy & Peloid Cure (MoH Clinic License VKN 9990002222)',
+      unbundledAmountTry: '18500.00 TRY (0% KDV Code 325)',
+      gateStatus: '8/8_STATUTORY_GATES_PASSED',
+    });
+  }
+
+  return (
+    <section
+      data-testid="med-01-live-13l-dossier-grid"
+      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+      className="my-6 p-5 rounded-lg border space-y-3 text-xs font-mono"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+        <div>
+          <h2 className="text-sm font-bold text-slate-100">
+            MED-01 Live KDVK Art. 13/l (Code 325) Clinical Dossiers, Reservations &amp; FTR Appointments
+          </h2>
+          <p className="text-[11px] text-slate-400">
+            Checkpoints: Foreign Non-Resident &lt;180d | MoH Clinic License VKN | FTR Physician Prescription | Signed Cure Session Logs | FX Payment Proof | Window 3 Unbundled | Medical Director Sign-Off | Income Auditor Sign-Off
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-action="verify-seal-kdv-325"
+            className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-semibold text-xs"
+          >
+            Verify &amp; Seal 0% KDV Code 325
+          </button>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
+            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-xs"
+          >
+            Download FTR Clinical Dossier PDF
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded border border-slate-800">
+        <table className="w-full text-left text-xs bg-slate-950">
+          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+            <tr>
+              <th className="p-2.5">Dossier / Res / Appt ID</th>
+              <th className="p-2.5">Patient &amp; Non-Resident Credential</th>
+              <th className="p-2.5">FTR Prescription &amp; Clinical Protocol</th>
+              <th className="p-2.5 text-right">Window 3 Unbundled Amount</th>
+              <th className="p-2.5 text-center">KDVK 13/l Gate</th>
+              <th className="p-2.5 text-right">Clinical Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800 text-slate-200">
+            {rows.map((r) => (
+              <tr key={r.rowId} data-testid={`med-01-live-row-${r.rowId}`} className="hover:bg-slate-900/60">
+                <td className="p-2.5 font-bold text-slate-100">{r.rowId}</td>
+                <td className="p-2.5">
+                  <span className="font-bold text-white block">{r.patientName}</span>
+                  <span className="text-[11px] text-slate-400">{r.roomAndPassport}</span>
+                </td>
+                <td className="p-2.5 text-slate-300">{r.protocolAndFacility}</td>
+                <td className="p-2.5 text-right font-bold text-emerald-300">{r.unbundledAmountTry}</td>
+                <td className="p-2.5 text-center">
+                  <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-700 text-[11px]">
+                    {r.gateStatus}
+                  </span>
+                </td>
+                <td className="p-2.5 text-right space-x-1.5">
+                  <button
+                    type="button"
+                    data-action="verify-seal-kdv-325"
+                    data-dossier-id={r.rowId}
+                    className="px-2 py-1 btn btn-primary text-slate-100 rounded text-[11px]"
+                  >
+                    Verify &amp; Seal 0% KDV Code 325
+                  </button>
+                  <button
+                    type="button"
+                    data-action="download-pdf-invoice"
+                    data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
+                    data-dossier-id={r.rowId}
+                    className="px-2 py-1 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[11px]"
+                  >
+                    Download FTR Clinical Dossier PDF
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function renderRec01LiveCustodyGrid(liveState: unknown): VNode {
+  const raw = (liveState && typeof liveState === 'object' ? (liveState as Record<string, unknown>) : {}) as Record<string, unknown>;
+  const reservations = [
+    ...extractMedicalLiveCollection(raw['reservations']),
+    ...extractMedicalLiveCollection(raw['liveReservations']),
+  ];
+  const rooms = [
+    ...extractMedicalLiveCollection(raw['rooms']),
+    ...extractMedicalLiveCollection(raw['units']),
+  ];
+  const spaAppointments = [
+    ...extractMedicalLiveCollection(raw['spaAppointments']),
+    ...extractMedicalLiveCollection(raw['liveSpaAppointments']),
+  ];
+
+  interface RecLiveCustodyRow {
+    readonly rowId: string;
+    readonly childOrGuestName: string;
+    readonly roomNumber: string;
+    readonly guardianAndWristband: string;
+    readonly allergyAndSafetyNote: string;
+    readonly custodyStatus: string;
+  }
+
+  const rows: RecLiveCustodyRow[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < reservations.length; i += 1) {
+    const r = reservations[i]!;
+    const id = String(r['reservationId'] ?? r['childId'] ?? r['id'] ?? r['_key'] ?? `REC-RES-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      childOrGuestName: String(r['childName'] ?? r['guestName'] ?? r['guestFullName'] ?? 'Junior Club Guest'),
+      roomNumber: String(r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? '1304'),
+      guardianAndWristband: String(r['guardianWristbandUid'] ?? r['primaryCustodian'] ?? 'WB-GUARD-8841 (Dual-Custodian PIN Verified)'),
+      allergyAndSafetyNote: String(r['allergen'] ?? r['specialTrace'] ?? r['childCompletedMonths'] ?? 'EpiPen Junior 0.15mg Ready | Zero Food Sharing'),
+      custodyStatus: String(r['status'] ?? 'DUAL_CUSTODIAN_LOCKED'),
+    });
+  }
+
+  for (let i = 0; i < rooms.length; i += 1) {
+    const rm = rooms[i]!;
+    const id = String(rm['unitId'] ?? rm['roomNumber'] ?? rm['unitNumber'] ?? rm['unitCode'] ?? rm['_key'] ?? `REC-RM-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      childOrGuestName: String(rm['guestName'] ?? rm['currentGuestName'] ?? `Family Suite ${id}`),
+      roomNumber: id,
+      guardianAndWristband: String(rm['guardianWristbandUid'] ?? 'WB-DESFIRE-EV3-ACTIVE'),
+      allergyAndSafetyNote: String(rm['specialTrace'] ?? rm['unitType'] ?? 'Kids Club & Aquapark Entitlement Active'),
+      custodyStatus: String(rm['foOccupancyStatus'] ?? rm['foStatus'] ?? 'IN_HOUSE_ACTIVE'),
+    });
+  }
+
+  for (let i = 0; i < spaAppointments.length; i += 1) {
+    const a = spaAppointments[i]!;
+    const id = String(a['appointmentId'] ?? a['id'] ?? a['_key'] ?? `REC-APPT-${i + 1}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      rowId: id,
+      childOrGuestName: String(a['guestName'] ?? 'Activity Participant'),
+      roomNumber: String(a['roomNumber'] ?? a['unitId'] ?? '1502'),
+      guardianAndWristband: String(a['facilityCode'] ?? 'REC-AQUAPARK-01'),
+      allergyAndSafetyNote: String(a['treatmentName'] ?? 'TBK Art. 115 Waiver Signed'),
+      custodyStatus: String(a['status'] ?? 'CONFIRMED'),
+    });
+  }
+
+  if (rows.length === 0) {
+    rows.push({
+      rowId: 'KID-CUSTODY-101',
+      childOrGuestName: 'Can Yilmaz (60m Junior Cohort)',
+      roomNumber: '1304',
+      guardianAndWristband: 'Deniz Yilmaz & Baris Yilmaz (WB-GUARD-8841)',
+      allergyAndSafetyNote: 'EpiPen Auto-Injector Ready | Dual-Custodian Anti-Stranger Lock',
+      custodyStatus: 'CUSTODY_IN_CARE',
+    });
+  }
+
+  return (
+    <section
+      data-testid="rec-01-live-custody-grid"
+      style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
+      className="my-6 p-5 rounded-lg border space-y-3 text-xs font-mono"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+        <div>
+          <h2 className="text-sm font-bold text-slate-100">
+            REC-01 Live Kids Club Dual-Custodian, Anaphylaxis / EpiPen &amp; Recreation Roster
+          </h2>
+          <p className="text-[11px] text-slate-400">
+            Hydrated from liveState.reservations &amp; liveState.rooms | Anti-Stranger Dual-Custodian PIN Lock &amp; TBK Art. 115 Waiver Registry
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-action="verify-custodian-pin"
+            className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-semibold text-xs"
+          >
+            Verify Dual-Custodian Pickup PIN
+          </button>
+          <button
+            type="button"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=KIDS_CUSTODY_WAIVER"
+            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-xs"
+          >
+            Download Custody &amp; Waiver PDF
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded border border-slate-800">
+        <table className="w-full text-left text-xs bg-slate-950">
+          <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+            <tr>
+              <th className="p-2.5">Child / Res ID</th>
+              <th className="p-2.5">Child / Guest Name</th>
+              <th className="p-2.5">Room / Unit</th>
+              <th className="p-2.5">Dual-Custodian &amp; Wristband UID</th>
+              <th className="p-2.5">Anaphylaxis / EpiPen &amp; Safety Protocol</th>
+              <th className="p-2.5 text-center">Custody State</th>
+              <th className="p-2.5 text-right">Custody Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800 text-slate-200">
+            {rows.map((r) => (
+              <tr key={r.rowId} data-testid={`rec-01-live-row-${r.rowId}`} className="hover:bg-slate-900/60">
+                <td className="p-2.5 font-bold text-slate-100">{r.rowId}</td>
+                <td className="p-2.5 font-bold text-white">{r.childOrGuestName}</td>
+                <td className="p-2.5 text-slate-300">{r.roomNumber}</td>
+                <td className="p-2.5 text-slate-200">{r.guardianAndWristband}</td>
+                <td className="p-2.5 text-amber-300">{r.allergyAndSafetyNote}</td>
+                <td className="p-2.5 text-center">
+                  <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-700 text-[11px]">
+                    {r.custodyStatus}
+                  </span>
+                </td>
+                <td className="p-2.5 text-right space-x-1.5">
+                  <button
+                    type="button"
+                    data-action="verify-custodian-pin"
+                    data-child-id={r.rowId}
+                    className="px-2 py-1 btn btn-primary text-slate-100 rounded text-[11px]"
+                  >
+                    Verify Dual-Custodian Pickup PIN
+                  </button>
+                  <button
+                    type="button"
+                    data-action="download-pdf-invoice"
+                    data-pdf-url="/documents/pdf-download?type=KIDS_CUSTODY_WAIVER"
+                    data-child-id={r.rowId}
+                    className="px-2 py-1 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[11px]"
+                  >
+                    Download Custody PDF
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 // ============================================================================
 // 1. MedicalFtrAndHealthTourismScreen (MED-01..04)
 // ============================================================================
@@ -838,6 +1207,9 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
         </div>
       </section>
 
+      {/* Live KDVK 13/l Dossier & FTR Appointment Grid */}
+      {renderMed01Live13lDossierGrid(props.liveState)}
+
       {/* Live Medical & FTR Telemetry Strip (Footer Inspector) */}
       <MedicalLiveTelemetryStrip
         screenSlug="medical-ftr"
@@ -1336,6 +1708,9 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           </div>
         </section>
       </div>
+
+      {/* Live Kids Club Dual-Custodian & Recreation Roster Grid */}
+      {renderRec01LiveCustodyGrid(props.liveState)}
 
       {/* Live Kids Club & Recreation Telemetry Strip (Footer Inspector) */}
       <MedicalLiveTelemetryStrip
