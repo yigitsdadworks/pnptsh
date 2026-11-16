@@ -34,6 +34,10 @@ import {
   UniversalScreenWorkspace,
   OmniboxCommandJumper,
   type OmniboxSearchResult,
+  getHospitalityDesignSystemCss,
+  getHospitalityClientStyles,
+  getHospitalityInteractiveClientScript,
+  renderHospitalityClientScriptTag,
 } from '@panoptesh/ui';
 import {
   SCREEN_CATALOGUE,
@@ -642,6 +646,369 @@ describe('Enterprise UI Components Suite', () => {
         expect(html).toContain('data-testid="app-05-guest-folio"');
         expect(html).toContain('data-testid="app-06-owner-portal"');
       });
+    });
+  });
+
+  // ==========================================================================
+  // 5. Wave 56 Interactive Client Runtime & Panoptesh Navy CSS Selectors
+  // ==========================================================================
+  describe('Wave 56: Hospitality Interactive Client Runtime & Design System CSS', () => {
+    it('exports Panoptesh Navy CSS selectors for drag-and-drop, horizon controls, folio line actions, and sharer badge', () => {
+      const dsCss = getHospitalityDesignSystemCss();
+      const clientCss = getHospitalityClientStyles();
+
+      for (const selector of [
+        '.tape-bar-dragging',
+        '.tape-drop-target-hover',
+        '.tape-horizon-controls',
+        '.folio-line-actions',
+        '.sharer-badge',
+      ]) {
+        expect(dsCss).toContain(selector);
+        expect(clientCss).toContain(selector);
+      }
+
+      // Verify Maritime Navy palette compliance
+      expect(dsCss).toContain('#0F2038');
+      expect(dsCss).toContain('#152A47');
+      expect(dsCss).toContain('#1F4E8C');
+      expect(dsCss).toContain('#213B5E');
+      expect(dsCss).toContain('#E6EDF7');
+    });
+
+    it('attaches PanopteshUI controller methods and executes moveTapeChartReservation, resizeTapeChartStay, panTapeChartDates, openGuestProfileModal, and openFolioSplitTransferModal', async () => {
+      const scriptSource = getHospitalityInteractiveClientScript('web-enterprise');
+      const scriptTag = renderHospitalityClientScriptTag('web-enterprise');
+      expect(scriptTag).toContain('<script>');
+      expect(scriptSource).toContain('moveTapeChartReservation');
+      expect(scriptSource).toContain('resizeTapeChartStay');
+      expect(scriptSource).toContain('panTapeChartDates');
+      expect(scriptSource).toContain('openGuestProfileModal');
+      expect(scriptSource).toContain('openFolioSplitTransferModal');
+      expect(scriptSource).toContain('logoAndGibOutbox');
+      expect(scriptSource).toContain('/documents/pdf-download');
+
+      // Minimal DOM element mock for runtime verification in Node environment
+      class MockElement {
+        tagName: string;
+        id = '';
+        className = '';
+        textContent = '';
+        private _innerHTML = '';
+        value = '';
+        colSpan = 1;
+        style: Record<string, string> = {};
+        dataset: Record<string, string> = {};
+        attributes: Map<string, string> = new Map();
+        children: MockElement[] = [];
+        parentNode: MockElement | null = null;
+        listeners: Map<string, Array<(ev?: unknown) => void>> = new Map();
+        classList = {
+          add: (cls: string) => {
+            if (!this.className.split(/\s+/).includes(cls)) {
+              this.className = `${this.className} ${cls}`.trim();
+            }
+          },
+          remove: (cls: string) => {
+            this.className = this.className
+              .split(/\s+/)
+              .filter((c) => c !== cls)
+              .join(' ');
+          },
+          contains: (cls: string) => this.className.split(/\s+/).includes(cls),
+        };
+
+        constructor(tagName = 'div') {
+          this.tagName = tagName.toUpperCase();
+        }
+
+        get innerHTML(): string {
+          if (this._innerHTML) return this._innerHTML;
+          return this.children.map((c) => c.innerHTML).join('');
+        }
+
+        set innerHTML(val: string) {
+          this._innerHTML = val;
+        }
+
+        setAttribute(k: string, v: string) {
+          this.attributes.set(k, v);
+          if (k === 'id') this.id = v;
+        }
+
+        getAttribute(k: string): string | null {
+          return this.attributes.get(k) ?? null;
+        }
+
+        appendChild(child: MockElement) {
+          if (child.parentNode && child.parentNode !== this) {
+            child.parentNode.removeChild(child);
+          }
+          child.parentNode = this;
+          this.children.push(child);
+          return child;
+        }
+
+        removeChild(child: MockElement) {
+          this.children = this.children.filter((c) => c !== child);
+          child.parentNode = null;
+          return child;
+        }
+
+        addEventListener(evt: string, fn: (ev?: unknown) => void) {
+          const list = this.listeners.get(evt) ?? [];
+          list.push(fn);
+          this.listeners.set(evt, list);
+        }
+
+        click() {
+          const handlers = this.listeners.get('click') ?? [];
+          for (const hFn of handlers) hFn({});
+        }
+
+        closest(): MockElement | null {
+          return this.parentNode;
+        }
+
+        querySelector(sel: string): MockElement | null {
+          if (sel.includes('confirm-btn')) {
+            return this.children.flatMap((c) => [c, ...c.children]).find(
+              (el) => el.getAttribute('data-testid') === 'panoptesh-modal-confirm-btn'
+            ) ?? null;
+          }
+          const nameMatch = sel.match(/\[name="([^"]+)"\]/);
+          if (nameMatch?.[1]) {
+            const fieldName = nameMatch[1];
+            const inputEl = new MockElement('input');
+            inputEl.setAttribute('name', fieldName);
+            const defaults: Record<string, string> = {
+              reservationId: 'RES-NRV-ARRIVAL-01',
+              guestName: 'Prof. Dr. İrem Çelik VIP',
+              tcknOrPassport: '28491028374',
+              vipTier: 'VIP_GOLD',
+              sharers: 'Dr. Emre Çelik, Elif Çelik',
+              routingRule: 'SPLIT_SHARERS_50_50',
+              specialTrace: '39.5C Private Thermal Bath',
+              operationMode: 'SPLIT_BY_PERCENT',
+              sourceWindow: '1',
+              targetWindow: '2',
+              splitPercent: '50',
+              amountTry: '625.00',
+              reason: '50/50 Sharer Split',
+            };
+            inputEl.value = defaults[fieldName] ?? '';
+            return inputEl;
+          }
+          return null;
+        }
+
+        querySelectorAll(): MockElement[] {
+          return [];
+        }
+      }
+
+      const barEl = new MockElement('div');
+      barEl.className = 'tape-res-bar';
+      barEl.setAttribute('data-res-id', 'RES-NRV-ARRIVAL-01');
+      barEl.setAttribute('data-unit-id', '101');
+      barEl.setAttribute('data-span-cols', '4');
+
+      const sourceTd = new MockElement('td');
+      sourceTd.setAttribute('colspan', '4');
+      sourceTd.appendChild(barEl);
+
+      const targetDropCell = new MockElement('td');
+      targetDropCell.className = 'tape-drop-cell';
+      targetDropCell.setAttribute('data-drop-unit', '102');
+
+      const headerCell0 = new MockElement('th');
+      headerCell0.className = 'tape-date-header-cell';
+      headerCell0.setAttribute('data-base-date', '2026-07-14');
+      const headerCell1 = new MockElement('th');
+      headerCell1.className = 'tape-date-header-cell';
+      headerCell1.setAttribute('data-base-date', '2026-07-15');
+
+      const horizonRangeLabel = new MockElement('span');
+      horizonRangeLabel.setAttribute('data-testid', 'tape-horizon-range-label');
+
+      const guestLabelEl = new MockElement('span');
+      guestLabelEl.setAttribute('data-res-guest-label', 'RES-NRV-ARRIVAL-01');
+
+      const folioTable2 = new MockElement('tbody');
+      folioTable2.id = 'folio-window-table-2';
+
+      const folioBalanceBadge2 = new MockElement('span');
+      folioBalanceBadge2.setAttribute('data-window-balance', '2');
+
+      const headEl = new MockElement('head');
+      const bodyEl = new MockElement('body');
+
+      const fetchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      let nextMoveResponse: Record<string, unknown> = { ok: true };
+
+      const mockFetch = vi.fn(async (url: string, init?: { body?: string }) => {
+        const parsedBody = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        fetchCalls.push({ url, body: parsedBody });
+        if (url === '/api/pms/tape-chart-move') {
+          return {
+            ok: nextMoveResponse['ok'] !== false,
+            status: nextMoveResponse['ok'] === false ? 409 : 200,
+            json: async () => nextMoveResponse,
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, targetBalanceTry: '4,125.00 TRY' }),
+        };
+      });
+
+      const mockDoc = {
+        readyState: 'complete',
+        head: headEl,
+        body: bodyEl,
+        createElement: (tag: string) => new MockElement(tag),
+        getElementById: (id: string) => {
+          return bodyEl.children.find((c) => c.id === id) ?? null;
+        },
+        querySelector: (sel: string) => {
+          if (sel.includes('.tape-res-bar[data-res-id="RES-NRV-ARRIVAL-01"]')) return barEl;
+          if (sel.includes('.tape-drop-cell[data-drop-unit="102"]')) return targetDropCell;
+          if (sel === '[data-testid="tape-horizon-range-label"]') return horizonRangeLabel;
+          if (sel.includes('#folio-window-table-2')) return folioTable2;
+          if (sel.includes('[data-window-balance="2"]')) return folioBalanceBadge2;
+          return null;
+        },
+        querySelectorAll: (sel: string) => {
+          if (sel.includes('.tape-date-header-cell')) return [headerCell0, headerCell1];
+          if (sel.includes('[data-res-guest-label=')) return [guestLabelEl];
+          if (sel.includes('.tape-res-bar[data-res-id="RES-NRV-ARRIVAL-01"]')) return [barEl];
+          return [];
+        },
+        addEventListener: vi.fn(),
+      };
+
+      const mockWin: Record<string, unknown> = {
+        location: { pathname: '/portal', search: '?screen=PMS-01', href: '' },
+      };
+
+      const runner = new Function('window', 'document', 'fetch', scriptSource);
+      runner(mockWin, mockDoc, mockFetch);
+
+      interface PanopteshUITestContract {
+        toast: (...args: unknown[]) => unknown;
+        openModal: (...args: unknown[]) => unknown;
+        closeModal: () => void;
+        openRoomModal: (...args: unknown[]) => unknown;
+        openBadgeSwitchModal: () => unknown;
+        openFolioChargeModal: (...args: unknown[]) => unknown;
+        executeScreenAction: (...args: unknown[]) => Promise<unknown>;
+        moveTapeChartReservation: (opts: Record<string, unknown>) => Promise<{ ok: boolean; reason?: string; targetUnitId?: string }>;
+        resizeTapeChartStay: (resId: string, unitId: string, delta: number) => Promise<{ ok: boolean; colSpan: number }>;
+        panTapeChartDates: (delta: number) => { offsetDays: number; rangeLabel: string };
+        openGuestProfileModal: (opts: Record<string, unknown>) => MockElement;
+        openFolioSplitTransferModal: (opts: Record<string, unknown>) => MockElement;
+      }
+
+      const ui = mockWin['PanopteshUI'] as PanopteshUITestContract;
+      expect(ui).toBeDefined();
+      expect(typeof ui.toast).toBe('function');
+      expect(typeof ui.openModal).toBe('function');
+      expect(typeof ui.closeModal).toBe('function');
+      expect(typeof ui.openRoomModal).toBe('function');
+      expect(typeof ui.openBadgeSwitchModal).toBe('function');
+      expect(typeof ui.openFolioChargeModal).toBe('function');
+      expect(typeof ui.executeScreenAction).toBe('function');
+      expect(typeof ui.moveTapeChartReservation).toBe('function');
+      expect(typeof ui.resizeTapeChartStay).toBe('function');
+      expect(typeof ui.panTapeChartDates).toBe('function');
+      expect(typeof ui.openGuestProfileModal).toBe('function');
+      expect(typeof ui.openFolioSplitTransferModal).toBe('function');
+
+      // 1a. Verify moveTapeChartReservation Blocked by Lock-Off / Room State
+      nextMoveResponse = { ok: false, reason: 'LOCKED_BY_PARENT: Unit 202 blocked by Master 201' };
+      const blockedRes = await ui.moveTapeChartReservation({
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        sourceUnitId: '101',
+        targetUnitId: '202',
+      });
+      expect(blockedRes.ok).toBe(false);
+      expect(blockedRes.reason).toContain('LOCKED_BY_PARENT');
+      expect(barEl.getAttribute('data-unit-id')).toBe('101');
+
+      // 1b. Verify moveTapeChartReservation Success moves DOM node and updates unit attribute
+      nextMoveResponse = { ok: true };
+      const moveRes = await ui.moveTapeChartReservation({
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        sourceUnitId: '101',
+        targetUnitId: '102',
+      });
+      expect(moveRes.ok).toBe(true);
+      expect(barEl.getAttribute('data-unit-id')).toBe('102');
+      expect(targetDropCell.children).toContain(barEl);
+
+      // 1c. Verify resizeTapeChartStay adjusts colSpan in DOM
+      sourceTd.appendChild(barEl);
+      const resizeRes = await ui.resizeTapeChartStay('RES-NRV-ARRIVAL-01', '102', 1);
+      expect(resizeRes.ok).toBe(true);
+      expect(resizeRes.colSpan).toBe(5);
+      expect(barEl.getAttribute('data-span-cols')).toBe('5');
+
+      // 1d. Verify panTapeChartDates shifts header dates and updates range label
+      const panRes = ui.panTapeChartDates(3);
+      expect(panRes.offsetDays).toBe(3);
+      expect(headerCell0.textContent).toBe('Jul 17 Fri');
+      expect(headerCell1.textContent).toBe('Jul 18 Sat');
+      expect(horizonRangeLabel.textContent).toContain('Jul 17 Fri');
+
+      const resetRes = ui.panTapeChartDates(0);
+      expect(resetRes.offsetDays).toBe(0);
+      expect(headerCell0.textContent).toBe('Jul 14 Tue');
+
+      // 2. Verify openGuestProfileModal opens modal and submits to /api/pms/guest-profile-update
+      const gpModal = ui.openGuestProfileModal({
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        unitId: '102',
+        guestName: 'Prof. Dr. İrem Çelik',
+      });
+      expect(gpModal).toBeDefined();
+      expect(gpModal.innerHTML).toContain('name="reservationId"');
+      expect(gpModal.innerHTML).toContain('name="guestName"');
+      expect(gpModal.innerHTML).toContain('name="tcknOrPassport"');
+      expect(gpModal.innerHTML).toContain('name="vipTier"');
+      expect(gpModal.innerHTML).toContain('name="sharers"');
+      expect(gpModal.innerHTML).toContain('name="routingRule"');
+      expect(gpModal.innerHTML).toContain('name="specialTrace"');
+
+      const gpConfirmBtn = gpModal.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+      expect(gpConfirmBtn).not.toBeNull();
+      gpConfirmBtn!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(fetchCalls.some((c) => c.url === '/api/pms/guest-profile-update')).toBe(true);
+      expect(guestLabelEl.textContent).toContain('Prof. Dr. İrem Çelik VIP');
+
+      // 3. Verify openFolioSplitTransferModal opens modal and submits to /api/pms/folio-split-transfer
+      const fsModal = ui.openFolioSplitTransferModal({
+        folioId: 'FOLIO-1001',
+        lineId: 'RM-101',
+        sourceWindow: '1',
+        targetWindow: '2',
+      });
+      expect(fsModal).toBeDefined();
+      expect(fsModal.innerHTML).toContain('name="operationMode"');
+      expect(fsModal.innerHTML).toContain('name="sourceWindow"');
+      expect(fsModal.innerHTML).toContain('name="targetWindow"');
+      expect(fsModal.innerHTML).toContain('name="splitPercent"');
+      expect(fsModal.innerHTML).toContain('name="amountTry"');
+      expect(fsModal.innerHTML).toContain('name="reason"');
+
+      const fsConfirmBtn = fsModal.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+      expect(fsConfirmBtn).not.toBeNull();
+      fsConfirmBtn!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(fetchCalls.some((c) => c.url === '/api/pms/folio-split-transfer')).toBe(true);
+      expect(folioTable2.children.length).toBe(1);
+      expect(folioBalanceBadge2.textContent).toBe('4,125.00 TRY');
     });
   });
 });

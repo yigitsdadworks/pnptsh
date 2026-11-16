@@ -167,12 +167,87 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(conn).toBeDefined();
       expect(conn?.parentUnitCode).toBe('101');
     });
+
+    it('renders draggable="true" reservation bars, drop cells (data-drop-unit), date horizon controls, and live moved reservations', () => {
+      const tree = (
+        <TapeChartScreen
+          liveState={{
+            reservations: {
+              'RES-NRV-ARRIVAL-01': {
+                reservationId: 'RES-NRV-ARRIVAL-01',
+                guestName: 'Prof. Dr. İrem Çelik',
+                assignedUnitId: 'UNIT-STD-204',
+                unitNumber: '204',
+                checkInDate: '2026-07-16',
+                checkOutDate: '2026-07-20',
+              },
+            },
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+
+      // Date horizon controls
+      const horizonControls = queryByTestId(tree, 'tape-horizon-controls');
+      expect(horizonControls).toBeDefined();
+      expect(getTextContent(horizonControls)).toContain('◀ Prev 7d');
+      expect(getTextContent(horizonControls)).toContain('Today (Jul 14 – Jul 23)');
+      expect(getTextContent(horizonControls)).toContain('Next 7d ▶');
+      expect(getTextContent(horizonControls)).toContain('Edit Guest Profile & Sharers');
+
+      // Draggable bars & drop cells
+      expect(html).toContain('draggable="true"');
+      expect(html).toContain('data-draggable-res="true"');
+      expect(html).toContain('data-action="resize-stay-minus"');
+      expect(html).toContain('data-action="resize-stay-plus"');
+      expect(html).toContain('data-drop-unit="101"');
+      expect(html).toContain('data-drop-date="2026-07-14"');
+      expect(html).toContain('data-unit-row="204"');
+
+      // Moved reservation rendered on newly assigned unit row 204
+      const movedBar = queryByTestId(tree, 'tape-res-bar-204-RES-NRV-ARRIVAL-01');
+      expect(movedBar).toBeDefined();
+      expect(getTextContent(movedBar)).toContain('Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01');
+    });
   });
 
   // ==========================================================================
   // 2. ExpressCheckInScreen (PMS-03 & PMS-07)
   // ==========================================================================
   describe('PMS-03 & PMS-07 ExpressCheckInScreen', () => {
+    it('renders Guest Profile & Sharer bar (pms-03-profile-sharer-bar) and reflects liveState guest profile updates', () => {
+      const tree = (
+        <ExpressCheckInScreen
+          liveState={{
+            reservations: {
+              'RES-901': {
+                reservationId: 'RES-901',
+                guestName: 'Dr. Elif Karaca VIP',
+                assignedUnitId: '101',
+                tcknOrPassport: '10988273642',
+                vipTier: 'VIP_DIAMOND',
+                sharers: ['Can Karaca (TCKN: 10988273644)'],
+                routingRule: 'Win 1: Room+Tax -> Win 2: F&B Extras -> Win 3: Clinic',
+                specialTrace: 'Thermal Balneotherapy Priority Arrival',
+              },
+            },
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+
+      const profileBar = queryByTestId(tree, 'pms-03-profile-sharer-bar');
+      expect(profileBar).toBeDefined();
+      expect(getTextContent(profileBar)).toContain('VIP_DIAMOND');
+      expect(getTextContent(profileBar)).toContain('Can Karaca (TCKN: 10988273644)');
+      expect(getTextContent(profileBar)).toContain('Win 1: Room+Tax -> Win 2: F&B Extras -> Win 3: Clinic');
+      expect(getTextContent(profileBar)).toContain('Edit Guest Profile & Sharers');
+      expect(getTextContent(profileBar)).toContain('Assign Room & Encode Kale Key');
+
+      expect(html).toContain('Dr. Elif Karaca VIP');
+      expect(html).toContain('10988273642');
+      expect(html).toContain('Thermal Balneotherapy Priority Arrival');
+    });
     it('renders optical scan summary, KBS pill, Bellboy tag badge, and keycard encoder button', () => {
       const onEncodeMock = vi.fn();
       const onSmsMock = vi.fn();
@@ -351,12 +426,85 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(gibReadiness.vkn).toBe('VKN_HOTEL_OPCO_01');
       expect(gibReadiness.schemaVersion).toBe('UBL-TR 1.2.1');
     });
+
+    it('renders Split / Transfer line buttons, Download PDF Invoice window buttons, and merges live posted/transferred line items into window tables', () => {
+      const tree = (
+        <NWindowFolioScreen
+          liveState={{
+            postedLineItems: [
+              {
+                lineId: 'SPLIT-WIN2-001',
+                folioId: 'FOL-001',
+                windowNumber: 2,
+                amountTry: '1250.00',
+                description: 'Split/Transfer (50%) W1 -> W2 Thermal F&B',
+                postingDate: '2026-11-12',
+              },
+            ],
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+
+      // Toolbar split/transfer button
+      const toolbarSplitBtn = queryByTestId(tree, 'pms-05-split-transfer-btn');
+      expect(toolbarSplitBtn).toBeDefined();
+      expect(getTextContent(toolbarSplitBtn)).toContain('Split / Transfer Folio Line');
+
+      // Window PDF invoice buttons (folio-win-1-pdf-btn .. folio-win-4-pdf-btn)
+      for (let w = 1; w <= 4; w++) {
+        const pdfBtn = queryByTestId(tree, `folio-win-${w}-pdf-btn`);
+        expect(pdfBtn).toBeDefined();
+        expect(getTextContent(pdfBtn)).toContain('Download PDF Invoice');
+      }
+
+      // Window 2 table merges live split/transferred line item and updates Window 2 subtotal
+      const win2Table = queryByTestId(tree, 'folio-window-table-2');
+      expect(win2Table).toBeDefined();
+      expect(getTextContent(win2Table)).toContain('Split/Transfer (50%) W1 -> W2 Thermal F&B');
+      expect(getTextContent(win2Table)).toContain('1250.00');
+      expect(html).toContain('data-action="open-folio-split-modal"');
+      expect(html).toContain('data-entry-id="SPLIT-WIN2-001"');
+
+      // Window 2 balance header reflects merged live line item (3500.00 + 1250.00 = 4750.00 TRY)
+      const win2Balance = queryByTestId(tree, 'folio-win-2-balance');
+      expect(win2Balance).toBeDefined();
+      expect(getTextContent(win2Balance)).toContain('4750.00 TRY');
+    });
   });
 
   // ==========================================================================
   // 4. NightAuditScreen (PMS-10)
   // ==========================================================================
   describe('PMS-10 NightAuditScreen', () => {
+    it('renders Live In-House Stays Nightly Posting table (pms-10-live-stays-posting-table) and Download Night Audit Pack PDF button', () => {
+      const tree = (
+        <NightAuditScreen
+          liveState={{
+            stays: [
+              {
+                stayId: 'STAY-LIVE-305',
+                roomNumber: '305',
+                guestName: 'Bulent Arslan VIP',
+                packageCode: 'THERMAL_FB_PLUS',
+              },
+            ],
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+
+      const postingTable = queryByTestId(tree, 'pms-10-live-stays-posting-table');
+      expect(postingTable).toBeDefined();
+      expect(getTextContent(postingTable)).toContain('THERMAL_FB_PLUS');
+      expect(getTextContent(postingTable)).toContain('Bulent Arslan VIP');
+      expect(getTextContent(postingTable)).toContain('Window 1 (VKN_HOTEL_OPCO_01)');
+
+      const pdfBtn = queryByTestId(tree, 'night-audit-pdf-btn');
+      expect(pdfBtn).toBeDefined();
+      expect(getTextContent(pdfBtn)).toContain('Download Night Audit Pack (PDF)');
+      expect(html).toContain('/documents/pdf-download?type=NIGHT_AUDIT_PACK');
+    });
     it('renders all 13 stage rows, 0.00 TRY trial balance badge, and run night audit button', () => {
       const onRunMock = vi.fn();
       const tree = (

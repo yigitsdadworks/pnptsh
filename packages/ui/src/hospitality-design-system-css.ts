@@ -3371,6 +3371,91 @@ details.inspector-drawer[open] > summary {
 .panoptesh-role-preset-btn .role-title { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
 .panoptesh-role-preset-btn .role-code { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
 .unit-card, .tape-res-bar, [data-action], [data-has-onclick="true"] { cursor: pointer; }
+
+/* ==========================================================================
+   12. INTERACTIVE TAPE CHART DRAG-AND-DROP, HORIZON PANNING & FOLIO ACTIONS
+   ========================================================================== */
+.tape-bar-dragging {
+  opacity: 0.62;
+  outline: 2px dashed #5B8BD0;
+  background-color: #1F4E8C !important;
+  border-color: #5B8BD0 !important;
+  color: #E6EDF7 !important;
+  cursor: grabbing !important;
+  box-shadow: 0 8px 24px rgba(6, 13, 26, 0.75);
+}
+
+.tape-drop-target-hover {
+  background-color: #152A47 !important;
+  outline: 2px solid #1F4E8C;
+  border-color: #5B8BD0 !important;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tape-horizon-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background-color: #0F2038;
+  border: 1px solid #213B5E;
+  border-radius: 6px;
+  color: #E6EDF7;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.tape-horizon-controls button {
+  padding: 4px 10px;
+  background-color: #152A47;
+  border: 1px solid #213B5E;
+  border-radius: 4px;
+  color: #E6EDF7;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tape-horizon-controls button:hover {
+  background-color: #1F4E8C;
+  border-color: #5B8BD0;
+}
+
+.folio-line-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folio-line-actions button {
+  padding: 3px 8px;
+  background-color: #152A47;
+  border: 1px solid #213B5E;
+  border-radius: 4px;
+  color: #E6EDF7;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.folio-line-actions button:hover {
+  background-color: #1F4E8C;
+  border-color: #5B8BD0;
+}
+
+.sharer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background-color: #152A47;
+  border: 1px solid #213B5E;
+  border-radius: 4px;
+  color: #E6EDF7;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
 `;
 
 export function getHospitalityDesignSystemCss(): string {

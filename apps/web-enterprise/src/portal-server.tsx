@@ -4646,6 +4646,159 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8F. PMS Workstation Convenience Endpoints (/api/pms/*, /api/v1/pms/*, /pms/*)
+      if (
+        pathname.startsWith('/api/pms/') ||
+        pathname.startsWith('/api/v1/pms/') ||
+        pathname.startsWith('/pms/')
+      ) {
+        const { actor: reqActor } = resolveRequestActor(req);
+        const pmsSubpath = pathname.startsWith('/api/v1/pms/')
+          ? pathname.slice('/api/v1/pms/'.length)
+          : pathname.startsWith('/api/pms/')
+            ? pathname.slice('/api/pms/'.length)
+            : pathname.slice('/pms/'.length);
+
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : body;
+
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/api/pms/${pmsSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: {
+            ...(req.headers as Record<string, string | undefined>),
+            'x-panoptesh-actor-id': reqActor.id,
+            'x-panoptesh-role-code': reqActor.roleCode,
+            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
+            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
+          },
+          body: enrichedBody,
+        });
+
+        const seqId = wsSeqCounter++;
+        const sseEventName =
+          pmsSubpath === 'tape-chart-move'
+            ? 'PMS_TAPE_CHART_MOVED'
+            : pmsSubpath === 'folio-split-transfer'
+              ? 'PMS_FOLIO_SPLIT_TRANSFERRED'
+              : pmsSubpath === 'guest-profile-update'
+                ? 'PMS_GUEST_PROFILE_UPDATED'
+                : 'PMS_MUTATION_EXECUTED';
+
+        gateway.sseHub.publish('god-view-telemetry', sseEventName, {
+          ws_seq_id: seqId,
+          route: pmsSubpath,
+          actorId: reqActor.id,
+          status: gwRes.status,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        });
+        gateway.sseHub.publish('all', sseEventName, {
+          ws_seq_id: seqId,
+          route: pmsSubpath,
+          actorId: reqActor.id,
+          status: gwRes.status,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
+      // 8G. Statutory PDF Invoice / Audit Pack Download & Document Generator (/documents/*, /api/documents/*)
+      if (pathname.startsWith('/documents/') || pathname.startsWith('/api/documents/')) {
+        const docSubpath = pathname.startsWith('/api/documents/')
+          ? pathname.slice('/api/documents/'.length)
+          : pathname.slice('/documents/'.length);
+
+        if (docSubpath === 'pdf-download') {
+          const docType = searchParams.get('type') || 'FOLIO_INVOICE';
+          const windowNo = searchParams.get('window') || '1';
+          const sellerVkn = searchParams.get('vkn') || 'VKN_HOTEL_OPCO_01';
+          const tenantId = searchParams.get('tenantId') || 'default-tenant';
+          const synchronizer = getRouterStateSynchronizer(tenantId);
+          const bizDate = synchronizer.state.businessDate || '2026-11-12';
+          const filename =
+            docType === 'NIGHT_AUDIT_PACK'
+              ? `panoptesh-night-audit-pack-${bizDate}.pdf`
+              : `panoptesh-folio-win${windowNo}-${sellerVkn}-${bizDate}.pdf`;
+
+          const pdfContent = [
+            '%PDF-1.4',
+            `% Panoptesh Statutory Document: ${docType}`,
+            `% Seller VKN: ${sellerVkn} | Window: ${windowNo} | Business Date: ${bizDate}`,
+            '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >> endobj',
+            `4 0 obj << /Length 120 >> stream\nBT /F1 12 Tf 40 780 Td (PANOPTESH STATUTORY ${docType} - WIN ${windowNo} - ${sellerVkn} - ${bizDate}) Tj ET\nendstream endobj`,
+            'trailer << /Root 1 0 R >>',
+            '%%EOF',
+          ].join('\n');
+
+          const wantsJson =
+            searchParams.get('format') === 'json' ||
+            (req.headers.accept &&
+              req.headers.accept.includes('application/json') &&
+              !req.headers.accept.includes('application/pdf') &&
+              !req.headers.accept.includes('*/*'));
+
+          if (wantsJson) {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                docType,
+                window: windowNo,
+                sellerVkn,
+                businessDate: bizDate,
+                filename,
+                contentType: 'application/pdf',
+                pdfHeader: '%PDF-1.4',
+                pdfBase64: Buffer.from(pdfContent, 'utf-8').toString('base64'),
+              }),
+            );
+            return;
+          }
+
+          res.writeHead(200, {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `inline; filename="${filename}"`,
+            'Cache-Control': 'no-cache',
+          });
+          res.end(pdfContent);
+          return;
+        }
+
+        const { actor: reqActor } = resolveRequestActor(req);
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : body;
+
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/documents/${docSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: req.headers as Record<string, string | undefined>,
+          body: enrichedBody,
+        });
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
+        return;
+      }
+
       // 9. Interactive HTML Portal (/ or /portal)
       if (pathname === '/' || pathname === '/portal') {
         const { actor: reqActor } = resolveRequestActor(req);

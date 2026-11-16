@@ -8,6 +8,7 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
+import { Money, toDecimal } from '@panoptesh/kernel';
 import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
@@ -15,6 +16,31 @@ import {
 
 export { Fragment, type VNode };
 export type ChildAgeCohort = 'INFANT' | 'TODDLER' | 'JUNIOR' | 'ADULT';
+
+function normalizeUnitCodeHelper(rawUnit?: string): string {
+  if (!rawUnit) return '';
+  const trimmed = String(rawUnit).trim();
+  return trimmed
+    .replace(/^UNIT-(?:STD|PAR|CH)-/i, '')
+    .replace(/^ROOM-/i, '');
+}
+
+function safeMoneyFromStr(val: unknown, currency = 'TRY'): Money {
+  if (val instanceof Money) return val;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/,/g, '').replace(/\s*[A-Z]{3}$/i, '').trim();
+    const match = cleaned.match(/^-?\d+(?:\.\d+)?/);
+    if (match && match[0]) {
+      try {
+        return Money.from(toDecimal(match[0]), currency as 'TRY');
+      } catch {
+        return Money.zero(currency as 'TRY');
+      }
+    }
+  }
+  return Money.zero(currency as 'TRY');
+}
+
 
 // ============================================================================
 // 1. TapeChartScreen (PMS-01 500+ Unit Virtualized Lock-Off Tape Chart & Rack)
@@ -305,6 +331,44 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     }
   };
 
+  // Extract any live reservations from props.liveState as well as synchronizer
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const mergedLiveReservations = new Map<string, Record<string, unknown>>();
+  if (synchronizer?.state?.liveReservations instanceof Map) {
+    for (const [k, v] of synchronizer.state.liveReservations.entries()) {
+      mergedLiveReservations.set(k, v as Record<string, unknown>);
+    }
+  }
+  const propResSource =
+    liveStateObj['reservations'] ??
+    liveStateObj['liveReservations'] ??
+    liveRouterDataObj['liveReservations'];
+  if (propResSource instanceof Map) {
+    for (const [k, v] of propResSource.entries()) {
+      mergedLiveReservations.set(String(k), v as Record<string, unknown>);
+    }
+  } else if (Array.isArray(propResSource)) {
+    for (const item of propResSource) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const id = String(rec['reservationId'] ?? rec['id'] ?? '');
+        if (id) mergedLiveReservations.set(id, rec);
+      }
+    }
+  } else if (propResSource && typeof propResSource === 'object') {
+    for (const [k, v] of Object.entries(propResSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') {
+        mergedLiveReservations.set(k, v as Record<string, unknown>);
+      }
+    }
+  }
+
   // Group rooms with lock-off connections to render DAG brackets
   const lockOffPairs = [
     { parent: '101', child: '102', isBlocked: false, desc: 'Block A1: Independent or Combined Sale' },
@@ -313,16 +377,16 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
 
   // 10 Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
   const stayDateColumns = [
-    { label: 'Jul 14 Tue', occPct: '88%' },
-    { label: 'Jul 15 Wed', occPct: '92%' },
-    { label: 'Jul 16 Thu', occPct: '96%' },
-    { label: 'Jul 17 Fri', occPct: '98%' },
-    { label: 'Jul 18 Sat', occPct: '99%' },
-    { label: 'Jul 19 Sun', occPct: '94%' },
-    { label: 'Jul 20 Mon', occPct: '89%' },
-    { label: 'Jul 21 Tue', occPct: '91%' },
-    { label: 'Jul 22 Wed', occPct: '93%' },
-    { label: 'Jul 23 Thu', occPct: '95%' },
+    { date: '2026-07-14', label: 'Jul 14 Tue', occPct: '88%' },
+    { date: '2026-07-15', label: 'Jul 15 Wed', occPct: '92%' },
+    { date: '2026-07-16', label: 'Jul 16 Thu', occPct: '96%' },
+    { date: '2026-07-17', label: 'Jul 17 Fri', occPct: '98%' },
+    { date: '2026-07-18', label: 'Jul 18 Sat', occPct: '99%' },
+    { date: '2026-07-19', label: 'Jul 19 Sun', occPct: '94%' },
+    { date: '2026-07-20', label: 'Jul 20 Mon', occPct: '89%' },
+    { date: '2026-07-21', label: 'Jul 21 Tue', occPct: '91%' },
+    { date: '2026-07-22', label: 'Jul 22 Wed', occPct: '93%' },
+    { date: '2026-07-23', label: 'Jul 23 Thu', occPct: '95%' },
   ];
 
   // Canonical + live timeline rows for the 2D Blokaj Matrix
@@ -334,6 +398,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     hkCondition: HousekeepingCondition;
     resId: string;
     guestName: string;
+    checkInDate: string;
+    checkOutDate: string;
     statusClass: string;
     barLabel: string;
     metaLabel: string;
@@ -348,6 +414,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '101')?.hkCondition ?? 'INSPECTED',
       resId: (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01',
       guestName: 'Prof. Dr. İrem Çelik',
+      checkInDate: '2026-07-15',
+      checkOutDate: '2026-07-19',
       statusClass: 'status-checked-in',
       barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
       metaLabel: '2A · Thermal FB+ · 4,850 TRY',
@@ -362,6 +430,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '102')?.hkCondition ?? 'INSPECTED',
       resId: (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002',
       guestName: 'Dr. Selin Kaya',
+      checkInDate: '2026-07-16',
+      checkOutDate: '2026-07-20',
       statusClass: 'status-confirmed',
       barLabel: 'Dr. Selin Kaya · RES-1002',
       metaLabel: '1A · Cure HB · 3,600 TRY',
@@ -376,6 +446,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '103')?.hkCondition ?? 'CLEAN',
       resId: 'RES-NRV-ETS-B2B-01',
       guestName: 'TUI Allure Group',
+      checkInDate: '2026-07-14',
+      checkOutDate: '2026-07-19',
       statusClass: 'status-checked-in',
       barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
       metaLabel: '2A · Allotment FB+ · Paid',
@@ -390,6 +462,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '201')?.hkCondition ?? 'CLEAN',
       resId: (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201',
       guestName: 'Amb. Kerem Soylu VIP',
+      checkInDate: '2026-07-14',
+      checkOutDate: '2026-07-20',
       statusClass: 'status-checked-in',
       barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
       metaLabel: 'VIP · 2A 1C · Paid',
@@ -404,6 +478,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '202')?.hkCondition ?? 'INSPECTED',
       resId: 'DAG-LOCK-201-202',
       guestName: 'Locked by Parent 201 (DAG Coupled)',
+      checkInDate: '2026-07-14',
+      checkOutDate: '2026-07-20',
       statusClass: 'status-checked-in',
       barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
       metaLabel: 'DAG Coupled · Auto-Blocked',
@@ -418,6 +494,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: rooms.find((r) => r.unitCode === '301')?.hkCondition ?? 'OUT_OF_ORDER',
       resId: (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301',
       guestName: 'Tapu Owner P28 · Aydin Family',
+      checkInDate: '2026-07-15',
+      checkOutDate: '2026-07-22',
       statusClass: 'status-confirmed',
       barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
       metaLabel: 'Owner Period P28 · Dues Paid',
@@ -432,6 +510,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: 'CLEAN',
       resId: 'RES-DEVREMULK-302',
       guestName: 'Tapu Owner P28 · Demirtaş Family',
+      checkInDate: '2026-07-14',
+      checkOutDate: '2026-07-21',
       statusClass: 'status-checked-in',
       barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
       metaLabel: 'Owner Period P28 · In-House',
@@ -446,6 +526,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       hkCondition: 'INSPECTED',
       resId: 'RES-VIP-401',
       guestName: 'Dr. Selin Kaya VIP',
+      checkInDate: '2026-07-16',
+      checkOutDate: '2026-07-21',
       statusClass: 'status-confirmed',
       barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
       metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
@@ -454,7 +536,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     },
   ];
 
-  // Append any additional live rooms or live reservations into blokajTimelineRows
+  // Append any additional live rooms into blokajTimelineRows
   const seenTimelineUnits = new Set(blokajTimelineRows.map((r) => r.unitCode));
   for (const r of rooms) {
     if (!seenTimelineUnits.has(r.unitCode)) {
@@ -468,6 +550,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         hkCondition: r.hkCondition,
         resId: liveResId,
         guestName: `In-House / Reserved (${r.unitCode})`,
+        checkInDate: '2026-07-15',
+        checkOutDate: '2026-07-19',
         statusClass: r.foStatus === 'OCCUPIED_STAYOVER' ? 'status-checked-in' : 'status-confirmed',
         barLabel: `${r.unitCode} · ${liveResId} (${r.foStatus})`,
         metaLabel: '2A · Thermal FB+ · 4,850 TRY',
@@ -476,19 +560,52 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       });
     }
   }
-  if (synchronizer?.state?.liveReservations) {
-    for (const [resId, res] of synchronizer.state.liveReservations.entries()) {
-      const assignedUnit = (res['assignedUnitId'] as string) ?? (res['unitCode'] as string) ?? '101';
-      const guestFull = (res['guestName'] as string) ?? (res['guestFullName'] as string) ?? 'Registered Guest';
-      if (!blokajTimelineRows.some((row) => row.resId === resId)) {
+
+  // Reconcile moved or updated reservations from mergedLiveReservations onto their assigned unit row
+  for (const [resId, res] of mergedLiveReservations.entries()) {
+    const rawAssigned = String(
+      res['unitNumber'] ?? res['roomNumber'] ?? res['assignedUnitId'] ?? res['unitId'] ?? res['unitCode'] ?? ''
+    ).trim();
+    const normUnit = normalizeUnitCodeHelper(rawAssigned);
+    const guestFull = String(res['guestName'] ?? res['guestFullName'] ?? 'Registered Guest');
+    const ciDate = String(res['checkInDate'] ?? res['arrivalDate'] ?? '2026-07-15');
+    const coDate = String(res['checkOutDate'] ?? res['departureDate'] ?? '2026-07-19');
+
+    if (normUnit) {
+      // Check if an existing row in blokajTimelineRows had this resId on a different unit
+      for (const row of blokajTimelineRows) {
+        if (row.resId === resId && row.unitCode !== normUnit && row.unitCode !== rawAssigned) {
+          row.resId = `RES-UNIT-${row.unitCode}`;
+          row.barLabel = `Vacant / Ready (${row.unitCode})`;
+        }
+      }
+
+      // Find target unit row in blokajTimelineRows
+      const targetRow = blokajTimelineRows.find(
+        (row) => row.unitCode === normUnit || row.unitCode === rawAssigned
+      );
+      const isDefaultSeedUnmoved =
+        (resId === 'RES-901' && normUnit === '101' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-901')) ||
+        (resId === 'RES-902' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-902')) ||
+        (resId === 'RES-INIT-001' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-INIT-001'));
+
+      if (targetRow && !isDefaultSeedUnmoved) {
+        targetRow.resId = resId;
+        targetRow.guestName = guestFull;
+        targetRow.checkInDate = ciDate;
+        targetRow.checkOutDate = coDate;
+        targetRow.barLabel = `${guestFull} · ${resId}`;
+      } else if (!targetRow && !blokajTimelineRows.some((row) => row.resId === resId)) {
         blokajTimelineRows.push({
-          unitCode: assignedUnit,
-          unitType: (res['roomCategory'] as string) ?? 'Live Reserved Suite',
+          unitCode: normUnit || rawAssigned || '101',
+          unitType: String(res['roomCategory'] ?? res['categoryCode'] ?? 'Live Reserved Suite'),
           buildingBlock: 'Live CRS Block',
           foStatus: 'DUE_IN',
           hkCondition: 'INSPECTED',
           resId,
           guestName: guestFull,
+          checkInDate: ciDate,
+          checkOutDate: coDate,
           statusClass: 'status-confirmed',
           barLabel: `${guestFull} · ${resId}`,
           metaLabel: '2A · Confirmed Arrival · 4,850 TRY',
@@ -509,6 +626,45 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           <div className="title-row">
             <h1>PMS-01: 500+ Unit Virtualized Lock-Off Tape Chart & Room Rack</h1>
             <span className="subtitle">High-Density Room Matrix with Orthogonal FO x HK State Engine</span>
+          </div>
+
+          {/* Date Horizon Navigation Bar */}
+          <div
+            data-testid="tape-horizon-controls"
+            className="tape-horizon-controls flex flex-wrap items-center gap-2 py-1.5"
+          >
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-action="tape-pan-prev"
+              data-testid="tape-pan-prev-btn"
+            >
+              ◀ Prev 7d
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm font-mono"
+              data-action="tape-pan-today"
+              data-testid="tape-horizon-range-label"
+            >
+              Today (Jul 14 – Jul 23)
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-action="tape-pan-next"
+              data-testid="tape-pan-next-btn"
+            >
+              Next 7d ▶
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-action="open-guest-profile-modal"
+              data-testid="tape-open-guest-profile-btn"
+            >
+              Edit Guest Profile &amp; Sharers
+            </button>
           </div>
 
           {/* Live Synchronizer Telemetry */}
@@ -571,6 +727,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                   <tr
                     key={`${row.unitCode}-${row.resId}-${rIdx}`}
                     data-testid={`timeline-row-${row.unitCode}`}
+                    data-unit-row={row.unitCode}
                     className="h-[34px]"
                   >
                     <td
@@ -591,12 +748,25 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                         {row.unitType} · <span className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</span>
                       </div>
                     </td>
-                    {stayDateColumns.map((_, cIdx) => {
+                    {stayDateColumns.map((col, cIdx) => {
                       if (cIdx === row.startCol) {
                         return (
-                          <td key={cIdx} colSpan={row.spanCols} className="tape-bar-cell py-1">
+                          <td
+                            key={cIdx}
+                            colSpan={row.spanCols}
+                            className="tape-bar-cell tape-drop-cell py-1"
+                            data-drop-unit={row.unitCode}
+                            data-drop-date={col.date}
+                          >
                             <div
                               className={`tape-res-bar ${row.statusClass}`}
+                              draggable="true"
+                              data-draggable-res="true"
+                              data-res-id={row.resId}
+                              data-unit-id={row.unitCode}
+                              data-guest={row.guestName}
+                              data-checkin={row.checkInDate}
+                              data-checkout={row.checkOutDate}
                               data-testid={`tape-res-bar-${row.unitCode}-${row.resId}`}
                               data-action="open-room-modal"
                               data-room-number={row.unitCode}
@@ -605,8 +775,30 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                               data-fo-status={row.foStatus}
                               data-hk-status={row.hkCondition}
                             >
+                              <button
+                                type="button"
+                                className="res-resize-handle res-resize-minus px-1 text-[10px] font-mono"
+                                data-action="resize-stay-minus"
+                                data-res-id={row.resId}
+                                data-unit-id={row.unitCode}
+                                data-checkin={row.checkInDate}
+                                data-checkout={row.checkOutDate}
+                              >
+                                -1d
+                              </button>
                               <span className="res-bar-title">{row.barLabel}</span>
                               <span className="res-bar-meta">{row.metaLabel}</span>
+                              <button
+                                type="button"
+                                className="res-resize-handle res-resize-plus px-1 text-[10px] font-mono"
+                                data-action="resize-stay-plus"
+                                data-res-id={row.resId}
+                                data-unit-id={row.unitCode}
+                                data-checkin={row.checkInDate}
+                                data-checkout={row.checkOutDate}
+                              >
+                                +1d
+                              </button>
                             </div>
                           </td>
                         );
@@ -617,7 +809,9 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       return (
                         <td
                           key={cIdx}
-                          className="tape-empty-slot"
+                          className="tape-empty-slot tape-drop-cell"
+                          data-drop-unit={row.unitCode}
+                          data-drop-date={col.date}
                           data-action="open-room-modal"
                           data-room-number={row.unitCode}
                           data-guest-name={row.guestName}
@@ -801,7 +995,28 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
   const wristbandUid = props.wristbandUid ?? '04:A2:3F:8B:90:E1';
   const escrowLimit = props.escrowLimitTry ?? '250.00';
 
-  // Gather live reservations & checked-in stays
+  const formatSharersHelper = (val: unknown): string | undefined => {
+    if (!val) return undefined;
+    if (typeof val === 'string') return val.trim() || undefined;
+    if (Array.isArray(val)) {
+      const parts = val
+        .map((item) => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            const obj = item as Record<string, unknown>;
+            const n = String(obj['name'] ?? obj['fullName'] ?? obj['guestName'] ?? '').trim();
+            const doc = String(obj['tcknOrPassport'] ?? obj['tckn'] ?? obj['documentNo'] ?? '').trim();
+            return doc ? `${n} (${doc})` : n;
+          }
+          return '';
+        })
+        .filter(Boolean);
+      return parts.length > 0 ? parts.join(', ') : undefined;
+    }
+    return undefined;
+  };
+
+  // Gather live reservations & checked-in stays (including props.liveState)
   const liveReservationsList: Array<{
     id: string;
     guestName: string;
@@ -809,32 +1024,77 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     status: string;
     jurisdiction?: string;
     source: string;
+    tcknOrPassport?: string;
+    vipTier?: string;
+    sharers?: string;
+    routingRule?: string;
+    specialTrace?: string;
+    isProfileMutated?: boolean;
   }> = [];
+
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const upsertLiveResItem = (
+    id: string,
+    r: Record<string, unknown>,
+    defaultSource: string,
+    defaultStatus: string,
+    fromExplicitProp = false
+  ) => {
+    const existingIdx = liveReservationsList.findIndex((x) => x.id === id);
+    const hasCustomProfileFields =
+      fromExplicitProp ||
+      r['updatedAt'] !== undefined ||
+      r['tcknOrPassport'] !== undefined ||
+      r['sharers'] !== undefined ||
+      r['routingRule'] !== undefined ||
+      r['specialTrace'] !== undefined;
+    const entry = {
+      id,
+      guestName: String(r['guestName'] ?? r['guestFullName'] ?? r['primaryGuestName'] ?? 'Registered Guest'),
+      unitId: String(r['assignedUnitId'] ?? r['roomNumber'] ?? r['unitNumber'] ?? r['roomCategory'] ?? 'Standard Unit'),
+      status: String(r['status'] ?? r['reservationStatus'] ?? r['lifecycleStatus'] ?? defaultStatus),
+      jurisdiction: String(r['jurisdiction'] ?? 'EGM_POLIS'),
+      source: defaultSource,
+      ...(r['tcknOrPassport'] !== undefined ? { tcknOrPassport: String(r['tcknOrPassport']) } : {}),
+      ...(r['vipTier'] !== undefined ? { vipTier: String(r['vipTier']) } : {}),
+      ...(formatSharersHelper(r['sharers']) !== undefined ? { sharers: formatSharersHelper(r['sharers'])! } : {}),
+      ...(r['routingRule'] !== undefined ? { routingRule: String(r['routingRule']) } : {}),
+      ...(r['specialTrace'] !== undefined ? { specialTrace: String(r['specialTrace']) } : {}),
+      ...(hasCustomProfileFields ? { isProfileMutated: true } : {}),
+    };
+    if (existingIdx >= 0) {
+      liveReservationsList[existingIdx] = { ...liveReservationsList[existingIdx]!, ...entry };
+    } else {
+      liveReservationsList.push(entry);
+    }
+  };
 
   if (synchronizer?.state) {
     if (synchronizer.state.liveReservations) {
       for (const [id, r] of synchronizer.state.liveReservations.entries()) {
-        liveReservationsList.push({
-          id,
-          guestName: (r['guestName'] as string) ?? (r['guestFullName'] as string) ?? 'Registered Guest',
-          unitId: (r['assignedUnitId'] as string) ?? (r['roomCategory'] as string) ?? 'Standard Unit',
-          status: 'RESERVED',
-          jurisdiction: (r['jurisdiction'] as string) ?? 'EGM_POLIS',
-          source: 'Live CRS Reservation',
-        });
+        upsertLiveResItem(id, r as Record<string, unknown>, 'Live CRS Reservation', 'RESERVED');
+      }
+    }
+    if (Array.isArray(synchronizer.state.arrivals)) {
+      for (const a of synchronizer.state.arrivals) {
+        if (a && typeof a === 'object') {
+          const rec = a as Record<string, unknown>;
+          const id = String(rec['reservationId'] ?? rec['id'] ?? 'ARR-LIVE');
+          upsertLiveResItem(id, rec, 'Live Arrival Roster', 'DUE_IN');
+        }
       }
     }
     if (synchronizer.state.checkedInStays) {
       for (const s of synchronizer.state.checkedInStays) {
-        const sid = (s['stayId'] as string) ?? (s['id'] as string) ?? (s['reservationId'] as string) ?? 'STAY-LIVE';
-        liveReservationsList.push({
-          id: sid,
-          guestName: (s['guestFullName'] as string) ?? (s['guestName'] as string) ?? 'Checked-In Guest',
-          unitId: (s['assignedUnitId'] as string) ?? (s['unitNumber'] as string) ?? 'Assigned Unit',
-          status: 'CHECKED_IN',
-          jurisdiction: (s['jurisdiction'] as string) ?? 'EGM_POLIS',
-          source: 'Active Checked-In Stay',
-        });
+        const rec = s as Record<string, unknown>;
+        const sid = String(rec['stayId'] ?? rec['id'] ?? rec['reservationId'] ?? 'STAY-LIVE');
+        upsertLiveResItem(sid, rec, 'Active Checked-In Stay', 'CHECKED_IN');
       }
     }
   }
@@ -843,14 +1103,72 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
       if (!liveReservationsList.some((item) => item.id === id)) {
         liveReservationsList.push({
           id,
-          guestName: s.primaryGuestName ?? 'In-House Guest',
-          unitId: s.assignedUnitId ?? s.stayId,
+          guestName: s.primaryGuestName ?? s.guestName ?? 'In-House Guest',
+          unitId: s.assignedUnitId ?? s.unitId ?? s.stayId,
           status: s.lifecycleStatus ?? 'CHECKED_IN',
           source: 'Resort DB Stay',
         });
       }
     }
   }
+
+  // Merge reservations & arrivals passed directly via props.liveState
+  const hasDirectResOverride =
+    liveStateObj['reservations'] !== undefined || liveStateObj['liveReservations'] !== undefined;
+  const propResSource =
+    liveStateObj['reservations'] ??
+    liveStateObj['liveReservations'] ??
+    liveRouterDataObj['liveReservations'];
+  if (propResSource instanceof Map) {
+    for (const [k, v] of propResSource.entries()) {
+      if (v && typeof v === 'object') {
+        upsertLiveResItem(String(k), v as Record<string, unknown>, 'Live CRS Reservation', 'RESERVED', hasDirectResOverride);
+      }
+    }
+  } else if (Array.isArray(propResSource)) {
+    for (const item of propResSource) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const id = String(rec['reservationId'] ?? rec['id'] ?? 'RES-PROP');
+        upsertLiveResItem(id, rec, 'Live CRS Reservation', 'RESERVED', hasDirectResOverride);
+      }
+    }
+  } else if (propResSource && typeof propResSource === 'object') {
+    for (const [k, v] of Object.entries(propResSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') {
+        upsertLiveResItem(k, v as Record<string, unknown>, 'Live CRS Reservation', 'RESERVED', hasDirectResOverride);
+      }
+    }
+  }
+
+  const hasDirectArrOverride = liveStateObj['arrivals'] !== undefined;
+  const propArrivalsSource = liveStateObj['arrivals'] ?? liveRouterDataObj['arrivals'];
+  if (Array.isArray(propArrivalsSource)) {
+    for (const a of propArrivalsSource) {
+      if (a && typeof a === 'object') {
+        const rec = a as Record<string, unknown>;
+        const id = String(rec['reservationId'] ?? rec['id'] ?? 'ARR-PROP');
+        upsertLiveResItem(id, rec, 'Live Arrival Roster', 'DUE_IN', hasDirectArrOverride);
+      }
+    }
+  }
+
+  const latestProfileMutatedItem =
+    [...liveReservationsList]
+      .reverse()
+      .find((it) => it.isProfileMutated === true) ?? liveReservationsList[0];
+
+  const activeVipTier = latestProfileMutatedItem?.vipTier ?? 'VIP_1 · PLATINUM THERMAL';
+  const activeSharersText =
+    latestProfileMutatedItem?.sharers ??
+    'Zeynep Yılmaz (TCKN: TR****19 · Co-Occupant Dual KBS Staged)';
+  const activeRoutingRule =
+    latestProfileMutatedItem?.routingRule ??
+    'Win 1: Room+Tax -> Win 2: F&B Extras';
+  const activeSpecialTrace =
+    latestProfileMutatedItem?.specialTrace ??
+    'Hypoallergenic Pillow · Thermal Balneotherapy Welcome Kit';
+  const activeProfileDoc = latestProfileMutatedItem?.tcknOrPassport ?? documentMasked;
 
   const childCohortsTable = [
     { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: '0.00 TRY' },
@@ -903,6 +1221,67 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
             EGM Polis / Jandarma KBS &lt;20s Statutory Gate: 14s Elapsed (ARMED)
           </span>
         </div>
+
+        {/* Guest Profile, Accompanying Room Sharers & Folio Window Routing Bar */}
+        <section
+          data-testid="pms-03-profile-sharer-bar"
+          className="pms-03-profile-sharer-bar mt-3 p-3 bg-slate-900 border border-slate-700 rounded-lg space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span
+                data-testid="pms-03-vip-tier-pill"
+                className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 font-mono font-semibold text-slate-100"
+              >
+                VIP Tier: {activeVipTier}
+              </span>
+              <span
+                data-testid="pms-03-sharers-pill"
+                className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 font-mono text-slate-200"
+              >
+                Accompanying Sharers (Dual KBS): {activeSharersText}
+              </span>
+              <span
+                data-testid="pms-03-routing-rule-pill"
+                className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 font-mono text-slate-200"
+              >
+                Folio Routing: {activeRoutingRule}
+              </span>
+              <span
+                data-testid="pms-03-special-trace-pill"
+                className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 font-mono text-slate-300"
+              >
+                Trace: {activeSpecialTrace} · ID: {activeProfileDoc}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="pms-03-edit-profile-btn"
+                data-action="open-guest-profile-modal"
+                data-reservation-id={latestProfileMutatedItem?.id ?? pnr}
+                data-guest-name={latestProfileMutatedItem?.guestName ?? guestName}
+                data-vip-tier={activeVipTier}
+                data-sharers={activeSharersText}
+                data-routing-rule={activeRoutingRule}
+                className="btn btn-secondary btn-sm"
+              >
+                Edit Guest Profile &amp; Sharers
+              </button>
+              <button
+                type="button"
+                data-testid="pms-03-assign-encode-btn"
+                data-action="complete-express-checkin"
+                data-room-number={assignedRoom}
+                data-guest-name={latestProfileMutatedItem?.guestName ?? guestName}
+                className="btn btn-primary btn-sm"
+                onClick={props.onEncodeKeycard}
+              >
+                Assign Room &amp; Encode Kale Key
+              </button>
+            </div>
+          </div>
+        </section>
       </header>
 
       {/* 2-Column Front-Desk Reception Console */}
@@ -1074,10 +1453,10 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               <thead>
                 <tr className="border-b border-slate-700 text-slate-400">
                   <th className="py-1.5 px-2">Reservation ID</th>
-                  <th className="py-1.5 px-2">Guest Name</th>
+                  <th className="py-1.5 px-2">Guest Name &amp; VIP</th>
                   <th className="py-1.5 px-2">Assigned Unit</th>
                   <th className="py-1.5 px-2">Status</th>
-                  <th className="py-1.5 px-2">KBS Gate</th>
+                  <th className="py-1.5 px-2">KBS Gate · Sharers · Routing</th>
                   <th className="py-1.5 px-2 text-right">Action</th>
                 </tr>
               </thead>
@@ -1087,10 +1466,14 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                   className="border-b border-slate-800 text-slate-200"
                 >
                   <td className="py-1.5 px-2 font-mono font-semibold text-slate-100">{pnr}</td>
-                  <td className="py-1.5 px-2 font-semibold text-slate-100">{guestName}</td>
+                  <td className="py-1.5 px-2 font-semibold text-slate-100">
+                    {guestName} <span className="font-mono text-[11px] text-slate-400">[{activeVipTier}]</span>
+                  </td>
                   <td className="py-1.5 px-2 font-mono">Unit {assignedRoom} ({block})</td>
                   <td className="py-1.5 px-2 font-mono">{foStatus} × {hkCondition}</td>
-                  <td className="py-1.5 px-2 font-mono text-slate-300">{documentMasked} · {kbsStatus}</td>
+                  <td className="py-1.5 px-2 font-mono text-slate-300">
+                    {documentMasked} · {kbsStatus} · {activeSharersText} · {activeRoutingRule}
+                  </td>
                   <td className="py-1.5 px-2 text-right font-mono text-slate-300">Ready for Key Dispatch</td>
                 </tr>
                 {liveReservationsList.map((item) => (
@@ -1105,11 +1488,31 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                         <span data-testid={`live-stay-card-${item.id}`}>{item.id}</span>
                       </span>
                     </td>
-                    <td className="py-1.5 px-2 font-semibold text-slate-100">{item.guestName}</td>
+                    <td className="py-1.5 px-2 font-semibold text-slate-100">
+                      {item.guestName}
+                      {item.vipTier ? ` [${item.vipTier}]` : ''}
+                    </td>
                     <td className="py-1.5 px-2 font-mono">Unit {item.unitId}</td>
                     <td className="py-1.5 px-2 font-mono">{item.status}</td>
-                    <td className="py-1.5 px-2 font-mono text-slate-300">{item.jurisdiction ?? 'EGM_POLIS'} · {item.source}</td>
-                    <td className="py-1.5 px-2 text-right font-mono text-slate-300">Synchronized</td>
+                    <td className="py-1.5 px-2 font-mono text-slate-300">
+                      {item.tcknOrPassport ? `${item.tcknOrPassport} · ` : ''}
+                      {item.jurisdiction ?? 'EGM_POLIS'} · {item.source}
+                      {item.sharers ? ` · Sharers: ${item.sharers}` : ''}
+                      {item.routingRule ? ` · Routing: ${item.routingRule}` : ''}
+                      {item.specialTrace ? ` · Trace: ${item.specialTrace}` : ''}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono text-slate-300">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs mr-1"
+                        data-action="open-guest-profile-modal"
+                        data-reservation-id={item.id}
+                        data-guest-name={item.guestName}
+                      >
+                        Edit Profile
+                      </button>
+                      Synchronized
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1321,6 +1724,13 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     }
   };
 
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
   if (synchronizer?.state?.livePostedLineItems) {
     for (const item of synchronizer.state.livePostedLineItems) {
       pushUniquePosting(item as Record<string, unknown>);
@@ -1332,6 +1742,79 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     }
   }
 
+  // Also merge folios and postedLineItems from props.liveState
+  const propPostedSource =
+    liveStateObj['postedLineItems'] ??
+    liveStateObj['livePostedLineItems'] ??
+    liveRouterDataObj['livePostedLineItems'];
+  if (Array.isArray(propPostedSource)) {
+    for (const item of propPostedSource) {
+      if (item && typeof item === 'object') {
+        pushUniquePosting(item as Record<string, unknown>);
+      }
+    }
+  }
+
+  const propFoliosSource =
+    liveStateObj['folios'] ??
+    liveStateObj['liveFolios'] ??
+    liveRouterDataObj['liveFolios'];
+  const ingestLiveFolioRecord = (fid: string, f: Record<string, unknown>) => {
+    const rawTotal = f['totalBalanceMoney'] ?? f['balanceTryString'] ?? f['totalBalance'] ?? '0.00 TRY';
+    const balanceStr =
+      typeof (rawTotal as any)?.format === 'function'
+        ? (rawTotal as any).format()
+        : String(rawTotal);
+    const rawWinArr = Array.isArray(f['windows']) ? f['windows'] : [];
+    const validWindows = rawWinArr
+      .map((w: any, idx: number) => normalizeSubWindow(w, idx))
+      .filter((w: { purpose: string; sellerVkn: string }) => w.purpose.length > 0 || w.sellerVkn.length > 0);
+    const rawItems = Array.isArray(f['lineItems'])
+      ? (f['lineItems'] as Array<Record<string, unknown>>)
+      : Array.isArray(f['lines'])
+        ? (f['lines'] as Array<Record<string, unknown>>)
+        : [];
+    for (const li of rawItems) {
+      if (li && typeof li === 'object') {
+        pushUniquePosting({ folioId: fid, ...li });
+      }
+    }
+    const existingIdx = liveFoliosList.findIndex((existing) => existing.id === fid);
+    const folioEntry = {
+      id: fid,
+      windows: validWindows,
+      totalBalance: balanceStr,
+      lineItemsCount: rawItems.length,
+    };
+    if (existingIdx >= 0) {
+      liveFoliosList[existingIdx] = folioEntry;
+    } else {
+      liveFoliosList.push(folioEntry);
+    }
+  };
+
+  if (propFoliosSource instanceof Map) {
+    for (const [k, v] of propFoliosSource.entries()) {
+      if (v && typeof v === 'object') {
+        ingestLiveFolioRecord(String(k), v as Record<string, unknown>);
+      }
+    }
+  } else if (Array.isArray(propFoliosSource)) {
+    for (const item of propFoliosSource) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const fid = String(rec['folioId'] ?? rec['id'] ?? 'FOL-LIVE');
+        ingestLiveFolioRecord(fid, rec);
+      }
+    }
+  } else if (propFoliosSource && typeof propFoliosSource === 'object') {
+    for (const [k, v] of Object.entries(propFoliosSource as Record<string, unknown>)) {
+      if (v && typeof v === 'object') {
+        ingestLiveFolioRecord(k, v as Record<string, unknown>);
+      }
+    }
+  }
+
   return (
     <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen">
       <header className="folio-header">
@@ -1340,15 +1823,26 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             <h1>PMS-05: Multi-VKN Split Folio Studio (1 Window = 1 Seller VKN)</h1>
             <span className="subtitle">Turkish Statutory Hospitality Tax Waterfall & UBL-TR e-Fatura Isolation</span>
           </div>
-          <button
-            type="button"
-            data-testid="post-folio-charge-btn"
-            data-action="post-folio-charge"
-            data-folio-id="FOLIO-1001"
-            className="btn btn-primary"
-          >
-            Post New Charge / Split Routing
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="pms-05-split-transfer-btn"
+              data-action="open-folio-split-modal"
+              data-folio-id="FOL-001"
+              className="btn btn-secondary"
+            >
+              Split / Transfer Folio Line
+            </button>
+            <button
+              type="button"
+              data-testid="post-folio-charge-btn"
+              data-action="post-folio-charge"
+              data-folio-id="FOLIO-1001"
+              className="btn btn-primary"
+            >
+              Post New Charge / Split Routing
+            </button>
+          </div>
         </div>
 
         {/* GİB e-Fatura Readiness Badge */}
@@ -1363,6 +1857,79 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
         {windows.map((win) => {
           const isActive = win.windowId === activeWinId;
           const ledgerData = WINDOW_ITEMIZED_LINES[win.windowId] ?? WINDOW_ITEMIZED_LINES[1]!;
+
+          // Merge canonical lines + live posted/split/transferred line items for this window
+          const mergedWindowLines: Array<{
+            date: string;
+            code: string;
+            description: string;
+            total: string;
+            displayAmount: string;
+            isLive?: boolean;
+          }> = ledgerData.lines.map((line) => ({
+            date: line.date,
+            code: line.code,
+            description: line.desc,
+            total: line.amountTry.replace(/,/g, ''),
+            displayAmount: line.amountTry,
+          }));
+
+          for (let idx = 0; idx < livePostedItems.length; idx++) {
+            const item = livePostedItems[idx]!;
+            const rawWinNo =
+              item['targetWindowNumber'] ??
+              item['windowNumber'] ??
+              item['windowNo'] ??
+              item['windowId'] ??
+              1;
+            const parsedWinNo = parseInt(String(rawWinNo), 10) || 1;
+            if (parsedWinNo === win.windowId) {
+              const code = String(
+                item['lineId'] ??
+                  item['lineItemId'] ??
+                  item['entryId'] ??
+                  item['checkId'] ??
+                  `LIVE-${win.windowId}-${idx + 1}`
+              );
+              const description = String(
+                item['description'] ??
+                  item['chargeCode'] ??
+                  item['itemDesc'] ??
+                  item['trxCode'] ??
+                  'Live Folio Charge'
+              );
+              const rawAmtStr = String(
+                item['amountTry'] ??
+                  item['grossAmountTry'] ??
+                  item['grossTryString'] ??
+                  item['chargeTry'] ??
+                  item['amount'] ??
+                  '0.00'
+              );
+              const moneyObj = safeMoneyFromStr(rawAmtStr, 'TRY');
+              const exactAmt = moneyObj.toJSON().amount;
+              const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? '2026-11-12').slice(0, 10);
+              mergedWindowLines.push({
+                date: dateStr,
+                code,
+                description,
+                total: exactAmt,
+                displayAmount: exactAmt,
+                isLive: true,
+              });
+            }
+          }
+
+          // Compute dynamic window balance using Kernel Money (Zero-Float Law)
+          let computedWinMoney = Money.zero('TRY');
+          for (const ml of mergedWindowLines) {
+            computedWinMoney = computedWinMoney.add(safeMoneyFromStr(ml.total, 'TRY'));
+          }
+          const hasLiveItemsInWin = mergedWindowLines.some((ml) => ml.isLive);
+          const dynamicSubtotalStr = hasLiveItemsInWin
+            ? computedWinMoney.format()
+            : ledgerData.subtotalTry;
+
           return (
             <div
               key={win.windowId}
@@ -1370,9 +1937,22 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               className={`folio-window-card ${isActive ? 'window-active' : ''}`}
               onClick={() => handleWindowClick(win.windowId)}
             >
-              <div className="window-card-header">
-                <h4>{win.windowLabel}</h4>
-                <span className="window-badge">Window #{win.windowId}</span>
+              <div className="window-card-header flex items-center justify-between gap-2">
+                <div>
+                  <h4>{win.windowLabel}</h4>
+                  <span className="window-badge" data-testid={`folio-win-${win.windowId}-balance`}>
+                    Window #{win.windowId} · {dynamicSubtotalStr}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid={`folio-win-${win.windowId}-pdf-btn`}
+                  data-action="download-pdf-invoice"
+                  data-pdf-url={`/documents/pdf-download?type=FOLIO_INVOICE&window=${win.windowId}&vkn=${win.assignedSellerVkn}`}
+                  className="btn btn-secondary btn-xs font-mono"
+                >
+                  Download PDF Invoice
+                </button>
               </div>
               <div data-testid={`vkn-header-${win.windowId}`} className="vkn-header-box">
                 <span className="vkn-label">Seller Legal Entity VKN: </span>
@@ -1384,27 +1964,49 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
 
               {/* Itemized Posting Lines Inside Window Card */}
               <div className="window-ledger-lines mt-2 pt-2 border-t border-slate-700 text-[11px]">
-                <table className="w-full text-left border-collapse">
+                <table
+                  data-testid={`folio-window-table-${win.windowId}`}
+                  className="w-full text-left border-collapse"
+                >
                   <thead>
                     <tr className="border-b border-slate-800 text-slate-400">
                       <th className="py-1">Date · Code</th>
                       <th className="py-1">Description</th>
                       <th className="py-1 text-right">Amount TRY</th>
+                      <th className="py-1 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {ledgerData.lines.map((line, lIdx) => (
-                      <tr key={lIdx} className="border-b border-slate-800/60 text-slate-300">
+                    {mergedWindowLines.map((line, lIdx) => (
+                      <tr
+                        key={`${line.code}-${lIdx}`}
+                        data-testid={line.isLive ? `folio-win-${win.windowId}-live-row-${line.code}` : undefined}
+                        className="border-b border-slate-800/60 text-slate-300"
+                      >
                         <td className="py-1 font-mono whitespace-nowrap">{line.date.slice(5)} · {line.code}</td>
-                        <td className="py-1 pr-1">{line.desc}</td>
-                        <td className="py-1 font-mono text-right text-slate-100">{line.amountTry}</td>
+                        <td className="py-1 pr-1">{line.description}</td>
+                        <td className="py-1 font-mono text-right text-slate-100">{line.displayAmount}</td>
+                        <td className="py-1 text-right">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5"
+                            data-action="open-folio-split-modal"
+                            data-entry-id={line.code}
+                            data-window-number={win.windowId}
+                            data-amount-try={line.total}
+                            data-description={line.description}
+                            data-testid={`folio-split-btn-${win.windowId}-${line.code}`}
+                          >
+                            Split / Transfer
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
                 <div className="flex justify-between items-center pt-1.5 mt-1 font-mono font-bold text-slate-100">
                   <span>Window #{win.windowId} Subtotal:</span>
-                  <span>{ledgerData.subtotalTry}</span>
+                  <span>{dynamicSubtotalStr}</span>
                 </div>
               </div>
             </div>
@@ -1713,6 +2315,97 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
   const stages = props.stages ?? CANONICAL_NIGHT_AUDIT_STAGES;
   const isRunning = props.isRunning ?? false;
 
+  // Build Live In-House Stays Nightly Room & Package Posting Preview rows
+  const inHouseNightlyPreviewRows: Array<{
+    stayKey: string;
+    roomCode: string;
+    guestName: string;
+    packageCode: string;
+    matrahTry: string;
+    konaklama2PctTry: string;
+    kdv10PctTry: string;
+    targetFolioWindow: string;
+  }> = [
+    {
+      stayKey: 'STAY-101',
+      roomCode: '101',
+      guestName: 'Prof. Dr. İrem Çelik',
+      packageCode: 'THERMAL_FB_PLUS',
+      matrahTry: '4,330.36 TRY',
+      konaklama2PctTry: '86.61 TRY',
+      kdv10PctTry: '433.03 TRY',
+      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
+    },
+    {
+      stayKey: 'STAY-102',
+      roomCode: '102',
+      guestName: 'Mert Yilmaz',
+      packageCode: 'THERMAL_FB_PLUS',
+      matrahTry: '8,571.43 TRY',
+      konaklama2PctTry: '171.43 TRY',
+      kdv10PctTry: '857.14 TRY',
+      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
+    },
+    {
+      stayKey: 'STAY-103',
+      roomCode: '103',
+      guestName: 'TUI Allure Group',
+      packageCode: 'THERMAL_FB_PLUS',
+      matrahTry: '4,017.86 TRY',
+      konaklama2PctTry: '80.36 TRY',
+      kdv10PctTry: '401.78 TRY',
+      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
+    },
+    {
+      stayKey: 'STAY-201',
+      roomCode: '201',
+      guestName: 'Amb. Kerem Soylu VIP',
+      packageCode: 'THERMAL_FB_PLUS',
+      matrahTry: '9,821.43 TRY',
+      konaklama2PctTry: '196.43 TRY',
+      kdv10PctTry: '982.14 TRY',
+      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
+    },
+  ];
+
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const upsertPreviewStay = (s: Record<string, unknown>, idx: number) => {
+    const stayKey = String(s['stayId'] ?? s['reservationId'] ?? s['id'] ?? `STAY-LIVE-${idx + 1}`);
+    const rawRoom = String(s['roomNumber'] ?? s['unitNumber'] ?? s['assignedUnitId'] ?? s['unitId'] ?? '101');
+    const roomCode = normalizeUnitCodeHelper(rawRoom) || '101';
+    const guestName = String(s['guestName'] ?? s['guestFullName'] ?? s['primaryGuestName'] ?? `In-House Guest (${roomCode})`);
+    if (!inHouseNightlyPreviewRows.some((r) => r.stayKey === stayKey || (r.roomCode === roomCode && r.guestName === guestName))) {
+      inHouseNightlyPreviewRows.push({
+        stayKey,
+        roomCode,
+        guestName,
+        packageCode: String(s['packageCode'] ?? 'THERMAL_FB_PLUS'),
+        matrahTry: String(s['nightlyMatrahTry'] ?? '4,017.86 TRY'),
+        konaklama2PctTry: String(s['konaklamaTaxTry'] ?? '80.36 TRY'),
+        kdv10PctTry: String(s['kdvTaxTry'] ?? '401.78 TRY'),
+        targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
+      });
+    }
+  };
+
+  if (Array.isArray(synchronizer?.state?.checkedInStays)) {
+    synchronizer.state.checkedInStays.forEach((s: any, idx: number) => {
+      if (s && typeof s === 'object') upsertPreviewStay(s as Record<string, unknown>, idx);
+    });
+  }
+  const propStays = liveStateObj['stays'] ?? liveStateObj['checkedInStays'] ?? liveRouterDataObj['checkedInStays'];
+  if (Array.isArray(propStays)) {
+    propStays.forEach((s: any, idx: number) => {
+      if (s && typeof s === 'object') upsertPreviewStay(s as Record<string, unknown>, idx);
+    });
+  }
+
   return (
     <div data-testid="pms-10-night-audit" className="night-audit-container pms-screen">
       <header className="night-audit-header">
@@ -1752,7 +2445,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           </span>
         </div>
 
-        <div className="audit-action-bar">
+        <div className="audit-action-bar flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="run-night-audit-btn"
@@ -1762,8 +2455,64 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           >
             {isRunning ? 'Night Audit Running (Stage Pipeline in Progress)...' : 'Run Night Audit (13-Stage Pipeline)'}
           </button>
+          <button
+            type="button"
+            data-testid="night-audit-pdf-btn"
+            data-action="download-pdf-invoice"
+            data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
+            className="btn btn-secondary"
+          >
+            Download Night Audit Pack (PDF)
+          </button>
         </div>
       </header>
+
+      {/* Live In-House Stays Nightly Room & Package Posting Preview Table */}
+      <section className="audit-live-stays-preview-section p-4 bg-slate-900 border border-slate-700 rounded-lg mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-sm font-bold text-slate-100">
+            Live In-House Stays Nightly Room &amp; Package Posting Preview (Stage 4: ROOM_AND_PACKAGE_POSTING)
+          </h3>
+          <span className="text-xs font-mono text-slate-300">
+            Active Stays: {inHouseNightlyPreviewRows.length} · Statutory Tax: 2% Konaklama Vergisi + 10% KDV
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table
+            data-testid="pms-10-live-stays-posting-table"
+            className="w-full text-xs text-left border-collapse"
+          >
+            <thead>
+              <tr className="border-b border-slate-700 text-slate-400">
+                <th className="py-1.5 px-2">Room</th>
+                <th className="py-1.5 px-2">In-House Guest</th>
+                <th className="py-1.5 px-2">Package Code</th>
+                <th className="py-1.5 px-2 text-right">Nightly Room Matrah</th>
+                <th className="py-1.5 px-2 text-right">2% Konaklama Vergisi</th>
+                <th className="py-1.5 px-2 text-right">10% KDV</th>
+                <th className="py-1.5 px-2">Target Folio Window</th>
+              </tr>
+            </thead>
+            <tbody>
+              {inHouseNightlyPreviewRows.map((row, idx) => (
+                <tr
+                  key={`${row.stayKey}-${idx}`}
+                  data-testid={`pms-10-stay-posting-row-${row.roomCode}`}
+                  className="border-b border-slate-800 text-slate-200"
+                >
+                  <td className="py-1.5 px-2 font-mono font-bold text-slate-100">Unit #{row.roomCode}</td>
+                  <td className="py-1.5 px-2 font-semibold text-slate-100">{row.guestName}</td>
+                  <td className="py-1.5 px-2 font-mono text-slate-300">{row.packageCode}</td>
+                  <td className="py-1.5 px-2 font-mono text-right text-slate-200">{row.matrahTry}</td>
+                  <td className="py-1.5 px-2 font-mono text-right text-slate-300">{row.konaklama2PctTry}</td>
+                  <td className="py-1.5 px-2 font-mono text-right text-slate-300">{row.kdv10PctTry}</td>
+                  <td className="py-1.5 px-2 font-mono text-slate-200">{row.targetFolioWindow}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* 13 Stage Pipeline Structured Table */}
       <section className="audit-stages-section p-4 bg-slate-900 border border-slate-700 rounded-lg mt-4">

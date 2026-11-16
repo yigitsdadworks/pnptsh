@@ -248,6 +248,51 @@ export function getHospitalityClientStyles(): string {
 .unit-card, .tape-res-bar, [data-action], [data-has-onclick="true"] {
   cursor: pointer;
 }
+.tape-bar-dragging {
+  opacity: 0.62;
+  outline: 2px dashed #5B8BD0;
+  background-color: #1F4E8C !important;
+  border-color: #5B8BD0 !important;
+  color: #E6EDF7 !important;
+  cursor: grabbing !important;
+  box-shadow: 0 8px 24px rgba(6, 13, 26, 0.75);
+}
+.tape-drop-target-hover {
+  background-color: #152A47 !important;
+  outline: 2px solid #1F4E8C;
+  border-color: #5B8BD0 !important;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.tape-horizon-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background-color: #0F2038;
+  border: 1px solid #213B5E;
+  border-radius: 6px;
+  color: #E6EDF7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+}
+.folio-line-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sharer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background-color: #152A47;
+  border: 1px solid #213B5E;
+  border-radius: 4px;
+  color: #E6EDF7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+}
 @keyframes panopteshModalFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -521,6 +566,11 @@ export function getHospitalityInteractiveClientScript(
       '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-hk-status" data-testid="modal-btn-update-hk">Set HK: Clean</button>',
       '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-open-folio-charge" data-testid="modal-btn-post-charge">Post Folio Charge</button>',
       '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-jump-folio" data-testid="modal-btn-open-folio">Open 4-Window Folio (PMS-05)</button>',
+      '  <button type="button" class="panoptesh-modal-btn" data-modal-action="room-edit-guest-profile" data-action="open-guest-profile-modal" data-testid="modal-btn-edit-guest-profile">Edit Guest Profile &amp; Sharers</button>',
+      '  <div style="display:flex;gap:6px;">',
+      '    <button type="button" class="panoptesh-modal-btn" style="flex:1;" data-modal-action="room-resize-minus" data-action="resize-stay-minus" data-testid="modal-btn-resize-stay-minus">Stay -1d</button>',
+      '    <button type="button" class="panoptesh-modal-btn" style="flex:1;" data-modal-action="room-resize-plus" data-action="resize-stay-plus" data-testid="modal-btn-resize-stay-plus">Stay +1d</button>',
+      '  </div>',
       '</div>'
     ].join('\\n');
 
@@ -594,6 +644,31 @@ export function getHospitalityInteractiveClientScript(
             if (window.location.pathname === '/' || window.location.pathname === '/portal') {
               window.location.href = '/?screen=PMS-05&room=' + encodeURIComponent(unitCode);
             }
+          });
+        }
+
+        var editGuestProfileBtn = modalCard.querySelector('[data-modal-action="room-edit-guest-profile"]');
+        if (editGuestProfileBtn) {
+          editGuestProfileBtn.addEventListener('click', function() {
+            openGuestProfileModal({
+              reservationId: reservationId,
+              unitId: unitCode,
+              guestName: guestName
+            });
+          });
+        }
+
+        var resizeMinusBtn = modalCard.querySelector('[data-modal-action="room-resize-minus"]');
+        if (resizeMinusBtn) {
+          resizeMinusBtn.addEventListener('click', function() {
+            resizeTapeChartStay(reservationId, unitCode, -1);
+          });
+        }
+
+        var resizePlusBtn = modalCard.querySelector('[data-modal-action="room-resize-plus"]');
+        if (resizePlusBtn) {
+          resizePlusBtn.addEventListener('click', function() {
+            resizeTapeChartStay(reservationId, unitCode, 1);
           });
         }
       }
@@ -764,6 +839,626 @@ export function getHospitalityInteractiveClientScript(
         });
       }
     });
+  }
+
+  // ==========================================================================
+  // Wave 56 — Task 1: HTML5 Drag-and-Drop, Stay-Resize (±1d) & Date Horizon Panning
+  // ==========================================================================
+  var dragState = {
+    draggedEl: null,
+    reservationId: '',
+    sourceUnitId: '',
+    guestName: '',
+    checkInDate: '',
+    checkOutDate: ''
+  };
+
+  var tapeHorizonOffsetDays = 0;
+
+  function shiftIsoDateDays(isoDateStr, deltaDays) {
+    var delta = parseInt(String(deltaDays || 0), 10) || 0;
+    var raw = String(isoDateStr || '2026-07-14').trim();
+    var parts = raw.split('-');
+    var year = parseInt(parts[0] || '2026', 10) || 2026;
+    var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
+    var day = parseInt(parts[2] || '14', 10) || 14;
+    var utcMs = Date.UTC(year, month, day) + (delta * 86400000);
+    var d = new Date(utcMs);
+    var yyyy = String(d.getUTCFullYear());
+    var mm = String(d.getUTCMonth() + 1);
+    if (mm.length < 2) mm = '0' + mm;
+    var dd = String(d.getUTCDate());
+    if (dd.length < 2) dd = '0' + dd;
+    return yyyy + '-' + mm + '-' + dd;
+  }
+
+  function formatShortHorizonDate(isoDateStr) {
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var parts = String(isoDateStr || '2026-07-14').split('-');
+    var year = parseInt(parts[0] || '2026', 10) || 2026;
+    var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
+    var day = parseInt(parts[2] || '14', 10) || 14;
+    var d = new Date(Date.UTC(year, month, day));
+    var mLabel = months[d.getUTCMonth()] || 'Jul';
+    var dNum = String(d.getUTCDate());
+    if (dNum.length < 2) dNum = '0' + dNum;
+    var wLabel = days[d.getUTCDay()] || 'Tue';
+    return mLabel + ' ' + dNum + ' ' + wLabel;
+  }
+
+  function moveTapeChartReservation(opts) {
+    var options = opts || {};
+    var reservationId = String(options.reservationId || dragState.reservationId || 'RES-NRV-ARRIVAL-01');
+    var sourceUnitId = String(options.sourceUnitId || dragState.sourceUnitId || '101');
+    var targetUnitId = String(options.targetUnitId || '102');
+    var checkInDate = String(options.checkInDate || dragState.checkInDate || '2026-07-15');
+    var checkOutDate = String(options.checkOutDate || dragState.checkOutDate || '2026-07-19');
+
+    return postJson('/api/pms/tape-chart-move', {
+      reservationId: reservationId,
+      sourceUnitId: sourceUnitId,
+      targetUnitId: targetUnitId,
+      checkInDate: checkInDate,
+      checkOutDate: checkOutDate
+    }).then(function(res) {
+      var serverData = (res && res.data) || {};
+      if (serverData.ok === false || (!res.ok && (serverData.reason || serverData.error))) {
+        var blockReason = String(
+          serverData.reason ||
+          serverData.error ||
+          serverData.message ||
+          'LOCKED_BY_PARENT / OUT_OF_ORDER conflict on target unit ' + targetUnitId
+        );
+        toast('Move Blocked by Lock-Off / Room State', blockReason, 'error');
+        return { ok: false, reason: blockReason };
+      }
+
+      var barEl = document.querySelector(
+        '.tape-res-bar[data-res-id="' + reservationId + '"], ' +
+        '.tape-res-bar[data-reservation-id="' + reservationId + '"], ' +
+        '[data-draggable-res="true"][data-res-id="' + reservationId + '"]'
+      ) || dragState.draggedEl;
+
+      var targetContainer = document.querySelector(
+        '.tape-drop-cell[data-drop-unit="' + targetUnitId + '"]'
+      );
+      if (!targetContainer) {
+        var targetRow = document.querySelector(
+          'tr[data-unit-row="' + targetUnitId + '"], tr[data-testid="timeline-row-' + targetUnitId + '"]'
+        );
+        if (targetRow) {
+          targetContainer =
+            targetRow.querySelector('.tape-drop-cell, .tape-bar-cell, .tape-empty-slot') ||
+            targetRow.querySelectorAll('td')[1] ||
+            targetRow;
+        }
+      }
+      if (!targetContainer) {
+        targetContainer = document.querySelector(
+          '.unit-card[data-unit="' + targetUnitId + '"], .unit-card[data-room-number="' + targetUnitId + '"]'
+        );
+      }
+
+      if (barEl && targetContainer && targetContainer !== barEl.parentNode) {
+        targetContainer.appendChild(barEl);
+      }
+      if (barEl) {
+        barEl.classList.remove('tape-bar-dragging');
+        barEl.setAttribute('data-unit-id', targetUnitId);
+        barEl.setAttribute('data-room-number', targetUnitId);
+        var unitBadge = barEl.querySelector('[data-res-unit-badge], .res-unit-badge');
+        if (unitBadge) {
+          unitBadge.textContent = '#' + targetUnitId;
+        }
+      }
+
+      toast('Room Allocation Updated', 'Reservation ' + reservationId + ' moved to Unit ' + targetUnitId, 'success');
+      return {
+        ok: true,
+        reservationId: reservationId,
+        sourceUnitId: sourceUnitId,
+        targetUnitId: targetUnitId,
+        data: serverData
+      };
+    });
+  }
+
+  function resizeTapeChartStay(reservationId, unitId, deltaDays) {
+    var resId = String(reservationId || 'RES-NRV-ARRIVAL-01');
+    var effectiveUnitId = String(unitId || '101');
+    var delta = parseInt(String(deltaDays || 1), 10);
+    if (!delta) delta = 1;
+
+    var barEl = document.querySelector(
+      '.tape-res-bar[data-res-id="' + resId + '"], ' +
+      '.tape-res-bar[data-reservation-id="' + resId + '"], ' +
+      '[data-draggable-res="true"][data-res-id="' + resId + '"]'
+    );
+    var parentTd = barEl && typeof barEl.closest === 'function' ? barEl.closest('td') : null;
+
+    var currentSpan = 4;
+    if (parentTd && parentTd.getAttribute('colspan')) {
+      currentSpan = parseInt(String(parentTd.getAttribute('colspan')), 10) || 4;
+    } else if (barEl && barEl.getAttribute('data-span-cols')) {
+      currentSpan = parseInt(String(barEl.getAttribute('data-span-cols')), 10) || 4;
+    } else if (barEl && barEl.getAttribute('colspan')) {
+      currentSpan = parseInt(String(barEl.getAttribute('colspan')), 10) || 4;
+    } else if (barEl && barEl.colSpan) {
+      currentSpan = parseInt(String(barEl.colSpan), 10) || 4;
+    }
+
+    var nextSpan = currentSpan + delta;
+    if (nextSpan < 1) nextSpan = 1;
+
+    if (parentTd) {
+      parentTd.colSpan = nextSpan;
+      parentTd.setAttribute('colspan', String(nextSpan));
+    }
+    if (barEl) {
+      barEl.colSpan = nextSpan;
+      barEl.setAttribute('colspan', String(nextSpan));
+      barEl.setAttribute('data-span-cols', String(nextSpan));
+      if (!unitId && (barEl.getAttribute('data-unit-id') || barEl.getAttribute('data-room-number'))) {
+        effectiveUnitId = barEl.getAttribute('data-unit-id') || barEl.getAttribute('data-room-number') || effectiveUnitId;
+      }
+    }
+
+    var checkInDate = (barEl && (barEl.getAttribute('data-checkin') || barEl.getAttribute('data-check-in'))) || '2026-07-15';
+    var prevCheckOut = (barEl && (barEl.getAttribute('data-checkout') || barEl.getAttribute('data-check-out'))) || '2026-07-19';
+    var nextCheckOut = shiftIsoDateDays(prevCheckOut, delta);
+    if (barEl) {
+      barEl.setAttribute('data-checkout', nextCheckOut);
+    }
+
+    return postJson('/api/pms/tape-chart-move', {
+      reservationId: resId,
+      targetUnitId: effectiveUnitId,
+      checkInDate: checkInDate,
+      checkOutDate: nextCheckOut,
+      deltaDays: delta,
+      colSpan: nextSpan
+    }).then(function(res) {
+      var signPrefix = delta > 0 ? '+' : '';
+      toast(
+        'Stay Duration Adjusted',
+        'Reservation ' + resId + ' (Unit ' + effectiveUnitId + ') stay resized by ' + signPrefix + delta + 'd (' + nextSpan + ' nights, checkout ' + nextCheckOut + ').',
+        'success'
+      );
+      return {
+        ok: true,
+        reservationId: resId,
+        unitId: effectiveUnitId,
+        colSpan: nextSpan,
+        checkOutDate: nextCheckOut,
+        data: res.data
+      };
+    });
+  }
+
+  function panTapeChartDates(deltaDays) {
+    if (deltaDays === 0 || deltaDays === '0' || deltaDays === 'TODAY' || deltaDays === 'today') {
+      tapeHorizonOffsetDays = 0;
+    } else {
+      var step = parseInt(String(deltaDays || 0), 10) || 0;
+      tapeHorizonOffsetDays = tapeHorizonOffsetDays + step;
+    }
+
+    var headerCells = document.querySelectorAll('.tape-date-header-cell, .stay-date-col .stay-date-label');
+    var firstIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays);
+    var lastIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays + (headerCells.length > 0 ? headerCells.length - 1 : 9));
+
+    headerCells.forEach(function(cell, idx) {
+      var baseIso = cell.getAttribute('data-base-date');
+      if (!baseIso) {
+        baseIso = shiftIsoDateDays('2026-07-14', idx);
+        cell.setAttribute('data-base-date', baseIso);
+      }
+      var shiftedIso = shiftIsoDateDays(baseIso, tapeHorizonOffsetDays);
+      var formatted = formatShortHorizonDate(shiftedIso);
+      cell.setAttribute('data-date', shiftedIso);
+      var labelChild = cell.querySelector('.stay-date-label');
+      if (labelChild) {
+        labelChild.textContent = formatted;
+      } else {
+        cell.textContent = formatted;
+      }
+      if (idx === 0) firstIso = shiftedIso;
+      if (idx === headerCells.length - 1) lastIso = shiftedIso;
+    });
+
+    var rangeLabel = formatShortHorizonDate(firstIso) + ' – ' + formatShortHorizonDate(lastIso);
+    var rangeEl = document.querySelector('[data-testid="tape-horizon-range-label"]');
+    if (rangeEl) {
+      rangeEl.textContent = rangeLabel;
+      rangeEl.setAttribute('data-offset-days', String(tapeHorizonOffsetDays));
+    }
+
+    toast('Tape Chart Horizon Updated', 'Viewing window: ' + rangeLabel, 'info');
+    return {
+      offsetDays: tapeHorizonOffsetDays,
+      startDate: firstIso,
+      endDate: lastIso,
+      rangeLabel: rangeLabel
+    };
+  }
+
+  // ==========================================================================
+  // Wave 56 — Task 2: Interactive Guest Profile, Sharer & Routing Editor Modal
+  // ==========================================================================
+  function openGuestProfileModal(contextData) {
+    var data = contextData || {};
+    var reservationId = String(data.reservationId || data.resId || 'RES-NRV-ARRIVAL-01');
+    var unitId = String(data.unitId || data.roomNumber || data.unitCode || '101');
+    var guestName = String(data.guestName || data.guest || 'Prof. Dr. İrem Çelik');
+    var tcknOrPassport = String(data.tcknOrPassport || data.tckn || '28491028374');
+    var vipTier = String(data.vipTier || 'VIP_GOLD');
+    var sharers = String(data.sharers || 'Dr. Emre Çelik, Elif Çelik');
+    var routingRule = String(data.routingRule || 'WIN1_ROOM_WIN2_EXTRAS');
+    var specialTrace = String(data.specialTrace || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill');
+
+    var bodyHtml = [
+      '<form id="panoptesh-guest-profile-form" data-testid="guest-profile-modal-form" onsubmit="return false;">',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Reservation ID</label>',
+      '      <input type="text" name="reservationId" id="panoptesh-gp-res-id" data-testid="guest-profile-res-id-input" value="' + reservationId + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Primary Guest Full Name</label>',
+      '      <input type="text" name="guestName" id="panoptesh-gp-guest-name" data-testid="guest-profile-name-input" value="' + guestName + '" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>TCKN / Passport Number (KBS)</label>',
+      '      <input type="text" name="tcknOrPassport" id="panoptesh-gp-tckn" data-testid="guest-profile-tckn-input" value="' + tcknOrPassport + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>VIP Tier</label>',
+      '      <select name="vipTier" id="panoptesh-gp-vip-tier" data-testid="guest-profile-vip-select">',
+      '        <option value="STANDARD"' + (vipTier === 'STANDARD' ? ' selected' : '') + '>STANDARD</option>',
+      '        <option value="VIP_GOLD"' + (vipTier === 'VIP_GOLD' ? ' selected' : '') + '>VIP_GOLD</option>',
+      '        <option value="TAPU_CO_OWNER"' + (vipTier === 'TAPU_CO_OWNER' ? ' selected' : '') + '>TAPU_CO_OWNER</option>',
+      '        <option value="DIPLOMATIC"' + (vipTier === 'DIPLOMATIC' ? ' selected' : '') + '>DIPLOMATIC</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Accompanying Room Sharers (Comma-separated for Dual KBS)</label>',
+      '    <input type="text" name="sharers" id="panoptesh-gp-sharers" data-testid="guest-profile-sharers-input" value="' + sharers + '" />',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Automated Folio Window Routing Rule</label>',
+      '    <select name="routingRule" id="panoptesh-gp-routing-rule" data-testid="guest-profile-routing-select">',
+      '      <option value="WIN1_ROOM_WIN2_EXTRAS"' + (routingRule === 'WIN1_ROOM_WIN2_EXTRAS' ? ' selected' : '') + '>WIN1_ROOM_WIN2_EXTRAS (Window 1 Room / Window 2 Extras)</option>',
+      '      <option value="ALL_TO_COMPANY_WIN1"' + (routingRule === 'ALL_TO_COMPANY_WIN1' ? ' selected' : '') + '>ALL_TO_COMPANY_WIN1 (100% Corporate Master VKN)</option>',
+      '      <option value="SPLIT_SHARERS_50_50"' + (routingRule === 'SPLIT_SHARERS_50_50' ? ' selected' : '') + '>SPLIT_SHARERS_50_50 (50/50 Co-Sharer Split)</option>',
+      '      <option value="WIN3_MEDICAL_13L"' + (routingRule === 'WIN3_MEDICAL_13L' ? ' selected' : '') + '>WIN3_MEDICAL_13L (Window 3 Medical FTR KDVK 13/l)</option>',
+      '    </select>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Front Desk &amp; HK Trace Alert</label>',
+      '    <input type="text" name="specialTrace" id="panoptesh-gp-special-trace" data-testid="guest-profile-trace-input" value="' + specialTrace + '" />',
+      '  </div>',
+      '</form>'
+    ].join('\\n');
+
+    return openModal({
+      title: 'Guest Profile, Accompanying Sharers & Folio Routing Editor',
+      subtitle: 'Reservation ' + reservationId + ' · Unit ' + unitId + ' · Dual KBS & Multi-VKN Routing',
+      bodyHtml: bodyHtml,
+      primaryLabel: 'Save Guest Profile & Routing',
+      onConfirm: function(modalCard) {
+        var resIdVal = ((modalCard.querySelector('input[name="reservationId"]') || {}).value || reservationId).trim();
+        var guestNameVal = ((modalCard.querySelector('input[name="guestName"]') || {}).value || guestName).trim();
+        var tcknVal = ((modalCard.querySelector('input[name="tcknOrPassport"]') || {}).value || tcknOrPassport).trim();
+        var vipVal = ((modalCard.querySelector('select[name="vipTier"]') || {}).value || vipTier).trim();
+        var sharersVal = ((modalCard.querySelector('input[name="sharers"]') || {}).value || sharers).trim();
+        var routingVal = ((modalCard.querySelector('select[name="routingRule"]') || {}).value || routingRule).trim();
+        var traceVal = ((modalCard.querySelector('input[name="specialTrace"]') || {}).value || specialTrace).trim();
+
+        var sharerList = sharersVal
+          ? sharersVal.split(',').map(function(s) { return s.trim(); }).filter(Boolean)
+          : [];
+
+        postJson('/api/pms/guest-profile-update', {
+          reservationId: resIdVal,
+          unitId: unitId,
+          guestName: guestNameVal,
+          tcknOrPassport: tcknVal,
+          vipTier: vipVal,
+          sharers: sharerList,
+          sharersRaw: sharersVal,
+          routingRule: routingVal,
+          specialTrace: traceVal
+        }).then(function() {
+          var guestLabels = document.querySelectorAll(
+            '[data-res-guest-label="' + resIdVal + '"], ' +
+            '[data-res-guest-label], ' +
+            '.tape-res-bar[data-res-id="' + resIdVal + '"] .res-bar-title, ' +
+            '.tape-res-bar[data-reservation-id="' + resIdVal + '"] .res-bar-title'
+          );
+          guestLabels.forEach(function(el) {
+            var targetRes = el.getAttribute('data-res-guest-label');
+            if (!targetRes || targetRes === resIdVal || targetRes === 'true') {
+              el.textContent = '[' + vipVal + '] ' + guestNameVal + ' · ' + resIdVal;
+            }
+          });
+
+          var bars = document.querySelectorAll(
+            '.tape-res-bar[data-res-id="' + resIdVal + '"], .tape-res-bar[data-reservation-id="' + resIdVal + '"]'
+          );
+          bars.forEach(function(b) {
+            b.setAttribute('data-guest', guestNameVal);
+            b.setAttribute('data-guest-name', guestNameVal);
+            b.setAttribute('data-vip-tier', vipVal);
+            b.setAttribute('data-routing-rule', routingVal);
+          });
+
+          toast(
+            'Guest Profile & Routing Updated',
+            guestNameVal + ' (' + vipVal + ') saved with ' + sharerList.length + ' sharer(s) and routing ' + routingVal + '.',
+            'success'
+          );
+          closeModal();
+        });
+      }
+    });
+  }
+
+  // ==========================================================================
+  // Wave 56 — Task 3: Interactive Folio Line-Item Split & Window Transfer Modal
+  // ==========================================================================
+  function openFolioSplitTransferModal(contextData) {
+    var data = contextData || {};
+    var folioId = String(data.folioId || 'FOLIO-1001');
+    var lineId = String(data.lineId || data.itemId || 'LINE-RM-101');
+    var description = String(data.description || data.desc || 'Thermal Suite Nightly Tariff');
+    var operationMode = String(data.operationMode || 'TRANSFER_WINDOW');
+    var sourceWindow = String(data.sourceWindow || data.windowId || '1');
+    var targetWindow = String(data.targetWindow || (sourceWindow === '1' ? '2' : '1'));
+    var splitPercent = String(data.splitPercent || '50');
+    var amountTry = String(data.amountTry || data.amount || '1250.00');
+    var reason = String(data.reason || 'Multi-VKN Seller Window Re-Routing / Split');
+
+    var bodyHtml = [
+      '<form id="panoptesh-folio-split-form" data-testid="folio-split-modal-form" onsubmit="return false;">',
+      '  <input type="hidden" name="folioId" value="' + folioId + '" />',
+      '  <input type="hidden" name="lineId" value="' + lineId + '" />',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Operation Mode</label>',
+      '    <select name="operationMode" id="panoptesh-fs-mode" data-testid="folio-split-mode-select">',
+      '      <option value="TRANSFER_WINDOW"' + (operationMode === 'TRANSFER_WINDOW' ? ' selected' : '') + '>TRANSFER_WINDOW — Move Line Item to Another Seller VKN Window (1..4)</option>',
+      '      <option value="SPLIT_BY_PERCENT"' + (operationMode === 'SPLIT_BY_PERCENT' ? ' selected' : '') + '>SPLIT_BY_PERCENT — Split Charge by Percentage (10%..90%)</option>',
+      '      <option value="SPLIT_BY_EXACT_TRY"' + (operationMode === 'SPLIT_BY_EXACT_TRY' ? ' selected' : '') + '>SPLIT_BY_EXACT_TRY — Split Charge by Exact TRY Amount</option>',
+      '    </select>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Source Window (1..4)</label>',
+      '      <select name="sourceWindow" id="panoptesh-fs-source-win" data-testid="folio-split-source-win">',
+      '        <option value="1"' + (sourceWindow === '1' ? ' selected' : '') + '>Window 1 (Hotel OpCo VKN)</option>',
+      '        <option value="2"' + (sourceWindow === '2' ? ' selected' : '') + '>Window 2 (Timeshare HOA VKN)</option>',
+      '        <option value="3"' + (sourceWindow === '3' ? ' selected' : '') + '>Window 3 (Thermal Clinic VKN)</option>',
+      '        <option value="4"' + (sourceWindow === '4' ? ' selected' : '') + '>Window 4 (Retail &amp; Outlets VKN)</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Target Window (1..4)</label>',
+      '      <select name="targetWindow" id="panoptesh-fs-target-win" data-testid="folio-split-target-win">',
+      '        <option value="1"' + (targetWindow === '1' ? ' selected' : '') + '>Window 1 (Hotel OpCo VKN)</option>',
+      '        <option value="2"' + (targetWindow === '2' ? ' selected' : '') + '>Window 2 (Timeshare HOA VKN)</option>',
+      '        <option value="3"' + (targetWindow === '3' ? ' selected' : '') + '>Window 3 (Thermal Clinic VKN)</option>',
+      '        <option value="4"' + (targetWindow === '4' ? ' selected' : '') + '>Window 4 (Retail &amp; Outlets VKN)</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Split Percent (10..90)</label>',
+      '      <input type="text" name="splitPercent" id="panoptesh-fs-percent" data-testid="folio-split-percent-input" value="' + splitPercent + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Amount (TRY)</label>',
+      '      <input type="text" name="amountTry" id="panoptesh-fs-amount" data-testid="folio-split-amount-input" value="' + amountTry + '" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Reason / Audit Remark</label>',
+      '    <input type="text" name="reason" id="panoptesh-fs-reason" data-testid="folio-split-reason-input" value="' + reason + '" />',
+      '  </div>',
+      '</form>'
+    ].join('\\n');
+
+    return openModal({
+      title: 'PMS-05 Folio Line-Item Split & Window-to-Window Transfer',
+      subtitle: 'Folio ' + folioId + ' · Line ' + lineId + ' (' + description + ')',
+      bodyHtml: bodyHtml,
+      primaryLabel: 'Execute Split / Transfer',
+      onConfirm: function(modalCard) {
+        var modeVal = ((modalCard.querySelector('select[name="operationMode"]') || {}).value || operationMode).trim();
+        var srcWinVal = ((modalCard.querySelector('select[name="sourceWindow"]') || {}).value || sourceWindow).trim();
+        var tgtWinVal = ((modalCard.querySelector('select[name="targetWindow"]') || {}).value || targetWindow).trim();
+        var pctVal = parseInt(String(((modalCard.querySelector('input[name="splitPercent"]') || {}).value || splitPercent)), 10) || 50;
+        var amtVal = ((modalCard.querySelector('input[name="amountTry"]') || {}).value || amountTry).trim();
+        var reasonVal = ((modalCard.querySelector('input[name="reason"]') || {}).value || reason).trim();
+
+        postJson('/api/pms/folio-split-transfer', {
+          folioId: folioId,
+          lineId: lineId,
+          description: description,
+          operationMode: modeVal,
+          sourceWindow: parseInt(srcWinVal, 10) || 1,
+          targetWindow: parseInt(tgtWinVal, 10) || 2,
+          splitPercent: pctVal,
+          amountTry: amtVal,
+          reason: reasonVal
+        }).then(function(res) {
+          var targetTable = document.querySelector(
+            '#folio-window-table-' + tgtWinVal + ' tbody, ' +
+            '#folio-window-table-' + tgtWinVal + ', ' +
+            '[data-testid="folio-window-' + tgtWinVal + '"] table tbody'
+          );
+          if (targetTable) {
+            var newRow = document.createElement('tr');
+            newRow.setAttribute('data-line-id', lineId + '-TRANSFER');
+            newRow.setAttribute('data-live-mutated', 'true');
+            newRow.innerHTML =
+              '<td class="py-1 font-mono whitespace-nowrap">11-12 · ' + lineId + '</td>' +
+              '<td class="py-1 pr-1">' + description + ' (' + modeVal + ' from Win #' + srcWinVal + ')</td>' +
+              '<td class="py-1 font-mono text-right text-slate-100">' + amtVal + '</td>';
+            targetTable.appendChild(newRow);
+          }
+
+          var sourceRow = document.querySelector(
+            '#folio-window-table-' + srcWinVal + ' [data-line-id="' + lineId + '"], ' +
+            '[data-testid="folio-window-' + srcWinVal + '"] [data-line-id="' + lineId + '"]'
+          );
+          if (sourceRow && modeVal === 'TRANSFER_WINDOW' && sourceRow.parentNode) {
+            sourceRow.parentNode.removeChild(sourceRow);
+          }
+
+          var tgtBadge = document.querySelector(
+            '[data-window-balance="' + tgtWinVal + '"], [data-testid="folio-window-balance-' + tgtWinVal + '"]'
+          );
+          if (tgtBadge) {
+            var updatedBal = (res.data && res.data.targetBalanceTry) ? String(res.data.targetBalanceTry) : (amtVal + ' TRY (Updated)');
+            tgtBadge.textContent = updatedBal;
+          }
+
+          toast(
+            'Folio Line Split / Transfer Completed',
+            lineId + ' (' + modeVal + ') routed from Window #' + srcWinVal + ' to Window #' + tgtWinVal + ' (' + amtVal + ' TRY).',
+            'success'
+          );
+          closeModal();
+        });
+      }
+    });
+  }
+
+  function executeScreenAction(screenCode, payload, actionType) {
+    var code = screenCode || detectActiveScreenCode();
+    var type = actionType || 'MUTATION';
+    return postJson('/api/screen-action', {
+      screenCode: code,
+      actionType: type,
+      payload: payload || {}
+    }).then(function(res) {
+      if (res.ok) {
+        toast(code + ' Action Executed', 'Completed via Edge RPC.', 'success');
+      } else {
+        toast(code + ' Command Dispatched', 'Action dispatched.', 'info');
+      }
+      return res;
+    });
+  }
+
+  // ==========================================================================
+  // HTML5 Drag-and-Drop Event Delegation for PMS-01 Tape Chart
+  // ==========================================================================
+  function clearDragHighlights() {
+    var draggingEls = document.querySelectorAll('.tape-bar-dragging');
+    draggingEls.forEach(function(el) { el.classList.remove('tape-bar-dragging'); });
+    var hoverEls = document.querySelectorAll('.tape-drop-target-hover');
+    hoverEls.forEach(function(el) { el.classList.remove('tape-drop-target-hover'); });
+  }
+
+  function handleDragStart(ev) {
+    var target = ev.target;
+    if (!target || typeof target.closest !== 'function') return;
+    var bar = target.closest('.tape-res-bar[draggable="true"], [data-draggable-res="true"], .tape-res-bar');
+    if (!bar) return;
+
+    dragState.draggedEl = bar;
+    dragState.reservationId = bar.getAttribute('data-res-id') || bar.getAttribute('data-reservation-id') || 'RES-NRV-ARRIVAL-01';
+    dragState.sourceUnitId = bar.getAttribute('data-unit-id') || bar.getAttribute('data-room-number') || bar.getAttribute('data-unit-code') || '101';
+    dragState.guestName = bar.getAttribute('data-guest') || bar.getAttribute('data-guest-name') || 'Prof. Dr. İrem Çelik';
+    dragState.checkInDate = bar.getAttribute('data-checkin') || bar.getAttribute('data-check-in') || '2026-07-15';
+    dragState.checkOutDate = bar.getAttribute('data-checkout') || bar.getAttribute('data-check-out') || '2026-07-19';
+
+    bar.classList.add('tape-bar-dragging');
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = 'move';
+      try {
+        ev.dataTransfer.setData('text/plain', JSON.stringify({
+          reservationId: dragState.reservationId,
+          sourceUnitId: dragState.sourceUnitId,
+          guestName: dragState.guestName,
+          checkInDate: dragState.checkInDate,
+          checkOutDate: dragState.checkOutDate
+        }));
+      } catch (_e) {}
+    }
+  }
+
+  function handleDragOver(ev) {
+    var target = ev.target;
+    if (!target || typeof target.closest !== 'function') return;
+    var dropTarget = target.closest(
+      '.tape-drop-cell[data-drop-unit], tr[data-unit-row], .unit-card[data-unit], tr[data-testid^="timeline-row-"], .tape-empty-slot'
+    );
+    if (!dropTarget) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'move';
+    }
+    dropTarget.classList.add('tape-drop-target-hover');
+  }
+
+  function handleDragLeave(ev) {
+    var target = ev.target;
+    if (!target || typeof target.closest !== 'function') return;
+    var dropTarget = target.closest(
+      '.tape-drop-cell[data-drop-unit], tr[data-unit-row], .unit-card[data-unit], tr[data-testid^="timeline-row-"], .tape-empty-slot'
+    );
+    if (dropTarget) {
+      dropTarget.classList.remove('tape-drop-target-hover');
+    }
+  }
+
+  function handleDrop(ev) {
+    var target = ev.target;
+    if (!target || typeof target.closest !== 'function') return;
+    var dropTarget = target.closest(
+      '.tape-drop-cell[data-drop-unit], tr[data-unit-row], .unit-card[data-unit], tr[data-testid^="timeline-row-"], .tape-empty-slot'
+    );
+    if (!dropTarget) return;
+    ev.preventDefault();
+    clearDragHighlights();
+
+    var parentRow = dropTarget.closest('tr[data-unit-row], tr[data-testid^="timeline-row-"]');
+    var targetUnitId =
+      dropTarget.getAttribute('data-drop-unit') ||
+      dropTarget.getAttribute('data-unit-row') ||
+      dropTarget.getAttribute('data-unit') ||
+      dropTarget.getAttribute('data-room-number') ||
+      (parentRow && (parentRow.getAttribute('data-unit-row') || (parentRow.getAttribute('data-testid') || '').replace(/^timeline-row-/, ''))) ||
+      '102';
+
+    var payload = {
+      reservationId: dragState.reservationId || 'RES-NRV-ARRIVAL-01',
+      sourceUnitId: dragState.sourceUnitId || '101',
+      targetUnitId: targetUnitId,
+      checkInDate: dragState.checkInDate || '2026-07-15',
+      checkOutDate: dragState.checkOutDate || '2026-07-19'
+    };
+
+    if (ev.dataTransfer && typeof ev.dataTransfer.getData === 'function') {
+      try {
+        var rawTransfer = ev.dataTransfer.getData('text/plain');
+        if (rawTransfer) {
+          var parsed = JSON.parse(rawTransfer);
+          if (parsed.reservationId) payload.reservationId = parsed.reservationId;
+          if (parsed.sourceUnitId) payload.sourceUnitId = parsed.sourceUnitId;
+          if (parsed.checkInDate) payload.checkInDate = parsed.checkInDate;
+          if (parsed.checkOutDate) payload.checkOutDate = parsed.checkOutDate;
+        }
+      } catch (_e) {}
+    }
+
+    moveTapeChartReservation(payload);
   }
 
   function handleInteractiveClick(ev) {
@@ -1043,6 +1738,181 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 10A. Tape Chart Stay Resize (±1d) Trigger
+    var resizeStayTrigger = target.closest('[data-action="resize-stay-plus"], [data-action="resize-stay-minus"]');
+    if (resizeStayTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      var rsds = resizeStayTrigger.dataset || {};
+      var parentBar = resizeStayTrigger.closest('.tape-res-bar');
+      var resIdForResize =
+        rsds.resId ||
+        rsds.reservationId ||
+        (parentBar && (parentBar.getAttribute('data-res-id') || parentBar.getAttribute('data-reservation-id'))) ||
+        'RES-NRV-ARRIVAL-01';
+      var unitIdForResize =
+        rsds.unitId ||
+        rsds.roomNumber ||
+        (parentBar && (parentBar.getAttribute('data-unit-id') || parentBar.getAttribute('data-room-number'))) ||
+        '101';
+      var deltaVal = resizeStayTrigger.getAttribute('data-action') === 'resize-stay-minus' ? -1 : 1;
+      if (rsds.deltaDays) {
+        deltaVal = parseInt(String(rsds.deltaDays), 10) || deltaVal;
+      }
+      resizeTapeChartStay(resIdForResize, unitIdForResize, deltaVal);
+      return;
+    }
+
+    // 10B. Tape Chart Date Horizon Panning Trigger
+    var panTrigger = target.closest('[data-action="tape-pan-prev"], [data-action="tape-pan-today"], [data-action="tape-pan-next"]');
+    if (panTrigger) {
+      ev.preventDefault();
+      var act = panTrigger.getAttribute('data-action');
+      var customDelta = panTrigger.getAttribute('data-delta-days');
+      if (act === 'tape-pan-today') {
+        panTapeChartDates(0);
+      } else if (act === 'tape-pan-prev') {
+        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || -1) : -1);
+      } else {
+        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || 1) : 1);
+      }
+      return;
+    }
+
+    // 10C. Guest Profile, Sharer & Routing Editor Modal Trigger
+    var guestProfileTrigger = target.closest('[data-action="open-guest-profile-modal"]');
+    if (guestProfileTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      var gpds = guestProfileTrigger.dataset || {};
+      var barCtx = guestProfileTrigger.closest('.tape-res-bar, tr[data-unit-row], .unit-card');
+      openGuestProfileModal({
+        reservationId: gpds.reservationId || gpds.resId || (barCtx && (barCtx.getAttribute('data-res-id') || barCtx.getAttribute('data-reservation-id'))) || 'RES-NRV-ARRIVAL-01',
+        unitId: gpds.unitId || gpds.roomNumber || (barCtx && (barCtx.getAttribute('data-unit-id') || barCtx.getAttribute('data-room-number'))) || '101',
+        guestName: gpds.guestName || gpds.guest || (barCtx && (barCtx.getAttribute('data-guest') || barCtx.getAttribute('data-guest-name'))) || 'Prof. Dr. İrem Çelik',
+        tcknOrPassport: gpds.tcknOrPassport || gpds.tckn || '28491028374',
+        vipTier: gpds.vipTier || 'VIP_GOLD',
+        sharers: gpds.sharers || 'Dr. Emre Çelik, Elif Çelik',
+        routingRule: gpds.routingRule || 'WIN1_ROOM_WIN2_EXTRAS',
+        specialTrace: gpds.specialTrace || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill'
+      });
+      return;
+    }
+
+    // 10D. Folio Line-Item Split & Window Transfer Modal Trigger
+    var folioSplitTrigger = target.closest('[data-action="open-folio-split-modal"], [data-action="split-transfer-line"]');
+    if (folioSplitTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      var fsds = folioSplitTrigger.dataset || {};
+      openFolioSplitTransferModal({
+        folioId: fsds.folioId || 'FOLIO-1001',
+        lineId: fsds.lineId || fsds.itemId || 'LINE-RM-101',
+        description: fsds.description || fsds.desc || 'Thermal Suite Nightly Tariff',
+        operationMode: fsds.operationMode || 'TRANSFER_WINDOW',
+        sourceWindow: fsds.sourceWindow || fsds.windowId || '1',
+        targetWindow: fsds.targetWindow || (fsds.sourceWindow === '2' ? '1' : '2'),
+        splitPercent: fsds.splitPercent || '50',
+        amountTry: fsds.amountTry || fsds.amount || '1250.00',
+        reason: fsds.reason || 'Multi-VKN Seller Window Re-Routing / Split'
+      });
+      return;
+    }
+
+    // 10E. Row-Specific GİB Outbox Retry / Void Action Handler
+    var gibActionBtn = target.closest(
+      '[data-action="gib-retry-doc"], [data-action="gib-void-doc"], [data-testid^="gib-retry-btn-"], [data-testid^="gib-void-btn-"]'
+    );
+    if (gibActionBtn) {
+      ev.preventDefault();
+      var isVoidAction =
+        gibActionBtn.getAttribute('data-action') === 'gib-void-doc' ||
+        String(gibActionBtn.getAttribute('data-testid') || '').indexOf('gib-void-btn-') === 0;
+      var gibRow = gibActionBtn.closest('tr');
+      var rawTestId = String(gibActionBtn.getAttribute('data-testid') || '');
+      var gibDocId =
+        gibActionBtn.getAttribute('data-doc-id') ||
+        gibActionBtn.getAttribute('data-document-id') ||
+        rawTestId.replace(/^gib-(retry|void)-btn-/, '') ||
+        (gibRow && (gibRow.getAttribute('data-doc-id') || String(gibRow.getAttribute('data-testid') || '').replace(/^gib-row-/, ''))) ||
+        'GIB-DOC-001';
+      var gibEttn =
+        gibActionBtn.getAttribute('data-ettn') ||
+        (gibRow && gibRow.getAttribute('data-ettn')) ||
+        (gibRow && gibRow.querySelector('td') && (gibRow.querySelector('td').textContent || '').trim()) ||
+        'f47ac10b-58cc-4372-a567-0e02b2c3d479';
+      var nextStatusText = isVoidAction ? 'VOIDED_CANCELLED' : 'RETRY_DISPATCHED';
+
+      if (gibRow) {
+        var statusSpan =
+          gibRow.querySelector('[data-gib-status-badge], [data-testid^="gib-status-"], td:nth-child(7) span, .gib-status-badge');
+        if (statusSpan) {
+          statusSpan.textContent = nextStatusText;
+          statusSpan.setAttribute('data-status', nextStatusText);
+          statusSpan.style.background = isVoidAction ? '#2C161D' : '#142F2B';
+          statusSpan.style.color = isVoidAction ? '#E68A8A' : '#76D1AE';
+          statusSpan.style.borderColor = isVoidAction ? '#C25050' : '#3E9C76';
+        }
+      }
+
+      postJson('/api/screen-action', {
+        screenCode: 'FIN-03',
+        actionType: 'MUTATION',
+        router: 'logoAndGibOutbox',
+        procedure: 'retryFailedOutboxVoucher',
+        payload: {
+          documentId: gibDocId,
+          ettn: gibEttn,
+          operation: isVoidAction ? 'VOID' : 'RETRY',
+          status: nextStatusText,
+          targetProcedure: 'logoAndGibOutbox.retryFailedOutboxVoucher'
+        }
+      }).then(function() {
+        if (isVoidAction) {
+          toast('GİB UBL-TR E-Document Voided', 'Document ' + gibDocId + ' (ETTN ' + gibEttn + ') marked ' + nextStatusText + '.', 'warning');
+        } else {
+          toast('GİB UBL-TR Outbox Retry Dispatched', 'Document ' + gibDocId + ' (ETTN ' + gibEttn + ') dispatched via logoAndGibOutbox.retryFailedOutboxVoucher.', 'success');
+        }
+      });
+      return;
+    }
+
+    // 10F. Binary PDF Invoice Download Handler ([data-action="download-pdf-invoice"] or [data-pdf-url])
+    var pdfDownloadBtn = target.closest('[data-action="download-pdf-invoice"], [data-pdf-url]');
+    if (pdfDownloadBtn) {
+      ev.preventDefault();
+      var pdfType = pdfDownloadBtn.getAttribute('data-pdf-type') || pdfDownloadBtn.getAttribute('data-type') || 'folio-invoice';
+      var pdfId =
+        pdfDownloadBtn.getAttribute('data-pdf-id') ||
+        pdfDownloadBtn.getAttribute('data-id') ||
+        pdfDownloadBtn.getAttribute('data-folio-id') ||
+        pdfDownloadBtn.getAttribute('data-doc-id') ||
+        'FOLIO-1001';
+      var pdfUrl =
+        pdfDownloadBtn.getAttribute('data-pdf-url') ||
+        ('/documents/pdf-download?type=' + encodeURIComponent(pdfType) + '&id=' + encodeURIComponent(pdfId));
+
+      var tempLink = document.createElement('a');
+      tempLink.href = pdfUrl;
+      tempLink.setAttribute('download', pdfType + '-' + pdfId + '.pdf');
+      tempLink.setAttribute('target', '_blank');
+      tempLink.setAttribute('rel', 'noopener');
+      tempLink.setAttribute('data-testid', 'panoptesh-pdf-download-link');
+      tempLink.style.display = 'none';
+      if (document.body) {
+        document.body.appendChild(tempLink);
+        tempLink.click();
+        setTimeout(function() {
+          if (tempLink.parentNode) {
+            tempLink.parentNode.removeChild(tempLink);
+          }
+        }, 150);
+      }
+
+      toast('PDF Statutory Invoice Generated', 'Downloading binary PDF document from ' + pdfUrl + '.', 'info');
+      return;
+    }
+
     // 11. Room / Reservation Card Modal Trigger (.unit-card, .tape-res-bar, [data-action="open-room-modal"])
     var roomCardTrigger = target.closest('.unit-card, .tape-res-bar, [data-action="open-room-modal"]');
     if (roomCardTrigger) {
@@ -1055,10 +1925,10 @@ export function getHospitalityInteractiveClientScript(
       }
       openRoomModal({
         unitCode: inferredUnit,
-        guestName: rcds.guestName || 'Prof. Dr. İrem Çelik',
-        reservationId: rcds.reservationId || 'RES-NRV-' + inferredUnit,
+        guestName: rcds.guestName || rcds.guest || 'Prof. Dr. İrem Çelik',
+        reservationId: rcds.reservationId || rcds.resId || 'RES-NRV-' + inferredUnit,
         foStatus: rcds.foStatus || 'VACANT',
-        hkCondition: rcds.hkCondition || 'INSPECTED'
+        hkCondition: rcds.hkCondition || rcds.hkStatus || 'INSPECTED'
       }, roomCardTrigger);
       return;
     }
@@ -1140,7 +2010,13 @@ export function getHospitalityInteractiveClientScript(
     closeModal: closeModal,
     openRoomModal: openRoomModal,
     openBadgeSwitchModal: openBadgeSwitchModal,
-    openFolioChargeModal: openFolioChargeModal
+    openFolioChargeModal: openFolioChargeModal,
+    executeScreenAction: executeScreenAction,
+    moveTapeChartReservation: moveTapeChartReservation,
+    resizeTapeChartStay: resizeTapeChartStay,
+    panTapeChartDates: panTapeChartDates,
+    openGuestProfileModal: openGuestProfileModal,
+    openFolioSplitTransferModal: openFolioSplitTransferModal
   };
 
   window.PanopteshUI = PanopteshUI;
@@ -1156,6 +2032,12 @@ export function getHospitalityInteractiveClientScript(
     document.addEventListener('click', handleInteractiveClick, false);
     document.addEventListener('submit', handleRpcFormSubmit, true);
     document.addEventListener('keydown', handleGlobalKeyDown, false);
+    document.addEventListener('dragstart', handleDragStart, false);
+    document.addEventListener('dragover', handleDragOver, false);
+    document.addEventListener('dragenter', handleDragOver, false);
+    document.addEventListener('dragleave', handleDragLeave, false);
+    document.addEventListener('dragend', clearDragHighlights, false);
+    document.addEventListener('drop', handleDrop, false);
   }
 
   if (document.readyState === 'loading') {
