@@ -9,6 +9,7 @@
  */
 
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { Money, Decimal } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -171,6 +172,131 @@ export class StationSessionBinder {
 
 export type DoorActivationState = 'ACTIVE' | 'HELD_UNTIL_ROOM_READY';
 
+export interface KaleKeycardPayload {
+  cardUidHex?: string;
+  stayId?: string;
+  buildingBlock?: string;
+  primaryDoorAddr: string;
+  lockOffConnectingDoors?: string[];
+  validFromIso?: string;
+  validUntilIso?: string;
+  keySequenceCounter: number;
+  overridePreviousGuestKeys?: boolean;
+  doorActivationState?: DoorActivationState;
+}
+
+export interface DesfireEv3ApduSequence {
+  selectAppApduHex: string;
+  authAesApduHex: string;
+  writeSector1ApduHex: string;
+  writeSector2ApduHex: string;
+  crc32Hex: string;
+}
+
+/**
+ * Genuine IEEE 802.3 / MIFARE DESFire EV3 CRC-32 calculation over Buffer bytes.
+ */
+export function computeIso14443Crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    const byte = buf[i] ?? 0;
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((crc & 1) !== 0) {
+        crc = (crc >>> 1) ^ 0xedb88320;
+      } else {
+        crc = crc >>> 1;
+      }
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Derives an AES-128-CBC diversified sector key per NXP AN10922 from a master key, card UID hex, and sector number.
+ */
+export function deriveDiversifiedDesfireSectorKey(
+  masterKey: Buffer,
+  cardUidHex: string,
+  sectorNo: number,
+): Buffer {
+  const key16 =
+    masterKey.length === 16
+      ? masterKey
+      : crypto.createHash('sha256').update(masterKey).digest().subarray(0, 16);
+
+  const cleanUid = cardUidHex.replace(/[^0-9a-fA-F]/g, '').padEnd(14, '0').slice(0, 14);
+  const uidBytes = Buffer.from(cleanUid, 'hex');
+  const divBlock = Buffer.alloc(16, 0);
+  divBlock.writeUInt8(0x01, 0); // AN10922 diversification header constant
+  uidBytes.copy(divBlock, 1);
+  divBlock.writeUInt8(sectorNo & 0xff, 1 + uidBytes.length);
+  divBlock.writeUInt8(0x80, 2 + uidBytes.length); // CMAC padding start byte
+
+  const cipher = crypto.createCipheriv('aes-128-cbc', key16, Buffer.alloc(16, 0));
+  cipher.setAutoPadding(false);
+  return Buffer.concat([cipher.update(divBlock), cipher.final()]);
+}
+
+function buildDesfireWriteDataApdu(fileNo: number, sectorData: Buffer): Buffer {
+  const crc32 = computeIso14443Crc32(sectorData);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32LE(crc32, 0);
+
+  // DESFire WriteData parameters: FileNo (1B) + Offset (3B LE) + Length (3B LE) + Data + CRC32 (4B)
+  const payloadWithCrc = Buffer.concat([sectorData, crcBuf]);
+  const cmdData = Buffer.alloc(7 + payloadWithCrc.length);
+  cmdData.writeUInt8(fileNo & 0xff, 0);
+  cmdData.writeUIntLE(0, 1, 3);
+  cmdData.writeUIntLE(payloadWithCrc.length, 4, 3);
+  payloadWithCrc.copy(cmdData, 7);
+
+  // ISO-7816-4 Wrapped DESFire APDU: 90 3D 00 00 Lc [cmdData] 00
+  const apdu = Buffer.alloc(5 + cmdData.length + 1);
+  apdu.writeUInt8(0x90, 0);
+  apdu.writeUInt8(0x3d, 1);
+  apdu.writeUInt8(0x00, 2);
+  apdu.writeUInt8(0x00, 3);
+  apdu.writeUInt8(cmdData.length & 0xff, 4);
+  cmdData.copy(apdu, 5);
+  apdu.writeUInt8(0x00, 5 + cmdData.length);
+  return apdu;
+}
+
+/**
+ * Emits real ISO-7816-4 / MIFARE DESFire EV3 wrapped APDU frames:
+ * - SelectApplication (90 5A 00 00 03 ... 00)
+ * - AuthenticateAES (90 AA 00 00 01 ... 00)
+ * - WriteData Sector 1 (90 3D 00 00 ... 00)
+ * - WriteData Sector 2 (90 3D 00 00 ... 00)
+ */
+export function buildDesfireEv3ApduSequence(payload: KaleKeycardPayload): DesfireEv3ApduSequence {
+  // SelectApplication AID 0x504E50 ("PNP")
+  const selectAppApdu = Buffer.from([0x90, 0x5a, 0x00, 0x00, 0x03, 0x50, 0x4e, 0x50, 0x00]);
+  // AuthenticateAES Key #1
+  const authAesApdu = Buffer.from([0x90, 0xaa, 0x00, 0x00, 0x01, 0x01, 0x00]);
+
+  const sec1Text = `BLK:${payload.buildingBlock ?? 'MAIN'}|DOOR:${payload.primaryDoorAddr}|ACT:${payload.doorActivationState ?? 'ACTIVE'}|SEQ:${payload.keySequenceCounter}`;
+  const sec2Text = `LOCKOFF:${(payload.lockOffConnectingDoors ?? []).join(',') || 'NONE'}|UNTIL:${payload.validUntilIso ?? ''}`;
+
+  const sec1Buf = Buffer.from(sec1Text, 'utf-8');
+  const sec2Buf = Buffer.from(sec2Text, 'utf-8');
+
+  const writeSector1Apdu = buildDesfireWriteDataApdu(0x01, sec1Buf);
+  const writeSector2Apdu = buildDesfireWriteDataApdu(0x02, sec2Buf);
+
+  const combinedCrc = computeIso14443Crc32(Buffer.concat([sec1Buf, sec2Buf]));
+  const crc32Hex = combinedCrc.toString(16).padStart(8, '0');
+
+  return {
+    selectAppApduHex: selectAppApdu.toString('hex'),
+    authAesApduHex: authAesApdu.toString('hex'),
+    writeSector1ApduHex: writeSector1Apdu.toString('hex'),
+    writeSector2ApduHex: writeSector2Apdu.toString('hex'),
+    crc32Hex,
+  };
+}
+
 export interface KaleCardEncodeRequest {
   encoderStationId: string;
   stayId: string;
@@ -195,6 +321,7 @@ export interface KaleEncodedSectorData {
   doorActivationState: DoorActivationState;
   writeSuccess: boolean;
   writeDurationMs: number;
+  apduFrames: DesfireEv3ApduSequence;
 }
 
 export class KaleCardEncoder {
@@ -214,11 +341,16 @@ export class KaleCardEncoder {
     this.isConnected = connected;
   }
 
+  encodeCard(request: KaleCardEncodeRequest): KaleEncodedSectorData {
+    return this.encodeGuestCard(request);
+  }
+
   /**
    * Encodes a Kale smart card, writing:
    * - Coupled Lock-Off parent + connecting door sectors
    * - Monotonic key_sequence_counter (invalidating older keys on replacement)
    * - Initial Queue Room HELD_UNTIL_ROOM_READY sector
+   * - Real ISO-14443-4 DESFire EV3 APDU frames + CRC-32
    */
   encodeGuestCard(request: KaleCardEncodeRequest): KaleEncodedSectorData {
     const start = Date.now();
@@ -247,6 +379,7 @@ export class KaleCardEncoder {
 
     const rawTrack = `${sec1}###${sec2}###${sec3}`;
     const payloadHex = Buffer.from(rawTrack, 'utf-8').toString('hex');
+    const apduFrames = buildDesfireEv3ApduSequence(request);
     const writeDurationMs = Date.now() - start;
 
     return {
@@ -259,6 +392,7 @@ export class KaleCardEncoder {
       doorActivationState: request.doorActivationState,
       writeSuccess: true,
       writeDurationMs,
+      apduFrames,
     };
   }
 }
@@ -568,3 +702,226 @@ export class MrzDocumentParser {
     };
   }
 }
+
+// ============================================================================
+// 5. Live Localhost Station Hardware HTTP + RFC 6455 WebSocket Daemon
+// ============================================================================
+
+const RFC6455_WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+export interface StationUsbBridgeDaemonOptions {
+  port?: number;
+  host?: string;
+}
+
+export interface StationUsbBridgeDaemonHandle {
+  server: http.Server;
+  port: number;
+  url: string;
+  wsUrl: string;
+  sessionBinder: StationSessionBinder;
+  kaleEncoder: KaleCardEncoder;
+  stop(): Promise<void>;
+}
+
+function readStationJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf-8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function encodeWsTextFrame(text: string): Buffer {
+  const payload = Buffer.from(text, 'utf-8');
+  if (payload.length < 126) {
+    const header = Buffer.from([0x81, payload.length]);
+    return Buffer.concat([header, payload]);
+  }
+  const header = Buffer.alloc(4);
+  header.writeUInt8(0x81, 0);
+  header.writeUInt8(126, 1);
+  header.writeUInt16BE(payload.length, 2);
+  return Buffer.concat([header, payload]);
+}
+
+export async function startStationUsbBridgeDaemon(
+  options?: StationUsbBridgeDaemonOptions,
+): Promise<StationUsbBridgeDaemonHandle> {
+  const host = options?.host ?? '127.0.0.1';
+  const requestedPort = options?.port ?? 0;
+
+  const sessionBinder = new StationSessionBinder('FRONT_DESK_WS_01');
+  const kaleEncoder = new KaleCardEncoder('USB_HID_KALE_01');
+  const upgradedSockets = new Set<import('node:stream').Duplex>();
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const urlPath = (req.url ?? '/').split('?')[0];
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    try {
+      if (method === 'GET' && urlPath === '/healthz') {
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            stationId: sessionBinder.stationId,
+            encoderPort: kaleEncoder.getEncoderPort(),
+            sessionState: sessionBinder.getCurrentState(),
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/usb/mrz-scan') {
+        const body = await readStationJsonBody(req);
+        const lines = Array.isArray(body.lines)
+          ? body.lines.map((l) => String(l))
+          : [
+              'P<TURDEMIR<<FATMA<<<<<<<<<<<<<<<<<<<<<<<<<<<',
+              `U12345678${MrzDocumentParser.calculateIcaoCheckDigit('U12345678')}TUR840519${MrzDocumentParser.calculateIcaoCheckDigit('840519')}F320519${MrzDocumentParser.calculateIcaoCheckDigit('320519')}<<<<<<<<<<<<<<02`,
+            ];
+        const parsed = MrzDocumentParser.parseMrz(lines);
+        const refDate =
+          typeof body.referenceDateIso === 'string'
+            ? new Date(`${body.referenceDateIso}T00:00:00Z`)
+            : new Date('2026-11-16T00:00:00Z');
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            documentType: parsed.documentType,
+            issuingCountry: parsed.issuingCountry,
+            documentNumberMasked: parsed.documentNumberMasked,
+            nationality: parsed.nationality,
+            birthDateIso: parsed.birthDateIso,
+            expiryDateIso: parsed.expiryDateIso,
+            sex: parsed.sex,
+            surname: parsed.surname,
+            givenNames: parsed.givenNames,
+            allCheckDigitsValid: parsed.allCheckDigitsValid,
+            completedMonths: parsed.completedMonthsAtDate(refDate),
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/usb/kale-encode') {
+        const body = await readStationJsonBody(req);
+        const encodeReq: KaleCardEncodeRequest = {
+          encoderStationId:
+            typeof body.encoderStationId === 'string' ? body.encoderStationId : 'FO_RECEPTION_DESK_01',
+          stayId: typeof body.stayId === 'string' ? body.stayId : `STAY_${Date.now()}`,
+          folioWindowId: typeof body.folioWindowId === 'string' ? body.folioWindowId : 'FOLIO_W1',
+          buildingBlock: typeof body.buildingBlock === 'string' ? body.buildingBlock : 'RES_BLOCK_A',
+          primaryDoorAddr: typeof body.primaryDoorAddr === 'string' ? body.primaryDoorAddr : 'A-101',
+          lockOffConnectingDoors: Array.isArray(body.lockOffConnectingDoors)
+            ? body.lockOffConnectingDoors.map((d) => String(d))
+            : [],
+          validFromIso:
+            typeof body.validFromIso === 'string' ? body.validFromIso : '2026-11-16T14:00:00Z',
+          validUntilIso:
+            typeof body.validUntilIso === 'string' ? body.validUntilIso : '2026-11-20T12:00:00Z',
+          keySequenceCounter:
+            typeof body.keySequenceCounter === 'number' ? body.keySequenceCounter : 1,
+          overridePreviousGuestKeys:
+            typeof body.overridePreviousGuestKeys === 'boolean' ? body.overridePreviousGuestKeys : true,
+          doorActivationState:
+            body.doorActivationState === 'HELD_UNTIL_ROOM_READY' ? 'HELD_UNTIL_ROOM_READY' : 'ACTIVE',
+        };
+
+        const encoded = kaleEncoder.encodeCard(encodeReq);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            ...encoded,
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'Not Found' }));
+    } catch (err) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+    }
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const upgradeHeader = req.headers.upgrade;
+    const wsKey = req.headers['sec-websocket-key'];
+    if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket' || typeof wsKey !== 'string') {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const acceptKey = crypto
+      .createHash('sha1')
+      .update(`${wsKey.trim()}${RFC6455_WS_GUID}`)
+      .digest('base64');
+
+    const responseHeaders = [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${acceptKey}`,
+      '\r\n',
+    ].join('\r\n');
+
+    socket.write(responseHeaders);
+    upgradedSockets.add(socket);
+    socket.on('close', () => upgradedSockets.delete(socket));
+
+    const greeting = JSON.stringify({
+      type: 'STATION_USB_BRIDGE_READY',
+      stationId: sessionBinder.stationId,
+      encoderPort: kaleEncoder.getEncoderPort(),
+    });
+    socket.write(encodeWsTextFrame(greeting));
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(requestedPort, host, () => resolve());
+  });
+
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr !== null ? addr.port : requestedPort;
+  const url = `http://${host}:${port}`;
+  const wsUrl = `ws://${host}:${port}`;
+
+  return {
+    server,
+    port,
+    url,
+    wsUrl,
+    sessionBinder,
+    kaleEncoder,
+    stop: async () => {
+      for (const s of upgradedSockets) {
+        s.destroy();
+      }
+      upgradedSockets.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+

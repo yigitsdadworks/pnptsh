@@ -11,6 +11,7 @@
  */
 
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { Money } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -119,8 +120,22 @@ export class PciTokenizationVault {
   private masterKek: Buffer;
   private tokens: Map<string, VaultTokenRecord> = new Map();
 
-  constructor(kekSecret = 'PANOPTESH_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026') {
-    this.masterKek = crypto.createHash('sha256').update(kekSecret).digest();
+  constructor(kekSecret: string | Buffer = 'PANOPTESH_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026') {
+    if (Buffer.isBuffer(kekSecret)) {
+      this.masterKek =
+        kekSecret.length === 32
+          ? Buffer.from(kekSecret)
+          : crypto.createHash('sha256').update(kekSecret).digest();
+    } else {
+      this.masterKek = crypto.createHash('sha256').update(kekSecret).digest();
+    }
+  }
+
+  /**
+   * Alias for tokenizeCard supporting both VaultTokenRecord and simplified pan inputs.
+   */
+  tokenizePan(input: TokenizeCardInput): VaultTokenRecord {
+    return this.tokenizeCard(input);
   }
 
   /**
@@ -216,6 +231,80 @@ export class PciTokenizationVault {
     // Zeroize unwrap buffer
     dek.fill(0);
     return decrypted;
+  }
+
+  /**
+   * Detokenizes PAN for an authorized charge inside the isolated PCI perimeter.
+   * If the token is an OTA VCC and amount / currentDateIso are provided, enforces PMS-11 VCC rules.
+   */
+  detokenizeForAuthorizedCharge(params: {
+    token: string;
+    amount?: Money | undefined;
+    currentDateIso?: string | undefined;
+    merchantTransactionRef?: string | undefined;
+  }): {
+    pan: string;
+    maskedPan: string;
+    cardBrand: string;
+    expiryMonth: number;
+    expiryYear: number;
+    isVirtualCreditCard: boolean;
+    vccChargeResult?: VccChargeResult | undefined;
+  } {
+    const record = this.tokens.get(params.token);
+    if (!record) {
+      throw new Error(`Token ${params.token} not found in vault`);
+    }
+
+    let vccChargeResult: VccChargeResult | undefined;
+    if (record.isVirtualCreditCard && params.amount) {
+      const rules = new VccRulesEngine(this);
+      vccChargeResult = rules.processVccCharge({
+        token: params.token,
+        amount: params.amount,
+        currentDateIso: params.currentDateIso ?? new Date().toISOString().slice(0, 10),
+        merchantTransactionRef: params.merchantTransactionRef ?? `TX_${Date.now()}`,
+      });
+    }
+
+    const pan = this.decryptPan(params.token);
+    return {
+      pan,
+      maskedPan: record.maskedPan,
+      cardBrand: record.cardBrand,
+      expiryMonth: record.expiryMonth,
+      expiryYear: record.expiryYear,
+      isVirtualCreditCard: record.isVirtualCreditCard,
+      vccChargeResult,
+    };
+  }
+
+  /**
+   * Purges expired tokens from the vault as of referenceDateIso (YYYY-MM-DD).
+   */
+  purgeExpiredTokens(referenceDateIso: string): { purgedCount: number; purgedTokens: string[] } {
+    const purgedTokens: string[] = [];
+    const [refYearStr = '2026', refMonthStr = '01'] = referenceDateIso.split('-');
+    const refYear = parseInt(refYearStr, 10);
+    const refMonth = parseInt(refMonthStr, 10);
+
+    for (const [token, record] of this.tokens.entries()) {
+      const isVccExpired =
+        Boolean(record.vccExpirationDate) && referenceDateIso > (record.vccExpirationDate ?? '');
+      const isCardExpired =
+        record.expiryYear < refYear ||
+        (record.expiryYear === refYear && record.expiryMonth < refMonth);
+
+      if (isVccExpired || isCardExpired) {
+        this.tokens.delete(token);
+        purgedTokens.push(token);
+      }
+    }
+
+    return {
+      purgedCount: purgedTokens.length,
+      purgedTokens,
+    };
   }
 }
 
@@ -361,3 +450,210 @@ export class VccRulesEngine {
     return alerts;
   }
 }
+
+// ============================================================================
+// 4. Live Isolated HTTP PCI Tokenization Vault Daemon
+// ============================================================================
+
+export interface PciTokenizationVaultDaemonOptions {
+  port?: number;
+  host?: string;
+  masterKek?: Buffer;
+}
+
+export interface PciTokenizationVaultDaemonHandle {
+  server: http.Server;
+  port: number;
+  url: string;
+  vault: PciTokenizationVault;
+  stop(): Promise<void>;
+}
+
+function readVaultJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf-8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export async function startPciTokenizationVaultDaemon(
+  options?: PciTokenizationVaultDaemonOptions,
+): Promise<PciTokenizationVaultDaemonHandle> {
+  const host = options?.host ?? '127.0.0.1';
+  const requestedPort = options?.port ?? 0;
+  const vault = new PciTokenizationVault(options?.masterKek);
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const urlPath = (req.url ?? '/').split('?')[0];
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    try {
+      if (method === 'GET' && urlPath === '/healthz') {
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            service: 'pci-tokenization-vault',
+            envelopeEncryption: 'AES-256-GCM+AES-256-CBC-KEK',
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/tokenize') {
+        const body = await readVaultJsonBody(req);
+        const pan = typeof body.pan === 'string' ? body.pan : '';
+        const expiryMonth = typeof body.expiryMonth === 'number' ? body.expiryMonth : 12;
+        const expiryYear = typeof body.expiryYear === 'number' ? body.expiryYear : 2028;
+        const cvv = typeof body.cvv === 'string' ? body.cvv : undefined;
+        const isVirtualCreditCard = Boolean(body.isVirtualCreditCard);
+        const channelCode = typeof body.channelCode === 'string' ? body.channelCode : undefined;
+        const channelReservationId =
+          typeof body.channelReservationId === 'string' ? body.channelReservationId : undefined;
+        const vccActivationDate =
+          typeof body.vccActivationDate === 'string' ? body.vccActivationDate : undefined;
+        const vccExpirationDate =
+          typeof body.vccExpirationDate === 'string' ? body.vccExpirationDate : undefined;
+
+        let vccMaxChargeableAmount: Money | undefined;
+        if (typeof body.vccMaxChargeableAmount === 'string') {
+          const curr =
+            typeof body.vccCurrency === 'string'
+              ? (body.vccCurrency as 'TRY' | 'EUR' | 'USD' | 'GBP')
+              : 'EUR';
+          vccMaxChargeableAmount = Money.from(body.vccMaxChargeableAmount, curr);
+        }
+
+        const record = vault.tokenizePan({
+          pan,
+          expiryMonth,
+          expiryYear,
+          cvv,
+          isVirtualCreditCard,
+          channelCode,
+          channelReservationId,
+          vccActivationDate,
+          vccExpirationDate,
+          vccMaxChargeableAmount,
+        });
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            token: record.token,
+            maskedPan: record.maskedPan,
+            cardBrand: record.cardBrand,
+            expiryMonth: record.expiryMonth,
+            expiryYear: record.expiryYear,
+            isVirtualCreditCard: record.isVirtualCreditCard,
+            cvvStripped: record.cvvStripped,
+            envelope: record.envelope,
+            createdAtUtc: record.createdAtUtc,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/detokenize') {
+        const body = await readVaultJsonBody(req);
+        const token = typeof body.token === 'string' ? body.token : '';
+        const currentDateIso =
+          typeof body.currentDateIso === 'string' ? body.currentDateIso : undefined;
+        const merchantTransactionRef =
+          typeof body.merchantTransactionRef === 'string' ? body.merchantTransactionRef : undefined;
+
+        let amount: Money | undefined;
+        if (typeof body.amount === 'string') {
+          const curr =
+            typeof body.currency === 'string'
+              ? (body.currency as 'TRY' | 'EUR' | 'USD' | 'GBP')
+              : 'EUR';
+          amount = Money.from(body.amount, curr);
+        }
+
+        const detok = vault.detokenizeForAuthorizedCharge({
+          token,
+          amount,
+          currentDateIso,
+          merchantTransactionRef,
+        });
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            token,
+            pan: detok.pan,
+            maskedPan: detok.maskedPan,
+            cardBrand: detok.cardBrand,
+            expiryMonth: detok.expiryMonth,
+            expiryYear: detok.expiryYear,
+            isVirtualCreditCard: detok.isVirtualCreditCard,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/purge-expired') {
+        const body = await readVaultJsonBody(req);
+        const referenceDateIso =
+          typeof body.referenceDateIso === 'string'
+            ? body.referenceDateIso
+            : new Date().toISOString().slice(0, 10);
+
+        const purgeRes = vault.purgeExpiredTokens(referenceDateIso);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            ...purgeRes,
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'Not Found' }));
+    } catch (err) {
+      const status = err instanceof InvalidPanError || err instanceof VccChargingBlockedError || err instanceof VccLimitExceededError ? 422 : 400;
+      res.writeHead(status);
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(requestedPort, host, () => resolve());
+  });
+
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr !== null ? addr.port : requestedPort;
+  const url = `http://${host}:${port}`;
+
+  return {
+    server,
+    port,
+    url,
+    vault,
+    stop: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+

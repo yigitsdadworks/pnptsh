@@ -10,6 +10,7 @@ import {
   pullInboundBankWireAndEftPosBatch,
   sanitizeLogoAuxilCode,
   normalizePanopteshDocNumber,
+  HttpLogoRestApiClient,
   LogoApiClient,
   LogoRestVoucherResponse,
 } from '../index.js';
@@ -413,6 +414,74 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
       expect(posTx.items[1]!['AMOUNT']).toBe('1000.00');
       expect(posTx.items[2]!['GL_CODE']).toBe('108.01.001'); // Credit card clearing
       expect(posTx.items[2]!['AMOUNT']).toBe('50000.00');
+    });
+  });
+
+  // ===========================================================================
+  // 7. Concrete HttpLogoRestApiClient Wire Integration
+  // ===========================================================================
+  describe('7. Concrete HttpLogoRestApiClient Wire Execution', () => {
+    it('acquires OAuth2 token, executes GET Query-Before-Retry on DOC_TRACK_NR, and posts glVouchers via fetchImpl', async () => {
+      const requests: Array<{ method: string; url: string }> = [];
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        requests.push({ method, url });
+
+        if (url.endsWith('/api/v1/token')) {
+          return new Response(JSON.stringify({ access_token: 'LOGO_OAUTH_TOKEN_777' }), {
+            status: 200,
+          });
+        }
+        if (method === 'GET' && url.includes('/api/v1/glVouchers?q=DOC_TRACK_NR=')) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/glVouchers')) {
+          return new Response(JSON.stringify({ INTERNAL_REFERENCE: 554433 }), { status: 201 });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const logoClient = new HttpLogoRestApiClient({
+        baseUrl: 'https://logo.narven.local',
+        username: 'NARVEN_API',
+        password: 'SECRET',
+        firmNr: '001',
+        fetchImpl: mockFetch,
+      });
+
+      const res = await pushGlMahsupVoucher(
+        {
+          panopteshExtRefUid: 'f1e2d3c4-b5a6-4987-8123-456789abcdef',
+          voucherDate: new Date('2026-11-16'),
+          journalDescription: 'Night Audit Room Revenue Rollup',
+          departmentCode: 'ROOMS',
+          lines: [
+            {
+              accountCode: '108.01.001',
+              sign: 0,
+              lineMoney: Money.from('18500.00', 'TRY'),
+              lineDescription: 'POS Settlement Receivable',
+            },
+            {
+              accountCode: '600.01.001',
+              sign: 1,
+              lineMoney: Money.from('18500.00', 'TRY'),
+              lineDescription: 'Accommodation Revenue',
+            },
+          ],
+        },
+        logoClient,
+      );
+
+      expect(res.status).toBe('ACK_CREATED');
+      expect(res.logicalRef).toBe(554433);
+      expect(requests).toHaveLength(3);
+      expect(requests[0]!.url).toBe('https://logo.narven.local/api/v1/token');
+      expect(requests[1]!.url).toContain(
+        "https://logo.narven.local/api/v1/glVouchers?q=DOC_TRACK_NR='f1e2d3c4b5a649878123456789abcdef'",
+      );
+      expect(requests[2]!.url).toBe('https://logo.narven.local/api/v1/glVouchers');
     });
   });
 });

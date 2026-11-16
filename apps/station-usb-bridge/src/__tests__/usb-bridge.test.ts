@@ -1,9 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import crypto from 'node:crypto';
+import http from 'node:http';
 import {
   StationSessionBinder,
   KaleCardEncoder,
   MifareWristbandProvisioner,
   MrzDocumentParser,
+  computeIso14443Crc32,
+  deriveDiversifiedDesfireSectorKey,
+  buildDesfireEv3ApduSequence,
+  startStationUsbBridgeDaemon,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
 
@@ -302,6 +308,98 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       const months = MrzDocumentParser.calculateCompletedMonths(birthDate, refDate);
 
       expect(months).toBe(77);
+    });
+  });
+
+  // ==========================================================================
+  // 5. ISO-14443-4 DESFire EV3 APDU + CRC-32 & Live HTTP/WebSocket Daemon
+  // ==========================================================================
+  describe('DESFire EV3 ISO-14443-4 APDU Framing & Live Station USB Daemon', () => {
+    it('builds genuine ISO-7816-4 / DESFire EV3 APDU frames, CRC-32, and AES-128-CBC diversified sector keys', () => {
+      const masterKey = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
+      const keySec1 = deriveDiversifiedDesfireSectorKey(masterKey, '04AABBCCDD1122', 1);
+      const keySec2 = deriveDiversifiedDesfireSectorKey(masterKey, '04AABBCCDD1122', 2);
+      expect(keySec1.length).toBe(16);
+      expect(keySec2.length).toBe(16);
+      expect(keySec1.equals(keySec2)).toBe(false);
+
+      const crc = computeIso14443Crc32(Buffer.from('123456789', 'ascii'));
+      expect(crc).toBe(0xcbf43926);
+
+      const apdu = buildDesfireEv3ApduSequence({
+        primaryDoorAddr: 'B-204',
+        lockOffConnectingDoors: ['B-205'],
+        keySequenceCounter: 3,
+      });
+      expect(apdu.selectAppApduHex).toBe('905a000003504e5000');
+      expect(apdu.authAesApduHex).toBe('90aa0000010100');
+      expect(apdu.writeSector1ApduHex.startsWith('903d0000')).toBe(true);
+      expect(apdu.writeSector2ApduHex.startsWith('903d0000')).toBe(true);
+      expect(apdu.crc32Hex.length).toBe(8);
+    });
+
+    it('runs startStationUsbBridgeDaemon supporting RFC 6455 WebSocket 101 upgrade and HTTP /api/usb/kale-encode', async () => {
+      const daemon = await startStationUsbBridgeDaemon();
+      try {
+        // 1. HTTP /api/usb/kale-encode
+        const encodeRes = await fetch(`${daemon.url}/api/usb/kale-encode`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            stayId: 'STAY_WS_TEST_1',
+            buildingBlock: 'RES_BLOCK_B',
+            primaryDoorAddr: 'B-204',
+            lockOffConnectingDoors: ['B-205'],
+            keySequenceCounter: 1,
+          }),
+        });
+        expect(encodeRes.status).toBe(200);
+        const encodeJson = (await encodeRes.json()) as {
+          success: boolean;
+          apduFrames: {
+            selectAppApduHex: string;
+            authAesApduHex: string;
+            writeSector1ApduHex: string;
+          };
+        };
+        expect(encodeJson.success).toBe(true);
+        expect(encodeJson.apduFrames.selectAppApduHex).toBe('905a000003504e5000');
+        expect(encodeJson.apduFrames.authAesApduHex).toBe('90aa0000010100');
+        expect(encodeJson.apduFrames.writeSector1ApduHex.startsWith('903d0000')).toBe(true);
+
+        // 2. RFC 6455 WebSocket Upgrade (101 Switching Protocols)
+        const secKey = crypto.randomBytes(16).toString('base64');
+        const expectedAccept = crypto
+          .createHash('sha1')
+          .update(`${secKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+
+        const upgradeResult = await new Promise<{ statusCode: number; acceptHeader: string }>((resolve, reject) => {
+          const req = http.request({
+            host: '127.0.0.1',
+            port: daemon.port,
+            path: '/',
+            headers: {
+              Connection: 'Upgrade',
+              Upgrade: 'websocket',
+              'Sec-WebSocket-Key': secKey,
+              'Sec-WebSocket-Version': '13',
+            },
+          });
+          req.on('upgrade', (res, socket) => {
+            const acceptHeader = String(res.headers['sec-websocket-accept'] ?? '');
+            socket.destroy();
+            resolve({ statusCode: res.statusCode ?? 101, acceptHeader });
+          });
+          req.on('error', reject);
+          req.end();
+        });
+
+        expect(upgradeResult.statusCode).toBe(101);
+        expect(upgradeResult.acceptHeader).toBe(expectedAccept);
+      } finally {
+        await daemon.stop();
+      }
     });
   });
 });

@@ -7,6 +7,7 @@ import {
   InvalidPanError,
   VccChargingBlockedError,
   VccLimitExceededError,
+  startPciTokenizationVaultDaemon,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
 
@@ -189,6 +190,82 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
 
       const alerts = engine.auditExpiringVccs('2026-11-16', 7);
       expect(alerts.length).toBe(0);
+    });
+  });
+
+  // ==========================================================================
+  // 4. Live Isolated HTTP PCI Tokenization Vault Daemon
+  // ==========================================================================
+  describe('startPciTokenizationVaultDaemon (Live HTTP Tokenize / Detokenize / Purge)', () => {
+    it('executes HTTP /api/pci/tokenize, /api/pci/detokenize, and /api/pci/purge-expired round-trip', async () => {
+      const daemon = await startPciTokenizationVaultDaemon();
+      try {
+        const healthRes = await fetch(`${daemon.url}/healthz`);
+        expect(healthRes.status).toBe(200);
+
+        // 1. Tokenize card over HTTP
+        const tokRes = await fetch(`${daemon.url}/api/pci/tokenize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pan: '4532 0150 0000 0007',
+            expiryMonth: 8,
+            expiryYear: 2027,
+            cvv: '789',
+            isVirtualCreditCard: false,
+          }),
+        });
+        expect(tokRes.status).toBe(200);
+        const tokJson = (await tokRes.json()) as {
+          success: boolean;
+          token: string;
+          maskedPan: string;
+          cardBrand: string;
+          cvvStripped: boolean;
+        };
+        expect(tokJson.success).toBe(true);
+        expect(tokJson.token.startsWith('tok_pan_')).toBe(true);
+        expect(tokJson.maskedPan).toBe('453201******0007');
+        expect(tokJson.cardBrand).toBe('VISA');
+        expect(tokJson.cvvStripped).toBe(true);
+
+        // 2. Detokenize card over HTTP for authorized charge
+        const detokRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: tokJson.token,
+          }),
+        });
+        expect(detokRes.status).toBe(200);
+        const detokJson = (await detokRes.json()) as {
+          success: boolean;
+          pan: string;
+          maskedPan: string;
+        };
+        expect(detokJson.success).toBe(true);
+        expect(detokJson.pan).toBe('4532015000000007');
+
+        // 3. Purge expired tokens over HTTP
+        const purgeRes = await fetch(`${daemon.url}/api/pci/purge-expired`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            referenceDateIso: '2029-01-01',
+          }),
+        });
+        expect(purgeRes.status).toBe(200);
+        const purgeJson = (await purgeRes.json()) as {
+          success: boolean;
+          purgedCount: number;
+          purgedTokens: string[];
+        };
+        expect(purgeJson.success).toBe(true);
+        expect(purgeJson.purgedCount).toBe(1);
+        expect(purgeJson.purgedTokens).toContain(tokJson.token);
+      } finally {
+        await daemon.stop();
+      }
     });
   });
 });

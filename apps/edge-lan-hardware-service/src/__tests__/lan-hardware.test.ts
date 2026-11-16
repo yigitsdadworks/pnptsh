@@ -1,10 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import net from 'node:net';
 import {
   PatroniFailoverCoordinator,
   Gmp3FiscalDispatcher,
   TurnstileController,
   EscPosPrinterRouter,
   AnprGateMatcher,
+  computeCrc16Ccitt,
+  encodeGmp3BinaryTlvFrame,
+  encodePc857TurkishBuffer,
+  startEdgeLanHardwareDaemon,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
 
@@ -422,6 +427,119 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(res.action).toBe('HOLD_BARRIER_MANUAL_REGISTRATION');
       expect(res.barrierTriggered).toBe(false);
       expect(res.securityAlarmTriggered).toBe(false);
+    });
+  });
+
+  // ==========================================================================
+  // 6. Real GMP-3 Binary TLV + CRC-16/CCITT & Live TCP :9100 + HTTP Daemon
+  // ==========================================================================
+  describe('GMP-3 Binary TLV + CRC-16/CCITT & Live TCP :9100 + HTTP Daemon', () => {
+    it('encodes binary STX + TLV + ETX + CRC-16/CCITT (0x1021) frame accurately', () => {
+      const frame = encodeGmp3BinaryTlvFrame({
+        terminalId: 'OKC_FRONT_DESK_01',
+        sequenceNo: 42,
+        matrahKurus: 100000n,
+        kdvKurus: 10000n,
+        tipKurus: 5000n,
+      });
+
+      expect(frame.stxByte).toBe(0x02);
+      expect(frame.etxByte).toBe(0x03);
+      expect(frame.frameHex.startsWith('02df01')).toBe(true);
+      expect(frame.crc16Hex.length).toBe(4);
+
+      const fullBuf = Buffer.from(frame.frameHex, 'hex');
+      expect(fullBuf[0]).toBe(0x02);
+      expect(fullBuf[fullBuf.length - 3]).toBe(0x03);
+
+      const bodyWithoutCrc = fullBuf.subarray(0, fullBuf.length - 2);
+      const expectedCrc = computeCrc16Ccitt(bodyWithoutCrc);
+      expect(fullBuf.readUInt16BE(fullBuf.length - 2)).toBe(expectedCrc);
+    });
+
+    it('runs startEdgeLanHardwareDaemon with live HTTP /api/gmp3/pair-and-print and TCP :9100 ESC/POS spooling', async () => {
+      const daemon = await startEdgeLanHardwareDaemon();
+      try {
+        // 1. Health check
+        const healthRes = await fetch(`${daemon.httpUrl}/healthz`);
+        expect(healthRes.status).toBe(200);
+        const healthJson = (await healthRes.json()) as { status: string; tcpPrinterPort: number };
+        expect(healthJson.status).toBe('ok');
+        expect(healthJson.tcpPrinterPort).toBe(daemon.tcpPort);
+
+        // 2. HTTP /api/gmp3/pair-and-print with binary TLV + CRC-16 verification
+        const gmpRes = await fetch(`${daemon.httpUrl}/api/gmp3/pair-and-print`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            terminalId: 'OKC_FRONT_DESK_01',
+            cashierId: 'STAFF_01',
+            receiptNumber: 1,
+            items: [
+              {
+                departmentCode: 2,
+                name: 'Termal Konaklama',
+                unitAmount: '2200.00',
+                unitQty: 1,
+                kdvPercent: 10,
+              },
+            ],
+          }),
+        });
+        expect(gmpRes.status).toBe(200);
+        const gmpJson = (await gmpRes.json()) as {
+          success: boolean;
+          tlvBinaryFrameHex: string;
+          crc16CcittHex: string;
+        };
+        expect(gmpJson.success).toBe(true);
+        expect(gmpJson.tlvBinaryFrameHex.startsWith('02df01')).toBe(true);
+        expect(gmpJson.tlvBinaryFrameHex.endsWith(gmpJson.crc16CcittHex)).toBe(true);
+
+        // 3. HTTP /api/escpos/spool-tcp + direct TCP socket write to :9100 simulator
+        const spoolRes = await fetch(`${daemon.httpUrl}/api/escpos/spool-tcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderNumber: 'K901',
+            tableOrRoom: 'Oda B-204',
+            serverName: 'Çağrı Şahin',
+          }),
+        });
+        expect(spoolRes.status).toBe(200);
+        const spoolJson = (await spoolRes.json()) as {
+          spooled: boolean;
+          escPosHex: string;
+          spooledJobCount: number;
+        };
+        expect(spoolJson.spooled).toBe(true);
+        expect(spoolJson.escPosHex).toContain('1d5600'); // GS V 0 cut command
+        expect(spoolJson.spooledJobCount).toBe(1);
+
+        // Also test raw TCP socket client directly against daemon.tcpPort
+        await new Promise<void>((resolve, reject) => {
+          const client = net.createConnection({ host: '127.0.0.1', port: daemon.tcpPort }, () => {
+            client.end(
+              Buffer.concat([
+                Buffer.from([0x1b, 0x40]),
+                encodePc857TurkishBuffer('Çay & Şeker\n'),
+                Buffer.from([0x1d, 0x56, 0x00]),
+              ]),
+            );
+          });
+          client.on('close', () => resolve());
+          client.on('error', reject);
+        });
+
+        // Wait briefly for server socket 'end' handler
+        await new Promise((r) => setTimeout(r, 25));
+        const jobs = daemon.getSpooledJobs();
+        expect(jobs.length).toBe(2);
+        expect(jobs[1]?.decodedPc857Text).toContain('Çay & Şeker');
+        expect(jobs[1]?.hasCutCommand).toBe(true);
+      } finally {
+        await daemon.stop();
+      }
     });
   });
 });

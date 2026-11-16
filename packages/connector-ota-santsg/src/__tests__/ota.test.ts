@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Money } from '@panoptesh/kernel';
 import {
   buildMonotonicAriDeltaPush,
@@ -9,10 +9,12 @@ import {
   detokenizeVccForAuthorizedCharge,
   validateLuhnChecksum,
   vccVaultStorage,
+  VAULT_MASTER_KEK,
   evaluateVccChargeWindow,
   isCutoverNightWindow,
   InFlightHoldQueueManager,
   processInboundOtaReservationWebhook,
+  HttpSanTsgTourVisioAndOtaClient,
   OtaChannelCode,
 } from '../index.js';
 
@@ -444,6 +446,77 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       expect(result.mappedChildren[0]!.tierCode).toBe('CHILD_TIER_1_24_71M');
       expect(result.vccRecord).toBeDefined();
       expect(result.vccRecord?.vccToken).toContain('tok_vcc_');
+    });
+  });
+
+  // ===========================================================================
+  // 7. HttpSanTsgTourVisioAndOtaClient & Deterministic VAULT_MASTER_KEK
+  // ===========================================================================
+  describe('7. HttpSanTsgTourVisioAndOtaClient & Deterministic KEK', () => {
+    it('derives deterministic 32-byte VAULT_MASTER_KEK via scryptSync and supports round-trip VCC decryption', () => {
+      expect(VAULT_MASTER_KEK).toBeInstanceOf(Buffer);
+      expect(VAULT_MASTER_KEK.byteLength).toBe(32);
+
+      const vcc = isolateVccToPciVault(
+        '4532111122223333',
+        new Date('2026-11-10T00:00:00Z'),
+        new Date('2026-11-25T23:59:59Z'),
+        Money.from('12500.00', 'TRY'),
+      );
+      const detok = detokenizeVccForAuthorizedCharge(
+        vcc.vccToken,
+        new Date('2026-11-16T12:00:00Z'),
+        Money.from('12500.00', 'TRY'),
+      );
+      expect(detok.allowed).toBe(true);
+      expect(detok.decryptedPan).toBe('4532111122223333');
+    });
+
+    it('dispatches OTA_HotelAvailNotifRQ + OTA_HotelRateAmountNotifRQ XML and SanTSG TourVisio allotment JSON over fetchImpl', async () => {
+      const capturedRequests: Array<{ url: string; body: string }> = [];
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        capturedRequests.push({ url, body: String(init?.body ?? '') });
+        if (url.includes('/allotment/sync')) {
+          return new Response(JSON.stringify({ syncId: 'SYNC-TV-2026-99' }), { status: 200 });
+        }
+        return new Response('<OTA_HotelAvailNotifRS><Success/></OTA_HotelAvailNotifRS>', {
+          status: 200,
+        });
+      }) as unknown as typeof fetch;
+
+      const client = new HttpSanTsgTourVisioAndOtaClient();
+
+      const otaRes = await client.pushOtaHotelAvailNotifXml({
+        endpointUrl: 'https://ota-gateway.example.com/avail',
+        hotelCode: 'NARVEN-01',
+        unitCategoryCode: 'VILLA_2BR',
+        dateRange: { start: '2026-11-20', end: '2026-11-25' },
+        bookingLimit: 14,
+        rateAmountTry: '6500.00',
+        fetchImpl: mockFetch,
+      });
+
+      expect(otaRes.wireDispatched).toBe(true);
+      expect(otaRes.acknowledged).toBe(true);
+      expect(otaRes.otaXmlEnvelope).toContain('<OTA_HotelAvailNotifRQ');
+      expect(otaRes.otaXmlEnvelope).toContain('<OTA_HotelRateAmountNotifRQ');
+      expect(otaRes.otaXmlEnvelope).toContain('BookingLimit="14"');
+      expect(otaRes.otaXmlEnvelope).toContain('AmountAfterTax="6500.00"');
+
+      const sanTsgRes = await client.syncSanTsgTourVisioAllotment({
+        baseUrl: 'https://tourvisio.santsg.com',
+        agencyToken: 'SAN_TOKEN_XYZ',
+        contractCode: 'CNT-WINTER-2026',
+        allotmentRooms: 25,
+        releaseDays: 7,
+        fetchImpl: mockFetch,
+      });
+
+      expect(sanTsgRes.wireDispatched).toBe(true);
+      expect(sanTsgRes.syncId).toBe('SYNC-TV-2026-99');
+      expect(capturedRequests).toHaveLength(2);
+      expect(capturedRequests[1]!.url).toBe('https://tourvisio.santsg.com/api/v2/allotment/sync');
     });
   });
 });

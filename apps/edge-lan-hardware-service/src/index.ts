@@ -9,6 +9,8 @@
  * - Main Gate ANPR license plate matcher (SEC-03 matching expected arrivals, VIPs, and blacklisted vehicles).
  */
 
+import http from 'node:http';
+import net from 'node:net';
 import { Money, Decimal } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -165,6 +167,95 @@ export interface Gmp3ReceiptRequest {
   tenders: { tenderType: Gmp3TenderType; amount: Money }[];
 }
 
+export interface Gmp3BinaryTlvFields {
+  terminalId: string;
+  sequenceNo: number;
+  matrahKurus: bigint;
+  kdvKurus: bigint;
+  tipKurus: bigint;
+}
+
+export interface Gmp3BinaryTlvFrameResult {
+  frameHex: string;
+  crc16Hex: string;
+  stxByte: 0x02;
+  etxByte: 0x03;
+  byteLength: number;
+}
+
+/**
+ * Genuine CRC-16/CCITT (0x1021 polynomial, initial 0xFFFF) over raw Buffer bytes.
+ */
+export function computeCrc16Ccitt(buf: Buffer): number {
+  let crc = 0xffff;
+  for (let i = 0; i < buf.length; i++) {
+    const byte = buf[i] ?? 0;
+    crc ^= (byte << 8) & 0xffff;
+    for (let bit = 0; bit < 8; bit++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc & 0xffff;
+}
+
+function encodeTlvField(tag: number, valueBuf: Buffer): Buffer {
+  const header = Buffer.alloc(3);
+  header.writeUInt16BE(tag & 0xffff, 0);
+  header.writeUInt8(valueBuf.length & 0xff, 2);
+  return Buffer.concat([header, valueBuf]);
+}
+
+/**
+ * Encodes TÜBİTAK BİLGEM GMP-3 binary TLV frame:
+ * STX (0x02) + Tag-Length-Value binary fields + ETX (0x03) + 2-byte big-endian CRC-16/CCITT.
+ */
+export function encodeGmp3BinaryTlvFrame(fields: Gmp3BinaryTlvFields): Gmp3BinaryTlvFrameResult {
+  const termBuf = Buffer.from(fields.terminalId, 'utf-8');
+  const seqBuf = Buffer.alloc(4);
+  seqBuf.writeUInt32BE(fields.sequenceNo >>> 0, 0);
+
+  const matrahBuf = Buffer.alloc(8);
+  matrahBuf.writeBigInt64BE(fields.matrahKurus, 0);
+
+  const kdvBuf = Buffer.alloc(8);
+  kdvBuf.writeBigInt64BE(fields.kdvKurus, 0);
+
+  const tipBuf = Buffer.alloc(8);
+  tipBuf.writeBigInt64BE(fields.tipKurus, 0);
+
+  const tlvPayload = Buffer.concat([
+    encodeTlvField(0xdf01, termBuf),
+    encodeTlvField(0xdf02, seqBuf),
+    encodeTlvField(0xdf03, matrahBuf),
+    encodeTlvField(0xdf04, kdvBuf),
+    encodeTlvField(0xdf05, tipBuf),
+  ]);
+
+  const bodyWithFraming = Buffer.concat([
+    Buffer.from([0x02]),
+    tlvPayload,
+    Buffer.from([0x03]),
+  ]);
+
+  const crc16 = computeCrc16Ccitt(bodyWithFraming);
+  const crcBuf = Buffer.alloc(2);
+  crcBuf.writeUInt16BE(crc16, 0);
+
+  const fullFrame = Buffer.concat([bodyWithFraming, crcBuf]);
+
+  return {
+    frameHex: fullFrame.toString('hex'),
+    crc16Hex: crcBuf.toString('hex'),
+    stxByte: 0x02,
+    etxByte: 0x03,
+    byteLength: fullFrame.length,
+  };
+}
+
 export interface Gmp3ReceiptResponse {
   success: boolean;
   terminalId: string;
@@ -177,6 +268,8 @@ export interface Gmp3ReceiptResponse {
   ejArchiveHash: string;
   timestampUtc: string;
   rawFrameHex: string;
+  tlvBinaryFrameHex: string;
+  crc16CcittHex: string;
 }
 
 export interface Gmp3DailyZReportResponse {
@@ -284,6 +377,16 @@ export class Gmp3FiscalDispatcher {
       `STX|${request.terminalId}|Z:${term.currentZNumber}|FIS:${term.lastReceiptNumber}|TOTAL:${computedTotal.amount.toString()}|ETX`,
     ).toString('hex');
 
+    const matrahKurus = computedTotal.subtract(computedKdv).toKurus();
+    const kdvKurus = computedKdv.toKurus();
+    const binaryTlv = encodeGmp3BinaryTlvFrame({
+      terminalId: request.terminalId,
+      sequenceNo: term.lastReceiptNumber,
+      matrahKurus,
+      kdvKurus,
+      tipKurus: 0n,
+    });
+
     return {
       success: true,
       terminalId: request.terminalId,
@@ -296,6 +399,8 @@ export class Gmp3FiscalDispatcher {
       ejArchiveHash: `EJ_${Date.now()}_${slipUid}`,
       timestampUtc: new Date().toISOString(),
       rawFrameHex: frameHex,
+      tlvBinaryFrameHex: binaryTlv.frameHex,
+      crc16CcittHex: binaryTlv.crc16Hex,
     };
   }
 
@@ -852,3 +957,385 @@ export class AnprGateMatcher {
     };
   }
 }
+
+// ============================================================================
+// 6. PC857 Turkish Codepage Translation & Live TCP :9100 + HTTP Daemon
+// ============================================================================
+
+const PC857_CHAR_TO_BYTE: Readonly<Record<string, number>> = {
+  Ç: 0x80,
+  ü: 0x81,
+  ç: 0x87,
+  ı: 0x8d,
+  ö: 0x94,
+  İ: 0x98,
+  Ö: 0x99,
+  Ü: 0x9a,
+  Ş: 0x9e,
+  ş: 0x9f,
+  Ğ: 0xa6,
+  ğ: 0xa7,
+};
+
+const PC857_BYTE_TO_CHAR: Readonly<Record<number, string>> = {
+  0x80: 'Ç',
+  0x81: 'ü',
+  0x87: 'ç',
+  0x8d: 'ı',
+  0x94: 'ö',
+  0x98: 'İ',
+  0x99: 'Ö',
+  0x9a: 'Ü',
+  0x9e: 'Ş',
+  0x9f: 'ş',
+  0xa6: 'Ğ',
+  0xa7: 'ğ',
+};
+
+export function encodePc857TurkishBuffer(text: string): Buffer {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    const mapped = PC857_CHAR_TO_BYTE[ch];
+    if (mapped !== undefined) {
+      bytes.push(mapped);
+    } else {
+      const code = ch.charCodeAt(0);
+      bytes.push(code <= 0x7f ? code : 0x3f);
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function decodePc857TurkishBuffer(buf: Buffer): string {
+  let out = '';
+  for (let i = 0; i < buf.length; i++) {
+    const b = buf[i] ?? 0;
+    const mapped = PC857_BYTE_TO_CHAR[b];
+    if (mapped !== undefined) {
+      out += mapped;
+    } else if (b >= 0x20 && b <= 0x7e) {
+      out += String.fromCharCode(b);
+    } else if (b === 0x0a) {
+      out += '\n';
+    }
+  }
+  return out;
+}
+
+export interface SpooledEscPosJob {
+  jobId: number;
+  rawHex: string;
+  byteLength: number;
+  decodedPc857Text: string;
+  hasCutCommand: boolean;
+  receivedAtUtc: string;
+}
+
+export interface EdgeLanHardwareDaemonOptions {
+  httpPort?: number;
+  tcpPrinterPort?: number;
+  host?: string;
+}
+
+export interface EdgeLanHardwareDaemonHandle {
+  httpServer: http.Server;
+  tcpServer: net.Server;
+  httpPort: number;
+  tcpPort: number;
+  httpUrl: string;
+  coordinator: PatroniFailoverCoordinator;
+  gmp3Dispatcher: Gmp3FiscalDispatcher;
+  escPosRouter: EscPosPrinterRouter;
+  getSpooledJobs(): readonly SpooledEscPosJob[];
+  stop(): Promise<void>;
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf-8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export async function startEdgeLanHardwareDaemon(
+  options?: EdgeLanHardwareDaemonOptions,
+): Promise<EdgeLanHardwareDaemonHandle> {
+  const host = options?.host ?? '127.0.0.1';
+  const requestedHttpPort = options?.httpPort ?? 0;
+  const requestedTcpPort = options?.tcpPrinterPort ?? 0;
+
+  const coordinator = new PatroniFailoverCoordinator('NODE_A');
+  const gmp3Dispatcher = new Gmp3FiscalDispatcher();
+  gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', host, 4444);
+
+  const escPosRouter = new EscPosPrinterRouter();
+  const spooledJobs: SpooledEscPosJob[] = [];
+
+  // 1. Start TCP :9100 Raw ESC/POS Printer Spool Server
+  const tcpServer = net.createServer((socket) => {
+    const chunks: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    socket.on('end', () => {
+      const fullBuf = Buffer.concat(chunks);
+      if (fullBuf.length > 0) {
+        const hex = fullBuf.toString('hex');
+        spooledJobs.push({
+          jobId: spooledJobs.length + 1,
+          rawHex: hex,
+          byteLength: fullBuf.length,
+          decodedPc857Text: decodePc857TurkishBuffer(fullBuf),
+          hasCutCommand: hex.includes('1d5600') || hex.includes('1d5642'),
+          receivedAtUtc: new Date().toISOString(),
+        });
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    tcpServer.once('error', reject);
+    tcpServer.listen(requestedTcpPort, host, () => resolve());
+  });
+
+  const tcpAddr = tcpServer.address();
+  const tcpPort = typeof tcpAddr === 'object' && tcpAddr !== null ? tcpAddr.port : requestedTcpPort;
+
+  escPosRouter.registerPrinter({
+    printerId: 'PRINTER_HOT_01',
+    ip: host,
+    port: tcpPort,
+    backupPrinterId: 'PRINTER_HOT_02',
+    status: 'ONLINE',
+  });
+  escPosRouter.registerPrinter({
+    printerId: 'PRINTER_HOT_02',
+    ip: host,
+    port: tcpPort,
+    backupPrinterId: 'PRINTER_HOT_01',
+    status: 'ONLINE',
+  });
+  escPosRouter.setCategoryPrimary('HOT_KITCHEN', 'PRINTER_HOT_01');
+
+  // Helper to spool a Buffer directly to the live TCP printer socket
+  const spoolBufferToTcpPort = (payload: Buffer): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const client = net.createConnection({ host, port: tcpPort }, () => {
+        client.end(payload);
+      });
+      client.on('close', () => resolve());
+      client.on('error', reject);
+    });
+
+  // 2. Start HTTP Daemon
+  const httpServer = http.createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const urlPath = (req.url ?? '/').split('?')[0];
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    try {
+      if (method === 'GET' && urlPath === '/healthz') {
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            vip: coordinator.vip,
+            primaryNode: coordinator.getPrimaryNode(),
+            standbyNode: coordinator.getStandbyNode(),
+            tcpPrinterPort: tcpPort,
+            spooledJobCount: spooledJobs.length,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/gmp3/pair-and-print') {
+        const body = await readJsonBody(req);
+        const terminalId = typeof body.terminalId === 'string' ? body.terminalId : 'OKC_FRONT_DESK_01';
+        const cashierId = typeof body.cashierId === 'string' ? body.cashierId : 'STAFF_01';
+        const receiptNumber = typeof body.receiptNumber === 'number' ? body.receiptNumber : 1;
+
+        // Ensure terminal is registered
+        try {
+          await gmp3Dispatcher.dispatchFiscalReceipt({
+            terminalId,
+            cashierId,
+            receiptNumber,
+            items: [],
+            tenders: [],
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message.includes('not registered')) {
+            gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
+          }
+        }
+
+        const rawItems = Array.isArray(body.items) ? body.items : null;
+        const items: Gmp3ReceiptItem[] =
+          rawItems && rawItems.length > 0
+            ? rawItems.map((it: Record<string, unknown>) => ({
+                departmentCode: typeof it.departmentCode === 'number' ? it.departmentCode : 2,
+                name: typeof it.name === 'string' ? it.name : 'Konaklama Bedeli',
+                unitAmount: Money.from(
+                  typeof it.unitAmount === 'string' || typeof it.unitAmount === 'number'
+                    ? String(it.unitAmount)
+                    : '100.00',
+                  'TRY',
+                ),
+                unitQty: typeof it.unitQty === 'number' ? it.unitQty : 1,
+                kdvPercent: typeof it.kdvPercent === 'number' ? it.kdvPercent : 10,
+              }))
+            : [
+                {
+                  departmentCode: 2,
+                  name: 'Konaklama Bedeli',
+                  unitAmount: Money.from(
+                    typeof body.amountTry === 'string' ? body.amountTry : '1100.00',
+                    'TRY',
+                  ),
+                  unitQty: 1,
+                  kdvPercent: 10,
+                },
+              ];
+
+        let totalMoney = Money.zero('TRY');
+        for (const item of items) {
+          totalMoney = totalMoney.add(item.unitAmount.multiply(item.unitQty));
+        }
+
+        const receiptRes = await gmp3Dispatcher.dispatchFiscalReceipt({
+          terminalId,
+          cashierId,
+          receiptNumber,
+          items,
+          tenders: [{ tenderType: 'CREDIT_CARD', amount: totalMoney }],
+        });
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: receiptRes.success,
+            terminalId: receiptRes.terminalId,
+            receiptNumber: receiptRes.receiptNumber,
+            zReportNumber: receiptRes.zReportNumber,
+            fiscalSlipUid: receiptRes.fiscalSlipUid,
+            fiscalTotal: receiptRes.fiscalTotal.format(),
+            kdvTotal: receiptRes.kdvTotal.format(),
+            qrCodeData: receiptRes.qrCodeData,
+            tlvBinaryFrameHex: receiptRes.tlvBinaryFrameHex,
+            crc16CcittHex: receiptRes.crc16CcittHex,
+            rawFrameHex: receiptRes.rawFrameHex,
+            timestampUtc: receiptRes.timestampUtc,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/escpos/spool-tcp') {
+        const body = await readJsonBody(req);
+        const orderNumber = typeof body.orderNumber === 'string' ? body.orderNumber : 'A101';
+        const tableOrRoom = typeof body.tableOrRoom === 'string' ? body.tableOrRoom : 'Masa 12';
+        const serverName = typeof body.serverName === 'string' ? body.serverName : 'Garson Çağrı';
+        const textLine =
+          typeof body.text === 'string'
+            ? body.text
+            : `SİPARİŞ #${orderNumber} - ${tableOrRoom} (${serverName})\n2x İskender Kebap & Şalgam\n`;
+
+        const escPosPayload = Buffer.concat([
+          Buffer.from([0x1b, 0x40]), // ESC @ Initialize
+          Buffer.from([0x1b, 0x74, 0x0d]), // ESC t 13 Select PC857 Turkish codepage
+          encodePc857TurkishBuffer(textLine),
+          Buffer.from([0x1d, 0x56, 0x00]), // GS V 0 Full Cut
+        ]);
+
+        await spoolBufferToTcpPort(escPosPayload);
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            spooled: true,
+            tcpPort,
+            byteLength: escPosPayload.length,
+            escPosHex: escPosPayload.toString('hex'),
+            spooledJobCount: spooledJobs.length,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/ha/heartbeat') {
+        const body = await readJsonBody(req);
+        const targetNodeId =
+          body.targetNodeId === 'NODE_A' || body.targetNodeId === 'NODE_B'
+            ? body.targetNodeId
+            : undefined;
+        const reason = typeof body.reason === 'string' ? body.reason : 'HA Heartbeat Switchover';
+
+        let failoverResult: FailoverResult | undefined;
+        if (targetNodeId) {
+          failoverResult = await coordinator.handlePatroniVipFailover(targetNodeId, reason);
+        }
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            vip: coordinator.vip,
+            primaryNode: coordinator.getPrimaryNode(),
+            standbyNode: coordinator.getStandbyNode(),
+            failoverResult,
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'Not Found' }));
+    } catch (err) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(requestedHttpPort, host, () => resolve());
+  });
+
+  const httpAddr = httpServer.address();
+  const httpPort = typeof httpAddr === 'object' && httpAddr !== null ? httpAddr.port : requestedHttpPort;
+  const httpUrl = `http://${host}:${httpPort}`;
+
+  return {
+    httpServer,
+    tcpServer,
+    httpPort,
+    tcpPort,
+    httpUrl,
+    coordinator,
+    gmp3Dispatcher,
+    escPosRouter,
+    getSpooledJobs: () => spooledJobs,
+    stop: async () => {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    },
+  };
+}
+

@@ -17,6 +17,12 @@ import {
   IysConsentManager,
   KbsWanTransmitter,
   HealthTourismDocuments,
+  HttpKbsSoapTransmitter,
+  HttpGibSpecialIntegratorClient,
+  buildTursabUetdsShuttleManifest,
+  createLaw5651HotspotSessionLog,
+  HttpUetdsAndIysClient,
+  KamuSmTsaClient,
 } from '../index.js';
 
 describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
@@ -455,6 +461,202 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       });
       expect(query3.permitted).toBe(false);
       expect(query3.restrictionReason).toContain('BLOCKED_BY_IYS_CONSENT');
+    });
+  });
+
+  // ===========================================================================
+  // 9. Full UBL-TR 1.2.1 + XAdES-BES XML & Real Fetch HTTP/SOAP Clients
+  // ===========================================================================
+  describe('9. Schema-Complete UBL-TR 1.2.1 XML + XAdES-BES & Wire Transports', () => {
+    it('generates full UBL-TR 1.2.1 XML with XAdES-BES signature, supplier/customer parties, TaxTotal (0015 & 0059), and InvoiceLine', () => {
+      const invoice = buildFinalCheckoutInvoice({
+        invoiceRef: 'INV-UBL-FULL-2026-01',
+        guestVknOrTckn: '9990001111',
+        invoiceDate: new Date('2026-11-16T10:00:00Z'),
+        grossAccommodationBaseMoney: Money.from('10000.00', 'TRY'),
+        statutoryKvRateDecimal: new Decimal('0.02'),
+        statutoryKdvRateDecimal: new Decimal('0.10'),
+        priorOkcReceipts: [],
+      });
+
+      const xml = invoice.ublTrXmlSummary;
+      expect(xml).toContain('<ds:Signature Id="Signature_INV-UBL-FULL-2026-01">');
+      expect(xml).toContain('<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>');
+      expect(xml).toContain('<ds:DigestValue>');
+      expect(xml).toContain('<xades:QualifyingProperties');
+      expect(xml).toContain('<cac:Signature>');
+      expect(xml).toContain('<cac:AccountingSupplierParty>');
+      expect(xml).toContain('<cbc:ID schemeID="VKN">9990001111</cbc:ID>');
+      expect(xml).toContain('<cac:AccountingCustomerParty>');
+      expect(xml).toContain('<cbc:ID schemeID="VKN_OR_TCKN">9990001111</cbc:ID>');
+      expect(xml).toContain('<cac:TaxTotal>');
+      expect(xml).toContain('<cbc:TaxTypeCode>0015</cbc:TaxTypeCode>');
+      expect(xml).toContain('<cbc:TaxTypeCode>0059</cbc:TaxTypeCode>');
+      expect(xml).toContain('<cac:InvoiceLine>');
+      expect(xml).toContain('<cbc:InvoicedQuantity unitCode="DAY">1</cbc:InvoicedQuantity>');
+    });
+
+    it('dispatches SOAP 1.2 KBS notifications via HttpKbsSoapTransmitter and fails over to 4G endpoint', async () => {
+      const fetchCalls: Array<{ url: string; headers: Record<string, string>; body: string }> = [];
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        fetchCalls.push({
+          url,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: String(init?.body ?? ''),
+        });
+        if (url.includes('primary')) {
+          return new Response('Service Unavailable', { status: 503 });
+        }
+        return new Response('<soap12:Envelope><Status>OK</Status></soap12:Envelope>', { status: 200 });
+      }) as unknown as typeof fetch;
+
+      const soapTransmitter = new HttpKbsSoapTransmitter({
+        primaryEndpointUrl: 'https://kbs-primary.egm.gov.tr/soap',
+        cellular4gEndpointUrl: 'https://kbs-4g.egm.gov.tr/soap',
+        facilityCode: 'NARVEN-BOLU-01',
+        fetchImpl: mockFetch,
+      });
+
+      const res = await submitDualKbsNotification(
+        {
+          jurisdiction: 'JANDARMA',
+          facilityCode: 'NARVEN-BOLU-01',
+          stayId: 'stay-soap-01',
+          roomNumber: 'B-204',
+          operationType: 'GIRIS',
+          notificationTimestamp: new Date('2026-11-16T12:00:00Z'),
+          guests: [
+            {
+              tcknOrPassport: '10000000146',
+              isTurkishCitizen: true,
+              firstName: 'Zeynep',
+              lastName: 'Kaya',
+              birthDate: new Date('1992-04-10'),
+              nationalityCode: 'TUR',
+              gender: 'F',
+            },
+          ],
+        },
+        soapTransmitter,
+      );
+
+      expect(res.isCellular4gFallback).toBe(true);
+      expect(res.statusCode).toBe('KBS_4G_ACK_200');
+      expect(fetchCalls).toHaveLength(2);
+      expect(fetchCalls[0]!.headers['Content-Type']).toContain('application/soap+xml');
+      expect(fetchCalls[0]!.headers['X-KBS-Facility-Code']).toBe('NARVEN-BOLU-01');
+      expect(fetchCalls[1]!.body).toContain('<soap12:Envelope');
+    });
+
+    it('dispatches UBL-TR 1.2.1 invoices and queries MukellefListesi via HttpGibSpecialIntegratorClient', async () => {
+      const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/ubl/send')) {
+          return new Response(
+            JSON.stringify({ statusCode: 'GIB_1200_ZARF_ISLENDI', integratorAckId: 'ACK-991122' }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            taxIdentifier: '9990001111',
+            isEFaturaRegistered: true,
+            documentProfile: 'TICARIFATURA',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const gibClient = new HttpGibSpecialIntegratorClient({
+        integratorBaseUrl: 'https://gib-integrator.example.com',
+        bearerToken: 'TEST_TOKEN_123',
+        fetchImpl: mockFetch,
+      });
+
+      const sendRes = await gibClient.sendUblInvoice({
+        ettn: 'e1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c',
+        documentProfile: 'TICARIFATURA',
+        receiverVknOrTckn: '9990001111',
+        ublXml: '<Invoice/>',
+      });
+      expect(sendRes.wireDispatched).toBe(true);
+      expect(sendRes.integratorAckId).toBe('ACK-991122');
+
+      const mukellef = await gibClient.queryMukellefListesi('9990001111');
+      expect(mukellef.isEFaturaRegistered).toBe(true);
+      expect(mukellef.documentProfile).toBe('TICARIFATURA');
+    });
+
+    it('dispatches U-ETDS SOAP manifests, İYS consents, and KamuSM RFC 3161 Law 5651 timestamps over fetchImpl', async () => {
+      const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('uetds')) {
+          return new Response('<soapenv:Envelope><uetdsSeferReferansNo>UETDS-2026-7788</uetdsSeferReferansNo></soapenv:Envelope>', {
+            status: 200,
+          });
+        }
+        if (url.includes('/consents')) {
+          return new Response(JSON.stringify({ transactionId: 'IYS-TX-8899', status: 'ONAY' }), {
+            status: 200,
+          });
+        }
+        return new Response('RFC3161_SIGNED_TOKEN_BYTES', { status: 200 });
+      }) as unknown as typeof fetch;
+
+      const uetdsIysClient = new HttpUetdsAndIysClient({
+        iysCode: '112233',
+        brandCode: '445566',
+        fetchImpl: mockFetch,
+      });
+
+      const manifest = buildTursabUetdsShuttleManifest({
+        licensePlate: '14ABC123',
+        yetkiBelgesiNo: 'D2.14.0099',
+        driverTckn: '10000000146',
+        departureTimestampUtc: '2026-11-16T08:00:00Z',
+        estimatedArrivalTimestampUtc: '2026-11-16T10:30:00Z',
+        departureLocation: { name: 'Narven Resort', latitude: '40.712345', longitude: '31.581234' },
+        arrivalLocation: { name: 'Esenboga Airport', latitude: '40.128056', longitude: '32.995000' },
+        passengers: [
+          {
+            seatNumber: 1,
+            firstName: 'Ahmet',
+            lastName: 'Yilmaz',
+            isTurkishCitizen: true,
+            tckn: '10000000146',
+          },
+        ],
+      });
+
+      const soapRes = await uetdsIysClient.submitUetdsShuttleManifestSoap(manifest);
+      expect(soapRes.wireDispatched).toBe(true);
+      expect(soapRes.uetdsRefNo).toBe('UETDS-2026-7788');
+
+      const iysRes = await uetdsIysClient.pushIysConsentMutation({
+        recipient: '+905321112233',
+        type: 'MESAJ',
+        source: 'HS_WEB',
+        status: 'ONAY',
+        consentDate: '2026-11-16 10:00:00',
+        recipientType: 'BIREYSEL',
+      });
+      expect(iysRes.wireDispatched).toBe(true);
+      expect(iysRes.transactionId).toBe('IYS-TX-8899');
+
+      const log5651 = createLaw5651HotspotSessionLog({
+        dhcpIp: '192.168.10.45',
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        publicWanIp: '212.156.10.20',
+        natStartPort: 10000,
+        natEndPort: 10500,
+        guestIdentityReference: '100*****146',
+        roomNumber: 'Villa-12',
+      });
+      const tsaClient = new KamuSmTsaClient({ fetchImpl: mockFetch });
+      const tsaRes = await tsaClient.timestampLaw5651Log(log5651);
+      expect(tsaRes.wireDispatched).toBe(true);
+      expect(tsaRes.rfc3161TokenBase64).toBeTruthy();
     });
   });
 });

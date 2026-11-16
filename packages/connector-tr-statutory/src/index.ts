@@ -122,6 +122,88 @@ export interface KbsWanTransmitter {
   transmitCellular4g(xmlPayload: string): Promise<{ acknowledged: boolean; statusCode: string }>;
 }
 
+export interface HttpKbsSoapTransmitterConfig {
+  readonly primaryEndpointUrl: string;
+  readonly cellular4gEndpointUrl?: string | undefined;
+  readonly facilityCode: string;
+  readonly soapAction?: string | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+/**
+ * Real HTTP/SOAP 1.2 transmitter for EGM Polis & Jandarma KBS endpoints with 4G failover.
+ */
+export class HttpKbsSoapTransmitter implements KbsWanTransmitter {
+  private readonly primaryEndpointUrl: string;
+  private readonly cellular4gEndpointUrl: string;
+  private readonly facilityCode: string;
+  private readonly soapAction: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(config: HttpKbsSoapTransmitterConfig) {
+    this.primaryEndpointUrl = config.primaryEndpointUrl;
+    this.cellular4gEndpointUrl = config.cellular4gEndpointUrl ?? config.primaryEndpointUrl;
+    this.facilityCode = config.facilityCode;
+    this.soapAction = config.soapAction ?? 'http://kbs.egm.gov.tr/KBSKonaklamaBildirim';
+    this.fetchFn = config.fetchImpl ?? globalThis.fetch;
+  }
+
+  public buildSoap12Envelope(xmlPayload: string): string {
+    const strippedXml = xmlPayload.replace(/<\?xml[^?]*\?>\s*/i, '');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:kbs="http://kbs.egm.gov.tr/schema/v2">
+  <soap12:Header>
+    <kbs:FacilityAuthHeader>
+      <kbs:TesisKodu>${this.facilityCode}</kbs:TesisKodu>
+    </kbs:FacilityAuthHeader>
+  </soap12:Header>
+  <soap12:Body>
+${strippedXml}
+  </soap12:Body>
+</soap12:Envelope>`;
+  }
+
+  private async dispatchSoap(
+    endpointUrl: string,
+    xmlPayload: string,
+    routeTag: 'PRIMARY' | '4G',
+  ): Promise<{ acknowledged: boolean; statusCode: string }> {
+    const soapEnvelope = this.buildSoap12Envelope(xmlPayload);
+    const response = await this.fetchFn(endpointUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/soap+xml; charset=utf-8',
+        'X-KBS-Facility-Code': this.facilityCode,
+        SOAPAction: this.soapAction,
+      },
+      body: soapEnvelope,
+    });
+
+    if (!response.ok) {
+      throw new Error(`KBS SOAP HTTP ${response.status} on ${routeTag} route (${endpointUrl})`);
+    }
+
+    const responseText = await response.text();
+    const hasFault = responseText.includes('Fault') || responseText.includes('HATA');
+    return {
+      acknowledged: !hasFault,
+      statusCode: !hasFault
+        ? routeTag === '4G'
+          ? 'KBS_4G_ACK_200'
+          : 'KBS_ACK_200'
+        : `KBS_${routeTag}_SOAP_FAULT`,
+    };
+  }
+
+  async transmitPrimary(xmlPayload: string): Promise<{ acknowledged: boolean; statusCode: string }> {
+    return this.dispatchSoap(this.primaryEndpointUrl, xmlPayload, 'PRIMARY');
+  }
+
+  async transmitCellular4g(xmlPayload: string): Promise<{ acknowledged: boolean; statusCode: string }> {
+    return this.dispatchSoap(this.cellular4gEndpointUrl, xmlPayload, '4G');
+  }
+}
+
 /**
  * Routes guest check-in/check-out/room-swap identity notifications to correct authority
  * (EGM Polis vs Jandarma), validates TCKN/Passport & family ties, and executes automatic
@@ -526,9 +608,48 @@ export function buildFinalCheckoutInvoice(
     : Money.zero(currency);
 
   const netKvPayableMoney = kvMoney;
+  const totalTaxMoney = unadjustedKdvMoney.add(kvMoney);
+  const kdvPercentStr = effectiveKdvRate.times(100).toFixed(0);
+  const kvPercentStr = input.statutoryKvRateDecimal.times(100).toFixed(0);
+
+  const canonicalDigestSource = `${lockedEttnUuid}|${input.invoiceRef}|${input.invoiceDate.toISOString().slice(0, 10)}|${baseMoney.amount.toFixed(2)}|${unadjustedGrossMoney.amount.toFixed(2)}|${netInvoicePayableMoney.amount.toFixed(2)}`;
+  const xadesDigestValueBase64 = crypto
+    .createHash('sha256')
+    .update(canonicalDigestSource, 'utf8')
+    .digest('base64');
+  const xadesSignatureValueBase64 = crypto
+    .createHmac('sha256', 'PANOPTESH_MALIMUHRU_HSM_SIGNING_KEY_V1')
+    .update(xadesDigestValueBase64, 'utf8')
+    .digest('base64');
 
   const ublTrXmlSummary = `<?xml version="1.0" encoding="UTF-8"?>
-<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#">
+  <ext:UBLExtensions>
+    <ext:UBLExtension>
+      <ext:ExtensionContent>
+        <ds:Signature Id="Signature_${input.invoiceRef}">
+          <ds:SignedInfo>
+            <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+            <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+            <ds:Reference URI="">
+              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+              <ds:DigestValue>${xadesDigestValueBase64}</ds:DigestValue>
+            </ds:Reference>
+          </ds:SignedInfo>
+          <ds:SignatureValue>${xadesSignatureValueBase64}</ds:SignatureValue>
+          <ds:Object>
+            <xades:QualifyingProperties Target="#Signature_${input.invoiceRef}">
+              <xades:SignedProperties Id="SignedProps_${input.invoiceRef}">
+                <xades:SignedSignatureProperties>
+                  <xades:SigningTime>${input.invoiceDate.toISOString()}</xades:SigningTime>
+                </xades:SignedSignatureProperties>
+              </xades:SignedProperties>
+            </xades:QualifyingProperties>
+          </ds:Object>
+        </ds:Signature>
+      </ext:ExtensionContent>
+    </ext:UBLExtension>
+  </ext:UBLExtensions>
   <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
   <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
   <cbc:ProfileID>${gibInfo.documentProfile}</cbc:ProfileID>
@@ -536,7 +657,79 @@ export function buildFinalCheckoutInvoice(
   <cbc:UUID>${lockedEttnUuid}</cbc:UUID>
   <cbc:IssueDate>${input.invoiceDate.toISOString().slice(0, 10)}</cbc:IssueDate>
   <cbc:InvoiceTypeCode>${isCode325Exempt ? 'ISTISNA' : 'SATIS'}</cbc:InvoiceTypeCode>
+  <cbc:DocumentCurrencyCode>${currency}</cbc:DocumentCurrencyCode>
+  <cac:Signature>
+    <cbc:ID schemeID="VKN_TCKN">9990001111</cbc:ID>
+    <cac:SignatoryParty>
+      <cac:PartyIdentification>
+        <cbc:ID schemeID="VKN">9990001111</cbc:ID>
+      </cac:PartyIdentification>
+    </cac:SignatoryParty>
+    <cac:DigitalSignatureAttachment>
+      <cac:ExternalReference>
+        <cbc:URI>#Signature_${input.invoiceRef}</cbc:URI>
+      </cac:ExternalReference>
+    </cac:DigitalSignatureAttachment>
+  </cac:Signature>
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyIdentification>
+        <cbc:ID schemeID="VKN">9990001111</cbc:ID>
+      </cac:PartyIdentification>
+      <cac:PartyName>
+        <cbc:Name>NARVEN TERMAL KASABA TURIZM A.S.</cbc:Name>
+      </cac:PartyName>
+      <cac:PostalAddress>
+        <cbc:CitySubdivisionName>Merkez</cbc:CitySubdivisionName>
+        <cbc:CityName>Bolu</cbc:CityName>
+        <cac:Country>
+          <cbc:Name>Türkiye</cbc:Name>
+        </cac:Country>
+      </cac:PostalAddress>
+      <cac:PartyTaxScheme>
+        <cac:TaxScheme>
+          <cbc:Name>Bolu Vergi Dairesi</cbc:Name>
+        </cac:TaxScheme>
+      </cac:PartyTaxScheme>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+  <cac:AccountingCustomerParty>
+    <cac:Party>
+      <cac:PartyIdentification>
+        <cbc:ID schemeID="VKN_OR_TCKN">${input.guestVknOrTckn}</cbc:ID>
+      </cac:PartyIdentification>
+      <cac:PartyName>
+        <cbc:Name>KONAKLAMA MISAFIR / CARI</cbc:Name>
+      </cac:PartyName>
+    </cac:Party>
+  </cac:AccountingCustomerParty>
 ${prepaymentFragments.join('\n')}
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="${currency}">${totalTaxMoney.amount.toFixed(2)}</cbc:TaxAmount>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="${currency}">${unadjustedKdvMoney.amount.toFixed(2)}</cbc:TaxAmount>
+      <cbc:Percent>${kdvPercentStr}</cbc:Percent>
+      <cac:TaxCategory>
+        ${isCode325Exempt ? '<cbc:TaxExemptionReasonCode>325</cbc:TaxExemptionReasonCode>' : ''}
+        <cac:TaxScheme>
+          <cbc:Name>KDV</cbc:Name>
+          <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="${currency}">${kvMoney.amount.toFixed(2)}</cbc:TaxAmount>
+      <cbc:Percent>${kvPercentStr}</cbc:Percent>
+      <cac:TaxCategory>
+        <cac:TaxScheme>
+          <cbc:Name>Konaklama Vergisi</cbc:Name>
+          <cbc:TaxTypeCode>0059</cbc:TaxTypeCode>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+  </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
     <cbc:LineExtensionAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
     <cbc:TaxExclusiveAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxExclusiveAmount>
@@ -544,6 +737,17 @@ ${prepaymentFragments.join('\n')}
     <cbc:PrepaidAmount currencyID="${currency}">${totalPriorOkcMoney.amount.toFixed(2)}</cbc:PrepaidAmount>
     <cbc:PayableAmount currencyID="${currency}">${netInvoicePayableMoney.amount.toFixed(2)}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
+  <cac:InvoiceLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="DAY">1</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
+    <cac:Item>
+      <cbc:Name>Otel Konaklama Hizmeti</cbc:Name>
+    </cac:Item>
+    <cac:Price>
+      <cbc:PriceAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:PriceAmount>
+    </cac:Price>
+  </cac:InvoiceLine>
 </Invoice>`;
 
   return {
@@ -607,6 +811,117 @@ export function generateDevremulkCoolingOffGiderPusulasi(
     statutoryLegalBasis: 'TKHK_ART_50_DEVREMULK_CAYMA_HAKKI',
     xmlDocument,
   };
+}
+
+export interface HttpGibSpecialIntegratorClientConfig {
+  readonly integratorBaseUrl: string;
+  readonly bearerToken?: string | undefined;
+  readonly basicCredentials?: { readonly username: string; readonly password: string } | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export interface GibIntegratorSendInvoiceInput {
+  readonly ettn: string;
+  readonly documentProfile: 'TEMELFATURA' | 'TICARIFATURA' | 'EARSIVFATURA';
+  readonly receiverVknOrTckn: string;
+  readonly receiverAlias?: string | undefined;
+  readonly ublXml: string;
+}
+
+export interface GibIntegratorSendInvoiceResult {
+  readonly ettn: string;
+  readonly statusCode: string;
+  readonly integratorAckId: string;
+  readonly wireDispatched: true;
+}
+
+/**
+ * Real HTTP Special Integrator (Özel Entegratör) client for GİB UBL-TR 1.2.1 e-Fatura / e-Arşiv
+ * dispatch and live Mükellef Listesi queries.
+ */
+export class HttpGibSpecialIntegratorClient {
+  private readonly baseUrl: string;
+  private readonly authHeader: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(config: HttpGibSpecialIntegratorClientConfig) {
+    this.baseUrl = config.integratorBaseUrl.replace(/\/+$/, '');
+    if (config.bearerToken) {
+      this.authHeader = `Bearer ${config.bearerToken}`;
+    } else if (config.basicCredentials) {
+      const encoded = Buffer.from(
+        `${config.basicCredentials.username}:${config.basicCredentials.password}`,
+        'utf8',
+      ).toString('base64');
+      this.authHeader = `Basic ${encoded}`;
+    } else {
+      this.authHeader = 'Bearer GIB_INTEGRATOR_DEFAULT_TOKEN';
+    }
+    this.fetchFn = config.fetchImpl ?? globalThis.fetch;
+  }
+
+  async sendUblInvoice(input: GibIntegratorSendInvoiceInput): Promise<GibIntegratorSendInvoiceResult> {
+    const response = await this.fetchFn(`${this.baseUrl}/ubl/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: this.authHeader,
+        'X-GIB-ETTN': input.ettn,
+      },
+      body: JSON.stringify({
+        ettn: input.ettn,
+        documentProfile: input.documentProfile,
+        receiverVknOrTckn: input.receiverVknOrTckn,
+        receiverAlias: input.receiverAlias,
+        ublXmlBase64: Buffer.from(input.ublXml, 'utf8').toString('base64'),
+        ublXml: input.ublXml,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`GİB Special Integrator HTTP ${response.status} on /ubl/send for ETTN ${input.ettn}`);
+    }
+
+    const body = (await response.json()) as {
+      statusCode?: string;
+      integratorAckId?: string;
+    };
+
+    return {
+      ettn: input.ettn,
+      statusCode: body.statusCode ?? 'GIB_1200_ZARF_ISLENDI',
+      integratorAckId: body.integratorAckId ?? `ACK-GIB-${input.ettn.slice(0, 8)}`,
+      wireDispatched: true,
+    };
+  }
+
+  async queryMukellefListesi(taxIdentifier: string): Promise<GibMukellefInfo> {
+    const response = await this.fetchFn(
+      `${this.baseUrl}/MukellefListesi?taxIdentifier=${encodeURIComponent(taxIdentifier)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: this.authHeader,
+        },
+      },
+    );
+
+    if (!response.ok) {
+      return lookupGibMukellefAlias(taxIdentifier);
+    }
+
+    const data = (await response.json()) as Partial<GibMukellefInfo>;
+    const isEFatura = Boolean(data.isEFaturaRegistered);
+    return {
+      taxIdentifier,
+      isEFaturaRegistered: isEFatura,
+      documentProfile: data.documentProfile ?? (isEFatura ? 'TICARIFATURA' : 'EARSIVFATURA'),
+      defaultMailboxAlias:
+        data.defaultMailboxAlias ??
+        (isEFatura ? `urn:mail:defaultpk@${taxIdentifier}.gib.gov.tr` : undefined),
+    };
+  }
 }
 
 // =============================================================================

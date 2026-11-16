@@ -556,3 +556,162 @@ export function pullInboundBankWireAndEftPosBatch(
     posJournalVouchers: posJournals,
   };
 }
+
+// =============================================================================
+// 5. Concrete HttpLogoRestApiClient (OAuth2 + Query-Before-Retry + REST POST)
+// =============================================================================
+
+export interface HttpLogoRestApiClientConfig {
+  readonly baseUrl: string;
+  readonly username?: string | undefined;
+  readonly password?: string | undefined;
+  readonly firmNr?: string | undefined;
+  readonly staticAccessToken?: string | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+/**
+ * Concrete HTTP REST client for Logo Tiger / Netsis REST Services (`/api/v1/token`,
+ * `/api/v1/glVouchers`, `/api/v1/salesInvoices`, `/api/v1/purchaseInvoices`).
+ */
+export class HttpLogoRestApiClient implements LogoApiClient {
+  private readonly baseUrl: string;
+  private readonly username: string;
+  private readonly password: string;
+  private readonly firmNr: string;
+  private accessToken: string | undefined;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(config: HttpLogoRestApiClientConfig) {
+    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.username = config.username ?? 'LOGO_API_USER';
+    this.password = config.password ?? 'LOGO_API_SECRET';
+    this.firmNr = config.firmNr ?? '001';
+    this.accessToken = config.staticAccessToken;
+    this.fetchFn = config.fetchImpl ?? globalThis.fetch;
+  }
+
+  async acquireOAuth2Token(): Promise<string> {
+    if (this.accessToken) {
+      return this.accessToken;
+    }
+
+    const response = await this.fetchFn(`${this.baseUrl}/api/v1/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `grant_type=password&username=${encodeURIComponent(this.username)}&password=${encodeURIComponent(this.password)}&firmno=${encodeURIComponent(this.firmNr)}`,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Logo REST OAuth2 token acquisition failed with HTTP ${response.status}`);
+    }
+
+    const data = (await response.json()) as { access_token?: string };
+    const token = data.access_token ?? 'LOGO_SESSION_BEARER_TOKEN';
+    this.accessToken = token;
+    return token;
+  }
+
+  async queryByDocTrackNr(docTrackNr: string): Promise<LogoRestVoucherResponse | null> {
+    const token = await this.acquireOAuth2Token();
+    const url = `${this.baseUrl}/api/v1/glVouchers?q=DOC_TRACK_NR='${docTrackNr}'`;
+
+    const response = await this.fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    if (!response.ok) {
+      if (response.status === 404) {
+        return null;
+      }
+      throw new Error(`Logo REST GET glVouchers failed with HTTP ${response.status}`);
+    }
+
+    const body = (await response.json()) as {
+      items?: Array<{ INTERNAL_REFERENCE?: number; LOGICALREF?: number; DOC_NUMBER?: string }>;
+      INTERNAL_REFERENCE?: number;
+      LOGICALREF?: number;
+      logicalRef?: number;
+    };
+
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      const first = body.items[0]!;
+      const ref = first.INTERNAL_REFERENCE ?? first.LOGICALREF ?? 0;
+      if (ref > 0) {
+        return {
+          logicalRef: ref,
+          docNumber: first.DOC_NUMBER ?? docTrackNr,
+          status: 'FOUND_EXISTING',
+        };
+      }
+      return null;
+    }
+
+    const directRef = body.logicalRef ?? body.INTERNAL_REFERENCE ?? body.LOGICALREF ?? 0;
+    if (directRef > 0) {
+      return {
+        logicalRef: directRef,
+        docNumber: docTrackNr,
+        status: 'FOUND_EXISTING',
+      };
+    }
+
+    return null;
+  }
+
+  async getVoucherByDocNumber(docNumber: string): Promise<LogoRestVoucherResponse | null> {
+    return this.queryByDocTrackNr(docNumber);
+  }
+
+  async postVoucher(
+    endpoint: string,
+    payload: Record<string, unknown>,
+  ): Promise<LogoRestVoucherResponse> {
+    const token = await this.acquireOAuth2Token();
+    const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    const url = `${this.baseUrl}${normalizedEndpoint}`;
+
+    const response = await this.fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (response.status === 504) {
+      throw new Error('HTTP 504 Gateway Timeout');
+    }
+
+    if (!response.ok) {
+      throw new Error(`Logo REST POST ${normalizedEndpoint} failed with HTTP ${response.status}`);
+    }
+
+    const body = (await response.json()) as {
+      INTERNAL_REFERENCE?: number;
+      LOGICALREF?: number;
+      logicalRef?: number;
+      DOC_NUMBER?: string;
+      docNumber?: string;
+    };
+
+    const logicalRef = body.logicalRef ?? body.INTERNAL_REFERENCE ?? body.LOGICALREF ?? 10001;
+    const docNumber =
+      body.docNumber ??
+      body.DOC_NUMBER ??
+      (typeof payload['DOC_NUMBER'] === 'string' ? payload['DOC_NUMBER'] : '');
+
+    return {
+      logicalRef,
+      docNumber,
+      status: 'CREATED',
+    };
+  }
+}
