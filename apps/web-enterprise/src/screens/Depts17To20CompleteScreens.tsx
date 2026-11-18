@@ -926,6 +926,11 @@ export const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      {renderLiveDept17To20OperationalSection(
+        screenCode,
+        activeDept17To20LiveState,
+        departmentNumber,
+      )}
     </header>
   );
 };
@@ -1049,9 +1054,257 @@ function formatDept17To20TryLabel(rawVal: unknown, fallback = '0.00 TRY'): strin
   return str.toUpperCase().includes('TRY') ? str : `${str} TRY`;
 }
 
+interface RptFamilySpecialization {
+  readonly title: string;
+  readonly ledgerDomain: string;
+  readonly signatureRowId: string;
+  readonly signatureEntityLabel: string;
+  readonly signatureMetricDetail: string;
+}
+
+const RPT_FAMILY_SPECIALIZATIONS: Readonly<Record<string, RptFamilySpecialization>> = {
+  'RPT-01': {
+    title: 'Executive Manager Flash & Daily History/Forecast (Günlük Yönetim Özeti)',
+    ledgerDomain: 'MANAGER_FLASH_KPI',
+    signatureRowId: 'RPT-01-FLASH',
+    signatureEntityLabel: 'Manager Flash — Occ %, ADR, RevPAR, TRevPAR & GOPPAR Actual vs Budget',
+    signatureMetricDetail: 'Occ 88.4% | ADR 4,850.00 TRY | RevPAR 4,287.40 TRY | 249,800,000.00 TRY',
+  },
+  'RPT-02': {
+    title: 'Supervisor PIN Overrides, Policy Toggles & Maker-Checker Security Audit',
+    ledgerDomain: 'SECURITY_OVERRIDE_AUDIT',
+    signatureRowId: 'RPT-02-AUDIT',
+    signatureEntityLabel: 'Supervisor PIN Overrides, Post-Fire Voids & EXEC-03 Maker-Checker Queue',
+    signatureMetricDetail: '0 Unauthorized Overrides | 100% Dual-Control Verified',
+  },
+  'RPT-03': {
+    title: 'RMS Net Pickup, Pace, STLY, Channel Production & Lock-Off DAG Yield',
+    ledgerDomain: 'RMS_PACE_LOCKOFF',
+    signatureRowId: 'RPT-03-PACE',
+    signatureEntityLabel: '1d / 7d / 30d OTB Net Pickup & Lock-Off Coupled Suite Max-Flow Yield',
+    signatureMetricDetail: '+42 RN 7d Pickup | Direct Net Share 48.5% | Lock-Off Yield +14.2%',
+  },
+  'RPT-04': {
+    title: 'Package Allowance Split, Daily Breakage Sweep & Child Age Bracket Distribution',
+    ledgerDomain: 'PACKAGE_ALLOWANCE_SPLIT',
+    signatureRowId: 'RPT-04-PKG',
+    signatureEntityLabel: 'BB / HB / FB+ / Thermal Cure Package USALI Split & Completed-Month Brackets',
+    signatureMetricDetail: 'Rooms 68% / F&B 22% / Thermal Spa 10% | 10% KDV + 2% KV Verified',
+  },
+  'RPT-05': {
+    title: 'KBS Police & Jandarma Reconciliation, Call Center Conversion & Deposit Aging',
+    ledgerDomain: 'KBS_POLICE_RECON_AND_CRO',
+    signatureRowId: 'RPT-05-KBS-CRO',
+    signatureEntityLabel: 'KBS Police Reconciliation (EGM / Jandarma) & CRO 3DS Pay-by-Link Deposit Funnel',
+    signatureMetricDetail: '100% In-House KBS Matched (0 Discrepancies) | 215,000.00 TRY 3DS Deposits',
+  },
+  'RPT-06': {
+    title: 'Tour Operator Voucher Price-Check (Fiyat Kontrol) & EB Cutoff Exceptions',
+    ledgerDomain: 'TO_VOUCHER_FIYAT_KONTROL',
+    signatureRowId: 'RPT-06-TO-VOUCHER',
+    signatureEntityLabel: 'Agency Voucher Claimed Net vs 7-Layer Contract Net & EB Cutoff Audit',
+    signatureMetricDetail: '0 Unresolved Contract Rate Variances | Completed-Month Age Verified',
+  },
+  'RPT-07': {
+    title: 'B2B Tour Operator Production, Allotment Utilization & EB Cash Pool Burn-Down',
+    ledgerDomain: 'B2B_ALLOTMENT_EB_POOL',
+    signatureRowId: 'RPT-07-ALLOTMENT',
+    signatureEntityLabel: 'Contracted B2B Allotment Pickup, Auto-Release Wash & Pre-Season EB Pool',
+    signatureMetricDetail: '72.4% Allotment Pickup | 1,840,000.00 TRY EB Advance Offset',
+  },
+  'RPT-08': {
+    title: 'MICE Group Rooming Pickup, 20+1 Free-Pax Audit & Banquet BEO Pack',
+    ledgerDomain: 'MICE_BEO_GROUP_AUDIT',
+    signatureRowId: 'RPT-08-MICE-BEO',
+    signatureEntityLabel: 'BEO-2026-11-0042 Plenary & Gala Dinner Guaranteed vs Actual Billed Covers',
+    signatureMetricDetail: '250 Guaranteed Pax | 20+1 Comp Ratio Verified | 640,000.00 TRY Master Folio',
+  },
+  'RPT-09': {
+    title: 'Front Office Arrivals, Departures, Staggered Sharers & Dual KBS Manifest',
+    ledgerDomain: 'FO_ARRDEP_DUAL_KBS',
+    signatureRowId: 'RPT-09-FO-KBS',
+    signatureEntityLabel: 'VIP & Tapu Co-Owner Arrivals, Staggered Sharers & Dual EGM/Jandarma KBS XML',
+    signatureMetricDetail: '100% Dual KBS ACKWithin < 60s Check-In/Out SLA',
+  },
+  'RPT-10': {
+    title: 'Cashier Shift Blind Drop, TCMB FX Purchase Bordro & High-Balance Credit Alert',
+    ledgerDomain: 'FO_CASHIER_TCMB_FX',
+    signatureRowId: 'RPT-10-CASHIER',
+    signatureEntityLabel: 'Cashier Shift Blind Safe Drop, TCMB Efektif Alış Bordro & RFID Escrow Liability',
+    signatureMetricDetail: '0.00 TRY Blind Drop Variance | TCMB EUR 38.5000 Locked',
+  },
+  'RPT-11': {
+    title: 'Night Audit Trial Balance (Guest / City / Deposit) & Morning Income Audit Pack',
+    ledgerDomain: 'NIGHT_AUDIT_TRIAL_BALANCE',
+    signatureRowId: 'RPT-11-TRIAL-BAL',
+    signatureEntityLabel: 'Debit == Credit Trial Balance Proof Across Guest, City & Deposit Ledgers',
+    signatureMetricDetail: '0.00 Kuruş Variance | 24/7 Cutoff Partition Reconciled',
+  },
+  'RPT-12': {
+    title: 'USALI 12th Ed. Departmental P&L, VIP/Allergy Roster & Service Recovery SLA',
+    ledgerDomain: 'USALI_PNL_AND_VIP_SLA',
+    signatureRowId: 'RPT-12-USALI-PNL',
+    signatureEntityLabel: 'USALI P&L Summary (Rooms, F&B, Thermal Spa, Clinic) & Severe Allergy Roster',
+    signatureMetricDetail: 'GOP Margin 44.8% | USALI Schedules 1–15 Reconciled | 99.2% SLA Compliance',
+  },
+  'RPT-13': {
+    title: 'Bell Desk Luggage Custody, Valet Key-Safe & U-ETDS Airport Shuttle Manifest',
+    ledgerDomain: 'BELL_VALET_UETDS',
+    signatureRowId: 'RPT-13-VALET-UETDS',
+    signatureEntityLabel: 'Bell Custody Turnover SLA, Valet Key-Safe Bay Audit & U-ETDS Transfer Manifest',
+    signatureMetricDetail: 'Avg 8.4m Room Delivery | 100% U-ETDS Ministry Sync',
+  },
+  'RPT-14': {
+    title: 'Housekeeping Section Worksheet, Effort Credits & FO vs HK SLEEP/SKIP Discrepancy',
+    ledgerDomain: 'HK_CREDITS_DISCREPANCY',
+    signatureRowId: 'RPT-14-HK-CREDITS',
+    signatureEntityLabel: 'Attendant Effort-Credit Productivity, Minibar Restock & SLEEP/SKIP Resolution',
+    signatureMetricDetail: '14.5 Cr Avg Shift Load | 0 Unresolved SLEEP/SKIP Discrepancies',
+  },
+  'RPT-15': {
+    title: 'Residence Checkout Demirbaş Claims, Industrial Laundry 3-Par & Loan Item Custody',
+    ledgerDomain: 'HK_DEMIRBAS_LAUNDRY_PAR',
+    signatureRowId: 'RPT-15-DEMIRBAS',
+    signatureEntityLabel: 'Villa/Suite Checkout Demirbaş Inspection, RFID Linen 3-Par & Guest Loan Items',
+    signatureMetricDetail: '3.0 Par Active | 0.4% Linen Loss Ratio | 100% Checkout Cleared',
+  },
+  'RPT-16': {
+    title: 'CMMS Engineering Work Orders, MTTR, OOO Revenue Displacement & Statutory PM',
+    ledgerDomain: 'CMMS_MTTR_OOO_PM',
+    signatureRowId: 'RPT-16-CMMS-PM',
+    signatureEntityLabel: 'Corrective Work Order MTTR, OOO Displaced Revenue & Elevator/Boiler/Fire PM',
+    signatureMetricDetail: 'MTTR 32m | 100% Statutory Elevator & Boiler PM Certificates Valid',
+  },
+  'RPT-17': {
+    title: 'Daily Energy/Water per Occupied Room (POR), EPDK Sub-Meters & Legionella Audit',
+    ledgerDomain: 'ENERGY_EPDK_LEGIONELLA',
+    signatureRowId: 'RPT-17-LEGIONELLA',
+    signatureEntityLabel: 'Geothermal Intake & Return Loop (>60°C), Pool Free Cl (1.50 ppm) & EPDK Sub-Meters',
+    signatureMetricDetail: '62.4°C Loop Temp | 1.50 ppm Cl / pH 7.40 | GSTC/TGA Compliant',
+  },
+  'RPT-18': {
+    title: 'F&B Outlet Z-Report, PLU Menu Engineering & YN ÖKC / Wristband Reconciliation',
+    ledgerDomain: 'FNB_POS_Z_REPORT',
+    signatureRowId: 'RPT-18-POS-Z',
+    signatureEntityLabel: 'Outlet Meal-Period Z-Report, Kasavana-Smith Matrix & YN ÖKC / Room Charge Split',
+    signatureMetricDetail: '100% YN ÖKC Fiscal Match | Non-KDV Tip Liability Segregated',
+  },
+  'RPT-19': {
+    title: 'Pre-Fire vs Post-Fire Kitchen Voids, İç Tüketim Chargebacks & AI Cost-per-Guest',
+    ledgerDomain: 'FNB_VOID_IC_TUKETIM',
+    signatureRowId: 'RPT-19-VOID-AI',
+    signatureEntityLabel: 'Post-Fire Kitchen Void Audit, İç Tüketim Cost-Center Allocation & Bar Pour Variance',
+    signatureMetricDetail: 'Food Cost 27.8% vs 28.5% Budget | Bar Pour Variance < 0.8%',
+  },
+  'RPT-20': {
+    title: 'Devremülk Senet Aging, Kitchen Prep Forecast, Butchery Yield & 72h HACCP Sample',
+    ledgerDomain: 'DEVREMULK_SENET_AND_HACCP',
+    signatureRowId: 'RPT-20-SENET-HACCP',
+    signatureEntityLabel: 'Devremülk Senet Aging (Nama Yazılı TKHK Art. 19) & 72h Şahit Numune / Butchery Yield',
+    signatureMetricDetail: '98.6% Senet Collection Rate | 72h Witness Sample #SN-2026-1112 Retained',
+  },
+  'RPT-21': {
+    title: 'Thermal Spa Cabin Utilization, Aile Banyoları Turnaround & Therapist Commissions',
+    ledgerDomain: 'SPA_AILE_BANYOSU_OPS',
+    signatureRowId: 'RPT-21-SPA-TURNS',
+    signatureEntityLabel: 'Private Family Bath (Aile Banyosu) 25m Geothermal Turnaround & Therapist Commission',
+    signatureMetricDetail: '86.5% Bath Utilization | 25m Hydro-Sanitization Buffer Enforced',
+  },
+  'RPT-22': {
+    title: 'Medical FTR Cure Completion, Foreign GOP Aging & KDVK 13/l (Code 325) Dossiers',
+    ledgerDomain: 'MED_FTR_KDVK_13L',
+    signatureRowId: 'RPT-22-MED-13L',
+    signatureEntityLabel: 'MoH Licensed FTR Balneotherapy Cure Sessions & 8-Point 0% KDV Code 325 Dossiers',
+    signatureMetricDetail: '8/8 Statutory Gates Verified | Window 3 Unbundled 18,500.00 TRY',
+  },
+  'RPT-23': {
+    title: 'Kids Club Dual-Custodian Roster, <216m Activity Waivers & Gear Rental Ledger',
+    ledgerDomain: 'REC_KIDS_CUSTODY_WAIVER',
+    signatureRowId: 'RPT-23-KIDS-WAIVER',
+    signatureEntityLabel: 'Kids Club 1:4 Ratio, Anti-Stranger PIN Custody, EpiPen Alerts & TBK Art. 115 Waivers',
+    signatureMetricDetail: '100% Dual-Custodian PIN Verified | 0 Unreturned ATV/E-Bike Units',
+  },
+  'RPT-24': {
+    title: 'Open Purchase Orders, 3-Quote NPV Matrix, Blind Dock Receiving & 3-Way Match',
+    ledgerDomain: 'WMS_PO_3WAY_MATCH',
+    signatureRowId: 'RPT-24-3WAY-MATCH',
+    signatureEntityLabel: 'PO ↔ Blind Dock Weigh-In (<4.0°C Gate) ↔ GİB e-İrsaliye 3-Way Match Queue',
+    signatureMetricDetail: '0.00% 3-Way Match Variance | Cold-Chain 3.2°C Verified',
+  },
+  'RPT-25': {
+    title: 'Multi-Depot FEFO Stock Valuation, Critical Expiry (SKT) & Monthly AvT Variance',
+    ledgerDomain: 'WMS_FEFO_AVT_COST',
+    signatureRowId: 'RPT-25-FEFO-AVT',
+    signatureEntityLabel: 'Physical Shelf-Life FEFO Lot Valuation, BOM Theoretical vs Actual AvT & 150→740 GL',
+    signatureMetricDetail: '100% Earliest-Expiry FEFO Pick | AvT Variance Within 0.4% Tolerance',
+  },
+  'RPT-26': {
+    title: 'Devremülk OPC Çark Funnel, 14-Day Cooling-Off (Cayma) & Nama Yazılı Senet Vault',
+    ledgerDomain: 'TS_CAYMA_SENET_VAULT',
+    signatureRowId: 'RPT-26-TS-SENET',
+    signatureEntityLabel: 'TKHK Art. 50 14-Day Cooling-Off Escrow, WebTapu Deeds & Nama Yazılı Senet Bordro',
+    signatureMetricDetail: '100% Nama Yazılı Compliant (Emre Muharrer Blocked) | Escrow Intact',
+  },
+  'RPT-27': {
+    title: 'Dönem Takvimi, Rental Pool 20% Stopaj, Aidat Mahsup & Law 634 KMK HOA Assembly',
+    ledgerDomain: 'TS_HOA_AIDAT_MAHSUP',
+    signatureRowId: 'RPT-27-HOA-MAHSUP',
+    signatureEntityLabel: 'GVK Art. 94 20% Stopaj, VUK 234 Gider Pusulası (041), Aidat Mahsup & KMK Art. 31 Votes',
+    signatureMetricDetail: '69.4% KMK Weighted Quorum | 5%/Mo Statutory Delay Cap Enforced',
+  },
+  'RPT-28': {
+    title: 'Consolidated Multi-VKN USALI 12th Ed. Schedules 1–16 & Logo REST GL Sync',
+    ledgerDomain: 'FIN_MULTI_VKN_USALI_LOGO',
+    signatureRowId: 'RPT-28-USALI-LOGO',
+    signatureEntityLabel: 'Multi-VKN (Hotel / Medical / Devremülk / HOA) USALI Schedules & 2% KV + 0.5% TGA',
+    signatureMetricDetail: 'Idempotent DOC_NUMBER Synced | 136 ↔ 336 Intercompany Balanced',
+  },
+  'RPT-29': {
+    title: 'City Ledger (AR) 30/60/90+ Aging, Acenta Mutabakat, VUK 231/5 7d & 3-Date Kur Farkı',
+    ledgerDomain: 'FIN_AR_KUR_FARKI',
+    signatureRowId: 'RPT-29-AR-KURFARKI',
+    signatureEntityLabel: 'City Ledger AR Aging, 3-Date TCMB Kur Farkı (TDHP 601/646/656) & Bank POS Valör',
+    signatureMetricDetail: '100% VUK 231/5 7-Day Invoiced | Kur Farkı KDV Decomposed',
+  },
+  'RPT-30': {
+    title: 'HR Biometric PDKS Puantaj, Law 4857 Art. 63 4-Mo Denkleştirme & Logo Bordro Export',
+    ledgerDomain: 'HR_PDKS_DENKLESTIRME',
+    signatureRowId: 'RPT-30-HR-PUANTAJ',
+    signatureEntityLabel: 'Pre-Shift SGK 4A Gate, 4-Month Denkleştirme Hour Bank, 270h OT Cap & Logo Bordro XML',
+    signatureMetricDetail: '184/184 Staff SGK 4A Active | 148.4 FTE Schedule 15 Verified',
+  },
+  'RPT-31': {
+    title: 'Emergency Building Evacuation Muster Roll, Main Gate ANPR & Revir Clinical Log',
+    ledgerDomain: 'SEC_MUSTER_ANPR_REVIR',
+    signatureRowId: 'RPT-31-SEC-MUSTER',
+    signatureEntityLabel: 'Priority 1 Mobility + Kids Club + In-House KBS + PDKS Muster Roll & Kale Kilit Audit',
+    signatureMetricDetail: '100% Campus Occupants Accounted | ANPR OCR < 0.6s',
+  },
+  'RPT-32': {
+    title: 'Direct IBE Conversion Funnel, İYS Commercial Consent (#884920), Loyalty & Gift Cards',
+    ledgerDomain: 'MKT_IBE_IYS_LOYALTY',
+    signatureRowId: 'RPT-32-MKT-IYS',
+    signatureEntityLabel: 'WEB-01 Direct 3DS2 Funnel, İYS Opt-In Sync, RFM Segments & GL 380 Voucher Liability',
+    signatureMetricDetail: '24,120 Verified İYS Opt-Ins (0 TRY Fine Risk) | 48.5% Direct Share',
+  },
+};
+
+function getRptFamilySpecialization(normCode: string): RptFamilySpecialization {
+  return (
+    RPT_FAMILY_SPECIALIZATIONS[normCode] ?? {
+      title: `Consolidated USALI 12th Ed., Statutory Tax & Operational Report (${normCode})`,
+      ledgerDomain: 'USALI_CONSOLIDATED',
+      signatureRowId: `${normCode}-SUMMARY`,
+      signatureEntityLabel: `Panoptesh Campus Consolidated Report Summary (${normCode})`,
+      signatureMetricDetail: '249,800,000.00 TRY Consolidated Group Revenue',
+    }
+  );
+}
+
 export function renderLiveDept17To20OperationalSection(
   screenCode: string,
   liveState?: PortalLiveStateViewModel,
+  _explicitDepartmentNumber?: number,
 ): VNode {
   const effectiveState = liveState ?? activeDept17To20LiveState;
   const raw = (effectiveState && typeof effectiveState === 'object' ? effectiveState : {}) as Record<string, unknown>;
@@ -1123,6 +1376,7 @@ export function renderLiveDept17To20OperationalSection(
   // 1. Operational Reports (RPT-* — All 32 Report Families)
   // ==========================================================================
   if (normCode.startsWith('RPT-')) {
+    const rptSpec = getRptFamilySpecialization(normCode);
     const reportRows: Array<{
       id: string;
       source: string;
@@ -1136,6 +1390,15 @@ export function renderLiveDept17To20OperationalSection(
       seenRptIds.add(`${source}:${id}`);
       reportRows.push({ id, source, entityLabel, metricDetail, status });
     };
+
+    // Always lead with the report family's specialized summary row at Row 1
+    pushRptRow(
+      rptSpec.signatureRowId,
+      rptSpec.ledgerDomain,
+      rptSpec.signatureEntityLabel,
+      rptSpec.signatureMetricDetail,
+      'SHA256_VERIFIED',
+    );
 
     liveRooms.forEach((rm, idx) => {
       const id = String(rm['unitNumber'] ?? rm['roomNumber'] ?? rm['unitId'] ?? rm['unitCode'] ?? rm['_key'] ?? `RM-${idx + 1}`);
@@ -1225,10 +1488,10 @@ export function renderLiveDept17To20OperationalSection(
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
           <div>
             <h3 className="text-sm font-bold text-slate-100">
-              Live Consolidated Report Data Table &amp; Statutory Export Bar ({normCode})
+              {normCode}: {rptSpec.title} — Live Consolidated Report Data Table &amp; Statutory Export Bar
             </h3>
             <p className="text-[11px] text-slate-300 font-mono">
-              Revision #{revision} | Business Date: {businessDate} | Rooms: {liveRooms.length} | Reservations: {liveReservations.length} | Folios: {liveFolios.length} | POS Checks: {livePosChecks.length} | HK Tasks: {liveHkTasks.length} | Outbox: {liveOutboxQueue.length}
+              Domain: {rptSpec.ledgerDomain} | Revision #{revision} | Business Date: {businessDate} | Rooms: {liveRooms.length} | Reservations: {liveReservations.length} | Folios: {liveFolios.length} | POS Checks: {livePosChecks.length} | HK Tasks: {liveHkTasks.length} | Outbox: {liveOutboxQueue.length}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1884,9 +2147,14 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState }) => (
+}> = ({ departmentNumber, screenCode, liveState: _liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    {renderLiveDept17To20OperationalSection(screenCode, liveState ?? activeDept17To20LiveState)}
+    <div
+      data-testid="dept-reference-spec-drawer"
+      className="dept-reference-spec-drawer text-xs text-slate-400"
+    >
+      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
+    </div>
     <Dept17To20InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGridDept17To20 screenCode={screenCode} />
   </footer>
@@ -3619,21 +3887,21 @@ export const Sec06IncidentReportCctvAndTutanakDrawer: FC = () => {
   );
 };
 
-// 28. MED-01: Resort Infirmary Triage, Syncope Log & Narcotics Safe Console (WORKSPACE)
+// 28. MED-01: Ministry of Health FTR Balneotherapy, Peloid Mud Cure & Resort Infirmary (Revir) Console (WORKSPACE)
 export const Med01InfirmaryTriageAndNarcoticsSafeScreen: FC = () => {
   return (
     <div data-testid="screen-MED-01" className="dept-screen-wrapper">
       <CanonicalScreenHeader
         screenCode="MED-01"
-        screenTitle="Resort Infirmary (Revir) First-Aid, Doctor Visit & Ambulance Log"
+        screenTitle="Ministry of Health FTR Balneotherapy, Peloid Mud Cure & Resort Infirmary (Revir) First-Aid Log"
         departmentNumber={19}
-        departmentName="Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir)"
-        competitorBenchmark="Standalone infirmary logs"
+        departmentName="Medical Spa, FTR Balneotherapy & Resort Infirmary (Sağlık Turizmi & Revir)"
+        competitorBenchmark="MoH HBYS HL7/FHIR Bridge & Standalone Infirmary Logs"
         formFactor="WORKSPACE"
-        targetRoles="Infirmary Nurse, On-Call Doctor, Duty Mgr"
-        operationalSummary="Logs acute guest/staff first-aid visits, thermal pool syncope incidents, cold-chain red-prescription narcotics safe, and 112 ambulance dispatches."
+        targetRoles="FTR Specialist Physician, Physiotherapist, Infirmary Nurse, On-Call Doctor"
+        operationalSummary="Ministry of Health (Sağlık Bakanlığı) FTR Balneotherapy, Peloid Mud Cure (42°C) & Hydrotherapy Prescription Tracking (KDVK Art. 13/l Code 325) with HBYS HL7/FHIR Bridge and secondary Revir first-aid drawer."
       />
-      <MedicalFtrAndHealthTourismScreen />
+      <MedicalFtrAndHealthTourismScreen liveState={activeDept17To20LiveState} />
       <CanonicalScreenFooter departmentNumber={19} screenCode="MED-01" />
     </div>
   );
@@ -3836,11 +4104,11 @@ export const Web03AbandonedCartAndPayByLinkDrawer: FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <span className="text-slate-400">Guest / PCO Name:</span>
-                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200" value="Dr. Klaus Weber (MICE)" readOnly />
+                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200" defaultValue="Dr. Klaus Weber (MICE)" />
               </div>
               <div>
                 <span className="text-slate-400">Amount (TRY):</span>
-                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200 font-mono" value="18,500.00 TRY" readOnly />
+                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200 font-mono" defaultValue="18,500.00 TRY" />
               </div>
             </div>
             <div className="text-slate-400">Token Link: <code className="text-slate-300">https://pay.panoptesh.com/pbl/77a1...9841</code></div>
@@ -4196,17 +4464,18 @@ export function renderDept17To20Screen(
   try {
     // Operational Reports: All 32 Report Families (RPT-01..RPT-32 & RPT-STUDIO)
     if (/^RPT-(0[1-9]|[12][0-9]|3[0-2]|STUDIO)$/.test(norm)) {
+      const rptSpec = getRptFamilySpecialization(norm);
       return (
         <div data-testid={`screen-${norm}`} className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
           <CanonicalScreenHeader
             screenCode={norm}
-            screenTitle={`Canonical Operational & Statutory Report Family (${norm})`}
+            screenTitle={`${norm} — ${rptSpec.title}`}
             departmentNumber={20}
             departmentName="Consolidated USALI 12th Ed., Statutory Tax & Operational Report Studio"
             competitorBenchmark="Opera BI / USALI 12th Ed. Statutory Pack"
             formFactor="WORKSPACE"
             targetRoles="GM, CFO, Night Auditor, Department Heads"
-            operationalSummary="Real-time consolidated operational report aggregating rooms, reservations, folios, POS checks, HK tasks, and statutory outbox queues with PDF 1.4 export."
+            operationalSummary={`${rptSpec.signatureEntityLabel} (${rptSpec.signatureMetricDetail}) — Real-time consolidated operational report with PDF 1.4 export.`}
           />
           <CanonicalScreenFooter departmentNumber={20} screenCode={norm} liveState={liveState} />
         </div>

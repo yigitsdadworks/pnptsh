@@ -898,5 +898,43 @@ describe('Depts 13 to 16 Complete Screen Suite (45 Canonical Screens)', () => {
         expect(html).toContain('data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"');
       }
     });
+
+    it('Wave 69 De-Mulleting: renders live operational grid at Row 1 BEFORE dept-reference-spec-drawer across all 45 screens in Depts 13–16', () => {
+      for (const code of DEPT_13_CODES) {
+        const html = renderToHtml(renderDept13To16Screen(code)!);
+        const liveIdx = html.indexOf('dept13-live-recreation-roster');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept13-live-recreation-roster`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_14_CODES) {
+        const html = renderToHtml(renderDept13To16Screen(code)!);
+        const liveIdx = html.indexOf('dept14-live-wms-fefo-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept14-live-wms-fefo-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_15_CODES) {
+        const html = renderToHtml(renderDept13To16Screen(code)!);
+        const liveIdx = html.indexOf('dept15-live-devremulk-senet-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept15-live-devremulk-senet-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_16_CODES) {
+        const html = renderToHtml(renderDept13To16Screen(code)!);
+        const liveIdx = html.indexOf('dept16-live-finance-outbox-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept16-live-finance-outbox-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+    });
   });
 });

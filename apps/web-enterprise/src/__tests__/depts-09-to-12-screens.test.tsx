@@ -792,5 +792,27 @@ describe('Depts 09 to 12 Complete Screen Suite (31 Canonical Screens)', () => {
       expect(renderToHtml(med01Grid!)).toContain('FTR-DOS-W59-901');
       expect(renderToHtml(med01Grid!)).toContain('Dr. Heinrich Becker');
     });
+
+    it('Wave 69 De-Mulleting: renders live operational grids at Row 1 before dept-reference-spec-drawer across Depts 09–12', () => {
+      const deptSuites = [
+        { codes: DEPT_09_SCREEN_CODES, gridTestId: 'dept09-live-fnb-checks-grid' },
+        { codes: DEPT_10_SCREEN_CODES, gridTestId: 'dept10-live-culinary-kds-grid' },
+        { codes: DEPT_11_SCREEN_CODES, gridTestId: 'dept11-live-5d-spa-gantt' },
+        { codes: DEPT_12_SCREEN_CODES, gridTestId: 'dept12-live-med-13l-checklist' },
+      ];
+
+      for (const { codes, gridTestId } of deptSuites) {
+        for (const code of codes) {
+          const vnode = renderDept09To12Screen(code);
+          expect(vnode).not.toBeNull();
+          const html = renderToHtml(vnode!);
+          const liveGridIdx = html.indexOf(gridTestId);
+          const refDrawerIdx = html.indexOf('dept-reference-spec-drawer');
+          expect(liveGridIdx, `Missing ${gridTestId} in ${code}`).toBeGreaterThan(-1);
+          expect(refDrawerIdx, `Missing dept-reference-spec-drawer in ${code}`).toBeGreaterThan(-1);
+          expect(liveGridIdx).toBeLessThan(refDrawerIdx);
+        }
+      }
+    });
   });
 });

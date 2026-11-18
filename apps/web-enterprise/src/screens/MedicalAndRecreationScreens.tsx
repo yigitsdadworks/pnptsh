@@ -386,10 +386,28 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
       style={{ backgroundColor: '#0A1628', borderColor: '#213B5E', color: '#E6EDF7' }}
       className="my-6 p-5 rounded-lg border space-y-3 text-xs font-mono"
     >
+      {/* Ministry of Health HBYS HL7/FHIR Bridge Banner */}
+      <div
+        data-testid="med-01-hbys-hl7-fhir-banner"
+        className="p-3 rounded border border-teal-700/80 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2"
+      >
+        <div>
+          <span className="font-bold text-teal-300 block">
+            Ministry of Health (T.C. Sağlık Bakanlığı) HBYS / USS / USHAŞ HL7 FHIR R4 Bridge — Kaplıcalar Yönetmeliği Balneotherapy &amp; Peloid Mud Cure
+          </span>
+          <span className="text-[11px] text-slate-300">
+            FTR Specialist Physician Prescription Tracking • 38°C Thermal Hydrotherapy &amp; 42°C Peloidoterapi • KDVK Art. 13/l (Code 325) 0% KDV Unbundling
+          </span>
+        </div>
+        <span className="px-2.5 py-1 rounded bg-teal-950 text-teal-300 border border-teal-700 font-bold text-[11px]">
+          HL7 FHIR R4: CONNECTED_ACK (VKN 9990002222)
+        </span>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
         <div>
           <h2 className="text-sm font-bold text-slate-100">
-            MED-01 Live KDVK Art. 13/l (Code 325) Clinical Dossiers, Reservations &amp; FTR Appointments
+            MED-01 Live FTR Cure Prescription, Balneotherapy Session &amp; 8-Point KDVK Art. 13/l (Code 325) Dossier Table
           </h2>
           <p className="text-[11px] text-slate-400">
             Checkpoints: Foreign Non-Resident &lt;180d | MoH Clinic License VKN | FTR Physician Prescription | Signed Cure Session Logs | FX Payment Proof | Window 3 Unbundled | Medical Director Sign-Off | Income Auditor Sign-Off
@@ -917,17 +935,20 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Narcotics Dual-Custody Vault
+              MoH HBYS HL7/FHIR &amp; Peloid Cure
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              +2.8°C | {narcotics.length} Controlled Lots
+              42.0°C Peloid | HL7 FHIR R4
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              Seal SEAL-998412 Intact
+              Kaplıcalar Yönetmeliği &amp; Code 325 Verified
             </span>
           </div>
         </div>
       </header>
+
+      {/* Row 1 Primary Panel: Live KDVK 13/l Dossier, FTR Cure Prescription & HBYS HL7/FHIR Bridge */}
+      {renderMed01Live13lDossierGrid(props.liveState)}
 
       {/* 1. FTR Cure Session Scheduler & Prescription Matrix */}
       <section className="cure-schedule-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
@@ -1116,99 +1137,105 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
         ))}
       </section>
 
-      {/* 3. Resort Infirmary (Revir, MED-04) Emergency Triage & Cold-Chain Narcotics Log */}
-      <section data-testid="med-04-revir-triage" className="revir-triage-section my-6 p-5 bg-slate-900 rounded-lg border border-slate-800">
-        <div className="flex justify-between items-center mb-4">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span className="text-rose-400 font-mono">MED-04</span>
-              Resort Infirmary (Revir) Emergency Triage & Cold-Chain Narcotics Safe
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Urgent first-aid triage, vital signs registry, ambulance mobilization & red-prescription narcotics safe telemetry
-            </p>
+      {/* 3. Secondary Resort Infirmary (Revir, MED-04) Emergency Triage & Cold-Chain Drawer */}
+      <details
+        open
+        data-testid="med-01-revir-emergency-drawer"
+        className="dept-reference-spec-drawer my-6 rounded-lg border border-slate-800 bg-slate-900/60 p-3"
+      >
+        <summary className="cursor-pointer text-xs font-mono font-semibold text-slate-400">
+          Secondary Resort Infirmary (Revir, MED-04) Emergency First-Aid &amp; Controlled Cold-Chain Drawer
+        </summary>
+        <section data-testid="med-04-revir-triage" className="revir-triage-section mt-3 p-5 bg-slate-900 rounded-lg border border-slate-800">
+          <div className="flex justify-between items-center mb-4">
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="text-rose-400 font-mono">MED-04</span>
+                Resort Infirmary (Revir) Emergency Triage &amp; Cold-Chain Narcotics Safe
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Urgent first-aid triage, vital signs registry, ambulance mobilization &amp; red-prescription narcotics safe telemetry
+              </p>
+            </div>
+            <span className="text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-3 py-1 rounded">
+              Safe Sensor: +2.8°C (Compliant 2°C - 8°C)
+            </span>
           </div>
-          <span className="text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-3 py-1 rounded">
-            Safe Sensor: +2.8°C (Compliant 2°C - 8°C)
-          </span>
-        </div>
 
-        {/* Triage Cases Table */}
-        <div className="mb-5 overflow-x-auto rounded border border-slate-800">
-          <table className="w-full text-left text-xs font-mono bg-slate-950">
-            <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
-              <tr>
-                <th className="p-3">Case ID</th>
-                <th className="p-3">Patient / Origin</th>
-                <th className="p-3 text-center">Triage Tier</th>
-                <th className="p-3">Chief Complaint</th>
-                <th className="p-3">Vitals Log</th>
-                <th className="p-3">Attending Staff</th>
-                <th className="p-3">Action Disposition</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-300">
-              {triage.map((c) => (
-                <tr key={c.caseId} data-testid={`triage-case-${c.caseId}`} className="hover:bg-slate-900/60">
-                  <td className="p-3 font-semibold text-rose-400">{c.caseId}</td>
-                  <td className="p-3 font-medium text-white">
-                    {c.patientName} <span className="text-slate-400">({c.guestRoomOrStaff})</span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        c.triageLevel === 'RED_IMMEDIATE'
-                          ? 'bg-rose-950 text-rose-300 border border-rose-700 animate-pulse'
-                          : c.triageLevel === 'YELLOW_URGENT'
-                          ? 'bg-amber-950 text-amber-300 border border-amber-700'
-                          : 'bg-emerald-950 text-emerald-400 border border-emerald-700'
-                      }`}
-                    >
-                      {c.triageLevel}
-                    </span>
-                  </td>
-                  <td className="p-3 text-slate-200">{c.chiefComplaint}</td>
-                  <td className="p-3 text-slate-200">{c.vitalsSummary}</td>
-                  <td className="p-3 text-slate-400">{c.attendingMedicalStaff}</td>
-                  <td className="p-3 text-slate-300">{c.actionDisposition}</td>
+          {/* Triage Cases Table */}
+          <div className="mb-5 overflow-x-auto rounded border border-slate-800">
+            <table className="w-full text-left text-xs font-mono bg-slate-950">
+              <thead className="bg-slate-800 text-slate-300 border-b border-slate-700 uppercase">
+                <tr>
+                  <th className="p-3">Case ID</th>
+                  <th className="p-3">Patient / Origin</th>
+                  <th className="p-3 text-center">Triage Tier</th>
+                  <th className="p-3">Chief Complaint</th>
+                  <th className="p-3">Vitals Log</th>
+                  <th className="p-3">Attending Staff</th>
+                  <th className="p-3">Action Disposition</th>
                 </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800 text-slate-300">
+                {triage.map((c) => (
+                  <tr key={c.caseId} data-testid={`triage-case-${c.caseId}`} className="hover:bg-slate-900/60">
+                    <td className="p-3 font-semibold text-rose-400">{c.caseId}</td>
+                    <td className="p-3 font-medium text-white">
+                      {c.patientName} <span className="text-slate-400">({c.guestRoomOrStaff})</span>
+                    </td>
+                    <td className="p-3 text-center">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          c.triageLevel === 'RED_IMMEDIATE'
+                            ? 'bg-rose-950 text-rose-300 border border-rose-700 animate-pulse'
+                            : c.triageLevel === 'YELLOW_URGENT'
+                            ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                            : 'bg-emerald-950 text-emerald-400 border border-emerald-700'
+                        }`}
+                      >
+                        {c.triageLevel}
+                      </span>
+                    </td>
+                    <td className="p-3 text-slate-200">{c.chiefComplaint}</td>
+                    <td className="p-3 text-slate-200">{c.vitalsSummary}</td>
+                    <td className="p-3 text-slate-400">{c.attendingMedicalStaff}</td>
+                    <td className="p-3 text-slate-300">{c.actionDisposition}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Cold-Chain Narcotics Safe Sub-panel */}
+          <div className="bg-slate-950 p-4 rounded border border-slate-800">
+            <div className="flex justify-between items-center mb-3">
+              <h3 className="text-xs font-bold uppercase font-mono text-slate-300 flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
+                Controlled Substances &amp; Cold-Chain Narcotics Safe (Red &amp; Green Prescription Roster)
+              </h3>
+              <span className="text-xs font-mono text-slate-300">Dual-Nurse Witness Enforced</span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {narcotics.map((n, idx) => (
+                <div key={idx} data-testid={`narcotics-safe-${n.safeId}`} className="p-3 bg-slate-900 rounded border border-slate-800 text-xs font-mono">
+                  <div className="flex justify-between items-center mb-1">
+                    <span className="font-bold text-white">{n.drugName}</span>
+                    <span className="text-slate-100 font-bold">{n.vialsCount} Vials</span>
+                  </div>
+                  <div className="text-slate-400 text-[11px] space-y-0.5">
+                    <div>Safe ID: <span className="text-slate-200 font-semibold">{n.safeId}</span></div>
+                    <div>Batch: <span className="text-slate-200">{n.batchNumber}</span></div>
+                    <div>Safe Temp: <span className="text-emerald-400 font-bold">{n.currentTempFormatted} (Compliant)</span></div>
+                    <div>Tamper Seal: <span className="text-slate-200">{n.tamperSealNumber} (INTACT)</span></div>
+                    <div className="text-[10px] text-slate-500 mt-1">Witness: {n.dualNurseWitness}</div>
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Cold-Chain Narcotics Safe Sub-panel */}
-        <div className="bg-slate-950 p-4 rounded border border-slate-800">
-          <div className="flex justify-between items-center mb-3">
-            <h3 className="text-xs font-bold uppercase font-mono text-slate-300 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
-              Controlled Substances & Cold-Chain Narcotics Safe (Red & Green Prescription Roster)
-            </h3>
-            <span className="text-xs font-mono text-slate-300">Dual-Nurse Witness Enforced</span>
+            </div>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {narcotics.map((n, idx) => (
-              <div key={idx} data-testid={`narcotics-safe-${n.safeId}`} className="p-3 bg-slate-900 rounded border border-slate-800 text-xs font-mono">
-                <div className="flex justify-between items-center mb-1">
-                  <span className="font-bold text-white">{n.drugName}</span>
-                  <span className="text-slate-100 font-bold">{n.vialsCount} Vials</span>
-                </div>
-                <div className="text-slate-400 text-[11px] space-y-0.5">
-                  <div>Safe ID: <span className="text-slate-200 font-semibold">{n.safeId}</span></div>
-                  <div>Batch: <span className="text-slate-200">{n.batchNumber}</span></div>
-                  <div>Safe Temp: <span className="text-emerald-400 font-bold">{n.currentTempFormatted} (Compliant)</span></div>
-                  <div>Tamper Seal: <span className="text-slate-200">{n.tamperSealNumber} (INTACT)</span></div>
-                  <div className="text-[10px] text-slate-500 mt-1">Witness: {n.dualNurseWitness}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Live KDVK 13/l Dossier & FTR Appointment Grid */}
-      {renderMed01Live13lDossierGrid(props.liveState)}
+        </section>
+      </details>
 
       {/* Live Medical & FTR Telemetry Strip (Footer Inspector) */}
       <MedicalLiveTelemetryStrip
@@ -1510,6 +1537,9 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
         </div>
       </header>
 
+      {/* Row 1 Primary Panel: Live Kids Club Dual-Custodian & Recreation Roster Grid */}
+      {renderRec01LiveCustodyGrid(props.liveState)}
+
       {/* 1. Severe Allergy & Anaphylaxis Epipen Roster Alert Banner */}
       <section data-testid="kids-allergy-alert-banner" className="allergy-alert-banner my-6 p-4 bg-rose-950/70 rounded-lg border-2 border-rose-600">
         <div className="flex items-center justify-between mb-3">
@@ -1708,9 +1738,6 @@ export const KidsClubAndRecreationScreen: FC<KidsClubAndRecreationScreenProps> =
           </div>
         </section>
       </div>
-
-      {/* Live Kids Club Dual-Custodian & Recreation Roster Grid */}
-      {renderRec01LiveCustodyGrid(props.liveState)}
 
       {/* Live Kids Club & Recreation Telemetry Strip (Footer Inspector) */}
       <MedicalLiveTelemetryStrip

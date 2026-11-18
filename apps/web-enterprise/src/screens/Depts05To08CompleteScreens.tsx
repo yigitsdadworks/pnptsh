@@ -714,6 +714,11 @@ const CanonicalScreenHeader: FC<CanonicalHeaderProps> = ({
       </div>
       <h1 className="text-xl font-bold text-slate-100 mt-2">{screenTitle}</h1>
       <p className="text-sm text-slate-300 mt-1">{operationalSummary}</p>
+      {renderLiveDept05To08OperationalSection(
+        screenCode,
+        activeDept05To08LiveState,
+        departmentNumber,
+      )}
     </header>
   );
 };
@@ -1815,13 +1820,14 @@ const CanonicalScreenFooter: FC<{
   departmentNumber: number;
   screenCode: string;
   liveState?: PortalLiveStateViewModel | undefined;
-}> = ({ departmentNumber, screenCode, liveState }) => (
+}> = ({ departmentNumber, screenCode, liveState: _liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    {renderLiveDept05To08OperationalSection(
-      screenCode,
-      liveState ?? activeDept05To08LiveState,
-      departmentNumber,
-    )}
+    <div
+      data-testid="dept-reference-spec-drawer"
+      className="dept-reference-spec-drawer text-xs text-slate-400"
+    >
+      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
+    </div>
     <Dept05To08InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGridDept05To08 screenCode={screenCode} />
   </footer>

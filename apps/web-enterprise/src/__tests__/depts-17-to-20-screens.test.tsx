@@ -900,5 +900,66 @@ describe('Depts 17 to 20 Complete Screen Suite (35 Canonical Screens)', () => {
       expect(execHtml).toContain('High-Value Rebate Approval Proposal');
       expect(execHtml).toContain('data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK&amp;id=MC-GOV-808"');
     });
+
+    it('Wave 69 De-Mulleting: renders live operational grid at Row 1 BEFORE dept-reference-spec-drawer across all 35 screens in Depts 17–20 and all 32 RPT-* report families', () => {
+      for (const code of DEPT_17_SCREEN_CODES) {
+        const html = renderToHtml(renderDept17To20Screen(code)!);
+        const liveIdx = html.indexOf('dept17-live-hr-pdks-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept17-live-hr-pdks-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_18_SCREEN_CODES) {
+        const html = renderToHtml(renderDept17To20Screen(code)!);
+        const liveIdx = html.indexOf('dept18-live-owner-assembly-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept18-live-owner-assembly-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_19_SCREEN_CODES) {
+        const html = renderToHtml(renderDept17To20Screen(code)!);
+        const liveIdx = html.indexOf('dept19-live-security-muster-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept19-live-security-muster-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (const code of DEPT_20_SCREEN_CODES) {
+        const html = renderToHtml(renderDept17To20Screen(code)!);
+        const liveIdx = html.indexOf('dept20-live-marketing-crm-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing dept20-live-marketing-crm-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      for (let i = 1; i <= 32; i += 1) {
+        const code = `RPT-${String(i).padStart(2, '0')}`;
+        const html = renderToHtml(renderDept17To20Screen(code)!);
+        const liveIdx = html.indexOf('rpt-live-consolidated-report-grid');
+        const drawerIdx = html.indexOf('dept-reference-spec-drawer');
+        expect(liveIdx, `${code} missing rpt-live-consolidated-report-grid`).toBeGreaterThan(-1);
+        expect(drawerIdx, `${code} missing dept-reference-spec-drawer`).toBeGreaterThan(-1);
+        expect(liveIdx).toBeLessThan(drawerIdx);
+      }
+
+      // Verify specialized report titles on RPT-01, RPT-05, RPT-12, RPT-20
+      expect(renderToHtml(renderDept17To20Screen('RPT-01')!)).toContain('Manager Flash');
+      expect(renderToHtml(renderDept17To20Screen('RPT-05')!)).toContain('KBS Police Reconciliation');
+      expect(renderToHtml(renderDept17To20Screen('RPT-12')!)).toContain('USALI P&amp;L');
+      expect(renderToHtml(renderDept17To20Screen('RPT-20')!)).toContain('Devremülk Senet Aging');
+
+      // Verify MED-01 renders med-01-live-13l-dossier-grid & HBYS HL7/FHIR banner before med-04-revir-triage
+      const med01Html = renderToHtml(renderDept17To20Screen('MED-01')!);
+      expect(med01Html).toContain('data-testid="med-01-hbys-hl7-fhir-banner"');
+      expect(med01Html.indexOf('med-01-live-13l-dossier-grid')).toBeLessThan(
+        med01Html.indexOf('med-04-revir-triage'),
+      );
+    });
   });
 });

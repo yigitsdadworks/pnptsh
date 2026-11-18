@@ -766,5 +766,27 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
       expect(gridHtml).toContain('0.00 TRY — RECONCILED_ZERO_VARIANCE');
       expect(gridHtml).toContain('b2bTourOperator.verifyAgencyProformaFiyatKontrol');
     });
+
+    it('Wave 69 De-Mulleting: renders live operational grids at Row 1 before dept-reference-spec-drawer across Depts 01–04', () => {
+      const deptSuites = [
+        { codes: DEPT_01_SCREEN_CODES, gridTestId: 'dept01-live-governance-grid' },
+        { codes: DEPT_02_SCREEN_CODES, gridTestId: 'dept02-live-rms-rate-grid' },
+        { codes: DEPT_03_SCREEN_CODES, gridTestId: 'dept03-live-crs-reservations-grid' },
+        { codes: DEPT_04_SCREEN_CODES, gridTestId: 'dept04-live-b2b-fiyat-kontrol-grid' },
+      ];
+
+      for (const { codes, gridTestId } of deptSuites) {
+        for (const code of codes) {
+          const vnode = renderDept01To04Screen(code, sampleLiveState);
+          expect(vnode).not.toBeNull();
+          const html = renderToHtml(vnode!);
+          const liveGridIdx = html.indexOf(gridTestId);
+          const refDrawerIdx = html.indexOf('dept-reference-spec-drawer');
+          expect(liveGridIdx, `Missing ${gridTestId} in ${code}`).toBeGreaterThan(-1);
+          expect(refDrawerIdx, `Missing dept-reference-spec-drawer in ${code}`).toBeGreaterThan(-1);
+          expect(liveGridIdx).toBeLessThan(refDrawerIdx);
+        }
+      }
+    });
   });
 });

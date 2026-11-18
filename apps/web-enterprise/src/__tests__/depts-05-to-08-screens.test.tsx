@@ -625,5 +625,27 @@ describe('Depts 05 to 08 Complete Screen Suite (36 Canonical Screens)', () => {
       const html8 = renderToHtml(vnode8);
       expect(html8).toContain('data-testid="interactive-form-ENG-TEST-01"');
     });
+
+    it('Wave 69 De-Mulleting: renders live operational grids at Row 1 before dept-reference-spec-drawer across Depts 05–08', () => {
+      const deptSuites = [
+        { codes: DEPT_05_CODES, gridTestId: 'dept05-live-fo-operations-grid' },
+        { codes: DEPT_06_CODES, gridTestId: 'dept06-live-concierge-grid' },
+        { codes: DEPT_07_CODES, gridTestId: 'dept07-live-hk-turnover-grid' },
+        { codes: DEPT_08_CODES, gridTestId: 'dept08-live-cmms-engineering-grid' },
+      ];
+
+      for (const { codes, gridTestId } of deptSuites) {
+        for (const code of codes) {
+          const vnode = renderDept05To08Screen(code);
+          expect(vnode).not.toBeNull();
+          const html = renderToHtml(vnode!);
+          const liveGridIdx = html.indexOf(gridTestId);
+          const refDrawerIdx = html.indexOf('dept-reference-spec-drawer');
+          expect(liveGridIdx, `Missing ${gridTestId} in ${code}`).toBeGreaterThan(-1);
+          expect(refDrawerIdx, `Missing dept-reference-spec-drawer in ${code}`).toBeGreaterThan(-1);
+          expect(liveGridIdx).toBeLessThan(refDrawerIdx);
+        }
+      }
+    });
   });
 });

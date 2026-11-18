@@ -2007,6 +2007,131 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
+  function refreshLiveStateInDom() {
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    return fetch('/api/live-state', {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    }).then(function(res) {
+      if (!res || typeof res.json !== 'function') return {};
+      return res.json().catch(function() { return {}; });
+    }).then(function(liveData) {
+      var d = (liveData && (liveData.data || liveData.liveState || liveData)) || {};
+      var nextRev = d.liveStateRevision || d.revision || (d.synchronizer && d.synchronizer.liveStateRevision);
+      var revBadge = document.querySelector('[data-testid="live-revision-badge"]');
+      if (revBadge) {
+        if (!nextRev) {
+          var m = String(revBadge.textContent || '').match(/(\d+)/);
+          nextRev = m && m[1] ? (parseInt(m[1], 10) + 1) : 2;
+        }
+        revBadge.textContent = 'Rev #' + nextRev;
+        revBadge.setAttribute('data-live-revision', String(nextRev));
+      }
+      var tapeRevBadge = document.querySelector('[data-testid="tape-chart-live-revision"]');
+      if (tapeRevBadge) {
+        if (!nextRev) {
+          var tm = String(tapeRevBadge.textContent || '').match(/(\d+)/);
+          nextRev = tm && tm[1] ? (parseInt(tm[1], 10) + 1) : 2;
+        }
+        tapeRevBadge.textContent = 'Live Rev #' + nextRev;
+        tapeRevBadge.setAttribute('data-live-revision', String(nextRev));
+      }
+      var allRevEls = document.querySelectorAll('[data-live-revision]');
+      if (allRevEls && typeof allRevEls.forEach === 'function' && nextRev) {
+        allRevEls.forEach(function(el) {
+          el.setAttribute('data-live-revision', String(nextRev));
+        });
+      }
+      return d;
+    }).catch(function() {
+      return null;
+    });
+  }
+
+  function applyClientFilterPill(pillEl) {
+    if (!pillEl) return { filterValue: 'ALL', visibleCount: 0 };
+    var parentGroup = pillEl.parentNode;
+    if (parentGroup && typeof parentGroup.querySelectorAll === 'function') {
+      var siblingPills = parentGroup.querySelectorAll('.filter-pill, [data-action="filter-campus-block"], [data-filter-block], [data-filter-status]');
+      if (siblingPills && typeof siblingPills.forEach === 'function') {
+        siblingPills.forEach(function(sib) {
+          if (sib && sib.classList) sib.classList.remove('active');
+        });
+      }
+    }
+    if (pillEl.classList) {
+      pillEl.classList.add('active');
+    }
+
+    var ds = pillEl.dataset || {};
+    var rawToken = String(
+      ds.block ||
+      ds.filterBlock ||
+      ds.filterStatus ||
+      ds.filter ||
+      pillEl.getAttribute('data-block') ||
+      pillEl.getAttribute('data-filter-block') ||
+      pillEl.getAttribute('data-filter-status') ||
+      pillEl.textContent ||
+      'ALL'
+    ).trim();
+    var upperToken = rawToken.toUpperCase();
+    var isAll =
+      !upperToken ||
+      upperToken === 'ALL' ||
+      upperToken.indexOf('ALL ') === 0 ||
+      upperToken.indexOf('TÜM') === 0;
+
+    var candidateRows = [];
+    var unitRows = document.querySelectorAll('tr[data-unit-row], .room-cell.unit-card, .unit-card[data-room-number]');
+    if (unitRows && unitRows.length > 0) {
+      unitRows.forEach(function(r) { candidateRows.push(r); });
+    } else {
+      var tableRows = document.querySelectorAll('tbody tr');
+      if (tableRows && tableRows.length > 0) {
+        tableRows.forEach(function(r) { candidateRows.push(r); });
+      }
+    }
+
+    var visibleCount = 0;
+    candidateRows.forEach(function(el) {
+      if (!el) return;
+      if (isAll) {
+        if (el.style) el.style.display = '';
+        el.setAttribute('data-filtered-hidden', 'false');
+        visibleCount = visibleCount + 1;
+        return;
+      }
+      var hay = (
+        String(el.textContent || '') + ' ' +
+        String(el.getAttribute('data-unit-row') || '') + ' ' +
+        String(el.getAttribute('data-block') || '') + ' ' +
+        String(el.getAttribute('data-fo-status') || '') + ' ' +
+        String(el.getAttribute('data-hk-status') || '')
+      ).toUpperCase();
+
+      var matched = false;
+      if (upperToken === 'A1') {
+        matched = hay.indexOf('A1') !== -1 || hay.indexOf('LOCK-OFF') !== -1;
+      } else if (upperToken === 'VILLAS') {
+        matched = hay.indexOf('VILLA') !== -1 || hay.indexOf('C1') !== -1;
+      } else if (upperToken === 'DEVREMULK') {
+        matched = hay.indexOf('DEVREMÜLK') !== -1 || hay.indexOf('DEVREMULK') !== -1 || hay.indexOf('TAPU') !== -1 || hay.indexOf('B1') !== -1;
+      } else {
+        matched = hay.indexOf(upperToken) !== -1;
+      }
+
+      if (el.style) {
+        el.style.display = matched ? '' : 'none';
+      }
+      el.setAttribute('data-filtered-hidden', matched ? 'false' : 'true');
+      if (matched) visibleCount = visibleCount + 1;
+    });
+
+    toast('Filter Applied (' + rawToken + ')', 'Displaying ' + visibleCount + ' matching row(s) in active view.', 'info');
+    return { filterValue: rawToken, visibleCount: visibleCount };
+  }
+
   function executeScreenAction(screenCode, payload, actionType) {
     var code = screenCode || detectActiveScreenCode();
     var type = actionType || 'MUTATION';
@@ -2017,6 +2142,9 @@ export function getHospitalityInteractiveClientScript(
     }).then(function(res) {
       if (res.ok) {
         toast(code + ' Action Executed', 'Completed via Edge RPC.', 'success');
+        return refreshLiveStateInDom().then(function() {
+          return res;
+        });
       } else {
         toast(code + ' Command Dispatched', 'Action dispatched.', 'info');
       }
@@ -2195,37 +2323,64 @@ export function getHospitalityInteractiveClientScript(
     }
 
     // 3. SuperApp Book Family Bath Slot (:4103)
-    var bathBtn = target.closest('[data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"]');
+    var bathBtn = target.closest('[data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"], [data-action="book-bath-slot"]');
     if (bathBtn) {
       ev.preventDefault();
       var bds = bathBtn.dataset || {};
-      var slotLabel = bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Private Family Bath #3 (14:00)';
-      bathBtn.textContent = 'Reserved (Confirmed)';
-      bathBtn.style.background = '#142F2B';
-      bathBtn.style.color = '#76D1AE';
-
-      postJson('/api/superapp/mobile-checkin', {
-        reservationId: bds.reservationId || 'RES-SPA-BATH-01',
+      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Sultan Aile Banyosu #1';
+      postJson('/api/superapp/book-thermal-bath', {
+        bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
+        suiteName: slotLabel,
+        slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
         guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
-        unitNumber: slotLabel
-      }).then(function() {
-        toast('Private Family Bath Reservation Confirmed', slotLabel + ' reserved with 45-min geothermal fill buffer.', 'success');
+        roomNumber: bds.roomNumber || 'Thermal Suite 402',
+        priceTry: bds.priceTry || bds.price || '1200.00',
+        guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '5250.00') + ' TRY)';
+        bathBtn.style.background = '#142F2B';
+        bathBtn.style.color = '#76D1AE';
+        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+        if (balanceBadge && rData.updatedFolioBalanceTry) {
+          balanceBadge.textContent = 'Balance: ' + rData.updatedFolioBalanceTry + ' TRY';
+        }
+        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+        if (totalValueEl && rData.updatedFolioBalanceTry) {
+          totalValueEl.textContent = rData.updatedFolioBalanceTry + ' TRY';
+        }
+        toast('Private Family Bath Reservation Confirmed', slotLabel + ' reserved with 25-min hydro-sanitization turnaround.', 'success');
       });
       return;
     }
 
     // 4. SuperApp Express Checkout (:4103)
-    var checkoutBtn = target.closest('[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"]');
+    var checkoutBtn = target.closest('[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout');
     if (checkoutBtn) {
       ev.preventDefault();
-      var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
-      if (balanceBadge) {
-        balanceBadge.textContent = 'Balance: 0.00 TRY (PAID — e-Arşiv #GIB2026000491)';
-        balanceBadge.style.background = '#142F2B';
-        balanceBadge.style.color = '#76D1AE';
-      }
-      checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (0.00 TRY)';
-      toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: 0.00 TRY — e-Arşiv #GIB2026000491).', 'success');
+      var cds = checkoutBtn.dataset || {};
+      postJson('/api/superapp/express-checkout', {
+        reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
+        roomNumber: cds.roomNumber || 'Thermal Suite 402',
+        guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
+        paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
+        requestEArsivInvoice: true
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
+        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+        if (balanceBadge) {
+          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+          balanceBadge.style.background = '#142F2B';
+          balanceBadge.style.color = '#76D1AE';
+        }
+        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+        if (totalValueEl) {
+          totalValueEl.textContent = remBal + ' TRY';
+        }
+        checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
+        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #GIB2026000491).', 'success');
+      });
       return;
     }
 
@@ -2726,6 +2881,17 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 11B. Context-Aware Client Filter Pill Handler (.filter-pill, [data-action="filter-campus-block"], [data-filter-block], [data-filter-status])
+    var filterPillBtn = target.closest(
+      '.filter-pill, [data-action="filter-campus-block"], [data-filter-block], [data-filter-status]'
+    );
+    if (filterPillBtn) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      applyClientFilterPill(filterPillBtn);
+      return;
+    }
+
     // 12. Universal Fallback for any [data-has-onclick="true"], [data-action], or .btn (excluding navigation links & form submit buttons)
     var genericBtn = target.closest('[data-has-onclick="true"], [data-action], button.btn');
     if (genericBtn) {
@@ -2750,6 +2916,7 @@ export function getHospitalityInteractiveClientScript(
       }).then(function(res) {
         if (res.ok) {
           toast(screenCode + ' Action Executed', label + ' completed via Edge RPC.', 'success');
+          refreshLiveStateInDom();
         } else {
           toast(screenCode + ' Command Dispatched', label + ' executed.', 'info');
         }
@@ -2814,7 +2981,9 @@ export function getHospitalityInteractiveClientScript(
     openFolioPaymentModal: openFolioPaymentModal,
     openFolioVoidRebateModal: openFolioVoidRebateModal,
     openLookToBookModal: openLookToBookModal,
-    openGroupRoomingImportModal: openGroupRoomingImportModal
+    openGroupRoomingImportModal: openGroupRoomingImportModal,
+    applyClientFilterPill: applyClientFilterPill,
+    refreshLiveStateInDom: refreshLiveStateInDom
   };
 
   window.PanopteshUI = PanopteshUI;
