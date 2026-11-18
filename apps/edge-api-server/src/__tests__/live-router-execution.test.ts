@@ -644,4 +644,138 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(modelsSrc).not.toMatch(/LightGBM|OR-Tools CP-SAT|bge-m3/);
     expect(HOSPITALITY_AI_MODEL_CATALOGUE.length).toBe(20);
   });
+
+  // ===========================================================================
+  // 9. Wave 66-A: Server-Backed Tape Chart Date-Horizon API, Look-to-Book Quote & Group Rooming Importer
+  // ===========================================================================
+  it('9. Serves multi-booking date-shifted tape-chart-grid, 8-step look-to-book availability quote, and 3-guest group rooming list import', async () => {
+    const gateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+
+    // 9a. Default horizon (2026-07-14, 10 days) -> Unit 101 has 2 non-overlapping bookings
+    const gridDefault = await gateway.handleRequest({
+      method: 'GET',
+      path: '/api/pms/tape-chart-grid?startDate=2026-07-14&days=10',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(gridDefault.status).toBe(200);
+    const defaultBody = gridDefault.body as Record<string, any>;
+    expect(defaultBody.ok).toBe(true);
+    expect(defaultBody.dateColumns.length).toBe(10);
+    const row101Default = defaultBody.rows.find((r: any) => r.unitCode === '101');
+    expect(row101Default).toBeDefined();
+    expect(row101Default.bookings.length).toBeGreaterThanOrEqual(2);
+    expect(row101Default.bookings[0]).toMatchObject({
+      resId: 'RES-NRV-EARLY-101',
+      startCol: 0,
+      spanCols: 1,
+    });
+    expect(row101Default.bookings[1]).toMatchObject({
+      resId: 'RES-NRV-ARRIVAL-01',
+      startCol: 1,
+      spanCols: 4,
+    });
+
+    // 9b. Panned horizon (2026-07-16, 10 days) -> RES-NRV-ARRIVAL-01 shifts to startCol=0, spanCols=3
+    const gridShifted = await gateway.handleRequest({
+      method: 'GET',
+      path: '/api/pms/tape-chart-grid?startDate=2026-07-16&days=10',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(gridShifted.status).toBe(200);
+    const shiftedBody = gridShifted.body as Record<string, any>;
+    const row101Shifted = shiftedBody.rows.find((r: any) => r.unitCode === '101');
+    expect(row101Shifted.bookings.length).toBe(1);
+    expect(row101Shifted.bookings[0]).toMatchObject({
+      resId: 'RES-NRV-ARRIVAL-01',
+      startCol: 0,
+      spanCols: 3,
+    });
+
+    // 9c. Future horizon (2026-08-01, 10 days) -> 0 bars for July bookings
+    const gridAugust = await gateway.handleRequest({
+      method: 'GET',
+      path: '/api/pms/tape-chart-grid?startDate=2026-08-01&days=10',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(gridAugust.status).toBe(200);
+    const augustBody = gridAugust.body as Record<string, any>;
+    const row101August = augustBody.rows.find((r: any) => r.unitCode === '101');
+    expect(row101August.bookings.length).toBe(0);
+
+    // 9d. Look-to-Book Availability Quote & Instant Booking
+    const ltbRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/look-to-book-quote',
+      headers: { 'x-tenant-id': tenantId },
+      body: {
+        checkInDate: '2026-07-20',
+        checkOutDate: '2026-07-23',
+        adults: 2,
+        childAgesMonths: [18, 96],
+        roomCategory: 'STD_ROOM_A',
+        guestName: 'Prof. Dr. Hakan Demir',
+        bookNow: true,
+      },
+    });
+    expect(ltbRes.status).toBe(200);
+    const ltbBody = ltbRes.body as Record<string, any>;
+    expect(ltbBody.ok).toBe(true);
+    expect(ltbBody.availableUnitCount).toBeGreaterThan(0);
+    expect(ltbBody.quote.netMatrahTry).toBe('21825.00');
+    expect(ltbBody.quote.konaklamaTax2PctTry).toBe('436.50');
+    expect(ltbBody.quote.kdv10PctTry).toBe('2182.50');
+    expect(ltbBody.quote.totalPayableTry).toBe('24444.00');
+    expect(ltbBody.bookedReservationId).toBeTruthy();
+
+    // 9e. Group Rooming List Import with 3 guests
+    const groupRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/group-rooming-import',
+      headers: { 'x-tenant-id': tenantId },
+      body: {
+        groupCode: 'GRP-TUI-77',
+        agencyName: 'TUI Türkiye MICE',
+        rows: [
+          {
+            guestName: 'Klaus Weber',
+            unitNumber: '204',
+            checkInDate: '2026-07-20',
+            checkOutDate: '2026-07-23',
+            rateTry: '4500.00',
+            tcknOrPassport: 'DE11223344',
+          },
+          {
+            guestName: 'Sabine Müller',
+            unitNumber: '205',
+            checkInDate: '2026-07-20',
+            checkOutDate: '2026-07-23',
+            rateTry: '4500.00',
+            tcknOrPassport: 'DE55667788',
+          },
+          {
+            guestName: 'Lukas Hoffmann',
+            unitNumber: '2204',
+            checkInDate: '2026-07-20',
+            checkOutDate: '2026-07-23',
+            rateTry: '5200.00',
+            tcknOrPassport: 'DE99001122',
+          },
+        ],
+      },
+    });
+    expect(groupRes.status).toBe(200);
+    const groupBody = groupRes.body as Record<string, any>;
+    expect(groupBody.ok).toBe(true);
+    expect(groupBody.importedCount).toBe(3);
+    expect(groupBody.reservationIds).toEqual([
+      'RES-GRP-TUI-77-01',
+      'RES-GRP-TUI-77-02',
+      'RES-GRP-TUI-77-03',
+    ]);
+
+    const state = getTenantRouterState(tenantId);
+    expect(state.liveReservations.has('RES-GRP-TUI-77-01')).toBe(true);
+    expect(state.liveReservations.has('RES-GRP-TUI-77-02')).toBe(true);
+    expect(state.liveReservations.has('RES-GRP-TUI-77-03')).toBe(true);
+  });
 });

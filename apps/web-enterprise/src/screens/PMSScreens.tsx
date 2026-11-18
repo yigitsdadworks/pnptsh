@@ -389,7 +389,55 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     { date: '2026-07-23', label: 'Jul 23 Thu', occPct: '95%' },
   ];
 
-  // Canonical + live timeline rows for the 2D Blokaj Matrix
+  // Canonical + live timeline rows for the 2D Blokaj Matrix (supports multiple non-overlapping bookings per room row)
+  const horizonStartIso = stayDateColumns[0]?.date ?? '2026-07-14';
+  const horizonDaysCount = stayDateColumns.length;
+  const diffDaysShort = (fromIso: string, toIso: string): number => {
+    const s = new Date(`${fromIso}T00:00:00Z`).getTime();
+    const e = new Date(`${toIso}T00:00:00Z`).getTime();
+    if (isNaN(s) || isNaN(e)) return 0;
+    return ((e - s) / 86400000) | 0;
+  };
+  const computeSpanOnHorizon = (
+    ciDate: string,
+    coDate: string,
+    fallbackStart = 1,
+    fallbackSpan = 4,
+  ): { startCol: number; spanCols: number } => {
+    const rawStart = diffDaysShort(horizonStartIso, ciDate);
+    const rawEnd = diffDaysShort(horizonStartIso, coDate);
+    if (rawEnd <= 0 || rawStart >= horizonDaysCount) {
+      return { startCol: fallbackStart, spanCols: fallbackSpan };
+    }
+    const startCol = rawStart < 0 ? 0 : rawStart;
+    const endCol = rawEnd > horizonDaysCount ? horizonDaysCount : rawEnd;
+    const spanCols = endCol - startCol;
+    return spanCols > 0
+      ? { startCol, spanCols }
+      : { startCol: fallbackStart, spanCols: fallbackSpan };
+  };
+
+  interface TapeChartBookingSpan {
+    resId: string;
+    guestName: string;
+    checkInDate: string;
+    checkOutDate: string;
+    statusClass: string;
+    barLabel: string;
+    metaLabel: string;
+    startCol: number;
+    spanCols: number;
+  }
+
+  const primary101ResId =
+    (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01';
+  const primary102ResId =
+    (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002';
+  const primary201ResId =
+    (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201';
+  const primary301ResId =
+    (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301';
+
   const blokajTimelineRows: Array<{
     unitCode: string;
     unitType: string;
@@ -405,6 +453,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     metaLabel: string;
     startCol: number;
     spanCols: number;
+    bookings: Array<TapeChartBookingSpan>;
   }> = [
     {
       unitCode: '101',
@@ -412,7 +461,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       buildingBlock: 'Block A1',
       foStatus: rooms.find((r) => r.unitCode === '101')?.foStatus ?? 'VACANT',
       hkCondition: rooms.find((r) => r.unitCode === '101')?.hkCondition ?? 'INSPECTED',
-      resId: (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01',
+      resId: primary101ResId,
       guestName: 'Prof. Dr. İrem Çelik',
       checkInDate: '2026-07-15',
       checkOutDate: '2026-07-19',
@@ -421,6 +470,30 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: '2A · Thermal FB+ · 4,850 TRY',
       startCol: 1,
       spanCols: 4,
+      bookings: [
+        {
+          resId: 'RES-NRV-EARLY-101',
+          guestName: 'Amb. Selim Arslan',
+          checkInDate: '2026-07-14',
+          checkOutDate: '2026-07-15',
+          statusClass: 'status-checked-in',
+          barLabel: 'Amb. Selim Arslan · Early Stay (RES-NRV-EARLY-101)',
+          metaLabel: '2A · Early Stay · 4,850 TRY',
+          startCol: 0,
+          spanCols: 1,
+        },
+        {
+          resId: primary101ResId,
+          guestName: 'Prof. Dr. İrem Çelik',
+          checkInDate: '2026-07-15',
+          checkOutDate: '2026-07-19',
+          statusClass: 'status-checked-in',
+          barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
+          metaLabel: '2A · Thermal FB+ · 4,850 TRY',
+          startCol: 1,
+          spanCols: 4,
+        },
+      ],
     },
     {
       unitCode: '102',
@@ -428,7 +501,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       buildingBlock: 'Block A1',
       foStatus: rooms.find((r) => r.unitCode === '102')?.foStatus ?? 'VACANT',
       hkCondition: rooms.find((r) => r.unitCode === '102')?.hkCondition ?? 'INSPECTED',
-      resId: (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002',
+      resId: primary102ResId,
       guestName: 'Dr. Selin Kaya',
       checkInDate: '2026-07-16',
       checkOutDate: '2026-07-20',
@@ -437,6 +510,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: '1A · Cure HB · 3,600 TRY',
       startCol: 2,
       spanCols: 4,
+      bookings: [
+        {
+          resId: primary102ResId,
+          guestName: 'Dr. Selin Kaya',
+          checkInDate: '2026-07-16',
+          checkOutDate: '2026-07-20',
+          statusClass: 'status-confirmed',
+          barLabel: 'Dr. Selin Kaya · RES-1002',
+          metaLabel: '1A · Cure HB · 3,600 TRY',
+          startCol: 2,
+          spanCols: 4,
+        },
+      ],
     },
     {
       unitCode: '103',
@@ -453,6 +539,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: '2A · Allotment FB+ · Paid',
       startCol: 0,
       spanCols: 5,
+      bookings: [
+        {
+          resId: 'RES-NRV-ETS-B2B-01',
+          guestName: 'TUI Allure Group',
+          checkInDate: '2026-07-14',
+          checkOutDate: '2026-07-19',
+          statusClass: 'status-checked-in',
+          barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
+          metaLabel: '2A · Allotment FB+ · Paid',
+          startCol: 0,
+          spanCols: 5,
+        },
+      ],
     },
     {
       unitCode: '201',
@@ -460,7 +559,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       buildingBlock: 'Block A2',
       foStatus: rooms.find((r) => r.unitCode === '201')?.foStatus ?? 'OCCUPIED_STAYOVER',
       hkCondition: rooms.find((r) => r.unitCode === '201')?.hkCondition ?? 'CLEAN',
-      resId: (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201',
+      resId: primary201ResId,
       guestName: 'Amb. Kerem Soylu VIP',
       checkInDate: '2026-07-14',
       checkOutDate: '2026-07-20',
@@ -469,6 +568,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: 'VIP · 2A 1C · Paid',
       startCol: 0,
       spanCols: 6,
+      bookings: [
+        {
+          resId: primary201ResId,
+          guestName: 'Amb. Kerem Soylu VIP',
+          checkInDate: '2026-07-14',
+          checkOutDate: '2026-07-20',
+          statusClass: 'status-checked-in',
+          barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
+          metaLabel: 'VIP · 2A 1C · Paid',
+          startCol: 0,
+          spanCols: 6,
+        },
+      ],
     },
     {
       unitCode: '202',
@@ -485,6 +597,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: 'DAG Coupled · Auto-Blocked',
       startCol: 0,
       spanCols: 6,
+      bookings: [
+        {
+          resId: 'DAG-LOCK-201-202',
+          guestName: 'Locked by Parent 201 (DAG Coupled)',
+          checkInDate: '2026-07-14',
+          checkOutDate: '2026-07-20',
+          statusClass: 'status-checked-in',
+          barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
+          metaLabel: 'DAG Coupled · Auto-Blocked',
+          startCol: 0,
+          spanCols: 6,
+        },
+      ],
     },
     {
       unitCode: '301',
@@ -492,7 +617,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       buildingBlock: 'Block B1',
       foStatus: rooms.find((r) => r.unitCode === '301')?.foStatus ?? 'VACANT',
       hkCondition: rooms.find((r) => r.unitCode === '301')?.hkCondition ?? 'OUT_OF_ORDER',
-      resId: (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301',
+      resId: primary301ResId,
       guestName: 'Tapu Owner P28 · Aydin Family',
       checkInDate: '2026-07-15',
       checkOutDate: '2026-07-22',
@@ -501,6 +626,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: 'Owner Period P28 · Dues Paid',
       startCol: 1,
       spanCols: 7,
+      bookings: [
+        {
+          resId: primary301ResId,
+          guestName: 'Tapu Owner P28 · Aydin Family',
+          checkInDate: '2026-07-15',
+          checkOutDate: '2026-07-22',
+          statusClass: 'status-confirmed',
+          barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
+          metaLabel: 'Owner Period P28 · Dues Paid',
+          startCol: 1,
+          spanCols: 7,
+        },
+      ],
     },
     {
       unitCode: '302',
@@ -517,6 +655,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: 'Owner Period P28 · In-House',
       startCol: 0,
       spanCols: 7,
+      bookings: [
+        {
+          resId: 'RES-DEVREMULK-302',
+          guestName: 'Tapu Owner P28 · Demirtaş Family',
+          checkInDate: '2026-07-14',
+          checkOutDate: '2026-07-21',
+          statusClass: 'status-checked-in',
+          barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
+          metaLabel: 'Owner Period P28 · In-House',
+          startCol: 0,
+          spanCols: 7,
+        },
+      ],
     },
     {
       unitCode: '401',
@@ -533,6 +684,19 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
       startCol: 2,
       spanCols: 5,
+      bookings: [
+        {
+          resId: 'RES-VIP-401',
+          guestName: 'Dr. Selin Kaya VIP',
+          checkInDate: '2026-07-16',
+          checkOutDate: '2026-07-21',
+          statusClass: 'status-confirmed',
+          barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
+          metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
+          startCol: 2,
+          spanCols: 5,
+        },
+      ],
     },
   ];
 
@@ -542,12 +706,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     if (!seenTimelineUnits.has(r.unitCode)) {
       seenTimelineUnits.add(r.unitCode);
       const liveResId = (r as any).liveReservationId ?? `RES-UNIT-${r.unitCode}`;
-      blokajTimelineRows.push({
-        unitCode: r.unitCode,
-        unitType: r.unitType,
-        buildingBlock: r.buildingBlock,
-        foStatus: r.foStatus,
-        hkCondition: r.hkCondition,
+      const defaultBooking: TapeChartBookingSpan = {
         resId: liveResId,
         guestName: `In-House / Reserved (${r.unitCode})`,
         checkInDate: '2026-07-15',
@@ -557,6 +716,15 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         metaLabel: '2A · Thermal FB+ · 4,850 TRY',
         startCol: 1,
         spanCols: 4,
+      };
+      blokajTimelineRows.push({
+        unitCode: r.unitCode,
+        unitType: r.unitType,
+        buildingBlock: r.buildingBlock,
+        foStatus: r.foStatus,
+        hkCondition: r.hkCondition,
+        ...defaultBooking,
+        bookings: [defaultBooking],
       });
     }
   }
@@ -572,11 +740,15 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     const coDate = String(res['checkOutDate'] ?? res['departureDate'] ?? '2026-07-19');
 
     if (normUnit) {
-      // Check if an existing row in blokajTimelineRows had this resId on a different unit
+      // Remove resId from any previous unit row if it was moved to a different unit
       for (const row of blokajTimelineRows) {
-        if (row.resId === resId && row.unitCode !== normUnit && row.unitCode !== rawAssigned) {
-          row.resId = `RES-UNIT-${row.unitCode}`;
-          row.barLabel = `Vacant / Ready (${row.unitCode})`;
+        if (row.unitCode !== normUnit && row.unitCode !== rawAssigned) {
+          row.bookings = row.bookings.filter((b) => b.resId !== resId);
+          if (row.resId === resId) {
+            const remaining = row.bookings[0];
+            row.resId = remaining?.resId ?? `RES-UNIT-${row.unitCode}`;
+            row.barLabel = remaining?.barLabel ?? `Vacant / Ready (${row.unitCode})`;
+          }
         }
       }
 
@@ -589,12 +761,48 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         (resId === 'RES-902' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-902')) ||
         (resId === 'RES-INIT-001' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-INIT-001'));
 
+      const { startCol: computedStartCol, spanCols: computedSpanCols } = computeSpanOnHorizon(
+        ciDate,
+        coDate,
+        1,
+        4,
+      );
+      const newBookingSpan: TapeChartBookingSpan = {
+        resId,
+        guestName: guestFull,
+        checkInDate: ciDate,
+        checkOutDate: coDate,
+        statusClass: 'status-confirmed',
+        barLabel: `${guestFull} · ${resId}`,
+        metaLabel: '2A · Confirmed Arrival · 4,850 TRY',
+        startCol: computedStartCol,
+        spanCols: computedSpanCols,
+      };
+
       if (targetRow && !isDefaultSeedUnmoved) {
+        const existingIdx = targetRow.bookings.findIndex((b) => b.resId === resId);
+        if (existingIdx >= 0) {
+          targetRow.bookings[existingIdx] = newBookingSpan;
+        } else {
+          // Preserve non-overlapping bookings on the same room row; remove only overlapping placeholder bookings
+          targetRow.bookings = targetRow.bookings.filter((b) => {
+            const isOverlapping =
+              b.startCol < newBookingSpan.startCol + newBookingSpan.spanCols &&
+              newBookingSpan.startCol < b.startCol + b.spanCols;
+            if (!isOverlapping) return true;
+            // Keep canonical early stay on 101 if non-overlapping; replace overlapping placeholder
+            return false;
+          });
+          targetRow.bookings.push(newBookingSpan);
+          targetRow.bookings.sort((a, b) => a.startCol - b.startCol);
+        }
         targetRow.resId = resId;
         targetRow.guestName = guestFull;
         targetRow.checkInDate = ciDate;
         targetRow.checkOutDate = coDate;
         targetRow.barLabel = `${guestFull} · ${resId}`;
+        targetRow.startCol = newBookingSpan.startCol;
+        targetRow.spanCols = newBookingSpan.spanCols;
       } else if (!targetRow && !blokajTimelineRows.some((row) => row.resId === resId)) {
         blokajTimelineRows.push({
           unitCode: normUnit || rawAssigned || '101',
@@ -602,15 +810,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           buildingBlock: 'Live CRS Block',
           foStatus: 'DUE_IN',
           hkCondition: 'INSPECTED',
-          resId,
-          guestName: guestFull,
-          checkInDate: ciDate,
-          checkOutDate: coDate,
-          statusClass: 'status-confirmed',
-          barLabel: `${guestFull} · ${resId}`,
-          metaLabel: '2A · Confirmed Arrival · 4,850 TRY',
-          startCol: 1,
-          spanCols: 4,
+          ...newBookingSpan,
+          bookings: [newBookingSpan],
         });
       }
     }
@@ -665,6 +866,61 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             >
               Edit Guest Profile &amp; Sharers
             </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-action="open-look-to-book-modal"
+              data-testid="pms-look-to-book-btn"
+            >
+              + Look-to-Book Quote (Rezervasyon Kartı)
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-action="open-group-rooming-modal"
+              data-testid="pms-group-rooming-import-btn"
+            >
+              Group Rooming List Import
+            </button>
+          </div>
+
+          {/* Unified ElektraWeb-Style Look-to-Book Availability & Group Rooming Importer Bar */}
+          <div
+            data-testid="pms-look-to-book-panel"
+            className="pms-look-to-book-panel flex flex-wrap items-center justify-between gap-2 p-2.5 my-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-100">
+                Rezervasyon Kartı &amp; Look-to-Book Availability Engine:
+              </span>
+              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
+                Lock-Off DAG Free: {inspectedReadyCount} Ready Units
+              </span>
+              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
+                8-Step Tax Quote: 4,850.00 TRY Matrah + 2% KV + 10% KDV = 5,432.00 TRY
+              </span>
+              <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
+                Child Cohort (0–215m): Active
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-primary btn-xs"
+                data-action="open-look-to-book-modal"
+                data-testid="pms-01-open-look-to-book-btn"
+              >
+                Search Availability &amp; Instant Book
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                data-action="open-group-rooming-modal"
+                data-testid="pms-01-open-group-import-btn"
+              >
+                Bulk Group Rooming Import (B2B/MICE)
+              </button>
+            </div>
           </div>
 
           {/* Live Synchronizer Telemetry */}
@@ -715,98 +971,84 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                 <tr>
                   <th className="sticky-unit-col tape-unit-sticky-col">Unit · Block · Type · FO×HK</th>
                   {stayDateColumns.map((col, idx) => (
-                    <th key={idx} className="stay-date-col">
+                    <th
+                      key={idx}
+                      className="stay-date-col tape-date-header-cell"
+                      data-date={col.date}
+                      data-base-date={col.date}
+                    >
                       <div className="stay-date-label">{col.label}</div>
                       <span className="stay-occ-badge">{col.occPct}</span>
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {blokajTimelineRows.map((row, rIdx) => (
-                  <tr
-                    key={`${row.unitCode}-${row.resId}-${rIdx}`}
-                    data-testid={`timeline-row-${row.unitCode}`}
-                    data-unit-row={row.unitCode}
-                    className="h-[34px]"
-                  >
-                    <td
-                      className="sticky-unit-col tape-unit-sticky-col unit-card py-1 px-2"
-                      data-action="open-room-modal"
-                      data-room-number={row.unitCode}
-                      data-guest-name={row.guestName}
-                      data-reservation-id={row.resId}
-                      data-fo-status={row.foStatus}
-                      data-hk-status={row.hkCondition}
-                    >
-                      <div className="unit-col-top leading-tight">
-                        <strong className="unit-code-label">#{row.unitCode}</strong>
-                        <span className="text-slate-500">{' · '}</span>
-                        <span className="unit-block-tag">{row.buildingBlock}</span>
-                      </div>
-                      <div className="unit-type-sub text-[11px] leading-tight">
-                        {row.unitType} · <span className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</span>
-                      </div>
-                    </td>
-                    {stayDateColumns.map((col, cIdx) => {
-                      if (cIdx === row.startCol) {
-                        return (
-                          <td
-                            key={cIdx}
-                            colSpan={row.spanCols}
-                            className="tape-bar-cell tape-drop-cell py-1"
-                            data-drop-unit={row.unitCode}
-                            data-drop-date={col.date}
+              <tbody data-testid="pms-01-blokaj-tbody">
+                {blokajTimelineRows.map((row, rIdx) => {
+                  const rowCells: VNode[] = [];
+                  for (let cIdx = 0; cIdx < stayDateColumns.length; cIdx += 1) {
+                    const col = stayDateColumns[cIdx]!;
+                    const bookingAtCol = row.bookings.find((b) => b.startCol === cIdx);
+                    if (bookingAtCol) {
+                      const effectiveSpan =
+                        cIdx + bookingAtCol.spanCols > stayDateColumns.length
+                          ? stayDateColumns.length - cIdx
+                          : bookingAtCol.spanCols;
+                      rowCells.push(
+                        <td
+                          key={cIdx}
+                          colSpan={effectiveSpan}
+                          className="tape-bar-cell tape-drop-cell py-1"
+                          data-drop-unit={row.unitCode}
+                          data-drop-date={col.date}
+                        >
+                          <div
+                            className={`tape-res-bar ${bookingAtCol.statusClass}`}
+                            draggable="true"
+                            data-draggable-res="true"
+                            data-res-id={bookingAtCol.resId}
+                            data-unit-id={row.unitCode}
+                            data-guest={bookingAtCol.guestName}
+                            data-checkin={bookingAtCol.checkInDate}
+                            data-checkout={bookingAtCol.checkOutDate}
+                            data-testid={`tape-res-bar-${row.unitCode}-${bookingAtCol.resId}`}
+                            data-action="open-room-modal"
+                            data-room-number={row.unitCode}
+                            data-guest-name={bookingAtCol.guestName}
+                            data-reservation-id={bookingAtCol.resId}
+                            data-fo-status={row.foStatus}
+                            data-hk-status={row.hkCondition}
                           >
-                            <div
-                              className={`tape-res-bar ${row.statusClass}`}
-                              draggable="true"
-                              data-draggable-res="true"
-                              data-res-id={row.resId}
+                            <button
+                              type="button"
+                              className="res-resize-handle res-resize-minus px-1 text-[10px] font-mono"
+                              data-action="resize-stay-minus"
+                              data-res-id={bookingAtCol.resId}
                               data-unit-id={row.unitCode}
-                              data-guest={row.guestName}
-                              data-checkin={row.checkInDate}
-                              data-checkout={row.checkOutDate}
-                              data-testid={`tape-res-bar-${row.unitCode}-${row.resId}`}
-                              data-action="open-room-modal"
-                              data-room-number={row.unitCode}
-                              data-guest-name={row.guestName}
-                              data-reservation-id={row.resId}
-                              data-fo-status={row.foStatus}
-                              data-hk-status={row.hkCondition}
+                              data-checkin={bookingAtCol.checkInDate}
+                              data-checkout={bookingAtCol.checkOutDate}
                             >
-                              <button
-                                type="button"
-                                className="res-resize-handle res-resize-minus px-1 text-[10px] font-mono"
-                                data-action="resize-stay-minus"
-                                data-res-id={row.resId}
-                                data-unit-id={row.unitCode}
-                                data-checkin={row.checkInDate}
-                                data-checkout={row.checkOutDate}
-                              >
-                                -1d
-                              </button>
-                              <span className="res-bar-title">{row.barLabel}</span>
-                              <span className="res-bar-meta">{row.metaLabel}</span>
-                              <button
-                                type="button"
-                                className="res-resize-handle res-resize-plus px-1 text-[10px] font-mono"
-                                data-action="resize-stay-plus"
-                                data-res-id={row.resId}
-                                data-unit-id={row.unitCode}
-                                data-checkin={row.checkInDate}
-                                data-checkout={row.checkOutDate}
-                              >
-                                +1d
-                              </button>
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (cIdx > row.startCol && cIdx < row.startCol + row.spanCols) {
-                        return null;
-                      }
-                      return (
+                              -1d
+                            </button>
+                            <span className="res-bar-title">{bookingAtCol.barLabel}</span>
+                            <span className="res-bar-meta">{bookingAtCol.metaLabel}</span>
+                            <button
+                              type="button"
+                              className="res-resize-handle res-resize-plus px-1 text-[10px] font-mono"
+                              data-action="resize-stay-plus"
+                              data-res-id={bookingAtCol.resId}
+                              data-unit-id={row.unitCode}
+                              data-checkin={bookingAtCol.checkInDate}
+                              data-checkout={bookingAtCol.checkOutDate}
+                            >
+                              +1d
+                            </button>
+                          </div>
+                        </td>,
+                      );
+                      cIdx += effectiveSpan - 1;
+                    } else {
+                      rowCells.push(
                         <td
                           key={cIdx}
                           className="tape-empty-slot tape-drop-cell"
@@ -820,11 +1062,40 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                           data-hk-status={row.hkCondition}
                         >
                           <span className="slot-avail-dot">·</span>
-                        </td>
+                        </td>,
                       );
-                    })}
-                  </tr>
-                ))}
+                    }
+                  }
+
+                  return (
+                    <tr
+                      key={`${row.unitCode}-${row.resId}-${rIdx}`}
+                      data-testid={`timeline-row-${row.unitCode}`}
+                      data-unit-row={row.unitCode}
+                      className="h-[34px]"
+                    >
+                      <td
+                        className="sticky-unit-col tape-unit-sticky-col unit-card py-1 px-2"
+                        data-action="open-room-modal"
+                        data-room-number={row.unitCode}
+                        data-guest-name={row.guestName}
+                        data-reservation-id={row.resId}
+                        data-fo-status={row.foStatus}
+                        data-hk-status={row.hkCondition}
+                      >
+                        <div className="unit-col-top leading-tight">
+                          <strong className="unit-code-label">#{row.unitCode}</strong>
+                          <span className="text-slate-500">{' · '}</span>
+                          <span className="unit-block-tag">{row.buildingBlock}</span>
+                        </div>
+                        <div className="unit-type-sub text-[11px] leading-tight">
+                          {row.unitType} · <span className="unit-fo-hk-mini">{row.foStatus} × {row.hkCondition}</span>
+                        </div>
+                      </td>
+                      {rowCells}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1270,6 +1541,22 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               </button>
               <button
                 type="button"
+                data-testid="pms-look-to-book-btn"
+                data-action="open-look-to-book-modal"
+                className="btn btn-secondary btn-sm"
+              >
+                + Look-to-Book Quote
+              </button>
+              <button
+                type="button"
+                data-testid="pms-group-rooming-import-btn"
+                data-action="open-group-rooming-modal"
+                className="btn btn-secondary btn-sm"
+              >
+                Group Rooming List Import
+              </button>
+              <button
+                type="button"
                 data-testid="pms-03-assign-encode-btn"
                 data-action="complete-express-checkin"
                 data-room-number={assignedRoom}
@@ -1280,6 +1567,17 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                 Assign Room &amp; Encode Kale Key
               </button>
             </div>
+          </div>
+          <div
+            data-testid="pms-look-to-book-panel"
+            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs text-slate-300"
+          >
+            <span className="font-mono">
+              Unified ElektraWeb Rezervasyon Kartı · Look-to-Book 8-Step Tax Waterfall · Group Rooming Bulk Importer Ready
+            </span>
+            <span className="font-mono text-slate-400">
+              Active arrivals synced: {liveReservationsList.length}
+            </span>
           </div>
         </section>
       </header>

@@ -840,6 +840,16 @@ describe('Enterprise UI Components Suite', () => {
       const folioBalanceBadge2 = new MockElement('span');
       folioBalanceBadge2.setAttribute('data-window-balance', '2');
 
+      const unit101Row = new MockElement('tr');
+      unit101Row.setAttribute('data-unit-row', '101');
+      const unit101MetaCell = new MockElement('td');
+      unit101MetaCell.className = 'tape-room-meta-cell sticky-unit-col';
+      unit101MetaCell.textContent = '#101 · Lock-Off Master 2+1';
+      const unit101OldSlot = new MockElement('td');
+      unit101OldSlot.className = 'tape-empty-slot';
+      unit101Row.appendChild(unit101MetaCell);
+      unit101Row.appendChild(unit101OldSlot);
+
       const headEl = new MockElement('head');
       const bodyEl = new MockElement('body');
 
@@ -849,6 +859,50 @@ describe('Enterprise UI Components Suite', () => {
       const mockFetch = vi.fn(async (url: string, init?: { body?: string }) => {
         const parsedBody = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
         fetchCalls.push({ url, body: parsedBody });
+        if (url.startsWith('/api/pms/tape-chart-grid')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              dateColumns: [
+                { date: '2026-07-17', label: 'Jul 17 Fri' },
+                { date: '2026-07-18', label: 'Jul 18 Sat' },
+                { date: '2026-07-19', label: 'Jul 19 Sun' },
+                { date: '2026-07-20', label: 'Jul 20 Mon' },
+              ],
+              rows: [
+                {
+                  unitCode: '101',
+                  bookings: [
+                    {
+                      resId: 'RES-NRV-EARLY-101',
+                      guestName: 'Kaan Demir',
+                      checkInDate: '2026-07-17',
+                      checkOutDate: '2026-07-18',
+                      startCol: 0,
+                      spanCols: 1,
+                      statusClass: 'status-checked-in',
+                      barLabel: 'Kaan Demir · RES-NRV-EARLY-101',
+                      metaLabel: '2A · Thermal FB+',
+                    },
+                    {
+                      resId: 'RES-NRV-ARRIVAL-01',
+                      guestName: 'Prof. Dr. İrem Çelik',
+                      checkInDate: '2026-07-18',
+                      checkOutDate: '2026-07-20',
+                      startCol: 1,
+                      spanCols: 2,
+                      statusClass: 'status-confirmed',
+                      barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
+                      metaLabel: '2A · Thermal FB+',
+                    },
+                  ],
+                },
+              ],
+            }),
+          };
+        }
         if (url === '/api/pms/tape-chart-move') {
           return {
             ok: nextMoveResponse['ok'] !== false,
@@ -859,7 +913,7 @@ describe('Enterprise UI Components Suite', () => {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ ok: true, targetBalanceTry: '4,125.00 TRY' }),
+          json: async () => ({ ok: true, targetBalanceTry: '4,125.00 TRY', importedCount: 3 }),
         };
       });
 
@@ -872,6 +926,7 @@ describe('Enterprise UI Components Suite', () => {
           return bodyEl.children.find((c) => c.id === id) ?? null;
         },
         querySelector: (sel: string) => {
+          if (sel.includes('tr[data-unit-row="101"]')) return unit101Row;
           if (sel.includes('.tape-res-bar[data-res-id="RES-NRV-ARRIVAL-01"]')) return barEl;
           if (sel.includes('.tape-drop-cell[data-drop-unit="102"]')) return targetDropCell;
           if (sel === '[data-testid="tape-horizon-range-label"]') return horizonRangeLabel;
@@ -903,11 +958,26 @@ describe('Enterprise UI Components Suite', () => {
         openBadgeSwitchModal: () => unknown;
         openFolioChargeModal: (...args: unknown[]) => unknown;
         executeScreenAction: (...args: unknown[]) => Promise<unknown>;
-        moveTapeChartReservation: (opts: Record<string, unknown>) => Promise<{ ok: boolean; reason?: string; targetUnitId?: string }>;
+        moveTapeChartReservation: (opts: Record<string, unknown>) => Promise<{
+          ok: boolean;
+          reason?: string;
+          targetUnitId?: string;
+          checkInDate?: string;
+          checkOutDate?: string;
+        }>;
         resizeTapeChartStay: (resId: string, unitId: string, delta: number) => Promise<{ ok: boolean; colSpan: number }>;
-        panTapeChartDates: (delta: number) => { offsetDays: number; rangeLabel: string };
+        panTapeChartDates: (delta: number) => {
+          offsetDays: number;
+          startDate?: string;
+          endDate?: string;
+          rangeLabel: string;
+          gridFetchPromise?: Promise<unknown> | null;
+        };
+        rebuildTapeChartTimelineRowsInDom: (dateColumns: unknown[], rows: unknown[]) => number;
         openGuestProfileModal: (opts: Record<string, unknown>) => MockElement;
         openFolioSplitTransferModal: (opts: Record<string, unknown>) => MockElement;
+        openLookToBookModal: (opts?: Record<string, unknown>) => MockElement;
+        openGroupRoomingImportModal: (opts?: Record<string, unknown>) => MockElement;
       }
 
       const ui = mockWin['PanopteshUI'] as PanopteshUITestContract;
@@ -922,8 +992,11 @@ describe('Enterprise UI Components Suite', () => {
       expect(typeof ui.moveTapeChartReservation).toBe('function');
       expect(typeof ui.resizeTapeChartStay).toBe('function');
       expect(typeof ui.panTapeChartDates).toBe('function');
+      expect(typeof ui.rebuildTapeChartTimelineRowsInDom).toBe('function');
       expect(typeof ui.openGuestProfileModal).toBe('function');
       expect(typeof ui.openFolioSplitTransferModal).toBe('function');
+      expect(typeof ui.openLookToBookModal).toBe('function');
+      expect(typeof ui.openGroupRoomingImportModal).toBe('function');
 
       // 1a. Verify moveTapeChartReservation Blocked by Lock-Off / Room State
       nextMoveResponse = { ok: false, reason: 'LOCKED_BY_PARENT: Unit 202 blocked by Master 201' };
@@ -1009,6 +1082,72 @@ describe('Enterprise UI Components Suite', () => {
       expect(fetchCalls.some((c) => c.url === '/api/pms/folio-split-transfer')).toBe(true);
       expect(folioTable2.children.length).toBe(1);
       expect(folioBalanceBadge2.textContent).toBe('4,125.00 TRY');
+
+      // 4. Verify Wave 66 panTapeChartDates gridFetchPromise & DOM row rebuild with multiple bookings per row
+      expect(panRes.startDate).toBe('2026-07-17');
+      expect(panRes.gridFetchPromise).toBeDefined();
+      await panRes.gridFetchPromise;
+      expect(fetchCalls.some((c) => c.url.startsWith('/api/pms/tape-chart-grid?startDate=2026-07-17'))).toBe(true);
+      // unit101Row should keep its first meta cell and rebuild 3 date cells (col 0 span 1, col 1 span 2, col 3 empty)
+      expect(unit101Row.children[0]).toBe(unit101MetaCell);
+      expect(unit101Row.children.length).toBe(4);
+      expect(unit101Row.children[1]?.getAttribute('colspan')).toBe('1');
+      expect(unit101Row.children[1]?.children[0]?.getAttribute('data-res-id')).toBe('RES-NRV-EARLY-101');
+      expect(unit101Row.children[2]?.getAttribute('colspan')).toBe('2');
+      expect(unit101Row.children[2]?.children[0]?.getAttribute('data-res-id')).toBe('RES-NRV-ARRIVAL-01');
+      expect(unit101Row.children[3]?.className).toContain('tape-drop-cell');
+
+      // 5. Verify Wave 66 horizontal + vertical drop date calculation (targetDropDate shifts checkInDate & checkOutDate)
+      const horizMoveRes = await ui.moveTapeChartReservation({
+        reservationId: 'RES-NRV-ARRIVAL-01',
+        sourceUnitId: '101',
+        targetUnitId: '102',
+        origCheckInDate: '2026-07-15',
+        origCheckOutDate: '2026-07-19',
+        targetDropDate: '2026-07-18',
+      });
+      expect(horizMoveRes.ok).toBe(true);
+      expect(horizMoveRes.checkInDate).toBe('2026-07-18');
+      expect(horizMoveRes.checkOutDate).toBe('2026-07-22');
+      expect(barEl.getAttribute('data-checkin')).toBe('2026-07-18');
+      expect(barEl.getAttribute('data-checkout')).toBe('2026-07-22');
+
+      // 6. Verify openLookToBookModal opens modal and posts to /api/pms/look-to-book-quote
+      const ltbModal = ui.openLookToBookModal({
+        checkInDate: '2026-07-16',
+        checkOutDate: '2026-07-20',
+        adults: '2',
+        childAgesMonths: '84, 150',
+        roomCategory: 'DELUXE_THERMAL',
+        guestName: 'Doç. Dr. Hakan Yıldız',
+      });
+      expect(ltbModal).toBeDefined();
+      expect(ltbModal.innerHTML).toContain('name="checkInDate"');
+      expect(ltbModal.innerHTML).toContain('name="checkOutDate"');
+      expect(ltbModal.innerHTML).toContain('name="adults"');
+      expect(ltbModal.innerHTML).toContain('name="childAgesMonths"');
+      expect(ltbModal.innerHTML).toContain('name="roomCategory"');
+      expect(ltbModal.innerHTML).toContain('name="guestName"');
+      const ltbConfirmBtn = ltbModal.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+      expect(ltbConfirmBtn).not.toBeNull();
+      ltbConfirmBtn!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(fetchCalls.some((c) => c.url === '/api/pms/look-to-book-quote')).toBe(true);
+
+      // 7. Verify openGroupRoomingImportModal opens modal and posts to /api/pms/group-rooming-import
+      const grpModal = ui.openGroupRoomingImportModal({
+        groupCode: 'GRP-TUI-THERMAL-26',
+        agencyName: 'TUI Tantur / ETS Kurumsal',
+      });
+      expect(grpModal).toBeDefined();
+      expect(grpModal.innerHTML).toContain('name="groupCode"');
+      expect(grpModal.innerHTML).toContain('name="agencyName"');
+      expect(grpModal.innerHTML).toContain('name="roomingRowsJson"');
+      const grpConfirmBtn = grpModal.querySelector('[data-testid="panoptesh-modal-confirm-btn"]');
+      expect(grpConfirmBtn).not.toBeNull();
+      grpConfirmBtn!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(fetchCalls.some((c) => c.url === '/api/pms/group-rooming-import')).toBe(true);
     });
   });
 });

@@ -209,6 +209,30 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(movedBar).toBeDefined();
       expect(getTextContent(movedBar)).toContain('Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01');
     });
+
+    it('renders >= 2 non-overlapping .tape-res-bar bookings on the same Unit 101 row (<tr data-unit-row="101">) and Look-to-Book / Group Import bar', () => {
+      const tree = <TapeChartScreen />;
+      const html = renderToHtml(tree);
+
+      const row101 = queryByTestId(tree, 'timeline-row-101');
+      expect(row101).toBeDefined();
+      const row101Html = renderToHtml(row101!);
+      const barMatches = row101Html.match(/class="tape-res-bar/g) ?? [];
+      expect(barMatches.length).toBeGreaterThanOrEqual(2);
+
+      const earlyBar = queryByTestId(tree, 'tape-res-bar-101-RES-NRV-EARLY-101');
+      const secondBar = queryByTestId(tree, 'tape-res-bar-101-RES-NRV-ARRIVAL-01');
+      expect(earlyBar).toBeDefined();
+      expect(secondBar).toBeDefined();
+      expect(getTextContent(earlyBar)).toContain('Amb. Selim Arslan');
+      expect(getTextContent(secondBar)).toContain('Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01');
+
+      // Unified Look-to-Book & Group Rooming Importer Bar
+      expect(queryByTestId(tree, 'pms-look-to-book-panel')).toBeDefined();
+      expect(queryByTestId(tree, 'pms-look-to-book-btn')).toBeDefined();
+      expect(queryByTestId(tree, 'pms-group-rooming-import-btn')).toBeDefined();
+      expect(html).toContain('data-testid="pms-01-blokaj-tbody"');
+    });
   });
 
   // ==========================================================================

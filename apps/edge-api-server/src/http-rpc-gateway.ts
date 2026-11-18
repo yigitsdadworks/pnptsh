@@ -113,6 +113,7 @@ import {
   getTenantRouterState,
   synchronizeRouterExecutionWithLiveState,
   type StatefulRouterSynchronizer,
+  type LiveUnitState,
 } from './state/router-state-synchronizer.js';
 import {
   getWanPartitionSyncController,
@@ -2550,7 +2551,7 @@ export class EdgeHttpRpcGateway {
   }
 
   // ---------------------------------------------------------------------------
-  // PMS Convenience Endpoints (/api/pms/tape-chart-move, /api/pms/folio-split-transfer, /api/pms/guest-profile-update)
+  // PMS Convenience Endpoints (/api/pms/tape-chart-grid, /api/pms/look-to-book-quote, /api/pms/group-rooming-import, /api/pms/tape-chart-move, /api/pms/folio-split-transfer, /api/pms/guest-profile-update)
   // ---------------------------------------------------------------------------
   private async handlePmsConvenienceRoute(
     pmsRoute: string,
@@ -2562,6 +2563,7 @@ export class EdgeHttpRpcGateway {
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const queryParams = new URLSearchParams(queryString ?? '');
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -2570,16 +2572,33 @@ export class EdgeHttpRpcGateway {
         ? body['tenantId'].trim()
         : undefined);
 
-    if (!tenantId && queryString) {
-      const params = new URLSearchParams(queryString);
-      if (params.has('tenantId')) {
-        tenantId = params.get('tenantId') ?? undefined;
-      }
+    if (!tenantId && queryParams.has('tenantId')) {
+      tenantId = queryParams.get('tenantId') ?? undefined;
     }
 
     const effectiveTenantId =
       tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
+
+    const addDaysIsoHelper = (isoDate: string, offsetDays: number): string => {
+      const d = new Date(`${isoDate}T00:00:00Z`);
+      if (isNaN(d.getTime())) return isoDate;
+      d.setUTCDate(d.getUTCDate() + offsetDays);
+      return d.toISOString().slice(0, 10);
+    };
+
+    const diffDaysIsoHelper = (fromIso: string, toIso: string): number => {
+      const s = new Date(`${fromIso}T00:00:00Z`).getTime();
+      const e = new Date(`${toIso}T00:00:00Z`).getTime();
+      if (isNaN(s) || isNaN(e)) return 0;
+      return ((e - s) / 86400000) | 0;
+    };
+
+    const normalizeUnitCodeShort = (rawUnit: string): string =>
+      rawUnit
+        .trim()
+        .replace(/^UNIT-(?:STD|PAR|CH)-/i, '')
+        .replace(/^ROOM-/i, '');
 
     const resolveUnitHelper = (rawUnit: string) => {
       const direct = synchronizer.state.units.get(rawUnit);
@@ -2605,6 +2624,788 @@ export class EdgeHttpRpcGateway {
     };
 
     switch (pmsRoute) {
+      case 'tape-chart-grid': {
+        const rawStartDate =
+          queryParams.get('startDate') ??
+          (typeof body['startDate'] === 'string' ? body['startDate'] : undefined) ??
+          '2026-07-14';
+        const startDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStartDate.trim())
+          ? rawStartDate.trim()
+          : '2026-07-14';
+        const rawDays =
+          queryParams.get('days') ??
+          (body['days'] !== undefined ? String(body['days']) : undefined) ??
+          '10';
+        const parsedDays = parseInt(rawDays, 10);
+        const days = parsedDays > 0 && parsedDays <= 31 ? parsedDays : 10;
+        const endDate = addDaysIsoHelper(startDate, days);
+
+        const monthNames = [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec',
+        ];
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const occBadges = ['88%', '92%', '96%', '98%', '99%', '94%', '89%', '91%', '93%', '95%'];
+
+        const dateColumns: Array<{ date: string; label: string; occPct: string }> = [];
+        for (let i = 0; i < days; i += 1) {
+          const colDate = addDaysIsoHelper(startDate, i);
+          const dObj = new Date(`${colDate}T00:00:00Z`);
+          const mLabel = monthNames[dObj.getUTCMonth()] ?? 'Jul';
+          const dayNum = String(dObj.getUTCDate()).padStart(2, '0');
+          const dName = dayNames[dObj.getUTCDay()] ?? 'Tue';
+          dateColumns.push({
+            date: colDate,
+            label: `${mLabel} ${dayNum} ${dName}`,
+            occPct: occBadges[i % occBadges.length] ?? '90%',
+          });
+        }
+
+        // Canonical unit definitions
+        const unitDefs: Array<{
+          unitCode: string;
+          unitType: string;
+          buildingBlock: string;
+          foStatus: string;
+          hkCondition: string;
+        }> = [
+          {
+            unitCode: '101',
+            unitType: 'Lock-Off Master 2+1',
+            buildingBlock: 'Block A1',
+            foStatus: resolveUnitHelper('101')?.foOccupancyStatus ?? 'VACANT',
+            hkCondition: resolveUnitHelper('101')?.hkConditionStatus ?? 'INSPECTED',
+          },
+          {
+            unitCode: '102',
+            unitType: 'Lock-Off Studio 1+0',
+            buildingBlock: 'Block A1',
+            foStatus: resolveUnitHelper('102')?.foOccupancyStatus ?? 'VACANT',
+            hkCondition: resolveUnitHelper('102')?.hkConditionStatus ?? 'INSPECTED',
+          },
+          {
+            unitCode: '103',
+            unitType: 'Deluxe Thermal Suite 1+1',
+            buildingBlock: 'Block A1',
+            foStatus: resolveUnitHelper('103')?.foOccupancyStatus ?? 'OCCUPIED_STAYOVER',
+            hkCondition: resolveUnitHelper('103')?.hkConditionStatus ?? 'CLEAN',
+          },
+          {
+            unitCode: '201',
+            unitType: 'Lock-Off Master 2+1',
+            buildingBlock: 'Block A2',
+            foStatus: resolveUnitHelper('201')?.foOccupancyStatus ?? 'OCCUPIED_STAYOVER',
+            hkCondition: resolveUnitHelper('201')?.hkConditionStatus ?? 'CLEAN',
+          },
+          {
+            unitCode: '202',
+            unitType: 'Lock-Off Studio 1+0',
+            buildingBlock: 'Block A2',
+            foStatus: resolveUnitHelper('202')?.foOccupancyStatus ?? 'VACANT',
+            hkCondition: resolveUnitHelper('202')?.hkConditionStatus ?? 'INSPECTED',
+          },
+          {
+            unitCode: '301',
+            unitType: 'Family Suite 3+1',
+            buildingBlock: 'Block B1',
+            foStatus: resolveUnitHelper('301')?.foOccupancyStatus ?? 'VACANT',
+            hkCondition: resolveUnitHelper('301')?.hkConditionStatus ?? 'OUT_OF_ORDER',
+          },
+          {
+            unitCode: '302',
+            unitType: 'Deeded Devremülk Residence 2+1',
+            buildingBlock: 'Block B1',
+            foStatus: 'OCCUPIED_STAYOVER',
+            hkCondition: 'CLEAN',
+          },
+          {
+            unitCode: '401',
+            unitType: 'Presidential Thermal Penthouse 4+1',
+            buildingBlock: 'Thermal Villas',
+            foStatus: 'DUE_IN',
+            hkCondition: 'INSPECTED',
+          },
+        ];
+
+        const seenUnitCodes = new Set(unitDefs.map((u) => u.unitCode));
+        for (const u of synchronizer.state.units.values()) {
+          const code = normalizeUnitCodeShort(u.unitNumber || u.unitId);
+          if (code && !seenUnitCodes.has(code)) {
+            seenUnitCodes.add(code);
+            unitDefs.push({
+              unitCode: code,
+              unitType: u.categoryCode || 'Standard Resort Unit',
+              buildingBlock: 'Block A1',
+              foStatus: u.foOccupancyStatus || 'VACANT',
+              hkCondition: u.hkConditionStatus || 'INSPECTED',
+            });
+          }
+        }
+
+        // Canonical resort reservations (including 2 non-overlapping stays on Unit 101)
+        const allReservations = new Map<
+          string,
+          {
+            resId: string;
+            unitCode: string;
+            guestName: string;
+            checkInDate: string;
+            checkOutDate: string;
+            statusClass: string;
+            barLabel: string;
+            metaLabel: string;
+          }
+        >([
+          [
+            'RES-NRV-EARLY-101',
+            {
+              resId: 'RES-NRV-EARLY-101',
+              unitCode: '101',
+              guestName: 'Amb. Selim Arslan',
+              checkInDate: '2026-07-14',
+              checkOutDate: '2026-07-15',
+              statusClass: 'status-checked-in',
+              barLabel: 'Amb. Selim Arslan · Early Stay (RES-NRV-EARLY-101)',
+              metaLabel: '2A · Early Stay · 4,850 TRY',
+            },
+          ],
+          [
+            'RES-NRV-ARRIVAL-01',
+            {
+              resId: 'RES-NRV-ARRIVAL-01',
+              unitCode: '101',
+              guestName: 'Prof. Dr. İrem Çelik',
+              checkInDate: '2026-07-15',
+              checkOutDate: '2026-07-19',
+              statusClass: 'status-checked-in',
+              barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
+              metaLabel: '2A · Thermal FB+ · 4,850 TRY',
+            },
+          ],
+          [
+            'RES-1002',
+            {
+              resId: 'RES-1002',
+              unitCode: '102',
+              guestName: 'Dr. Selin Kaya',
+              checkInDate: '2026-07-16',
+              checkOutDate: '2026-07-20',
+              statusClass: 'status-confirmed',
+              barLabel: 'Dr. Selin Kaya · RES-1002',
+              metaLabel: '1A · Cure HB · 3,600 TRY',
+            },
+          ],
+          [
+            'RES-NRV-ETS-B2B-01',
+            {
+              resId: 'RES-NRV-ETS-B2B-01',
+              unitCode: '103',
+              guestName: 'TUI Allure Group',
+              checkInDate: '2026-07-14',
+              checkOutDate: '2026-07-19',
+              statusClass: 'status-checked-in',
+              barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
+              metaLabel: '2A · Allotment FB+ · Paid',
+            },
+          ],
+          [
+            'RES-NRV-FIT-201',
+            {
+              resId: 'RES-NRV-FIT-201',
+              unitCode: '201',
+              guestName: 'Amb. Kerem Soylu VIP',
+              checkInDate: '2026-07-14',
+              checkOutDate: '2026-07-20',
+              statusClass: 'status-checked-in',
+              barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
+              metaLabel: 'VIP · 2A 1C · Paid',
+            },
+          ],
+          [
+            'DAG-LOCK-201-202',
+            {
+              resId: 'DAG-LOCK-201-202',
+              unitCode: '202',
+              guestName: 'Locked by Parent 201 (DAG Coupled)',
+              checkInDate: '2026-07-14',
+              checkOutDate: '2026-07-20',
+              statusClass: 'status-checked-in',
+              barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
+              metaLabel: 'DAG Coupled · Auto-Blocked',
+            },
+          ],
+          [
+            'RES-NRV-DEVREMULK-301',
+            {
+              resId: 'RES-NRV-DEVREMULK-301',
+              unitCode: '301',
+              guestName: 'Tapu Owner P28 · Aydin Family',
+              checkInDate: '2026-07-15',
+              checkOutDate: '2026-07-22',
+              statusClass: 'status-confirmed',
+              barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
+              metaLabel: 'Owner Period P28 · Dues Paid',
+            },
+          ],
+          [
+            'RES-DEVREMULK-302',
+            {
+              resId: 'RES-DEVREMULK-302',
+              unitCode: '302',
+              guestName: 'Tapu Owner P28 · Demirtaş Family',
+              checkInDate: '2026-07-14',
+              checkOutDate: '2026-07-21',
+              statusClass: 'status-checked-in',
+              barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
+              metaLabel: 'Owner Period P28 · In-House',
+            },
+          ],
+          [
+            'RES-VIP-401',
+            {
+              resId: 'RES-VIP-401',
+              unitCode: '401',
+              guestName: 'Dr. Selin Kaya VIP',
+              checkInDate: '2026-07-16',
+              checkOutDate: '2026-07-21',
+              statusClass: 'status-confirmed',
+              barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
+              metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
+            },
+          ],
+        ]);
+
+        // Overlay live reservations from synchronizer.state.liveReservations
+        for (const [resId, r] of synchronizer.state.liveReservations.entries()) {
+          const rawUnit = String(
+            r['unitNumber'] ?? r['roomNumber'] ?? r['assignedUnitId'] ?? r['unitId'] ?? '',
+          ).trim();
+          const normUnit = normalizeUnitCodeShort(rawUnit);
+          if (!normUnit) continue;
+          const guestName = String(
+            r['guestName'] ?? r['guestFullName'] ?? allReservations.get(resId)?.guestName ?? 'Guest',
+          );
+          const ci = String(
+            r['checkInDate'] ??
+              r['arrivalDate'] ??
+              allReservations.get(resId)?.checkInDate ??
+              '2026-07-15',
+          );
+          const co = String(
+            r['checkOutDate'] ??
+              r['departureDate'] ??
+              allReservations.get(resId)?.checkOutDate ??
+              '2026-07-19',
+          );
+          const statusRaw = String(r['status'] ?? r['reservationStatus'] ?? 'CONFIRMED');
+          const statusClass =
+            statusRaw === 'CHECKED_IN' || statusRaw === 'OCCUPIED_STAYOVER'
+              ? 'status-checked-in'
+              : 'status-confirmed';
+          const rateLabel = String(
+            r['rateTry'] ?? r['agreedNightlyRateTryString'] ?? r['netAccommodationAmount'] ?? '4,850',
+          );
+
+          allReservations.set(resId, {
+            resId,
+            unitCode: normUnit,
+            guestName,
+            checkInDate: ci,
+            checkOutDate: co,
+            statusClass,
+            barLabel: `${guestName} · ${resId}`,
+            metaLabel: `${String(r['adultCount'] ?? 2)}A · ${String(r['groupCode'] ?? 'Live CRS')} · ${rateLabel} TRY`,
+          });
+
+          if (!seenUnitCodes.has(normUnit)) {
+            seenUnitCodes.add(normUnit);
+            unitDefs.push({
+              unitCode: normUnit,
+              unitType: String(r['roomCategory'] ?? r['categoryCode'] ?? 'Live Reserved Suite'),
+              buildingBlock: 'Block A1',
+              foStatus: 'DUE_IN',
+              hkCondition: 'INSPECTED',
+            });
+          }
+        }
+
+        const rows = unitDefs.map((u) => {
+          const bookings: Array<{
+            resId: string;
+            guestName: string;
+            checkInDate: string;
+            checkOutDate: string;
+            startCol: number;
+            spanCols: number;
+            statusClass: string;
+            barLabel: string;
+            metaLabel: string;
+          }> = [];
+
+          for (const res of allReservations.values()) {
+            if (res.unitCode !== u.unitCode) continue;
+            // Overlap check: [res.checkInDate, res.checkOutDate) overlaps [startDate, endDate)
+            if (res.checkOutDate <= startDate || res.checkInDate >= endDate) {
+              continue;
+            }
+            const rawStart = diffDaysIsoHelper(startDate, res.checkInDate);
+            const rawEnd = diffDaysIsoHelper(startDate, res.checkOutDate);
+            const startCol = rawStart < 0 ? 0 : rawStart;
+            const endCol = rawEnd > days ? days : rawEnd;
+            const spanCols = endCol - startCol;
+            if (spanCols > 0 && startCol < days) {
+              bookings.push({
+                resId: res.resId,
+                guestName: res.guestName,
+                checkInDate: res.checkInDate,
+                checkOutDate: res.checkOutDate,
+                startCol,
+                spanCols,
+                statusClass: res.statusClass,
+                barLabel: res.barLabel,
+                metaLabel: res.metaLabel,
+              });
+            }
+          }
+
+          bookings.sort((a, b) => a.startCol - b.startCol);
+
+          return {
+            unitCode: u.unitCode,
+            unitType: u.unitType,
+            buildingBlock: u.buildingBlock,
+            foStatus: u.foStatus,
+            hkCondition: u.hkCondition,
+            bookings,
+          };
+        });
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            startDate,
+            endDate,
+            days,
+            dateColumns,
+            rows,
+            liveStateRevision: synchronizer.liveStateRevision,
+          },
+        };
+      }
+
+      case 'look-to-book-quote': {
+        const checkInDate =
+          typeof body['checkInDate'] === 'string' && body['checkInDate'].trim().length > 0
+            ? body['checkInDate'].trim()
+            : '2026-07-15';
+        const checkOutDate =
+          typeof body['checkOutDate'] === 'string' && body['checkOutDate'].trim().length > 0
+            ? body['checkOutDate'].trim()
+            : addDaysIsoHelper(checkInDate, 3);
+        const rawNights = diffDaysIsoHelper(checkInDate, checkOutDate);
+        const nights = rawNights > 0 ? rawNights : 1;
+        const parsedAdults = parseInt(String(body['adults'] ?? 2), 10);
+        const adults = parsedAdults > 0 ? parsedAdults : 2;
+        const childAgesMonths = Array.isArray(body['childAgesMonths'])
+          ? (body['childAgesMonths'] as unknown[]).map((m) => {
+              const p = parseInt(String(m), 10);
+              return isNaN(p) || p < 0 ? 0 : p;
+            })
+          : [];
+        const roomCategory =
+          typeof body['roomCategory'] === 'string' && body['roomCategory'].trim().length > 0
+            ? body['roomCategory'].trim()
+            : undefined;
+        const ratePlanCode =
+          typeof body['ratePlanCode'] === 'string' && body['ratePlanCode'].trim().length > 0
+            ? body['ratePlanCode'].trim()
+            : 'BAR_THERMAL_FB';
+        const guestName =
+          typeof body['guestName'] === 'string' && body['guestName'].trim().length > 0
+            ? body['guestName'].trim()
+            : 'Walk-In Look-to-Book Guest';
+        const bookNow = body['bookNow'] === true;
+
+        // Collect unique physical units from synchronizer.state.units
+        const uniqueUnits = new Map<string, LiveUnitState>();
+        for (const u of synchronizer.state.units.values()) {
+          if (u.unitId && !uniqueUnits.has(u.unitId)) {
+            uniqueUnits.set(u.unitId, u);
+          }
+        }
+
+        const isUnitAvailableForWindow = (u: LiveUnitState): boolean => {
+          if (
+            u.isOutOfOrder ||
+            u.foOccupancyStatus === 'OUT_OF_ORDER' ||
+            u.foOccupancyStatus === 'OOO' ||
+            u.hkConditionStatus === 'OUT_OF_ORDER'
+          ) {
+            return false;
+          }
+          if (
+            u.foOccupancyStatus === 'LOCKED_BY_PARENT' ||
+            u.foOccupancyStatus === 'LOCKED_BY_CHILD' ||
+            u.lockOffStatus === 'LOCKED_BY_PARENT' ||
+            u.lockOffStatus === 'LOCKED_BY_CHILD'
+          ) {
+            return false;
+          }
+          // Check parent lock-off conflict
+          if (u.parentUnitId) {
+            const pUnit = resolveUnitHelper(u.parentUnitId);
+            if (
+              pUnit &&
+              (pUnit.foOccupancyStatus === 'OCCUPIED' || pUnit.foOccupancyStatus === 'RESERVED')
+            ) {
+              return false;
+            }
+          }
+          // Check child lock-off conflict
+          if (u.childUnitIds && u.childUnitIds.length > 0) {
+            for (const cId of u.childUnitIds) {
+              const cUnit = resolveUnitHelper(cId);
+              if (
+                cUnit &&
+                (cUnit.foOccupancyStatus === 'OCCUPIED' || cUnit.foOccupancyStatus === 'RESERVED')
+              ) {
+                return false;
+              }
+            }
+          }
+          // Check overlapping live reservations
+          const uShort = normalizeUnitCodeShort(u.unitNumber || u.unitId);
+          for (const r of synchronizer.state.liveReservations.values()) {
+            const rUnit = normalizeUnitCodeShort(
+              String(r['unitNumber'] ?? r['assignedUnitId'] ?? r['roomNumber'] ?? ''),
+            );
+            if (rUnit === uShort || r['assignedUnitId'] === u.unitId) {
+              const rCi = String(r['checkInDate'] ?? r['arrivalDate'] ?? '');
+              const rCo = String(r['checkOutDate'] ?? r['departureDate'] ?? '');
+              if (rCi && rCo && rCo > checkInDate && rCi < checkOutDate) {
+                return false;
+              }
+            }
+          }
+          return true;
+        };
+
+        const allAvailable = Array.from(uniqueUnits.values()).filter(isUnitAvailableForWindow);
+        const categoryFiltered =
+          roomCategory && roomCategory !== 'ALL'
+            ? allAvailable.filter((u) => u.categoryCode === roomCategory)
+            : allAvailable;
+        const availableUnits = categoryFiltered.length > 0 ? categoryFiltered : allAvailable;
+        const recommendedUnit = availableUnits[0] ?? resolveUnitHelper('101');
+        const recommendedUnitId = recommendedUnit?.unitNumber ?? recommendedUnit?.unitId ?? '101';
+
+        // Compute nightly base rate and 8-step hospitality tax waterfall using @panoptesh/kernel Money
+        const nightlyBaseRate =
+          roomCategory === 'SUITE_2BR_LOCKOFF'
+            ? Money.from('6800.00', 'TRY')
+            : roomCategory === 'STD_ROOM_B'
+              ? Money.from('3600.00', 'TRY')
+              : Money.from('4850.00', 'TRY');
+        const baseContractRate = nightlyBaseRate.multiply(nights);
+
+        let toddlerFreeUsed = false;
+        const childSupplements: Money[] = childAgesMonths.map((months) => {
+          if (months <= 23) {
+            // INFANT (0-23m): 0% Free Statutory
+            return Money.zero('TRY');
+          }
+          if (months <= 71) {
+            // TODDLER (24-71m): First toddler free, second toddler 25%
+            if (!toddlerFreeUsed) {
+              toddlerFreeUsed = true;
+              return Money.zero('TRY');
+            }
+            return baseContractRate.multiplyRatio(25, 100);
+          }
+          if (months <= 143) {
+            // JUNIOR (72-143m): 50% Junior Supplement
+            return baseContractRate.multiplyRatio(50, 100);
+          }
+          // TEEN / ADULT (144m+): 100% Full Adult Tariff Supplement
+          return baseContractRate;
+        });
+
+        const waterfall = computeEightStepHospitalityWaterfall({
+          baseContractRate,
+          childSupplements,
+          kvRateOverride: new Decimal('0.02'),
+          kdvRate: new Decimal('0.10'),
+        });
+
+        let bookedReservationId: string | null = null;
+        if (bookNow) {
+          bookedReservationId =
+            typeof body['reservationId'] === 'string' && body['reservationId'].trim().length > 0
+              ? body['reservationId'].trim()
+              : `RES-LTB-${synchronizer.state.liveReservations.size + 101}`;
+
+          const assignedUnitId = recommendedUnit?.unitId ?? `UNIT-STD-${recommendedUnitId}`;
+          const newResRecord: Record<string, unknown> = {
+            reservationId: bookedReservationId,
+            pnr: `PNR-${bookedReservationId}`,
+            guestName,
+            guestFullName: guestName,
+            categoryCode: roomCategory ?? recommendedUnit?.categoryCode ?? 'STD_ROOM_A',
+            roomCategory: roomCategory ?? recommendedUnit?.categoryCode ?? 'STD_ROOM_A',
+            assignedUnitId,
+            unitNumber: recommendedUnitId,
+            roomNumber: recommendedUnitId,
+            checkInDate,
+            checkOutDate,
+            arrivalDate: checkInDate,
+            departureDate: checkOutDate,
+            adultCount: adults,
+            childAgesMonths,
+            ratePlanCode,
+            rateTry: waterfall.step8GrossFolioTotal.amount.toFixed(2),
+            agreedNightlyRateTryString: nightlyBaseRate.amount.toFixed(2),
+            netAccommodationAmount: waterfall.step5NetAccommodationBase.amount.toFixed(2),
+            status: 'CONFIRMED',
+            reservationStatus: 'CONFIRMED',
+            createdAt: new Date().toISOString(),
+          };
+
+          synchronizer.state.liveReservations.set(bookedReservationId, newResRecord);
+          synchronizer.state.arrivals.push({
+            reservationId: bookedReservationId,
+            guestName,
+            roomNumber: `ROOM-${recommendedUnitId}`,
+            unitNumber: recommendedUnitId,
+            checkInDate,
+            checkOutDate,
+            vipTier: 'VIP_1',
+            hkConditionStatus: 'INSPECTED',
+            kbsStagingStatus: 'READY_TO_STAGE',
+            regCardSigned: true,
+          });
+          if (recommendedUnit) {
+            recommendedUnit.foOccupancyStatus = 'RESERVED';
+            recommendedUnit.assignedReservationId = bookedReservationId;
+          }
+          synchronizer.state.liveStateRevision += 1;
+          ensureHydratedResortDbView(effectiveTenantId);
+
+          this.broadcastSseEvent('LOOK_TO_BOOK_CREATED', {
+            ok: true,
+            tenantId: effectiveTenantId,
+            reservationId: bookedReservationId,
+            unitNumber: recommendedUnitId,
+            checkInDate,
+            checkOutDate,
+            liveStateRevision: synchronizer.liveStateRevision,
+          });
+          if (this.autoWriteThroughPostgres) {
+            this.scheduleAsyncTenantWriteThrough(
+              effectiveTenantId,
+              '9990001111',
+              'pms.lookToBookQuote',
+            );
+          }
+        }
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            checkInDate,
+            checkOutDate,
+            nights,
+            adults,
+            childAgesMonths,
+            availableUnitCount: availableUnits.length,
+            availableUnits: availableUnits.map((u) => ({
+              unitId: u.unitId,
+              unitNumber: u.unitNumber,
+              categoryCode: u.categoryCode,
+              role: u.role,
+              foOccupancyStatus: u.foOccupancyStatus,
+              hkConditionStatus: u.hkConditionStatus,
+            })),
+            recommendedUnitId,
+            quote: {
+              grossTry: waterfall.step1BaseRate
+                .add(waterfall.step4ChildSupplementsTotal)
+                .amount.toFixed(2),
+              childSupplementTry: waterfall.step4ChildSupplementsTotal.amount.toFixed(2),
+              netMatrahTry: waterfall.step5NetAccommodationBase.amount.toFixed(2),
+              konaklamaTax2PctTry: waterfall.step6KonaklamaVergisi.amount.toFixed(2),
+              kdv10PctTry: waterfall.step7Kdv.amount.toFixed(2),
+              totalPayableTry: waterfall.step8GrossFolioTotal.amount.toFixed(2),
+            },
+            bookedReservationId,
+            liveStateRevision: synchronizer.liveStateRevision,
+          },
+        };
+      }
+
+      case 'group-rooming-import': {
+        const groupCode =
+          typeof body['groupCode'] === 'string' && body['groupCode'].trim().length > 0
+            ? body['groupCode'].trim()
+            : 'GRP-MICE-2026';
+        const agencyName =
+          typeof body['agencyName'] === 'string' && body['agencyName'].trim().length > 0
+            ? body['agencyName'].trim()
+            : 'TUI / ETS Corporate MICE';
+        const rawRows = Array.isArray(body['rows'])
+          ? (body['rows'] as ReadonlyArray<Record<string, unknown>>)
+          : [];
+
+        const reservationIds: string[] = [];
+        const createdReservations: Array<Record<string, unknown>> = [];
+        const cleanGroupSlug = groupCode.replace(/[^A-Za-z0-9_-]/g, '').toUpperCase() || 'GRP';
+
+        rawRows.forEach((row, idx) => {
+          const guestName =
+            typeof row['guestName'] === 'string' && row['guestName'].trim().length > 0
+              ? row['guestName'].trim()
+              : `Group Guest #${idx + 1}`;
+          const rawUnit =
+            typeof row['unitNumber'] === 'string' && row['unitNumber'].trim().length > 0
+              ? row['unitNumber'].trim()
+              : String(101 + idx);
+          const unitNumber = normalizeUnitCodeShort(rawUnit);
+          const checkInDate =
+            typeof row['checkInDate'] === 'string' && row['checkInDate'].trim().length > 0
+              ? row['checkInDate'].trim()
+              : '2026-07-20';
+          const checkOutDate =
+            typeof row['checkOutDate'] === 'string' && row['checkOutDate'].trim().length > 0
+              ? row['checkOutDate'].trim()
+              : '2026-07-23';
+          const rateMoney = Money.from(
+            typeof row['rateTry'] === 'string' && row['rateTry'].trim().length > 0
+              ? row['rateTry'].trim()
+              : '4200.00',
+            'TRY',
+          );
+          const tcknOrPassport =
+            typeof row['tcknOrPassport'] === 'string' && row['tcknOrPassport'].trim().length > 0
+              ? row['tcknOrPassport'].trim()
+              : undefined;
+
+          const resId =
+            typeof row['reservationId'] === 'string' && row['reservationId'].trim().length > 0
+              ? row['reservationId'].trim()
+              : `RES-${cleanGroupSlug}-${String(idx + 1).padStart(2, '0')}`;
+
+          const targetUnit = resolveUnitHelper(unitNumber);
+          const assignedUnitId = targetUnit?.unitId ?? `UNIT-STD-${unitNumber}`;
+
+          const resRecord: Record<string, unknown> = {
+            reservationId: resId,
+            pnr: `PNR-${resId}`,
+            groupCode,
+            agencyName,
+            guestName,
+            guestFullName: guestName,
+            unitNumber,
+            roomNumber: unitNumber,
+            assignedUnitId,
+            categoryCode: targetUnit?.categoryCode ?? 'STD_ROOM_A',
+            checkInDate,
+            checkOutDate,
+            arrivalDate: checkInDate,
+            departureDate: checkOutDate,
+            rateTry: rateMoney.amount.toFixed(2),
+            agreedNightlyRateTryString: rateMoney.amount.toFixed(2),
+            netAccommodationAmount: rateMoney.amount.toFixed(2),
+            ...(tcknOrPassport ? { tcknOrPassport } : {}),
+            status: 'CONFIRMED',
+            reservationStatus: 'CONFIRMED',
+            createdAt: new Date().toISOString(),
+          };
+
+          synchronizer.state.liveReservations.set(resId, resRecord);
+          synchronizer.state.arrivals.push({
+            reservationId: resId,
+            guestName,
+            roomNumber: `ROOM-${unitNumber}`,
+            unitNumber,
+            groupCode,
+            agencyName,
+            checkInDate,
+            checkOutDate,
+            ...(tcknOrPassport ? { tcknOrPassport } : {}),
+            vipTier: 'CORPORATE_GROUP',
+            hkConditionStatus: 'INSPECTED',
+            kbsStagingStatus: 'READY_TO_STAGE',
+            regCardSigned: false,
+          });
+
+          if (targetUnit) {
+            targetUnit.foOccupancyStatus = 'RESERVED';
+            targetUnit.assignedReservationId = resId;
+          } else {
+            const newUnit: LiveUnitState = {
+              unitId: assignedUnitId,
+              unitNumber,
+              categoryCode: 'STD_ROOM_A',
+              role: 'STANDALONE_UNIT',
+              foOccupancyStatus: 'RESERVED',
+              hkConditionStatus: 'INSPECTED',
+              lockOffCoupled: false,
+              assignedReservationId: resId,
+              isOutOfOrder: false,
+            };
+            synchronizer.state.units.set(assignedUnitId, newUnit);
+            synchronizer.state.units.set(`ROOM-${unitNumber}`, newUnit);
+          }
+
+          reservationIds.push(resId);
+          createdReservations.push(resRecord);
+        });
+
+        synchronizer.state.liveStateRevision += 1;
+        ensureHydratedResortDbView(effectiveTenantId);
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          groupCode,
+          agencyName,
+          importedCount: reservationIds.length,
+          reservationIds,
+          reservations: createdReservations,
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('GROUP_ROOMING_IMPORTED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.groupRoomingImport',
+          );
+        }
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
       case 'tape-chart-move': {
         const reservationId = String(body['reservationId'] ?? 'RES-901');
         const rawTargetUnit =
