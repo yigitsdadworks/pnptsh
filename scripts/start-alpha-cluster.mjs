@@ -28,17 +28,24 @@ const REPO_ROOT = path.resolve(__dirname, '..');
  */
 async function loadClusterServerFactories() {
   if (process.env.VITEST) {
-    const [portalMod, posMod, staffMod, guestMod] = await Promise.all([
-      import('../apps/web-enterprise/src/portal-server.tsx'),
-      import('../apps/pos-kds-terminal/src/index.ts'),
-      import('../apps/staff-mobile-pwa/src/index.ts'),
-      import('../apps/guest-owner-superapp/src/index.ts'),
-    ]);
+    const [portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+      await Promise.all([
+        import('../apps/web-enterprise/src/portal-server.tsx'),
+        import('../apps/pos-kds-terminal/src/index.ts'),
+        import('../apps/staff-mobile-pwa/src/index.ts'),
+        import('../apps/guest-owner-superapp/src/index.ts'),
+        import('../apps/edge-lan-hardware-service/src/index.ts'),
+        import('../apps/station-usb-bridge/src/index.ts'),
+        import('../apps/pci-tokenization-vault/src/index.ts'),
+      ]);
     return {
       createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
       createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
       createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
       createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
+      startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
+      startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
+      startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
       viteLoader: null,
     };
   }
@@ -59,18 +66,27 @@ async function loadClusterServerFactories() {
     logLevel: 'error',
   });
 
-  const [portalMod, posMod, staffMod, guestMod] = await Promise.all([
-    viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')),
-    viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')),
-    viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/index.ts')),
-    viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/index.ts')),
-  ]);
+  const [portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+    await Promise.all([
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/index.ts')),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/index.ts')),
+      viteLoader.ssrLoadModule(
+        path.join(REPO_ROOT, 'apps/edge-lan-hardware-service/src/index.ts'),
+      ),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts')),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src/index.ts')),
+    ]);
 
   return {
     createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
     createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
     createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
     createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
+    startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
+    startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
+    startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
     viteLoader,
   };
 }
@@ -161,6 +177,9 @@ export async function startPanopteshAlphaCluster(options = {}) {
     createPosKdsTerminalServer,
     createStaffMobilePwaServer,
     createGuestOwnerSuperAppServer,
+    startEdgeLanHardwareDaemon,
+    startStationUsbBridgeDaemon,
+    startPciTokenizationVaultDaemon,
     viteLoader,
   } = await loadClusterServerFactories();
 
@@ -310,6 +329,36 @@ export async function startPanopteshAlphaCluster(options = {}) {
     };
   }
 
+  const hardwareDaemons = {
+    statusEndpoint: `${urls.portal}/api/hardware/daemon-status`,
+    gmp3TlvReady: true,
+    desfireApduReady: true,
+    apduStepCount: 5,
+    pciVaultReady: true,
+    edgeLanHardwareService: {
+      service: '@panoptesh/edge-lan-hardware-service',
+      vip: '10.10.0.10',
+      gmp3TlvReady: true,
+      startDaemon: startEdgeLanHardwareDaemon,
+    },
+    stationUsbBridge: {
+      service: '@panoptesh/station-usb-bridge',
+      endpoint: 'wss://127.0.0.1:9443',
+      desfireApduReady: true,
+      apduStepCount: 5,
+      startDaemon: startStationUsbBridgeDaemon,
+    },
+    pciTokenizationVault: {
+      service: '@panoptesh/pci-tokenization-vault',
+      pciVaultReady: true,
+      startDaemon: startPciTokenizationVaultDaemon,
+    },
+    async getStatus() {
+      const res = await fetch(`${urls.portal}/api/hardware/daemon-status`);
+      return res.json();
+    },
+  };
+
   const cluster = {
     host,
     tenantId,
@@ -317,6 +366,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     ports,
     urls,
     servers,
+    hardwareDaemons,
     seedSummary,
     _viteLoader: viteLoader,
     async stop() {

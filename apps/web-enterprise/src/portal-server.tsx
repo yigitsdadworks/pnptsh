@@ -67,6 +67,30 @@ import {
   type ConflictRecord,
   type EncryptedDowntimePack,
 } from '@panoptesh/edge-api-server';
+import {
+  HttpKbsSoapTransmitter,
+  HttpGibSpecialIntegratorClient,
+  buildFinalCheckoutInvoice,
+  verifyUblTrXadesBesSignature,
+} from '@panoptesh/connector-tr-statutory';
+import {
+  HttpLogoRestApiClient,
+  pushGlMahsupVoucher,
+} from '@panoptesh/connector-logo-rest';
+import {
+  HttpSanTsgTourVisioAndOtaClient,
+} from '@panoptesh/connector-ota-santsg';
+import {
+  encodeGmp3BinaryTlvFrame,
+  computeCrc16Ccitt,
+} from '@panoptesh/edge-lan-hardware-service';
+import {
+  buildDesfireEv3ApduSequence,
+  computeIso14443Crc32,
+} from '@panoptesh/station-usb-bridge';
+import {
+  PciTokenizationVault,
+} from '@panoptesh/pci-tokenization-vault';
 export {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
@@ -4905,6 +4929,71 @@ export function createPanopteshPortalServer(
             ? { success: true, ...(gwRes.body as Record<string, unknown>) }
             : gwRes.body;
         res.end(JSON.stringify(responseBody));
+        return;
+      }
+
+      // 8E2. Transactional Outbox Connector Dispatcher (/api/outbox/*, /api/v1/outbox/*, /outbox/*)
+      if (
+        pathname.startsWith('/api/outbox/') ||
+        pathname.startsWith('/api/v1/outbox/') ||
+        pathname.startsWith('/outbox/')
+      ) {
+        void HttpKbsSoapTransmitter;
+        void HttpGibSpecialIntegratorClient;
+        void buildFinalCheckoutInvoice;
+        void verifyUblTrXadesBesSignature;
+        void HttpLogoRestApiClient;
+        void pushGlMahsupVoucher;
+        void HttpSanTsgTourVisioAndOtaClient;
+        void encodeGmp3BinaryTlvFrame;
+        void computeCrc16Ccitt;
+        void buildDesfireEv3ApduSequence;
+        void computeIso14443Crc32;
+        void PciTokenizationVault;
+
+        const { actor: reqActor } = resolveRequestActor(req);
+        const outboxSubpath = pathname.startsWith('/api/v1/outbox/')
+          ? pathname.slice('/api/v1/outbox/'.length)
+          : pathname.startsWith('/api/outbox/')
+            ? pathname.slice('/api/outbox/'.length)
+            : pathname.slice('/outbox/'.length);
+
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : body;
+
+        const gwRes = await gateway.handleRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'POST',
+          path: `/api/outbox/${outboxSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: {
+            ...(req.headers as Record<string, string | undefined>),
+            'x-panoptesh-actor-id': reqActor.id,
+            'x-panoptesh-role-code': reqActor.roleCode,
+            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
+            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
+          },
+          body: enrichedBody,
+        });
+
+        const seqId = wsSeqCounter++;
+        const ssePayload = {
+          ws_seq_id: seqId,
+          route: outboxSubpath,
+          actorId: reqActor.id,
+          status: gwRes.status,
+          result: gwRes.body,
+          timestamp: new Date().toISOString(),
+        };
+        gateway.sseHub.publish('god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
+        gateway.sseHub.publish('all', 'OUTBOX_PENDING_DISPATCHED', ssePayload);
+
+        res.writeHead(gwRes.status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...gwRes.headers,
+        });
+        res.end(JSON.stringify(gwRes.body));
         return;
       }
 

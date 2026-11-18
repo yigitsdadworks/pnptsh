@@ -778,4 +778,56 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(state.liveReservations.has('RES-GRP-TUI-77-02')).toBe(true);
     expect(state.liveReservations.has('RES-GRP-TUI-77-03')).toBe(true);
   });
+
+  // ===========================================================================
+  // 10. Wave 70-A: Live Transactional Outbox Connector Dispatcher & Hardware/PCI Daemon Status
+  // ===========================================================================
+  it('10. Dispatches pending outbox items across KBS SOAP, GİB UBL-TR RSA-2048 XAdES-BES, Logo REST GL, and SanTSG OTA connectors and reports live hardware/PCI daemon readiness', async () => {
+    const gateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+
+    const outboxRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/outbox/dispatch-pending',
+      headers: { 'x-tenant-id': tenantId },
+      body: {},
+    });
+
+    expect(outboxRes.status).toBe(200);
+    const outboxBody = outboxRes.body as Record<string, any>;
+    expect(outboxBody.ok).toBe(true);
+    expect(outboxBody.dispatchedCount).toBeGreaterThanOrEqual(4);
+    expect(outboxBody.xadesSignatureValid).toBe(true);
+    expect(outboxBody.signatureAlgorithm).toBe('RSA-SHA256');
+    expect(Array.isArray(outboxBody.results)).toBe(true);
+
+    const connectorsUsed = new Set(outboxBody.results.map((r: any) => r.connector));
+    expect(connectorsUsed.has('HttpKbsSoapTransmitter')).toBe(true);
+    expect(connectorsUsed.has('HttpGibSpecialIntegratorClient')).toBe(true);
+    expect(connectorsUsed.has('HttpLogoRestApiClient')).toBe(true);
+    expect(connectorsUsed.has('HttpSanTsgTourVisioAndOtaClient')).toBe(true);
+
+    const state = getTenantRouterState(tenantId);
+    expect(
+      state.liveOutboxItems.every((item) => item['status'] === 'DISPATCHED_ACK_VERIFIED'),
+    ).toBe(true);
+
+    // Verify GET /api/hardware/daemon-status
+    const hwStatusRes = await gateway.handleRequest({
+      method: 'GET',
+      path: '/api/hardware/daemon-status',
+      headers: { 'x-tenant-id': tenantId },
+    });
+
+    expect(hwStatusRes.status).toBe(200);
+    const hwBody = hwStatusRes.body as Record<string, any>;
+    expect(hwBody.ok).toBe(true);
+    expect(hwBody.gmp3TlvReady).toBe(true);
+    expect(hwBody.desfireApduReady).toBe(true);
+    expect(hwBody.apduStepCount).toBe(5);
+    expect(hwBody.pciVaultReady).toBe(true);
+    expect(typeof hwBody.sampleFrameHex).toBe('string');
+    expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
+    expect(typeof hwBody.crc16).toBe('string');
+    expect(hwBody.crc16.length).toBe(4);
+  });
 });

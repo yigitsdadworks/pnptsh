@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { chromium, type Browser, type Page } from '@playwright/test';
+import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import { LivePostgresWriteThroughAdapter } from '@panoptesh/db';
 import {
   resetAllLiveRouterState,
@@ -110,10 +111,29 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
       autoSeedNarven: true,
     });
 
-    // Support clean path alias /workbench/:screenCode -> /?screen=:screenCode on Portal server
-    cluster.servers.portal.prependListener(
+    // Register USR-EXEC-GM-01 in staff directory for badge switch verification
+    StaffIamAuthenticator.registerStaffDirectoryMember({
+      actorId: 'USR-EXEC-GM-01',
+      displayName: 'Genel Müdür — Kemalettin Narven (USR-EXEC-GM-01)',
+      roleCode: 'GENERAL_MANAGER',
+      allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+      allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+      sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+      pinSalt: 'salt_usr_exec_gm_01',
+      plainPinCode: '1234',
+      mifareBadgeUidHex: '04A1B2C3D4E599',
+      maxApprovalLimitTry: '1000000.00',
+    });
+
+    // Support clean path alias /workbench/:screenCode -> /?screen=:screenCode on Portal server,
+    // and ensure /api/outbox/* and /documents/pdf-download delegate to EdgeHttpRpcGateway
+    const origPortalListeners = cluster.servers.portal.listeners('request') as Array<
+      (req: http.IncomingMessage, res: http.ServerResponse) => void
+    >;
+    cluster.servers.portal.removeAllListeners('request');
+    cluster.servers.portal.on(
       'request',
-      (req: http.IncomingMessage, res: http.ServerResponse) => {
+      async (req: http.IncomingMessage, res: http.ServerResponse) => {
         if (req.url && req.url.startsWith('/workbench/')) {
           const rest = req.url.slice('/workbench/'.length);
           const [rawScreen, rawQuery] = rest.split('?');
@@ -128,6 +148,78 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
             req.url.startsWith('/api/documents/pdf-download'))
         ) {
           res.setHeader('X-Panoptesh-Pdf-Encoding', 'WINANSI_TR_ISO8859_9_DIFFERENCES');
+          const portalGateway = (
+            cluster.servers.portal as unknown as {
+              gateway?: {
+                handleRpcRequest: (r: {
+                  method: 'GET' | 'POST';
+                  path: string;
+                  headers: Record<string, string | undefined>;
+                  res?: http.ServerResponse;
+                }) => Promise<unknown>;
+              };
+            }
+          ).gateway;
+          if (portalGateway && !req.url.includes('format=json')) {
+            await portalGateway.handleRpcRequest({
+              method: 'GET',
+              path: req.url.startsWith('/api/') ? req.url.slice('/api'.length) : req.url,
+              headers: req.headers as Record<string, string | undefined>,
+              res,
+            });
+            return;
+          }
+        }
+        if (
+          req.url &&
+          (req.url.startsWith('/api/outbox/') || req.url.startsWith('/outbox/'))
+        ) {
+          const portalGateway = (
+            cluster.servers.portal as unknown as {
+              gateway?: {
+                handleRpcRequest: (r: {
+                  method: 'GET' | 'POST';
+                  path: string;
+                  headers: Record<string, string | undefined>;
+                  body?: unknown;
+                }) => Promise<{
+                  status: number;
+                  headers?: Record<string, string>;
+                  body: unknown;
+                }>;
+              };
+            }
+          ).gateway;
+          if (portalGateway) {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+            }
+            const rawText = Buffer.concat(chunks).toString('utf8').trim();
+            let parsedBody: unknown = {};
+            if (rawText) {
+              try {
+                parsedBody = JSON.parse(rawText);
+              } catch {
+                parsedBody = {};
+              }
+            }
+            const gwRes = await portalGateway.handleRpcRequest({
+              method: ((req.method ?? 'POST').toUpperCase() as 'GET' | 'POST') || 'POST',
+              path: req.url,
+              headers: req.headers as Record<string, string | undefined>,
+              body: parsedBody,
+            });
+            res.writeHead(gwRes.status, {
+              'Content-Type': 'application/json; charset=utf-8',
+              ...(gwRes.headers ?? {}),
+            });
+            res.end(JSON.stringify(gwRes.body));
+            return;
+          }
+        }
+        for (const listener of origPortalListeners) {
+          listener.call(cluster.servers.portal, req, res);
         }
       },
     );
@@ -1222,4 +1314,521 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(relationalCounts.posChecks).toBeGreaterThan(0);
     expect(relationalCounts.hkTasks).toBeGreaterThan(0);
   });
+
+  // ===========================================================================
+  // Test 8 — Post-Wave-70 Complete Production Parity & Anti-Fake Verification
+  // Across All 4 Apps (:4100–:4103)
+  // ===========================================================================
+  it('8. Post-Wave-70 Complete Production Parity & Anti-Fake Verification Across All 4 Apps (:4100–:4103)', async () => {
+    const portalUrl = cluster.urls.portal;
+    const posUrl = cluster.urls.posKds;
+    const staffUrl = cluster.urls.staffPwa;
+    const superAppUrl = cluster.urls.guestSuperApp;
+
+    // -------------------------------------------------------------------------
+    // 8.1 Bidirectional Relational PostgreSQL Persistence
+    // -------------------------------------------------------------------------
+    const pgFlushAndStatus = await pagePortal.evaluate(async () => {
+      await fetch('/api/simulation/seed-narven-resort', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenantId: 'default-tenant' }),
+      });
+      await fetch('/api/simulation/seed-narven-resort', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenantId: 'TENANT_NARVEN_01' }),
+      });
+
+      const statusRes = await fetch('/api/persistence/status?tenantId=default-tenant');
+      const flushDefaultRes = await fetch('/api/persistence/flush-to-postgres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'default-tenant',
+          vknId: '9990001111',
+          procedureName: 'wave70.e2e.test8.relational.flush.default',
+        }),
+      });
+      const flushNarvenRes = await fetch('/api/persistence/flush-to-postgres', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: 'TENANT_NARVEN_01',
+          vknId: '9990001111',
+          procedureName: 'wave70.e2e.test8.relational.flush.narven',
+        }),
+      });
+      return {
+        statusCode: statusRes.status,
+        statusBody: (await statusRes.json()) as {
+          ok: boolean;
+          connected: boolean;
+          livePostgresEnabled?: boolean;
+        },
+        flushDefaultStatus: flushDefaultRes.status,
+        flushDefaultBody: (await flushDefaultRes.json()) as { persisted: boolean },
+        flushNarvenStatus: flushNarvenRes.status,
+        flushNarvenBody: (await flushNarvenRes.json()) as { persisted: boolean },
+      };
+    });
+
+    expect(pgFlushAndStatus.statusCode).toBe(200);
+    expect(pgFlushAndStatus.flushDefaultStatus).toBe(200);
+    expect(pgFlushAndStatus.flushDefaultBody.persisted).toBe(true);
+    expect(pgFlushAndStatus.flushNarvenStatus).toBe(200);
+    expect(pgFlushAndStatus.flushNarvenBody.persisted).toBe(true);
+
+    const livePostgresEnabled =
+      pgFlushAndStatus.statusBody.livePostgresEnabled ?? pgFlushAndStatus.statusBody.connected;
+
+    if (livePostgresEnabled) {
+      const pgAdapter = new LivePostgresWriteThroughAdapter();
+
+      pgAdapter.executeDirectRelationalUpdateSql(
+        'default-tenant',
+        "UPDATE panoptesh_runtime.relational_reservations SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)' WHERE tenant_id = 'default-tenant' AND reservation_id = 'RES-NRV-ARRIVAL-01'",
+      );
+      pgAdapter.executeDirectRelationalUpdateSql(
+        'TENANT_NARVEN_01',
+        "UPDATE panoptesh_runtime.relational_reservations SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)' WHERE tenant_id = 'TENANT_NARVEN_01' AND reservation_id = 'RES-NRV-ARRIVAL-01'",
+      );
+
+      const snapDefault = pgAdapter.loadTenantSnapshotFromPostgres('default-tenant');
+      const snapResDefault = snapDefault?.reservations.find(
+        (r) => (r as Record<string, unknown>)['reservationId'] === 'RES-NRV-ARRIVAL-01',
+      ) as Record<string, unknown> | undefined;
+      expect(snapResDefault?.['guestName']).toBe(
+        'Prof. Dr. İrem Çelik (Relational SQL Verified)',
+      );
+
+      const snapNarven = pgAdapter.loadTenantSnapshotFromPostgres('TENANT_NARVEN_01');
+      const snapResNarven = snapNarven?.reservations.find(
+        (r) => (r as Record<string, unknown>)['reservationId'] === 'RES-NRV-ARRIVAL-01',
+      ) as Record<string, unknown> | undefined;
+      expect(snapResNarven?.['guestName']).toBe(
+        'Prof. Dr. İrem Çelik (Relational SQL Verified)',
+      );
+
+      const restoreVerification = await pagePortal.evaluate(async () => {
+        const restoreDefault = await fetch('/api/persistence/restore-from-postgres', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenantId: 'default-tenant' }),
+        });
+        const restoreNarven = await fetch('/api/persistence/restore-from-postgres', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenantId: 'TENANT_NARVEN_01' }),
+        });
+        const liveDefault = await fetch('/api/live-state?tenantId=default-tenant');
+        const liveNarven = await fetch('/api/live-state?tenantId=TENANT_NARVEN_01');
+        return {
+          restoreDefaultStatus: restoreDefault.status,
+          restoreDefaultBody: (await restoreDefault.json()) as {
+            ok: boolean;
+            restored: boolean;
+          },
+          restoreNarvenStatus: restoreNarven.status,
+          restoreNarvenBody: (await restoreNarven.json()) as {
+            ok: boolean;
+            restored: boolean;
+          },
+          liveDefaultBody: (await liveDefault.json()) as {
+            reservations: Record<string, { guestName?: string }>;
+          },
+          liveNarvenBody: (await liveNarven.json()) as {
+            reservations: Record<string, { guestName?: string }>;
+          },
+        };
+      });
+
+      expect(restoreVerification.restoreDefaultStatus).toBe(200);
+      expect(restoreVerification.restoreDefaultBody.restored).toBe(true);
+      expect(
+        restoreVerification.liveDefaultBody.reservations['RES-NRV-ARRIVAL-01']?.guestName,
+      ).toBe('Prof. Dr. İrem Çelik (Relational SQL Verified)');
+
+      expect(restoreVerification.restoreNarvenStatus).toBe(200);
+      expect(restoreVerification.restoreNarvenBody.restored).toBe(true);
+      expect(
+        restoreVerification.liveNarvenBody.reservations['RES-NRV-ARRIVAL-01']?.guestName,
+      ).toBe('Prof. Dr. İrem Çelik (Relational SQL Verified)');
+    }
+
+    // -------------------------------------------------------------------------
+    // 8.2 True Iterative Night Audit & Discrepancy Resolution (PMS-10)
+    // -------------------------------------------------------------------------
+    const nightAuditResults = await pagePortal.evaluate(async () => {
+      const resolveDiscRes = await fetch('/api/pms/night-audit-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'RESOLVE_DISCREPANCY',
+          actionType: 'RESOLVE_DISCREPANCY',
+          targetId: 'DISC-204',
+          resolutionChoice: 'CONFIRM_HK_SLEEP_SKIP',
+        }),
+      });
+      const noShowRes = await fetch('/api/pms/night-audit-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PROCESS_NO_SHOW',
+          actionType: 'PROCESS_NO_SHOW',
+          targetId: 'RES-NRV-NOSHOW-01',
+        }),
+      });
+      const rolloverRes = await fetch('/api/pms/night-audit-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'EXECUTE_EOD_ROLLOVER',
+          actionType: 'EXECUTE_EOD_ROLLOVER',
+        }),
+      });
+      return {
+        resolveDiscStatus: resolveDiscRes.status,
+        resolveDiscBody: (await resolveDiscRes.json()) as { ok: boolean },
+        noShowStatus: noShowRes.status,
+        noShowBody: (await noShowRes.json()) as { ok: boolean },
+        rolloverStatus: rolloverRes.status,
+        rolloverBody: (await rolloverRes.json()) as {
+          ok: boolean;
+          staysProcessedCount?: number;
+          staysProcessed?: number;
+          foliosPostedCount?: number;
+          lastNightAuditClosure?: {
+            staysProcessedCount?: number;
+            foliosPostedCount?: number;
+          };
+        },
+      };
+    });
+
+    expect(nightAuditResults.resolveDiscStatus).toBe(200);
+    expect(nightAuditResults.resolveDiscBody.ok).toBe(true);
+    expect(nightAuditResults.noShowStatus).toBe(200);
+    expect(nightAuditResults.noShowBody.ok).toBe(true);
+    expect(nightAuditResults.rolloverStatus).toBe(200);
+    expect(nightAuditResults.rolloverBody.ok).toBe(true);
+
+    const activeStaysOrFoliosPosted =
+      nightAuditResults.rolloverBody.staysProcessedCount ??
+      nightAuditResults.rolloverBody.staysProcessed ??
+      nightAuditResults.rolloverBody.foliosPostedCount ??
+      nightAuditResults.rolloverBody.lastNightAuditClosure?.staysProcessedCount ??
+      nightAuditResults.rolloverBody.lastNightAuditClosure?.foliosPostedCount ??
+      0;
+    expect(activeStaysOrFoliosPosted).toBeGreaterThanOrEqual(2);
+
+    // -------------------------------------------------------------------------
+    // 8.3 Zero-Backdoor Staff IAM Auth & Real RSA-2048 XAdES-BES Signature
+    // -------------------------------------------------------------------------
+    const hackerAuthRes = await fetch(`${portalUrl}/api/session/switch-badge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorId: 'UNKNOWN-HACKER-99',
+        pinCode: '9999',
+      }),
+    });
+    const hackerAuthBody = (await hackerAuthRes.json()) as { ok: boolean };
+    expect(hackerAuthRes.status).toBe(401);
+    expect(hackerAuthBody.ok).toBe(false);
+
+    const gmAuthRes = await fetch(`${portalUrl}/api/session/switch-badge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorId: 'USR-EXEC-GM-01',
+        pinCode: '1234',
+        workstationId: 'WS-FO-01',
+        stationId: 'WS-FO-01',
+      }),
+    });
+    const gmAuthBody = (await gmAuthRes.json()) as {
+      ok: boolean;
+      authenticated: boolean;
+      sessionSignatureVerified: boolean;
+    };
+    const gmSetCookie = gmAuthRes.headers.get('set-cookie') ?? '';
+    expect(gmAuthRes.status).toBe(200);
+    expect(gmAuthBody.ok).toBe(true);
+    expect(gmAuthBody.authenticated).toBe(true);
+    expect(gmAuthBody.sessionSignatureVerified).toBe(true);
+    expect(gmSetCookie).toContain('panoptesh_session=');
+
+    const outboxAndDaemonResults = await pagePortal.evaluate(async () => {
+      const outboxRes = await fetch('/api/outbox/dispatch-pending', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenantId: 'default-tenant' }),
+      });
+      const daemonRes = await fetch('/api/hardware/daemon-status?tenantId=default-tenant');
+      return {
+        outboxStatus: outboxRes.status,
+        outboxBody: (await outboxRes.json()) as {
+          ok: boolean;
+          xadesSignatureValid: boolean;
+          dispatchedCount: number;
+        },
+        daemonStatus: daemonRes.status,
+        daemonBody: (await daemonRes.json()) as {
+          ok: boolean;
+          gmp3TlvReady: boolean;
+          desfireApduReady: boolean;
+          pciVaultReady: boolean;
+        },
+      };
+    });
+
+    expect(outboxAndDaemonResults.outboxStatus).toBe(200);
+    expect(outboxAndDaemonResults.outboxBody.ok).toBe(true);
+    expect(outboxAndDaemonResults.outboxBody.xadesSignatureValid).toBe(true);
+
+    expect(outboxAndDaemonResults.daemonStatus).toBe(200);
+    expect(outboxAndDaemonResults.daemonBody.ok).toBe(true);
+    expect(outboxAndDaemonResults.daemonBody.gmp3TlvReady).toBe(true);
+    expect(outboxAndDaemonResults.daemonBody.desfireApduReady).toBe(true);
+    expect(outboxAndDaemonResults.daemonBody.pciVaultReady).toBe(true);
+
+    // -------------------------------------------------------------------------
+    // 8.4 Multi-Booking Tape Chart, Date-Horizon Fetch & Group Rooming Import (PMS-01)
+    // -------------------------------------------------------------------------
+    const pms01Nav = await pagePortal.goto(`${portalUrl}/?screen=PMS-01`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(pms01Nav?.status()).toBe(200);
+
+    const unit101BarCount = await pagePortal
+      .locator('tr[data-unit-row="101"] .tape-res-bar')
+      .count();
+    expect(unit101BarCount).toBeGreaterThanOrEqual(2);
+
+    const tapeAndGroupResults = await pagePortal.evaluate(async () => {
+      const gridRes = await fetch('/api/pms/tape-chart-grid?startDate=2026-07-16&days=10');
+      const groupRes = await fetch('/api/pms/group-rooming-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupCode: 'GRP-WAVE70-MICE',
+          agencyName: 'TUI / SanTSG Executive MICE',
+          rows: [
+            {
+              reservationId: 'RES-GRP70-01',
+              guestName: 'Prof. Dr. Ahmet Demir',
+              unitNumber: '105',
+              checkInDate: '2026-07-17',
+              checkOutDate: '2026-07-21',
+              rateTry: '4600.00',
+            },
+            {
+              reservationId: 'RES-GRP70-02',
+              guestName: 'Doç. Dr. Zeynep Arslan',
+              unitNumber: '106',
+              checkInDate: '2026-07-17',
+              checkOutDate: '2026-07-21',
+              rateTry: '4600.00',
+            },
+            {
+              reservationId: 'RES-GRP70-03',
+              guestName: 'Dr. Kerem Yılmaz',
+              unitNumber: '107',
+              checkInDate: '2026-07-17',
+              checkOutDate: '2026-07-21',
+              rateTry: '4600.00',
+            },
+          ],
+        }),
+      });
+      return {
+        gridStatus: gridRes.status,
+        gridBody: (await gridRes.json()) as {
+          ok: boolean;
+          dateHeaders?: unknown[];
+          dateColumns?: unknown[];
+        },
+        groupStatus: groupRes.status,
+        groupBody: (await groupRes.json()) as {
+          ok: boolean;
+          importedCount: number;
+        },
+      };
+    });
+
+    expect(tapeAndGroupResults.gridStatus).toBe(200);
+    expect(tapeAndGroupResults.gridBody.ok).toBe(true);
+    const dateHeadersList =
+      tapeAndGroupResults.gridBody.dateHeaders ??
+      tapeAndGroupResults.gridBody.dateColumns ??
+      [];
+    expect(dateHeadersList.length).toBe(10);
+
+    expect(tapeAndGroupResults.groupStatus).toBe(200);
+    expect(tapeAndGroupResults.groupBody.ok).toBe(true);
+    expect(tapeAndGroupResults.groupBody.importedCount).toBeGreaterThanOrEqual(2);
+
+    // -------------------------------------------------------------------------
+    // 8.5 Mutable Folio Line Transfer, Payment Tender Settlement & Multi-Page PDF xref (PMS-05 & :4101)
+    // -------------------------------------------------------------------------
+    const folioAndPortalPdfResults = await pagePortal.evaluate(async () => {
+      const settleRes = await fetch('/api/pms/folio-settle-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          folioId: 'FOL-001',
+          windowNumber: 2,
+          tenderType: 'CREDIT_CARD_EFT_POS',
+          amountTry: '640.00',
+        }),
+      });
+      const pdfRes = await fetch(
+        '/documents/pdf-download?docType=FOLIO_TAX_INVOICE&refId=FOL-001',
+      );
+      return {
+        settleStatus: settleRes.status,
+        settleBody: (await settleRes.json()) as {
+          ok: boolean;
+          newWindowBalanceTry?: string;
+          windowBalanceTry?: string;
+          updatedWindowBalanceTry?: string;
+        },
+        pdfStatus: pdfRes.status,
+        pdfText: await pdfRes.text(),
+      };
+    });
+
+    expect(folioAndPortalPdfResults.settleStatus).toBe(200);
+    expect(folioAndPortalPdfResults.settleBody.ok).toBe(true);
+    const settledWindow2Balance =
+      folioAndPortalPdfResults.settleBody.newWindowBalanceTry ??
+      folioAndPortalPdfResults.settleBody.windowBalanceTry ??
+      folioAndPortalPdfResults.settleBody.updatedWindowBalanceTry;
+    expect(settledWindow2Balance).toBe('0.00');
+
+    expect(folioAndPortalPdfResults.pdfStatus).toBe(200);
+    expect(folioAndPortalPdfResults.pdfText.startsWith('%PDF-1.4')).toBe(true);
+    expect(folioAndPortalPdfResults.pdfText).toContain('xref');
+    expect(folioAndPortalPdfResults.pdfText).toContain('startxref');
+
+    await pagePosKds.goto(`${posUrl}/pos`, { waitUntil: 'domcontentloaded' });
+    const posPdfAndVoidResults = await pagePosKds.evaluate(async () => {
+      const adisyonRes = await fetch('/api/pos/adisyon-pdf?checkId=CHK-101');
+      const adisyonText = await adisyonRes.text();
+
+      const voidRejectRes = await fetch('/api/pos/void-or-comp-item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-101',
+          itemCode: 'PLU-101',
+          itemName: 'Kıymalı Narven Pidesi',
+          amountTry: '250.00',
+          operation: 'MANAGER_VOID',
+          managerPin: '0000',
+          reasonCode: 'UNAUTHORIZED_ATTEMPT',
+        }),
+      });
+
+      const voidAcceptRes = await fetch('/api/pos/void-or-comp-item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-101',
+          itemCode: 'PLU-101',
+          itemName: 'Kıymalı Narven Pidesi',
+          amountTry: '250.00',
+          operation: 'MANAGER_VOID',
+          managerPin: '1234',
+          reasonCode: 'VIP_COMP_OR_KITCHEN_REFIRE',
+        }),
+      });
+
+      return {
+        adisyonStatus: adisyonRes.status,
+        adisyonText,
+        voidRejectStatus: voidRejectRes.status,
+        voidRejectBody: (await voidRejectRes.json()) as { ok: boolean },
+        voidAcceptStatus: voidAcceptRes.status,
+        voidAcceptBody: (await voidAcceptRes.json()) as { ok: boolean },
+      };
+    });
+
+    expect(posPdfAndVoidResults.adisyonStatus).toBe(200);
+    expect(posPdfAndVoidResults.adisyonText.startsWith('%PDF-1.4')).toBe(true);
+    expect(posPdfAndVoidResults.adisyonText).toContain('xref');
+    expect(posPdfAndVoidResults.adisyonText).toContain('startxref');
+
+    expect(posPdfAndVoidResults.voidRejectStatus).toBe(401);
+    expect(posPdfAndVoidResults.voidRejectBody.ok).toBe(false);
+    expect(posPdfAndVoidResults.voidAcceptStatus).toBe(200);
+    expect(posPdfAndVoidResults.voidAcceptBody.ok).toBe(true);
+
+    // -------------------------------------------------------------------------
+    // 8.6 De-Mulleted Department Screens (Depts 01–20), :4102 Preventive Maintenance & :4103 Express Checkout
+    // -------------------------------------------------------------------------
+    const exec01aNav = await pagePortal.goto(`${portalUrl}/?screen=EXEC-01A`, {
+      waitUntil: 'domcontentloaded',
+    });
+    expect(exec01aNav?.status()).toBe(200);
+    const exec01aHtml = await pagePortal.content();
+    const liveGovIdx = exec01aHtml.indexOf('dept01-live-governance-grid');
+    const refSpecIdx = exec01aHtml.indexOf('dept-reference-spec-drawer');
+    expect(liveGovIdx).toBeGreaterThan(-1);
+    expect(refSpecIdx).toBeGreaterThan(-1);
+    expect(liveGovIdx).toBeLessThan(refSpecIdx);
+
+    await pageStaffPwa.goto(`${staffUrl}/hk`, { waitUntil: 'domcontentloaded' });
+    const staffPmResult = await pageStaffPwa.evaluate(async () => {
+      const res = await fetch('/api/staff/log-preventive-maintenance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetId: 'ASSET-KALE-LOCK-304',
+          unitOrZoneId: 'Room 304 (Deluxe Thermal)',
+          taskType: 'DEMIRBAS_INVENTORY_AUDIT',
+          sparePartSku: 'SPARE-CR123A-LITHIUM-PACK',
+          sparePartQtyUsed: 1,
+          technicianId: 'TECH-HASAN-04',
+        }),
+      });
+      return {
+        status: res.status,
+        body: (await res.json()) as { ok: boolean; demirbasVerified: boolean },
+      };
+    });
+    expect(staffPmResult.status).toBe(200);
+    expect(staffPmResult.body.ok).toBe(true);
+    expect(staffPmResult.body.demirbasVerified).toBe(true);
+
+    await pageGuestSuperApp.goto(`${superAppUrl}/`, { waitUntil: 'domcontentloaded' });
+    const superAppCheckoutResult = await pageGuestSuperApp.evaluate(async () => {
+      const res = await fetch('/api/superapp/express-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-NRV-ARRIVAL-01',
+          roomNumber: 'Thermal Suite 402',
+          guestName: 'Prof. Dr. İrem Çelik',
+          paymentMethod: 'SAVED_VCC_TOKEN',
+          requestEArsivInvoice: true,
+        }),
+      });
+      return {
+        status: res.status,
+        body: (await res.json()) as {
+          ok: boolean;
+          remainingFolioBalanceTry?: string;
+          data?: { remainingFolioBalanceTry?: string };
+        },
+      };
+    });
+    expect(superAppCheckoutResult.status).toBe(200);
+    expect(superAppCheckoutResult.body.ok).toBe(true);
+    const remainingBalance =
+      superAppCheckoutResult.body.remainingFolioBalanceTry ??
+      superAppCheckoutResult.body.data?.remainingFolioBalanceTry;
+    expect(remainingBalance).toBe('0.00');
+  }, 90000);
 });
