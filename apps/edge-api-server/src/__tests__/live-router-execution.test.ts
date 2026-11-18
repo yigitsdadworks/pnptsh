@@ -465,4 +465,52 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(caymaPdfRes.headers['content-type']).toBe('application/pdf');
     expect((caymaPdfRes.body as Buffer).toString('utf8')).toContain('CAYMA_FORM');
   });
+
+  // ===========================================================================
+  // 6. Wave 63-B: Automatic Non-Blocking Debounced PostgreSQL Write-Through
+  // ===========================================================================
+  it('6. Automatically persists mutations via debounced scheduleAsyncTenantWriteThrough without manual flush-to-postgres', async () => {
+    const autoTenantId = `tenant-wave63-auto-wt-${Date.now()}`;
+    const autoGateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: true });
+    expect(autoGateway.autoWriteThroughPostgres).toBe(true);
+
+    // Mutate guest profile via POST /api/pms/guest-profile-update without calling flush-to-postgres
+    const profileRes = await autoGateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/guest-profile-update',
+      headers: { 'x-tenant-id': autoTenantId },
+      body: {
+        reservationId: 'RES-901',
+        guestName: 'Prof. Dr. İrem Çelik (Auto Write-Through)',
+        vipTier: 'VIP_PLATINUM',
+      },
+    });
+    expect(profileRes.status).toBe(200);
+
+    // Poll restoreTenantStateFromPostgres once the 25ms debounce + async psql write completes
+    let restoredGuestName = '';
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const statusRes = await autoGateway.handleRequest({
+        method: 'GET',
+        path: `/api/persistence/status?tenantId=${autoTenantId}`,
+        headers: {},
+      });
+      const statusBody = statusRes.body as { journalCount: number };
+      if (statusBody.journalCount > 0) {
+        const restoreRes = autoGateway.restoreTenantStateFromPostgres(autoTenantId);
+        if (restoreRes.restored && restoreRes.snapshot) {
+          const res901 = (restoreRes.snapshot.reservations as Array<Record<string, unknown>>).find(
+            (r) => r['reservationId'] === 'RES-901',
+          );
+          restoredGuestName = String(res901?.['guestName'] ?? '');
+          if (restoredGuestName === 'Prof. Dr. İrem Çelik (Auto Write-Through)') {
+            break;
+          }
+        }
+      }
+    }
+
+    expect(restoredGuestName).toBe('Prof. Dr. İrem Çelik (Auto Write-Through)');
+  });
 });

@@ -1010,6 +1010,7 @@ export interface EdgeGatewayOptions {
   wanPartitionActive?: boolean | undefined;
   requireAuthenticatedActor?: boolean | undefined;
   sessionHmacSecret?: string | undefined;
+  autoWriteThroughPostgres?: boolean | undefined;
 }
 
 export interface StagedMakerCheckerProposal {
@@ -1068,6 +1069,8 @@ export class EdgeHttpRpcGateway {
   public readonly stagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
   public readonly requireAuthenticatedActor: boolean;
   public readonly sessionHmacSecret?: string | undefined;
+  public readonly autoWriteThroughPostgres: boolean;
+  private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
   private readonly hardwareCutoverController = new HardwareAndCutoverClusterController();
 
@@ -1100,6 +1103,12 @@ export class EdgeHttpRpcGateway {
 
     this.requireAuthenticatedActor = options?.requireAuthenticatedActor ?? false;
     this.sessionHmacSecret = options?.sessionHmacSecret;
+    this.autoWriteThroughPostgres =
+      options?.autoWriteThroughPostgres !== undefined
+        ? Boolean(options.autoWriteThroughPostgres)
+        : process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] !== undefined
+          ? process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] === 'true'
+          : true;
 
     if (options?.wanHeartbeatLatencyMs !== undefined) {
       this.wanHeartbeatLatencyMs = options.wanHeartbeatLatencyMs;
@@ -1349,38 +1358,13 @@ export class EdgeHttpRpcGateway {
   }
 
   /**
-   * Extracts all live collections from `this.stateSync.getResortDb(tenantId)` and
-   * `getRouterStateSynchronizer(tenantId)` (converting `Money` fields in `folios`
-   * such as `totalBalanceMoney`, `lines`, and `windows` into serializable JSON objects
-   * with `minorUnits`, `currency`, and `amountFormatted`) and persists them atomically
-   * to PostgreSQL 17.11 (`panoptesh_runtime.tenant_state_snapshots` + `mutation_journal`).
+   * Builds a `RuntimeTenantSnapshotEnvelope` from the live in-memory tenant collections.
    */
-  public flushTenantStateToPostgres(
+  public buildTenantSnapshotEnvelope(
     tenantId = 'default-tenant',
     vknId = '9990001111',
     procedureName = 'persistence.flushToPostgres',
-  ): {
-    persisted: boolean;
-    tenantId: string;
-    vknId: string;
-    revision: number;
-    journalId: string;
-    byteLength: number;
-    savedAtIso: string;
-    counts: {
-      rooms: number;
-      reservations: number;
-      stays: number;
-      folios: number;
-      posChecks: number;
-      kdsTickets: number;
-      hkTasks: number;
-      spaAppointments: number;
-      devremulkContracts: number;
-      outboxEvents: number;
-      nightAuditRuns: number;
-    };
-  } {
+  ): RuntimeTenantSnapshotEnvelope {
     const safeTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
     const safeVknId = vknId && vknId.trim().length > 0 ? vknId.trim() : '9990001111';
     const safeProc =
@@ -1627,7 +1611,7 @@ export class EdgeHttpRpcGateway {
     // 11. Night Audit Runs
     const nightAuditRuns = resortDb.nightAuditRuns.map((r) => ({ ...r }));
 
-    const envelope: RuntimeTenantSnapshotEnvelope = {
+    return {
       tenantId: safeTenantId,
       vknId: safeVknId,
       revision,
@@ -1645,24 +1629,109 @@ export class EdgeHttpRpcGateway {
       outboxEvents,
       nightAuditRuns,
     };
+  }
 
+  /**
+   * Schedules a non-blocking debounced (`25ms`) async PostgreSQL 17.11 write-through
+   * for `tenantId` using `this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope)`.
+   */
+  public scheduleAsyncTenantWriteThrough(
+    tenantId = 'default-tenant',
+    vknId = '9990001111',
+    procedureName = 'auto.mutation',
+  ): void {
+    const safeTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const safeVknId = vknId && vknId.trim().length > 0 ? vknId.trim() : '9990001111';
+    const safeProc =
+      procedureName && procedureName.trim().length > 0 ? procedureName.trim() : 'auto.mutation';
+
+    const existingTimer = this.autoWriteThroughTimers.get(safeTenantId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.autoWriteThroughTimers.delete(safeTenantId);
+    }
+
+    const timer = setTimeout(() => {
+      this.autoWriteThroughTimers.delete(safeTenantId);
+      try {
+        const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
+        void this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope).catch(() => {});
+      } catch {
+        // Ignore background snapshot build errors
+      }
+    }, 25);
+
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.autoWriteThroughTimers.set(safeTenantId, timer);
+  }
+
+  /**
+   * Extracts all live collections from `this.stateSync.getResortDb(tenantId)` and
+   * `getRouterStateSynchronizer(tenantId)` (converting `Money` fields in `folios`
+   * such as `totalBalanceMoney`, `lines`, and `windows` into serializable JSON objects
+   * with `minorUnits`, `currency`, and `amountFormatted`) and persists them atomically
+   * to PostgreSQL 17.11 (`panoptesh_runtime.tenant_state_snapshots` + `mutation_journal`).
+   */
+  public flushTenantStateToPostgres(
+    tenantId = 'default-tenant',
+    vknId = '9990001111',
+    procedureName = 'persistence.flushToPostgres',
+  ): {
+    persisted: boolean;
+    tenantId: string;
+    vknId: string;
+    revision: number;
+    journalId: string;
+    byteLength: number;
+    savedAtIso: string;
+    counts: {
+      rooms: number;
+      reservations: number;
+      stays: number;
+      folios: number;
+      posChecks: number;
+      kdsTickets: number;
+      hkTasks: number;
+      spaAppointments: number;
+      devremulkContracts: number;
+      outboxEvents: number;
+      nightAuditRuns: number;
+    };
+  } {
+    const safeTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const safeVknId = vknId && vknId.trim().length > 0 ? vknId.trim() : '9990001111';
+    const safeProc =
+      procedureName && procedureName.trim().length > 0
+        ? procedureName.trim()
+        : 'persistence.flushToPostgres';
+
+    const existingTimer = this.autoWriteThroughTimers.get(safeTenantId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.autoWriteThroughTimers.delete(safeTenantId);
+    }
+
+    const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
     const persistedMeta = this.pgWriteThrough.persistTenantSnapshotToPostgres(envelope);
 
     return {
       ...persistedMeta,
       vknId: safeVknId,
       counts: {
-        rooms: rooms.length,
-        reservations: reservations.length,
-        stays: stays.length,
-        folios: folios.length,
-        posChecks: posChecks.length,
-        kdsTickets: kdsTickets.length,
-        hkTasks: hkTasks.length,
-        spaAppointments: spaAppointments.length,
-        devremulkContracts: devremulkContracts.length,
-        outboxEvents: outboxEvents.length,
-        nightAuditRuns: nightAuditRuns.length,
+        rooms: envelope.rooms.length,
+        reservations: envelope.reservations.length,
+        stays: envelope.stays.length,
+        folios: envelope.folios.length,
+        posChecks: envelope.posChecks.length,
+        kdsTickets: envelope.kdsTickets.length,
+        hkTasks: envelope.hkTasks.length,
+        spaAppointments: envelope.spaAppointments.length,
+        devremulkContracts: envelope.devremulkContracts.length,
+        outboxEvents: envelope.outboxEvents.length,
+        nightAuditRuns: envelope.nightAuditRuns.length,
       },
     };
   }
@@ -1697,6 +1766,12 @@ export class EdgeHttpRpcGateway {
     snapshot?: RuntimeTenantSnapshotEnvelope;
   } {
     const safeTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const existingTimer = this.autoWriteThroughTimers.get(safeTenantId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.autoWriteThroughTimers.delete(safeTenantId);
+    }
+
     const envelope = this.pgWriteThrough.loadTenantSnapshotFromPostgres(safeTenantId);
     if (!envelope) {
       return {
@@ -1786,7 +1861,7 @@ export class EdgeHttpRpcGateway {
         ...(typeof r['assignedUnitId'] === 'string' ? { assignedUnitId: r['assignedUnitId'] } : {}),
         status: ((r['status'] ?? r['reservationStatus'] ?? 'CONFIRMED') as any),
         ratePlanCode: String(r['ratePlanCode'] ?? 'BAR_STANDARD'),
-        agreedNightlyRateTryString: String(r['agreedNightlyRateTryString'] ?? '0.00'),
+        agreedNightlyRateTryString: String(r['agreedNightlyRateTryString'] ?? r['rateTry'] ?? '0.00'),
         childAges: Array.isArray(r['childAges']) ? (r['childAges'] as number[]) : [],
         vipTier: String(r['vipTier'] ?? 'STANDARD'),
         ...(typeof r['createdAt'] === 'string' ? { createdAt: r['createdAt'] } : {}),
@@ -1819,10 +1894,18 @@ export class EdgeHttpRpcGateway {
       const folioId = String(f['folioId'] ?? '');
       if (!folioId) continue;
 
-      const totalBalanceMoney = reconstructMoneyValue(
-        f['totalBalanceMoney'] ?? f['balanceTryString'] ?? '0.00',
-        'TRY',
-      );
+      const tbmObj =
+        f['totalBalanceMoney'] && typeof f['totalBalanceMoney'] === 'object'
+          ? (f['totalBalanceMoney'] as Record<string, unknown>)
+          : undefined;
+      const balanceSource =
+        typeof f['balanceTryString'] === 'string' &&
+        tbmObj &&
+        tbmObj['amountFormatted'] !== f['balanceTryString']
+          ? f['balanceTryString']
+          : f['totalBalanceMoney'] ?? f['balanceTryString'] ?? '0.00';
+
+      const totalBalanceMoney = reconstructMoneyValue(balanceSource, 'TRY');
 
       const rawWindows = Array.isArray(f['windows'])
         ? (f['windows'] as Array<Record<string, unknown>>)
@@ -1895,7 +1978,9 @@ export class EdgeHttpRpcGateway {
         folioId,
         windowNo: typeof f['windowNo'] === 'number' ? f['windowNo'] : 1,
         stayId: String(f['stayId'] ?? `STAY-${folioId}`),
-        vknOrTckn: String(f['vknOrTckn'] ?? rehydratedWindows[0]?.sellerVkn ?? envelope.vknId),
+        vknOrTckn: String(
+          f['sellerVkn'] ?? f['vknOrTckn'] ?? rehydratedWindows[0]?.sellerVkn ?? envelope.vknId,
+        ),
         payerName: String(f['payerName'] ?? `Folio ${folioId}`),
         balanceTryString: totalBalanceMoney.amount.toFixed(2),
         totalBalanceMoney,
@@ -1917,11 +2002,13 @@ export class EdgeHttpRpcGateway {
       resortDb.posChecks.set(checkId, {
         checkId,
         outletId: String(c['outletId'] ?? 'OUTLET-MAIN'),
-        tableNo: String(c['tableNo'] ?? c['tableNumber'] ?? 'T-1'),
+        tableNo: String(c['tableCode'] ?? c['tableNo'] ?? c['tableNumber'] ?? 'T-1'),
         ...(typeof c['stayId'] === 'string' ? { stayId: c['stayId'] } : {}),
         ...(typeof c['wristbandUid'] === 'string' ? { wristbandUid: c['wristbandUid'] } : {}),
         status: ((c['status'] ?? 'OPEN') as any),
-        grossTotalTryString: String(c['grossTotalTryString'] ?? c['subtotalTry'] ?? '0.00'),
+        grossTotalTryString: String(
+          c['totalTryFormatted'] ?? c['grossTotalTryString'] ?? c['subtotalTry'] ?? '0.00',
+        ),
         items: Array.isArray(c['items']) ? (c['items'] as any[]) : [],
       });
     }
@@ -1936,7 +2023,7 @@ export class EdgeHttpRpcGateway {
         ticketId,
         checkId: String(t['checkId'] ?? ''),
         tableNo: String(t['tableNo'] ?? t['tableNumber'] ?? 'T-1'),
-        stationCode: String(t['stationCode'] ?? 'HOT_LINE'),
+        stationCode: String(t['station'] ?? t['stationCode'] ?? 'HOT_LINE'),
         activeCourseNo: typeof t['activeCourseNo'] === 'number' ? t['activeCourseNo'] : 1,
         courseState: ((t['courseState'] ?? t['status'] ?? 'FIRED_TO_STATION') as any),
         updatedAt: String(t['updatedAt'] ?? envelope.savedAtIso),
@@ -1955,7 +2042,7 @@ export class EdgeHttpRpcGateway {
         attendantId: String(t['attendantId'] ?? 'HK-ATT-01'),
         checkoutDirtyCredits:
           typeof t['checkoutDirtyCredits'] === 'number' ? t['checkoutDirtyCredits'] : 3,
-        cleaningStage: ((t['cleaningStage'] ?? t['currentStage'] ?? 'INSPECTED') as any),
+        cleaningStage: ((t['stage'] ?? t['cleaningStage'] ?? t['currentStage'] ?? 'INSPECTED') as any),
         priorityEscalated: Boolean(t['priorityEscalated'] ?? false),
       });
     }
@@ -1973,7 +2060,7 @@ export class EdgeHttpRpcGateway {
         therapistId: String(a['therapistId'] ?? 'THERAPIST-01'),
         roomId: String(a['roomId'] ?? 'SPA-ROOM-01'),
         equipmentId: String(a['equipmentId'] ?? 'EQ-01'),
-        slotStartIso: String(a['slotStartIso'] ?? envelope.savedAtIso),
+        slotStartIso: String(a['slotStartIso'] ?? a['slotWindow'] ?? envelope.savedAtIso),
         slotEndIso: String(a['slotEndIso'] ?? envelope.savedAtIso),
         status: ((a['status'] ?? 'BOOKED') as any),
       });
@@ -1988,10 +2075,10 @@ export class EdgeHttpRpcGateway {
       resortDb.devremulkContracts.set(contractId, {
         contractId,
         buyerName: String(c['buyerName'] ?? 'Buyer'),
-        unitId: String(c['unitId'] ?? '301'),
+        unitId: String(c['unitCode'] ?? c['unitId'] ?? '301'),
         weekNo: typeof c['weekNo'] === 'number' ? c['weekNo'] : 45,
         tapuStatus: ((c['tapuStatus'] ?? 'WEBTAPU_REGISTERED') as any),
-        contractStatus: ((c['contractStatus'] ?? 'ACTIVE') as any),
+        contractStatus: ((c['status'] ?? c['contractStatus'] ?? 'ACTIVE') as any),
       });
     }
 
@@ -2629,6 +2716,13 @@ export class EdgeHttpRpcGateway {
         };
 
         this.broadcastSseEvent('PMS_TAPE_CHART_MOVED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.tapeChartMove',
+          );
+        }
 
         return {
           status: 200,
@@ -2693,6 +2787,13 @@ export class EdgeHttpRpcGateway {
         };
 
         this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.folioSplitTransfer',
+          );
+        }
 
         return {
           status: 200,
@@ -2733,6 +2834,13 @@ export class EdgeHttpRpcGateway {
         };
 
         this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.guestProfileUpdate',
+          );
+        }
 
         return {
           status: 200,
@@ -4069,6 +4177,13 @@ export class EdgeHttpRpcGateway {
           foliosCount: synchronizer.state.liveFolios.size,
           liveStateRevision: synchronizer.liveStateRevision,
         });
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'simulation.seedNarvenResort',
+          );
+        }
 
         return {
           status: 200,
@@ -4125,6 +4240,13 @@ export class EdgeHttpRpcGateway {
 
         this.sseHub.publish('god-view-telemetry', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
         this.sseHub.publish('all', 'SIMULATION_24H_CYCLE_COMPLETED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'simulation.run24hOperationalDay',
+          );
+        }
 
         return {
           status: 200,
@@ -4372,6 +4494,13 @@ export class EdgeHttpRpcGateway {
         idempotencyKey,
         data: rpcRes.data,
       });
+      if (this.autoWriteThroughPostgres) {
+        this.scheduleAsyncTenantWriteThrough(
+          tenantId || 'default-tenant',
+          scopeContext?.vknId ?? '9990001111',
+          `${router}.${procedure}`,
+        );
+      }
     }
 
     return {

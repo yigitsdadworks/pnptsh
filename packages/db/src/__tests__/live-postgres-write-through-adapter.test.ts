@@ -184,7 +184,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       adapter.clearTenantRuntimeStateInPostgres(TEST_TENANT_ID);
     });
 
-    it('populates snapshot, journal, and all 6 normalized panoptesh_runtime.relational_* tables synchronously', () => {
+    it('populates snapshot, journal, and all 10 normalized panoptesh_runtime.relational_* tables synchronously', () => {
       const envelope = createSampleEnvelope(1);
       const persistRes = adapter.persistTenantSnapshotToPostgres(envelope);
 
@@ -196,9 +196,13 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(counts).toEqual({
         units: 3,
         reservations: 2,
+        stays: 1,
         folios: 1,
         posChecks: 2,
+        kdsTickets: 1,
         hkTasks: 2,
+        spaAppointments: 0,
+        devremulkContracts: 0,
         outboxEvents: 3,
       });
 
@@ -207,6 +211,8 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(loaded?.revision).toBe(1);
       expect(loaded?.rooms).toHaveLength(3);
       expect(loaded?.reservations).toHaveLength(2);
+      expect(loaded?.stays).toHaveLength(1);
+      expect(loaded?.kdsTickets).toHaveLength(1);
     });
 
     it('populates normalized relational tables non-blockingly via persistTenantSnapshotToPostgresAsync and cascades on clear', async () => {
@@ -220,9 +226,13 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(countsAfterPersist).toEqual({
         units: 3,
         reservations: 2,
+        stays: 1,
         folios: 1,
         posChecks: 2,
+        kdsTickets: 1,
         hkTasks: 2,
+        spaAppointments: 0,
+        devremulkContracts: 0,
         outboxEvents: 3,
       });
 
@@ -232,11 +242,71 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(countsAfterClear).toEqual({
         units: 0,
         reservations: 0,
+        stays: 0,
         folios: 0,
         posChecks: 0,
+        kdsTickets: 0,
         hkTasks: 0,
+        spaAppointments: 0,
+        devremulkContracts: 0,
         outboxEvents: 0,
       });
+    });
+
+    it('proves bidirectional read-write relational persistence when relational_reservations columns are updated directly via SQL', () => {
+      const envelope = createSampleEnvelope(3);
+      adapter.persistTenantSnapshotToPostgres(envelope);
+
+      // Update ONLY the first-class relational scalar columns (guest_name, status) in PostgreSQL,
+      // leaving tenant_state_snapshots.snapshot_json and relational_reservations.row_json untouched
+      adapter.executeDirectRelationalUpdateSql(
+        TEST_TENANT_ID,
+        `UPDATE panoptesh_runtime.relational_reservations
+         SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)',
+             status = 'CHECKED_IN'
+         WHERE tenant_id = '${TEST_TENANT_ID}' AND reservation_id = 'RES-W55-002'`,
+      );
+
+      const loaded = adapter.loadTenantSnapshotFromPostgres(TEST_TENANT_ID);
+      expect(loaded).not.toBeNull();
+
+      const updatedRes = (loaded?.reservations as Array<Record<string, unknown>>).find(
+        (r) => r['reservationId'] === 'RES-W55-002',
+      );
+      expect(updatedRes).toBeDefined();
+      expect(updatedRes?.['guestName']).toBe('Prof. Dr. İrem Çelik (Relational SQL Verified)');
+      expect(updatedRes?.['guestFullName']).toBe('Prof. Dr. İrem Çelik (Relational SQL Verified)');
+      expect(updatedRes?.['status']).toBe('CHECKED_IN');
+      expect(updatedRes?.['reservationStatus']).toBe('CHECKED_IN');
+
+      // Also verify targeted single-row upsert and filtered SQL query
+      adapter.upsertRelationalReservationInPostgres(TEST_TENANT_ID, TEST_VKN_ID, {
+        reservationId: 'RES-W63-003',
+        guestName: 'Doç. Dr. Bora Yalçın',
+        unitId: 'B1-103',
+        status: 'CHECKED_IN',
+        checkInDate: '2026-11-19',
+        checkOutDate: '2026-11-23',
+        rateTry: '21500.00',
+      });
+
+      const checkedInRows = adapter.queryRelationalReservationsInPostgres(TEST_TENANT_ID, {
+        status: 'CHECKED_IN',
+      });
+      expect(checkedInRows).toHaveLength(3);
+      expect(
+        checkedInRows.some(
+          (r) =>
+            r['reservationId'] === 'RES-W55-002' &&
+            r['guestName'] === 'Prof. Dr. İrem Çelik (Relational SQL Verified)',
+        ),
+      ).toBe(true);
+      expect(
+        checkedInRows.some(
+          (r) =>
+            r['reservationId'] === 'RES-W63-003' && r['guestName'] === 'Doç. Dr. Bora Yalçın',
+        ),
+      ).toBe(true);
     });
   });
 });

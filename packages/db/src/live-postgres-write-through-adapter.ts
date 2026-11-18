@@ -79,9 +79,13 @@ export interface PersistTenantSnapshotResult {
 export interface RelationalTableCountsResult {
   readonly units: number;
   readonly reservations: number;
+  readonly stays: number;
   readonly folios: number;
   readonly posChecks: number;
+  readonly kdsTickets: number;
   readonly hkTasks: number;
+  readonly spaAppointments: number;
+  readonly devremulkContracts: number;
   readonly outboxEvents: number;
 }
 
@@ -333,6 +337,20 @@ export class LivePostgresWriteThroughAdapter {
       CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_res_tenant_status
         ON panoptesh_runtime.relational_reservations (tenant_id, status);
 
+      CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_stays (
+        tenant_id TEXT NOT NULL,
+        stay_id TEXT NOT NULL,
+        reservation_id TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        occupancy_status TEXT NOT NULL,
+        row_json JSONB NOT NULL,
+        PRIMARY KEY (tenant_id, stay_id),
+        FOREIGN KEY (tenant_id) REFERENCES panoptesh_runtime.relational_tenants(tenant_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_stays_tenant_unit
+        ON panoptesh_runtime.relational_stays (tenant_id, unit_id);
+
       CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_folios (
         tenant_id TEXT NOT NULL,
         folio_id TEXT NOT NULL,
@@ -361,6 +379,20 @@ export class LivePostgresWriteThroughAdapter {
       CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_pos_tenant_status
         ON panoptesh_runtime.relational_pos_checks (tenant_id, status);
 
+      CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_kds_tickets (
+        tenant_id TEXT NOT NULL,
+        ticket_id TEXT NOT NULL,
+        check_id TEXT NOT NULL,
+        station TEXT NOT NULL,
+        course_state TEXT NOT NULL,
+        row_json JSONB NOT NULL,
+        PRIMARY KEY (tenant_id, ticket_id),
+        FOREIGN KEY (tenant_id) REFERENCES panoptesh_runtime.relational_tenants(tenant_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_kds_tenant_state
+        ON panoptesh_runtime.relational_kds_tickets (tenant_id, course_state);
+
       CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_hk_tasks (
         tenant_id TEXT NOT NULL,
         task_id TEXT NOT NULL,
@@ -373,6 +405,34 @@ export class LivePostgresWriteThroughAdapter {
 
       CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_hk_tenant_stage
         ON panoptesh_runtime.relational_hk_tasks (tenant_id, stage);
+
+      CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_spa_appointments (
+        tenant_id TEXT NOT NULL,
+        appointment_id TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        therapist_id TEXT NOT NULL,
+        slot_window TEXT NOT NULL,
+        row_json JSONB NOT NULL,
+        PRIMARY KEY (tenant_id, appointment_id),
+        FOREIGN KEY (tenant_id) REFERENCES panoptesh_runtime.relational_tenants(tenant_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_spa_tenant_room
+        ON panoptesh_runtime.relational_spa_appointments (tenant_id, room_id);
+
+      CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_devremulk_contracts (
+        tenant_id TEXT NOT NULL,
+        contract_id TEXT NOT NULL,
+        unit_code TEXT NOT NULL,
+        period_code TEXT NOT NULL,
+        status TEXT NOT NULL,
+        row_json JSONB NOT NULL,
+        PRIMARY KEY (tenant_id, contract_id),
+        FOREIGN KEY (tenant_id) REFERENCES panoptesh_runtime.relational_tenants(tenant_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_panoptesh_runtime_rel_devremulk_tenant_status
+        ON panoptesh_runtime.relational_devremulk_contracts (tenant_id, status);
 
       CREATE TABLE IF NOT EXISTS panoptesh_runtime.relational_outbox_events (
         tenant_id TEXT NOT NULL,
@@ -412,14 +472,26 @@ export class LivePostgresWriteThroughAdapter {
       ALTER TABLE panoptesh_runtime.relational_reservations ENABLE ROW LEVEL SECURITY;
       ALTER TABLE panoptesh_runtime.relational_reservations FORCE ROW LEVEL SECURITY;
 
+      ALTER TABLE panoptesh_runtime.relational_stays ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE panoptesh_runtime.relational_stays FORCE ROW LEVEL SECURITY;
+
       ALTER TABLE panoptesh_runtime.relational_folios ENABLE ROW LEVEL SECURITY;
       ALTER TABLE panoptesh_runtime.relational_folios FORCE ROW LEVEL SECURITY;
 
       ALTER TABLE panoptesh_runtime.relational_pos_checks ENABLE ROW LEVEL SECURITY;
       ALTER TABLE panoptesh_runtime.relational_pos_checks FORCE ROW LEVEL SECURITY;
 
+      ALTER TABLE panoptesh_runtime.relational_kds_tickets ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE panoptesh_runtime.relational_kds_tickets FORCE ROW LEVEL SECURITY;
+
       ALTER TABLE panoptesh_runtime.relational_hk_tasks ENABLE ROW LEVEL SECURITY;
       ALTER TABLE panoptesh_runtime.relational_hk_tasks FORCE ROW LEVEL SECURITY;
+
+      ALTER TABLE panoptesh_runtime.relational_spa_appointments ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE panoptesh_runtime.relational_spa_appointments FORCE ROW LEVEL SECURITY;
+
+      ALTER TABLE panoptesh_runtime.relational_devremulk_contracts ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE panoptesh_runtime.relational_devremulk_contracts FORCE ROW LEVEL SECURITY;
 
       ALTER TABLE panoptesh_runtime.relational_outbox_events ENABLE ROW LEVEL SECURITY;
       ALTER TABLE panoptesh_runtime.relational_outbox_events FORCE ROW LEVEL SECURITY;
@@ -459,6 +531,13 @@ export class LivePostgresWriteThroughAdapter {
         USING (tenant_id = current_setting('app.current_tenant_id', true))
         WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
+      DROP POLICY IF EXISTS relational_stays_rls_policy ON panoptesh_runtime.relational_stays;
+      CREATE POLICY relational_stays_rls_policy
+        ON panoptesh_runtime.relational_stays
+        FOR ALL
+        USING (tenant_id = current_setting('app.current_tenant_id', true))
+        WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
       DROP POLICY IF EXISTS relational_folios_rls_policy ON panoptesh_runtime.relational_folios;
       CREATE POLICY relational_folios_rls_policy
         ON panoptesh_runtime.relational_folios
@@ -473,9 +552,30 @@ export class LivePostgresWriteThroughAdapter {
         USING (tenant_id = current_setting('app.current_tenant_id', true))
         WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
 
+      DROP POLICY IF EXISTS relational_kds_tickets_rls_policy ON panoptesh_runtime.relational_kds_tickets;
+      CREATE POLICY relational_kds_tickets_rls_policy
+        ON panoptesh_runtime.relational_kds_tickets
+        FOR ALL
+        USING (tenant_id = current_setting('app.current_tenant_id', true))
+        WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
       DROP POLICY IF EXISTS relational_hk_tasks_rls_policy ON panoptesh_runtime.relational_hk_tasks;
       CREATE POLICY relational_hk_tasks_rls_policy
         ON panoptesh_runtime.relational_hk_tasks
+        FOR ALL
+        USING (tenant_id = current_setting('app.current_tenant_id', true))
+        WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
+      DROP POLICY IF EXISTS relational_spa_appointments_rls_policy ON panoptesh_runtime.relational_spa_appointments;
+      CREATE POLICY relational_spa_appointments_rls_policy
+        ON panoptesh_runtime.relational_spa_appointments
+        FOR ALL
+        USING (tenant_id = current_setting('app.current_tenant_id', true))
+        WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
+
+      DROP POLICY IF EXISTS relational_devremulk_contracts_rls_policy ON panoptesh_runtime.relational_devremulk_contracts;
+      CREATE POLICY relational_devremulk_contracts_rls_policy
+        ON panoptesh_runtime.relational_devremulk_contracts
         FOR ALL
         USING (tenant_id = current_setting('app.current_tenant_id', true))
         WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
@@ -626,8 +726,8 @@ export class LivePostgresWriteThroughAdapter {
           'UNIT-' || idx::text
         ),
         COALESCE(
-          NULLIF(r->>'roomNumber', ''),
           NULLIF(r->>'unitNumber', ''),
+          NULLIF(r->>'roomNumber', ''),
           NULLIF(r->>'unitId', ''),
           'UNIT-' || idx::text
         ),
@@ -638,18 +738,20 @@ export class LivePostgresWriteThroughAdapter {
           'STD'
         ),
         COALESCE(
+          NULLIF(r->>'foOccupancyStatus', ''),
           NULLIF(r->>'foStatus', ''),
           NULLIF(r->>'fo_occupancy_status', ''),
           NULLIF(r->>'status', ''),
           'VACANT'
         ),
         COALESCE(
+          NULLIF(r->>'hkConditionStatus', ''),
           NULLIF(r->>'hkStatus', ''),
           NULLIF(r->>'hk_condition_status', ''),
           'INSPECTED'
         ),
         CASE
-          WHEN lower(COALESCE(r->>'isOoo', r->>'isOutOfOrder', 'false')) IN ('true', 't', '1')
+          WHEN lower(COALESCE(r->>'isOutOfOrder', r->>'isOoo', 'false')) IN ('true', 't', '1')
           THEN true
           ELSE false
         END,
@@ -688,14 +790,15 @@ export class LivePostgresWriteThroughAdapter {
         ),
         COALESCE(
           NULLIF(r->>'guestName', ''),
+          NULLIF(r->>'guestFullName', ''),
           NULLIF(r->>'guest_name', ''),
           NULLIF(r->>'primaryGuestName', ''),
           'Guest'
         ),
         COALESCE(
           NULLIF(r->>'unitId', ''),
-          NULLIF(r->>'roomNumber', ''),
           NULLIF(r->>'assignedUnitId', ''),
+          NULLIF(r->>'roomNumber', ''),
           'UNASSIGNED'
         ),
         COALESCE(
@@ -715,6 +818,7 @@ export class LivePostgresWriteThroughAdapter {
         ),
         COALESCE(
           NULLIF(r->>'rateTry', ''),
+          NULLIF(r->>'agreedNightlyRateTryString', ''),
           NULLIF(r->>'totalAmountTry', ''),
           NULLIF(r->>'nightlyRateTry', ''),
           '0.00'
@@ -730,6 +834,50 @@ export class LivePostgresWriteThroughAdapter {
         check_in_date = EXCLUDED.check_in_date,
         check_out_date = EXCLUDED.check_out_date,
         rate_try = EXCLUDED.rate_try,
+        row_json = EXCLUDED.row_json;
+
+      -- Synchronize normalized relational_stays
+      DELETE FROM panoptesh_runtime.relational_stays WHERE tenant_id = '${safeTenantId}';
+      INSERT INTO panoptesh_runtime.relational_stays (
+        tenant_id,
+        stay_id,
+        reservation_id,
+        unit_id,
+        occupancy_status,
+        row_json
+      )
+      SELECT
+        '${safeTenantId}',
+        COALESCE(
+          NULLIF(r->>'stayId', ''),
+          NULLIF(r->>'stay_id', ''),
+          NULLIF(r->>'id', ''),
+          'STAY-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'reservationId', ''),
+          NULLIF(r->>'reservation_id', ''),
+          'RES-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'unitId', ''),
+          NULLIF(r->>'assignedUnitId', ''),
+          NULLIF(r->>'roomNumber', ''),
+          'UNASSIGNED'
+        ),
+        COALESCE(
+          NULLIF(r->>'occupancyStatus', ''),
+          NULLIF(r->>'status', ''),
+          'OCCUPIED'
+        ),
+        r
+      FROM panoptesh_runtime.tenant_state_snapshots s,
+      LATERAL jsonb_array_elements(COALESCE(s.snapshot_json->'stays', '[]'::jsonb)) WITH ORDINALITY AS elem(r, idx)
+      WHERE s.tenant_id = '${safeTenantId}'
+      ON CONFLICT (tenant_id, stay_id) DO UPDATE SET
+        reservation_id = EXCLUDED.reservation_id,
+        unit_id = EXCLUDED.unit_id,
+        occupancy_status = EXCLUDED.occupancy_status,
         row_json = EXCLUDED.row_json;
 
       -- Synchronize normalized relational_folios
@@ -751,8 +899,8 @@ export class LivePostgresWriteThroughAdapter {
           'FOL-' || idx::text
         ),
         COALESCE(
-          NULLIF(r->>'vknOrTckn', ''),
           NULLIF(r->>'sellerVkn', ''),
+          NULLIF(r->>'vknOrTckn', ''),
           '${safeVknId}'
         ),
         COALESCE(
@@ -796,6 +944,7 @@ export class LivePostgresWriteThroughAdapter {
         ),
         COALESCE(
           NULLIF(r->>'tableCode', ''),
+          NULLIF(r->>'tableNo', ''),
           NULLIF(r->>'tableNumber', ''),
           NULLIF(r->>'tableId', ''),
           'T-01'
@@ -806,6 +955,8 @@ export class LivePostgresWriteThroughAdapter {
         ),
         COALESCE(
           NULLIF(r->>'totalTry', ''),
+          NULLIF(r->>'totalTryFormatted', ''),
+          NULLIF(r->>'grossTotalTryString', ''),
           NULLIF(r->>'totalTryString', ''),
           NULLIF(r->>'amountTry', ''),
           '0.00'
@@ -818,6 +969,49 @@ export class LivePostgresWriteThroughAdapter {
         table_code = EXCLUDED.table_code,
         status = EXCLUDED.status,
         total_try = EXCLUDED.total_try,
+        row_json = EXCLUDED.row_json;
+
+      -- Synchronize normalized relational_kds_tickets
+      DELETE FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = '${safeTenantId}';
+      INSERT INTO panoptesh_runtime.relational_kds_tickets (
+        tenant_id,
+        ticket_id,
+        check_id,
+        station,
+        course_state,
+        row_json
+      )
+      SELECT
+        '${safeTenantId}',
+        COALESCE(
+          NULLIF(r->>'ticketId', ''),
+          NULLIF(r->>'ticket_id', ''),
+          NULLIF(r->>'id', ''),
+          'KDS-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'checkId', ''),
+          NULLIF(r->>'check_id', ''),
+          'CHK-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'station', ''),
+          NULLIF(r->>'stationCode', ''),
+          'HOT_LINE'
+        ),
+        COALESCE(
+          NULLIF(r->>'courseState', ''),
+          NULLIF(r->>'status', ''),
+          'FIRED_TO_STATION'
+        ),
+        r
+      FROM panoptesh_runtime.tenant_state_snapshots s,
+      LATERAL jsonb_array_elements(COALESCE(s.snapshot_json->'kdsTickets', '[]'::jsonb)) WITH ORDINALITY AS elem(r, idx)
+      WHERE s.tenant_id = '${safeTenantId}'
+      ON CONFLICT (tenant_id, ticket_id) DO UPDATE SET
+        check_id = EXCLUDED.check_id,
+        station = EXCLUDED.station,
+        course_state = EXCLUDED.course_state,
         row_json = EXCLUDED.row_json;
 
       -- Synchronize normalized relational_hk_tasks
@@ -844,6 +1038,8 @@ export class LivePostgresWriteThroughAdapter {
         ),
         COALESCE(
           NULLIF(r->>'stage', ''),
+          NULLIF(r->>'cleaningStage', ''),
+          NULLIF(r->>'currentStage', ''),
           NULLIF(r->>'status', ''),
           NULLIF(r->>'taskStatus', ''),
           'QUEUED'
@@ -855,6 +1051,92 @@ export class LivePostgresWriteThroughAdapter {
       ON CONFLICT (tenant_id, task_id) DO UPDATE SET
         unit_id = EXCLUDED.unit_id,
         stage = EXCLUDED.stage,
+        row_json = EXCLUDED.row_json;
+
+      -- Synchronize normalized relational_spa_appointments
+      DELETE FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = '${safeTenantId}';
+      INSERT INTO panoptesh_runtime.relational_spa_appointments (
+        tenant_id,
+        appointment_id,
+        room_id,
+        therapist_id,
+        slot_window,
+        row_json
+      )
+      SELECT
+        '${safeTenantId}',
+        COALESCE(
+          NULLIF(r->>'appointmentId', ''),
+          NULLIF(r->>'appointment_id', ''),
+          NULLIF(r->>'id', ''),
+          'SPA-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'roomId', ''),
+          NULLIF(r->>'room_id', ''),
+          'SPA-ROOM-01'
+        ),
+        COALESCE(
+          NULLIF(r->>'therapistId', ''),
+          NULLIF(r->>'therapist_id', ''),
+          'THERAPIST-01'
+        ),
+        COALESCE(
+          NULLIF(r->>'slotWindow', ''),
+          NULLIF(r->>'slotStartIso', ''),
+          '09:00-10:00'
+        ),
+        r
+      FROM panoptesh_runtime.tenant_state_snapshots s,
+      LATERAL jsonb_array_elements(COALESCE(s.snapshot_json->'spaAppointments', '[]'::jsonb)) WITH ORDINALITY AS elem(r, idx)
+      WHERE s.tenant_id = '${safeTenantId}'
+      ON CONFLICT (tenant_id, appointment_id) DO UPDATE SET
+        room_id = EXCLUDED.room_id,
+        therapist_id = EXCLUDED.therapist_id,
+        slot_window = EXCLUDED.slot_window,
+        row_json = EXCLUDED.row_json;
+
+      -- Synchronize normalized relational_devremulk_contracts
+      DELETE FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = '${safeTenantId}';
+      INSERT INTO panoptesh_runtime.relational_devremulk_contracts (
+        tenant_id,
+        contract_id,
+        unit_code,
+        period_code,
+        status,
+        row_json
+      )
+      SELECT
+        '${safeTenantId}',
+        COALESCE(
+          NULLIF(r->>'contractId', ''),
+          NULLIF(r->>'contract_id', ''),
+          NULLIF(r->>'id', ''),
+          'DEV-' || idx::text
+        ),
+        COALESCE(
+          NULLIF(r->>'unitCode', ''),
+          NULLIF(r->>'unitId', ''),
+          '301'
+        ),
+        COALESCE(
+          NULLIF(r->>'periodCode', ''),
+          NULLIF(r->>'weekNo', ''),
+          'W32'
+        ),
+        COALESCE(
+          NULLIF(r->>'status', ''),
+          NULLIF(r->>'contractStatus', ''),
+          'ACTIVE'
+        ),
+        r
+      FROM panoptesh_runtime.tenant_state_snapshots s,
+      LATERAL jsonb_array_elements(COALESCE(s.snapshot_json->'devremulkContracts', '[]'::jsonb)) WITH ORDINALITY AS elem(r, idx)
+      WHERE s.tenant_id = '${safeTenantId}'
+      ON CONFLICT (tenant_id, contract_id) DO UPDATE SET
+        unit_code = EXCLUDED.unit_code,
+        period_code = EXCLUDED.period_code,
+        status = EXCLUDED.status,
         row_json = EXCLUDED.row_json;
 
       -- Synchronize normalized relational_outbox_events
@@ -911,7 +1193,7 @@ export class LivePostgresWriteThroughAdapter {
 
   /**
    * Atomically upserts the full tenant operational state snapshot, appends a
-   * mutation journal entry, and synchronizes all 6 normalized relational tables
+   * mutation journal entry, and synchronizes all 10 normalized relational tables
    * inside a single tenant-scoped PostgreSQL 17.11 transaction.
    */
   public persistTenantSnapshotToPostgres(
@@ -937,9 +1219,11 @@ export class LivePostgresWriteThroughAdapter {
   }
 
   /**
-   * Queries exact row counts from all 6 normalized relational runtime tables
-   * (`relational_units`, `relational_reservations`, `relational_folios`,
-   * `relational_pos_checks`, `relational_hk_tasks`, `relational_outbox_events`)
+   * Queries exact row counts from all 10 normalized relational runtime tables
+   * (`relational_units`, `relational_reservations`, `relational_stays`,
+   * `relational_folios`, `relational_pos_checks`, `relational_kds_tickets`,
+   * `relational_hk_tasks`, `relational_spa_appointments`,
+   * `relational_devremulk_contracts`, `relational_outbox_events`)
    * under the tenant's RLS context.
    */
   public queryRelationalTableCountsFromPostgres(
@@ -954,9 +1238,13 @@ export class LivePostgresWriteThroughAdapter {
       SELECT 'REL_COUNTS=' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_units WHERE tenant_id = '${safeTenantId}') || '|' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_reservations WHERE tenant_id = '${safeTenantId}') || '|' ||
+        (SELECT count(*) FROM panoptesh_runtime.relational_stays WHERE tenant_id = '${safeTenantId}') || '|' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_folios WHERE tenant_id = '${safeTenantId}') || '|' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = '${safeTenantId}') || '|' ||
+        (SELECT count(*) FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = '${safeTenantId}') || '|' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = '${safeTenantId}') || '|' ||
+        (SELECT count(*) FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = '${safeTenantId}') || '|' ||
+        (SELECT count(*) FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = '${safeTenantId}') || '|' ||
         (SELECT count(*) FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = '${safeTenantId}');
       COMMIT;
     `);
@@ -970,9 +1258,13 @@ export class LivePostgresWriteThroughAdapter {
       return {
         units: 0,
         reservations: 0,
+        stays: 0,
         folios: 0,
         posChecks: 0,
+        kdsTickets: 0,
         hkTasks: 0,
+        spaAppointments: 0,
+        devremulkContracts: 0,
         outboxEvents: 0,
       };
     }
@@ -981,16 +1273,21 @@ export class LivePostgresWriteThroughAdapter {
     return {
       units: parseInt(rawCounts[0] ?? '0', 10),
       reservations: parseInt(rawCounts[1] ?? '0', 10),
-      folios: parseInt(rawCounts[2] ?? '0', 10),
-      posChecks: parseInt(rawCounts[3] ?? '0', 10),
-      hkTasks: parseInt(rawCounts[4] ?? '0', 10),
-      outboxEvents: parseInt(rawCounts[5] ?? '0', 10),
+      stays: parseInt(rawCounts[2] ?? '0', 10),
+      folios: parseInt(rawCounts[3] ?? '0', 10),
+      posChecks: parseInt(rawCounts[4] ?? '0', 10),
+      kdsTickets: parseInt(rawCounts[5] ?? '0', 10),
+      hkTasks: parseInt(rawCounts[6] ?? '0', 10),
+      spaAppointments: parseInt(rawCounts[7] ?? '0', 10),
+      devremulkContracts: parseInt(rawCounts[8] ?? '0', 10),
+      outboxEvents: parseInt(rawCounts[9] ?? '0', 10),
     };
   }
 
   /**
-   * Loads the persisted tenant snapshot envelope from `panoptesh_runtime.tenant_state_snapshots`
-   * under the tenant's RLS context, or returns `null` if no snapshot exists.
+   * Loads the persisted tenant snapshot envelope from PostgreSQL 17.11 by reading
+   * and merging all 10 normalized `panoptesh_runtime.relational_*` tables onto `row_json`
+   * using `row_json || jsonb_build_object(...)` under the tenant's RLS context.
    */
   public loadTenantSnapshotFromPostgres(
     tenantId: string,
@@ -1001,9 +1298,229 @@ export class LivePostgresWriteThroughAdapter {
     const output = this.executePsql(`
       BEGIN;
       SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT 'SNAPSHOT_B64=' || translate(encode(convert_to(snapshot_json::text, 'UTF8'), 'base64'), E'\\n\\r', '')
-      FROM panoptesh_runtime.tenant_state_snapshots
-      WHERE tenant_id = '${safeTenantId}'
+      SELECT 'SNAPSHOT_B64=' || translate(
+        encode(
+          convert_to(
+            (
+              s.snapshot_json || jsonb_build_object(
+                'rooms', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_units WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'unitId', unit_id,
+                          'unitNumber', unit_number,
+                          'categoryCode', category_code,
+                          'foOccupancyStatus', fo_status,
+                          'hkConditionStatus', hk_status,
+                          'isOutOfOrder', is_ooo
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_units
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'rooms', '[]'::jsonb)
+                END,
+                'reservations', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_reservations WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'reservationId', reservation_id,
+                          'guestName', guest_name,
+                          'guestFullName', guest_name,
+                          'unitId', unit_id,
+                          'assignedUnitId', unit_id,
+                          'status', status,
+                          'reservationStatus', status,
+                          'checkInDate', check_in_date,
+                          'arrivalDate', check_in_date,
+                          'checkOutDate', check_out_date,
+                          'departureDate', check_out_date,
+                          'rateTry', rate_try
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_reservations
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'reservations', '[]'::jsonb)
+                END,
+                'stays', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_stays WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'stayId', stay_id,
+                          'reservationId', reservation_id,
+                          'unitId', unit_id,
+                          'occupancyStatus', occupancy_status
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_stays
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'stays', '[]'::jsonb)
+                END,
+                'folios', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_folios WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'folioId', folio_id,
+                          'sellerVkn', seller_vkn,
+                          'balanceTryString', balance_try
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_folios
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'folios', '[]'::jsonb)
+                END,
+                'posChecks', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'checkId', check_id,
+                          'tableCode', table_code,
+                          'status', status,
+                          'totalTryFormatted', total_try
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_pos_checks
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'posChecks', '[]'::jsonb)
+                END,
+                'kdsTickets', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'ticketId', ticket_id,
+                          'checkId', check_id,
+                          'station', station,
+                          'courseState', course_state
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_kds_tickets
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'kdsTickets', '[]'::jsonb)
+                END,
+                'hkTasks', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'taskId', task_id,
+                          'unitId', unit_id,
+                          'stage', stage
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_hk_tasks
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'hkTasks', '[]'::jsonb)
+                END,
+                'spaAppointments', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'appointmentId', appointment_id,
+                          'roomId', room_id,
+                          'therapistId', therapist_id,
+                          'slotWindow', slot_window
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_spa_appointments
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'spaAppointments', '[]'::jsonb)
+                END,
+                'devremulkContracts', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'contractId', contract_id,
+                          'unitCode', unit_code,
+                          'periodCode', period_code,
+                          'status', status
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_devremulk_contracts
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'devremulkContracts', '[]'::jsonb)
+                END,
+                'outboxEvents', CASE
+                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
+                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = '${safeTenantId}')
+                  THEN COALESCE(
+                    (
+                      SELECT jsonb_agg(
+                        row_json || jsonb_build_object(
+                          'eventId', event_id,
+                          'channel', channel,
+                          'status', status
+                        )
+                      )
+                      FROM panoptesh_runtime.relational_outbox_events
+                      WHERE tenant_id = '${safeTenantId}'
+                    ),
+                    '[]'::jsonb
+                  )
+                  ELSE COALESCE(s.snapshot_json->'outboxEvents', '[]'::jsonb)
+                END
+              )
+            )::text,
+            'UTF8'
+          ),
+          'base64'
+        ),
+        E'\\n\\r',
+        ''
+      )
+      FROM panoptesh_runtime.tenant_state_snapshots s
+      WHERE s.tenant_id = '${safeTenantId}'
       LIMIT 1;
       COMMIT;
     `);
@@ -1024,6 +1541,258 @@ export class LivePostgresWriteThroughAdapter {
 
     const decodedJson = Buffer.from(base64Payload, 'base64').toString('utf8');
     return JSON.parse(decodedJson) as RuntimeTenantSnapshotEnvelope;
+  }
+
+  /**
+   * Targeted single-row relational reservation upsert in `panoptesh_runtime.relational_reservations`
+   * without rewriting the entire tenant snapshot.
+   */
+  public upsertRelationalReservationInPostgres(
+    tenantId: string,
+    vknId: string,
+    reservation: Record<string, unknown>,
+  ): void {
+    this.ensureRuntimeWriteThroughSchema();
+    const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
+    const safeVknId = sanitizeSqlIdentifierValue(vknId, 'vknId');
+
+    const rowJson = JSON.stringify(reservation);
+    const rowBase64 = Buffer.from(rowJson, 'utf8').toString('base64');
+
+    const emptyEnvelope: RuntimeTenantSnapshotEnvelope = {
+      tenantId: safeTenantId,
+      vknId: safeVknId,
+      revision: 1,
+      lastMutationProcedure: 'relational.upsertReservation',
+      savedAtIso: new Date().toISOString(),
+      rooms: [],
+      reservations: [],
+      stays: [],
+      folios: [],
+      posChecks: [],
+      kdsTickets: [],
+      hkTasks: [],
+      spaAppointments: [],
+      devremulkContracts: [],
+      outboxEvents: [],
+      nightAuditRuns: [],
+    };
+    const emptySnapshotBase64 = Buffer.from(JSON.stringify(emptyEnvelope), 'utf8').toString(
+      'base64',
+    );
+
+    this.executePsql(`
+      BEGIN;
+      SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
+      SELECT set_config('app.current_vkn_id', '${safeVknId}', true);
+
+      INSERT INTO panoptesh_runtime.tenant_state_snapshots (
+        tenant_id,
+        vkn_id,
+        revision,
+        last_mutation_procedure,
+        snapshot_json,
+        updated_at
+      ) VALUES (
+        '${safeTenantId}',
+        '${safeVknId}',
+        1,
+        'relational.upsertReservation',
+        convert_from(decode('${emptySnapshotBase64}', 'base64'), 'UTF8')::jsonb,
+        NOW()
+      )
+      ON CONFLICT (tenant_id) DO UPDATE SET
+        updated_at = NOW();
+
+      INSERT INTO panoptesh_runtime.relational_tenants (
+        tenant_id,
+        vkn_id,
+        revision,
+        updated_at
+      ) VALUES (
+        '${safeTenantId}',
+        '${safeVknId}',
+        1,
+        NOW()
+      )
+      ON CONFLICT (tenant_id) DO UPDATE SET
+        updated_at = NOW();
+
+      WITH input_row AS (
+        SELECT convert_from(decode('${rowBase64}', 'base64'), 'UTF8')::jsonb AS r
+      )
+      INSERT INTO panoptesh_runtime.relational_reservations (
+        tenant_id,
+        reservation_id,
+        guest_name,
+        unit_id,
+        status,
+        check_in_date,
+        check_out_date,
+        rate_try,
+        row_json
+      )
+      SELECT
+        '${safeTenantId}',
+        COALESCE(
+          NULLIF(r->>'reservationId', ''),
+          NULLIF(r->>'reservation_id', ''),
+          NULLIF(r->>'id', ''),
+          'RES-UPSERT-1'
+        ),
+        COALESCE(
+          NULLIF(r->>'guestName', ''),
+          NULLIF(r->>'guestFullName', ''),
+          NULLIF(r->>'guest_name', ''),
+          NULLIF(r->>'primaryGuestName', ''),
+          'Guest'
+        ),
+        COALESCE(
+          NULLIF(r->>'unitId', ''),
+          NULLIF(r->>'assignedUnitId', ''),
+          NULLIF(r->>'roomNumber', ''),
+          'UNASSIGNED'
+        ),
+        COALESCE(
+          NULLIF(r->>'status', ''),
+          NULLIF(r->>'reservationStatus', ''),
+          'CONFIRMED'
+        ),
+        COALESCE(
+          NULLIF(r->>'checkInDate', ''),
+          NULLIF(r->>'arrivalDate', ''),
+          '2026-06-15'
+        ),
+        COALESCE(
+          NULLIF(r->>'checkOutDate', ''),
+          NULLIF(r->>'departureDate', ''),
+          '2026-06-18'
+        ),
+        COALESCE(
+          NULLIF(r->>'rateTry', ''),
+          NULLIF(r->>'agreedNightlyRateTryString', ''),
+          NULLIF(r->>'totalAmountTry', ''),
+          NULLIF(r->>'nightlyRateTry', ''),
+          '0.00'
+        ),
+        r
+      FROM input_row
+      ON CONFLICT (tenant_id, reservation_id) DO UPDATE SET
+        guest_name = EXCLUDED.guest_name,
+        unit_id = EXCLUDED.unit_id,
+        status = EXCLUDED.status,
+        check_in_date = EXCLUDED.check_in_date,
+        check_out_date = EXCLUDED.check_out_date,
+        rate_try = EXCLUDED.rate_try,
+        row_json = EXCLUDED.row_json;
+
+      COMMIT;
+    `);
+  }
+
+  /**
+   * Executes a direct relational SQL `UPDATE` / `INSERT` / `DELETE` statement under the tenant's RLS context.
+   */
+  public executeDirectRelationalUpdateSql(
+    tenantId: string,
+    sqlStatement: string,
+  ): void {
+    this.ensureRuntimeWriteThroughSchema();
+    const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
+
+    this.executePsql(`
+      BEGIN;
+      SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
+      ${sqlStatement};
+      COMMIT;
+    `);
+  }
+
+  /**
+   * Queries normalized reservation rows directly from `panoptesh_runtime.relational_reservations`
+   * with optional SQL `WHERE` filters (`unitId`, `status`, `startDate`, `endDate`), merging
+   * first-class relational scalar columns onto `row_json`.
+   */
+  public queryRelationalReservationsInPostgres(
+    tenantId: string,
+    filter?: {
+      unitId?: string;
+      status?: string;
+      startDate?: string;
+      endDate?: string;
+    },
+  ): Array<Record<string, unknown>> {
+    this.ensureRuntimeWriteThroughSchema();
+    const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
+
+    const conditions: string[] = [`tenant_id = '${safeTenantId}'`];
+    if (filter?.unitId) {
+      const safeUnitId = sanitizeSqlIdentifierValue(filter.unitId, 'filter.unitId');
+      conditions.push(`unit_id = '${safeUnitId}'`);
+    }
+    if (filter?.status) {
+      const safeStatus = sanitizeSqlIdentifierValue(filter.status, 'filter.status');
+      conditions.push(`status = '${safeStatus}'`);
+    }
+    if (filter?.startDate) {
+      const safeStart = sanitizeSqlIdentifierValue(filter.startDate, 'filter.startDate');
+      conditions.push(`check_in_date >= '${safeStart}'`);
+    }
+    if (filter?.endDate) {
+      const safeEnd = sanitizeSqlIdentifierValue(filter.endDate, 'filter.endDate');
+      conditions.push(`check_out_date <= '${safeEnd}'`);
+    }
+
+    const whereClause = conditions.join(' AND ');
+    const output = this.executePsql(`
+      BEGIN;
+      SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
+      SELECT 'RES_ROW_B64=' || translate(
+        encode(
+          convert_to(
+            (
+              row_json || jsonb_build_object(
+                'reservationId', reservation_id,
+                'guestName', guest_name,
+                'guestFullName', guest_name,
+                'unitId', unit_id,
+                'assignedUnitId', unit_id,
+                'status', status,
+                'reservationStatus', status,
+                'checkInDate', check_in_date,
+                'arrivalDate', check_in_date,
+                'checkOutDate', check_out_date,
+                'departureDate', check_out_date,
+                'rateTry', rate_try
+              )
+            )::text,
+            'UTF8'
+          ),
+          'base64'
+        ),
+        E'\\n\\r',
+        ''
+      )
+      FROM panoptesh_runtime.relational_reservations
+      WHERE ${whereClause}
+      ORDER BY reservation_id ASC;
+      COMMIT;
+    `);
+
+    const lines = output
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('RES_ROW_B64='));
+
+    const rows: Array<Record<string, unknown>> = [];
+    for (const line of lines) {
+      const b64 = line.slice('RES_ROW_B64='.length).trim();
+      if (!b64) continue;
+      const decoded = Buffer.from(b64, 'base64').toString('utf8');
+      rows.push(JSON.parse(decoded) as Record<string, unknown>);
+    }
+
+    return rows;
   }
 
   /**
