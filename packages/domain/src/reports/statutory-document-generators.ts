@@ -125,71 +125,98 @@ export function escapePdfText(str: string): string {
 
 /**
  * Deterministic zero-dependency Standards-Compliant PDF 1.4 Binary Compiler
- * with formal /WinAnsiEncoding + Turkish ISO-8859-9 /Differences glyph table.
+ * with formal /WinAnsiEncoding + Turkish ISO-8859-9 /Differences glyph table,
+ * ISO 32000-1 Section 14.9.4 /ActualText tagged content, and multi-page (<= 45 lines/page) pagination.
  */
 export function compileStructuredPdf14Binary(title: string, lines: readonly string[]): Buffer {
   const sanitizeUtf8Comment = (s: string): string => s.replace(/[\r\n]+/g, ' ');
-  const textOps = [
-    'BT',
-    '/F1 10 Tf',
-    '40 800 Td',
-    '14 TL',
-    `% UTF8-ACTUALTEXT: ${sanitizeUtf8Comment(title)}`,
-    `(${escapePdfLiteralString(title)}) Tj`,
-    'T*',
-  ];
-  for (const line of lines) {
-    textOps.push(`% UTF8-ACTUALTEXT: ${sanitizeUtf8Comment(line)}`);
-    textOps.push(`(${escapePdfLiteralString(line)}) Tj`);
-    textOps.push('T*');
+  const MAX_LINES_PER_PAGE = 45;
+  const pageChunks: string[][] = [];
+  if (lines.length === 0) {
+    pageChunks.push([]);
+  } else {
+    for (let i = 0; i < lines.length; i += MAX_LINES_PER_PAGE) {
+      pageChunks.push(lines.slice(i, i + MAX_LINES_PER_PAGE));
+    }
   }
-  textOps.push('ET');
-  const streamContent = textOps.join('\n') + '\n';
-  const streamBuffer = Buffer.from(streamContent, 'utf-8');
+
+  const pageCount = pageChunks.length;
+  const kidsRefs = pageChunks.map((_, p) => `${5 + 2 * p} 0 R`).join(' ');
 
   const header = Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'binary');
   const obj1 = Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'utf-8');
-  const obj2 = Buffer.from('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n', 'utf-8');
+  const obj2 = Buffer.from(
+    `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pageCount} >>\nendobj\n`,
+    'utf-8',
+  );
   const obj3 = Buffer.from(
     '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ] >> >>\nendobj\n',
     'utf-8',
   );
-  const obj4Prefix = Buffer.from(`4 0 obj\n<< /Length ${streamBuffer.length} >>\nstream\n`, 'utf-8');
-  const obj4Suffix = Buffer.from('\nendstream\nendobj\n', 'utf-8');
-  const obj4 = Buffer.concat([obj4Prefix, streamBuffer, obj4Suffix]);
-  const obj5 = Buffer.from(
-    '5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>\nendobj\n',
-    'utf-8',
-  );
 
+  const objectBuffers: Buffer[] = [obj1, obj2, obj3];
+
+  for (let p = 0; p < pageCount; p++) {
+    const chunk = pageChunks[p]!;
+    const pageTitle = pageCount > 1 ? `${title} (Page ${p + 1}/${pageCount})` : title;
+    const textOps = [
+      'BT',
+      '/F1 10 Tf',
+      '40 800 Td',
+      '14 TL',
+      `/Span << /ActualText (${sanitizeUtf8Comment(pageTitle)}) >> BDC`,
+      `(${escapePdfLiteralString(pageTitle)}) Tj`,
+      'EMC',
+      'T*',
+    ];
+    for (const line of chunk) {
+      textOps.push(`/Span << /ActualText (${sanitizeUtf8Comment(line)}) >> BDC`);
+      textOps.push(`(${escapePdfLiteralString(line)}) Tj`);
+      textOps.push('EMC');
+      textOps.push('T*');
+    }
+    textOps.push('ET');
+    const streamContent = textOps.join('\n') + '\n';
+    const streamBuffer = Buffer.from(streamContent, 'utf-8');
+
+    const contentObjNum = 4 + 2 * p;
+    const pageObjNum = 5 + 2 * p;
+
+    const contentPrefix = Buffer.from(
+      `${contentObjNum} 0 obj\n<< /Length ${streamBuffer.length} >>\nstream\n`,
+      'utf-8',
+    );
+    const contentSuffix = Buffer.from('\nendstream\nendobj\n', 'utf-8');
+    const contentObj = Buffer.concat([contentPrefix, streamBuffer, contentSuffix]);
+
+    const pageObj = Buffer.from(
+      `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+      'utf-8',
+    );
+
+    objectBuffers.push(contentObj, pageObj);
+  }
+
+  const totalObjects = objectBuffers.length;
   const offsets: number[] = [];
   let currentOffset = header.length;
 
-  offsets.push(currentOffset);
-  currentOffset += obj1.length;
-
-  offsets.push(currentOffset);
-  currentOffset += obj2.length;
-
-  offsets.push(currentOffset);
-  currentOffset += obj3.length;
-
-  offsets.push(currentOffset);
-  currentOffset += obj4.length;
-
-  offsets.push(currentOffset);
-  currentOffset += obj5.length;
+  for (const objBuf of objectBuffers) {
+    offsets.push(currentOffset);
+    currentOffset += objBuf.length;
+  }
 
   const xrefOffset = currentOffset;
+  const xrefSize = totalObjects + 1;
 
-  let xref = 'xref\n0 6\n0000000000 65535 f \n';
+  let xref = `xref\n0 ${xrefSize}\n0000000000 65535 f \n`;
   for (const off of offsets) {
     xref += String(off).padStart(10, '0') + ' 00000 n \n';
   }
-  const trailer = `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  const trailer = `trailer\n<< /Size ${xrefSize} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   const xrefTrailerBuf = Buffer.from(xref + trailer, 'utf-8');
 
-  return Buffer.concat([header, obj1, obj2, obj3, obj4, obj5, xrefTrailerBuf]);
+  return Buffer.concat([header, ...objectBuffers, xrefTrailerBuf]);
 }
 
 // ============================================================================

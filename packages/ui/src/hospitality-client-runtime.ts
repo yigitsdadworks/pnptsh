@@ -1527,17 +1527,22 @@ export function getHospitalityInteractiveClientScript(
         postJson('/api/pms/folio-split-transfer', {
           folioId: folioId,
           lineId: lineId,
+          entryId: lineId,
           description: description,
           operationMode: modeVal,
           sourceWindow: parseInt(srcWinVal, 10) || 1,
+          sourceWindowNumber: parseInt(srcWinVal, 10) || 1,
           targetWindow: parseInt(tgtWinVal, 10) || 2,
+          targetWindowNumber: parseInt(tgtWinVal, 10) || 2,
           splitPercent: pctVal,
           amountTry: amtVal,
+          transferredAmountTry: amtVal,
           reason: reasonVal
         }).then(function(res) {
           var targetTable = document.querySelector(
             '#folio-window-table-' + tgtWinVal + ' tbody, ' +
             '#folio-window-table-' + tgtWinVal + ', ' +
+            '[data-testid="folio-window-table-' + tgtWinVal + '"] tbody, ' +
             '[data-testid="folio-window-' + tgtWinVal + '"] table tbody'
           );
           if (targetTable) {
@@ -1553,6 +1558,7 @@ export function getHospitalityInteractiveClientScript(
 
           var sourceRow = document.querySelector(
             '#folio-window-table-' + srcWinVal + ' [data-line-id="' + lineId + '"], ' +
+            '[data-testid="folio-window-table-' + srcWinVal + '"] [data-line-id="' + lineId + '"], ' +
             '[data-testid="folio-window-' + srcWinVal + '"] [data-line-id="' + lineId + '"]'
           );
           if (sourceRow && modeVal === 'TRANSFER_WINDOW' && sourceRow.parentNode) {
@@ -1560,7 +1566,7 @@ export function getHospitalityInteractiveClientScript(
           }
 
           var tgtBadge = document.querySelector(
-            '[data-window-balance="' + tgtWinVal + '"], [data-testid="folio-window-balance-' + tgtWinVal + '"]'
+            '[data-window-balance="' + tgtWinVal + '"], [data-testid="folio-window-balance-' + tgtWinVal + '"], [data-testid="folio-win-' + tgtWinVal + '-balance"]'
           );
           if (tgtBadge) {
             var updatedBal = (res.data && res.data.targetBalanceTry) ? String(res.data.targetBalanceTry) : (amtVal + ' TRY (Updated)');
@@ -1570,6 +1576,238 @@ export function getHospitalityInteractiveClientScript(
           toast(
             'Folio Line Split / Transfer Completed',
             lineId + ' (' + modeVal + ') routed from Window #' + srcWinVal + ' to Window #' + tgtWinVal + ' (' + amtVal + ' TRY).',
+            'success'
+          );
+          closeModal();
+        });
+      }
+    });
+  }
+
+  // ==========================================================================
+  // Wave 67 — PMS-05 Cashier Payment/Tender Settlement & Void/Rebate Modals
+  // ==========================================================================
+  function openFolioPaymentModal(contextData) {
+    var data = contextData || {};
+    var folioId = String(data.folioId || 'FOLIO-1001');
+    var windowNumber = String(data.windowNumber || data.windowId || '1');
+    var tenderType = String(data.tenderType || 'CREDIT_CARD_EFT_POS');
+    var rawAmt = String(data.amountTry || data.amount || '5016.00').replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
+    var amountTry = rawAmt || '5016.00';
+    var fxCurrency = String(data.fxCurrency || 'EUR');
+    var tcmbExchangeRate = String(data.tcmbExchangeRate || '38.5000');
+    var cariAccountCode = String(data.cariAccountCode || data.cardRef || 'CARI-ETS-KURUMSAL-01 / POS-4821');
+
+    var bodyHtml = [
+      '<form id="panoptesh-folio-payment-form" data-testid="folio-payment-modal-form" onsubmit="return false;">',
+      '  <input type="hidden" name="folioId" value="' + folioId + '" />',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Window (1..4)</label>',
+      '      <select name="windowNumber" id="panoptesh-fp-window" data-testid="folio-payment-window-select">',
+      '        <option value="1"' + (windowNumber === '1' ? ' selected' : '') + '>Window 1 (Agency / Hotel OpCo VKN)</option>',
+      '        <option value="2"' + (windowNumber === '2' ? ' selected' : '') + '>Window 2 (Guest Extras / HOA VKN)</option>',
+      '        <option value="3"' + (windowNumber === '3' ? ' selected' : '') + '>Window 3 (Thermal Clinic VKN)</option>',
+      '        <option value="4"' + (windowNumber === '4' ? ' selected' : '') + '>Window 4 (Retail &amp; Outlets VKN)</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Tender Type</label>',
+      '      <select name="tenderType" id="panoptesh-fp-tender" data-testid="folio-payment-tender-select">',
+      '        <option value="CASH_TRY"' + (tenderType === 'CASH_TRY' ? ' selected' : '') + '>CASH_TRY — Cash Register (TRY)</option>',
+      '        <option value="CREDIT_CARD_EFT_POS"' + (tenderType === 'CREDIT_CARD_EFT_POS' ? ' selected' : '') + '>CREDIT_CARD_EFT_POS — Ingenico / Beko EFT-POS</option>',
+      '        <option value="FX_CURRENCY_TCMB"' + (tenderType === 'FX_CURRENCY_TCMB' ? ' selected' : '') + '>FX_CURRENCY_TCMB — Foreign Currency (EUR/USD TCMB)</option>',
+      '        <option value="CITY_LEDGER_CARI"' + (tenderType === 'CITY_LEDGER_CARI' ? ' selected' : '') + '>CITY_LEDGER_CARI — B2B Agency / Corporate Cari Transfer</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Amount (TRY)</label>',
+      '      <input type="text" name="amountTry" id="panoptesh-fp-amount" data-testid="folio-payment-amount-input" value="' + amountTry + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>FX Currency (EUR/USD)</label>',
+      '      <select name="fxCurrency" id="panoptesh-fp-fx-currency" data-testid="folio-payment-fx-currency-select">',
+      '        <option value="EUR"' + (fxCurrency === 'EUR' ? ' selected' : '') + '>EUR — Euro (TCMB Efektif Alış)</option>',
+      '        <option value="USD"' + (fxCurrency === 'USD' ? ' selected' : '') + '>USD — US Dollar (TCMB Efektif Alış)</option>',
+      '      </select>',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>TCMB Rate</label>',
+      '      <input type="text" name="tcmbExchangeRate" id="panoptesh-fp-tcmb-rate" data-testid="folio-payment-tcmb-rate-input" value="' + tcmbExchangeRate + '" />',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Cari Account / Card Ref</label>',
+      '      <input type="text" name="cariAccountCode" id="panoptesh-fp-cari-ref" data-testid="folio-payment-ref-input" value="' + cariAccountCode + '" />',
+      '    </div>',
+      '  </div>',
+      '</form>'
+    ].join('\\n');
+
+    return openModal({
+      title: 'PMS-05 Cashier Payment, Tender & Checkout Settlement',
+      subtitle: 'Folio ' + folioId + ' · Window #' + windowNumber + ' · Zero-Balance Checkout Gate',
+      bodyHtml: bodyHtml,
+      primaryLabel: 'Post Payment & Settle Window',
+      onConfirm: function(modalCard) {
+        var winVal = ((modalCard.querySelector('select[name="windowNumber"]') || {}).value || windowNumber).trim();
+        var tenderVal = ((modalCard.querySelector('select[name="tenderType"]') || {}).value || tenderType).trim();
+        var amtVal = ((modalCard.querySelector('input[name="amountTry"]') || {}).value || amountTry).replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
+        var fxCurVal = ((modalCard.querySelector('select[name="fxCurrency"]') || {}).value || fxCurrency).trim();
+        var tcmbVal = ((modalCard.querySelector('input[name="tcmbExchangeRate"]') || {}).value || tcmbExchangeRate).trim();
+        var refVal = ((modalCard.querySelector('input[name="cariAccountCode"]') || {}).value || cariAccountCode).trim();
+
+        postJson('/api/pms/folio-settle-payment', {
+          folioId: folioId,
+          windowNumber: parseInt(winVal, 10) || 1,
+          tenderType: tenderVal,
+          amountTry: amtVal,
+          fxCurrency: fxCurVal,
+          tcmbExchangeRate: tcmbVal,
+          cariAccountCode: refVal,
+          cardLast4: refVal.slice(-4)
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          var targetTable = document.querySelector(
+            '#folio-window-table-' + winVal + ' tbody, ' +
+            '#folio-window-table-' + winVal + ', ' +
+            '[data-testid="folio-window-table-' + winVal + '"] tbody, ' +
+            '[data-testid="folio-window-' + winVal + '"] table tbody'
+          );
+          if (targetTable) {
+            var pmtRow = document.createElement('tr');
+            pmtRow.setAttribute('data-line-id', 'PMT-' + tenderVal);
+            pmtRow.setAttribute('data-live-mutated', 'true');
+            pmtRow.innerHTML =
+              '<td class="py-1 font-mono whitespace-nowrap">11-12 · PMT-' + tenderVal + '</td>' +
+              '<td class="py-1 pr-1">Payment Settlement (' + tenderVal + ' · ' + refVal + ')</td>' +
+              '<td class="py-1 font-mono text-right text-slate-100">-' + amtVal + '</td>';
+            targetTable.appendChild(pmtRow);
+          }
+
+          var winBadge = document.querySelector(
+            '[data-testid="folio-win-' + winVal + '-balance"], [data-window-balance="' + winVal + '"], [data-testid="folio-window-balance-' + winVal + '"]'
+          );
+          if (winBadge) {
+            var newBalStr = rData.updatedWindowBalanceTry || rData.balanceTry || '0.00 TRY';
+            winBadge.textContent = newBalStr.indexOf('Window #') === 0 ? newBalStr : ('Window #' + winVal + ' · ' + (newBalStr.indexOf('TRY') !== -1 ? newBalStr : (newBalStr + ' TRY')));
+          }
+
+          toast(
+            'Window Payment Settled',
+            'Window #' + winVal + ' settled via ' + tenderVal + ' (-' + amtVal + ' TRY).',
+            'success'
+          );
+          closeModal();
+        });
+      }
+    });
+  }
+
+  function openFolioVoidRebateModal(contextData) {
+    var data = contextData || {};
+    var folioId = String(data.folioId || 'FOLIO-1001');
+    var windowNumber = String(data.windowNumber || data.windowId || '1');
+    var entryId = String(data.entryId || data.lineId || 'RM-101');
+    var operation = String(data.operation || 'VOID_LINE');
+    var rawAmt = String(data.rebateAmountTry || data.amountTry || data.amount || '1566.00').replace(/\s*TRY$/i, '').replace(/,/g, '').replace(/^-/, '').trim();
+    var rebateAmountTry = rawAmt || '1566.00';
+    var reasonCode = String(data.reasonCode || 'GUEST_TARIFF_ADJUSTMENT_APPROVED');
+
+    var bodyHtml = [
+      '<form id="panoptesh-folio-void-form" data-testid="folio-void-modal-form" onsubmit="return false;">',
+      '  <input type="hidden" name="folioId" value="' + folioId + '" />',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Window (1..4)</label>',
+      '      <select name="windowNumber" id="panoptesh-fv-window" data-testid="folio-void-window-select">',
+      '        <option value="1"' + (windowNumber === '1' ? ' selected' : '') + '>Window 1 (Agency / Hotel OpCo VKN)</option>',
+      '        <option value="2"' + (windowNumber === '2' ? ' selected' : '') + '>Window 2 (Guest Extras / HOA VKN)</option>',
+      '        <option value="3"' + (windowNumber === '3' ? ' selected' : '') + '>Window 3 (Thermal Clinic VKN)</option>',
+      '        <option value="4"' + (windowNumber === '4' ? ' selected' : '') + '>Window 4 (Retail &amp; Outlets VKN)</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Line Entry ID</label>',
+      '      <input type="text" name="entryId" id="panoptesh-fv-entry-id" data-testid="folio-void-entry-id-input" value="' + entryId + '" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Operation</label>',
+      '      <select name="operation" id="panoptesh-fv-operation" data-testid="folio-void-operation-select">',
+      '        <option value="VOID_LINE"' + (operation === 'VOID_LINE' ? ' selected' : '') + '>VOID_LINE — Full Line Reversal</option>',
+      '        <option value="PARTIAL_REBATE"' + (operation === 'PARTIAL_REBATE' ? ' selected' : '') + '>PARTIAL_REBATE — Commercial Rebate / Allowance</option>',
+      '      </select>',
+      '    </div>',
+      '    <div class="panoptesh-modal-field">',
+      '      <label>Rebate Amount (TRY)</label>',
+      '      <input type="text" name="rebateAmountTry" id="panoptesh-fv-amount" data-testid="folio-void-amount-input" value="' + rebateAmountTry + '" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Audit Reason Code (Mandatory)</label>',
+      '    <input type="text" name="reasonCode" id="panoptesh-fv-reason" data-testid="folio-void-reason-input" value="' + reasonCode + '" />',
+      '  </div>',
+      '</form>'
+    ].join('\\n');
+
+    return openModal({
+      title: 'PMS-05 Folio Line Void & Commercial Rebate Authorization',
+      subtitle: 'Folio ' + folioId + ' · Entry ' + entryId + ' · Mandatory Audit Trail',
+      bodyHtml: bodyHtml,
+      primaryLabel: 'Authorize Void / Rebate',
+      onConfirm: function(modalCard) {
+        var winVal = ((modalCard.querySelector('select[name="windowNumber"]') || {}).value || windowNumber).trim();
+        var entryVal = ((modalCard.querySelector('input[name="entryId"]') || {}).value || entryId).trim();
+        var opVal = ((modalCard.querySelector('select[name="operation"]') || {}).value || operation).trim();
+        var amtVal = ((modalCard.querySelector('input[name="rebateAmountTry"]') || {}).value || rebateAmountTry).replace(/\s*TRY$/i, '').replace(/,/g, '').replace(/^-/, '').trim();
+        var reasonVal = ((modalCard.querySelector('input[name="reasonCode"]') || {}).value || '').trim();
+
+        postJson('/api/pms/folio-void-rebate', {
+          folioId: folioId,
+          windowNumber: parseInt(winVal, 10) || 1,
+          entryId: entryVal,
+          operation: opVal,
+          rebateAmountTry: amtVal,
+          reasonCode: reasonVal
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res.ok || rData.ok === false) {
+            toast('Void / Rebate Rejected', String(rData.error || 'AUDIT_REASON_CODE_REQUIRED'), 'error');
+            return;
+          }
+          var targetTable = document.querySelector(
+            '#folio-window-table-' + winVal + ' tbody, ' +
+            '#folio-window-table-' + winVal + ', ' +
+            '[data-testid="folio-window-table-' + winVal + '"] tbody, ' +
+            '[data-testid="folio-window-' + winVal + '"] table tbody'
+          );
+          if (targetTable) {
+            var voidRow = document.createElement('tr');
+            voidRow.setAttribute('data-line-id', 'VOID-' + entryVal);
+            voidRow.setAttribute('data-live-mutated', 'true');
+            voidRow.innerHTML =
+              '<td class="py-1 font-mono whitespace-nowrap">11-12 · VOID-' + entryVal + '</td>' +
+              '<td class="py-1 pr-1">' + opVal + ' (' + reasonVal + ')</td>' +
+              '<td class="py-1 font-mono text-right text-slate-100">-' + amtVal + '</td>';
+            targetTable.appendChild(voidRow);
+          }
+
+          var winBadge = document.querySelector(
+            '[data-testid="folio-win-' + winVal + '-balance"], [data-window-balance="' + winVal + '"], [data-testid="folio-window-balance-' + winVal + '"]'
+          );
+          if (winBadge && (rData.updatedWindowBalanceTry || rData.balanceTry)) {
+            var newBalStr = String(rData.updatedWindowBalanceTry || rData.balanceTry);
+            winBadge.textContent = newBalStr.indexOf('Window #') === 0 ? newBalStr : ('Window #' + winVal + ' · ' + (newBalStr.indexOf('TRY') !== -1 ? newBalStr : (newBalStr + ' TRY')));
+          }
+
+          toast(
+            'Folio Line Void / Rebate Recorded',
+            entryVal + ' (' + opVal + ': -' + amtVal + ' TRY) logged with reason ' + reasonVal + '.',
             'success'
           );
           closeModal();
@@ -2252,16 +2490,57 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var fsds = folioSplitTrigger.dataset || {};
+      var effectiveSrcWin = fsds.sourceWindow || fsds.windowNumber || fsds.windowId || '1';
       openFolioSplitTransferModal({
         folioId: fsds.folioId || 'FOLIO-1001',
-        lineId: fsds.lineId || fsds.itemId || 'LINE-RM-101',
+        lineId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
+        entryId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
         description: fsds.description || fsds.desc || 'Thermal Suite Nightly Tariff',
         operationMode: fsds.operationMode || 'TRANSFER_WINDOW',
-        sourceWindow: fsds.sourceWindow || fsds.windowId || '1',
-        targetWindow: fsds.targetWindow || (fsds.sourceWindow === '2' ? '1' : '2'),
+        sourceWindow: effectiveSrcWin,
+        targetWindow: fsds.targetWindow || (effectiveSrcWin === '2' ? '1' : '2'),
         splitPercent: fsds.splitPercent || '50',
         amountTry: fsds.amountTry || fsds.amount || '1250.00',
         reason: fsds.reason || 'Multi-VKN Seller Window Re-Routing / Split'
+      });
+      return;
+    }
+
+    // 10D-1B. Folio Payment / Tender Settlement Modal Trigger
+    var folioPaymentTrigger = target.closest(
+      '[data-action="open-folio-payment-modal"], [data-testid="pms-05-settle-payment-btn"]'
+    );
+    if (folioPaymentTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      var fpds = folioPaymentTrigger.dataset || {};
+      openFolioPaymentModal({
+        folioId: fpds.folioId || 'FOLIO-1001',
+        windowNumber: fpds.windowNumber || fpds.windowId || '1',
+        tenderType: fpds.tenderType || 'CREDIT_CARD_EFT_POS',
+        amountTry: fpds.amountTry || fpds.amount || '5016.00',
+        fxCurrency: fpds.fxCurrency || 'EUR',
+        tcmbExchangeRate: fpds.tcmbExchangeRate || '38.5000',
+        cariAccountCode: fpds.cariAccountCode || 'CARI-ETS-KURUMSAL-01 / POS-4821'
+      });
+      return;
+    }
+
+    // 10D-1C. Folio Line Void / Commercial Rebate Modal Trigger
+    var folioVoidTrigger = target.closest(
+      '[data-action="open-folio-void-modal"], [data-testid="pms-05-void-rebate-btn"]'
+    );
+    if (folioVoidTrigger) {
+      ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      var fvds = folioVoidTrigger.dataset || {};
+      openFolioVoidRebateModal({
+        folioId: fvds.folioId || 'FOLIO-1001',
+        windowNumber: fvds.windowNumber || fvds.windowId || '1',
+        entryId: fvds.entryId || fvds.lineId || 'RM-101',
+        operation: fvds.operation || 'VOID_LINE',
+        rebateAmountTry: fvds.rebateAmountTry || fvds.amountTry || fvds.amount || '1566.00',
+        reasonCode: fvds.reasonCode || 'GUEST_TARIFF_ADJUSTMENT_APPROVED'
       });
       return;
     }
@@ -2532,6 +2811,8 @@ export function getHospitalityInteractiveClientScript(
     rebuildTapeChartTimelineRowsInDom: rebuildTapeChartTimelineRowsInDom,
     openGuestProfileModal: openGuestProfileModal,
     openFolioSplitTransferModal: openFolioSplitTransferModal,
+    openFolioPaymentModal: openFolioPaymentModal,
+    openFolioVoidRebateModal: openFolioVoidRebateModal,
     openLookToBookModal: openLookToBookModal,
     openGroupRoomingImportModal: openGroupRoomingImportModal
   };

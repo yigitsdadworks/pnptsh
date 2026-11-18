@@ -495,6 +495,113 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(win2Balance).toBeDefined();
       expect(getTextContent(win2Balance)).toContain('4750.00 TRY');
     });
+
+    it('reduces Window 1 balance from 14,616.00 TRY to 5016.00 TRY and increases Window 2 balance from 3,500.00 TRY to 13100.00 TRY when RM-101 (9,600.00 TRY) is transferred from Window 1 to Window 2', () => {
+      const tree = (
+        <NWindowFolioScreen
+          liveState={{
+            postedLineItems: [
+              {
+                entryId: 'RM-101',
+                lineId: 'RM-101',
+                folioId: 'FOLIO-1001',
+                sourceWindowNumber: 1,
+                targetWindowNumber: 2,
+                windowNumber: 2,
+                amountTry: '9600.00',
+                transferredAmountTry: '9600.00',
+                description: 'Thermal Suite Nightly Tariff (Transfer W1 -> W2)',
+                postingDate: '2026-11-12',
+              },
+            ],
+          }}
+        />
+      );
+
+      const win1Balance = queryByTestId(tree, 'folio-win-1-balance');
+      expect(win1Balance).toBeDefined();
+      expect(getTextContent(win1Balance)).toContain('5016.00 TRY');
+
+      const win1Table = queryByTestId(tree, 'folio-window-table-1');
+      expect(win1Table).toBeDefined();
+      expect(getTextContent(win1Table)).not.toContain('9,600.00');
+      expect(getTextContent(win1Table)).toContain('PKG-FB');
+      expect(getTextContent(win1Table)).toContain('TAX-KV');
+
+      const win2Balance = queryByTestId(tree, 'folio-win-2-balance');
+      expect(win2Balance).toBeDefined();
+      expect(getTextContent(win2Balance)).toContain('13100.00 TRY');
+
+      const win2Table = queryByTestId(tree, 'folio-window-table-2');
+      expect(win2Table).toBeDefined();
+      expect(getTextContent(win2Table)).toContain('RM-101');
+      expect(getTextContent(win2Table)).toContain('9600.00');
+    });
+
+    it('reduces Window 1 balance down to 0.00 TRY when a PAYMENT line of -5016.00 is posted after RM-101 transfer and renders Same-VKN Payer Routing & Cashier Settlement bars', () => {
+      const tree = (
+        <NWindowFolioScreen
+          liveState={{
+            postedLineItems: [
+              {
+                entryId: 'RM-101',
+                lineId: 'RM-101',
+                folioId: 'FOLIO-1001',
+                sourceWindowNumber: 1,
+                targetWindowNumber: 2,
+                windowNumber: 2,
+                amountTry: '9600.00',
+                transferredAmountTry: '9600.00',
+                description: 'Thermal Suite Nightly Tariff (Transfer W1 -> W2)',
+                postingDate: '2026-11-12',
+              },
+              {
+                entryId: 'PMT-CREDIT_CARD_EFT_POS',
+                lineId: 'PMT-CREDIT_CARD_EFT_POS',
+                code: 'PMT-CREDIT_CARD_EFT_POS',
+                folioId: 'FOLIO-1001',
+                windowNumber: 1,
+                lineType: 'PAYMENT',
+                amountTry: '-5016.00',
+                description: 'Payment Settlement (CREDIT_CARD_EFT_POS)',
+                postingDate: '2026-11-12',
+              },
+            ],
+          }}
+        />
+      );
+      const html = renderToHtml(tree);
+
+      const win1Balance = queryByTestId(tree, 'folio-win-1-balance');
+      expect(win1Balance).toBeDefined();
+      expect(getTextContent(win1Balance)).toContain('0.00 TRY');
+
+      const payerRoutingBar = queryByTestId(tree, 'pms-05-payer-vkn-routing-bar');
+      expect(payerRoutingBar).toBeDefined();
+      expect(getTextContent(payerRoutingBar)).toContain('Same-VKN Multi-Payer Routing');
+      expect(getTextContent(payerRoutingBar)).toContain('Win 1: Agency Master [Hotel VKN] · Win 2: Guest Extras [Hotel VKN]');
+      expect(getTextContent(payerRoutingBar)).toContain('Multi-Entity VKN Routing');
+
+      const paymentBar = queryByTestId(tree, 'pms-05-payment-settlement-bar');
+      expect(paymentBar).toBeDefined();
+
+      const settleBtn = queryByTestId(tree, 'pms-05-settle-payment-btn');
+      expect(settleBtn).toBeDefined();
+      expect(getTextContent(settleBtn)).toContain('Settle Cash / EFT-POS / FX / Cari');
+
+      const voidBtn = queryByTestId(tree, 'pms-05-void-rebate-btn');
+      expect(voidBtn).toBeDefined();
+      expect(getTextContent(voidBtn)).toContain('Rebate / Void Line (Reason Required)');
+
+      for (let w = 1; w <= 4; w++) {
+        const winSettleBtn = queryByTestId(tree, `folio-win-${w}-settle-btn`);
+        expect(winSettleBtn).toBeDefined();
+        expect(getTextContent(winSettleBtn)).toContain('Settle Window Balance');
+      }
+
+      expect(html).toContain('data-action="open-folio-payment-modal"');
+      expect(html).toContain('data-action="open-folio-void-modal"');
+    });
   });
 
   // ==========================================================================

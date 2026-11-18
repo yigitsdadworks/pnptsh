@@ -5189,6 +5189,176 @@ export function createPanopteshPortalServer(
               liveStateRevision: synchronizer.liveStateRevision,
             },
           };
+        } else if (gwRes.status === 404 && pmsSubpath === 'folio-settle-payment') {
+          const synchronizer = getRouterStateSynchronizer(tenantId);
+          const payloadObj =
+            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+          const folioId = String(payloadObj['folioId'] ?? 'FOLIO-1001');
+          const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
+          const tenderType = String(payloadObj['tenderType'] ?? 'CASH_TRY');
+          const fxCurrency = payloadObj['fxCurrency'] ? String(payloadObj['fxCurrency']) : undefined;
+          const fxAmount = payloadObj['fxAmount'] ? String(payloadObj['fxAmount']) : undefined;
+          const tcmbExchangeRate = payloadObj['tcmbExchangeRate']
+            ? String(payloadObj['tcmbExchangeRate'])
+            : undefined;
+          const cariAccountCode = payloadObj['cariAccountCode']
+            ? String(payloadObj['cariAccountCode'])
+            : undefined;
+
+          const paymentMoney =
+            fxCurrency && fxAmount && tcmbExchangeRate
+              ? parseMoneyAmountSafe(fxAmount).multiply(tcmbExchangeRate)
+              : parseMoneyAmountSafe(payloadObj['amountTry'] ?? '0.00');
+
+          const folio =
+            synchronizer.state.liveFolios.get(folioId) ??
+            synchronizer.state.liveFolios.get('FOL-001');
+          let updatedWinBalanceStr = '0.00';
+          let winStatus = 'SETTLED_ZERO_BALANCE';
+
+          if (folio) {
+            const win = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0];
+            if (win) {
+              const oldWinMoney = parseMoneyAmountSafe(win.balanceTry);
+              const newWinMoney =
+                oldWinMoney.toKurus() >= paymentMoney.toKurus()
+                  ? oldWinMoney.subtract(paymentMoney)
+                  : Money.zero('TRY');
+              win.balanceTry = newWinMoney.toJSON().amount;
+              updatedWinBalanceStr = win.balanceTry;
+              winStatus = newWinMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+              (win as Record<string, unknown>)['status'] = winStatus;
+            }
+            let recomputedTotal = Money.zero('TRY');
+            for (const w of folio.windows) {
+              recomputedTotal = recomputedTotal.add(parseMoneyAmountSafe(w.balanceTry));
+            }
+            folio.totalBalanceMoney = recomputedTotal;
+          }
+
+          const paymentLine = {
+            entryId: `PMT-${tenderType}-${Date.now()}`,
+            lineId: `PMT-${tenderType}-${Date.now()}`,
+            code: `PMT-${tenderType}`,
+            folioId,
+            windowNumber,
+            tenderType,
+            lineType: 'PAYMENT',
+            amountTry: `-${paymentMoney.toJSON().amount}`,
+            description: `Payment Settlement (${tenderType}${cariAccountCode ? ' · ' + cariAccountCode : ''})`,
+            postingDate: synchronizer.state.businessDate || '2026-11-12',
+          };
+          synchronizer.state.livePostedLineItems.push(paymentLine);
+          if (folio) {
+            folio.lineItems.push(paymentLine);
+          }
+          if (tenderType === 'CITY_LEDGER_CARI') {
+            synchronizer.state.liveArInvoices.push({
+              invoiceId: `AR-FOLIO-${folioId}-W${windowNumber}`,
+              folioId,
+              windowNumber,
+              cariAccountCode: cariAccountCode ?? 'CARI-B2B-DEFAULT',
+              amountTry: paymentMoney.toJSON().amount,
+              status: 'OPEN_RECEIVABLE',
+            });
+          }
+          synchronizer.state.liveStateRevision += 1;
+          gwRes = {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: true,
+              folioId,
+              windowNumber,
+              tenderType,
+              settledAmountTry: paymentMoney.toJSON().amount,
+              updatedWindowBalanceTry: updatedWinBalanceStr,
+              status: winStatus,
+              paymentLine,
+              liveStateRevision: synchronizer.liveStateRevision,
+            },
+          };
+        } else if (gwRes.status === 404 && pmsSubpath === 'folio-void-rebate') {
+          const synchronizer = getRouterStateSynchronizer(tenantId);
+          const payloadObj =
+            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+          const reasonCode = String(payloadObj['reasonCode'] ?? '').trim();
+          if (!reasonCode) {
+            gwRes = {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'AUDIT_REASON_CODE_REQUIRED',
+              },
+            };
+          } else {
+            const folioId = String(payloadObj['folioId'] ?? 'FOLIO-1001');
+            const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
+            const entryId = String(payloadObj['entryId'] ?? 'RM-101');
+            const operation = String(payloadObj['operation'] ?? 'VOID_LINE');
+            const voidMoney = parseMoneyAmountSafe(
+              payloadObj['rebateAmountTry'] ?? payloadObj['amountTry'] ?? '1566.00',
+            );
+
+            const folio =
+              synchronizer.state.liveFolios.get(folioId) ??
+              synchronizer.state.liveFolios.get('FOL-001');
+            let updatedWinBalanceStr = '0.00';
+
+            if (folio) {
+              const win = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0];
+              if (win) {
+                const oldWinMoney = parseMoneyAmountSafe(win.balanceTry);
+                const newWinMoney =
+                  oldWinMoney.toKurus() >= voidMoney.toKurus()
+                    ? oldWinMoney.subtract(voidMoney)
+                    : Money.zero('TRY');
+                win.balanceTry = newWinMoney.toJSON().amount;
+                updatedWinBalanceStr = win.balanceTry;
+              }
+              let recomputedTotal = Money.zero('TRY');
+              for (const w of folio.windows) {
+                recomputedTotal = recomputedTotal.add(parseMoneyAmountSafe(w.balanceTry));
+              }
+              folio.totalBalanceMoney = recomputedTotal;
+            }
+
+            const voidLine = {
+              entryId,
+              lineId: `VOID-${entryId}-${Date.now()}`,
+              code: `VOID-${entryId}`,
+              folioId,
+              windowNumber,
+              operation,
+              reasonCode,
+              lineType: 'VOID_REBATE',
+              amountTry: `-${voidMoney.toJSON().amount}`,
+              description: `${operation} (${entryId} · ${reasonCode})`,
+              postingDate: synchronizer.state.businessDate || '2026-11-12',
+            };
+            synchronizer.state.livePostedLineItems.push(voidLine);
+            if (folio) {
+              folio.lineItems.push(voidLine);
+            }
+            synchronizer.state.liveStateRevision += 1;
+            gwRes = {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: true,
+                folioId,
+                windowNumber,
+                entryId,
+                operation,
+                reasonCode,
+                rebatedAmountTry: voidMoney.toJSON().amount,
+                updatedWindowBalanceTry: updatedWinBalanceStr,
+                voidLine,
+                liveStateRevision: synchronizer.liveStateRevision,
+              },
+            };
+          }
         }
 
         const seqId = wsSeqCounter++;
@@ -5205,9 +5375,13 @@ export function createPanopteshPortalServer(
                     ? 'NIGHT_AUDIT_UPDATED'
                     : pmsSubpath === 'folio-split-transfer'
                       ? 'PMS_FOLIO_SPLIT_TRANSFERRED'
-                      : pmsSubpath === 'guest-profile-update'
-                        ? 'PMS_GUEST_PROFILE_UPDATED'
-                        : 'PMS_MUTATION_EXECUTED';
+                      : pmsSubpath === 'folio-settle-payment'
+                        ? 'PMS_FOLIO_PAYMENT_SETTLED'
+                        : pmsSubpath === 'folio-void-rebate'
+                          ? 'PMS_FOLIO_VOID_REBATED'
+                          : pmsSubpath === 'guest-profile-update'
+                            ? 'PMS_GUEST_PROFILE_UPDATED'
+                            : 'PMS_MUTATION_EXECUTED';
 
         const ssePayload = {
           ws_seq_id: seqId,
@@ -5219,6 +5393,7 @@ export function createPanopteshPortalServer(
         };
         gateway.sseHub.publish('god-view-telemetry', sseEventName, ssePayload);
         gateway.sseHub.publish('pms-tape-chart', sseEventName, ssePayload);
+        gateway.sseHub.publish('folio-ledger', sseEventName, ssePayload);
         gateway.sseHub.publish('all', sseEventName, ssePayload);
 
         res.writeHead(gwRes.status, {

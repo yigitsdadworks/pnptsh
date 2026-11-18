@@ -1033,6 +1033,39 @@ describe('Wave 19B: Statutory Document, UBL-TR 1.2 XML & .xlsx Generators', () =
       expect(decodedUtf8).toContain('Ö');
       expect(decodedUtf8).toContain('Ç');
       expect(decodedUtf8).toContain('14000.00 TRY');
+      expect(decodedUtf8).toContain('/Span << /ActualText (');
+      expect(decodedUtf8).not.toContain('UTF8-ACTUALTEXT');
+    });
+
+    it('paginates a 120-line PDF into /Count 3 pages (<= 45 lines/page) with ISO 32000-1 /ActualText tagged content and exact xref table', () => {
+      const lines120 = Array.from(
+        { length: 120 },
+        (_, idx) => `Line #${idx + 1}: Şifa Termal A.Ş. Folyo Kalemi - ${idx + 1}00.00 TRY`,
+      );
+      const pdfBuf = compileStructuredPdf14Binary(
+        'MULTI-PAGE FOLIO LEDGER TEST (120 LINES)',
+        lines120,
+      );
+
+      expect(Buffer.isBuffer(pdfBuf)).toBe(true);
+      const pdfText = pdfBuf.toString('utf8');
+      expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdfText.endsWith('%%EOF\n')).toBe(true);
+
+      // ceil(120 / 45) === 3 pages -> Page objects 5, 7, 9; total objects = 3 + 2 * 3 = 9 -> xref 0 10
+      expect(pdfText).toContain('/Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3');
+      expect(pdfText).toContain('xref\n0 10\n0000000000 65535 f \n');
+      expect(pdfText).toContain('trailer\n<< /Size 10 /Root 1 0 R >>');
+      expect(pdfText).toContain('Line #1: Şifa Termal A.Ş. Folyo Kalemi');
+      expect(pdfText).toContain('Line #45: Şifa Termal A.Ş. Folyo Kalemi');
+      expect(pdfText).toContain('Line #46: Şifa Termal A.Ş. Folyo Kalemi');
+      expect(pdfText).toContain('Line #120: Şifa Termal A.Ş. Folyo Kalemi');
+      expect(pdfText).toContain('/Span << /ActualText (');
+      expect(pdfText).not.toContain('UTF8-ACTUALTEXT');
+
+      const filePath = path.resolve(__dirname, '../reports/statutory-document-generators.ts');
+      const sourceContent = fs.readFileSync(filePath, 'utf8');
+      expect(sourceContent).not.toContain('UTF8-ACTUALTEXT');
     });
   });
 

@@ -2011,11 +2011,16 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       item['description'] ?? item['chargeCode'] ?? item['itemDesc'] ?? item['trxCode'] ?? 'Folio Charge'
     );
     const chargeAmount = String(
-      item['amountTry'] ?? item['chargeTry'] ?? item['amount'] ?? item['grossAmountTry'] ?? '0.00'
+      item['amountTry'] ?? item['transferredAmountTry'] ?? item['chargeTry'] ?? item['amount'] ?? item['grossAmountTry'] ?? '0.00'
     );
     const checkId = String(item['checkId'] ?? item['lineId'] ?? item['entryId'] ?? '');
     const folioId = String(item['folioId'] ?? item['targetFolioId'] ?? 'FOL-DEFAULT');
-    const dedupKey = checkId ? `${folioId}::${checkId}` : `${folioId}::${chargeDesc}::${chargeAmount}`;
+    const lineTypeKey = String(item['lineType'] ?? item['actionType'] ?? '');
+    const srcWinKey = String(item['sourceWindowNumber'] ?? item['sourceWindow'] ?? '');
+    const tgtWinKey = String(item['targetWindowNumber'] ?? item['targetWindow'] ?? item['windowNumber'] ?? '');
+    const dedupKey = checkId
+      ? `${folioId}::${checkId}::${lineTypeKey}::${srcWinKey}->${tgtWinKey}::${chargeAmount}`
+      : `${folioId}::${chargeDesc}::${chargeAmount}::${lineTypeKey}::${srcWinKey}->${tgtWinKey}`;
     if (!seenPostingKeys.has(dedupKey)) {
       seenPostingKeys.add(dedupKey);
       livePostedItems.push(item);
@@ -2148,6 +2153,57 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
           <span className="gib-icon font-mono font-bold">[GİB] </span>
           <span>GİB E-FATURA READY: VKN Verified, UBL-TR 1.2.1 Canonical XML Staged, ETTN Locked</span>
         </div>
+
+        {/* Payer & Seller VKN Routing Mode Selector Bar */}
+        <div
+          data-testid="pms-05-payer-vkn-routing-bar"
+          className="mt-3 p-3 bg-slate-900 border border-slate-700 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-slate-100">Same-VKN Multi-Payer Routing:</span>
+            <span className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-200">
+              Win 1: Agency Master [Hotel VKN] · Win 2: Guest Extras [Hotel VKN]
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-slate-100">Multi-Entity VKN Routing:</span>
+            <span className="font-mono px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300">
+              Win 3: FTR Clinic VKN · Win 4: Devremülk HOA VKN
+            </span>
+          </div>
+        </div>
+
+        {/* Cashier Payment, Tender & Checkout Settlement Workbench */}
+        <div
+          data-testid="pms-05-payment-settlement-bar"
+          className="mt-2 p-3 bg-slate-900 border border-slate-700 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="text-slate-200 font-mono">
+            Cashier Tender &amp; Checkout Settlement Workbench (CASH_TRY · CREDIT_CARD_EFT_POS · FX_CURRENCY_TCMB · CITY_LEDGER_CARI)
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="pms-05-settle-payment-btn"
+              data-action="open-folio-payment-modal"
+              data-folio-id="FOLIO-1001"
+              data-window-number={activeWinId}
+              className="btn btn-primary btn-sm"
+            >
+              Settle Cash / EFT-POS / FX / Cari
+            </button>
+            <button
+              type="button"
+              data-testid="pms-05-void-rebate-btn"
+              data-action="open-folio-void-modal"
+              data-folio-id="FOLIO-1001"
+              data-window-number={activeWinId}
+              className="btn btn-secondary btn-sm"
+            >
+              Rebate / Void Line (Reason Required)
+            </button>
+          </div>
+        </div>
       </header>
 
       {/* 4 Folio Windows with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
@@ -2172,18 +2228,95 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             displayAmount: line.amountTry,
           }));
 
+          let hasLiveItemsInWin = false;
+
           for (let idx = 0; idx < livePostedItems.length; idx++) {
             const item = livePostedItems[idx]!;
+            const rawSrcWin = item['sourceWindowNumber'] ?? item['sourceWindow'] ?? 0;
+            const parsedSrcWin = parseInt(String(rawSrcWin), 10) || 0;
             const rawWinNo =
               item['targetWindowNumber'] ??
+              item['targetWindow'] ??
               item['windowNumber'] ??
               item['windowNo'] ??
               item['windowId'] ??
               1;
             const parsedWinNo = parseInt(String(rawWinNo), 10) || 1;
-            if (parsedWinNo === win.windowId) {
+            const lineType = String(item['lineType'] ?? item['actionType'] ?? '').toUpperCase();
+
+            // 1. Outflow: Transfer / Split OUT of this window
+            if (
+              (parsedSrcWin === win.windowId && parsedWinNo !== win.windowId) ||
+              (lineType === 'TRANSFER_OUT' && parsedWinNo === win.windowId)
+            ) {
+              const rawTransferAmtStr = String(
+                item['transferredAmountTry'] ??
+                  item['amountTry'] ??
+                  item['grossAmountTry'] ??
+                  item['grossTryString'] ??
+                  item['chargeTry'] ??
+                  item['amount'] ??
+                  '0.00'
+              );
+              const transferOutMoney = safeMoneyFromStr(rawTransferAmtStr.replace(/^-/, ''), 'TRY');
+              const rawRefCode = String(
+                item['entryId'] ??
+                  item['sourceEntryId'] ??
+                  item['lineId'] ??
+                  item['lineItemId'] ??
+                  item['code'] ??
+                  ''
+              ).trim();
+              const normRefCode = rawRefCode.replace(/^LINE-/i, '');
+              const baselineIdx = mergedWindowLines.findIndex(
+                (ml) =>
+                  rawRefCode.length > 0 &&
+                  (ml.code === rawRefCode ||
+                    ml.code === normRefCode ||
+                    `LINE-${ml.code}` === rawRefCode)
+              );
+
+              if (baselineIdx >= 0) {
+                const existingRow = mergedWindowLines[baselineIdx]!;
+                const existingRowMoney = safeMoneyFromStr(existingRow.total, 'TRY');
+                if (transferOutMoney.toKurus() >= existingRowMoney.toKurus()) {
+                  mergedWindowLines.splice(baselineIdx, 1);
+                } else if (transferOutMoney.toKurus() > 0n) {
+                  const remMoney = existingRowMoney.subtract(transferOutMoney);
+                  const remExact = remMoney.toJSON().amount;
+                  mergedWindowLines[baselineIdx] = {
+                    ...existingRow,
+                    total: remExact,
+                    displayAmount: remExact,
+                    isLive: true,
+                  };
+                }
+                hasLiveItemsInWin = true;
+              } else if (transferOutMoney.toKurus() > 0n) {
+                const negAmt = `-${transferOutMoney.toJSON().amount}`;
+                const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? '2026-11-12').slice(0, 10);
+                const outCode = rawRefCode || `XFER-OUT-${win.windowId}-${idx + 1}`;
+                const outDesc = String(
+                  item['description'] ?? `Transfer Out to Window #${parsedWinNo}`
+                );
+                mergedWindowLines.push({
+                  date: dateStr,
+                  code: outCode,
+                  description: outDesc.includes('[TRANSFER_OUT]') ? outDesc : `[TRANSFER_OUT] ${outDesc}`,
+                  total: negAmt,
+                  displayAmount: negAmt,
+                  isLive: true,
+                });
+                hasLiveItemsInWin = true;
+              }
+              continue;
+            }
+
+            // 2. Target Window: Inflow / Payment / Void-Rebate / Live Charge on this window
+            if (parsedWinNo === win.windowId && lineType !== 'TRANSFER_OUT') {
               const code = String(
-                item['lineId'] ??
+                item['code'] ??
+                  item['lineId'] ??
                   item['lineItemId'] ??
                   item['entryId'] ??
                   item['checkId'] ??
@@ -2197,33 +2330,71 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                   'Live Folio Charge'
               );
               const rawAmtStr = String(
-                item['amountTry'] ??
+                item['transferredAmountTry'] ??
+                  item['amountTry'] ??
                   item['grossAmountTry'] ??
                   item['grossTryString'] ??
                   item['chargeTry'] ??
                   item['amount'] ??
                   '0.00'
-              );
-              const moneyObj = safeMoneyFromStr(rawAmtStr, 'TRY');
-              const exactAmt = moneyObj.toJSON().amount;
-              const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? '2026-11-12').slice(0, 10);
-              mergedWindowLines.push({
-                date: dateStr,
-                code,
-                description,
-                total: exactAmt,
-                displayAmount: exactAmt,
-                isLive: true,
-              });
+              ).trim();
+              const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? '2026-11-12').slice(0, 10);
+              const isCreditOrDeduction =
+                rawAmtStr.startsWith('-') ||
+                lineType === 'PAYMENT' ||
+                lineType === 'VOID_REBATE';
+
+              if (isCreditOrDeduction) {
+                const magMoney = safeMoneyFromStr(rawAmtStr.replace(/^-/, ''), 'TRY');
+                const exactMag = magMoney.toJSON().amount;
+                const signedAmt = exactMag === '0.00' ? '0.00' : `-${exactMag}`;
+                mergedWindowLines.push({
+                  date: dateStr,
+                  code,
+                  description,
+                  total: signedAmt,
+                  displayAmount: signedAmt,
+                  isLive: true,
+                });
+                hasLiveItemsInWin = true;
+              } else {
+                const normCode = code.replace(/^LINE-/i, '');
+                const isUntransferredBaselineDup =
+                  parsedSrcWin === 0 &&
+                  lineType !== 'TRANSFER_IN' &&
+                  lineType !== 'SPLIT_TRANSFER' &&
+                  ledgerData.lines.some((bl) => bl.code === code || bl.code === normCode);
+                if (!isUntransferredBaselineDup) {
+                  const moneyObj = safeMoneyFromStr(rawAmtStr, 'TRY');
+                  const exactAmt = moneyObj.toJSON().amount;
+                  mergedWindowLines.push({
+                    date: dateStr,
+                    code,
+                    description,
+                    total: exactAmt,
+                    displayAmount: exactAmt,
+                    isLive: true,
+                  });
+                  hasLiveItemsInWin = true;
+                }
+              }
             }
           }
 
           // Compute dynamic window balance using Kernel Money (Zero-Float Law)
           let computedWinMoney = Money.zero('TRY');
           for (const ml of mergedWindowLines) {
-            computedWinMoney = computedWinMoney.add(safeMoneyFromStr(ml.total, 'TRY'));
+            const rawLineTotal = String(ml.total).trim();
+            if (rawLineTotal.startsWith('-')) {
+              const magMoney = safeMoneyFromStr(rawLineTotal.slice(1), 'TRY');
+              computedWinMoney = computedWinMoney.subtract(magMoney);
+            } else {
+              computedWinMoney = computedWinMoney.add(safeMoneyFromStr(rawLineTotal, 'TRY'));
+            }
+            if (ml.isLive) {
+              hasLiveItemsInWin = true;
+            }
           }
-          const hasLiveItemsInWin = mergedWindowLines.some((ml) => ml.isLive);
           const dynamicSubtotalStr = hasLiveItemsInWin
             ? computedWinMoney.format()
             : ledgerData.subtotalTry;
@@ -2242,15 +2413,27 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                     Window #{win.windowId} · {dynamicSubtotalStr}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  data-testid={`folio-win-${win.windowId}-pdf-btn`}
-                  data-action="download-pdf-invoice"
-                  data-pdf-url={`/documents/pdf-download?type=FOLIO_INVOICE&window=${win.windowId}&vkn=${win.assignedSellerVkn}`}
-                  className="btn btn-secondary btn-xs font-mono"
-                >
-                  Download PDF Invoice
-                </button>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid={`folio-win-${win.windowId}-settle-btn`}
+                    data-action="open-folio-payment-modal"
+                    data-window-number={win.windowId}
+                    data-amount-try={dynamicSubtotalStr}
+                    className="btn btn-primary btn-xs font-mono"
+                  >
+                    Settle Window Balance
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`folio-win-${win.windowId}-pdf-btn`}
+                    data-action="download-pdf-invoice"
+                    data-pdf-url={`/documents/pdf-download?type=FOLIO_INVOICE&window=${win.windowId}&vkn=${win.assignedSellerVkn}`}
+                    className="btn btn-secondary btn-xs font-mono"
+                  >
+                    Download PDF Invoice
+                  </button>
+                </div>
               </div>
               <div data-testid={`vkn-header-${win.windowId}`} className="vkn-header-box">
                 <span className="vkn-label">Seller Legal Entity VKN: </span>
@@ -2278,13 +2461,14 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                     {mergedWindowLines.map((line, lIdx) => (
                       <tr
                         key={`${line.code}-${lIdx}`}
+                        data-line-id={line.code}
                         data-testid={line.isLive ? `folio-win-${win.windowId}-live-row-${line.code}` : undefined}
                         className="border-b border-slate-800/60 text-slate-300"
                       >
                         <td className="py-1 font-mono whitespace-nowrap">{line.date.slice(5)} · {line.code}</td>
                         <td className="py-1 pr-1">{line.description}</td>
                         <td className="py-1 font-mono text-right text-slate-100">{line.displayAmount}</td>
-                        <td className="py-1 text-right">
+                        <td className="py-1 text-right whitespace-nowrap">
                           <button
                             type="button"
                             className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5"
@@ -2296,6 +2480,18 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                             data-testid={`folio-split-btn-${win.windowId}-${line.code}`}
                           >
                             Split / Transfer
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5 ml-1"
+                            data-action="open-folio-void-modal"
+                            data-entry-id={line.code}
+                            data-window-number={win.windowId}
+                            data-amount-try={line.total}
+                            data-description={line.description}
+                            data-testid={`folio-void-btn-${win.windowId}-${line.code}`}
+                          >
+                            Void / Rebate
                           </button>
                         </td>
                       </tr>

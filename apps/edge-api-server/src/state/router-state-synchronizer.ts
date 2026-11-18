@@ -58,6 +58,8 @@ export const PROCEDURE_CANONICAL_MAP: Readonly<Record<string, string>> = {
   updateGuestProfile: 'updateGuestProfile',
   splitTransferFolioLine: 'splitTransferFolioLine',
   splitTransferWindow: 'splitTransferFolioLine',
+  settleFolioPayment: 'settleFolioPayment',
+  voidOrRebateFolioLine: 'voidOrRebateFolioLine',
   getFolioWindows: 'getGuestFolioBalance',
   postFolioChargeWithWaterfall: 'postFolioCharge',
   getNightAuditChecklist: 'getNightAuditReadiness',
@@ -127,6 +129,8 @@ export const CANONICAL_MUTATIONS = new Set<string>([
   'postFolioCharge',
   'splitTransferFolioLine',
   'splitTransferWindow',
+  'settleFolioPayment',
+  'voidOrRebateFolioLine',
   'postFolioChargeWithWaterfall',
   'executeNightAuditRollover',
   'executeNightAuditClosure',
@@ -183,16 +187,131 @@ export interface LiveUnitState {
 }
 
 // Folio state structure
+export type FolioPayerRoutingRole =
+  | 'AGENCY_OR_COMPANY_CARI'
+  | 'GUEST_PERSONAL_EXTRAS'
+  | 'MEDICAL_CLINIC_13L'
+  | 'TIMESHARE_HOA_DUES'
+  | 'SHARER_SPLIT';
+
+export interface LiveFolioWindowLineItem {
+  entryId: string;
+  date: string;
+  code: string;
+  description: string;
+  amountTry: string;
+  lineType?: 'CHARGE' | 'PAYMENT' | 'VOID_REBATE' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+}
+
 export interface LiveFolioState {
   readonly folioId: string;
   windows: Array<{
     windowNumber: number;
     purpose: string;
+    payerRoutingRole?: FolioPayerRoutingRole;
+    payerTitle?: string;
     sellerVkn: string;
+    sellerTitle?: string;
     balanceTry: string;
+    settledTry?: string;
+    status?: 'OPEN' | 'SETTLED_ZERO_BALANCE';
+    lineItems?: Array<LiveFolioWindowLineItem>;
   }>;
   totalBalanceMoney: Money;
   lineItems: Array<Record<string, unknown>>;
+}
+
+export function createInitialFolioWindowLineItems(
+  windowNumber: number,
+): Array<LiveFolioWindowLineItem> {
+  switch (windowNumber) {
+    case 1:
+      return [
+        {
+          entryId: 'RM-101',
+          date: '2026-11-12',
+          code: 'RM-101',
+          description: 'Thermal Suite Nightly Tariff',
+          amountTry: '9600.00',
+          lineType: 'CHARGE',
+        },
+        {
+          entryId: 'PKG-FB',
+          date: '2026-11-12',
+          code: 'PKG-FB',
+          description: 'Full-Board Thermal Buffet',
+          amountTry: '3450.00',
+          lineType: 'CHARGE',
+        },
+        {
+          entryId: 'TAX-KV',
+          date: '2026-11-12',
+          code: 'TAX-KV',
+          description: 'Konaklama Vergisi (%2) + KDV (%10)',
+          amountTry: '1566.00',
+          lineType: 'CHARGE',
+        },
+      ];
+    case 2:
+      return [
+        {
+          entryId: 'HOA-P28',
+          date: '2026-11-12',
+          code: 'HOA-P28',
+          description: 'Period 28 Annual Maintenance Dues',
+          amountTry: '2850.00',
+          lineType: 'CHARGE',
+        },
+        {
+          entryId: 'UTIL-MTR',
+          date: '2026-11-12',
+          code: 'UTIL-MTR',
+          description: 'Sub-Meter Thermal Heating Share',
+          amountTry: '650.00',
+          lineType: 'CHARGE',
+        },
+      ];
+    case 3:
+      return [
+        {
+          entryId: 'FTR-BAL',
+          date: '2026-11-12',
+          code: 'FTR-BAL',
+          description: 'Balneotherapy & Peloid Cure (KDV 13/l)',
+          amountTry: '2800.00',
+          lineType: 'CHARGE',
+        },
+        {
+          entryId: 'MED-HYD',
+          date: '2026-11-12',
+          code: 'MED-HYD',
+          description: 'Physician Hydrotherapy Consultation',
+          amountTry: '1400.00',
+          lineType: 'CHARGE',
+        },
+      ];
+    case 4:
+      return [
+        {
+          entryId: 'POS-CHK',
+          date: '2026-11-12',
+          code: 'POS-CHK',
+          description: 'Anatolian Grill A-La-Carte Adisyon',
+          amountTry: '1250.00',
+          lineType: 'CHARGE',
+        },
+        {
+          entryId: 'SPA-RET',
+          date: '2026-11-12',
+          code: 'SPA-RET',
+          description: 'Organic Thermal Mineral Retail Kit',
+          amountTry: '600.00',
+          lineType: 'CHARGE',
+        },
+      ];
+    default:
+      return [];
+  }
 }
 
 // =============================================================================
@@ -544,12 +663,112 @@ export class TenantLiveRouterState {
     this.liveFolios.set('FOL-001', {
       folioId: 'FOL-001',
       windows: [
-        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
-        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
-        { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-        { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+        {
+          windowNumber: 1,
+          purpose: 'W1_ACCOMMODATION_AGENCY',
+          payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
+          payerTitle: 'ETS Tur / Corporate Agency Master Cari',
+          sellerVkn: '9990001111',
+          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
+          balanceTry: '8500.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(1),
+        },
+        {
+          windowNumber: 2,
+          purpose: 'W2_GUEST_EXTRAS',
+          payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
+          payerTitle: 'Guest Personal Extras (Hotel OpCo VKN)',
+          sellerVkn: '9990001111',
+          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
+          balanceTry: '640.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(2),
+        },
+        {
+          windowNumber: 3,
+          purpose: 'W3_MEDICAL_CLINIC_13L',
+          payerRoutingRole: 'MEDICAL_CLINIC_13L',
+          payerTitle: 'Thermal FTR Clinic & Health Tourism (KDVK 13/l)',
+          sellerVkn: '9990002222',
+          sellerTitle: 'Narven Termal Sağlık ve Medikal Ltd. (VKN_CLINIC_HEALTH_03)',
+          balanceTry: '0.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(3),
+        },
+        {
+          windowNumber: 4,
+          purpose: 'W4_HOA_UTILITY',
+          payerRoutingRole: 'TIMESHARE_HOA_DUES',
+          payerTitle: 'Devremülk HOA & Retail Outlets',
+          sellerVkn: '9990003333',
+          sellerTitle: 'Narven Ticari İşletmeler A.Ş. (VKN_RETAIL_OUTLETS_04)',
+          balanceTry: '0.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(4),
+        },
       ],
       totalBalanceMoney: Money.from('9140.00', 'TRY'),
+      lineItems: [],
+    });
+
+    this.liveFolios.set('FOLIO-1001', {
+      folioId: 'FOLIO-1001',
+      windows: [
+        {
+          windowNumber: 1,
+          purpose: 'W1_ACCOMMODATION_AGENCY',
+          payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
+          payerTitle: 'ETS Tur / Corporate Agency Master Cari',
+          sellerVkn: '9990001111',
+          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
+          balanceTry: '14616.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(1),
+        },
+        {
+          windowNumber: 2,
+          purpose: 'W2_GUEST_EXTRAS',
+          payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
+          payerTitle: 'Guest Personal Extras (Hotel OpCo VKN)',
+          sellerVkn: '9990001111',
+          sellerTitle: 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)',
+          balanceTry: '3500.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(2),
+        },
+        {
+          windowNumber: 3,
+          purpose: 'W3_MEDICAL_CLINIC_13L',
+          payerRoutingRole: 'MEDICAL_CLINIC_13L',
+          payerTitle: 'Thermal FTR Clinic & Health Tourism (KDVK 13/l)',
+          sellerVkn: '9990002222',
+          sellerTitle: 'Narven Termal Sağlık ve Medikal Ltd. (VKN_CLINIC_HEALTH_03)',
+          balanceTry: '4200.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(3),
+        },
+        {
+          windowNumber: 4,
+          purpose: 'W4_HOA_UTILITY',
+          payerRoutingRole: 'TIMESHARE_HOA_DUES',
+          payerTitle: 'Devremülk HOA & Retail Outlets',
+          sellerVkn: '9990003333',
+          sellerTitle: 'Narven Ticari İşletmeler A.Ş. (VKN_RETAIL_OUTLETS_04)',
+          balanceTry: '1850.00',
+          settledTry: '0.00',
+          status: 'OPEN',
+          lineItems: createInitialFolioWindowLineItems(4),
+        },
+      ],
+      totalBalanceMoney: Money.from('24166.00', 'TRY'),
       lineItems: [],
     });
 
@@ -1420,20 +1639,496 @@ export class StatefulRouterSynchronizer {
 
       // 5. folioBilling
       case 'folioBilling': {
-        const isSplitTransfer =
-          rawProcedure === 'splitTransferFolioLine' ||
-          rawProcedure === 'splitTransferWindow' ||
-          procedure === 'splitTransferFolioLine' ||
-          input['actionType'] === 'SPLIT_TRANSFER' ||
-          input['sourceWindowNumber'] !== undefined ||
-          input['sourceWindow'] !== undefined ||
-          input['targetWindowNumber'] !== undefined ||
-          input['targetWindow'] !== undefined ||
-          input['splitPercent'] !== undefined ||
-          input['splitRatioPercent'] !== undefined ||
-          input['transferAmountTry'] !== undefined;
+        const isSettlePayment =
+          rawProcedure === 'settleFolioPayment' ||
+          procedure === 'settleFolioPayment' ||
+          input['actionType'] === 'SETTLE_PAYMENT' ||
+          input['tenderType'] !== undefined;
 
-        if (isSplitTransfer) {
+        const isVoidRebate =
+          rawProcedure === 'voidOrRebateFolioLine' ||
+          procedure === 'voidOrRebateFolioLine' ||
+          input['actionType'] === 'VOID_REBATE' ||
+          input['operation'] === 'VOID_LINE' ||
+          input['operation'] === 'PARTIAL_REBATE';
+
+        const isSplitTransfer =
+          !isSettlePayment &&
+          !isVoidRebate &&
+          (rawProcedure === 'splitTransferFolioLine' ||
+            rawProcedure === 'splitTransferWindow' ||
+            procedure === 'splitTransferFolioLine' ||
+            input['actionType'] === 'SPLIT_TRANSFER' ||
+            input['sourceWindowNumber'] !== undefined ||
+            input['sourceWindow'] !== undefined ||
+            input['targetWindowNumber'] !== undefined ||
+            input['targetWindow'] !== undefined ||
+            input['splitPercent'] !== undefined ||
+            input['splitRatioPercent'] !== undefined ||
+            input['transferAmountTry'] !== undefined);
+
+        if (isSettlePayment) {
+          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const windowNumber =
+            parseInt(String(input['windowNumber'] ?? input['window'] ?? 1), 10) || 1;
+          const tenderType = String(input['tenderType'] ?? 'CASH_TRY');
+          const fxCurrency =
+            input['fxCurrency'] === 'EUR' || input['fxCurrency'] === 'USD'
+              ? (input['fxCurrency'] as 'EUR' | 'USD')
+              : undefined;
+          const fxAmountStr =
+            typeof input['fxAmount'] === 'string' && input['fxAmount'].trim()
+              ? input['fxAmount'].trim()
+              : undefined;
+          const tcmbExchangeRateStr =
+            typeof input['tcmbExchangeRate'] === 'string' && input['tcmbExchangeRate'].trim()
+              ? input['tcmbExchangeRate'].trim()
+              : undefined;
+          const cariAccountCode =
+            typeof input['cariAccountCode'] === 'string' && input['cariAccountCode'].trim()
+              ? input['cariAccountCode'].trim()
+              : undefined;
+          const cardLast4 =
+            typeof input['cardLast4'] === 'string' && input['cardLast4'].trim()
+              ? input['cardLast4'].trim()
+              : undefined;
+          const payerVknOverride =
+            typeof input['payerVknOverride'] === 'string' && input['payerVknOverride'].trim()
+              ? input['payerVknOverride'].trim()
+              : undefined;
+
+          let folio = this.state.liveFolios.get(folioId);
+          if (!folio) {
+            folio = {
+              folioId,
+              windows: [
+                {
+                  windowNumber: 1,
+                  purpose: 'W1_ACCOMMODATION_AGENCY',
+                  payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
+                  sellerVkn: '9990001111',
+                  balanceTry: '8500.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(1),
+                },
+                {
+                  windowNumber: 2,
+                  purpose: 'W2_GUEST_EXTRAS',
+                  payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
+                  sellerVkn: '9990001111',
+                  balanceTry: '640.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(2),
+                },
+                {
+                  windowNumber: 3,
+                  purpose: 'W3_MEDICAL_CLINIC_13L',
+                  payerRoutingRole: 'MEDICAL_CLINIC_13L',
+                  sellerVkn: '9990002222',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(3),
+                },
+                {
+                  windowNumber: 4,
+                  purpose: 'W4_HOA_UTILITY',
+                  payerRoutingRole: 'TIMESHARE_HOA_DUES',
+                  sellerVkn: '9990003333',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(4),
+                },
+              ],
+              totalBalanceMoney: Money.from('9140.00', 'TRY'),
+              lineItems: [],
+            };
+            this.state.liveFolios.set(folioId, folio);
+          }
+
+          const targetWin =
+            folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0]!;
+          if (!targetWin.lineItems) {
+            targetWin.lineItems = createInitialFolioWindowLineItems(targetWin.windowNumber);
+          }
+          if (payerVknOverride) {
+            targetWin.sellerVkn = payerVknOverride;
+          }
+
+          const winOldMoney = parseMoneySafe(targetWin.balanceTry);
+          let paymentMoney = Money.zero('TRY');
+
+          if (fxCurrency && fxAmountStr && tcmbExchangeRateStr) {
+            const convertedDec = toDecimal(fxAmountStr).mul(toDecimal(tcmbExchangeRateStr));
+            paymentMoney = Money.from(convertedDec, 'TRY');
+          } else if (input['amountTry'] !== undefined) {
+            paymentMoney = parseMoneySafe(input['amountTry']);
+          }
+
+          if (paymentMoney.isZero()) {
+            paymentMoney = !winOldMoney.isZero()
+              ? winOldMoney
+              : Money.from('1000.00', 'TRY');
+          }
+
+          const newWinMoney =
+            winOldMoney.toKurus() >= paymentMoney.toKurus()
+              ? winOldMoney.subtract(paymentMoney)
+              : Money.zero('TRY');
+          targetWin.balanceTry = newWinMoney.amount.toFixed(2);
+          const prevSettledMoney = parseMoneySafe(targetWin.settledTry ?? '0.00');
+          targetWin.settledTry = prevSettledMoney.add(paymentMoney).amount.toFixed(2);
+          targetWin.status = newWinMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+
+          let recomputedTotal = Money.zero('TRY');
+          for (const w of folio.windows) {
+            recomputedTotal = recomputedTotal.add(parseMoneySafe(w.balanceTry));
+          }
+          folio.totalBalanceMoney = recomputedTotal;
+
+          const paymentEntryId = `PMT-${Date.now()}`;
+          const paymentCode = `PMT-${tenderType}`;
+          const negAmountStr = `-${paymentMoney.toJSON().amount}`;
+          const paymentDesc =
+            (input['description'] as string) ??
+            `Payment Settlement (${tenderType})${fxCurrency ? ` [${fxAmountStr} ${fxCurrency} @ ${tcmbExchangeRateStr}]` : ''}${cardLast4 ? ` [Card *${cardLast4}]` : ''}${cariAccountCode ? ` [Cari: ${cariAccountCode}]` : ''}`;
+
+          targetWin.lineItems.push({
+            entryId: paymentEntryId,
+            date: this.state.businessDate,
+            code: paymentCode,
+            description: paymentDesc,
+            amountTry: negAmountStr,
+            lineType: 'PAYMENT',
+          });
+
+          const paymentRecord: Record<string, unknown> = {
+            lineId: paymentEntryId,
+            lineItemId: paymentEntryId,
+            entryId: paymentEntryId,
+            code: paymentCode,
+            folioId,
+            actionType: 'SETTLE_PAYMENT',
+            lineType: 'PAYMENT',
+            windowNumber: targetWin.windowNumber,
+            tenderType,
+            amountTry: negAmountStr,
+            paidAmountTry: paymentMoney.toJSON().amount,
+            grossAmountTry: negAmountStr,
+            grossTryString: negAmountStr,
+            chargeTry: `-${paymentMoney.format()}`,
+            sellerVkn: targetWin.sellerVkn,
+            ...(fxCurrency ? { fxCurrency } : {}),
+            ...(fxAmountStr ? { fxAmount: fxAmountStr } : {}),
+            ...(tcmbExchangeRateStr ? { tcmbExchangeRate: tcmbExchangeRateStr } : {}),
+            ...(cariAccountCode ? { cariAccountCode } : {}),
+            ...(cardLast4 ? { cardLast4 } : {}),
+            ...(payerVknOverride ? { payerVknOverride } : {}),
+            description: paymentDesc,
+            postedAt: new Date().toISOString(),
+          };
+          this.state.livePostedLineItems.push(paymentRecord);
+          folio.lineItems.push(paymentRecord);
+
+          // Mirror onto FOLIO-1001 if FOL-001 was targeted (or vice versa)
+          const companionFolioId =
+            folioId === 'FOL-001'
+              ? 'FOLIO-1001'
+              : folioId === 'FOLIO-1001'
+                ? 'FOL-001'
+                : undefined;
+          if (companionFolioId && this.state.liveFolios.has(companionFolioId)) {
+            const compFolio = this.state.liveFolios.get(companionFolioId)!;
+            const compWin = compFolio.windows.find(
+              (w) => w.windowNumber === targetWin.windowNumber,
+            );
+            if (compWin) {
+              if (!compWin.lineItems) {
+                compWin.lineItems = createInitialFolioWindowLineItems(compWin.windowNumber);
+              }
+              compWin.lineItems.push({
+                entryId: paymentEntryId,
+                date: this.state.businessDate,
+                code: paymentCode,
+                description: paymentDesc,
+                amountTry: negAmountStr,
+                lineType: 'PAYMENT',
+              });
+              const compOldMoney = parseMoneySafe(compWin.balanceTry);
+              const compNewMoney =
+                compOldMoney.toKurus() >= paymentMoney.toKurus()
+                  ? compOldMoney.subtract(paymentMoney)
+                  : Money.zero('TRY');
+              compWin.balanceTry = compNewMoney.amount.toFixed(2);
+              compWin.settledTry = parseMoneySafe(compWin.settledTry ?? '0.00')
+                .add(paymentMoney)
+                .amount.toFixed(2);
+              compWin.status = compNewMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+              let compTotal = Money.zero('TRY');
+              for (const w of compFolio.windows) {
+                compTotal = compTotal.add(parseMoneySafe(w.balanceTry));
+              }
+              compFolio.totalBalanceMoney = compTotal;
+            }
+          }
+
+          if (tenderType === 'CITY_LEDGER_CARI') {
+            const arInvoiceRecord = {
+              invoiceId: `AR-INV-${Date.now()}`,
+              folioId,
+              windowNumber: targetWin.windowNumber,
+              cariAccountCode: cariAccountCode ?? '120.01.ETS001',
+              payerVkn: payerVknOverride ?? targetWin.sellerVkn,
+              amountTry: paymentMoney.toJSON().amount,
+              status: 'OPEN_RECEIVABLE',
+              postedAt: new Date().toISOString(),
+            };
+            this.state.liveArInvoices.push(arInvoiceRecord);
+            this.state.totalArBalanceMoney = this.state.totalArBalanceMoney.add(paymentMoney);
+          }
+
+          const winCopy = folio.windows.map((w) => ({
+            ...w,
+            ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+          }));
+          const postedCopy = [...this.state.livePostedLineItems];
+          dResult['actionType'] = 'SETTLE_PAYMENT';
+          dResult['windowNumber'] = targetWin.windowNumber;
+          dResult['tenderType'] = tenderType;
+          dResult['paidAmountTry'] = paymentMoney.toJSON().amount;
+          dResult['windowBalanceTry'] = targetWin.balanceTry;
+          dResult['windowStatus'] = targetWin.status;
+          dResult['windows'] = winCopy;
+          dResult['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          dResult['livePostedLineItems'] = postedCopy;
+
+          baseResponse['actionType'] = 'SETTLE_PAYMENT';
+          baseResponse['windowNumber'] = targetWin.windowNumber;
+          baseResponse['tenderType'] = tenderType;
+          baseResponse['paidAmountTry'] = paymentMoney.toJSON().amount;
+          baseResponse['windowBalanceTry'] = targetWin.balanceTry;
+          baseResponse['windowStatus'] = targetWin.status;
+          baseResponse['windows'] = winCopy;
+          baseResponse['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          baseResponse['livePostedLineItems'] = postedCopy;
+        } else if (isVoidRebate) {
+          const folioId = (input['folioId'] as string) ?? 'FOL-001';
+          const windowNumber =
+            parseInt(String(input['windowNumber'] ?? input['window'] ?? 1), 10) || 1;
+          const entryId = String(
+            input['entryId'] ?? input['lineId'] ?? input['code'] ?? 'RM-101',
+          );
+          const operation =
+            input['operation'] === 'PARTIAL_REBATE' ? 'PARTIAL_REBATE' : 'VOID_LINE';
+          const reasonCode = String(input['reasonCode'] ?? 'TARIFF_DISPUTE_REBATE');
+          const authorizedByActorId = String(
+            input['authorizedByActorId'] ?? 'FOM-AUTH-01',
+          );
+
+          let folio = this.state.liveFolios.get(folioId);
+          if (!folio) {
+            folio = {
+              folioId,
+              windows: [
+                {
+                  windowNumber: 1,
+                  purpose: 'W1_ACCOMMODATION_AGENCY',
+                  payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
+                  sellerVkn: '9990001111',
+                  balanceTry: '8500.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(1),
+                },
+                {
+                  windowNumber: 2,
+                  purpose: 'W2_GUEST_EXTRAS',
+                  payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
+                  sellerVkn: '9990001111',
+                  balanceTry: '640.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(2),
+                },
+                {
+                  windowNumber: 3,
+                  purpose: 'W3_MEDICAL_CLINIC_13L',
+                  payerRoutingRole: 'MEDICAL_CLINIC_13L',
+                  sellerVkn: '9990002222',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(3),
+                },
+                {
+                  windowNumber: 4,
+                  purpose: 'W4_HOA_UTILITY',
+                  payerRoutingRole: 'TIMESHARE_HOA_DUES',
+                  sellerVkn: '9990003333',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(4),
+                },
+              ],
+              totalBalanceMoney: Money.from('9140.00', 'TRY'),
+              lineItems: [],
+            };
+            this.state.liveFolios.set(folioId, folio);
+          }
+
+          const targetWin =
+            folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0]!;
+          if (!targetWin.lineItems) {
+            targetWin.lineItems = createInitialFolioWindowLineItems(targetWin.windowNumber);
+          }
+
+          const matchedWinLine = targetWin.lineItems.find(
+            (li) => li.entryId === entryId || li.code === entryId,
+          );
+          const explicitRebateMoney = parseMoneySafe(
+            input['rebateAmountTry'] ?? input['amountTry'],
+          );
+          const matchedMoney = matchedWinLine
+            ? parseMoneySafe(matchedWinLine.amountTry)
+            : Money.zero('TRY');
+          const winOldMoney = parseMoneySafe(targetWin.balanceTry);
+
+          const voidMoney = !explicitRebateMoney.isZero()
+            ? explicitRebateMoney
+            : !matchedMoney.isZero()
+              ? matchedMoney
+              : !winOldMoney.isZero()
+                ? winOldMoney
+                : Money.from('500.00', 'TRY');
+
+          const newWinMoney =
+            winOldMoney.toKurus() >= voidMoney.toKurus()
+              ? winOldMoney.subtract(voidMoney)
+              : Money.zero('TRY');
+          targetWin.balanceTry = newWinMoney.amount.toFixed(2);
+          targetWin.status = newWinMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+
+          let recomputedTotal = Money.zero('TRY');
+          for (const w of folio.windows) {
+            recomputedTotal = recomputedTotal.add(parseMoneySafe(w.balanceTry));
+          }
+          folio.totalBalanceMoney = recomputedTotal;
+
+          const negVoidStr = `-${voidMoney.toJSON().amount}`;
+          const voidEntryId = `VOID-${entryId}-${Date.now()}`;
+          const voidDesc =
+            (input['description'] as string) ??
+            `${operation} on ${entryId} [Reason: ${reasonCode}] (Auth: ${authorizedByActorId})`;
+
+          targetWin.lineItems.push({
+            entryId: voidEntryId,
+            date: this.state.businessDate,
+            code: entryId,
+            description: voidDesc,
+            amountTry: negVoidStr,
+            lineType: 'VOID_REBATE',
+          });
+
+          const voidRecord: Record<string, unknown> = {
+            lineId: voidEntryId,
+            lineItemId: voidEntryId,
+            entryId,
+            code: entryId,
+            folioId,
+            actionType: 'VOID_REBATE',
+            lineType: 'VOID_REBATE',
+            operation,
+            reasonCode,
+            authorizedByActorId,
+            windowNumber: targetWin.windowNumber,
+            amountTry: negVoidStr,
+            voidedAmountTry: voidMoney.toJSON().amount,
+            grossAmountTry: negVoidStr,
+            grossTryString: negVoidStr,
+            chargeTry: `-${voidMoney.format()}`,
+            sellerVkn: targetWin.sellerVkn,
+            description: voidDesc,
+            postedAt: new Date().toISOString(),
+          };
+          this.state.livePostedLineItems.push(voidRecord);
+          folio.lineItems.push(voidRecord);
+
+          // Mirror onto companion folio
+          const companionFolioId =
+            folioId === 'FOL-001'
+              ? 'FOLIO-1001'
+              : folioId === 'FOLIO-1001'
+                ? 'FOL-001'
+                : undefined;
+          if (companionFolioId && this.state.liveFolios.has(companionFolioId)) {
+            const compFolio = this.state.liveFolios.get(companionFolioId)!;
+            const compWin = compFolio.windows.find(
+              (w) => w.windowNumber === targetWin.windowNumber,
+            );
+            if (compWin) {
+              if (!compWin.lineItems) {
+                compWin.lineItems = createInitialFolioWindowLineItems(compWin.windowNumber);
+              }
+              compWin.lineItems.push({
+                entryId: voidEntryId,
+                date: this.state.businessDate,
+                code: entryId,
+                description: voidDesc,
+                amountTry: negVoidStr,
+                lineType: 'VOID_REBATE',
+              });
+              const compOldMoney = parseMoneySafe(compWin.balanceTry);
+              const compNewMoney =
+                compOldMoney.toKurus() >= voidMoney.toKurus()
+                  ? compOldMoney.subtract(voidMoney)
+                  : Money.zero('TRY');
+              compWin.balanceTry = compNewMoney.amount.toFixed(2);
+              compWin.status = compNewMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+              let compTotal = Money.zero('TRY');
+              for (const w of compFolio.windows) {
+                compTotal = compTotal.add(parseMoneySafe(w.balanceTry));
+              }
+              compFolio.totalBalanceMoney = compTotal;
+            }
+          }
+
+          const winCopy = folio.windows.map((w) => ({
+            ...w,
+            ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+          }));
+          const postedCopy = [...this.state.livePostedLineItems];
+          dResult['actionType'] = 'VOID_REBATE';
+          dResult['windowNumber'] = targetWin.windowNumber;
+          dResult['entryId'] = entryId;
+          dResult['operation'] = operation;
+          dResult['reasonCode'] = reasonCode;
+          dResult['voidedAmountTry'] = voidMoney.toJSON().amount;
+          dResult['windowBalanceTry'] = targetWin.balanceTry;
+          dResult['windowStatus'] = targetWin.status;
+          dResult['windows'] = winCopy;
+          dResult['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          dResult['livePostedLineItems'] = postedCopy;
+
+          baseResponse['actionType'] = 'VOID_REBATE';
+          baseResponse['windowNumber'] = targetWin.windowNumber;
+          baseResponse['entryId'] = entryId;
+          baseResponse['operation'] = operation;
+          baseResponse['reasonCode'] = reasonCode;
+          baseResponse['voidedAmountTry'] = voidMoney.toJSON().amount;
+          baseResponse['windowBalanceTry'] = targetWin.balanceTry;
+          baseResponse['windowStatus'] = targetWin.status;
+          baseResponse['windows'] = winCopy;
+          baseResponse['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
+          baseResponse['livePostedLineItems'] = postedCopy;
+        } else if (isSplitTransfer) {
           const folioId = (input['folioId'] as string) ?? 'FOL-001';
           const sourceWindowNumber =
             parseInt(String(input['sourceWindowNumber'] ?? input['sourceWindow'] ?? input['fromWindow'] ?? 1), 10) || 1;
@@ -1448,10 +2143,46 @@ export class StatefulRouterSynchronizer {
             folio = {
               folioId,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
-                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+                {
+                  windowNumber: 1,
+                  purpose: 'W1_ACCOMMODATION_AGENCY',
+                  payerRoutingRole: 'AGENCY_OR_COMPANY_CARI',
+                  sellerVkn: '9990001111',
+                  balanceTry: '8500.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(1),
+                },
+                {
+                  windowNumber: 2,
+                  purpose: 'W2_GUEST_EXTRAS',
+                  payerRoutingRole: 'GUEST_PERSONAL_EXTRAS',
+                  sellerVkn: '9990001111',
+                  balanceTry: '640.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(2),
+                },
+                {
+                  windowNumber: 3,
+                  purpose: 'W3_MEDICAL_CLINIC_13L',
+                  payerRoutingRole: 'MEDICAL_CLINIC_13L',
+                  sellerVkn: '9990002222',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(3),
+                },
+                {
+                  windowNumber: 4,
+                  purpose: 'W4_HOA_UTILITY',
+                  payerRoutingRole: 'TIMESHARE_HOA_DUES',
+                  sellerVkn: '9990003333',
+                  balanceTry: '0.00',
+                  settledTry: '0.00',
+                  status: 'OPEN',
+                  lineItems: createInitialFolioWindowLineItems(4),
+                },
               ],
               totalBalanceMoney: Money.from('9140.00', 'TRY'),
               lineItems: [],
@@ -1461,28 +2192,100 @@ export class StatefulRouterSynchronizer {
 
           // Ensure all 4 Seller VKN windows exist on the folio
           const defaultWindowDefs = [
-            { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
-            { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990002222', balanceTry: '0.00' },
-            { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990003333', balanceTry: '0.00' },
-            { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990004444', balanceTry: '0.00' },
+            {
+              windowNumber: 1,
+              purpose: 'W1_ACCOMMODATION_AGENCY',
+              payerRoutingRole: 'AGENCY_OR_COMPANY_CARI' as FolioPayerRoutingRole,
+              sellerVkn: '9990001111',
+              balanceTry: '0.00',
+              settledTry: '0.00',
+              status: 'OPEN' as const,
+            },
+            {
+              windowNumber: 2,
+              purpose: 'W2_GUEST_EXTRAS',
+              payerRoutingRole: 'GUEST_PERSONAL_EXTRAS' as FolioPayerRoutingRole,
+              sellerVkn: '9990001111',
+              balanceTry: '0.00',
+              settledTry: '0.00',
+              status: 'OPEN' as const,
+            },
+            {
+              windowNumber: 3,
+              purpose: 'W3_MEDICAL_CLINIC_13L',
+              payerRoutingRole: 'MEDICAL_CLINIC_13L' as FolioPayerRoutingRole,
+              sellerVkn: '9990003333',
+              balanceTry: '0.00',
+              settledTry: '0.00',
+              status: 'OPEN' as const,
+            },
+            {
+              windowNumber: 4,
+              purpose: 'W4_HOA_UTILITY',
+              payerRoutingRole: 'TIMESHARE_HOA_DUES' as FolioPayerRoutingRole,
+              sellerVkn: '9990004444',
+              balanceTry: '0.00',
+              settledTry: '0.00',
+              status: 'OPEN' as const,
+            },
           ];
           for (const def of defaultWindowDefs) {
             if (!folio.windows.some((w) => w.windowNumber === def.windowNumber)) {
-              folio.windows.push({ ...def });
+              folio.windows.push({
+                ...def,
+                lineItems: createInitialFolioWindowLineItems(def.windowNumber),
+              });
             }
           }
 
           const sourceWin = folio.windows.find((w) => w.windowNumber === sourceWindowNumber) ?? folio.windows[0]!;
           const targetWin = folio.windows.find((w) => w.windowNumber === targetWindowNumber) ?? folio.windows[1] ?? folio.windows[0]!;
 
-          const entryId = (input['entryId'] as string) ?? (input['lineId'] as string) ?? (input['lineItemId'] as string);
+          if (!sourceWin.lineItems) {
+            sourceWin.lineItems = createInitialFolioWindowLineItems(sourceWin.windowNumber);
+          }
+          if (!targetWin.lineItems) {
+            targetWin.lineItems = createInitialFolioWindowLineItems(targetWin.windowNumber);
+          }
+
+          // Optional Same-VKN vs Cross-VKN configuration on targetWin / Window 2
+          const targetSellerVkn =
+            typeof input['targetSellerVkn'] === 'string' && input['targetSellerVkn'].trim()
+              ? input['targetSellerVkn'].trim()
+              : typeof input['window2SellerVkn'] === 'string' && input['window2SellerVkn'].trim()
+                ? input['window2SellerVkn'].trim()
+                : undefined;
+          if (targetSellerVkn) {
+            targetWin.sellerVkn = targetSellerVkn;
+            if (targetSellerVkn === '9990001111' || targetSellerVkn === 'VKN_HOTEL_OPCO_01') {
+              targetWin.payerRoutingRole = 'GUEST_PERSONAL_EXTRAS';
+              targetWin.sellerTitle = 'Narven Otelcilik A.Ş. (VKN_HOTEL_OPCO_01)';
+            } else if (targetSellerVkn === '9990004444' || targetSellerVkn === 'VKN_HOA_DEVREMULK_02') {
+              targetWin.payerRoutingRole = 'TIMESHARE_HOA_DUES';
+              targetWin.sellerTitle = 'Narven Termal Devremülk İşletme Koop. (VKN_HOA_DEVREMULK_02)';
+            }
+          }
+
+          const entryId =
+            (input['entryId'] as string) ??
+            (input['lineId'] as string) ??
+            (input['lineItemId'] as string) ??
+            (input['code'] as string);
           const matchedLine = entryId
-            ? folio.lineItems.find((li) => li['lineId'] === entryId || li['lineItemId'] === entryId)
+            ? folio.lineItems.find((li) => li['lineId'] === entryId || li['lineItemId'] === entryId || li['entryId'] === entryId)
             : undefined;
+          const matchedWinLineIdx = entryId
+            ? sourceWin.lineItems.findIndex((li) => li.entryId === entryId || li.code === entryId)
+            : -1;
+          const matchedWinLine =
+            matchedWinLineIdx >= 0 ? sourceWin.lineItems[matchedWinLineIdx] : undefined;
 
           const explicitMoney = parseMoneySafe(
             input['transferAmountTry'] ?? input['amountTry'] ?? input['chargeMoney'],
           );
+          const matchedWinLineMoney = matchedWinLine
+            ? parseMoneySafe(matchedWinLine.amountTry)
+            : Money.zero('TRY');
           const matchedLineMoney = matchedLine
             ? parseMoneySafe(matchedLine['amountTry'] ?? matchedLine['grossTryString'] ?? matchedLine['chargeTry'])
             : Money.zero('TRY');
@@ -1491,11 +2294,13 @@ export class StatefulRouterSynchronizer {
 
           const baseToSplitMoney = !explicitMoney.isZero()
             ? explicitMoney
-            : !matchedLineMoney.isZero()
-              ? matchedLineMoney
-              : !sourceWinOldMoney.isZero()
-                ? sourceWinOldMoney
-                : Money.from('1000.00', 'TRY');
+            : !matchedWinLineMoney.isZero()
+              ? matchedWinLineMoney
+              : !matchedLineMoney.isZero()
+                ? matchedLineMoney
+                : !sourceWinOldMoney.isZero()
+                  ? sourceWinOldMoney
+                  : Money.from('1000.00', 'TRY');
 
           let retainedMoney = Money.zero('TRY');
           let transferredMoney = baseToSplitMoney;
@@ -1509,11 +2314,52 @@ export class StatefulRouterSynchronizer {
             transferredMoney = allocated[1] ?? baseToSplitMoney;
           }
 
+          // Mutate sourceWin.lineItems and targetWin.lineItems
+          const transferDesc =
+            (input['description'] as string) ??
+            (matchedWinLine
+              ? `${matchedWinLine.description} (Split/Transfer ${splitRatioPercent}% W${sourceWin.windowNumber} -> W${targetWin.windowNumber})`
+              : `Split/Transfer (${splitRatioPercent}%) W${sourceWin.windowNumber} -> W${targetWin.windowNumber}`);
+
+          if (matchedWinLine && matchedWinLineIdx >= 0) {
+            if (retainedMoney.isZero()) {
+              sourceWin.lineItems.splice(matchedWinLineIdx, 1);
+            } else {
+              matchedWinLine.amountTry = retainedMoney.amount.toFixed(2);
+            }
+          } else {
+            sourceWin.lineItems.push({
+              entryId: entryId ?? `TRFOUT-${Date.now()}`,
+              date: this.state.businessDate,
+              code: entryId ?? 'TRF-OUT',
+              description: transferDesc,
+              amountTry: `-${transferredMoney.amount.toFixed(2)}`,
+              lineType: 'TRANSFER_OUT',
+            });
+          }
+
+          targetWin.lineItems.push({
+            entryId: matchedWinLine?.entryId ?? entryId ?? `TRFIN-${Date.now()}`,
+            date: matchedWinLine?.date ?? this.state.businessDate,
+            code: matchedWinLine?.code ?? entryId ?? 'TRF-IN',
+            description: transferDesc,
+            amountTry: transferredMoney.amount.toFixed(2),
+            lineType: 'TRANSFER_IN',
+          });
+
           // Deduct transferredMoney from sourceWindow and add to targetWindow while preserving totalBalanceMoney
-          const newSourceMoney =
-            sourceWinOldMoney.toKurus() >= transferredMoney.toKurus()
-              ? sourceWinOldMoney.subtract(transferredMoney)
-              : retainedMoney;
+          let newSourceMoney: Money;
+          if (sourceWinOldMoney.toKurus() >= transferredMoney.toKurus()) {
+            newSourceMoney = sourceWinOldMoney.subtract(transferredMoney);
+          } else if (matchedWinLine) {
+            let sumRemaining = Money.zero('TRY');
+            for (const li of sourceWin.lineItems) {
+              sumRemaining = sumRemaining.add(parseMoneySafe(li.amountTry));
+            }
+            newSourceMoney = sumRemaining;
+          } else {
+            newSourceMoney = retainedMoney;
+          }
           const newTargetMoney = targetWinOldMoney.add(transferredMoney);
 
           sourceWin.balanceTry = newSourceMoney.amount.toFixed(2);
@@ -1539,27 +2385,87 @@ export class StatefulRouterSynchronizer {
             }
           }
 
-          const splitLineRecord = {
-            lineId: `SPLIT-${Date.now()}`,
+          const resolvedEntryId = entryId ?? matchedWinLine?.code;
+          const splitLineRecord: Record<string, unknown> = {
+            lineId: resolvedEntryId ?? `SPLIT-${Date.now()}`,
             lineItemId: `SPLIT-${Date.now()}`,
+            ...(resolvedEntryId ? { entryId: resolvedEntryId, code: resolvedEntryId } : {}),
             folioId,
             actionType: 'SPLIT_TRANSFER',
+            lineType: 'TRANSFER_IN',
             windowNumber: targetWin.windowNumber,
             sourceWindowNumber: sourceWin.windowNumber,
             targetWindowNumber: targetWin.windowNumber,
+            sourceWindow: sourceWin.windowNumber,
+            targetWindow: targetWin.windowNumber,
             splitRatioPercent,
+            transferredAmountTry: transferredMoney.amount.toFixed(2),
             amountTry: transferredMoney.amount.toFixed(2),
             grossAmountTry: transferredMoney.amount.toFixed(2),
             grossTryString: transferredMoney.amount.toFixed(2),
             chargeTry: transferredMoney.format(),
             sellerVkn: targetWin.sellerVkn,
-            description:
-              (input['description'] as string) ??
-              `Split/Transfer (${splitRatioPercent}%) W${sourceWin.windowNumber} -> W${targetWin.windowNumber}`,
+            description: transferDesc,
             postedAt: new Date().toISOString(),
           };
           this.state.livePostedLineItems.push(splitLineRecord);
           folio.lineItems.push(splitLineRecord);
+
+          // Mirror onto companion folio (FOLIO-1001 <-> FOL-001) when entryId is provided
+          const companionFolioId =
+            folioId === 'FOL-001'
+              ? 'FOLIO-1001'
+              : folioId === 'FOLIO-1001'
+                ? 'FOL-001'
+                : undefined;
+          if (companionFolioId && this.state.liveFolios.has(companionFolioId)) {
+            const compFolio = this.state.liveFolios.get(companionFolioId)!;
+            const compSrc = compFolio.windows.find(
+              (w) => w.windowNumber === sourceWin.windowNumber,
+            );
+            const compTgt = compFolio.windows.find(
+              (w) => w.windowNumber === targetWin.windowNumber,
+            );
+            if (compSrc && compTgt) {
+              if (!compSrc.lineItems) {
+                compSrc.lineItems = createInitialFolioWindowLineItems(compSrc.windowNumber);
+              }
+              if (!compTgt.lineItems) {
+                compTgt.lineItems = createInitialFolioWindowLineItems(compTgt.windowNumber);
+              }
+              const compMatchIdx = entryId
+                ? compSrc.lineItems.findIndex((li) => li.entryId === entryId || li.code === entryId)
+                : -1;
+              if (compMatchIdx >= 0) {
+                if (retainedMoney.isZero()) {
+                  compSrc.lineItems.splice(compMatchIdx, 1);
+                } else {
+                  compSrc.lineItems[compMatchIdx]!.amountTry = retainedMoney.amount.toFixed(2);
+                }
+              }
+              compTgt.lineItems.push({
+                entryId: matchedWinLine?.entryId ?? entryId ?? `TRFIN-${Date.now()}`,
+                date: matchedWinLine?.date ?? this.state.businessDate,
+                code: matchedWinLine?.code ?? entryId ?? 'TRF-IN',
+                description: transferDesc,
+                amountTry: transferredMoney.amount.toFixed(2),
+                lineType: 'TRANSFER_IN',
+              });
+              const compSrcOld = parseMoneySafe(compSrc.balanceTry);
+              const compTgtOld = parseMoneySafe(compTgt.balanceTry);
+              compSrc.balanceTry = (
+                compSrcOld.toKurus() >= transferredMoney.toKurus()
+                  ? compSrcOld.subtract(transferredMoney)
+                  : retainedMoney
+              ).amount.toFixed(2);
+              compTgt.balanceTry = compTgtOld.add(transferredMoney).amount.toFixed(2);
+              let compTot = Money.zero('TRY');
+              for (const w of compFolio.windows) {
+                compTot = compTot.add(parseMoneySafe(w.balanceTry));
+              }
+              compFolio.totalBalanceMoney = compTot;
+            }
+          }
 
           // Mirror into resortDb
           let dbFolio = resortDb.folioWindows.get(folioId);
@@ -1579,13 +2485,17 @@ export class StatefulRouterSynchronizer {
             dbFolio.balanceTryString = folio.totalBalanceMoney.amount.toFixed(2);
           }
 
-          const winCopy = folio.windows.map((w) => ({ ...w }));
+          const winCopy = folio.windows.map((w) => ({
+            ...w,
+            ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+          }));
           const postedCopy = [...this.state.livePostedLineItems];
           dResult['actionType'] = 'SPLIT_TRANSFER';
           dResult['sourceWindowNumber'] = sourceWin.windowNumber;
           dResult['targetWindowNumber'] = targetWin.windowNumber;
           dResult['splitRatioPercent'] = splitRatioPercent;
           dResult['transferredAmountTry'] = transferredMoney.amount.toFixed(2);
+          if (resolvedEntryId) dResult['entryId'] = resolvedEntryId;
           dResult['windows'] = winCopy;
           dResult['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
           dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
@@ -1597,6 +2507,7 @@ export class StatefulRouterSynchronizer {
           baseResponse['targetWindowNumber'] = targetWin.windowNumber;
           baseResponse['splitRatioPercent'] = splitRatioPercent;
           baseResponse['transferredAmountTry'] = transferredMoney.amount.toFixed(2);
+          if (resolvedEntryId) baseResponse['entryId'] = resolvedEntryId;
           baseResponse['windows'] = winCopy;
           baseResponse['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
           baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();

@@ -3642,12 +3642,18 @@ export class EdgeHttpRpcGateway {
           folioId,
           sourceWindowNumber,
           targetWindowNumber,
+          ...(syncOut['entryId'] ? { entryId: syncOut['entryId'] } : {}),
           splitRatioPercent: syncOut['splitRatioPercent'] ?? splitPercent ?? 100,
           transferredAmountTry: syncOut['transferredAmountTry'],
           totalFolioBalanceTry:
             folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
           totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
-          windows: folio ? folio.windows.map((w) => ({ ...w })) : syncOut['windows'],
+          windows: folio
+            ? folio.windows.map((w) => ({
+                ...w,
+                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+              }))
+            : syncOut['windows'],
           lineItems: folio ? [...folio.lineItems] : [],
           livePostedLineItems: [...synchronizer.state.livePostedLineItems],
           liveStateRevision: synchronizer.liveStateRevision,
@@ -3659,6 +3665,177 @@ export class EdgeHttpRpcGateway {
             effectiveTenantId,
             '9990001111',
             'pms.folioSplitTransfer',
+          );
+        }
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
+      case 'folio-settle-payment': {
+        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const windowNumber =
+          parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
+        const tenderType = String(body['tenderType'] ?? 'CASH_TRY');
+
+        const syncOut = synchronizeRouterExecutionWithLiveState(
+          effectiveTenantId,
+          'folioBilling',
+          'settleFolioPayment',
+          {
+            ...body,
+            tenantId: effectiveTenantId,
+            folioId,
+            actionType: 'SETTLE_PAYMENT',
+            windowNumber,
+            tenderType,
+          },
+          {},
+        );
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const folio = synchronizer.state.liveFolios.get(folioId);
+        const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          folioId,
+          windowNumber,
+          tenderType,
+          paidAmountTry: syncOut['paidAmountTry'],
+          windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
+          status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
+          windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
+          window: targetWin
+            ? {
+                ...targetWin,
+                ...(targetWin.lineItems
+                  ? { lineItems: targetWin.lineItems.map((li) => ({ ...li })) }
+                  : {}),
+              }
+            : undefined,
+          totalFolioBalanceTry:
+            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
+          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
+          windows: folio
+            ? folio.windows.map((w) => ({
+                ...w,
+                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+              }))
+            : syncOut['windows'],
+          lineItems: folio ? [...folio.lineItems] : [],
+          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
+          liveArInvoices: [...synchronizer.state.liveArInvoices],
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('PMS_FOLIO_PAYMENT_SETTLED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.folioSettlePayment',
+          );
+        }
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
+      case 'folio-void-rebate': {
+        const rawReasonCode =
+          typeof body['reasonCode'] === 'string' ? body['reasonCode'].trim() : '';
+        if (!rawReasonCode) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'AUDIT_REASON_CODE_REQUIRED',
+              message:
+                'Mandatory audit reasonCode is required for folio line void or partial rebate.',
+            },
+          };
+        }
+
+        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const windowNumber =
+          parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
+        const entryId = String(
+          body['entryId'] ?? body['lineId'] ?? body['code'] ?? 'RM-101',
+        );
+        const operation =
+          body['operation'] === 'PARTIAL_REBATE' ? 'PARTIAL_REBATE' : 'VOID_LINE';
+
+        const syncOut = synchronizeRouterExecutionWithLiveState(
+          effectiveTenantId,
+          'folioBilling',
+          'voidOrRebateFolioLine',
+          {
+            ...body,
+            tenantId: effectiveTenantId,
+            folioId,
+            actionType: 'VOID_REBATE',
+            windowNumber,
+            entryId,
+            operation,
+            reasonCode: rawReasonCode,
+          },
+          {},
+        );
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const folio = synchronizer.state.liveFolios.get(folioId);
+        const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          folioId,
+          windowNumber,
+          entryId,
+          operation,
+          reasonCode: rawReasonCode,
+          authorizedByActorId: String(body['authorizedByActorId'] ?? 'FOM-AUTH-01'),
+          voidedAmountTry: syncOut['voidedAmountTry'],
+          windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
+          status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
+          windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
+          window: targetWin
+            ? {
+                ...targetWin,
+                ...(targetWin.lineItems
+                  ? { lineItems: targetWin.lineItems.map((li) => ({ ...li })) }
+                  : {}),
+              }
+            : undefined,
+          totalFolioBalanceTry:
+            folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
+          totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
+          windows: folio
+            ? folio.windows.map((w) => ({
+                ...w,
+                ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+              }))
+            : syncOut['windows'],
+          lineItems: folio ? [...folio.lineItems] : [],
+          livePostedLineItems: [...synchronizer.state.livePostedLineItems],
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('PMS_FOLIO_VOID_REBATE_POSTED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.folioVoidRebate',
           );
         }
 
@@ -4028,6 +4205,8 @@ export class EdgeHttpRpcGateway {
         units: Object.fromEntries(synchronizer.state.units.entries()),
         reservations: Object.fromEntries(synchronizer.state.liveReservations.entries()),
         stays: [...synchronizer.state.checkedInStays],
+        folios: Object.fromEntries(synchronizer.state.liveFolios.entries()),
+        postedLineItems: [...synchronizer.state.livePostedLineItems],
         posChecks: Object.fromEntries(synchronizer.state.livePosChecks.entries()),
         kdsTickets: Object.fromEntries(synchronizer.state.liveKdsTickets.entries()),
         workOrders: synchronizer.state.liveWorkOrders,
