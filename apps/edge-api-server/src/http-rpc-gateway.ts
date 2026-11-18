@@ -2299,7 +2299,14 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 5f. /pms/* or /api/pms/* PMS Convenience Endpoints
+    // 5f. /live-state or /api/live-state Live State Snapshot Endpoint
+    // -------------------------------------------------------------------------
+    if (path === '/live-state' || path === '/api/live-state') {
+      return this.handleLiveStateRoute(req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5g. /pms/* or /api/pms/* PMS Convenience Endpoints
     // -------------------------------------------------------------------------
     if (path.startsWith('/pms/') || path.startsWith('/api/pms/')) {
       const prefix = path.startsWith('/api/pms/') ? '/api/pms/' : '/pms/';
@@ -2849,6 +2856,154 @@ export class EdgeHttpRpcGateway {
         };
       }
 
+      case 'night-audit-action': {
+        const actionType = String(body['actionType'] ?? 'RESOLVE_DISCREPANCY') as
+          | 'RESOLVE_DISCREPANCY'
+          | 'PROCESS_NO_SHOW'
+          | 'RESOLVE_DUE_OUT'
+          | 'EXECUTE_EOD_ROLLOVER';
+        const targetId =
+          typeof body['targetId'] === 'string' && body['targetId'].trim().length > 0
+            ? body['targetId'].trim()
+            : typeof body['discrepancyId'] === 'string' && body['discrepancyId'].trim().length > 0
+              ? body['discrepancyId'].trim()
+              : typeof body['reservationId'] === 'string' && body['reservationId'].trim().length > 0
+                ? body['reservationId'].trim()
+                : undefined;
+        const resolutionChoice =
+          typeof body['resolutionChoice'] === 'string' && body['resolutionChoice'].trim().length > 0
+            ? body['resolutionChoice'].trim()
+            : undefined;
+        const nextBusinessDate =
+          typeof body['nextBusinessDate'] === 'string' && body['nextBusinessDate'].trim().length > 0
+            ? body['nextBusinessDate'].trim()
+            : undefined;
+
+        const { discrepancies, dueInNoShows, dueOuts } = this.ensureNightAuditPreFlightArrays(
+          synchronizer.state as unknown as Record<string, unknown>,
+        );
+
+        if (actionType === 'RESOLVE_DISCREPANCY') {
+          const normalizedUnitTarget = targetId?.replace(/^DISC-(?:NA-)?/, '');
+          const disc =
+            discrepancies.find(
+              (d) =>
+                d.discrepancyId === targetId ||
+                d.unitNumber === targetId ||
+                (normalizedUnitTarget && d.unitNumber === normalizedUnitTarget),
+            ) ?? discrepancies.find((d) => d.status === 'OPEN_EXCEPTION') ?? discrepancies[0];
+          if (disc) {
+            disc.status = 'RESOLVED';
+            disc.resolutionNote = resolutionChoice ?? 'CONFIRM_HK_SLEEP_SKIP';
+            disc.hkStatus = 'INSPECTED';
+            const unit = resolveUnitHelper(disc.unitNumber);
+            if (unit) {
+              unit.hkConditionStatus = 'INSPECTED';
+            }
+          }
+          synchronizer.state.liveStateRevision += 1;
+        } else if (actionType === 'PROCESS_NO_SHOW') {
+          const ns =
+            dueInNoShows.find(
+              (n) => n.reservationId === targetId || n.unitNumber === targetId,
+            ) ?? dueInNoShows[0];
+          if (ns) {
+            if (resolutionChoice === 'REINSTATE_ARRIVAL') {
+              ns.status = 'REINSTATED';
+            } else {
+              ns.status = 'NO_SHOW_CHARGED';
+              const penaltyMoney = Money.from(ns.rateTry || '6200.00', 'TRY');
+              synchronizer.state.livePostedLineItems.push({
+                lineItemId: `LINE-NOSHOW-${ns.reservationId}`,
+                folioId: 'FOL-001',
+                windowNumber: 1,
+                chargeTry: penaltyMoney.format(),
+                amountTry: penaltyMoney.amount.toFixed(2),
+                description: `1-Night No-Show Penalty (${ns.reservationId})`,
+                postedAt: new Date().toISOString(),
+              });
+            }
+          }
+          synchronizer.state.liveStateRevision += 1;
+        } else if (actionType === 'RESOLVE_DUE_OUT') {
+          const dueOut =
+            dueOuts.find(
+              (o) => o.reservationId === targetId || o.unitNumber === targetId,
+            ) ?? dueOuts[0];
+          if (dueOut) {
+            if (resolutionChoice === 'EXTEND_STAY_1N') {
+              dueOut.status = 'EXTENDED_STAYOVER';
+            } else {
+              dueOut.status = 'CHECKED_OUT_ZERO_BAL';
+              dueOut.balanceTry = '0.00';
+            }
+          }
+          synchronizer.state.liveStateRevision += 1;
+        } else if (actionType === 'EXECUTE_EOD_ROLLOVER') {
+          synchronizeRouterExecutionWithLiveState(
+            effectiveTenantId,
+            'nightAudit',
+            'executeNightAuditRollover',
+            {
+              ...body,
+              tenantId: effectiveTenantId,
+              ...(nextBusinessDate ? { nextBusinessDate } : {}),
+            },
+            {},
+          );
+        }
+
+        ensureHydratedResortDbView(effectiveTenantId);
+        const lastClosure = (synchronizer.state.lastNightAuditClosure ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const totalPostedRevenueTry = String(
+          lastClosure['totalRoomRevenuePostedTry'] ??
+            lastClosure['totalRoomRevenuePostedTryString'] ??
+            '4500.00',
+        );
+        const staysProcessedCount =
+          typeof lastClosure['staysProcessedCount'] === 'number'
+            ? lastClosure['staysProcessedCount']
+            : Math.max(1, synchronizer.state.checkedInStays.length);
+
+        const ssePayload = {
+          ok: true,
+          tenantId: effectiveTenantId,
+          actionType,
+          targetId,
+          resolutionChoice,
+          businessDate: synchronizer.state.businessDate,
+          auditCompletedCount: synchronizer.state.auditCompletedCount,
+          discrepancies: [...discrepancies],
+          dueInNoShows: [...dueInNoShows],
+          dueOuts: [...dueOuts],
+          nightAuditDiscrepancies: [...discrepancies],
+          nightAuditDueInNoShows: [...dueInNoShows],
+          nightAuditDueOuts: [...dueOuts],
+          totalPostedRevenueTry,
+          staysProcessedCount,
+          lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
+          liveStateRevision: synchronizer.liveStateRevision,
+        };
+
+        this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'pms.nightAuditAction',
+          );
+        }
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: ssePayload,
+        };
+      }
+
       default:
         return {
           status: 404,
@@ -2859,6 +3014,165 @@ export class EdgeHttpRpcGateway {
           },
         };
     }
+  }
+
+  private ensureNightAuditPreFlightArrays(stateObj: Record<string, unknown>): {
+    discrepancies: Array<{
+      discrepancyId: string;
+      unitNumber: string;
+      foStatus: string;
+      hkStatus: string;
+      discrepancyType:
+        | 'SLEEP_HK_OCC_FO_VAC'
+        | 'SKIP_HK_VAC_FO_OCC'
+        | 'RATE_VARIANCE_EXCEPTION';
+      status: 'OPEN_EXCEPTION' | 'RESOLVED';
+      resolutionNote?: string;
+    }>;
+    dueInNoShows: Array<{
+      reservationId: string;
+      guestName: string;
+      unitNumber: string;
+      rateTry: string;
+      status: 'PENDING_ARRIVAL' | 'NO_SHOW_CHARGED' | 'REINSTATED';
+    }>;
+    dueOuts: Array<{
+      reservationId: string;
+      guestName: string;
+      unitNumber: string;
+      balanceTry: string;
+      status: 'PENDING_DEPARTURE' | 'EXTENDED_STAYOVER' | 'CHECKED_OUT_ZERO_BAL';
+    }>;
+  } {
+    if (
+      !Array.isArray(stateObj['nightAuditDiscrepancies']) ||
+      (stateObj['nightAuditDiscrepancies'] as unknown[]).length === 0
+    ) {
+      stateObj['nightAuditDiscrepancies'] = [
+        {
+          discrepancyId: 'DISC-204',
+          unitNumber: '204',
+          foStatus: 'OCCUPIED',
+          hkStatus: 'VACANT_DIRTY',
+          discrepancyType: 'SKIP_HK_VAC_FO_OCC',
+          status: 'OPEN_EXCEPTION',
+          resolutionNote: 'Pending FO×HK physical inspection verification',
+        },
+        {
+          discrepancyId: 'DISC-104',
+          unitNumber: '104',
+          foStatus: 'OCCUPIED',
+          hkStatus: 'CLEAN',
+          discrepancyType: 'RATE_VARIANCE_EXCEPTION',
+          status: 'OPEN_EXCEPTION',
+          resolutionNote: 'Contracted BAR 5,200.00 TRY vs Active Stay 4,500.00 TRY (-700.00 TRY)',
+        },
+      ];
+    }
+
+    if (
+      !Array.isArray(stateObj['nightAuditDueInNoShows']) ||
+      (stateObj['nightAuditDueInNoShows'] as unknown[]).length === 0
+    ) {
+      stateObj['nightAuditDueInNoShows'] = [
+        {
+          reservationId: 'RES-NRV-NOSHOW-01',
+          guestName: 'Selim & Derya Aksoy (FIT Late Arrival)',
+          unitNumber: '108',
+          rateTry: '6200.00',
+          status: 'PENDING_ARRIVAL',
+        },
+      ];
+    }
+
+    if (
+      !Array.isArray(stateObj['nightAuditDueOuts']) ||
+      (stateObj['nightAuditDueOuts'] as unknown[]).length === 0
+    ) {
+      stateObj['nightAuditDueOuts'] = [
+        {
+          reservationId: 'RES-UNIT-104',
+          guestName: 'Murat & Zeynep Arslan',
+          unitNumber: '104',
+          balanceTry: '4500.00',
+          status: 'PENDING_DEPARTURE',
+        },
+      ];
+    }
+
+    return {
+      discrepancies: stateObj['nightAuditDiscrepancies'] as Array<{
+        discrepancyId: string;
+        unitNumber: string;
+        foStatus: string;
+        hkStatus: string;
+        discrepancyType:
+          | 'SLEEP_HK_OCC_FO_VAC'
+          | 'SKIP_HK_VAC_FO_OCC'
+          | 'RATE_VARIANCE_EXCEPTION';
+        status: 'OPEN_EXCEPTION' | 'RESOLVED';
+        resolutionNote?: string;
+      }>,
+      dueInNoShows: stateObj['nightAuditDueInNoShows'] as Array<{
+        reservationId: string;
+        guestName: string;
+        unitNumber: string;
+        rateTry: string;
+        status: 'PENDING_ARRIVAL' | 'NO_SHOW_CHARGED' | 'REINSTATED';
+      }>,
+      dueOuts: stateObj['nightAuditDueOuts'] as Array<{
+        reservationId: string;
+        guestName: string;
+        unitNumber: string;
+        balanceTry: string;
+        status: 'PENDING_DEPARTURE' | 'EXTENDED_STAYOVER' | 'CHECKED_OUT_ZERO_BAL';
+      }>,
+    };
+  }
+
+  private async handleLiveStateRoute(
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    let tenantId = req.headers['x-tenant-id'] ?? req.headers['X-Tenant-Id'];
+    if (!tenantId && queryString) {
+      const params = new URLSearchParams(queryString);
+      if (params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+    }
+    const effectiveTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+
+    const resortDb = ensureHydratedResortDbView(effectiveTenantId);
+    const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
+    const { discrepancies, dueInNoShows, dueOuts } = this.ensureNightAuditPreFlightArrays(
+      synchronizer.state as unknown as Record<string, unknown>,
+    );
+
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: {
+        ok: true,
+        tenantId: effectiveTenantId,
+        liveStateRevision: synchronizer.liveStateRevision,
+        portalRevision: synchronizer.liveStateRevision,
+        businessDate: synchronizer.state.businessDate,
+        auditCompletedCount: synchronizer.state.auditCompletedCount,
+        nightAuditDiscrepancies: [...discrepancies],
+        nightAuditDueInNoShows: [...dueInNoShows],
+        nightAuditDueOuts: [...dueOuts],
+        lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
+        resortDbSummary: resortDb.getDepartmentSnapshotSummary(),
+        units: Object.fromEntries(synchronizer.state.units.entries()),
+        reservations: Object.fromEntries(synchronizer.state.liveReservations.entries()),
+        stays: [...synchronizer.state.checkedInStays],
+        posChecks: Object.fromEntries(synchronizer.state.livePosChecks.entries()),
+        kdsTickets: Object.fromEntries(synchronizer.state.liveKdsTickets.entries()),
+        workOrders: synchronizer.state.liveWorkOrders,
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------

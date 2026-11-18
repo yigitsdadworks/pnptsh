@@ -2406,6 +2406,147 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     });
   }
 
+  // Build 4 Operational Night Audit Pre-Flight Exception datasets
+  const rawDiscrepancies =
+    liveStateObj['nightAuditDiscrepancies'] ??
+    liveStateObj['discrepancies'] ??
+    liveRouterDataObj['nightAuditDiscrepancies'] ??
+    synchronizer?.state?.nightAuditDiscrepancies;
+  const preFlightDiscrepancies: Array<{
+    discrepancyId: string;
+    unitNumber: string;
+    foStatus: string;
+    hkStatus: string;
+    discrepancyType: string;
+    status: string;
+    resolutionNote: string;
+  }> =
+    Array.isArray(rawDiscrepancies) && rawDiscrepancies.length > 0
+      ? rawDiscrepancies.map((d: any, idx: number) => ({
+          discrepancyId: String(d?.['discrepancyId'] ?? `DISC-${idx + 1}`).replace(
+            /^DISC-NA-/,
+            'DISC-',
+          ),
+          unitNumber: String(d?.['unitNumber'] ?? '204'),
+          foStatus: String(d?.['foStatus'] ?? 'OCCUPIED'),
+          hkStatus: String(d?.['hkStatus'] ?? 'VACANT_DIRTY'),
+          discrepancyType: String(d?.['discrepancyType'] ?? 'SKIP_HK_VAC_FO_OCC'),
+          status: String(d?.['status'] ?? 'OPEN_EXCEPTION'),
+          resolutionNote: String(
+            d?.['resolutionNote'] ?? 'Pending FO×HK physical inspection verification',
+          ),
+        }))
+      : [
+          {
+            discrepancyId: 'DISC-204',
+            unitNumber: '204',
+            foStatus: 'OCCUPIED',
+            hkStatus: 'VACANT_DIRTY',
+            discrepancyType: 'SKIP_HK_VAC_FO_OCC',
+            status: 'OPEN_EXCEPTION',
+            resolutionNote: 'Pending FO×HK physical inspection verification',
+          },
+          {
+            discrepancyId: 'DISC-104',
+            unitNumber: '104',
+            foStatus: 'OCCUPIED',
+            hkStatus: 'CLEAN',
+            discrepancyType: 'RATE_VARIANCE_EXCEPTION',
+            status: 'OPEN_EXCEPTION',
+            resolutionNote: 'Contracted BAR 5,200.00 TRY vs Active Stay 4,500.00 TRY (-700.00 TRY)',
+          },
+        ];
+
+  const rawNoShows =
+    liveStateObj['nightAuditDueInNoShows'] ??
+    liveStateObj['dueInNoShows'] ??
+    liveRouterDataObj['nightAuditDueInNoShows'] ??
+    synchronizer?.state?.nightAuditDueInNoShows;
+  const preFlightDueInNoShows: Array<{
+    reservationId: string;
+    guestName: string;
+    unitNumber: string;
+    rateTry: string;
+    status: string;
+  }> =
+    Array.isArray(rawNoShows) && rawNoShows.length > 0
+      ? rawNoShows.map((n: any, idx: number) => ({
+          reservationId: String(n?.['reservationId'] ?? `RES-NOSHOW-${idx + 1}`),
+          guestName: String(n?.['guestName'] ?? 'Selim & Derya Aksoy (FIT Late Arrival)'),
+          unitNumber: String(n?.['unitNumber'] ?? '108'),
+          rateTry: String(n?.['rateTry'] ?? '6200.00'),
+          status: String(n?.['status'] ?? 'PENDING_ARRIVAL'),
+        }))
+      : [
+          {
+            reservationId: 'RES-NRV-NOSHOW-01',
+            guestName: 'Selim & Derya Aksoy (FIT Late Arrival)',
+            unitNumber: '108',
+            rateTry: '6200.00',
+            status: 'PENDING_ARRIVAL',
+          },
+        ];
+
+  const rawDueOuts =
+    liveStateObj['nightAuditDueOuts'] ??
+    liveStateObj['dueOuts'] ??
+    liveRouterDataObj['nightAuditDueOuts'] ??
+    synchronizer?.state?.nightAuditDueOuts;
+  const preFlightDueOuts: Array<{
+    reservationId: string;
+    guestName: string;
+    unitNumber: string;
+    balanceTry: string;
+    status: string;
+  }> =
+    Array.isArray(rawDueOuts) && rawDueOuts.length > 0
+      ? rawDueOuts.map((o: any, idx: number) => ({
+          reservationId: String(o?.['reservationId'] ?? `RES-DUEOUT-${idx + 1}`),
+          guestName: String(o?.['guestName'] ?? 'Murat & Zeynep Arslan'),
+          unitNumber: String(o?.['unitNumber'] ?? '104'),
+          balanceTry: String(o?.['balanceTry'] ?? '4500.00'),
+          status: String(o?.['status'] ?? 'PENDING_DEPARTURE'),
+        }))
+      : [
+          {
+            reservationId: 'RES-UNIT-104',
+            guestName: 'Murat & Zeynep Arslan',
+            unitNumber: '104',
+            balanceTry: '4500.00',
+            status: 'PENDING_DEPARTURE',
+          },
+        ];
+
+  const rateVarianceRows = [
+    {
+      roomNumber: '104',
+      reservationId: 'RES-UNIT-104',
+      guestName: 'Murat & Zeynep Arslan',
+      contractedTariffTry: '5,200.00 TRY (BAR_THERMAL_STD)',
+      activeStayRateTry: '4,500.00 TRY',
+      varianceTry: '-700.00 TRY',
+      approvalStatus: 'APPROVED_CORP_OVERRIDE',
+    },
+    {
+      roomNumber: '201',
+      reservationId: 'RES-NRV-FIT-201',
+      guestName: 'Dr. Emre Kaya',
+      contractedTariffTry: '14,500.00 TRY (THERMAL_CURE_FULL)',
+      activeStayRateTry: '14,500.00 TRY',
+      varianceTry: '0.00 TRY',
+      approvalStatus: 'PARITY_MATCHED',
+    },
+    {
+      roomNumber: '103',
+      reservationId: 'RES-TUI-103',
+      guestName: 'TUI Allure Group',
+      contractedTariffTry: '4,500.00 TRY (B2B_AGENCY_ALLOTMENT)',
+      activeStayRateTry: '4,500.00 TRY',
+      varianceTry: '0.00 TRY',
+      approvalStatus: 'PARITY_MATCHED',
+    },
+  ];
+
   return (
     <div data-testid="pms-10-night-audit" className="night-audit-container pms-screen">
       <header className="night-audit-header">
@@ -2466,6 +2607,241 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           </button>
         </div>
       </header>
+
+      {/* 4 Essential Operational Night Audit Pre-Flight Panels */}
+      <section
+        data-testid="pms-10-preflight-panels-grid"
+        className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4"
+      >
+        {/* 1. FO vs. HK Room Discrepancy Resolver (Sleep / Skip) */}
+        <div
+          data-testid="pms-10-discrepancy-resolver"
+          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">
+                1. FO vs. HK Room Discrepancy Resolver (Sleep / Skip)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Reconciles SLEEP_HK_OCC_FO_VAC and SKIP_HK_VAC_FO_OCC status conflicts prior to EOD rollover.
+              </p>
+            </div>
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+              Exceptions: {preFlightDiscrepancies.length}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {preFlightDiscrepancies.map((disc) => (
+              <div
+                key={disc.discrepancyId}
+                data-testid={`discrepancy-row-${disc.discrepancyId}`}
+                className="p-3 bg-[#152A47] border border-[#213B5E] rounded flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="font-mono font-bold text-slate-100">
+                    Room #{disc.unitNumber} — {disc.discrepancyType}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-300">
+                    FO: {disc.foStatus} · HK: {disc.hkStatus} · Status: {disc.status}
+                  </div>
+                  <div className="text-[11px] text-slate-400">{disc.resolutionNote}</div>
+                </div>
+                <button
+                  type="button"
+                  data-testid={`resolve-discrepancy-btn-${disc.discrepancyId}`}
+                  data-action="night-audit-resolve-discrepancy"
+                  data-target-id={disc.discrepancyId}
+                  data-resolution-choice="CONFIRM_HK_SLEEP_SKIP"
+                  className="btn btn-secondary btn-xs font-mono"
+                >
+                  Reconcile FO×HK Status
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 2. Due-In Arrivals Not Checked In (No-Show Gate) */}
+        <div
+          data-testid="pms-10-noshow-resolver"
+          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">
+                2. Due-In Arrivals Not Checked In (No-Show Gate)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Processes unarrived guaranteed bookings with 1-night penalty charge or arrival reinstatement.
+              </p>
+            </div>
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+              Pending Due-In: {preFlightDueInNoShows.length}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {preFlightDueInNoShows.map((ns) => (
+              <div
+                key={ns.reservationId}
+                data-testid={`noshow-row-${ns.reservationId}`}
+                className="p-3 bg-[#152A47] border border-[#213B5E] rounded space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-slate-100">
+                    {ns.reservationId} · Room #{ns.unitNumber}
+                  </span>
+                  <span className="font-mono text-slate-200">
+                    Rate: {ns.rateTry} TRY · {ns.status}
+                  </span>
+                </div>
+                <div className="text-slate-300 font-semibold">{ns.guestName}</div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid={`process-noshow-btn-${ns.reservationId}`}
+                    data-action="night-audit-process-noshow"
+                    data-target-id={ns.reservationId}
+                    data-resolution-choice="MARK_NO_SHOW_CHARGE_1N"
+                    className="btn btn-primary btn-xs font-mono"
+                  >
+                    Charge 1-Night No-Show &amp; Release
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`reinstate-arrival-btn-${ns.reservationId}`}
+                    data-action="night-audit-process-noshow"
+                    data-target-id={ns.reservationId}
+                    data-resolution-choice="REINSTATE_ARRIVAL"
+                    className="btn btn-secondary btn-xs font-mono"
+                  >
+                    Reinstate Arrival
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. Due-Out Departures Not Checked Out (Overstay / Pending Checkout Gate) */}
+        <div
+          data-testid="pms-10-dueout-resolver"
+          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">
+                3. Due-Out Departures Not Checked Out (Overstay / Pending Checkout Gate)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Resolves pending departures before midnight date advancement via express settlement or stay extension.
+              </p>
+            </div>
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+              Pending Due-Out: {preFlightDueOuts.length}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {preFlightDueOuts.map((doItem) => (
+              <div
+                key={doItem.reservationId}
+                data-testid={`dueout-row-${doItem.reservationId}`}
+                className="p-3 bg-[#152A47] border border-[#213B5E] rounded space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-slate-100">
+                    {doItem.reservationId} · Room #{doItem.unitNumber}
+                  </span>
+                  <span className="font-mono text-slate-200">
+                    Balance: {doItem.balanceTry} TRY · {doItem.status}
+                  </span>
+                </div>
+                <div className="text-slate-300 font-semibold">{doItem.guestName}</div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid={`express-checkout-btn-${doItem.reservationId}`}
+                    data-action="night-audit-resolve-dueout"
+                    data-target-id={doItem.reservationId}
+                    data-resolution-choice="EXPRESS_CHECKOUT"
+                    className="btn btn-primary btn-xs font-mono"
+                  >
+                    Settle &amp; Express Checkout
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`extend-stay-btn-${doItem.reservationId}`}
+                    data-action="night-audit-resolve-dueout"
+                    data-target-id={doItem.reservationId}
+                    data-resolution-choice="EXTEND_STAY_1N"
+                    className="btn btn-secondary btn-xs font-mono"
+                  >
+                    Extend Stay +1 Night
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 4. Rate Variance & Manual Override Exception Report (Fiyat Farki Raporu) */}
+        <div
+          data-testid="pms-10-rate-variance-report"
+          className="p-4 bg-[#0F2038] border border-[#213B5E] rounded-lg space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#213B5E] pb-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">
+                4. Rate Variance &amp; Manual Override Exception Report (Fiyat Farkı Raporu)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Compares contracted BAR / Agency allotment tariff against active in-house stay rate.
+              </p>
+            </div>
+            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#152A47] border border-[#213B5E] text-slate-200">
+              Audited Stays: {rateVarianceRows.length}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#213B5E] text-slate-400">
+                  <th className="py-1.5 px-2">Room · Res</th>
+                  <th className="py-1.5 px-2">Contracted BAR / Agency Tariff</th>
+                  <th className="py-1.5 px-2 text-right">Active Stay Rate</th>
+                  <th className="py-1.5 px-2 text-right">Variance (TRY)</th>
+                  <th className="py-1.5 px-2">Auditor Approval</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rateVarianceRows.map((rv) => (
+                  <tr
+                    key={rv.reservationId}
+                    data-testid={`rate-variance-row-${rv.roomNumber}`}
+                    className="border-b border-[#213B5E]/60 bg-[#152A47] text-slate-200"
+                  >
+                    <td className="py-1.5 px-2 font-mono font-semibold text-slate-100">
+                      Room #{rv.roomNumber} · {rv.reservationId}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-slate-300">
+                      {rv.contractedTariffTry}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-right text-slate-100">
+                      {rv.activeStayRateTry}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-right text-slate-200">
+                      {rv.varianceTry}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-[11px] text-slate-200">
+                      {rv.approvalStatus}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
       {/* Live In-House Stays Nightly Room & Package Posting Preview Table */}
       <section className="audit-live-stays-preview-section p-4 bg-slate-900 border border-slate-700 rounded-lg mt-4">

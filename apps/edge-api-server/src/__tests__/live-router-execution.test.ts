@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Money, type ActorContext } from '@panoptesh/kernel';
 import {
   executeEdgeRpcCall,
@@ -8,11 +10,13 @@ import {
   type EdgeRpcRequest,
 } from '../routers/domain-routers.js';
 import {
+  PROCEDURE_CANONICAL_MAP,
   resetAllLiveRouterState,
   getTenantRouterState,
   synchronizeRouterExecutionWithLiveState,
 } from '../state/router-state-synchronizer.js';
 import { EdgeHttpRpcGateway } from '../http-rpc-gateway.js';
+import { HOSPITALITY_AI_MODEL_CATALOGUE } from '../solvers/hospitality-models-m01-to-m20.js';
 
 const testActor: ActorContext = {
   id: 'actor-gm-wave55-001',
@@ -487,30 +491,157 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     });
     expect(profileRes.status).toBe(200);
 
-    // Poll restoreTenantStateFromPostgres once the 25ms debounce + async psql write completes
+    // Wait for the 25ms debounce + async psql write-through to complete, then restore
     let restoredGuestName = '';
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      const statusRes = await autoGateway.handleRequest({
-        method: 'GET',
-        path: `/api/persistence/status?tenantId=${autoTenantId}`,
-        headers: {},
-      });
-      const statusBody = statusRes.body as { journalCount: number };
-      if (statusBody.journalCount > 0) {
-        const restoreRes = autoGateway.restoreTenantStateFromPostgres(autoTenantId);
-        if (restoreRes.restored && restoreRes.snapshot) {
-          const res901 = (restoreRes.snapshot.reservations as Array<Record<string, unknown>>).find(
-            (r) => r['reservationId'] === 'RES-901',
-          );
-          restoredGuestName = String(res901?.['guestName'] ?? '');
-          if (restoredGuestName === 'Prof. Dr. İrem Çelik (Auto Write-Through)') {
-            break;
-          }
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const restoreRes = autoGateway.restoreTenantStateFromPostgres(autoTenantId);
+      if (restoreRes.restored && restoreRes.snapshot) {
+        const res901 = (restoreRes.snapshot.reservations as Array<Record<string, unknown>>).find(
+          (r) => r['reservationId'] === 'RES-901',
+        );
+        restoredGuestName = String(res901?.['guestName'] ?? '');
+        if (restoredGuestName === 'Prof. Dr. İrem Çelik (Auto Write-Through)') {
+          break;
         }
       }
     }
 
     expect(restoredGuestName).toBe('Prof. Dr. İrem Çelik (Auto Write-Through)');
+  }, 15000);
+
+  // ===========================================================================
+  // 7. Wave 64-A: True Iterative Multi-Stay Night Audit & Exception Resolvers
+  // ===========================================================================
+  it('7. Resolves Night Audit pre-flight exceptions (Sleep/Skip, No-Show, Due-Out) and posts itemized nightly room + tax charges across all active folios (FOL-001, FOLIO-NRV-101, FOLIO-NRV-201)', async () => {
+    const state = getTenantRouterState(tenantId);
+
+    // Pre-seeded exceptions exist
+    expect(state.nightAuditDiscrepancies.length).toBeGreaterThanOrEqual(2);
+    expect(state.nightAuditDueInNoShows.some((n) => n.reservationId === 'RES-NRV-NOSHOW-01')).toBe(true);
+    expect(state.nightAuditDueOuts.some((d) => d.reservationId === 'RES-UNIT-104')).toBe(true);
+
+    // 7a. Resolve Sleep/Skip Discrepancy on Room 204
+    synchronizeRouterExecutionWithLiveState(tenantId, 'nightAudit', 'resolveNightAuditException', {
+      actionType: 'RESOLVE_DISCREPANCY',
+      targetId: 'DISC-NA-204',
+      resolutionChoice: 'CONFIRM_HK_SLEEP_SKIP',
+    });
+    expect(
+      state.nightAuditDiscrepancies.find((d) => d.discrepancyId === 'DISC-NA-204')?.status,
+    ).toBe('RESOLVED');
+
+    // 7b. Process No-Show with 1-night penalty charge on RES-NRV-NOSHOW-01
+    synchronizeRouterExecutionWithLiveState(tenantId, 'nightAudit', 'resolveNightAuditException', {
+      actionType: 'PROCESS_NO_SHOW',
+      targetId: 'RES-NRV-NOSHOW-01',
+      resolutionChoice: 'MARK_NO_SHOW_CHARGE_1N',
+    });
+    expect(
+      state.nightAuditDueInNoShows.find((n) => n.reservationId === 'RES-NRV-NOSHOW-01')?.status,
+    ).toBe('NO_SHOW_CHARGED');
+
+    // 7c. Resolve Due-Out departure on RES-UNIT-104
+    synchronizeRouterExecutionWithLiveState(tenantId, 'nightAudit', 'resolveNightAuditException', {
+      actionType: 'RESOLVE_DUE_OUT',
+      targetId: 'RES-UNIT-104',
+      resolutionChoice: 'EXTEND_STAY_1N',
+    });
+    expect(
+      state.nightAuditDueOuts.find((d) => d.reservationId === 'RES-UNIT-104')?.status,
+    ).toBe('EXTENDED_STAYOVER');
+
+    // 7d. Seed active folios FOLIO-NRV-101 (5,600.00 TRY) and FOLIO-NRV-201 (6,720.00 TRY) alongside FOL-001 (4,500.00 TRY)
+    state.liveReservations.set('RES-NRV-101', {
+      reservationId: 'RES-NRV-101',
+      guestName: 'Prof. Dr. Kerem Aydın',
+      status: 'CHECKED_IN',
+      reservationStatus: 'CHECKED_IN',
+      folioId: 'FOLIO-NRV-101',
+      rateTry: '5600.00',
+    });
+    state.liveFolios.set('FOLIO-NRV-101', {
+      folioId: 'FOLIO-NRV-101',
+      windows: [
+        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '1000.00' },
+        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
+      ],
+      totalBalanceMoney: Money.from('1000.00', 'TRY'),
+      lineItems: [],
+    });
+
+    state.liveReservations.set('RES-NRV-201', {
+      reservationId: 'RES-NRV-201',
+      guestName: 'Dr. Elif Soylu',
+      status: 'OCCUPIED_STAYOVER',
+      reservationStatus: 'CHECKED_IN',
+      folioId: 'FOLIO-NRV-201',
+      rateTry: '6720.00',
+    });
+    state.liveFolios.set('FOLIO-NRV-201', {
+      folioId: 'FOLIO-NRV-201',
+      windows: [
+        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '2000.00' },
+        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
+      ],
+      totalBalanceMoney: Money.from('2000.00', 'TRY'),
+      lineItems: [],
+    });
+
+    const fol001Before = state.liveFolios.get('FOL-001')!.totalBalanceMoney.toKurus();
+
+    const rolloverRes = synchronizeRouterExecutionWithLiveState(
+      tenantId,
+      'nightAudit',
+      'executeNightAuditRollover',
+      {
+        businessDateToClose: '2026-11-12',
+        nextBusinessDate: '2026-11-13',
+      },
+    );
+
+    expect(rolloverRes.businessDate).toBe('2026-11-13');
+    expect(Number(rolloverRes.staysProcessedCount)).toBeGreaterThanOrEqual(3);
+
+    // FOL-001 received +4500.00 TRY (450000 kurus)
+    const fol001After = state.liveFolios.get('FOL-001')!;
+    expect(fol001After.totalBalanceMoney.toKurus() - fol001Before).toBe(450000n);
+    expect(fol001After.lineItems.some((li) => li['departmentCode'] === 'RM-NIGHTLY')).toBe(true);
+    expect(fol001After.lineItems.some((li) => li['departmentCode'] === 'PKG-BOARD')).toBe(true);
+    expect(fol001After.lineItems.some((li) => li['departmentCode'] === 'TAX-KV-KDV')).toBe(true);
+
+    // FOLIO-NRV-101 received +5600.00 TRY -> 1000.00 + 5600.00 = 6600.00 TRY
+    const fol101After = state.liveFolios.get('FOLIO-NRV-101')!;
+    expect(fol101After.totalBalanceMoney.toKurus()).toBe(660000n);
+    expect(fol101After.lineItems.length).toBe(3);
+
+    // FOLIO-NRV-201 received +6720.00 TRY -> 2000.00 + 6720.00 = 8720.00 TRY
+    const fol201After = state.liveFolios.get('FOLIO-NRV-201')!;
+    expect(fol201After.totalBalanceMoney.toKurus()).toBe(872000n);
+    expect(fol201After.lineItems.length).toBe(3);
+  });
+
+  // ===========================================================================
+  // 8. Wave 64-A: De-Aliased PROCEDURE_CANONICAL_MAP, Zero RES-TAPE-8821 Branches & Honest Solvers
+  // ===========================================================================
+  it('8. Enforces de-aliased PROCEDURE_CANONICAL_MAP, zero RES-TAPE-8821 branches in router-state-synchronizer.ts, and honest solver descriptions', () => {
+    expect(PROCEDURE_CANONICAL_MAP['splitTransferFolioLine']).toBe('splitTransferFolioLine');
+    expect(PROCEDURE_CANONICAL_MAP['verifyAgencyProformaFiyatKontrol']).toBe('verifyAgencyProformaFiyatKontrol');
+    expect(PROCEDURE_CANONICAL_MAP['castGeneralAssemblyArsaPayiVote']).toBe('castGeneralAssemblyArsaPayiVote');
+    expect(PROCEDURE_CANONICAL_MAP['moveOrResizeTapeChartReservation']).toBe('moveOrResizeTapeChartReservation');
+    expect(PROCEDURE_CANONICAL_MAP['updateGuestProfile']).toBe('updateGuestProfile');
+
+    const syncSrc = readFileSync(
+      resolve(__dirname, '../state/router-state-synchronizer.ts'),
+      'utf8',
+    );
+    expect(syncSrc.includes('RES-TAPE-8821')).toBe(false);
+
+    const modelsSrc = readFileSync(
+      resolve(__dirname, '../solvers/hospitality-models-m01-to-m20.ts'),
+      'utf8',
+    );
+    expect(modelsSrc).not.toMatch(/LightGBM|OR-Tools CP-SAT|bge-m3/);
+    expect(HOSPITALITY_AI_MODEL_CATALOGUE.length).toBe(20);
   });
 });

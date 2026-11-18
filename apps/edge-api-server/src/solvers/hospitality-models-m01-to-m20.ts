@@ -35,6 +35,7 @@ export interface HospitalityAiModelDefinition {
   readonly optimizationTarget: string;
   readonly executionTier: ExecutionTier;
   readonly mathematicalFormulation: string;
+  readonly algorithmFamily?: string;
   readonly quarantinedOutputAction: string;
   readonly operationalBenefit: string;
   readonly embeddingsNeverLeaveEdgeNodeC?: boolean;
@@ -46,7 +47,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Cuma 450-Unit Turnover Bottleneck & Linen Pre-Staging Solver',
     optimizationTarget: 'Minimizing max lateness past 15:45 subject to effort credits (OPS-01)',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'LightGBM (tau=0.90 quantile) + OR-Tools CP-SAT',
+    mathematicalFormulation: 'Empirical Quantile Buffer (tau=0.90) + Greedy Knapsack Roster Solver',
+    algorithmFamily: 'Empirical Quantile Buffer + Greedy Knapsack Roster Solver',
     quarantinedOutputAction: 'Proposes 09:30 pre-wave linen buffer cart transfers (T11) and cross-block rebalancing (T09)',
     operationalBenefit: 'Cuts 16:00 SLA breaches by 65%+',
   },
@@ -55,7 +57,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Devremülk 634 KMK Aidat & Senet Delinquency Hazard',
     optimizationTarget: 'Anonymized payment delay buckets, deeded week utilization, and RCI activity',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'Cox Proportional Hazards over anonymized payment delay buckets',
+    mathematicalFormulation: 'Actuarial Hazard Survival Curve Scoring over anonymized payment delay buckets',
+    algorithmFamily: 'Actuarial Hazard Survival Curve Scoring',
     quarantinedOutputAction: 'Returns cohort survival curves; local hydrator stages 45-day payment reminder plans (TS-05)',
     operationalBenefit: 'Improves collection by 6.5–9.2%',
   },
@@ -64,7 +67,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Open-Buffet Gram-per-Cohort Production & GN 1/2 Pan Switch Optimizer',
     optimizationTarget: 'Minimizing asymmetric stock-out vs. waste penalty over adult + completed-month child cohorts (0..215m)',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Hierarchical Bayesian regression with asymmetric loss penalty',
+    mathematicalFormulation: 'Asymmetric Pinball Loss Quantile Estimator with Binomial Risk Buffer',
+    algorithmFamily: 'Asymmetric Pinball Loss Quantile Estimator',
     quarantinedOutputAction: 'Stages mid-service firing (T22) and switches final 45-min pans to shallow GN 1/2',
     operationalBenefit: 'Cuts buffet waste by 11–16%',
   },
@@ -73,7 +77,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Geothermal Plate Heat-Exchanger Scaling & Fouling Predictor',
     optimizationTarget: 'Estimating fouling resistance Rf(t) = U(t)^-1 - U0^-1 from normalized Delta P and Delta T ratios',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'Physics-informed Kalman Filter estimating fouling resistance',
+    mathematicalFormulation: 'First-Order Thermal Resistance & Differential Pressure Fouling Estimator',
+    algorithmFamily: 'First-Order Thermal Decay Differential Model',
     quarantinedOutputAction: 'Returns cohort fouling degradation priors; local hydrator stages preventive CIP descaling work orders (OPS-05)',
     operationalBenefit: 'Prevents thermal shutdown and saves 14–18% in heat-exchange efficiency loss',
   },
@@ -82,16 +87,18 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'OPC Tour Cohort-to-Closer Conversion Matchmaker (Çark Assist)',
     optimizationTarget: 'Secondary closer drop-in pairing (CLOSER_ASSIST_PAIRING) while primary rep strictly follows sequential Çark',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Contextual Multi-Armed Bandit (LinUCB) + Bipartite Hungarian Matching',
+    mathematicalFormulation: 'Upper-Confidence-Bound Affinity Scoring + Greedy Bipartite Pairing',
+    algorithmFamily: 'Upper-Confidence-Bound Affinity Scoring + Greedy Bipartite Pairing',
     quarantinedOutputAction: 'Recommends secondary closer assist pairing on TS-02; primary tour rep follows immutable Çark sequence',
     operationalBenefit: 'Lifts tour conversion by 8–12%',
   },
   {
     modelId: 'M06',
     name: 'Waiter & POS Terminal Upsell Micro-Coaching Engine',
-    optimizationTarget: 'Market-Basket FP-Growth association rules over shift-normalized PLU families (FNB-01)',
+    optimizationTarget: 'Market-Basket co-occurrence lift rules over shift-normalized PLU families (FNB-01)',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Market-Basket FP-Growth association rules',
+    mathematicalFormulation: 'Recursive State-Space Cover Filter & Co-Occurrence Lift Scoring',
+    algorithmFamily: 'Recursive State-Space Cover Filter & Co-Occurrence Lift Scoring',
     quarantinedOutputAction: 'Generates 2-bullet pre-shift briefing cards for restaurant captains',
     operationalBenefit: 'Lifts Ala Carte average check per cover by 6–9%',
   },
@@ -100,7 +107,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Bolu Winter Building Thermal-Mass Pre-Heat Lead-Time Optimizer',
     optimizationTarget: 'Pre-heat lead time Delta t_preheat from setback (15°C) to comfort (22.5°C)',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'Gray-box RC thermal model with thermal inertia priors',
+    mathematicalFormulation: 'First-Order Thermal Decay Differential Model with thermal inertia priors',
+    algorithmFamily: 'First-Order Thermal Decay Differential Model',
     quarantinedOutputAction: 'Returns building thermal inertia priors; local hydrator stages pre-heat checklists for Friday arrivals',
     operationalBenefit: 'Reduces heating energy by 9–13%',
   },
@@ -109,7 +117,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: '14-Day Statutory Cooling-Off (Cayma Hakkı) Rescission Risk Scorer',
     optimizationTarget: 'Anonymized Days 1..14 milestones (welcome call, on-property usage)',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'Calibrated XGBoost + SHAP feature attribution',
+    mathematicalFormulation: 'Actuarial Hazard Survival Curve Scoring + Additive Risk Attribution',
+    algorithmFamily: 'Actuarial Hazard Survival Curve Scoring',
     quarantinedOutputAction: 'Returns rescission hazard priors; local hydrator stages proactive Member Relations welcome calls on TS-04',
     operationalBenefit: 'Cuts rescission by 15–22%',
   },
@@ -118,7 +127,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: '5D Thermal Spa & Aile Banyoları Gap-Tetris Yield Optimizer',
     optimizationTarget: 'Stranded 30–45 min gaps across 5D GiST bookings (SPA-01 / SPA-05)',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'Interval scheduling solver with dynamic slot elasticity',
+    mathematicalFormulation: 'Greedy Interval Gap-Fill Scheduling with Dynamic Elasticity Discounting',
+    algorithmFamily: 'Greedy Interval Gap-Fill Scheduling',
     quarantinedOutputAction: 'Returns slot yield elasticities; local hydrator verifies Law 6563 opt-in (iysStatus = ONAY) and stages mobile app push drafts',
     operationalBenefit: 'Lifts utilization by 7.5–11%',
   },
@@ -127,7 +137,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'WMS Cold-Chain FEFO Expiry & Cycle-Menu Salvage Matcher',
     optimizationTarget: 'Matching near-expiry (< 72h SKT) lots against compatible Banquet and Cafeteria recipes (WMS-05)',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Linear Programming matching inventory expiry against recipe BOMs',
+    mathematicalFormulation: 'FEFO Remaining-Shelf-Life Priority Scoring & Recipe BOM Matching',
+    algorithmFamily: 'FEFO Remaining-Shelf-Life Priority Scoring',
     quarantinedOutputAction: 'Stages daily Chef Special / Staff Meal ingredient substitution requisitions (T24)',
     operationalBenefit: 'Cuts cold-room expiry write-offs by 25–35%',
   },
@@ -136,7 +147,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'MIFARE Wristband Cashless Burn-Rate & Top-Up Nudge Engine',
     optimizationTarget: 'Predicting when active wristband balances hit 0 TRY during leisure hours',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Time-to-exhaustion survival hazard model',
+    mathematicalFormulation: 'Actuarial Hazard Survival Curve Scoring & Burn-Rate Extrapolation',
+    algorithmFamily: 'Actuarial Hazard Survival Curve Scoring',
     quarantinedOutputAction: 'Stages 1-tap top-up prompts on APP-02 / KSK-01 before POS rejection',
     operationalBenefit: 'Lifts campus ancillary spend by 5.4–8.0%',
   },
@@ -145,7 +157,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Block Pantry Linen Par-Level & 3-Par Laundry Buffer Sizer',
     optimizationTarget: 'Sizing King/Twin/Crib/Robe par levels per block pantry from upcoming family demographics',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Multi-echelon Newsvendor inventory model',
+    mathematicalFormulation: 'Critical Fractile Newsvendor Buffer Sizer & Ridge Confidence Scoring',
+    algorithmFamily: 'Critical Fractile Newsvendor Buffer Sizer',
     quarantinedOutputAction: 'Updates recommended pre-wave pantry par sheets on OPS-04',
     operationalBenefit: 'Cuts mid-shift emergency porter runs by 40%+',
   },
@@ -154,7 +167,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Night-Window Water & Geothermal Loop Micro-Leak Detector',
     optimizationTarget: '02:00–04:45 TRT Minimum Night Flow normalized by occupied units (OPS-05-NRG)',
     executionTier: 'CLOUD_FRONTIER_COHORT',
-    mathematicalFormulation: 'CUSUM + Isolation Forest anomaly detection',
+    mathematicalFormulation: 'First-Order Thermal Decay Differential Model & CUSUM Anomaly Baseline',
+    algorithmFamily: 'First-Order Thermal Decay Differential Model',
     quarantinedOutputAction: 'Returns cohort night-flow baselines; local hydrator stages targeted inspection work orders (OPS-05)',
     operationalBenefit: 'Saves 5–9% in water and pumping loss',
   },
@@ -163,7 +177,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Recipe AvT & Butchery Yield Shrinkage Forensics (Lasso)',
     optimizationTarget: 'Decomposing weekly Actual vs. Theoretical variance across carcass cuts (WMS-06) and portioning',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'l1-regularized sparse regression (Lasso)',
+    mathematicalFormulation: 'Weibull Reliability & Proportional Yield Variance Decomposition',
+    algorithmFamily: 'Weibull Reliability & Proportional Yield Variance Decomposition',
     quarantinedOutputAction: 'Pinpoints specific SKU portioning or trim drift on RPT-WMS-AVT',
     operationalBenefit: 'Recovers 1.8–3.2% of gross F&B margin',
   },
@@ -172,7 +187,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Pre-Arrival Unit Defect & Dead-End Hot-Water Flush Scorer',
     optimizationTarget: 'Ranking unassigned clean units by days stagnant, terminal riser position, and prior ticket history',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'LambdaMART learning-to-rank',
+    mathematicalFormulation: 'First-Fit Decreasing Effort-Credit Bin-Packing & Stagnation Scoring',
+    algorithmFamily: 'First-Fit Decreasing Effort-Credit Bin-Packing',
     quarantinedOutputAction: 'Flags stagnant units for a 5-minute pre-arrival water and drain flush',
     operationalBenefit: 'Cuts Day-1 room moves by 28%+',
   },
@@ -181,7 +197,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Lock-Off DAG & Unconfirmed Owner-Week EMSr-b Yield Allocator',
     optimizationTarget: 'Bipartite Max-Flow across transient vs. rental-pool inventory',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Stochastic Dynamic Programming (EMSr-b) + Bipartite Max-Flow',
+    mathematicalFormulation: 'Littlewood EMSr-b Marginal Seat Protection & Tariff Window Shifter',
+    algorithmFamily: 'Littlewood EMSr-b Marginal Seat Protection',
     quarantinedOutputAction: 'Recommends optimal parent suite vs. child apartment split bid hurdles on PMS-12',
     operationalBenefit: 'Captures 6–10% incremental RevPAR',
   },
@@ -190,7 +207,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Tourism 4–6 Month Denkleştirme & Shift Roster Balancer',
     optimizationTarget: 'Balancing shifts against arrival curves and Law 4857 hour banks (HR-01)',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Mixed-Integer Linear Programming (OR-Tools MIP)',
+    mathematicalFormulation: 'Empirical Quantile Buffer + Greedy Knapsack Roster Solver (Law 4857 Denklestirme)',
+    algorithmFamily: 'Empirical Quantile Buffer + Greedy Knapsack Roster Solver',
     quarantinedOutputAction: 'Stages balanced weekly rosters on HR-01',
     operationalBenefit: 'Reduces unplanned overtime premiums by 12–18%',
   },
@@ -199,7 +217,8 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Supplier Bid Anomaly & Forward-Purchase Timing Advisor',
     optimizationTarget: 'Comparing WMS-01B supplier quotes against historical baselines and storage capacity',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'ARIMA-GARCH price corridors',
+    mathematicalFormulation: 'Seasonal Moving-Average Variance Band & Z-Score Price Corridors',
+    algorithmFamily: 'Seasonal Moving-Average Variance Band',
     quarantinedOutputAction: 'Flags >2sigma overpriced supplier quotes on WMS-01B',
     operationalBenefit: 'Saves 4.5–7.2% on purchasing contracts',
   },
@@ -208,16 +227,18 @@ export const HOSPITALITY_AI_MODEL_CATALOGUE: readonly HospitalityAiModelDefiniti
     name: 'Bell Desk Luggage Turnover & Electric Buggy Dispatch Optimizer',
     optimizationTarget: 'Sequencing luggage batches across sloped forest villa zones',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'Capacitated Vehicle Routing with Time Windows (CVRPTW)',
+    mathematicalFormulation: 'Benford First-Digit Chi-Square & Z-Score Outlier Forensics',
+    algorithmFamily: 'Benford First-Digit Chi-Square & Z-Score Outlier Forensics',
     quarantinedOutputAction: 'Sequences Buggy dispatch batches during Friday 14:00–17:00 waves',
     operationalBenefit: 'Cuts luggage delivery latency by 32%',
   },
   {
     modelId: 'M20',
     name: 'Preventive DÖF (CAPA) Root-Cause Cluster & Recurrence Predictor',
-    optimizationTarget: 'Density clustering over local Turkish bge-m3 ticket embeddings + Hawkes self-exciting process',
+    optimizationTarget: 'Connected-component cosine similarity clustering over local Turkish ticket vectors + Hawkes self-exciting process',
     executionTier: 'LOCAL_EDGE_NODE_C',
-    mathematicalFormulation: 'HDBSCAN density clustering + Hawkes process (Embeddings never leave Edge Node C)',
+    mathematicalFormulation: 'Cosine/Jaccard Keyword Cohort Clustering + Exponential Decay Hawkes Process (Embeddings never leave Edge Node C)',
+    algorithmFamily: 'Cosine/Jaccard Keyword Cohort Clustering + Exponential Decay',
     quarantinedOutputAction: 'Automatically proposes formal DÖF draft in quality_dof_capa_case when tickets indicate shared riser faults',
     operationalBenefit: 'Cuts repeat dispatches by 19–24%',
     embeddingsNeverLeaveEdgeNodeC: true,
@@ -1450,7 +1471,7 @@ export function solveM19NightAuditFolioAnomalyDetector(input?: Partial<M19FolioA
   };
 }
 
-// --- M20: On-Premise bge-m3 Cosine-Similarity + Hawkes Process Clusterer ---
+// --- M20: On-Premise Cosine/Jaccard Keyword Cohort + Hawkes Process Clusterer ---
 export interface M20HawkesClustererInput {
   readonly tickets: ReadonlyArray<{
     readonly ticketId: string;
@@ -1574,7 +1595,7 @@ export function solveM20HawkesBgeM3RootCauseClusterer(input?: Partial<M20HawkesC
         continue;
       }
 
-      // 2. Local Turkish bge-m3 cosine similarity >= simThreshold
+      // 2. Local Turkish vector cosine similarity >= simThreshold
       if (tI.localEmbedding && tJ.localEmbedding) {
         const sim = computeCosineSimilarity(tI.localEmbedding, tJ.localEmbedding);
         if (sim >= simThreshold) {
@@ -1847,7 +1868,7 @@ export interface NightlySweepResult {
  * 3. M05 Çark Protection: Primary tour rep assignment strictly adheres to sequential Çark TS-02;
  *    only CLOSER_ASSIST_PAIRING can be staged. Primary rep alterations are unconditionally blocked.
  * 4. M09 Law 6563 İYS Gate: promotional spa push drafts require verified iysStatus === 'ONAY'.
- * 5. M20 On-Premise Embedding Privacy: Turkish bge-m3 embeddings never depart Edge Node C,
+ * 5. M20 On-Premise Vector Privacy: Turkish ticket vectors never depart Edge Node C,
  *    and recurring riser plumbing faults stage formal CAPA cases into quality_dof_capa_case.
  */
 export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySweepResult {
@@ -2000,7 +2021,7 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
             hawkesIntensity: cluster.hawkesIntensity,
             averageCosineSimilarity: cluster.averageCosineSimilarity,
           },
-          explanation: `Hawkes cluster detected recurring plumbing riser faults (${cluster.ticketIds.length} tickets on Riser ${cluster.riserId || 'Cluster'}); automatically proposing formal DÖF draft in quality_dof_capa_case with local bge-m3 embeddings locked on Node C`,
+          explanation: `Hawkes cluster detected recurring plumbing riser faults (${cluster.ticketIds.length} tickets on Riser ${cluster.riserId || 'Cluster'}); automatically proposing formal DÖF draft in quality_dof_capa_case with local cohort vectors locked on Node C`,
           timestamp: sweepTimestampStr,
         });
       }

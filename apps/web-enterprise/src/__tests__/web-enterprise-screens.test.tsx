@@ -561,6 +561,45 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(result.completedStagesCount).toBe(13);
       expect(result.variance).toBe('0.00');
     });
+
+    it('renders all 4 operational pre-flight resolution panels (Discrepancy, No-Show, Due-Out, Rate Variance)', () => {
+      const tree = <NightAuditScreen />;
+      const html = renderToHtml(tree);
+
+      // 1. FO vs. HK Room Discrepancy Resolver
+      const discrepancyPanel = queryByTestId(tree, 'pms-10-discrepancy-resolver');
+      expect(discrepancyPanel).toBeDefined();
+      expect(getTextContent(discrepancyPanel)).toContain('Room #204 — SKIP_HK_VAC_FO_OCC');
+      expect(getTextContent(discrepancyPanel)).toContain('Room #104 — RATE_VARIANCE_EXCEPTION');
+      expect(getTextContent(discrepancyPanel)).toContain('Reconcile FO×HK Status');
+      expect(html).toContain('data-action="night-audit-resolve-discrepancy"');
+      expect(html).toContain('data-target-id="DISC-204"');
+
+      // 2. Due-In Arrivals Not Checked In (No-Show Gate)
+      const noShowPanel = queryByTestId(tree, 'pms-10-noshow-resolver');
+      expect(noShowPanel).toBeDefined();
+      expect(getTextContent(noShowPanel)).toContain('RES-NRV-NOSHOW-01');
+      expect(getTextContent(noShowPanel)).toContain('Charge 1-Night No-Show & Release');
+      expect(getTextContent(noShowPanel)).toContain('Reinstate Arrival');
+      expect(html).toContain('data-action="night-audit-process-noshow"');
+
+      // 3. Due-Out Departures Not Checked Out (Overstay / Pending Checkout Gate)
+      const dueOutPanel = queryByTestId(tree, 'pms-10-dueout-resolver');
+      expect(dueOutPanel).toBeDefined();
+      expect(getTextContent(dueOutPanel)).toContain('RES-UNIT-104');
+      expect(getTextContent(dueOutPanel)).toContain('Room #104');
+      expect(getTextContent(dueOutPanel)).toContain('Settle & Express Checkout');
+      expect(getTextContent(dueOutPanel)).toContain('Extend Stay +1 Night');
+      expect(html).toContain('data-action="night-audit-resolve-dueout"');
+
+      // 4. Rate Variance & Manual Override Exception Report (Fiyat Farki Raporu)
+      const rateVariancePanel = queryByTestId(tree, 'pms-10-rate-variance-report');
+      expect(rateVariancePanel).toBeDefined();
+      expect(getTextContent(rateVariancePanel)).toContain('5,200.00 TRY (BAR_THERMAL_STD)');
+      expect(getTextContent(rateVariancePanel)).toContain('4,500.00 TRY');
+      expect(getTextContent(rateVariancePanel)).toContain('-700.00 TRY');
+      expect(getTextContent(rateVariancePanel)).toContain('APPROVED_CORP_OVERRIDE');
+    });
   });
 
   // ==========================================================================
