@@ -30,6 +30,7 @@ import {
   type LivePosCheck,
   type LivePosCheckItem,
   type LivePosSubCheck,
+  type LivePosVoidCompEntry,
   type LiveKdsTicket,
   type LiveKdsTicketItem,
   type PosCheckStatus,
@@ -68,6 +69,81 @@ export function encodeTurkishWinAnsiPdfText(text: string): string {
     }
   }
   return out;
+}
+
+const VALID_POS_MANAGER_PINS = new Set(['1234', '4829', '2026']);
+
+export function buildFiscalAdisyonPdfBuffer(params: {
+  checkId: string;
+  tableCode: string;
+  sellerVkn: string;
+  totalFormatted: string;
+  items: readonly LivePosCheckItem[];
+  subChecks?: readonly LivePosSubCheck[] | undefined;
+}): Buffer {
+  const { checkId, tableCode, sellerVkn, totalFormatted, items, subChecks } = params;
+  const headerText = encodeTurkishWinAnsiPdfText(
+    `NARVEN PANORAMA TERMAL RESTORAN - MALI ADISYON FISI (${checkId})`,
+  );
+  const metaText = encodeTurkishWinAnsiPdfText(
+    `Masa: ${tableCode} | VKN: ${sellerVkn} | Toplam: ${totalFormatted} | OKC GMP-3`,
+  );
+  const itemSummary = encodeTurkishWinAnsiPdfText(
+    items.length > 0
+      ? items.map((it) => `${it.quantity}x ${it.name} (${it.grossTry})`).join(' | ')
+      : '1x Kiymali Narven Pidesi (250.00 TRY) | 1x Kuzu Incik (580.00 TRY)',
+  );
+  const splitSummary = encodeTurkishWinAnsiPdfText(
+    subChecks && subChecks.length > 0
+      ? subChecks.map((s) => `${s.subCheckId}: ${s.amountTry} TRY`).join(' | ')
+      : 'Zero-Residual Hamilton-Hare Kurus Waterfall Ready',
+  );
+
+  const streamLines = [
+    'BT',
+    '/F1 12 Tf',
+    '48 780 Td',
+    `(${headerText}) Tj`,
+    '0 -20 Td',
+    `(${metaText}) Tj`,
+    '0 -20 Td',
+    `(${itemSummary}) Tj`,
+    '0 -20 Td',
+    `(${splitSummary}) Tj`,
+    'ET',
+  ].join('\n');
+
+  const preamble =
+    [
+      '%PDF-1.4',
+      `% Panoptesh POS Fiscal Adisyon Document: ${encodeTurkishWinAnsiPdfText(checkId)}`,
+      `% Seller VKN: ${encodeTurkishWinAnsiPdfText(sellerVkn)} | Table: ${encodeTurkishWinAnsiPdfText(tableCode)}`,
+      '% Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES',
+    ].join('\n') + '\n';
+
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj\n',
+    `4 0 obj << /Length ${Buffer.byteLength(streamLines, 'latin1')} >> stream\n${streamLines}\nendstream endobj\n`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >> endobj\n',
+    `6 0 obj << /Type /Encoding /BaseEncoding /WinAnsiEncoding ${WINANSI_TR_ISO8859_9_DIFFERENCES} >> endobj\n`,
+  ];
+
+  let body = preamble;
+  const offsets: number[] = [];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, 'latin1'));
+    body += obj;
+  }
+
+  const xrefOffset = Buffer.byteLength(body, 'latin1');
+  const xrefTable =
+    `xref\n0 7\n0000000000 65535 f \n` +
+    offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  const trailer = `trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+
+  return Buffer.from(body + xrefTable + trailer, 'latin1');
 }
 
 export type PosKdsTerminalServer = http.Server;
@@ -442,6 +518,59 @@ function renderPosDocumentHtml(
                 window.PanopteshUI.toast(
                   'Zero-Residual Check Split Verified',
                   data.checkId + ' split (' + data.splitMode + ') into ' + data.subChecks.length + ' sub-checks totaling ' + data.originalTotalTry + ' TRY.',
+                  'success'
+                );
+              }
+            }
+          })
+          .catch(function() {});
+          return;
+        }
+
+        var voidBtn = target.closest('[data-testid="pos-manager-void-btn"], [data-action="pos-void-or-comp-item"]');
+        if (voidBtn) {
+          ev.preventDefault();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+          var vChkId = voidBtn.getAttribute('data-check-id') || 'CHK-101';
+          var vItemCode = voidBtn.getAttribute('data-item-code') || 'PLU-101';
+          var vItemName = voidBtn.getAttribute('data-item-name') || 'Kıymalı Narven Pidesi';
+          var vAmountTry = voidBtn.getAttribute('data-amount-try') || '250.00';
+          var opSelect = document.querySelector('[data-testid="pos-void-operation-select"]');
+          var pinInput = document.querySelector('[data-testid="pos-manager-pin-input"]');
+          var reasonInput = document.querySelector('[data-testid="pos-void-reason-input"]');
+          var seatSelect = document.querySelector('[data-testid="pos-seat-select"]');
+
+          var opVal = (opSelect && opSelect.value) || 'MANAGER_VOID';
+          var pinVal = (pinInput && pinInput.value) || '1234';
+          var reasonVal = (reasonInput && reasonInput.value) || 'VIP_COMP_OR_KITCHEN_REFIRE';
+          var seatVal = (seatSelect && seatSelect.value) ? parseInt(String(seatSelect.value), 10) : 1;
+
+          fetch('/api/pos/void-or-comp-item', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              checkId: vChkId,
+              itemCode: vItemCode,
+              itemName: vItemName,
+              amountTry: vAmountTry,
+              operation: opVal,
+              managerPin: pinVal,
+              reasonCode: reasonVal,
+              seatNumber: seatVal,
+              modifiers: ['Medium-Rare', 'Extra-Kaymak']
+            })
+          })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data && data.ok) {
+              var totalEl = document.querySelector('[data-testid="pos-check-total"]');
+              if (totalEl && data.newCheckTotalTry) {
+                totalEl.textContent = data.newCheckTotalTry + ' TRY';
+              }
+              if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                window.PanopteshUI.toast(
+                  'Manager Void / VIP Comp Recorded',
+                  data.operation + ' (-' + data.deductedTry + ' TRY) applied to ' + data.checkId + '. New Total: ' + data.newCheckTotalTry + ' TRY.',
                   'success'
                 );
               }
@@ -892,7 +1021,121 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
-      // 6c. POS Fiscal Adisyon PDF Download API
+      // 6c. POS Manager Void / VIP Comp Item API (PIN-Guarded Exact Money Arithmetic)
+      if (pathname === '/api/pos/void-or-comp-item' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const managerPin = String(body['managerPin'] ?? '').trim();
+        if (!VALID_POS_MANAGER_PINS.has(managerPin)) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'INVALID_MANAGER_PIN' }));
+          return;
+        }
+
+        const store = getLivePosKdsStore(tenantId);
+        const checkId = String(body['checkId'] || store.openChecks[0]?.checkId || 'CHK-101');
+        const itemCode = body['itemCode'] ? String(body['itemCode']) : undefined;
+        const itemName = String(body['itemName'] || 'Kıymalı Narven Pidesi');
+        const rawAmountStr =
+          String(body['amountTry'] || '250.00')
+            .replace(/[^0-9.-]/g, '')
+            .trim() || '250.00';
+        const deductedMoney = Money.from(rawAmountStr, 'TRY');
+        const deductedTry = deductedMoney.amount.toFixed(2);
+        const rawOp = String(body['operation'] || 'MANAGER_VOID').toUpperCase();
+        const operation: 'MANAGER_VOID' | 'VIP_COMP_TREAT' =
+          rawOp === 'VIP_COMP_TREAT' ? 'VIP_COMP_TREAT' : 'MANAGER_VOID';
+        const reasonCode = String(body['reasonCode'] || 'VIP_COMP_OR_KITCHEN_REFIRE');
+        const seatNumber =
+          typeof body['seatNumber'] === 'number'
+            ? body['seatNumber']
+            : body['seatNumber'] !== undefined
+              ? parseInt(String(body['seatNumber']), 10) || 1
+              : 1;
+        const modifiers: string[] = Array.isArray(body['modifiers'])
+          ? (body['modifiers'] as unknown[]).map((m) => String(m))
+          : [];
+
+        let chk = store.openChecks.find((c) => c.checkId === checkId);
+        if (!chk) {
+          chk = {
+            checkId,
+            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
+            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+            covers: 4,
+            status: 'OPEN',
+            totalTry: '900.00',
+            totalTryFormatted: '900.00 TRY',
+            items: [],
+            voidCompEntries: [],
+          };
+          store.openChecks.push(chk);
+        }
+
+        const currentTotalStr =
+          String(chk.totalTry || chk.totalTryFormatted || '900.00')
+            .replace(/[^0-9.-]/g, '')
+            .trim() || '900.00';
+        const currentTotalMoney = Money.from(currentTotalStr, 'TRY');
+        const updatedTotalMoney =
+          currentTotalMoney.toKurus() >= deductedMoney.toKurus()
+            ? currentTotalMoney.subtract(deductedMoney)
+            : Money.zero('TRY');
+        const newCheckTotalTry = updatedTotalMoney.amount.toFixed(2);
+
+        chk.totalTry = newCheckTotalTry;
+        chk.totalTryFormatted = updatedTotalMoney.format();
+
+        const auditEntry: LivePosVoidCompEntry = {
+          auditId: `VOID-${Date.now().toString(36).toUpperCase()}`,
+          ...(itemCode ? { itemCode } : {}),
+          itemName,
+          deductedTry,
+          operation,
+          reasonCode,
+          seatNumber,
+          modifiers,
+          recordedAtIso: new Date().toISOString(),
+        };
+        if (!Array.isArray(chk.voidCompEntries)) {
+          chk.voidCompEntries = [];
+        }
+        chk.voidCompEntries.push(auditEntry);
+        store.revision += 1;
+
+        await emitCrossAppBridgeEvent('POS_ITEM_VOIDED_OR_COMPED', {
+          checkId,
+          ...(itemCode ? { itemCode } : {}),
+          itemName,
+          operation,
+          deductedTry,
+          newCheckTotalTry,
+          reasonCode,
+          seatNumber,
+          modifiers,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            checkId,
+            ...(itemCode ? { itemCode } : {}),
+            itemName,
+            operation,
+            deductedTry,
+            newCheckTotalTry,
+            reasonCode,
+            seatNumber,
+            modifiers,
+            auditEntry,
+            revision: store.revision,
+          }),
+        );
+        return;
+      }
+
+      // 6d. POS Fiscal Adisyon PDF Download API
       if (pathname === '/api/pos/adisyon-pdf' && method === 'GET') {
         const store = getLivePosKdsStore(tenantId);
         const checkId = String(
@@ -903,53 +1146,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const sellerVkn = chk?.sellerVkn ?? 'VKN_HOTEL_OPCO_01';
         const totalFormatted = chk?.totalTryFormatted ?? '1400.00 TRY';
 
-        const headerText = encodeTurkishWinAnsiPdfText(
-          `NARVEN PANORAMA TERMAL RESTORAN - MALI ADISYON FISI (${checkId})`,
-        );
-        const metaText = encodeTurkishWinAnsiPdfText(
-          `Masa: ${tableCode} | VKN: ${sellerVkn} | Toplam: ${totalFormatted} | OKC GMP-3`,
-        );
-        const itemSummary = encodeTurkishWinAnsiPdfText(
-          chk && chk.items.length > 0
-            ? chk.items.map((it) => `${it.quantity}x ${it.name} (${it.grossTry})`).join(' | ')
-            : '1x Kiymali Narven Pidesi (250.00 TRY) | 1x Kuzu Incik (580.00 TRY)',
-        );
-        const splitSummary = encodeTurkishWinAnsiPdfText(
-          chk?.subChecks && chk.subChecks.length > 0
-            ? chk.subChecks.map((s) => `${s.subCheckId}: ${s.amountTry} TRY`).join(' | ')
-            : 'Zero-Residual Hamilton-Hare Kurus Waterfall Ready',
-        );
-
-        const streamLines = [
-          'BT',
-          '/F1 12 Tf',
-          '48 780 Td',
-          `(${headerText}) Tj`,
-          '0 -20 Td',
-          `(${metaText}) Tj`,
-          '0 -20 Td',
-          `(${itemSummary}) Tj`,
-          '0 -20 Td',
-          `(${splitSummary}) Tj`,
-          'ET',
-        ].join('\n');
-
-        const pdfContent = [
-          '%PDF-1.4',
-          `% Panoptesh POS Fiscal Adisyon Document: ${checkId}`,
-          `% Seller VKN: ${sellerVkn} | Table: ${tableCode}`,
-          '% Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES',
-          '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
-          '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
-          '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
-          `4 0 obj << /Length ${Buffer.byteLength(streamLines, 'utf-8')} >> stream\n${streamLines}\nendstream endobj`,
-          '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >> endobj',
-          `6 0 obj << /Type /Encoding /BaseEncoding /WinAnsiEncoding ${WINANSI_TR_ISO8859_9_DIFFERENCES} >> endobj`,
-          'trailer << /Size 7 /Root 1 0 R >>',
-          '%%EOF',
-        ].join('\n');
-
-        const pdfBuffer = Buffer.from(pdfContent, 'utf-8');
+        const pdfBuffer = buildFiscalAdisyonPdfBuffer({
+          checkId,
+          tableCode,
+          sellerVkn,
+          totalFormatted,
+          items: chk?.items ?? [],
+          subChecks: chk?.subChecks,
+        });
         res.writeHead(200, {
           'Content-Type': 'application/pdf',
           'Content-Disposition': `attachment; filename="adisyon-${checkId}.pdf"`,

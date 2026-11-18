@@ -70,12 +70,31 @@ export interface LiveCmmsWorkOrder {
   createdAtIso: string;
 }
 
+export type StaffPreventiveMaintenanceTaskType =
+  | 'HEAT_EXCHANGER_DESCALE'
+  | 'KALE_LOCK_BATTERY_SWAP'
+  | 'DEMIRBAS_INVENTORY_AUDIT'
+  | 'FAN_COIL_FILTER_REPLACE';
+
+export interface LivePreventiveMaintenanceLog {
+  logId: string;
+  assetId: string;
+  unitOrZoneId: string;
+  taskType: StaffPreventiveMaintenanceTaskType;
+  sparePartSku: string;
+  sparePartQtyUsed: number;
+  technicianId: string;
+  demirbasVerified: boolean;
+  loggedAtIso: string;
+}
+
 export interface LiveStaffMobileStore {
   roomTurnovers: LiveRoomTurnover[];
   minibarPostings: LiveMinibarPosting[];
   poolReadings: LivePoolReading[];
   valetTickets: LiveValetTicket[];
   cmmsWorkOrders: LiveCmmsWorkOrder[];
+  preventiveMaintenanceLogs: LivePreventiveMaintenanceLog[];
   revision: number;
 }
 
@@ -366,6 +385,19 @@ function createInitialStaffMobileStore(): LiveStaffMobileStore {
         reportedByStaffId: 'HK-MAID-12',
         status: 'DISPATCHED_TO_CMMS',
         createdAtIso: '2026-11-16T08:30:00.000Z',
+      },
+    ],
+    preventiveMaintenanceLogs: [
+      {
+        logId: 'PM-LOG-101',
+        assetId: 'ASSET-KALE-LOCK-304',
+        unitOrZoneId: 'Room 304 (Deluxe Thermal)',
+        taskType: 'KALE_LOCK_BATTERY_SWAP',
+        sparePartSku: 'SPARE-CR123A-LITHIUM-PACK',
+        sparePartQtyUsed: 1,
+        technicianId: 'TECH-HASAN-04',
+        demirbasVerified: true,
+        loggedAtIso: '2026-11-16T09:00:00.000Z',
       },
     ],
   };
@@ -898,6 +930,144 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
                 <span class="badge badge-blue">{wo.defectCategory}</span>
                 <span class="badge badge-amber">{wo.severity}</span>
                 <span class="badge badge-green">{wo.status}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Preventive Maintenance, Spare-Parts Deduction & Room Demirbaş Asset Checklist */}
+        <section
+          data-testid="staff-preventive-maintenance-panel"
+          class="p-3 rounded border flex flex-col gap-2.5"
+          style="background: #0F2038; border-color: #213B5E;"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
+                Preventive Maintenance &amp; Room Demirbaş Asset Checklist
+              </h4>
+              <p class="text-[11px] text-slate-400">
+                Scheduled Heat-Exchanger Descaling, Kale Lock Battery Swap, Spare-Parts Deduction &amp; Demirbaş Inventory Audit
+              </p>
+            </div>
+            <span class="badge badge-green font-mono">DEMIRBAŞ VERIFIED</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5 text-xs font-mono">
+            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
+              <span class="text-slate-200">ASSET-KALE-LOCK-304</span>
+              <span class="badge badge-green">OK</span>
+            </div>
+            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
+              <span class="text-slate-200">ASSET-NESPRESSO-304</span>
+              <span class="badge badge-green">OK</span>
+            </div>
+            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
+              <span class="text-slate-200">ASSET-FANCOIL-304</span>
+              <span class="badge badge-blue">FILTER DUE</span>
+            </div>
+            <div class="p-2 rounded border flex items-center justify-between" style="background: #152A47; border-color: #213B5E;">
+              <span class="text-slate-200">ASSET-HEX-LOOP-B2</span>
+              <span class="badge badge-amber">DESCALE</span>
+            </div>
+          </div>
+
+          <form
+            action="/api/staff/log-preventive-maintenance"
+            method="POST"
+            data-testid="staff-preventive-maintenance-form"
+            class="grid grid-cols-1 gap-2 text-xs"
+          >
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Asset ID</label>
+                <input
+                  type="text"
+                  name="assetId"
+                  data-testid="pm-asset-id-input"
+                  value="ASSET-KALE-LOCK-304"
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+              </div>
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Unit / Zone ID</label>
+                <input
+                  type="text"
+                  name="unitOrZoneId"
+                  data-testid="pm-unit-zone-input"
+                  value={roomNumber}
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">PM Task Type</label>
+                <select
+                  name="taskType"
+                  data-testid="pm-task-type-select"
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                >
+                  <option value="DEMIRBAS_INVENTORY_AUDIT" selected>DEMIRBAS_INVENTORY_AUDIT</option>
+                  <option value="KALE_LOCK_BATTERY_SWAP">KALE_LOCK_BATTERY_SWAP</option>
+                  <option value="HEAT_EXCHANGER_DESCALE">HEAT_EXCHANGER_DESCALE</option>
+                  <option value="FAN_COIL_FILTER_REPLACE">FAN_COIL_FILTER_REPLACE</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label class="text-[11px] font-semibold uppercase text-slate-400">Spare Part SKU</label>
+                <input
+                  type="text"
+                  name="sparePartSku"
+                  data-testid="pm-spare-part-sku-input"
+                  value="SPARE-CR123A-LITHIUM-PACK"
+                  class="px-2 py-1.5 rounded border text-slate-100 font-mono text-xs"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="staff-log-pm-btn"
+              data-action="staff-log-preventive-maintenance"
+              data-asset-id="ASSET-KALE-LOCK-304"
+              data-unit-or-zone-id={roomNumber}
+              data-task-type="DEMIRBAS_INVENTORY_AUDIT"
+              data-spare-part-sku="SPARE-CR123A-LITHIUM-PACK"
+              data-spare-part-qty="1"
+              class="btn btn-primary w-full mt-1"
+            >
+              Log Preventive Maintenance &amp; Deduct Spare Part
+            </button>
+          </form>
+
+          <div
+            data-testid="staff-live-pm-logs-list"
+            class="flex flex-col gap-1.5 pt-2 border-t"
+            style="border-color: #213B5E;"
+          >
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Logged Preventive Maintenance &amp; Demirbaş Audits ({(liveStore.preventiveMaintenanceLogs ?? []).length})
+            </span>
+            {(liveStore.preventiveMaintenanceLogs ?? []).map((pm) => (
+              <div
+                key={pm.logId}
+                data-testid={`live-pm-log-${pm.logId}`}
+                class="flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs font-mono"
+                style="background: #152A47; border-color: #213B5E;"
+              >
+                <span class="font-bold text-slate-100">{pm.logId}</span>
+                <span class="text-slate-300">{pm.assetId}</span>
+                <span class="badge badge-blue">{pm.taskType}</span>
+                <span class="badge badge-amber">
+                  {pm.sparePartSku} (-{pm.sparePartQtyUsed})
+                </span>
+                <span class="badge badge-green">DEMIRBAŞ OK</span>
               </div>
             ))}
           </div>

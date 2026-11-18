@@ -42,6 +42,18 @@ export interface LivePosSubCheck {
   readonly amountTryFormatted?: string;
 }
 
+export interface LivePosVoidCompEntry {
+  readonly auditId: string;
+  readonly itemCode?: string;
+  readonly itemName: string;
+  readonly deductedTry: string;
+  readonly operation: 'MANAGER_VOID' | 'VIP_COMP_TREAT';
+  readonly reasonCode: string;
+  readonly seatNumber?: number;
+  readonly modifiers?: readonly string[];
+  readonly recordedAtIso: string;
+}
+
 export interface LivePosCheck {
   checkId: string;
   tableCode: string;
@@ -49,10 +61,12 @@ export interface LivePosCheck {
   sellerVkn: string;
   covers: number;
   status: PosCheckStatus;
+  totalTry?: string;
   totalTryFormatted: string;
   items: LivePosCheckItem[];
   splitMode?: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' | 'NONE';
   subChecks?: LivePosSubCheck[];
+  voidCompEntries?: LivePosVoidCompEntry[];
 }
 
 export interface LiveKdsTicketItem {
@@ -341,7 +355,9 @@ function createInitialPosKdsStore(): LivePosKdsStore {
       sellerVkn: 'VKN_HOTEL_OPCO_01',
       covers: 4,
       status: 'OPEN',
+      totalTry: '900.00',
       totalTryFormatted: '900.00 TRY',
+      voidCompEntries: [],
       items: [
         {
           lineId: 'L-1',
@@ -368,7 +384,9 @@ function createInitialPosKdsStore(): LivePosKdsStore {
       sellerVkn: 'VKN_HOTEL_OPCO_01',
       covers: 2,
       status: 'FIRED',
+      totalTry: '500.00',
       totalTryFormatted: '500.00 TRY',
+      voidCompEntries: [],
       items: [
         {
           lineId: 'L-3',
@@ -776,6 +794,88 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   onClick={onSendOrder}
                 >
                   Fire to Kitchen (KDS)
+                </button>
+              </div>
+            </div>
+
+            {/* Seat & Course Modifier + Manager Void/Comp Control Bar */}
+            <div
+              data-testid="pos-modifier-and-void-bar"
+              class="p-3 bg-slate-900 rounded-lg border border-slate-800 space-y-2.5 mt-2"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-slate-100">
+                    Seat &amp; Course Modifier + Manager Void / VIP Comp Control Bar
+                  </h4>
+                  <span class="text-[11px] text-slate-400 font-mono">
+                    Assign Seat (1..4), Culinary Modifiers &amp; Manager PIN-Authorized Void/Comp
+                  </span>
+                </div>
+                <span class="badge badge-amber font-mono">PIN GUARDED</span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <label class="text-slate-300 font-mono">Seat:</label>
+                <select
+                  data-testid="pos-seat-select"
+                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
+                  style="background: #0A1628; border-color: #213B5E;"
+                >
+                  <option value="1" selected>Seat 1</option>
+                  <option value="2">Seat 2</option>
+                  <option value="3">Seat 3</option>
+                  <option value="4">Seat 4</option>
+                </select>
+
+                <span class="text-slate-300 font-mono ml-1">Modifiers:</span>
+                {(['Medium-Rare', 'Gluten-Free', 'No-Garlic', 'Extra-Kaymak'] as const).map((mod) => (
+                  <span
+                    key={mod}
+                    data-testid={`pos-modifier-pill-${mod.toLowerCase()}`}
+                    data-modifier={mod}
+                    class="badge badge-blue font-mono"
+                  >
+                    {mod}
+                  </span>
+                ))}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 text-xs pt-1 border-t border-slate-800">
+                <select
+                  data-testid="pos-void-operation-select"
+                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100"
+                  style="background: #0A1628; border-color: #213B5E;"
+                >
+                  <option value="MANAGER_VOID" selected>MANAGER_VOID</option>
+                  <option value="VIP_COMP_TREAT">VIP_COMP_TREAT</option>
+                </select>
+                <input
+                  type="password"
+                  data-testid="pos-manager-pin-input"
+                  value="1234"
+                  placeholder="Manager PIN"
+                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100 w-24"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+                <input
+                  type="text"
+                  data-testid="pos-void-reason-input"
+                  value="VIP_COMP_OR_KITCHEN_REFIRE"
+                  class="px-2 py-1 rounded border text-xs font-mono text-slate-100 flex-1"
+                  style="background: #0A1628; border-color: #213B5E;"
+                />
+                <button
+                  type="button"
+                  data-testid="pos-manager-void-btn"
+                  data-action="pos-void-or-comp-item"
+                  data-check-id={primaryCheckId}
+                  data-item-code="PLU-101"
+                  data-item-name="Kıymalı Narven Pidesi"
+                  data-amount-try="250.00"
+                  class="btn btn-sm btn-secondary font-mono"
+                >
+                  Manager Void / Comp Item (-250.00 TRY)
                 </button>
               </div>
             </div>

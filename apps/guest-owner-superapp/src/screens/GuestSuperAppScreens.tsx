@@ -37,7 +37,8 @@ export interface GuestFolioChargeItem {
   readonly outlet: string;
   readonly description: string;
   readonly netAmountTry: string;
-  readonly category?: 'Accommodation' | 'Thermal Spa' | 'F&B Dining' | undefined;
+  readonly amountTry?: string | undefined;
+  readonly category?: 'Accommodation' | 'Thermal Spa' | 'F&B Dining' | 'Settlement' | undefined;
   readonly taxNote?: string | undefined;
 }
 
@@ -163,8 +164,9 @@ export interface LiveMobileCheckInRecord {
   readonly guestName: string;
   readonly unitNumber: string;
   readonly bleKeyTokenId: string;
-  readonly status: 'CHECKED_IN_BLE_ISSUED';
+  status: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
   readonly checkInTimeIso?: string | undefined;
+  checkOutTimeIso?: string | undefined;
 }
 
 export interface LiveOwnerTapuDeedRecord {
@@ -231,6 +233,7 @@ export interface LiveGuestOwnerSuperAppStore {
   bathBookings: LiveThermalBathBookingRecord[];
   folioBalanceTry: string;
   folioItems: GuestFolioChargeItem[];
+  reservationStatus: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
   maxConcurrentHeaderRefills: number;
   reset: () => void;
 }
@@ -306,17 +309,19 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
     bathBookings: [],
     folioBalanceTry: '4050.00',
     folioItems: DEFAULT_FOLIO_CHARGES.map((item) => ({ ...item })),
+    reservationStatus: 'CHECKED_IN_BLE_ISSUED',
     maxConcurrentHeaderRefills: 4,
     reset() {
       const fresh = createInitialStore(tenantId);
       store.revision = fresh.revision;
-      store.mobileCheckIns = [...fresh.mobileCheckIns];
+      store.mobileCheckIns = fresh.mobileCheckIns.map((ci) => ({ ...ci }));
       store.ownerTapuDeeds = fresh.ownerTapuDeeds.map((d) => ({ ...d }));
       store.aidatMahsupStatements = [...fresh.aidatMahsupStatements];
       store.assemblyBallots = [...fresh.assemblyBallots];
       store.bathBookings = [...fresh.bathBookings];
       store.folioBalanceTry = fresh.folioBalanceTry;
       store.folioItems = fresh.folioItems.map((item) => ({ ...item }));
+      store.reservationStatus = fresh.reservationStatus;
       store.maxConcurrentHeaderRefills = fresh.maxConcurrentHeaderRefills;
     },
   };
@@ -342,11 +347,14 @@ export function resetLiveGuestOwnerSuperAppStore(tenantId: string = 'default-ten
 // Helper Functions
 // ============================================================================
 
-function inferFolioCategory(item: GuestFolioChargeItem): 'Accommodation' | 'Thermal Spa' | 'F&B Dining' {
+function inferFolioCategory(item: GuestFolioChargeItem): 'Accommodation' | 'Thermal Spa' | 'F&B Dining' | 'Settlement' {
   if (item.category) {
     return item.category;
   }
   const lower = `${item.outlet} ${item.description}`.toLowerCase();
+  if (lower.includes('settlement') || lower.includes('checkout')) {
+    return 'Settlement';
+  }
   if (lower.includes('spa') || lower.includes('hamam') || lower.includes('banyo') || lower.includes('masaj')) {
     return 'Thermal Spa';
   }
@@ -657,7 +665,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             <div class="hero-metric-box">
               <span class="metric-label">LIVE FOLIO NET PAYABLE</span>
               {' · '}
-              <span class="metric-value font-mono">{effectiveFolioBalanceTry} TRY</span>
+              <span class="metric-value font-mono" data-testid="folio-total-value">{effectiveFolioBalanceTry} TRY</span>
               {' · '}
               <span class="metric-sub">2% KV &amp; 10% KDV Verified</span>
             </div>
@@ -997,7 +1005,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                           </td>
                           <td class="font-bold">{c.outlet}</td>
                           <td>{c.description}</td>
-                          <td class="font-mono font-bold text-right">{c.netAmountTry} TRY</td>
+                          <td class="font-mono font-bold text-right">{c.amountTry ?? c.netAmountTry} TRY</td>
                         </tr>
                       );
                     })}
@@ -1024,6 +1032,10 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     type="button"
                     data-testid="express-checkout-btn"
                     data-action="superapp-express-checkout"
+                    data-reservation-id={latestCheckIn?.reservationId ?? 'RES-NRV-ARRIVAL-01'}
+                    data-room-number={effectiveRoom}
+                    data-guest-name={guestName}
+                    data-payment-method="SAVED_VCC_TOKEN"
                     data-total={effectiveFolioBalanceTry}
                     class="btn btn-express-checkout"
                     onClick={onExpressCheckout}

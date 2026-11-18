@@ -632,8 +632,70 @@ ${getHospitalityClientStyles()}
 <body>
   ${screenHtml}
   ${renderHospitalityClientScriptTag('guest-superapp').replace(
-    "postJson('/api/superapp/mobile-checkin', {\n        reservationId: bds.reservationId || 'RES-SPA-BATH-01',\n        guestName: bds.guestName || 'Prof. Dr. İrem Çelik',\n        unitNumber: slotLabel\n      })",
-    "postJson('/api/superapp/book-thermal-bath', {\n        bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',\n        suiteName: bds.suiteName || bds.bathName || slotLabel,\n        slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',\n        guestName: bds.guestName || 'Prof. Dr. İrem Çelik',\n        roomNumber: bds.roomNumber || 'Thermal Suite 402',\n        priceTry: bds.priceTry || bds.price || '1200.00',\n        guestsCount: parseInt(bds.guestsCount || '4', 10) || 4\n      })",
+    /\/\/ 3\. SuperApp Book Family Bath Slot[\s\S]*?\/\/ 5\. SuperApp RCI Deposit/,
+    `// 3. SuperApp Book Family Bath Slot (:4103)
+    var bathBtn = target.closest('[data-testid^="book-slot-btn-"], [data-action="superapp-book-bath"], [data-action="book-bath-slot"]');
+    if (bathBtn) {
+      ev.preventDefault();
+      var bds = bathBtn.dataset || {};
+      var slotLabel = bds.suiteName || bds.bathName || bds.slotTime || bds.facilityName || bathBtn.getAttribute('data-testid') || 'Sultan Aile Banyosu #1';
+      postJson('/api/superapp/book-thermal-bath', {
+        bathSuiteId: bds.bathSuiteId || bds.slotId || 'SLOT-BATH-10',
+        suiteName: slotLabel,
+        slotWindow: bds.slotWindow || bds.slotTime || '10:00 - 11:30',
+        guestName: bds.guestName || 'Prof. Dr. İrem Çelik',
+        roomNumber: bds.roomNumber || 'Thermal Suite 402',
+        priceTry: bds.priceTry || bds.price || '1200.00',
+        guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '5250.00') + ' TRY)';
+        bathBtn.style.background = '#142F2B';
+        bathBtn.style.color = '#76D1AE';
+        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+        if (balanceBadge && rData.updatedFolioBalanceTry) {
+          balanceBadge.textContent = 'Balance: ' + rData.updatedFolioBalanceTry + ' TRY';
+        }
+        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+        if (totalValueEl && rData.updatedFolioBalanceTry) {
+          totalValueEl.textContent = rData.updatedFolioBalanceTry + ' TRY';
+        }
+        toast('Private Family Bath Reservation Confirmed', slotLabel + ' reserved with 25-min hydro-sanitization turnaround.', 'success');
+      });
+      return;
+    }
+
+    // 4. SuperApp Express Checkout (:4103)
+    var checkoutBtn = target.closest('[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout');
+    if (checkoutBtn) {
+      ev.preventDefault();
+      var cds = checkoutBtn.dataset || {};
+      postJson('/api/superapp/express-checkout', {
+        reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
+        roomNumber: cds.roomNumber || 'Thermal Suite 402',
+        guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
+        paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
+        requestEArsivInvoice: true
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
+        var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
+        if (balanceBadge) {
+          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+          balanceBadge.style.background = '#142F2B';
+          balanceBadge.style.color = '#76D1AE';
+        }
+        var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+        if (totalValueEl) {
+          totalValueEl.textContent = remBal + ' TRY';
+        }
+        checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
+        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #GIB2026000491).', 'success');
+      });
+      return;
+    }
+
+    // 5. SuperApp RCI Deposit`,
   )}
   <script>
     (function () {
@@ -681,6 +743,10 @@ ${getHospitalityClientStyles()}
                   if (balanceBadge && result.data.updatedFolioBalanceTry) {
                     balanceBadge.textContent = 'Balance: ' + result.data.updatedFolioBalanceTry + ' TRY';
                   }
+                  var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+                  if (totalValueEl && result.data.updatedFolioBalanceTry) {
+                    totalValueEl.textContent = result.data.updatedFolioBalanceTry + ' TRY';
+                  }
                   if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
                     window.PanopteshUI.toast(
                       '5D Thermal Family Bath Booked',
@@ -700,6 +766,60 @@ ${getHospitalityClientStyles()}
                       'Thermal Slot Conflict (409)',
                       (result.data && result.data.error) || 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
                       'error'
+                    );
+                  }
+                }
+              })
+              .catch(function () {});
+            return;
+          }
+
+          var checkoutBtn = target.closest(
+            '[data-testid="express-checkout-btn"], [data-action="superapp-express-checkout"], .btn-express-checkout'
+          );
+          if (checkoutBtn) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            fetch('/api/superapp/express-checkout', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                reservationId: 'RES-NRV-ARRIVAL-01',
+                paymentMethod: 'SAVED_VCC_TOKEN',
+                requestEArsivInvoice: true,
+              }),
+            })
+              .then(function (res) {
+                return res.json().then(function (data) {
+                  return { status: res.status, data: data };
+                });
+              })
+              .then(function (result) {
+                if (result.status === 200 && result.data && result.data.ok) {
+                  var remainingFolioBalanceTry =
+                    (result.data.data && result.data.data.remainingFolioBalanceTry) ||
+                    result.data.remainingFolioBalanceTry ||
+                    '0.00';
+                  var balanceBadge = document.querySelector('[data-testid="folio-balance-badge"]');
+                  if (balanceBadge) {
+                    balanceBadge.textContent =
+                      'Balance: ' + remainingFolioBalanceTry + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+                    balanceBadge.style.background = '#142F2B';
+                    balanceBadge.style.color = '#76D1AE';
+                  }
+                  var totalValueEl = document.querySelector('[data-testid="folio-total-value"]');
+                  if (totalValueEl) {
+                    totalValueEl.textContent = remainingFolioBalanceTry + ' TRY';
+                  }
+                  checkoutBtn.textContent =
+                    'Express Checkout & e-Arşiv Confirmed (' + remainingFolioBalanceTry + ' TRY)';
+                  if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                    window.PanopteshUI.toast(
+                      'Express Checkout Completed — e-Arşiv Invoice Ready',
+                      'Folio balance settled (Balance: ' +
+                        remainingFolioBalanceTry +
+                        ' TRY — e-Arşiv #GIB2026000491).',
+                      'success'
                     );
                   }
                 }
@@ -1018,6 +1138,7 @@ export function createGuestOwnerSuperAppServer(
             bathBookings: store.bathBookings,
             folioBalanceTry: store.folioBalanceTry,
             folioItems: store.folioItems,
+            reservationStatus: store.reservationStatus,
           }),
         );
         return;
@@ -1545,21 +1666,74 @@ export function createGuestOwnerSuperAppServer(
       if (pathname === '/api/superapp/express-checkout' && req.method === 'POST') {
         const body = await parseRequestBody(req);
         const folioId = String(body.folioId || 'FOLIO-NRV-402');
-        const reservationId = String(body.reservationId || 'RES-NRV-ARRIVAL-01');
-        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
+        const reservationId = String(
+          body.reservationId ||
+            store.mobileCheckIns[store.mobileCheckIns.length - 1]?.reservationId ||
+            'RES-NRV-ARRIVAL-01',
+        );
+        const roomNumber = String(
+          body.roomNumber ||
+            store.mobileCheckIns[store.mobileCheckIns.length - 1]?.unitNumber ||
+            'Thermal Suite 402',
+        );
+        const guestName = String(
+          body.guestName ||
+            store.mobileCheckIns[store.mobileCheckIns.length - 1]?.guestName ||
+            'Prof. Dr. İrem Çelik',
+        );
+        const rawPaymentMethod = String(body.paymentMethod || 'SAVED_VCC_TOKEN');
+        const paymentMethod: 'SAVED_VCC_TOKEN' | 'APPLE_GOOGLE_PAY' | '3DS_CREDIT_CARD' =
+          rawPaymentMethod === 'APPLE_GOOGLE_PAY' || rawPaymentMethod === '3DS_CREDIT_CARD'
+            ? rawPaymentMethod
+            : 'SAVED_VCC_TOKEN';
+        const requestEArsivInvoice =
+          body.requestEArsivInvoice === undefined
+            ? true
+            : Boolean(body.requestEArsivInvoice);
         const eArchiveDocNo = String(body.eArchiveDocNo || 'GIB2026000491');
+
+        const settledMoney = Money.from(store.folioBalanceTry, 'TRY');
+        const settledAmountTry = settledMoney.amount.toFixed(2);
+        store.folioBalanceTry = '0.00';
+
+        const settlementDescription = `1-Click Express Checkout Settlement (${paymentMethod})`;
+        const settlementAmountTry = `-${settledAmountTry}`;
+        const settlementLineItem: GuestFolioChargeItem = {
+          date: new Date().toISOString().slice(0, 10),
+          outlet: 'Express Checkout (GİB e-Arşiv)',
+          description: settlementDescription,
+          netAmountTry: settlementAmountTry,
+          amountTry: settlementAmountTry,
+          category: 'Settlement',
+          taxNote: `e-Arşiv #${eArchiveDocNo} Staged`,
+        };
+        store.folioItems.push(settlementLineItem);
+
+        store.reservationStatus = 'CHECKED_OUT_EXPRESS';
+        const checkInMatch =
+          store.mobileCheckIns.find((ci) => ci.reservationId === reservationId) ??
+          store.mobileCheckIns[store.mobileCheckIns.length - 1];
+        if (checkInMatch) {
+          checkInMatch.status = 'CHECKED_OUT_EXPRESS';
+          checkInMatch.checkOutTimeIso = new Date().toISOString();
+        }
 
         store.revision += 1;
 
         await emitCrossAppBridgeEvent(
-          'SUPERAPP_EXPRESS_CHECKOUT',
+          'SUPERAPP_EXPRESS_CHECKOUT_COMPLETED',
           {
             folioId,
             reservationId,
+            roomNumber,
             guestName,
+            paymentMethod,
+            requestEArsivInvoice,
             eArchiveDocNo,
-            remainingBalanceTry: '0.00',
-            status: 'SETTLED_ZERO_BALANCE',
+            settledAmountTry,
+            remainingFolioBalanceTry: '0.00',
+            eArsivStaged: true,
+            status: 'CHECKED_OUT_EXPRESS',
           },
           tenantId,
         );
@@ -1568,13 +1742,36 @@ export function createGuestOwnerSuperAppServer(
         res.end(
           JSON.stringify({
             ok: true,
+            data: {
+              reservationId,
+              roomNumber,
+              guestName,
+              paymentMethod,
+              settledAmountTry,
+              remainingFolioBalanceTry: '0.00',
+              eArsivStaged: true,
+              status: 'CHECKED_OUT_EXPRESS',
+            },
+            reservationId,
+            roomNumber,
+            guestName,
+            paymentMethod,
+            settledAmountTry,
+            remainingFolioBalanceTry: '0.00',
+            eArsivStaged: true,
+            status: 'CHECKED_OUT_EXPRESS',
             checkout: {
               folioId,
               reservationId,
+              roomNumber,
               guestName,
+              paymentMethod,
               eArchiveDocNo,
+              settledAmountTry,
               remainingBalanceTry: '0.00',
-              status: 'SETTLED_ZERO_BALANCE',
+              remainingFolioBalanceTry: '0.00',
+              eArsivStaged: true,
+              status: 'CHECKED_OUT_EXPRESS',
               checkedOutAtIso: new Date().toISOString(),
             },
             revision: store.revision,

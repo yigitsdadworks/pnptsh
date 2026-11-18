@@ -44,6 +44,8 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     expect(html).toContain('data-testid="pos-split-equal-btn"');
     expect(html).toContain('data-testid="pos-split-check-panel"');
     expect(html).toContain('data-testid="pos-download-adisyon-pdf-btn"');
+    expect(html).toContain('data-testid="pos-modifier-and-void-bar"');
+    expect(html).toContain('data-testid="pos-manager-void-btn"');
   });
 
   it('splits 100.00 TRY 3-ways into 33.34, 33.33, 33.33 with zero kuruş residual via POST /api/pos/split-check', async () => {
@@ -105,5 +107,80 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     expect(text).toContain('WINANSI_TR_ISO8859_9_DIFFERENCES');
     expect(text).toContain('/Differences [ 208 /Gbreve 221 /Idotaccent');
     expect(text).toContain('CHK-100-WATERFALL');
+    expect(text).toContain('xref\n0 7\n0000000000 65535 f \n');
+    expect(text).toContain('startxref\n');
+
+    const chk101Res = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-101`);
+    expect(chk101Res.status).toBe(200);
+    const chk101Pdf = await chk101Res.text();
+    expect(chk101Pdf).toContain('xref\n0 7\n0000000000 65535 f \n');
+    expect(chk101Pdf).toContain('startxref\n');
+    expect(chk101Pdf).toContain('%%EOF');
+  });
+
+  it('enforces manager PIN on POST /api/pos/void-or-comp-item (401 on 0000, 200 exact Money deduction on 1234)', async () => {
+    const unauthorizedRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkId: 'CHK-101',
+        itemCode: 'PLU-101',
+        itemName: 'Kıymalı Narven Pidesi',
+        amountTry: '250.00',
+        operation: 'MANAGER_VOID',
+        managerPin: '0000',
+        reasonCode: 'KITCHEN_MISFIRE',
+        seatNumber: 2,
+        modifiers: ['Medium-Rare', 'No-Garlic'],
+      }),
+    });
+    expect(unauthorizedRes.status).toBe(401);
+    const unauthorizedBody = (await unauthorizedRes.json()) as { ok: boolean; error: string };
+    expect(unauthorizedBody.ok).toBe(false);
+    expect(unauthorizedBody.error).toBe('INVALID_MANAGER_PIN');
+
+    const authorizedRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkId: 'CHK-101',
+        itemCode: 'PLU-101',
+        itemName: 'Kıymalı Narven Pidesi',
+        amountTry: '250.00',
+        operation: 'VIP_COMP_TREAT',
+        managerPin: '1234',
+        reasonCode: 'VIP_EXECUTIVE_COMP',
+        seatNumber: 2,
+        modifiers: ['Medium-Rare', 'Extra-Kaymak'],
+      }),
+    });
+    expect(authorizedRes.status).toBe(200);
+    const authorizedBody = (await authorizedRes.json()) as {
+      ok: boolean;
+      checkId: string;
+      operation: string;
+      deductedTry: string;
+      newCheckTotalTry: string;
+      reasonCode: string;
+      seatNumber: number;
+      modifiers: string[];
+    };
+    expect(authorizedBody.ok).toBe(true);
+    expect(authorizedBody.checkId).toBe('CHK-101');
+    expect(authorizedBody.operation).toBe('VIP_COMP_TREAT');
+    expect(authorizedBody.deductedTry).toBe('250.00');
+    expect(authorizedBody.newCheckTotalTry).toBe('650.00');
+    expect(authorizedBody.reasonCode).toBe('VIP_EXECUTIVE_COMP');
+    expect(authorizedBody.seatNumber).toBe(2);
+    expect(authorizedBody.modifiers).toEqual(['Medium-Rare', 'Extra-Kaymak']);
+
+    expect(
+      emittedBridgeEvents.some(
+        (e) =>
+          e.eventType === 'POS_ITEM_VOIDED_OR_COMPED' &&
+          e.payload['checkId'] === 'CHK-101' &&
+          e.payload['newCheckTotalTry'] === '650.00',
+      ),
+    ).toBe(true);
   });
 });

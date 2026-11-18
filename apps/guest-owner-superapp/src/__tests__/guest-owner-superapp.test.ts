@@ -745,5 +745,110 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(html).toContain('data-action="book-bath-slot"');
       expect(html).toContain('/api/superapp/book-thermal-bath');
     });
+
+    it('POST /api/superapp/express-checkout settles store.folioBalanceTry to 0.00 on the server, appends settlement credit line to store.folioItems, emits SUPERAPP_EXPRESS_CHECKOUT_COMPLETED, and subsequent GET / renders 0.00 TRY from server state', async () => {
+      // Initial state check
+      const initialLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`);
+      const initialLive = (await initialLiveRes.json()) as {
+        folioBalanceTry: string;
+        folioItems: Array<{ description: string; netAmountTry: string; amountTry?: string }>;
+      };
+      expect(initialLive.folioBalanceTry).toBe('4050.00');
+      const initialItemsCount = initialLive.folioItems.length;
+
+      // Execute Express Checkout
+      const checkoutRes = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=wave60-tenant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-NRV-ARRIVAL-01',
+          roomNumber: 'Thermal Suite 402',
+          guestName: 'Prof. Dr. İrem Çelik',
+          paymentMethod: 'SAVED_VCC_TOKEN',
+          requestEArsivInvoice: true,
+        }),
+      });
+
+      expect(checkoutRes.status).toBe(200);
+      const checkoutJson = (await checkoutRes.json()) as {
+        ok: boolean;
+        reservationId: string;
+        settledAmountTry: string;
+        remainingFolioBalanceTry: string;
+        eArsivStaged: boolean;
+        status: string;
+        data: {
+          reservationId: string;
+          settledAmountTry: string;
+          remainingFolioBalanceTry: string;
+          eArsivStaged: boolean;
+          status: string;
+        };
+      };
+
+      expect(checkoutJson.ok).toBe(true);
+      expect(checkoutJson.reservationId).toBe('RES-NRV-ARRIVAL-01');
+      expect(checkoutJson.settledAmountTry).toBe('4050.00');
+      expect(checkoutJson.remainingFolioBalanceTry).toBe('0.00');
+      expect(checkoutJson.eArsivStaged).toBe(true);
+      expect(checkoutJson.status).toBe('CHECKED_OUT_EXPRESS');
+      expect(checkoutJson.data.remainingFolioBalanceTry).toBe('0.00');
+      expect(checkoutJson.data.status).toBe('CHECKED_OUT_EXPRESS');
+
+      // Verify live server state updated
+      const afterLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`);
+      const afterLive = (await afterLiveRes.json()) as {
+        folioBalanceTry: string;
+        reservationStatus: string;
+        folioItems: Array<{ description: string; netAmountTry: string; amountTry?: string }>;
+      };
+      expect(afterLive.folioBalanceTry).toBe('0.00');
+      expect(afterLive.reservationStatus).toBe('CHECKED_OUT_EXPRESS');
+      expect(afterLive.folioItems.length).toBe(initialItemsCount + 1);
+      const lastItem = afterLive.folioItems[afterLive.folioItems.length - 1]!;
+      expect(lastItem.description).toBe('1-Click Express Checkout Settlement (SAVED_VCC_TOKEN)');
+      expect(lastItem.amountTry).toBe('-4050.00');
+
+      // Verify subsequent GET / renders 0.00 TRY and the settlement receipt from server state
+      const getHtmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const getHtml = await getHtmlRes.text();
+      expect(getHtml).toContain('Balance: 0.00 TRY');
+      expect(getHtml).toContain('data-testid="folio-total-value">0.00 TRY</span>');
+      expect(getHtml).toContain('1-Click Express Checkout Settlement (SAVED_VCC_TOKEN)');
+      expect(getHtml).toContain('-4050.00 TRY');
+
+      // Verify bridge event SUPERAPP_EXPRESS_CHECKOUT_COMPLETED emitted
+      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`);
+      const bridgeJson = (await bridgeRes.json()) as {
+        events: Array<{ eventType: string; payload: Record<string, unknown> }>;
+      };
+      expect(
+        bridgeJson.events.some((e) => e.eventType === 'SUPERAPP_EXPRESS_CHECKOUT_COMPLETED'),
+      ).toBe(true);
+    });
+
+    it('renders client script binding express-checkout-btn to /api/superapp/express-checkout and book-slot-btn- strictly to /api/superapp/book-thermal-bath (never /api/superapp/mobile-checkin)', async () => {
+      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const html = await htmlRes.text();
+
+      expect(html).toContain('/api/superapp/express-checkout');
+      expect(html).toContain('/api/superapp/book-thermal-bath');
+
+      // Extract all book-slot-btn listener blocks and verify mobile-checkin never appears inside them
+      const bathListenerMatches = html.match(/var bathBtn = target\.closest\([\s\S]*?return;\s*\}/g) ?? [];
+      expect(bathListenerMatches.length).toBeGreaterThanOrEqual(2);
+      for (const block of bathListenerMatches) {
+        expect(block).toContain('/api/superapp/book-thermal-bath');
+        expect(block).not.toContain('/api/superapp/mobile-checkin');
+      }
+
+      // Extract all express-checkout-btn listener blocks and verify they call /api/superapp/express-checkout
+      const checkoutListenerMatches =
+        html.match(/var checkoutBtn = target\.closest\([\s\S]*?return;\s*\}/g) ?? [];
+      expect(checkoutListenerMatches.length).toBeGreaterThanOrEqual(2);
+      for (const block of checkoutListenerMatches) {
+        expect(block).toContain('/api/superapp/express-checkout');
+      }
+    });
   });
 });

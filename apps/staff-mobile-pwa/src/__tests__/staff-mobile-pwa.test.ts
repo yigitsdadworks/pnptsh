@@ -689,6 +689,51 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
               e.payload['unitId'] === 'UNIT-304',
           ),
         ).toBe(true);
+
+        expect(hkHtml).toContain('data-testid="staff-preventive-maintenance-panel"');
+        expect(hkHtml).toContain('data-testid="staff-log-pm-btn"');
+
+        const pmRes = await fetch(`${baseUrl}/api/staff/log-preventive-maintenance`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            assetId: 'ASSET-HEX-LOOP-B2',
+            unitOrZoneId: 'Room 304 (Deluxe Thermal)',
+            taskType: 'HEAT_EXCHANGER_DESCALE',
+            sparePartSku: 'SPARE-DESCALE-GASKET-KIT',
+            sparePartQtyUsed: 2,
+            technicianId: 'TECH-HASAN-04',
+          }),
+        });
+
+        expect(pmRes.status).toBe(200);
+        const pmBody = (await pmRes.json()) as {
+          ok: boolean;
+          logId: string;
+          assetId: string;
+          unitOrZoneId: string;
+          taskType: string;
+          sparePartSku: string;
+          sparePartQtyUsed: number;
+          demirbasVerified: boolean;
+        };
+
+        expect(pmBody.ok).toBe(true);
+        expect(pmBody.logId).toMatch(/^PM-LOG-/);
+        expect(pmBody.assetId).toBe('ASSET-HEX-LOOP-B2');
+        expect(pmBody.unitOrZoneId).toBe('Room 304 (Deluxe Thermal)');
+        expect(pmBody.taskType).toBe('HEAT_EXCHANGER_DESCALE');
+        expect(pmBody.sparePartSku).toBe('SPARE-DESCALE-GASKET-KIT');
+        expect(pmBody.sparePartQtyUsed).toBe(2);
+        expect(pmBody.demirbasVerified).toBe(true);
+
+        expect(
+          bridgeEvents.some(
+            (e) =>
+              e.eventType === 'STAFF_PREVENTIVE_MAINTENANCE_LOGGED' &&
+              e.payload['assetId'] === 'ASSET-HEX-LOOP-B2',
+          ),
+        ).toBe(true);
       } finally {
         await new Promise<void>((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));
