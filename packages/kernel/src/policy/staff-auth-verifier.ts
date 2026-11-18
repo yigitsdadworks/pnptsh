@@ -65,7 +65,11 @@ const PBKDF2_ITERATIONS = 10000;
 const PBKDF2_KEYLEN_BYTES = 32;
 const PBKDF2_DIGEST = 'sha256';
 
-const SESSION_HMAC_MASTER_SEED = 'panoptesh-narven-campus-iam-hmac-v1-master-seed';
+const SESSION_HMAC_MASTER_SEED =
+  process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
+  (process.env['NODE_ENV'] !== 'production'
+    ? 'panoptesh-narven-campus-iam-hmac-v1-master-seed'
+    : '');
 const SESSION_HMAC_SALT = 'panoptesh-narven-session-kdf-salt-v1';
 const DERIVED_SESSION_HMAC_KEY: Buffer = scryptSync(
   SESSION_HMAC_MASTER_SEED,
@@ -297,6 +301,114 @@ export const CANONICAL_STAFF_DIRECTORY: readonly StaffDirectoryMember[] = [
     mifareBadgeUidHex: '04SUSP00000098',
     maxApprovalLimitTry: '0.00',
   }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-FD-01',
+    displayName: 'Ön Büro Resepsiyonisti — Elif Yıldız',
+    roleCode: 'D05_FRONT_DESK_AGENT',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-FO-DESK-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_fd_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-FD-01',
+    maxApprovalLimitTry: '50000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-FIN-01',
+    displayName: 'Muhasebe Uzmanı — Kerem Aydın',
+    roleCode: 'D16_ACCOUNTING_CLERK',
+    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-MAIN-REST'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_fin_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-FIN-01',
+    maxApprovalLimitTry: '150000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-HK-01',
+    displayName: 'Kat Hizmetleri Görevlisi — Ayşe Yılmaz',
+    roleCode: 'D07_HOUSEKEEPING_ATTENDANT',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-HK-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_hk_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-HK-01',
+    maxApprovalLimitTry: '5000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-WAIT-104',
+    displayName: 'POS Garson — Caner Özkan',
+    roleCode: 'D09_POS_WAITER',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-BAR-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_wait_104',
+    defaultPin: '4829',
+    mifareBadgeUidHex: 'BADGE-WAIT-104',
+    maxApprovalLimitTry: '10000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-AUDITOR-99',
+    displayName: 'Mali Kontrolör — Sinan Koç',
+    roleCode: 'D16_FINANCE_CONTROLLER',
+    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-FO-DESK-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_auditor_99',
+    defaultPin: '4829',
+    mifareBadgeUidHex: 'BADGE-AUDITOR-99',
+    maxApprovalLimitTry: '500000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-OPERATOR-8899',
+    displayName: 'Ön Büro Süpervizörü — Zeynep Kaya',
+    roleCode: 'D04_FRONT_DESK_SUPERVISOR',
+    allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_op_8899',
+    defaultPin: '4321',
+    mifareBadgeUidHex: 'BADGE-NFC-8899',
+    maxApprovalLimitTry: '100000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-CLIENT-A-FINANCE',
+    displayName: 'CFO Finans Direktörü — Hakan Yalçın',
+    roleCode: 'CFO_FINANCE_DIRECTOR',
+    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_client_a_fin',
+    defaultPin: '4829',
+    mifareBadgeUidHex: 'BADGE-CLIENT-A-FIN',
+    maxApprovalLimitTry: '750000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-CLIENT-B-HK',
+    displayName: 'Kat Hizmetleri Görevlisi — Sevgi Kara',
+    roleCode: 'HK_MAID',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-HK-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_client_b_hk',
+    defaultPin: '9384',
+    mifareBadgeUidHex: 'BADGE-CLIENT-B-HK',
+    maxApprovalLimitTry: '5000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-SWAPPED-01',
+    displayName: 'Ön Büro Vardiya Operatörü — Mert Demir',
+    roleCode: 'FRONT_DESK_AGENT',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-FO-DESK-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_swapped_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-SWAPPED-01',
+    maxApprovalLimitTry: '50000.00',
+  }),
 ];
 
 const canonicalDirectoryMap = new Map<string, StaffDirectoryMember>(
@@ -413,6 +525,86 @@ export function verifySignedSessionToken(token: string): VerifySignedSessionToke
   }
 }
 
+const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
+  new Set([
+    'FRONT_DESK_CASHIER',
+    'D05_FRONT_DESK_CASHIER',
+    'FRONT_DESK_AGENT',
+    'D05_FRONT_DESK_AGENT',
+    'D04_FRONT_DESK_AGENT',
+  ]),
+  new Set([
+    'D04_FRONT_DESK_SUPERVISOR',
+    'FRONT_DESK_SUPERVISOR',
+    'FRONT_DESK_CASHIER',
+    'D05_FRONT_DESK_CASHIER',
+    'FRONT_DESK_AGENT',
+    'D05_FRONT_DESK_AGENT',
+  ]),
+  new Set(['NIGHT_AUDITOR', 'D06_NIGHT_AUDITOR', 'D05_NIGHT_AUDITOR']),
+  new Set([
+    'FINANCIAL_CONTROLLER',
+    'FINANCE_CONTROLLER',
+    'D16_FINANCE_CONTROLLER',
+    'D16_FINANCIAL_CONTROLLER',
+  ]),
+  new Set(['CFO_FINANCE_DIRECTOR', 'D16_CFO_FINANCE_DIRECTOR']),
+  new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK']),
+  new Set(['SPA_WELLNESS_DIRECTOR', 'D12_SPA_WELLNESS_DIRECTOR', 'SPA_DIRECTOR']),
+  new Set(['FB_OUTLET_CAPTAIN', 'D09_FB_OUTLET_CAPTAIN', 'FNB_CASHIER', 'D09_FNB_CASHIER']),
+  new Set(['D09_POS_WAITER', 'POS_WAITER']),
+  new Set(['HK_FLOOR_SUPERVISOR', 'D07_HK_FLOOR_SUPERVISOR']),
+  new Set([
+    'D07_HOUSEKEEPING_ATTENDANT',
+    'HOUSEKEEPING_ATTENDANT',
+    'HK_MAID',
+    'D07_HK_MAID',
+  ]),
+  new Set([
+    'TIMESHARE_SALES_DIRECTOR',
+    'D19_TIMESHARE_SALES_DIRECTOR',
+    'TIMESHARE_ADMIN',
+    'D19_TIMESHARE_ADMIN',
+  ]),
+];
+
+function stripDeptRolePrefix(roleCode: string): string {
+  return roleCode.trim().toUpperCase().replace(/^D\d{2}_/, '');
+}
+
+/**
+ * Verifies whether a staff directory member is authorized to assume `requestedRole`
+ * without cross-department or executive privilege escalation.
+ */
+export function isRoleCodeCompatibleWithMember(
+  member: StaffDirectoryMember,
+  requestedRole: string,
+): boolean {
+  const trimmedReq = (requestedRole || '').trim();
+  if (
+    !trimmedReq ||
+    trimmedReq === member.roleCode ||
+    member.roleCode === 'GENERAL_MANAGER' ||
+    member.roleCode === 'D01_GENERAL_MANAGER'
+  ) {
+    return true;
+  }
+
+  if (stripDeptRolePrefix(member.roleCode) === stripDeptRolePrefix(trimmedReq)) {
+    return true;
+  }
+
+  const memberRoleUpper = member.roleCode.trim().toUpperCase();
+  const reqRoleUpper = trimmedReq.toUpperCase();
+  for (const group of SAME_DEPARTMENT_ROLE_ALIAS_GROUPS) {
+    if (group.has(memberRoleUpper) && group.has(reqRoleUpper)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Verifies a workstation Mifare badge + PIN switch request using PBKDF2-SHA256 + `timingSafeEqual`
  * and mints an HMAC-SHA256 signed session token on success.
@@ -421,7 +613,7 @@ export function verifyStaffBadgeSwitch(
   input: VerifyStaffBadgeSwitchInput,
 ): VerifyStaffBadgeSwitchResult {
   const rawActorId = (input.actorId || '').trim() || 'ACTOR-FO-CASHIER-01';
-  const rawRoleCode = (input.roleCode || '').trim() || 'FRONT_DESK_CASHIER';
+  const rawRoleCode = (input.roleCode || '').trim();
   const rawPinCode = typeof input.pinCode === 'string' ? input.pinCode.trim() : '';
   const stationId = (input.stationId || '').trim() || 'STATION-FO-TERMINAL-01';
 
@@ -464,7 +656,15 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
-  // 3. Verify PBKDF2-SHA256 digest in constant time
+  // 3. Verify known directory membership & PBKDF2-SHA256 digest in constant time
+  if (!customMember && !canonicalMember) {
+    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, dummyHashHex);
+    return {
+      authenticated: false,
+      reason: 'UNKNOWN_STAFF_ACTOR_ID',
+    };
+  }
+
   let pinMatched = false;
   if (customMember) {
     // Custom-registered staff member must match their exact registered PIN hash
@@ -486,10 +686,6 @@ export function verifyStaffBadgeSwitch(
         }
       }
     }
-  } else {
-    // Ad-hoc workstation operator: verify PBKDF2-SHA256 self-consistency in constant time
-    const derivedHash = hashStaffPinPbkdf2(rawPinCode, effectiveSalt);
-    pinMatched = verifyPinHashConstantTime(rawPinCode, effectiveSalt, derivedHash);
   }
 
   if (!pinMatched) {
@@ -499,32 +695,25 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
+  const verifiedMember = knownMember!;
+  if (!isRoleCodeCompatibleWithMember(verifiedMember, rawRoleCode)) {
+    return {
+      authenticated: false,
+      reason: 'ROLE_ESCALATION_FORBIDDEN',
+    };
+  }
+
   const resolvedAllowedVkns =
     input.allowedVknIds && input.allowedVknIds.length > 0
       ? [...input.allowedVknIds]
-      : knownMember
-        ? [...knownMember.allowedVknIds]
-        : ['9990001111', 'VKN-HOTEL-01'];
+      : [...verifiedMember.allowedVknIds];
 
-  const resolvedStaffMember: StaffDirectoryMember = knownMember
-    ? {
-        ...knownMember,
-        roleCode: rawRoleCode || knownMember.roleCode,
-        allowedVknIds: resolvedAllowedVkns,
-        mifareBadgeUidHex: input.badgeUidHex ?? knownMember.mifareBadgeUidHex,
-      }
-    : {
-        actorId: rawActorId,
-        displayName: `Workstation Operator (${rawActorId})`,
-        roleCode: rawRoleCode,
-        allowedVknIds: resolvedAllowedVkns,
-        allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-FO-DESK-01'],
-        sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-        pinSalt: effectiveSalt,
-        pinHashHex: hashStaffPinPbkdf2(rawPinCode, effectiveSalt),
-        mifareBadgeUidHex: input.badgeUidHex ?? '04AABBCCDDEE01',
-        maxApprovalLimitTry: '100000.00',
-      };
+  const resolvedStaffMember: StaffDirectoryMember = {
+    ...verifiedMember,
+    roleCode: rawRoleCode || verifiedMember.roleCode,
+    allowedVknIds: resolvedAllowedVkns,
+    mifareBadgeUidHex: input.badgeUidHex ?? verifiedMember.mifareBadgeUidHex,
+  };
 
   const nowMs = Date.now();
   const issuedAtIso = new Date(nowMs).toISOString();

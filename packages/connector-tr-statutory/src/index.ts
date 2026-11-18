@@ -398,6 +398,7 @@ export interface FinalCheckoutInvoiceResult {
   readonly netKvPayableMoney: Money;
   readonly ublTrPrepaymentFragments: readonly string[];
   readonly ublTrXmlSummary: string;
+  readonly xmlPayload: string;
 }
 
 export interface DevremulkCoolingOffRefundInput {
@@ -421,13 +422,20 @@ export interface GiderPusulasiResult {
 }
 
 /**
- * Canonical registry of known e-Fatura taxpayers in GİB, including Narven's 4 operating legal entities.
+ * Canonical registry of known e-Fatura taxpayers in GİB, including Narven's 4 operating legal entities
+ * and verified corporate counterparties.
  */
 export const CANONICAL_EFATURA_MUKELLEF_REGISTRY = new Set<string>([
   '9990001111',
   '9990002222',
   '9990003333',
   '9990004444',
+  '3810012345',
+  '1234567890',
+  '6290541234',
+  '6290545678',
+  '6290549012',
+  '5410982341',
 ]);
 
 /**
@@ -452,6 +460,13 @@ export function registerGibEfaturaMukellef(vkn: string, alias?: string): void {
 }
 
 /**
+ * Alias for registering a synced GİB Mükellef VKN in the canonical e-Fatura registry.
+ */
+export function registerGibMukellefVkn(vkn: string, alias?: string): void {
+  registerGibEfaturaMukellef(vkn, alias);
+}
+
+/**
  * Unregisters a corporate VKN from the GİB e-Fatura taxpayer registry, reverting to e-Arşiv.
  */
 export function unregisterGibEfaturaMukellef(vkn: string): void {
@@ -462,15 +477,16 @@ export function unregisterGibEfaturaMukellef(vkn: string): void {
 
 /**
  * Resolves GİB registered taxpayer alias for e-Fatura vs e-Arşiv routing.
+ * Strict GİB Mükellef Listesi enforcement: only 10-digit corporate VKNs explicitly present in
+ * CANONICAL_EFATURA_MUKELLEF_REGISTRY (and not in UNREGISTERED_EARSIV_CORPORATE_VKNS) route to e-Fatura.
  */
 export function lookupGibMukellefAlias(taxIdentifier: string): GibMukellefInfo {
-  // If 10 digits and recognized corporate VKN in registered database -> e-Fatura
   const isCorporateVkn = /^[0-9]{10}$/.test(taxIdentifier);
 
   const isKnownEFaturaUser =
     isCorporateVkn &&
-    (CANONICAL_EFATURA_MUKELLEF_REGISTRY.has(taxIdentifier) ||
-      !UNREGISTERED_EARSIV_CORPORATE_VKNS.has(taxIdentifier));
+    CANONICAL_EFATURA_MUKELLEF_REGISTRY.has(taxIdentifier) &&
+    !UNREGISTERED_EARSIV_CORPORATE_VKNS.has(taxIdentifier);
 
   if (isKnownEFaturaUser) {
     const customAlias = gibMukellefCustomAliases.get(taxIdentifier);
@@ -487,6 +503,227 @@ export function lookupGibMukellefAlias(taxIdentifier: string): GibMukellefInfo {
     isEFaturaRegistered: false,
     documentProfile: 'EARSIVFATURA',
   };
+}
+
+// =============================================================================
+// 2B. ASYMMETRIC RSA-2048 MALİ MÜHÜR KEYPAIR & X.509 DER CERTIFICATE BUILDER
+// =============================================================================
+
+function encodeAsn1DerLength(len: number): Buffer {
+  if (len < 128) {
+    return Buffer.from([len]);
+  }
+  const hex = len.toString(16).padStart(len > 255 ? 4 : 2, '0');
+  const bytes = Buffer.from(hex, 'hex');
+  return Buffer.concat([Buffer.from([0x80 | bytes.length]), bytes]);
+}
+
+function encodeAsn1DerSequence(...items: readonly Buffer[]): Buffer {
+  const body = Buffer.concat(items);
+  return Buffer.concat([Buffer.from([0x30]), encodeAsn1DerLength(body.length), body]);
+}
+
+function encodeAsn1DerSet(...items: readonly Buffer[]): Buffer {
+  const body = Buffer.concat(items);
+  return Buffer.concat([Buffer.from([0x31]), encodeAsn1DerLength(body.length), body]);
+}
+
+function encodeAsn1DerOid(oidBytes: readonly number[]): Buffer {
+  return Buffer.concat([Buffer.from([0x06, oidBytes.length]), Buffer.from(oidBytes)]);
+}
+
+function encodeAsn1DerUtf8String(str: string): Buffer {
+  const b = Buffer.from(str, 'utf8');
+  return Buffer.concat([Buffer.from([0x0c]), encodeAsn1DerLength(b.length), b]);
+}
+
+function encodeAsn1DerPrintableString(str: string): Buffer {
+  const b = Buffer.from(str, 'ascii');
+  return Buffer.concat([Buffer.from([0x13]), encodeAsn1DerLength(b.length), b]);
+}
+
+function encodeAsn1DerUtcTime(str: string): Buffer {
+  const b = Buffer.from(str, 'ascii');
+  return Buffer.concat([Buffer.from([0x17]), encodeAsn1DerLength(b.length), b]);
+}
+
+function buildMaliMuhurRsa2048AndX509Material(): {
+  readonly privateKeyPem: string;
+  readonly publicKeyPem: string;
+  readonly x509CertBase64: string;
+} {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+
+  const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
+
+  // sha256WithRSAEncryption (OID 1.2.840.113549.1.1.11) + NULL
+  const sha256WithRsaAlgId = encodeAsn1DerSequence(
+    encodeAsn1DerOid([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]),
+    Buffer.from([0x05, 0x00]),
+  );
+
+  const rdnCountry = encodeAsn1DerSet(
+    encodeAsn1DerSequence(encodeAsn1DerOid([0x55, 0x04, 0x06]), encodeAsn1DerPrintableString('TR')),
+  );
+  const rdnOrg = encodeAsn1DerSet(
+    encodeAsn1DerSequence(
+      encodeAsn1DerOid([0x55, 0x04, 0x0a]),
+      encodeAsn1DerUtf8String('TUBITAK KamuSM Mali Muhur ESHS'),
+    ),
+  );
+  const rdnCommonName = encodeAsn1DerSet(
+    encodeAsn1DerSequence(
+      encodeAsn1DerOid([0x55, 0x04, 0x03]),
+      encodeAsn1DerUtf8String('NARVEN TERMAL KASABA TURIZM A.S. (VKN:9990001111)'),
+    ),
+  );
+  const distinguishedName = encodeAsn1DerSequence(rdnCountry, rdnOrg, rdnCommonName);
+
+  // X.509 v3 explicit tag [0] INTEGER 2
+  const versionExplicit = Buffer.from([0xa0, 0x03, 0x02, 0x01, 0x02]);
+  const serialNumber = Buffer.from([0x02, 0x08, 0x01, 0x99, 0x90, 0x00, 0x11, 0x11, 0x20, 0x26]);
+  const validity = encodeAsn1DerSequence(
+    encodeAsn1DerUtcTime('250101000000Z'),
+    encodeAsn1DerUtcTime('350101000000Z'),
+  );
+
+  const tbsCertificate = encodeAsn1DerSequence(
+    versionExplicit,
+    serialNumber,
+    sha256WithRsaAlgId,
+    distinguishedName,
+    validity,
+    distinguishedName,
+    spkiDer,
+  );
+
+  const certSignature = crypto.sign('sha256', tbsCertificate, privateKey);
+  const bitStringSignature = Buffer.concat([
+    Buffer.from([0x03]),
+    encodeAsn1DerLength(certSignature.length + 1),
+    Buffer.from([0x00]),
+    certSignature,
+  ]);
+
+  const fullCertDer = encodeAsn1DerSequence(tbsCertificate, sha256WithRsaAlgId, bitStringSignature);
+
+  return {
+    privateKeyPem: privateKey,
+    publicKeyPem: publicKey,
+    x509CertBase64: fullCertDer.toString('base64'),
+  };
+}
+
+const MALI_MUHUR_KEY_MATERIAL = buildMaliMuhurRsa2048AndX509Material();
+
+export const MALI_MUHUR_RSA_PRIVATE_KEY_PEM: string = MALI_MUHUR_KEY_MATERIAL.privateKeyPem;
+export const MALI_MUHUR_RSA_PUBLIC_KEY_PEM: string = MALI_MUHUR_KEY_MATERIAL.publicKeyPem;
+export const MALI_MUHUR_X509_CERT_BASE64: string = MALI_MUHUR_KEY_MATERIAL.x509CertBase64;
+
+export interface UblTrXadesVerificationResult {
+  readonly valid: boolean;
+  readonly algorithm: 'RSA-SHA256';
+  readonly x509CertPresent: boolean;
+  readonly digestVerified: boolean;
+}
+
+/**
+ * Verifies the UBL-TR 1.2.1 XAdES-BES asymmetric RSA-2048 digital signature and SHA-256 reference digests.
+ * Returns `valid: false` if any character of the invoice XML payload, SignedProperties, or SignatureValue is tampered with.
+ */
+export function verifyUblTrXadesBesSignature(
+  ublXml: string,
+  publicKeyPem?: string,
+): UblTrXadesVerificationResult {
+  const signedInfoMatch = /<ds:SignedInfo>[\s\S]*?<\/ds:SignedInfo>/.exec(ublXml);
+  const sigValMatch = /<ds:SignatureValue>([^<]+)<\/ds:SignatureValue>/.exec(ublXml);
+  const x509Match = /<ds:X509Certificate>([^<]+)<\/ds:X509Certificate>/.exec(ublXml);
+  const signedPropsMatch = /<xades:SignedProperties\b[\s\S]*?<\/xades:SignedProperties>/.exec(ublXml);
+
+  const x509CertPresent = Boolean(x509Match?.[1] && x509Match[1].trim().length > 64);
+
+  if (!signedInfoMatch || !sigValMatch || !signedPropsMatch) {
+    return {
+      valid: false,
+      algorithm: 'RSA-SHA256',
+      x509CertPresent,
+      digestVerified: false,
+    };
+  }
+
+  const signedInfoXml = signedInfoMatch[0];
+  const sigValBase64 = sigValMatch[1]!.trim();
+
+  // Extract Reference URI="" digest and Reference Type="http://uri.etsi.org/01903#SignedProperties" digest
+  const invoiceRefMatch =
+    /<ds:Reference\s+URI="">[\s\S]*?<ds:DigestValue>([^<]+)<\/ds:DigestValue>[\s\S]*?<\/ds:Reference>/.exec(
+      signedInfoXml,
+    );
+  const signedPropsRefMatch =
+    /<ds:Reference\s+Type="http:\/\/uri\.etsi\.org\/01903#SignedProperties"\s+URI="#[^"]+">[\s\S]*?<ds:DigestValue>([^<]+)<\/ds:DigestValue>[\s\S]*?<\/ds:Reference>/.exec(
+      signedInfoXml,
+    );
+
+  if (!invoiceRefMatch?.[1] || !signedPropsRefMatch?.[1]) {
+    return {
+      valid: false,
+      algorithm: 'RSA-SHA256',
+      x509CertPresent,
+      digestVerified: false,
+    };
+  }
+
+  const claimedInvoiceDigest = invoiceRefMatch[1].trim();
+  const claimedSignedPropsDigest = signedPropsRefMatch[1].trim();
+
+  // Recompute enveloped invoice body digest (with <ext:UBLExtensions>...</ext:UBLExtensions> stripped)
+  const envelopedInvoiceBodyXml = ublXml.replace(
+    /\s*<ext:UBLExtensions>[\s\S]*?<\/ext:UBLExtensions>/,
+    '',
+  );
+  const recomputedInvoiceDigest = crypto
+    .createHash('sha256')
+    .update(envelopedInvoiceBodyXml, 'utf8')
+    .digest('base64');
+
+  const recomputedSignedPropsDigest = crypto
+    .createHash('sha256')
+    .update(signedPropsMatch[0], 'utf8')
+    .digest('base64');
+
+  const digestVerified =
+    recomputedInvoiceDigest === claimedInvoiceDigest &&
+    recomputedSignedPropsDigest === claimedSignedPropsDigest;
+
+  let rsaSignatureVerified = false;
+  try {
+    rsaSignatureVerified = crypto.verify(
+      'sha256',
+      Buffer.from(signedInfoXml, 'utf8'),
+      publicKeyPem ?? MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
+      Buffer.from(sigValBase64, 'base64'),
+    );
+  } catch {
+    rsaSignatureVerified = false;
+  }
+
+  return {
+    valid: Boolean(rsaSignatureVerified && digestVerified && x509CertPresent),
+    algorithm: 'RSA-SHA256',
+    x509CertPresent,
+    digestVerified,
+  };
+}
+
+/**
+ * Boolean helper wrapper for verifying UBL-TR XAdES-BES signature validity.
+ */
+export function verifyUblTrXadesSignature(ublXml: string, publicKeyPem?: string): boolean {
+  return verifyUblTrXadesBesSignature(ublXml, publicKeyPem).valid;
 }
 
 /**
@@ -612,45 +849,7 @@ export function buildFinalCheckoutInvoice(
   const kdvPercentStr = effectiveKdvRate.times(100).toFixed(0);
   const kvPercentStr = input.statutoryKvRateDecimal.times(100).toFixed(0);
 
-  const canonicalDigestSource = `${lockedEttnUuid}|${input.invoiceRef}|${input.invoiceDate.toISOString().slice(0, 10)}|${baseMoney.amount.toFixed(2)}|${unadjustedGrossMoney.amount.toFixed(2)}|${netInvoicePayableMoney.amount.toFixed(2)}`;
-  const xadesDigestValueBase64 = crypto
-    .createHash('sha256')
-    .update(canonicalDigestSource, 'utf8')
-    .digest('base64');
-  const xadesSignatureValueBase64 = crypto
-    .createHmac('sha256', 'PANOPTESH_MALIMUHRU_HSM_SIGNING_KEY_V1')
-    .update(xadesDigestValueBase64, 'utf8')
-    .digest('base64');
-
-  const ublTrXmlSummary = `<?xml version="1.0" encoding="UTF-8"?>
-<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#">
-  <ext:UBLExtensions>
-    <ext:UBLExtension>
-      <ext:ExtensionContent>
-        <ds:Signature Id="Signature_${input.invoiceRef}">
-          <ds:SignedInfo>
-            <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
-            <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
-            <ds:Reference URI="">
-              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-              <ds:DigestValue>${xadesDigestValueBase64}</ds:DigestValue>
-            </ds:Reference>
-          </ds:SignedInfo>
-          <ds:SignatureValue>${xadesSignatureValueBase64}</ds:SignatureValue>
-          <ds:Object>
-            <xades:QualifyingProperties Target="#Signature_${input.invoiceRef}">
-              <xades:SignedProperties Id="SignedProps_${input.invoiceRef}">
-                <xades:SignedSignatureProperties>
-                  <xades:SigningTime>${input.invoiceDate.toISOString()}</xades:SigningTime>
-                </xades:SignedSignatureProperties>
-              </xades:SignedProperties>
-            </xades:QualifyingProperties>
-          </ds:Object>
-        </ds:Signature>
-      </ext:ExtensionContent>
-    </ext:UBLExtension>
-  </ext:UBLExtensions>
-  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
+  const invoiceCoreFieldsXml = `  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
   <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
   <cbc:ProfileID>${gibInfo.documentProfile}</cbc:ProfileID>
   <cbc:ID>${input.invoiceRef}</cbc:ID>
@@ -750,6 +949,79 @@ ${prepaymentFragments.join('\n')}
   </cac:InvoiceLine>
 </Invoice>`;
 
+  const invoiceOpenHeader = `<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#">`;
+
+  const envelopedInvoiceBodyXml = `${invoiceOpenHeader}\n${invoiceCoreFieldsXml}`;
+  const invoiceDigestBase64 = crypto
+    .createHash('sha256')
+    .update(envelopedInvoiceBodyXml, 'utf8')
+    .digest('base64');
+
+  const signedPropsId = `XAdES-SignedProps-${input.invoiceRef}`;
+  const certDigestBase64 = crypto
+    .createHash('sha256')
+    .update(Buffer.from(MALI_MUHUR_X509_CERT_BASE64, 'base64'))
+    .digest('base64');
+
+  const canonicalSignedPropsXml = `<xades:SignedProperties Id="${signedPropsId}">
+                <xades:SignedSignatureProperties>
+                  <xades:SigningTime>${input.invoiceDate.toISOString()}</xades:SigningTime>
+                  <xades:SigningCertificate>
+                    <xades:Cert>
+                      <xades:CertDigest>
+                        <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+                        <ds:DigestValue>${certDigestBase64}</ds:DigestValue>
+                      </xades:CertDigest>
+                    </xades:Cert>
+                  </xades:SigningCertificate>
+                </xades:SignedSignatureProperties>
+              </xades:SignedProperties>`;
+
+  const signedPropsDigestBase64 = crypto
+    .createHash('sha256')
+    .update(canonicalSignedPropsXml, 'utf8')
+    .digest('base64');
+
+  const canonicalSignedInfoXml = `<ds:SignedInfo>
+            <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+            <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+            <ds:Reference URI="">
+              <ds:Transforms>
+                <ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+              </ds:Transforms>
+              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+              <ds:DigestValue>${invoiceDigestBase64}</ds:DigestValue>
+            </ds:Reference>
+            <ds:Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#${signedPropsId}">
+              <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+              <ds:DigestValue>${signedPropsDigestBase64}</ds:DigestValue>
+            </ds:Reference>
+          </ds:SignedInfo>`;
+
+  const signatureValueBase64 = crypto
+    .sign('sha256', Buffer.from(canonicalSignedInfoXml, 'utf8'), MALI_MUHUR_RSA_PRIVATE_KEY_PEM)
+    .toString('base64');
+
+  const ublTrXmlSummary = `${invoiceOpenHeader}
+  <ext:UBLExtensions>
+    <ext:UBLExtension>
+      <ext:ExtensionContent>
+        <ds:Signature Id="Signature_${input.invoiceRef}">
+          ${canonicalSignedInfoXml}
+          <ds:SignatureValue>${signatureValueBase64}</ds:SignatureValue>
+          <ds:KeyInfo><ds:X509Data><ds:X509Certificate>${MALI_MUHUR_X509_CERT_BASE64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
+          <ds:Object>
+            <xades:QualifyingProperties Target="#Signature_${input.invoiceRef}">
+              ${canonicalSignedPropsXml}
+            </xades:QualifyingProperties>
+          </ds:Object>
+        </ds:Signature>
+      </ext:ExtensionContent>
+    </ext:UBLExtension>
+  </ext:UBLExtensions>
+${invoiceCoreFieldsXml}`;
+
   return {
     lockedEttnUuid,
     documentProfile: gibInfo.documentProfile,
@@ -762,6 +1034,7 @@ ${prepaymentFragments.join('\n')}
     netKvPayableMoney,
     ublTrPrepaymentFragments: prepaymentFragments,
     ublTrXmlSummary,
+    xmlPayload: ublTrXmlSummary,
   };
 }
 

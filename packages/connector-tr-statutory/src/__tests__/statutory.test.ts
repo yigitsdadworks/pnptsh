@@ -9,10 +9,15 @@ import {
   CANONICAL_EFATURA_MUKELLEF_REGISTRY,
   UNREGISTERED_EARSIV_CORPORATE_VKNS,
   registerGibEfaturaMukellef,
+  registerGibMukellefVkn,
   unregisterGibEfaturaMukellef,
   lockImmutableEttn,
   validateHealthTourismCode325Exemption,
   buildFinalCheckoutInvoice,
+  verifyUblTrXadesBesSignature,
+  verifyUblTrXadesSignature,
+  MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
+  MALI_MUHUR_X509_CERT_BASE64,
   generateDevremulkCoolingOffGiderPusulasi,
   IysConsentManager,
   KbsWanTransmitter,
@@ -23,6 +28,7 @@ import {
   createLaw5651HotspotSessionLog,
   HttpUetdsAndIysClient,
   KamuSmTsaClient,
+  encodeRfc3161TimeStampReqDer,
 } from '../index.js';
 
 describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
@@ -657,6 +663,72 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       const tsaRes = await tsaClient.timestampLaw5651Log(log5651);
       expect(tsaRes.wireDispatched).toBe(true);
       expect(tsaRes.rfc3161TokenBase64).toBeTruthy();
+      expect(tsaRes.tsqDerHex.startsWith('30')).toBe(true);
+      expect(tsaRes.tsqDerHex).toContain('0609608648016503040201');
+    });
+
+    it('verifies real RSA-2048 XAdES-BES signatures and rejects tampered invoice XML or SignatureValue', () => {
+      const invoice = buildFinalCheckoutInvoice({
+        invoiceRef: 'INV-RSA-XADES-2026-99',
+        guestVknOrTckn: '3810012345',
+        invoiceDate: new Date('2026-11-18T10:00:00Z'),
+        grossAccommodationBaseMoney: Money.from('15000.00', 'TRY'),
+        statutoryKvRateDecimal: new Decimal('0.02'),
+        statutoryKdvRateDecimal: new Decimal('0.10'),
+        priorOkcReceipts: [],
+      });
+
+      const verification = verifyUblTrXadesBesSignature(invoice.xmlPayload);
+      expect(verification.valid).toBe(true);
+      expect(verification.algorithm).toBe('RSA-SHA256');
+      expect(verification.x509CertPresent).toBe(true);
+      expect(verification.digestVerified).toBe(true);
+      expect(verifyUblTrXadesSignature(invoice.xmlPayload, MALI_MUHUR_RSA_PUBLIC_KEY_PEM)).toBe(true);
+      expect(invoice.xmlPayload).toContain(MALI_MUHUR_X509_CERT_BASE64);
+
+      // Tampering with <cbc:PayableAmount> must invalidate digestVerified and valid
+      const tamperedPayableXml = invoice.xmlPayload.replace(
+        '<cbc:PayableAmount currencyID="TRY">16800.00</cbc:PayableAmount>',
+        '<cbc:PayableAmount currencyID="TRY">99999.00</cbc:PayableAmount>',
+      );
+      const tamperedPayableVerification = verifyUblTrXadesBesSignature(tamperedPayableXml);
+      expect(tamperedPayableVerification.valid).toBe(false);
+      expect(tamperedPayableVerification.digestVerified).toBe(false);
+
+      // Tampering with <ds:SignatureValue> must invalidate RSA signature verification
+      const tamperedSigXml = invoice.xmlPayload.replace(
+        /<ds:SignatureValue>([^<]{4})/,
+        '<ds:SignatureValue>AAAA',
+      );
+      const tamperedSigVerification = verifyUblTrXadesBesSignature(tamperedSigXml);
+      expect(tamperedSigVerification.valid).toBe(false);
+    });
+
+    it('routes registered corporate VKNs to EFATURA and unknown 10-digit VKNs strictly to EARSIVFATURA', () => {
+      const registered = lookupGibMukellefAlias('3810012345');
+      expect(registered.isEFaturaRegistered).toBe(true);
+      expect(registered.documentProfile).toBe('TICARIFATURA');
+
+      const unregistered10Digit = lookupGibMukellefAlias('7770001111');
+      expect(unregistered10Digit.isEFaturaRegistered).toBe(false);
+      expect(unregistered10Digit.documentProfile).toBe('EARSIVFATURA');
+
+      registerGibMukellefVkn('7770001111');
+      expect(lookupGibMukellefAlias('7770001111').isEFaturaRegistered).toBe(true);
+      unregisterGibEfaturaMukellef('7770001111');
+      expect(lookupGibMukellefAlias('7770001111').isEFaturaRegistered).toBe(false);
+    });
+
+    it('encodes RFC 3161 TimeStampReq in binary ASN.1 DER starting with 0x30 and SHA-256 OID', () => {
+      const sampleHashHex = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+      const derBuf = encodeRfc3161TimeStampReqDer(sampleHashHex);
+
+      expect(derBuf[0]).toBe(0x30);
+      const derHex = derBuf.toString('hex');
+      expect(derHex).toContain('020101'); // version INTEGER 1
+      expect(derHex).toContain('0609608648016503040201'); // SHA-256 OID 2.16.840.1.101.3.4.2.1
+      expect(derHex).toContain(`0420${sampleHashHex}`); // OCTET STRING 32-byte digest
+      expect(derHex.endsWith('0101ff')).toBe(true); // certReq BOOLEAN TRUE
     });
   });
 });

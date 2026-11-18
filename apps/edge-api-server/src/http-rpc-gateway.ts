@@ -10,6 +10,8 @@ import {
   computeEightStepHospitalityWaterfall,
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
+  verifySignedSessionToken,
+  getStaffDirectoryMember,
 } from '@panoptesh/kernel';
 import {
   assertValidTransition,
@@ -1067,6 +1069,7 @@ export class EdgeHttpRpcGateway {
   readonly airlockService: ExternalIngestAirlockService;
 
   public readonly stagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
+  public readonly sessionStore = new Map<string, ActorContext>();
   public readonly requireAuthenticatedActor: boolean;
   public readonly sessionHmacSecret?: string | undefined;
   public readonly autoWriteThroughPostgres: boolean;
@@ -1172,7 +1175,10 @@ export class EdgeHttpRpcGateway {
     }
 
     const panopteshActorId =
-      headers['x-panoptesh-actor-id'] ?? headers['X-Panoptesh-Actor-Id'];
+      headers['x-panoptesh-actor-id'] ??
+      headers['X-Panoptesh-Actor-Id'] ??
+      headers['x-actor-id'] ??
+      headers['X-Actor-Id'];
 
     if (!actorHeader && !sessionCookieVal && !bodyActor && !panopteshActorId) {
       if (requireAuth) {
@@ -1208,32 +1214,81 @@ export class EdgeHttpRpcGateway {
         };
       }
     } else if (sessionCookieVal) {
-      try {
-        actor = JSON.parse(sessionCookieVal);
-      } catch {
+      const verifiedToken = verifySignedSessionToken(sessionCookieVal);
+      if (verifiedToken.valid && verifiedToken.payload) {
+        const payload = verifiedToken.payload;
+        const tokenActorId =
+          typeof payload['actorId'] === 'string' && payload['actorId'].trim()
+            ? payload['actorId'].trim()
+            : DEFAULT_AUTHORIZED_GATEWAY_ACTOR.id;
+        const directoryMember = getStaffDirectoryMember(tokenActorId);
+        const tokenRoleCode =
+          typeof payload['roleCode'] === 'string' && payload['roleCode'].trim()
+            ? payload['roleCode'].trim()
+            : directoryMember?.roleCode ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR.roleCode;
+        const tokenAllowedVkns = Array.isArray(payload['allowedVknIds'])
+          ? (payload['allowedVknIds'] as string[])
+          : directoryMember
+            ? [...directoryMember.allowedVknIds]
+            : [...DEFAULT_AUTHORIZED_GATEWAY_ACTOR.allowedVknIds];
+        const tokenAllowedOutlets = directoryMember
+          ? [...directoryMember.allowedOutletIds]
+          : ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'];
+        const sgkVerified = directoryMember
+          ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
+          : true;
+
+        actor = {
+          id: tokenActorId,
+          roleCode: tokenRoleCode,
+          roleIndex: 2,
+          isActive: sgkVerified,
+          sgkVerified,
+          allowedVknIds: tokenAllowedVkns,
+          allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+          allowedOutletIds: tokenAllowedOutlets,
+          singleActorLimitTry: 1000000,
+        };
+      } else if (this.sessionStore.has(sessionCookieVal)) {
+        actor = this.sessionStore.get(sessionCookieVal)!;
+      } else {
         try {
-          actor = JSON.parse(Buffer.from(sessionCookieVal, 'base64').toString('utf8'));
+          actor = JSON.parse(sessionCookieVal);
         } catch {
-          return {
-            errorResponse: {
-              status: 400,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                error: 'INVALID_SESSION_COOKIE',
-                message: 'panoptesh_session cookie is not valid JSON or base64 JSON',
+          try {
+            actor = JSON.parse(Buffer.from(sessionCookieVal, 'base64').toString('utf8'));
+          } catch {
+            return {
+              errorResponse: {
+                status: 400,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  error: verifiedToken.reason ?? 'INVALID_SESSION_COOKIE',
+                  message:
+                    'panoptesh_session cookie failed HMAC verification and is not valid JSON or base64 JSON',
+                },
               },
-            },
-          };
+            };
+          }
         }
       }
     } else if (panopteshActorId) {
+      const directoryMember = getStaffDirectoryMember(panopteshActorId);
       const roleCodeHeader =
         headers['x-panoptesh-role-code'] ??
         headers['X-Panoptesh-Role-Code'] ??
+        headers['x-role-code'] ??
+        headers['X-Role-Code'] ??
+        directoryMember?.roleCode ??
         'D01_GENERAL_MANAGER';
       const sgkHeader =
         headers['x-panoptesh-sgk-verified'] ?? headers['X-Panoptesh-Sgk-Verified'];
-      const sgkVerified = sgkHeader !== undefined ? sgkHeader === 'true' : true;
+      const sgkVerified =
+        sgkHeader !== undefined
+          ? sgkHeader === 'true'
+          : directoryMember
+            ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
+            : true;
       const vknsHeader =
         headers['x-panoptesh-allowed-vkns'] ?? headers['X-Panoptesh-Allowed-Vkns'];
       const allowedVknIds = vknsHeader
@@ -1241,17 +1296,21 @@ export class EdgeHttpRpcGateway {
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
-        : ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'];
+        : directoryMember
+          ? [...directoryMember.allowedVknIds]
+          : ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'];
 
       actor = {
         id: panopteshActorId,
         roleCode: roleCodeHeader,
         roleIndex: 2,
-        isActive: true,
+        isActive: sgkVerified,
         sgkVerified,
         allowedVknIds,
         allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
-        allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+        allowedOutletIds: directoryMember
+          ? [...directoryMember.allowedOutletIds]
+          : ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
         singleActorLimitTry: 1000000,
       };
     } else {

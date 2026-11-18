@@ -9,6 +9,7 @@ import {
   mintSignedSessionToken,
   verifyStaffBadgeSwitch,
   verifySignedSessionToken,
+  isRoleCodeCompatibleWithMember,
 } from '../policy/staff-auth-verifier.js';
 
 describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Session Verifier', () => {
@@ -171,5 +172,119 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     const forgedResult = verifySignedSessionToken(forgedToken);
     expect(forgedResult.valid).toBe(false);
     expect(forgedResult.reason).toBe('SESSION_HMAC_SIGNATURE_MISMATCH');
+  });
+
+  it('rejects unknown staff actor IDs (zero self-hashing backdoor) with UNKNOWN_STAFF_ACTOR_ID', () => {
+    const unknownRes = verifyStaffBadgeSwitch({
+      actorId: 'UNKNOWN-HACKER-99',
+      roleCode: 'D01_GENERAL_MANAGER',
+      pinCode: '5678',
+    });
+    expect(unknownRes.authenticated).toBe(false);
+    expect(unknownRes.reason).toBe('UNKNOWN_STAFF_ACTOR_ID');
+    expect(unknownRes.sessionToken).toBeUndefined();
+    expect(unknownRes.staffMember).toBeUndefined();
+  });
+
+  it('blocks privilege escalation with ROLE_ESCALATION_FORBIDDEN while allowing same-department role aliases', () => {
+    // 1. Front desk cashier attempting executive escalation to D01_GENERAL_MANAGER -> FORBIDDEN
+    const escalationGm = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-FO-CASHIER-01',
+      roleCode: 'D01_GENERAL_MANAGER',
+      pinCode: '1234',
+    });
+    expect(escalationGm.authenticated).toBe(false);
+    expect(escalationGm.reason).toBe('ROLE_ESCALATION_FORBIDDEN');
+    expect(escalationGm.sessionToken).toBeUndefined();
+
+    // 2. Front desk cashier attempting cross-department escalation to FINANCIAL_CONTROLLER -> FORBIDDEN
+    const escalationFin = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-FO-CASHIER-01',
+      roleCode: 'FINANCIAL_CONTROLLER',
+      pinCode: '1234',
+    });
+    expect(escalationFin.authenticated).toBe(false);
+    expect(escalationFin.reason).toBe('ROLE_ESCALATION_FORBIDDEN');
+
+    // 3. Housekeeping attendant attempting escalation to GENERAL_MANAGER -> FORBIDDEN
+    const escalationHk = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-HK-01',
+      roleCode: 'GENERAL_MANAGER',
+      pinCode: '1234',
+    });
+    expect(escalationHk.authenticated).toBe(false);
+    expect(escalationHk.reason).toBe('ROLE_ESCALATION_FORBIDDEN');
+
+    // 4. Same-department prefixed alias (D05_FRONT_DESK_CASHIER for FRONT_DESK_CASHIER) -> ALLOWED
+    const sameDeptAlias = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-FO-CASHIER-01',
+      roleCode: 'D05_FRONT_DESK_CASHIER',
+      pinCode: '1234',
+    });
+    expect(sameDeptAlias.authenticated).toBe(true);
+    expect(sameDeptAlias.staffMember?.roleCode).toBe('D05_FRONT_DESK_CASHIER');
+    expect(
+      isRoleCodeCompatibleWithMember(getStaffDirectoryMember('ACTOR-FO-CASHIER-01')!, 'FRONT_DESK_AGENT'),
+    ).toBe(true);
+
+    // 5. General Manager assuming any role -> ALLOWED
+    const gmAssumingRole = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-GM-PORTAL-01',
+      roleCode: 'D05_FRONT_DESK_AGENT',
+      pinCode: '1234',
+    });
+    expect(gmAssumingRole.authenticated).toBe(true);
+    expect(gmAssumingRole.staffMember?.roleCode).toBe('D05_FRONT_DESK_AGENT');
+  });
+
+  it('pre-seeds and verifies all 19 canonical + workstation/test actors with their registered PINs', () => {
+    expect(CANONICAL_STAFF_DIRECTORY.length).toBe(19);
+
+    const activeActorPinVector: ReadonlyArray<{
+      actorId: string;
+      roleCode: string;
+      pinCode: string;
+    }> = [
+      { actorId: 'ACTOR-GM-PORTAL-01', roleCode: 'GENERAL_MANAGER', pinCode: '1234' },
+      { actorId: 'ACTOR-FO-CASHIER-01', roleCode: 'FRONT_DESK_CASHIER', pinCode: '1234' },
+      { actorId: 'ACTOR-NIGHT-AUDITOR-01', roleCode: 'NIGHT_AUDITOR', pinCode: '2026' },
+      { actorId: 'ACTOR-FIN-CONTROLLER-01', roleCode: 'FINANCIAL_CONTROLLER', pinCode: '4829' },
+      { actorId: 'ACTOR-SPA-DIRECTOR-01', roleCode: 'SPA_WELLNESS_DIRECTOR', pinCode: '1234' },
+      { actorId: 'ACTOR-POS-CAPTAIN-01', roleCode: 'FB_OUTLET_CAPTAIN', pinCode: '1234' },
+      { actorId: 'ACTOR-HK-SUPERVISOR-01', roleCode: 'HK_FLOOR_SUPERVISOR', pinCode: '9384' },
+      { actorId: 'ACTOR-TS-DIRECTOR-01', roleCode: 'TIMESHARE_SALES_DIRECTOR', pinCode: '1234' },
+      { actorId: 'ACTOR-FD-01', roleCode: 'D05_FRONT_DESK_AGENT', pinCode: '1234' },
+      { actorId: 'ACTOR-FIN-01', roleCode: 'D16_ACCOUNTING_CLERK', pinCode: '1234' },
+      { actorId: 'ACTOR-HK-01', roleCode: 'D07_HOUSEKEEPING_ATTENDANT', pinCode: '1234' },
+      { actorId: 'ACTOR-WAIT-104', roleCode: 'D09_POS_WAITER', pinCode: '4829' },
+      { actorId: 'ACTOR-AUDITOR-99', roleCode: 'D16_FINANCE_CONTROLLER', pinCode: '4829' },
+      { actorId: 'ACTOR-OPERATOR-8899', roleCode: 'D04_FRONT_DESK_SUPERVISOR', pinCode: '4321' },
+      { actorId: 'ACTOR-CLIENT-A-FINANCE', roleCode: 'CFO_FINANCE_DIRECTOR', pinCode: '4829' },
+      { actorId: 'ACTOR-CLIENT-B-HK', roleCode: 'HK_MAID', pinCode: '9384' },
+      { actorId: 'ACTOR-SWAPPED-01', roleCode: 'FRONT_DESK_AGENT', pinCode: '1234' },
+    ];
+
+    for (const entry of activeActorPinVector) {
+      const dirMember = getStaffDirectoryMember(entry.actorId);
+      expect(dirMember).toBeDefined();
+      expect(dirMember!.roleCode).toBe(entry.roleCode);
+      expect(
+        verifyPinHashConstantTime(entry.pinCode, dirMember!.pinSalt, dirMember!.pinHashHex),
+      ).toBe(true);
+
+      const authRes = verifyStaffBadgeSwitch({
+        actorId: entry.actorId,
+        roleCode: entry.roleCode,
+        pinCode: entry.pinCode,
+      });
+      expect(authRes.authenticated).toBe(true);
+      expect(authRes.staffMember?.actorId).toBe(entry.actorId);
+      expect(authRes.staffMember?.roleCode).toBe(entry.roleCode);
+      expect(authRes.sessionToken).toBeDefined();
+    }
+
+    // Plus the 2 terminated/suspended canonical records (total 19)
+    expect(getStaffDirectoryMember('ACTOR-TERMINATED-STAFF-99')?.sgkEmploymentStatus).toBe('TERMINATED');
+    expect(getStaffDirectoryMember('ACTOR-SUSPENDED-STAFF-98')?.sgkEmploymentStatus).toBe('SUSPENDED');
   });
 });

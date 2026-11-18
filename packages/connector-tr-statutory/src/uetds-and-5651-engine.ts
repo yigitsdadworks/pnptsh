@@ -606,10 +606,65 @@ export interface KamuSmTsaClientConfig {
 export interface Rfc3161TimestampResult {
   readonly logId: string;
   readonly chainedHash: string;
+  readonly tsqDerHex: string;
   readonly rfc3161TokenBase64: string;
   readonly tsaSerial: string;
   readonly timestampedAtIso: string;
   readonly wireDispatched: boolean;
+}
+
+/**
+ * Encodes an RFC 3161 `TimeStampReq` in binary ASN.1 DER (`0x30` SEQUENCE):
+ * - `version` INTEGER 1 (`0x02 0x01 0x01`)
+ * - `messageImprint` SEQUENCE:
+ *   - `hashAlgorithm` AlgorithmIdentifier (SHA-256 OID `2.16.840.1.101.3.4.2.1` -> `06 09 60 86 48 01 65 03 04 02 01 05 00`)
+ *   - `hashedMessage` OCTET STRING (`0x04 0x20` + 32-byte SHA-256 digest)
+ * - `certReq` BOOLEAN TRUE (`0x01 0x01 0xff`)
+ */
+export function encodeRfc3161TimeStampReqDer(sha256HashHex: string): Buffer {
+  const cleanedHex = sha256HashHex.trim();
+  const digestBuffer = /^[0-9a-fA-F]{64}$/.test(cleanedHex)
+    ? Buffer.from(cleanedHex, 'hex')
+    : crypto.createHash('sha256').update(cleanedHex, 'utf8').digest();
+
+  // version INTEGER 1 (3 bytes)
+  const versionDer = Buffer.from([0x02, 0x01, 0x01]);
+
+  // AlgorithmIdentifier SEQUENCE for SHA-256 (OID 2.16.840.1.101.3.4.2.1 + NULL) (15 bytes)
+  const sha256AlgorithmIdentifierDer = Buffer.from([
+    0x30,
+    0x0d,
+    0x06,
+    0x09,
+    0x60,
+    0x86,
+    0x48,
+    0x01,
+    0x65,
+    0x03,
+    0x04,
+    0x02,
+    0x01,
+    0x05,
+    0x00,
+  ]);
+
+  // hashedMessage OCTET STRING (34 bytes)
+  const hashedMessageDer = Buffer.concat([Buffer.from([0x04, 0x20]), digestBuffer]);
+
+  // MessageImprint SEQUENCE (2 + 15 + 34 = 51 bytes)
+  const messageImprintBody = Buffer.concat([sha256AlgorithmIdentifierDer, hashedMessageDer]);
+  const messageImprintDer = Buffer.concat([
+    Buffer.from([0x30, messageImprintBody.length]),
+    messageImprintBody,
+  ]);
+
+  // certReq BOOLEAN TRUE (3 bytes)
+  const certReqDer = Buffer.from([0x01, 0x01, 0xff]);
+
+  // Outer TimeStampReq SEQUENCE (2 + 3 + 51 + 3 = 59 bytes)
+  const tsqBody = Buffer.concat([versionDer, messageImprintDer, certReqDer]);
+  return Buffer.concat([Buffer.from([0x30, tsqBody.length]), tsqBody]);
 }
 
 /**
@@ -629,15 +684,20 @@ export class KamuSmTsaClient {
   async timestampLaw5651Log(record: Law5651SignedLogRecord): Promise<Rfc3161TimestampResult> {
     const timestampedAtIso = record.timestampUtc.toISOString();
     const tsaSerial = `TSA-5651-${record.chainedHash.slice(0, 12).toUpperCase()}`;
-    const canonicalTsReq = `RFC3161_TSQ|OID=2.16.792.1.2.1.1.5.7.1.1|HASH_ALG=SHA-256|HASH=${record.chainedHash}|SERIAL=${tsaSerial}|GEN_TIME=${timestampedAtIso}`;
-    const signatureHex = crypto
+    const tsqDerBuffer = encodeRfc3161TimeStampReqDer(record.chainedHash);
+    const tsqDerHex = tsqDerBuffer.toString('hex');
+
+    const macDigest = crypto
       .createHmac('sha256', this.tsaSecretKey)
-      .update(canonicalTsReq, 'utf8')
-      .digest('hex');
-    const localTokenBase64 = Buffer.from(
-      `${canonicalTsReq}|SIG=${signatureHex}`,
-      'utf8',
-    ).toString('base64');
+      .update(tsqDerBuffer)
+      .digest();
+    const statusGrantedDer = Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]);
+    const tokenOctetDer = Buffer.concat([Buffer.from([0x04, macDigest.length]), macDigest]);
+    const respBody = Buffer.concat([statusGrantedDer, tsqDerBuffer, tokenOctetDer]);
+    const localTokenBase64 = Buffer.concat([
+      Buffer.from([0x30, respBody.length]),
+      respBody,
+    ]).toString('base64');
 
     if (this.fetchFn) {
       const response = await this.fetchFn(this.tsaEndpointUrl, {
@@ -645,18 +705,20 @@ export class KamuSmTsaClient {
         headers: {
           'Content-Type': 'application/timestamp-query',
         },
-        body: canonicalTsReq,
+        body: new Uint8Array(tsqDerBuffer),
       });
 
       if (!response.ok) {
         throw new Error(`KamuSM TSA HTTP ${response.status} on ${this.tsaEndpointUrl}`);
       }
 
-      const rawResp = await response.text();
+      const rawRespBuffer = Buffer.from(await response.arrayBuffer());
       return {
         logId: record.logId,
         chainedHash: record.chainedHash,
-        rfc3161TokenBase64: rawResp ? Buffer.from(rawResp, 'utf8').toString('base64') : localTokenBase64,
+        tsqDerHex,
+        rfc3161TokenBase64:
+          rawRespBuffer.length > 0 ? rawRespBuffer.toString('base64') : localTokenBase64,
         tsaSerial,
         timestampedAtIso,
         wireDispatched: true,
@@ -666,6 +728,7 @@ export class KamuSmTsaClient {
     return {
       logId: record.logId,
       chainedHash: record.chainedHash,
+      tsqDerHex,
       rfc3161TokenBase64: localTokenBase64,
       tsaSerial,
       timestampedAtIso,

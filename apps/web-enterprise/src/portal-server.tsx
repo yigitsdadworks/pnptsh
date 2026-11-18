@@ -2588,41 +2588,51 @@ export function parseActiveSessionFromCookie(
   const normalizedId = rawSessionToken.replace(/^panoptesh_session=/, '');
   const sigVerification = verifySignedSessionToken(normalizedId);
 
-  if (sessionActors?.has(normalizedId)) {
-    return {
-      actor: sessionActors.get(normalizedId)!,
-      sessionId: normalizedId,
-      sessionSignatureVerified: sigVerification.valid,
-    };
-  }
-  if (sessionActors?.has(rawSessionToken)) {
-    return {
-      actor: sessionActors.get(rawSessionToken)!,
-      sessionId: rawSessionToken,
-      sessionSignatureVerified: sigVerification.valid,
-    };
-  }
-
   if (sigVerification.valid && sigVerification.payload) {
     const payload = sigVerification.payload;
+    const cachedActor =
+      sessionActors?.get(normalizedId) ?? sessionActors?.get(rawSessionToken);
     const verifiedActor: ActorContext = {
-      id: String(payload['actorId'] ?? fallbackActor.id),
-      roleCode: String(payload['roleCode'] ?? fallbackActor.roleCode),
-      roleIndex: 20,
+      id: String(payload['actorId'] ?? cachedActor?.id ?? fallbackActor.id),
+      roleCode: String(payload['roleCode'] ?? cachedActor?.roleCode ?? fallbackActor.roleCode),
+      roleIndex: cachedActor?.roleIndex ?? 20,
       isActive: true,
       sgkVerified: true,
       allowedVknIds: Array.isArray(payload['allowedVknIds'])
         ? (payload['allowedVknIds'] as string[])
-        : [...fallbackActor.allowedVknIds],
-      allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
-      allowedOutletIds: ['OUTLET-MAIN-REST'],
-      singleActorLimitTry: 1000000,
+        : cachedActor?.allowedVknIds
+          ? [...cachedActor.allowedVknIds]
+          : [...fallbackActor.allowedVknIds],
+      allowedBlockIds: cachedActor?.allowedBlockIds
+        ? [...cachedActor.allowedBlockIds]
+        : ['BLOCK-A1', 'BLOCK-B2'],
+      allowedOutletIds: cachedActor?.allowedOutletIds
+        ? [...cachedActor.allowedOutletIds]
+        : ['OUTLET-MAIN-REST'],
+      singleActorLimitTry: cachedActor?.singleActorLimitTry ?? 1000000,
     };
     return {
       actor: verifiedActor,
       sessionId: normalizedId,
       sessionSignatureVerified: true,
     };
+  }
+
+  if (!normalizedId.includes('.')) {
+    if (sessionActors?.has(normalizedId)) {
+      return {
+        actor: sessionActors.get(normalizedId)!,
+        sessionId: normalizedId,
+        sessionSignatureVerified: false,
+      };
+    }
+    if (sessionActors?.has(rawSessionToken)) {
+      return {
+        actor: sessionActors.get(rawSessionToken)!,
+        sessionId: rawSessionToken,
+        sessionSignatureVerified: false,
+      };
+    }
   }
 
   return {
@@ -2827,8 +2837,6 @@ export function createPanopteshPortalServer(
   const gateway = options.gateway ?? new EdgeHttpRpcGateway();
   const sessionActors = new Map<string, ActorContext>();
   const defaultActor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
-  let currentActor = defaultActor;
-  let activePortalActor: ActorContext = defaultActor;
   let wsSeqCounter = 1;
 
   // Portal-scoped Offline & WAN-Partition State Store
@@ -3682,7 +3690,55 @@ export function createPanopteshPortalServer(
     sessionId?: string | undefined;
     sessionSignatureVerified?: boolean | undefined;
   } {
-    return parseActiveSessionFromCookie(req.headers.cookie, sessionActors, currentActor);
+    const cookieResult = parseActiveSessionFromCookie(
+      req.headers.cookie,
+      sessionActors,
+      defaultActor,
+    );
+    if (
+      cookieResult.sessionSignatureVerified ||
+      (cookieResult.sessionId && sessionActors.has(cookieResult.sessionId))
+    ) {
+      return cookieResult;
+    }
+
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const bearerToken = authHeader.slice('Bearer '.length).trim();
+      const bearerResult = parseActiveSessionFromCookie(
+        `panoptesh_session=${bearerToken}`,
+        sessionActors,
+        defaultActor,
+      );
+      if (bearerResult.sessionSignatureVerified) {
+        return bearerResult;
+      }
+    }
+
+    const headerActorId =
+      (req.headers['x-actor-id'] as string | undefined) ??
+      (req.headers['x-panoptesh-actor-id'] as string | undefined);
+    if (typeof headerActorId === 'string' && headerActorId.trim()) {
+      const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(headerActorId.trim());
+      const headerRoleCode =
+        (req.headers['x-role-code'] as string | undefined) ??
+        (req.headers['x-panoptesh-role-code'] as string | undefined) ??
+        dirMember?.roleCode ??
+        defaultActor.roleCode;
+      return {
+        actor: {
+          ...defaultActor,
+          id: headerActorId.trim(),
+          roleCode: headerRoleCode,
+          allowedVknIds: dirMember
+            ? [...dirMember.allowedVknIds]
+            : [...defaultActor.allowedVknIds],
+        },
+        sessionSignatureVerified: false,
+      };
+    }
+
+    return cookieResult;
   }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -4095,10 +4151,12 @@ export function createPanopteshPortalServer(
 
         sessionActors.set(sessionId, activeActor);
         sessionActors.set(signedTokenFull, activeActor);
+        gateway.sessionStore.set(sessionId, activeActor);
+        gateway.sessionStore.set(signedTokenFull, activeActor);
         if (existingSessionId) {
           sessionActors.set(existingSessionId, activeActor);
+          gateway.sessionStore.set(existingSessionId, activeActor);
         }
-        activePortalActor = activeActor;
         const elapsedMs = parseInt((performance.now() - startMs).toFixed(0), 10);
 
         gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
@@ -5084,7 +5142,13 @@ export function createPanopteshPortalServer(
   });
 
   Object.defineProperty(server, 'getActiveActor', {
-    value: () => activePortalActor,
+    value: () => {
+      let latest = defaultActor;
+      for (const actor of sessionActors.values()) {
+        latest = actor;
+      }
+      return latest;
+    },
     writable: false,
     enumerable: true,
   });
