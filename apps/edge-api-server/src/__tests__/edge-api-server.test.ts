@@ -649,7 +649,7 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         },
       });
       expect(woRes.success).toBe(true);
-      expect(woRes.targetTable).toBe('work_order_dispatch');
+      expect(woRes.targetTable).toBe('cmms_engineering_work_order');
       expect(woRes.details['dispatchProtocol']).toBe('OPS-05_GX-01');
       expect(woRes.details['roomNumber']).toBe('2204');
 

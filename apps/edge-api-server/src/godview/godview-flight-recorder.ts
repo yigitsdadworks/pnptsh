@@ -1,4 +1,17 @@
+import zlib from 'node:zlib';
 import { canonicalizeJson } from '@panoptesh/kernel';
+import { getRouterStateSynchronizer } from '../state/router-state-synchronizer.js';
+
+export function decompressGodViewWidgetPayloads(
+  compressedB64: string,
+): Record<string, unknown> {
+  const trimmed = compressedB64.trim();
+  if (trimmed.startsWith('{')) {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  }
+  const decompressed = zlib.gunzipSync(Buffer.from(trimmed, 'base64')).toString('utf8');
+  return JSON.parse(decompressed) as Record<string, unknown>;
+}
 
 // =============================================================================
 // The 18 Synchronized God View Widgets on EXEC-01B
@@ -286,7 +299,9 @@ export function captureGodView1mSnapshot(
     wanPartitionActive,
     isReconstructed,
     cdcLsnVersion: input.cdcLsnVersion,
-    widgetPayloadsZstd: canonicalizeJson(fullWidgets),
+    widgetPayloadsZstd: zlib
+      .gzipSync(Buffer.from(canonicalizeJson(fullWidgets), 'utf8'))
+      .toString('base64'),
     widgetStates: fullWidgets,
   };
 
@@ -458,23 +473,30 @@ export function executeGodViewEntityAction(
 
     case 'WORK_ORDER_DISPATCH': {
       const p = request.payload;
+      const workOrderDetails = {
+        workOrderId: `wo_${recordId}`,
+        dispatchProtocol: 'OPS-05_GX-01',
+        entityType: p.entityType,
+        entityId: p.entityId,
+        roomNumber: p.roomNumber ?? 'UNSPECIFIED',
+        blockId: p.blockId ?? 'UNSPECIFIED',
+        faultCode: p.faultCode,
+        priority: p.priority,
+        dispatchedBy: p.dispatchedBy,
+        status: 'DISPATCHED',
+      };
+      getRouterStateSynchronizer().state.liveCmmsTickets.push({
+        ...workOrderDetails,
+        assetId: p.entityId,
+        linkedRoomId: p.roomNumber ?? 'UNSPECIFIED',
+        roomLockedOoo: false,
+      });
       return {
         success: true,
         actionType: 'WORK_ORDER_DISPATCH',
         recordId,
-        targetTable: 'work_order_dispatch',
-        details: {
-          workOrderId: `wo_${recordId}`,
-          dispatchProtocol: 'OPS-05_GX-01',
-          entityType: p.entityType,
-          entityId: p.entityId,
-          roomNumber: p.roomNumber ?? 'UNSPECIFIED',
-          blockId: p.blockId ?? 'UNSPECIFIED',
-          faultCode: p.faultCode,
-          priority: p.priority,
-          dispatchedBy: p.dispatchedBy,
-          status: 'DISPATCHED',
-        },
+        targetTable: 'cmms_engineering_work_order',
+        details: workOrderDetails,
         timestamp,
       };
     }

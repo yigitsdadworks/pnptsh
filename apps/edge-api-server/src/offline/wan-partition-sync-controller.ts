@@ -3,6 +3,7 @@
  * 15-Min Encrypted Downtime Pack Service & HLC Offline Queue Reconciler)
  */
 
+import { Money, toDecimal } from '@panoptesh/kernel';
 import {
   OfflineDowntimePackEngine,
   type EncryptedDowntimePack,
@@ -280,10 +281,14 @@ export class WanPartitionSyncController {
     const pendingEdgeMutations = this.state.queuedOfflineMutations.filter(
       (m) => m.status === 'QUEUED_OFFLINE',
     );
+    const hasConcurrentCloud =
+      Array.isArray(cloudConcurrentMutations) && cloudConcurrentMutations.length > 0;
     const edgeListToReconcile =
       pendingEdgeMutations.length > 0
         ? pendingEdgeMutations
-        : this.state.queuedOfflineMutations;
+        : hasConcurrentCloud
+          ? this.state.queuedOfflineMutations
+          : [];
 
     const cloudList: ReadonlyArray<OfflineHlcMutationItem> = (
       cloudConcurrentMutations ?? []
@@ -294,7 +299,7 @@ export class WanPartitionSyncController {
       hlcTimestamp: cm.hlcTimestamp,
       mutationType: cm.mutationType,
       payload: cm.payload,
-      status: 'SYNCED_APPLIED' as const,
+      status: 'QUEUED_OFFLINE' as const,
     }));
 
     const reconciliation = OfflineDowntimePackEngine.reconcileOfflineMutationsWithHlc(
@@ -363,23 +368,48 @@ export class WanPartitionSyncController {
           winning.mutationType === 'FINANCIAL_POSTING' ||
           typeof payload['folioId'] === 'string'
         ) {
-          const folioId =
-            typeof payload['folioId'] === 'string'
-              ? payload['folioId']
-              : entityId.startsWith('FOL-')
-                ? entityId
-                : 'FOL-001';
-          const lineRecord: Record<string, unknown> = {
-            lineId: `hlc_line_${winning.hlcTimestamp}`,
-            folioId,
-            entityId,
-            hlcTimestamp: winning.hlcTimestamp,
-            ...payload,
-          };
-          synchronizer.state.livePostedLineItems.push(lineRecord);
-          const liveFolio = synchronizer.state.liveFolios.get(folioId);
-          if (liveFolio) {
-            liveFolio.lineItems.push(lineRecord);
+          const lineId = `hlc_line_${winning.hlcTimestamp}`;
+          const alreadyPosted =
+            winning.status === 'SYNCED_APPLIED' ||
+            synchronizer.state.livePostedLineItems.some(
+              (li) => li['lineId'] === lineId || li['hlcTimestamp'] === winning.hlcTimestamp,
+            );
+          if (!alreadyPosted) {
+            const folioId =
+              typeof payload['folioId'] === 'string'
+                ? payload['folioId']
+                : entityId.startsWith('FOL-')
+                  ? entityId
+                  : 'FOL-001';
+            const lineRecord: Record<string, unknown> = {
+              lineId,
+              folioId,
+              entityId,
+              hlcTimestamp: winning.hlcTimestamp,
+              ...payload,
+            };
+            synchronizer.state.livePostedLineItems.push(lineRecord);
+            const liveFolio = synchronizer.state.liveFolios.get(folioId);
+            if (liveFolio) {
+              liveFolio.lineItems.push(lineRecord);
+              const rawCharge =
+                payload['amountTry'] ??
+                payload['grossAmountTry'] ??
+                payload['chargeTry'] ??
+                payload['amount'] ??
+                '0.00';
+              const chargeClean = String(rawCharge).replace(/[^\d.-]/g, '') || '0.00';
+              const chargeMoney = Money.from(toDecimal(chargeClean), 'TRY');
+              liveFolio.totalBalanceMoney = liveFolio.totalBalanceMoney.add(chargeMoney);
+              (liveFolio as unknown as Record<string, unknown>)['balanceTry'] =
+                liveFolio.totalBalanceMoney.amount.toFixed(2);
+              const targetWin = liveFolio.windows[0];
+              if (targetWin) {
+                const winClean = String(targetWin.balanceTry ?? '0.00').replace(/[^\d.-]/g, '') || '0.00';
+                const nextWinMoney = Money.from(toDecimal(winClean), 'TRY').add(chargeMoney);
+                targetWin.balanceTry = nextWinMoney.amount.toFixed(2);
+              }
+            }
           }
         }
 
@@ -453,9 +483,11 @@ export class WanPartitionSyncController {
     syncRevision: number;
     conflict?: UnresolvedOfflineConflict | undefined;
   } {
+    const trimmedConflictId = conflictId.trim();
     const target =
-      this.state.unresolvedConflicts.find((c) => c.conflictId === conflictId) ??
-      this.state.unresolvedConflicts.find((c) => !c.resolvedByOperator);
+      trimmedConflictId.length > 0
+        ? this.state.unresolvedConflicts.find((c) => c.conflictId === trimmedConflictId)
+        : this.state.unresolvedConflicts.find((c) => !c.resolvedByOperator);
 
     if (!target) {
       return {

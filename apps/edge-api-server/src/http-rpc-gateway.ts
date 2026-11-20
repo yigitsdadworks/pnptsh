@@ -1696,6 +1696,187 @@ export class EdgeHttpRpcGateway {
     // 11. Night Audit Runs
     const nightAuditRuns = resortDb.nightAuditRuns.map((r) => ({ ...r }));
 
+    // 12–31+: Complete 31+ Operational Collections
+    const checkedInStays = [...synchronizer.state.checkedInStays];
+
+    const queueMap = new Map<string, Record<string, unknown>>();
+    for (const [qId, q] of resortDb.queueRoomCards.entries()) {
+      queueMap.set(qId, { ...q, queueId: qId });
+    }
+    for (const [qId, q] of synchronizer.state.liveQueueCards.entries()) {
+      const existing = queueMap.get(qId) ?? {};
+      queueMap.set(qId, { ...existing, ...q, queueId: qId });
+    }
+    const queueRooms = Array.from(queueMap.values());
+
+    const postedLineItems = [...synchronizer.state.livePostedLineItems];
+    const folioRoutingRules = [...synchronizer.state.liveAllocations];
+    const depositLedgerEntries = [...synchronizer.state.liveKurFarkiAdjustments];
+
+    const arMap = new Map<string, Record<string, unknown>>();
+    for (const [invId, inv] of resortDb.cityLedgerInvoices.entries()) {
+      arMap.set(invId, { ...inv, invoiceId: invId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveArInvoices.length; idx++) {
+      const inv = synchronizer.state.liveArInvoices[idx]!;
+      const invId = String(inv['invoiceId'] ?? `INV-${idx + 1}`);
+      const existing = arMap.get(invId) ?? {};
+      arMap.set(invId, { ...existing, ...inv, invoiceId: invId });
+    }
+    const arInvoices = Array.from(arMap.values());
+
+    const rateMap = new Map<string, Record<string, unknown>>();
+    for (const [key, cell] of resortDb.rateGridCells.entries()) {
+      rateMap.set(key, { ...cell });
+    }
+    for (const cell of synchronizer.state.liveRateCells) {
+      const key = `${String(cell['categoryCode'] ?? 'STD')}:${String(cell['stayDate'] ?? '2026-11-13')}`;
+      const existing = rateMap.get(key) ?? {};
+      rateMap.set(key, { ...existing, ...cell });
+    }
+    const ratePlans = Array.from(rateMap.values());
+
+    const b2bMap = new Map<string, Record<string, unknown>>();
+    for (const [cId, c] of resortDb.b2bContracts.entries()) {
+      b2bMap.set(cId, { ...c, contractId: cId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveContracts.length; idx++) {
+      const c = synchronizer.state.liveContracts[idx]!;
+      const cId = String(c['contractId'] ?? c['contractCode'] ?? `CTR-${idx + 1}`);
+      const existing = b2bMap.get(cId) ?? {};
+      b2bMap.set(cId, { ...existing, ...c, contractId: cId });
+    }
+    const b2bContracts = Array.from(b2bMap.values());
+
+    const crsAllotmentBlocks = [...b2bContracts];
+    const banquetBeoOrders = [...synchronizer.state.liveSweeps];
+    const conciergeValetLogs = [...synchronizer.state.arrivals];
+
+    const cmmsMap = new Map<string, Record<string, unknown>>();
+    for (const [woId, wo] of resortDb.cmmsWorkOrders.entries()) {
+      cmmsMap.set(woId, { ...wo, workOrderId: woId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveWorkOrders.length; idx++) {
+      const wo = synchronizer.state.liveWorkOrders[idx]!;
+      const woId = String(wo['workOrderId'] ?? wo['id'] ?? `WO-${idx + 1}`);
+      const existing = cmmsMap.get(woId) ?? {};
+      cmmsMap.set(woId, { ...existing, ...wo, workOrderId: woId });
+    }
+    const cmmsWorkOrders = Array.from(cmmsMap.values());
+    const preventiveMaintenanceLogs = [...cmmsWorkOrders];
+    const spaBookings = [...spaAppointments];
+
+    const suitesMap = new Map<string, Record<string, unknown>>();
+    for (const [sId, s] of resortDb.aileBanyosuSuites.entries()) {
+      suitesMap.set(sId, { ...s, suiteId: sId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveSuites.length; idx++) {
+      const s = synchronizer.state.liveSuites[idx]!;
+      const sId = String(s['suiteId'] ?? `SUITE-${idx + 1}`);
+      const existing = suitesMap.get(sId) ?? {};
+      suitesMap.set(sId, { ...existing, ...s, suiteId: sId });
+    }
+    const familyBathSuites = Array.from(suitesMap.values());
+
+    const ftrMap = new Map<string, Record<string, unknown>>();
+    for (const [dId, d] of resortDb.ftrDossiers.entries()) {
+      ftrMap.set(dId, { ...d, dossierId: dId });
+    }
+    for (const [dId, d] of synchronizer.state.liveExemptions.entries()) {
+      const existing = ftrMap.get(dId) ?? {};
+      ftrMap.set(dId, { ...existing, ...d, dossierId: dId });
+    }
+    const ftrDossiers = Array.from(ftrMap.values());
+
+    const recreationKidsClubLogs = [...synchronizer.state.liveKidsCustodyRoster];
+
+    const lotsMap = new Map<string, Record<string, unknown>>();
+    for (const [lId, l] of resortDb.wmsStockLots.entries()) {
+      lotsMap.set(lId, { ...l, lotId: lId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveLots.length; idx++) {
+      const l = synchronizer.state.liveLots[idx]!;
+      const lId = String(l['lotId'] ?? `LOT-${idx + 1}`);
+      const existing = lotsMap.get(lId) ?? {};
+      lotsMap.set(lId, { ...existing, ...l, lotId: lId });
+    }
+    const wmsStockLots = Array.from(lotsMap.values());
+
+    const poMap = new Map<string, Record<string, unknown>>();
+    for (const [poId, po] of resortDb.purchaseOrders.entries()) {
+      poMap.set(poId, { ...po, poId });
+    }
+    for (let idx = 0; idx < synchronizer.state.livePurchaseOrders.length; idx++) {
+      const po = synchronizer.state.livePurchaseOrders[idx]!;
+      const poId = String(po['poId'] ?? po['poNumber'] ?? `PO-${idx + 1}`);
+      const existing = poMap.get(poId) ?? {};
+      poMap.set(poId, { ...existing, ...po, poId });
+    }
+    const procurementPurchaseOrders = Array.from(poMap.values());
+
+    const senetMap = new Map<string, Record<string, unknown>>();
+    for (const [sId, s] of resortDb.senetNotes.entries()) {
+      senetMap.set(sId, { ...s, senetId: sId, noteId: sId });
+    }
+    for (const [sId, s] of synchronizer.state.liveSenetNotes.entries()) {
+      const existing = senetMap.get(sId) ?? {};
+      senetMap.set(sId, { ...existing, ...s, senetId: sId, noteId: sId });
+    }
+    const senetNotes = Array.from(senetMap.values());
+
+    const hoaMap = new Map<string, Record<string, unknown>>();
+    for (const [hId, h] of resortDb.hoaAidatLedgers.entries()) {
+      hoaMap.set(hId, { ...h, ledgerId: hId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveHoaLedgers.length; idx++) {
+      const h = synchronizer.state.liveHoaLedgers[idx]!;
+      const hId = String(h['ledgerId'] ?? h['unitId'] ?? `HOA-${idx + 1}`);
+      const existing = hoaMap.get(hId) ?? {};
+      hoaMap.set(hId, { ...existing, ...h, ledgerId: hId });
+    }
+    const aidatAssessments = Array.from(hoaMap.values());
+    const generalAssemblyBallots = [...aidatAssessments];
+
+    const hrMap = new Map<string, Record<string, unknown>>();
+    for (const [eId, e] of resortDb.hrEmployees.entries()) {
+      hrMap.set(eId, { ...e, employeeId: eId });
+    }
+    for (let idx = 0; idx < synchronizer.state.liveClockIns.length; idx++) {
+      const c = synchronizer.state.liveClockIns[idx]!;
+      const eId = String(c['employeeId'] ?? `EMP-${idx + 1}`);
+      const existing = hrMap.get(eId) ?? {};
+      hrMap.set(eId, { ...existing, ...c, employeeId: eId });
+    }
+    const hrShiftsAndPdks = Array.from(hrMap.values());
+
+    const nightAuditDiscrepancies = synchronizer.state.nightAuditDiscrepancies.map((d) => ({ ...d }));
+    const nightAuditDueIns = synchronizer.state.nightAuditDueInNoShows.map((d) => ({ ...d }));
+    const nightAuditDueOuts = synchronizer.state.nightAuditDueOuts.map((d) => ({ ...d }));
+    const nightAuditRateVariances = nightAuditDiscrepancies.filter(
+      (d) => d.discrepancyType === 'RATE_VARIANCE_EXCEPTION',
+    );
+
+    const securityMusterRolls = [
+      ...resortDb.securityGateLogs.map((g) => ({ ...g })),
+      ...synchronizer.state.liveGatePassages.map((g) => ({ ...g })),
+    ];
+
+    const wristbandsList: Array<Record<string, unknown>> = [];
+    for (const [wbId, wb] of synchronizer.state.liveWristbands.entries()) {
+      wristbandsList.push({
+        wristbandId: wbId,
+        balanceTry: wb.balanceMoney.amount.toFixed(2),
+        creditLimitTry: wb.creditLimitMoney.amount.toFixed(2),
+      });
+    }
+
+    const carkTours = [...synchronizer.state.liveCarkTours];
+    const rentalPoolOffsets = [...synchronizer.state.liveRentalPoolOffsets];
+    const makerCheckerProposals = Array.from(
+      synchronizer.state.liveMakerCheckerProposals.values(),
+    );
+    const sweeps = [...synchronizer.state.liveSweeps];
+
     return {
       tenantId: safeTenantId,
       vknId: safeVknId,
@@ -1713,6 +1894,43 @@ export class EdgeHttpRpcGateway {
       devremulkContracts,
       outboxEvents,
       nightAuditRuns,
+      checkedInStays,
+      queueRooms,
+      postedLineItems,
+      folioRoutingRules,
+      depositLedgerEntries,
+      arInvoices,
+      ratePlans,
+      b2bContracts,
+      crsAllotmentBlocks,
+      banquetBeoOrders,
+      conciergeValetLogs,
+      cmmsWorkOrders,
+      preventiveMaintenanceLogs,
+      spaBookings,
+      familyBathSuites,
+      ftrDossiers,
+      recreationKidsClubLogs,
+      wmsStockLots,
+      procurementPurchaseOrders,
+      senetNotes,
+      aidatAssessments,
+      generalAssemblyBallots,
+      hrShiftsAndPdks,
+      nightAuditDiscrepancies,
+      nightAuditDueIns,
+      nightAuditDueOuts,
+      nightAuditRateVariances,
+      securityMusterRolls,
+      businessDate: synchronizer.state.businessDate,
+      auditCompletedCount: synchronizer.state.auditCompletedCount,
+      lastNightAuditClosure: synchronizer.state.lastNightAuditClosure,
+      totalArBalanceTry: synchronizer.state.totalArBalanceMoney.amount.toFixed(2),
+      wristbands: wristbandsList,
+      carkTours,
+      rentalPoolOffsets,
+      makerCheckerProposals,
+      sweeps,
     };
   }
 
@@ -2201,6 +2419,357 @@ export class EdgeHttpRpcGateway {
       if (typeof r['businessDateAfter'] === 'string') {
         synchronizer.state.businessDate = r['businessDateAfter'];
         resortDb.businessDate = r['businessDateAfter'];
+      }
+    }
+
+    // 12–31+: Rehydrate all remaining 31+ operational collections
+    if (typeof envelope.businessDate === 'string' && envelope.businessDate.trim().length > 0) {
+      synchronizer.state.businessDate = envelope.businessDate;
+      resortDb.businessDate = envelope.businessDate;
+    }
+    if (typeof envelope.auditCompletedCount === 'number') {
+      synchronizer.state.auditCompletedCount = envelope.auditCompletedCount;
+    }
+    if (envelope.lastNightAuditClosure !== undefined) {
+      synchronizer.state.lastNightAuditClosure = envelope.lastNightAuditClosure;
+    }
+    if (typeof envelope.totalArBalanceTry === 'string') {
+      synchronizer.state.totalArBalanceMoney = reconstructMoneyValue(envelope.totalArBalanceTry, 'TRY');
+    }
+
+    if (Array.isArray(envelope.queueRooms)) {
+      synchronizer.state.liveQueueCards.clear();
+      for (const rawQ of envelope.queueRooms) {
+        const q = rawQ as Record<string, unknown>;
+        const qId = String(q['queueId'] ?? '');
+        if (!qId) continue;
+        synchronizer.state.liveQueueCards.set(qId, { ...q, queueId: qId });
+        resortDb.queueRoomCards.set(qId, {
+          queueId: qId,
+          reservationId: String(q['reservationId'] ?? 'RES-901'),
+          unitId: String(q['unitId'] ?? q['assignedRoom'] ?? '101'),
+          guestName: String(q['guestName'] ?? 'Guest'),
+          vipTier: String(q['vipTier'] ?? 'REGULAR'),
+          priorityRank: typeof q['priorityRank'] === 'number' ? q['priorityRank'] : 1,
+          hkConditionStatus: ((q['hkConditionStatus'] ?? q['hkCurrentStage'] ?? 'DIRTY') as any),
+          keycardState: ((q['keycardState'] ?? 'HELD_UNTIL_ROOM_READY') as any),
+          status: ((q['status'] ?? 'QUEUED') as any),
+          queuedAt: String(q['queuedAt'] ?? envelope.savedAtIso),
+        });
+      }
+    }
+
+    if (Array.isArray(envelope.postedLineItems) && envelope.postedLineItems.length > 0) {
+      synchronizer.state.livePostedLineItems.length = 0;
+      for (const li of envelope.postedLineItems) {
+        synchronizer.state.livePostedLineItems.push({ ...(li as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.folioRoutingRules)) {
+      synchronizer.state.liveAllocations.length = 0;
+      for (const r of envelope.folioRoutingRules) {
+        synchronizer.state.liveAllocations.push({ ...(r as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.depositLedgerEntries)) {
+      synchronizer.state.liveKurFarkiAdjustments.length = 0;
+      for (const d of envelope.depositLedgerEntries) {
+        synchronizer.state.liveKurFarkiAdjustments.push({ ...(d as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.arInvoices)) {
+      synchronizer.state.liveArInvoices.length = 0;
+      for (const rawInv of envelope.arInvoices) {
+        const inv = rawInv as Record<string, unknown>;
+        synchronizer.state.liveArInvoices.push({ ...inv });
+        const invId = String(inv['invoiceId'] ?? '');
+        if (invId) {
+          resortDb.cityLedgerInvoices.set(invId, {
+            invoiceId: invId,
+            agencyCode: String(inv['agencyCode'] ?? 'AGY-ETS'),
+            agencyName: String(inv['agencyName'] ?? 'ETS Tur'),
+            arBalanceTryString: String(inv['arBalanceTryString'] ?? '0.00'),
+            proformaMatched: Boolean(inv['proformaMatched'] ?? true),
+            quotedNetTryString: String(inv['quotedNetTryString'] ?? '0.00'),
+            invoicedNetTryString: String(inv['invoicedNetTryString'] ?? '0.00'),
+            commercialFxDriftNetTryString: String(inv['commercialFxDriftNetTryString'] ?? '0.00'),
+            accountingKurFarkiNetTryString: String(inv['accountingKurFarkiNetTryString'] ?? '0.00'),
+            logoGlAccountCode: ((inv['logoGlAccountCode'] ?? '601') as any),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.ratePlans)) {
+      synchronizer.state.liveRateCells.length = 0;
+      for (const rawCell of envelope.ratePlans) {
+        const cell = rawCell as Record<string, unknown>;
+        synchronizer.state.liveRateCells.push({ ...cell });
+      }
+    }
+
+    if (Array.isArray(envelope.b2bContracts)) {
+      synchronizer.state.liveContracts.length = 0;
+      for (const rawCtr of envelope.b2bContracts) {
+        const ctr = rawCtr as Record<string, unknown>;
+        synchronizer.state.liveContracts.push({ ...ctr });
+        const cId = String(ctr['contractId'] ?? ctr['contractCode'] ?? '');
+        if (cId) {
+          resortDb.b2bContracts.set(cId, {
+            contractId: cId,
+            agencyName: String(ctr['agencyName'] ?? ctr['agencyCode'] ?? 'ETS Tur'),
+            allotmentRooms: typeof ctr['allotmentRooms'] === 'number' ? ctr['allotmentRooms'] : 30,
+            soldRooms: typeof ctr['soldRooms'] === 'number' ? ctr['soldRooms'] : 20,
+            stopSaleActive: Boolean(ctr['stopSaleActive'] ?? false),
+            proformaMatched: Boolean(ctr['proformaMatched'] ?? true),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.conciergeValetLogs)) {
+      synchronizer.state.arrivals.length = 0;
+      for (const a of envelope.conciergeValetLogs) {
+        synchronizer.state.arrivals.push({ ...(a as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.cmmsWorkOrders)) {
+      synchronizer.state.liveWorkOrders.length = 0;
+      for (const rawWo of envelope.cmmsWorkOrders) {
+        const wo = rawWo as Record<string, unknown>;
+        synchronizer.state.liveWorkOrders.push({ ...wo });
+        const woId = String(wo['workOrderId'] ?? wo['id'] ?? '');
+        if (woId) {
+          resortDb.cmmsWorkOrders.set(woId, {
+            workOrderId: woId,
+            unitId: String(wo['unitId'] ?? wo['linkedRoomId'] ?? '101'),
+            loopId: String(wo['loopId'] ?? 'LOOP-THERMAL-1'),
+            returnTempCelsius: typeof wo['returnTempCelsius'] === 'number' ? wo['returnTempCelsius'] : 55,
+            issueType: String(wo['issueType'] ?? 'HVAC_MAINTENANCE'),
+            status: ((wo['status'] ?? 'OPEN') as any),
+            oooHoldApplied: Boolean(wo['oooHoldApplied'] ?? wo['roomLockedOoo'] ?? false),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.familyBathSuites)) {
+      synchronizer.state.liveSuites.length = 0;
+      for (const rawS of envelope.familyBathSuites) {
+        const s = rawS as Record<string, unknown>;
+        synchronizer.state.liveSuites.push({ ...s });
+        const sId = String(s['suiteId'] ?? '');
+        if (sId) {
+          resortDb.aileBanyosuSuites.set(sId, {
+            suiteId: sId,
+            suiteName: String(s['suiteName'] ?? sId),
+            state: ((s['state'] ?? s['status'] ?? 'VACANT_SANITIZED') as any),
+            lastSanitizedBy: String(s['lastSanitizedBy'] ?? 'SPA-ATT-01'),
+            uvRluReading: typeof s['uvRluReading'] === 'number' ? s['uvRluReading'] : 12,
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.ftrDossiers)) {
+      synchronizer.state.liveExemptions.clear();
+      for (const rawD of envelope.ftrDossiers) {
+        const d = rawD as Record<string, unknown>;
+        const dId = String(d['dossierId'] ?? '');
+        if (!dId) continue;
+        synchronizer.state.liveExemptions.set(dId, { ...d, dossierId: dId });
+        resortDb.ftrDossiers.set(dId, {
+          dossierId: dId,
+          guestName: String(d['guestName'] ?? 'Guest'),
+          passportCountry: String(d['passportCountry'] ?? 'DE'),
+          ministryLicenseVerified: Boolean(d['ministryLicenseVerified'] ?? true),
+          nonResidentVerified: Boolean(d['nonResidentVerified'] ?? true),
+          icd10Code: String(d['icd10Code'] ?? 'M54.5'),
+          prescribedSessions: typeof d['prescribedSessions'] === 'number' ? d['prescribedSessions'] : 10,
+          completedSessions: typeof d['completedSessions'] === 'number' ? d['completedSessions'] : 5,
+          kdvk13lExemptApproved: Boolean(d['kdvk13lExemptApproved'] ?? d['isExempt'] ?? false),
+        });
+      }
+    }
+
+    if (Array.isArray(envelope.recreationKidsClubLogs)) {
+      synchronizer.state.liveKidsCustodyRoster.length = 0;
+      for (const k of envelope.recreationKidsClubLogs) {
+        synchronizer.state.liveKidsCustodyRoster.push({ ...(k as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.wmsStockLots)) {
+      synchronizer.state.liveLots.length = 0;
+      for (const rawL of envelope.wmsStockLots) {
+        const l = rawL as Record<string, unknown>;
+        synchronizer.state.liveLots.push({ ...l });
+        const lId = String(l['lotId'] ?? '');
+        if (lId) {
+          resortDb.wmsStockLots.set(lId, {
+            lotId: lId,
+            skuCode: String(l['skuCode'] ?? 'SKU-001'),
+            itemName: String(l['itemName'] ?? l['skuCode'] ?? 'Item'),
+            expiryDate: String(l['expiryDate'] ?? '2026-12-01'),
+            remainingQtyString: String(l['remainingQtyString'] ?? l['quantityOnHand'] ?? '10'),
+            unitCode: String(l['unitCode'] ?? 'KG'),
+            status: ((l['status'] ?? 'AVAILABLE') as any),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.procurementPurchaseOrders)) {
+      synchronizer.state.livePurchaseOrders.length = 0;
+      for (const rawPo of envelope.procurementPurchaseOrders) {
+        const po = rawPo as Record<string, unknown>;
+        synchronizer.state.livePurchaseOrders.push({ ...po });
+        const poId = String(po['poId'] ?? po['poNumber'] ?? '');
+        if (poId) {
+          resortDb.purchaseOrders.set(poId, {
+            poId,
+            supplierName: String(po['supplierName'] ?? 'Vendor'),
+            orderedQtyString: String(po['orderedQtyString'] ?? '100'),
+            blindReceivedQtyString: String(po['blindReceivedQtyString'] ?? '100'),
+            invoicedQtyString: String(po['invoicedQtyString'] ?? '100'),
+            threeWayMatchStatus: ((po['threeWayMatchStatus'] ?? 'MATCHED') as any),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.senetNotes)) {
+      synchronizer.state.liveSenetNotes.clear();
+      for (const rawS of envelope.senetNotes) {
+        const s = rawS as Record<string, unknown>;
+        const sId = String(s['senetId'] ?? s['noteId'] ?? '');
+        if (!sId) continue;
+        synchronizer.state.liveSenetNotes.set(sId, { ...s, noteId: sId, senetId: sId });
+        resortDb.senetNotes.set(sId, {
+          senetId: sId,
+          contractId: String(s['contractId'] ?? 'DVR-2026-081'),
+          maturityDate: String(s['maturityDate'] ?? '2026-12-15'),
+          nominalAmountTryString: String(s['nominalAmountTryString'] ?? s['noteAmountTry'] ?? '10000.00'),
+          status: ((s['status'] ?? 'IN_VAULT') as any),
+        });
+      }
+    }
+
+    if (Array.isArray(envelope.aidatAssessments)) {
+      synchronizer.state.liveHoaLedgers.length = 0;
+      for (const rawH of envelope.aidatAssessments) {
+        const h = rawH as Record<string, unknown>;
+        synchronizer.state.liveHoaLedgers.push({ ...h });
+        const hId = String(h['ledgerId'] ?? h['unitId'] ?? '');
+        if (hId) {
+          resortDb.hoaAidatLedgers.set(hId, {
+            ledgerId: hId,
+            unitId: String(h['unitId'] ?? '301'),
+            ownerName: String(h['ownerName'] ?? 'Owner'),
+            arsaPayiWeight: typeof h['arsaPayiWeight'] === 'number' ? h['arsaPayiWeight'] : 10,
+            aidatDueTryString: String(h['aidatDueTryString'] ?? '2500.00'),
+            rentalPoolCreditTryString: String(h['rentalPoolCreditTryString'] ?? '0.00'),
+            netPayableTryString: String(h['netPayableTryString'] ?? '2500.00'),
+            ...(typeof h['assemblyVoteCast'] === 'string' ? { assemblyVoteCast: h['assemblyVoteCast'] } : {}),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.hrShiftsAndPdks)) {
+      synchronizer.state.liveClockIns.length = 0;
+      for (const rawHr of envelope.hrShiftsAndPdks) {
+        const hr = rawHr as Record<string, unknown>;
+        synchronizer.state.liveClockIns.push({ ...hr });
+        const eId = String(hr['employeeId'] ?? '');
+        if (eId) {
+          resortDb.hrEmployees.set(eId, {
+            employeeId: eId,
+            fullName: String(hr['fullName'] ?? 'Staff'),
+            departmentName: String(hr['departmentName'] ?? 'Operations'),
+            sgk4aVerified: Boolean(hr['sgk4aVerified'] ?? true),
+            denklestirmeCarryoverHoursString: String(hr['denklestirmeCarryoverHoursString'] ?? '0.00'),
+            clockedInStatus: ((hr['clockedInStatus'] ?? 'CLOCKED_IN') as any),
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.nightAuditDiscrepancies)) {
+      synchronizer.state.nightAuditDiscrepancies.length = 0;
+      for (const d of envelope.nightAuditDiscrepancies) {
+        synchronizer.state.nightAuditDiscrepancies.push({ ...(d as any) });
+      }
+    }
+
+    if (Array.isArray(envelope.nightAuditDueIns)) {
+      synchronizer.state.nightAuditDueInNoShows.length = 0;
+      for (const d of envelope.nightAuditDueIns) {
+        synchronizer.state.nightAuditDueInNoShows.push({ ...(d as any) });
+      }
+    }
+
+    if (Array.isArray(envelope.nightAuditDueOuts)) {
+      synchronizer.state.nightAuditDueOuts.length = 0;
+      for (const d of envelope.nightAuditDueOuts) {
+        synchronizer.state.nightAuditDueOuts.push({ ...(d as any) });
+      }
+    }
+
+    if (Array.isArray(envelope.securityMusterRolls)) {
+      synchronizer.state.liveGatePassages.length = 0;
+      for (const g of envelope.securityMusterRolls) {
+        synchronizer.state.liveGatePassages.push({ ...(g as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.wristbands)) {
+      synchronizer.state.liveWristbands.clear();
+      for (const rawWb of envelope.wristbands) {
+        const wb = rawWb as Record<string, unknown>;
+        const wbId = String(wb['wristbandId'] ?? '');
+        if (!wbId) continue;
+        synchronizer.state.liveWristbands.set(wbId, {
+          wristbandId: wbId,
+          balanceMoney: reconstructMoneyValue(wb['balanceTry'] ?? '0.00', 'TRY'),
+          creditLimitMoney: reconstructMoneyValue(wb['creditLimitTry'] ?? '2000.00', 'TRY'),
+        });
+      }
+    }
+
+    if (Array.isArray(envelope.carkTours)) {
+      synchronizer.state.liveCarkTours.length = 0;
+      for (const t of envelope.carkTours) {
+        synchronizer.state.liveCarkTours.push({ ...(t as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.rentalPoolOffsets)) {
+      synchronizer.state.liveRentalPoolOffsets.length = 0;
+      for (const o of envelope.rentalPoolOffsets) {
+        synchronizer.state.liveRentalPoolOffsets.push({ ...(o as Record<string, unknown>) });
+      }
+    }
+
+    if (Array.isArray(envelope.makerCheckerProposals)) {
+      synchronizer.state.liveMakerCheckerProposals.clear();
+      for (const rawP of envelope.makerCheckerProposals) {
+        const p = rawP as Record<string, unknown>;
+        const pId = String(p['proposalId'] ?? '');
+        if (pId) {
+          synchronizer.state.liveMakerCheckerProposals.set(pId, { ...p });
+        }
+      }
+    }
+
+    if (Array.isArray(envelope.sweeps)) {
+      synchronizer.state.liveSweeps.length = 0;
+      for (const sw of envelope.sweeps) {
+        synchronizer.state.liveSweeps.push({ ...(sw as Record<string, unknown>) });
       }
     }
 
@@ -4483,6 +5052,13 @@ export class EdgeHttpRpcGateway {
         };
         this.sseHub.publish('god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
         this.sseHub.publish('all', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'hardware.kaleEncodeAndTap',
+          );
+        }
 
         return {
           status: 200,
@@ -4533,6 +5109,13 @@ export class EdgeHttpRpcGateway {
 
         this.sseHub.publish('god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
         this.sseHub.publish('all', 'HIL_GMP3_CHECK_SETTLED', settlement);
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'hardware.gmp3SettleCheck',
+          );
+        }
 
         return {
           status: 200,
@@ -4564,6 +5147,13 @@ export class EdgeHttpRpcGateway {
           decision: pipelineResult.runbookResult.decision,
           overallStatus: pipelineResult.runbookResult.overallStatus,
         });
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            effectiveTenantId,
+            '9990001111',
+            'cutover.runElektraPipeline',
+          );
+        }
 
         return {
           status: 200,
@@ -5160,6 +5750,14 @@ export class EdgeHttpRpcGateway {
               : {},
         } as Omit<OfflineHlcMutationItem, 'status' | 'mutationId'> & { mutationId?: string });
 
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            tenantId ?? 'default-tenant',
+            '9990001111',
+            'offline.enqueue',
+          );
+        }
+
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -5174,6 +5772,14 @@ export class EdgeHttpRpcGateway {
         const result = controller.drainAndReconcileOfflineQueue(cloudConcurrentMutations);
         this.wanPartitionActive = false;
 
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            tenantId ?? 'default-tenant',
+            '9990001111',
+            'offline.syncQueue',
+          );
+        }
+
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -5187,6 +5793,14 @@ export class EdgeHttpRpcGateway {
         const operatorId =
           typeof body['operatorActorId'] === 'string' ? body['operatorActorId'] : actor.id;
         const result = controller.resolveConflictManually(conflictId, operatorId);
+
+        if (this.autoWriteThroughPostgres) {
+          this.scheduleAsyncTenantWriteThrough(
+            tenantId ?? 'default-tenant',
+            '9990001111',
+            'offline.resolveConflict',
+          );
+        }
 
         return {
           status: 200,
@@ -6307,7 +6921,7 @@ export class EdgeHttpRpcGateway {
         ? String((req.body as Record<string, unknown>).tenantId)
         : (inputData && typeof inputData === 'object' && 'tenantId' in inputData
             ? String((inputData as Record<string, unknown>).tenantId)
-            : 'TENANT-NARVEN-01'));
+            : 'default-tenant'));
 
     // Pre-evaluate policy engine for RBAC / ABAC / Maker-Checker
     const canDecision = can(actor, permissionKey, scopeContext);
@@ -6506,7 +7120,10 @@ export class EdgeHttpRpcGateway {
     let viewIndex: number | undefined;
     let viewName: string | undefined;
     let businessDate: string | undefined;
-    let tenantId = 'tenant-resort-01';
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      'default-tenant';
     let sellerVknId: string | undefined;
 
     if (typeof bodyFilter.tenantId === 'string') tenantId = bodyFilter.tenantId;
@@ -7509,6 +8126,20 @@ export class EdgeHttpRpcGateway {
         sagaResult,
       });
 
+      const sagaTenantId =
+        req.headers['x-tenant-id'] ??
+        req.headers['X-Tenant-Id'] ??
+        (typeof rawInput.tenantId === 'string' && rawInput.tenantId.trim().length > 0
+          ? rawInput.tenantId.trim()
+          : 'default-tenant');
+      if (this.autoWriteThroughPostgres) {
+        this.scheduleAsyncTenantWriteThrough(
+          sagaTenantId,
+          targetVkn ?? '9990001111',
+          `sagas.${normalizedName}`,
+        );
+      }
+
       return {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -7542,11 +8173,25 @@ export class EdgeHttpRpcGateway {
 
     const body = (req.body as Record<string, unknown>) ?? {};
     const targetVkn = (body.sellerVknId as string) ?? (body.vknId as string);
+    const workflowTenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body.tenantId === 'string' && body.tenantId.trim().length > 0
+        ? body.tenantId.trim()
+        : 'default-tenant');
     const checkErr = this.checkActorPermissions(
       actor,
       targetVkn,
     );
     if (checkErr) return checkErr;
+
+    if (this.autoWriteThroughPostgres && req.method === 'POST') {
+      this.scheduleAsyncTenantWriteThrough(
+        workflowTenantId,
+        targetVkn ?? '9990001111',
+        `workflows.${workflowName}`,
+      );
+    }
 
     switch (workflowName) {
       // -----------------------------------------------------------------------

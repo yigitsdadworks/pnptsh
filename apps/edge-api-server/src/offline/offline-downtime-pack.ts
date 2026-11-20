@@ -74,6 +74,71 @@ function deriveKey(passphraseKeyHex: string): Buffer {
   return crypto.createHash('sha256').update(passphraseKeyHex, 'utf8').digest();
 }
 
+function parseHlcTuple(hlc: string): {
+  wallTimeMs: number;
+  logicalCounter: number;
+  nodeId: string;
+} {
+  const trimmed = hlc.trim();
+  const isoMatch = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)-([0-9a-fA-F]+)-(.+)$/,
+  );
+  if (isoMatch) {
+    const wallTimeMs = Date.parse(isoMatch[1]!);
+    const counterStr = isoMatch[2]!;
+    const logicalCounter = /^[0-9]+$/.test(counterStr)
+      ? parseInt(counterStr, 10)
+      : parseInt(counterStr, 16);
+    return {
+      wallTimeMs: Number.isNaN(wallTimeMs) ? 0 : wallTimeMs,
+      logicalCounter: Number.isNaN(logicalCounter) ? 0 : logicalCounter,
+      nodeId: isoMatch[3]!,
+    };
+  }
+
+  const parts = trimmed.split('-');
+  if (parts.length >= 3) {
+    const maybeMs = Number(parts[0]);
+    if (!Number.isNaN(maybeMs) && parts[0]!.length >= 10) {
+      const counterStr = parts[1]!;
+      const logicalCounter = /^[0-9]+$/.test(counterStr)
+        ? parseInt(counterStr, 10)
+        : parseInt(counterStr, 16);
+      return {
+        wallTimeMs: maybeMs,
+        logicalCounter: Number.isNaN(logicalCounter) ? 0 : logicalCounter,
+        nodeId: parts.slice(2).join('-'),
+      };
+    }
+  }
+
+  const fallbackMs = Date.parse(trimmed);
+  return {
+    wallTimeMs: Number.isNaN(fallbackMs) ? 0 : fallbackMs,
+    logicalCounter: 0,
+    nodeId: trimmed,
+  };
+}
+
+/**
+ * Compares two HLC strings numerically by (wallTimeMs, logicalCounter, nodeId).
+ */
+export function compareHlcStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  const pa = parseHlcTuple(a);
+  const pb = parseHlcTuple(b);
+  if (pa.wallTimeMs !== pb.wallTimeMs) {
+    return pa.wallTimeMs < pb.wallTimeMs ? -1 : 1;
+  }
+  if (pa.logicalCounter !== pb.logicalCounter) {
+    return pa.logicalCounter < pb.logicalCounter ? -1 : 1;
+  }
+  if (pa.nodeId !== pb.nodeId) {
+    return pa.nodeId < pb.nodeId ? -1 : 1;
+  }
+  return a < b ? -1 : 1;
+}
+
 export class OfflineDowntimePackEngine {
   /**
    * Generates an AES-256-GCM encrypted snapshot pack containing operational resort data
@@ -197,76 +262,91 @@ export class OfflineDowntimePackEngine {
     }
 
     for (const entityId of allEntityIds) {
-      const edgeList = edgeMutations.filter((m) => m.entityId === entityId);
-      const cloudList = cloudMutations.filter((m) => m.entityId === entityId);
+      const entityEdgeAll = edgeMutations.filter((m) => m.entityId === entityId);
+      const entityCloudAll = cloudMutations.filter((m) => m.entityId === entityId);
 
-      // No conflict if mutation exists only on one side
-      if (edgeList.length === 0) {
-        mergedByEntity.set(entityId, [...cloudList]);
-        continue;
+      const mutationTypes = new Set<
+        'FINANCIAL_POSTING' | 'INVENTORY_LOCK' | 'PROFILE_PREFERENCE'
+      >();
+      for (const em of entityEdgeAll) mutationTypes.add(em.mutationType);
+      for (const cm of entityCloudAll) mutationTypes.add(cm.mutationType);
+
+      const resolvedForEntity: T[] = [];
+
+      for (const mutationType of mutationTypes) {
+        const edgeList = entityEdgeAll.filter((m) => m.mutationType === mutationType);
+        const cloudList = entityCloudAll.filter((m) => m.mutationType === mutationType);
+
+        // No conflict for this (entityId, mutationType) group if mutation exists only on one side
+        if (edgeList.length === 0) {
+          resolvedForEntity.push(...cloudList);
+          continue;
+        }
+        if (cloudList.length === 0) {
+          resolvedForEntity.push(...edgeList);
+          continue;
+        }
+
+        // Conflict detected for this (entityId, mutationType) group!
+        if (mutationType === 'FINANCIAL_POSTING') {
+          // Double-entry ledger postings are commutative and immutable: never overwrite, append both
+          const combined = [...edgeList, ...cloudList].sort((a, b) =>
+            compareHlcStrings(a.hlcTimestamp, b.hlcTimestamp),
+          );
+          const first = combined[0];
+          if (!first) continue;
+
+          resolvedForEntity.push(...combined);
+
+          const winningHlc = combined.reduce(
+            (max, item) =>
+              compareHlcStrings(item.hlcTimestamp, max) > 0 ? item.hlcTimestamp : max,
+            first.hlcTimestamp,
+          );
+
+          conflictsDetected.push({
+            entityId,
+            resolution: 'APPEND_BOTH_LEDGER_ENTRIES',
+            winningHlc,
+          });
+        } else if (mutationType === 'INVENTORY_LOCK') {
+          // Physical room key lease granted at edge terminal takes precedence over remote cloud lock
+          const firstEdge = edgeList[0];
+          if (!firstEdge) continue;
+
+          resolvedForEntity.push(...edgeList);
+
+          const winningHlc = edgeList.reduce(
+            (max, item) =>
+              compareHlcStrings(item.hlcTimestamp, max) > 0 ? item.hlcTimestamp : max,
+            firstEdge.hlcTimestamp,
+          );
+
+          conflictsDetected.push({
+            entityId,
+            resolution: 'EDGE_LEASE_WINS_OR_MANUAL_QUEUE',
+            winningHlc,
+          });
+        } else {
+          // Profile preferences and generic mutations resolve deterministically via numeric HLC Last-Write-Wins
+          const combined = [...edgeList, ...cloudList].sort((a, b) =>
+            compareHlcStrings(b.hlcTimestamp, a.hlcTimestamp),
+          );
+          const winner = combined[0];
+          if (!winner) continue;
+
+          resolvedForEntity.push(winner);
+
+          conflictsDetected.push({
+            entityId,
+            resolution: 'LWW_BY_HLC',
+            winningHlc: winner.hlcTimestamp,
+          });
+        }
       }
-      if (cloudList.length === 0) {
-        mergedByEntity.set(entityId, [...edgeList]);
-        continue;
-      }
 
-      // Conflict detected! Evaluate domain-specific resolution rules:
-      const sample = edgeList[0] ?? cloudList[0];
-      if (!sample) continue;
-      const mutationType = sample.mutationType;
-
-      if (mutationType === 'FINANCIAL_POSTING') {
-        // Double-entry ledger postings are commutative and immutable: never overwrite, append both
-        const combined = [...edgeList, ...cloudList].sort((a, b) =>
-          a.hlcTimestamp.localeCompare(b.hlcTimestamp),
-        );
-        const first = combined[0];
-        if (!first) continue;
-
-        mergedByEntity.set(entityId, combined);
-
-        const winningHlc = combined.reduce(
-          (max, item) => (item.hlcTimestamp.localeCompare(max) > 0 ? item.hlcTimestamp : max),
-          first.hlcTimestamp,
-        );
-
-        conflictsDetected.push({
-          entityId,
-          resolution: 'APPEND_BOTH_LEDGER_ENTRIES',
-          winningHlc,
-        });
-      } else if (mutationType === 'INVENTORY_LOCK') {
-        // Physical room key lease granted at edge terminal takes precedence over remote cloud lock
-        const firstEdge = edgeList[0];
-        if (!firstEdge) continue;
-
-        mergedByEntity.set(entityId, [...edgeList]);
-
-        const winningHlc = edgeList.reduce(
-          (max, item) => (item.hlcTimestamp.localeCompare(max) > 0 ? item.hlcTimestamp : max),
-          firstEdge.hlcTimestamp,
-        );
-
-        conflictsDetected.push({
-          entityId,
-          resolution: 'EDGE_LEASE_WINS_OR_MANUAL_QUEUE',
-          winningHlc,
-        });
-      } else {
-        // Profile preferences and generic mutations resolve deterministically via lexicographic HLC Last-Write-Wins
-        const combined = [...edgeList, ...cloudList].sort((a, b) =>
-          b.hlcTimestamp.localeCompare(a.hlcTimestamp),
-        );
-        const winner = combined[0];
-        if (!winner) continue;
-
-        mergedByEntity.set(entityId, [winner]);
-
-        conflictsDetected.push({
-          entityId,
-          resolution: 'LWW_BY_HLC',
-          winningHlc: winner.hlcTimestamp,
-        });
+      if (resolvedForEntity.length > 0) {
+        mergedByEntity.set(entityId, resolvedForEntity);
       }
     }
 

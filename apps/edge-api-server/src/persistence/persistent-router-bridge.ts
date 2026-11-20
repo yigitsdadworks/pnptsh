@@ -1874,7 +1874,14 @@ export async function executePersistentRouterRpc<
       }
     : undefined;
 
-  const rawResponse = await executeEdgeRpcCall<TInput, TData>(request, storeOptions);
+  const rawResponse = await executeEdgeRpcCall<TInput, TData>(
+    {
+      ...request,
+      rpcId,
+      tenantId: request.tenantId,
+    },
+    storeOptions,
+  );
 
   if (!rawResponse.success) {
     return {
@@ -1951,10 +1958,11 @@ export async function executePersistentRouterRpc<
           callType: 'MUTATION',
           actor: request.actor,
           scopeContext: request.scopeContext ?? { vknId: effectiveVknId },
+          tenantId: request.tenantId,
         },
         (request.input as Record<string, unknown>) ?? {},
         (rawResponse.data as Record<string, unknown>) !== undefined
-          ? JSON.parse(JSON.stringify(rawResponse.data))
+          ? (rawResponse.data as Record<string, unknown>)
           : {},
       );
     } catch {

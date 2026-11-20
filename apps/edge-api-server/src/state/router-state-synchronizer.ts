@@ -434,6 +434,9 @@ export class TenantLiveRouterState {
 
   // 27. cmmsAndLegionella
   readonly liveWorkOrders: Array<Record<string, unknown>> = [];
+  get liveCmmsTickets(): Array<Record<string, unknown>> {
+    return this.liveWorkOrders;
+  }
 
   // 28. securityGateAnprMuster
   readonly liveGatePassages: Array<Record<string, unknown>> = [];
@@ -976,6 +979,7 @@ export class TenantLiveRouterState {
 export class StatefulRouterSynchronizer {
   readonly tenantId: string;
   readonly state: TenantLiveRouterState;
+  private readonly executedRpcIds = new Set<string>();
 
   constructor(tenantId: string) {
     this.tenantId = tenantId;
@@ -987,6 +991,7 @@ export class StatefulRouterSynchronizer {
   }
 
   reset(): void {
+    this.executedRpcIds.clear();
     const newState = new TenantLiveRouterState(this.tenantId);
     Object.assign(this.state, newState);
   }
@@ -1001,9 +1006,24 @@ export class StatefulRouterSynchronizer {
     baseResponse: Record<string, unknown>,
   ): Record<string, unknown> {
     const canonicalProc = PROCEDURE_CANONICAL_MAP[ctx.procedure] ?? ctx.procedure;
-    const isMutation = ctx.callType === 'MUTATION' || CANONICAL_MUTATIONS.has(canonicalProc) || CANONICAL_MUTATIONS.has(ctx.procedure);
+    const isMutation =
+      ctx.callType === 'MUTATION' ||
+      CANONICAL_MUTATIONS.has(canonicalProc) ||
+      CANONICAL_MUTATIONS.has(ctx.procedure);
 
     if (isMutation) {
+      if (ctx.rpcId && this.executedRpcIds.has(ctx.rpcId)) {
+        baseResponse['liveStateRevision'] = this.state.liveStateRevision;
+        if (baseResponse['domainResult'] && typeof baseResponse['domainResult'] === 'object') {
+          const dResult = baseResponse['domainResult'] as Record<string, unknown>;
+          dResult['liveStateRevision'] = this.state.liveStateRevision;
+        }
+        return baseResponse;
+      }
+      if (ctx.rpcId) {
+        this.executedRpcIds.add(ctx.rpcId);
+      }
+
       this.state.liveStateRevision += 1;
       this.applyMutation(ctx.router, canonicalProc, input, baseResponse, ctx.procedure);
       const resortDb = getLinkedStatefulResortDb(this.tenantId);
@@ -4421,6 +4441,8 @@ export function getTenantLiveRouterState(
 
 export const getTenantRouterState = getTenantLiveRouterState;
 
+let syncRpcCounter = 0;
+
 /**
  * Direct execution helper for stateful multi-tenant procedures.
  */
@@ -4437,7 +4459,7 @@ export function synchronizeStatefulRouterProcedure(
     CANONICAL_MUTATIONS.has(canonicalProc) ||
     CANONICAL_MUTATIONS.has(procedure);
   const ctx: RpcExecutionContext = {
-    rpcId: `sync_${Date.now()}`,
+    rpcId: `sync_${Date.now()}_${++syncRpcCounter}`,
     router: router as CanonicalDomainRouterKey,
     procedure,
     callType: isMutation ? 'MUTATION' : 'QUERY',
@@ -4449,6 +4471,7 @@ export function synchronizeStatefulRouterProcedure(
       allowedVknIds: ['*'],
     },
     scopeContext: { vknId: tenantId },
+    tenantId,
   };
   return synchronizer.synchronizeExecution(ctx, input, baselineOutput);
 }

@@ -115,6 +115,7 @@ export interface RpcExecutionContext {
   readonly callType: RpcCallType;
   readonly actor: ActorContext;
   readonly scopeContext?: PolicyEvaluationContext | undefined;
+  readonly tenantId?: string | undefined;
 }
 
 export interface AuditTrailEventRecord {
@@ -1157,9 +1158,10 @@ export class DomainRouterEngine {
 
     const tenantId =
       request.tenantId ??
+      ((request.actor as unknown as Record<string, unknown> | undefined)?.['tenantId'] as string | undefined) ??
       ((request.input as Record<string, unknown> | undefined)?.['tenantId'] as string | undefined) ??
-      request.scopeContext?.vknId ??
-      'default';
+      ((request.scopeContext as Record<string, unknown> | undefined)?.['tenantId'] as string | undefined) ??
+      'default-tenant';
 
     const idempotencyScope: IdempotencyScope = {
       tenantId,
@@ -1231,6 +1233,7 @@ export class DomainRouterEngine {
       callType: request.callType,
       actor: request.actor,
       scopeContext: request.scopeContext,
+      tenantId,
     };
 
     const handler =
