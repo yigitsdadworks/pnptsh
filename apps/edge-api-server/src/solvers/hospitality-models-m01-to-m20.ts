@@ -4,6 +4,8 @@
 // =============================================================================
 
 import { Money } from '@panoptesh/kernel';
+import { getDefaultStatefulResortDb } from '../state/stateful-resort-database.js';
+import { getTenantRouterState } from '../state/router-state-synchronizer.js';
 
 export type ModelId =
   | 'M01'
@@ -1826,6 +1828,7 @@ export interface NightlySweepContext {
     readonly timestamp?: string | number;
   }>;
   readonly frontierPriorBundle?: Record<string, unknown>;
+  readonly tenantId?: string;
   readonly executeAll20Models?: boolean;
   readonly all20Inputs?: All20ModelsExecutionInput;
 }
@@ -2028,10 +2031,88 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
     }
   }
 
-  // Optional: run full 20 models suite if requested
+  // Execute full 20 models suite by default (hydrated from live tenant StatefulResortDatabase & RouterStateSynchronizer)
   let all20Report: All20ModelsExecutionReport | undefined;
-  if (context.executeAll20Models || context.all20Inputs) {
-    all20Report = executeAll20HospitalityModels(context.all20Inputs);
+  if (context.executeAll20Models !== false) {
+    const tenantId = context.tenantId ?? context.propertyId ?? 'default-tenant';
+    const db = getDefaultStatefulResortDb(tenantId);
+    const sync = getTenantRouterState(tenantId);
+
+    const liveUnits = Array.from(db.units.values());
+    const liveWmsLots = Array.from(db.wmsStockLots.values()).sort((a, b) =>
+      String(a.expiryDate).localeCompare(String(b.expiryDate)),
+    );
+    const primaryFefoLot = liveWmsLots[0];
+
+    const hydratedInputs: All20ModelsExecutionInput = {
+      ...context.all20Inputs,
+      m03: {
+        physicalCapacity: Math.max(100, liveUnits.length * 20),
+        ...context.all20Inputs?.m03,
+      },
+      ...(context.opcTours && context.opcTours.length > 0 && !context.all20Inputs?.m05
+        ? {
+            m05: {
+              tours: context.opcTours.map((t) => ({
+                tourId: t.tourId,
+                primaryRepId: t.primaryRepId,
+                carkSequenceNo: t.carkSequenceNo,
+                guestPartySize: t.guestPartySize ?? 3,
+                ...(t.attemptedPrimaryRepOverride
+                  ? { attemptedPrimaryRepOverride: t.attemptedPrimaryRepOverride }
+                  : {}),
+              })),
+            },
+          }
+        : {}),
+      ...(primaryFefoLot && !context.all20Inputs?.m08
+        ? {
+            m08: {
+              lotNumber: primaryFefoLot.lotId,
+              itemDescription: primaryFefoLot.skuCode,
+            },
+          }
+        : {}),
+      ...(context.spaSlots && context.spaSlots.length > 0 && !context.all20Inputs?.m09
+        ? {
+            m09: {
+              idleSlots: context.spaSlots.map((s) => ({
+                slotId: s.slotId,
+                cabinId: s.facilityId,
+                gapMinutes: s.gapMinutes,
+                startTime: '14:30',
+              })),
+              candidateGuests: context.spaSlots.map((s) => ({
+                guestId: s.guestId,
+                iysStatus: s.iysStatus,
+                spaAffinityScore: 0.85,
+              })),
+            },
+          }
+        : {}),
+      ...(liveUnits.length > 0 && !context.all20Inputs?.m15
+        ? {
+            m15: {
+              units: liveUnits.map((u, idx) => ({
+                unitId: u.unitId,
+                categoryCode: u.categoryCode,
+                floor: (idx % 3) + 1,
+                effortCredits: u.role === 'PARENT' ? 2.5 : 1.0,
+              })),
+              maidCount: Math.max(2, Math.min(6, sync.liveWorkBoard.length || 3)),
+            },
+          }
+        : {}),
+      ...(context.engineeringTickets && context.engineeringTickets.length > 0 && !context.all20Inputs?.m20
+        ? {
+            m20: {
+              tickets: context.engineeringTickets,
+            },
+          }
+        : {}),
+    };
+
+    all20Report = executeAll20HospitalityModels(hydratedInputs);
   }
 
   return {
@@ -2048,3 +2129,5 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
     ...(all20Report ? { all20ModelsReport: all20Report } : {}),
   };
 }
+
+export const runNightlyBatchIntelligenceSweep = runNightlyAiLayer2Sweep;

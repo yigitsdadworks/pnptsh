@@ -2149,12 +2149,6 @@ const CanonicalScreenFooter: FC<{
   liveState?: PortalLiveStateViewModel | undefined;
 }> = ({ departmentNumber, screenCode, liveState: _liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <div
-      data-testid="dept-reference-spec-drawer"
-      className="dept-reference-spec-drawer text-xs text-slate-400"
-    >
-      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
-    </div>
     <Dept17To20InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGridDept17To20 screenCode={screenCode} />
   </footer>
@@ -3887,20 +3881,102 @@ export const Sec06IncidentReportCctvAndTutanakDrawer: FC = () => {
   );
 };
 
-// 28. MED-01: Ministry of Health FTR Balneotherapy, Peloid Mud Cure & Resort Infirmary (Revir) Console (WORKSPACE)
+// 28. MED-01: Resort Infirmary (Revir) Triage, Physician Consultation & Narcotics Safe (WORKSPACE)
 export const Med01InfirmaryTriageAndNarcoticsSafeScreen: FC = () => {
   return (
     <div data-testid="screen-MED-01" className="dept-screen-wrapper">
       <CanonicalScreenHeader
         screenCode="MED-01"
-        screenTitle="Ministry of Health FTR Balneotherapy, Peloid Mud Cure & Resort Infirmary (Revir) First-Aid Log"
+        screenTitle="Resort Infirmary (Revir) Triage, Physician Consultation & Narcotics Safe"
         departmentNumber={19}
-        departmentName="Medical Spa, FTR Balneotherapy & Resort Infirmary (Sağlık Turizmi & Revir)"
-        competitorBenchmark="MoH HBYS HL7/FHIR Bridge & Standalone Infirmary Logs"
+        departmentName="Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir)"
+        competitorBenchmark="Standalone clinic logs / MoH HBYS HL7/FHIR Bridge"
         formFactor="WORKSPACE"
-        targetRoles="FTR Specialist Physician, Physiotherapist, Infirmary Nurse, On-Call Doctor"
-        operationalSummary="Ministry of Health (Sağlık Bakanlığı) FTR Balneotherapy, Peloid Mud Cure (42°C) & Hydrotherapy Prescription Tracking (KDVK Art. 13/l Code 325) with HBYS HL7/FHIR Bridge and secondary Revir first-aid drawer."
+        targetRoles="Resort Physician, Nurse, Lifeguard Lead, FTR Specialist"
+        operationalSummary="First-aid triage, physician consultation log, chlorine/slip incident linking to SEC-06, controlled narcotics double-lock safe register, and cross-department FTR KDVK 13/l referral bridge."
       />
+
+      {/* Primary Dept 19 Resort Infirmary (Revir) Triage, Incident Linking & Double-Lock Narcotics Safe Ledger */}
+      <section
+        data-testid="med-01-revir-triage-and-narcotics-safe"
+        className="p-4 bg-slate-800 rounded border border-slate-700 space-y-4 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700">
+          <div>
+            <h3 className="text-sm font-bold text-slate-100">
+              Resort Infirmary (Revir) First-Aid Triage, Chlorine/Slip Incident Linking &amp; Narcotics Double-Lock Safe
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              Dept 19 Revir Clinical Log · Linked to SEC-06 Legal Tutanak &amp; SPA-08 Pool Telemetry
+            </p>
+          </div>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-700">
+            Narcotics Safe: DUAL-CUSTODY SEALED
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="font-semibold text-slate-200">Active Infirmary Triage &amp; Physician Consultations</div>
+            <table className="w-full text-left text-[11px] text-slate-300">
+              <thead>
+                <tr className="border-b border-slate-700 text-slate-400">
+                  <th className="py-1">Case ID</th>
+                  <th className="py-1">Patient / Room</th>
+                  <th className="py-1">Incident / Triage</th>
+                  <th className="py-1">SEC-06 Link</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                <tr>
+                  <td className="py-1.5 font-mono font-bold text-slate-100">REV-2026-101</td>
+                  <td className="py-1.5">Hans Gruber (Rm 304)</td>
+                  <td className="py-1.5">Thermal Pool Deck Slip &amp; Ankle Sprain</td>
+                  <td className="py-1.5 font-mono text-amber-300">SEC06-TUT-882</td>
+                </tr>
+                <tr>
+                  <td className="py-1.5 font-mono font-bold text-slate-100">REV-2026-102</td>
+                  <td className="py-1.5">Fatima Al-Mansoor (Villa 201)</td>
+                  <td className="py-1.5">Hypotension Post-Balneotherapy (41°C)</td>
+                  <td className="py-1.5 font-mono text-emerald-400">SPA08-LOG-19</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
+            <div className="font-semibold text-slate-200">Controlled Narcotics &amp; Emergency Ampoule Double-Lock Safe</div>
+            <table className="w-full text-left text-[11px] text-slate-300">
+              <thead>
+                <tr className="border-b border-slate-700 text-slate-400">
+                  <th className="py-1">Vault Item</th>
+                  <th className="py-1">Seal / Count</th>
+                  <th className="py-1">Custodians</th>
+                  <th className="py-1">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                <tr>
+                  <td className="py-1.5 font-semibold">Epinephrine / Diazepam Kit A</td>
+                  <td className="py-1.5 font-mono text-emerald-400">12 / 12 Ampoules</td>
+                  <td className="py-1.5">Dr. K. Demir + Nurse S. Kaya</td>
+                  <td className="py-1.5">
+                    <button
+                      type="button"
+                      data-action="audit-revir-narcotics-safe"
+                      data-screen-code="MED-01"
+                      className="px-2 py-0.5 rounded btn btn-primary text-slate-100 text-[10px]"
+                    >
+                      Verify Dual-Lock Count
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <MedicalFtrAndHealthTourismScreen liveState={activeDept17To20LiveState} />
       <CanonicalScreenFooter departmentNumber={19} screenCode="MED-01" />
     </div>
@@ -3985,7 +4061,7 @@ export const Web02PromoCodeAndB2BExtranetDrawer: FC = () => {
     <div data-testid="screen-WEB-02" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
       <CanonicalScreenHeader
         screenCode="WEB-02"
-        screenTitle="B2B Tour Operator & Travel Agency Extranet Portal (= SLS-03)"
+        screenTitle="B2B Tour Operator & Travel Agency Extranet Portal (= SLS-03) & Promo Campaign Ledger"
         departmentNumber={20}
         departmentName="Commercial Marketing, Loyalty, Direct Digital Commerce & Property IT Operations"
         competitorBenchmark="Sejour / Paximum B2B Portal"
@@ -4015,6 +4091,43 @@ export const Web02PromoCodeAndB2BExtranetDrawer: FC = () => {
           <div className="text-2xl font-bold text-slate-100 mt-1">72.4% Pickup</div>
           <div className="text-xs text-slate-400 mt-1">Release Period: 7 Days</div>
         </div>
+      </div>
+
+      {/* Live B2B Tour Operator Extranet Allotment Contracts & Stop-Sale Matrix */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3" data-testid="web-02-b2b-allotment-contracts">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-200">
+            B2B Tour Operator Extranet Allotment Contracts (PMS-14B) &amp; Proforma Status
+          </h3>
+          <button
+            type="button"
+            data-action="sync-b2b-allotment-contract"
+            data-screen-code="WEB-02"
+            className="px-3 py-1 rounded btn btn-primary text-slate-100 text-xs font-semibold"
+          >
+            Update B2B Allotment &amp; Promo Code
+          </button>
+        </div>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Agency Code</th>
+              <th className="py-2">Contracted Allotment</th>
+              <th className="py-2">Release Window</th>
+              <th className="py-2">Active SPO / Tariff</th>
+              <th className="py-2">Stop-Sale Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-mono font-bold text-slate-200">TUI_GLOBAL / ETS_TUR</td>
+              <td className="py-2 font-mono">45 / 60 Rooms Picked Up</td>
+              <td className="py-2 font-mono">D-7 Auto-Release</td>
+              <td className="py-2 font-mono text-emerald-400">SPO-EB-2026 (15% Early Bird)</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">OPEN_FOR_SALE</span></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
@@ -4058,13 +4171,13 @@ export const Web02PromoCodeAndB2BExtranetDrawer: FC = () => {
   );
 };
 
-// 31. WEB-03: Abandoned Cart Recovery & Pay-by-Link Drawer (DRAWER)
+// 31. WEB-03: PCO Congress & Wedding Rooming-List Portal & Abandoned Cart Pay-by-Link Drawer (DRAWER)
 export const Web03AbandonedCartAndPayByLinkDrawer: FC = () => {
   return (
     <div data-testid="screen-WEB-03" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
       <CanonicalScreenHeader
         screenCode="WEB-03"
-        screenTitle="PCO Congress & Wedding Organizer Rooming-List Portal"
+        screenTitle="PCO Congress & Wedding Organizer Rooming-List Portal & Pay-by-Link Studio"
         departmentNumber={20}
         departmentName="Commercial Marketing, Loyalty, Direct Digital Commerce & Property IT Operations"
         competitorBenchmark="Passkey / Opera *Group Web*"
@@ -4097,33 +4210,48 @@ export const Web03AbandonedCartAndPayByLinkDrawer: FC = () => {
       </div>
 
       <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-200">Pay-by-Link Generator & Automated Recovery Follow-Up</h3>
+        <h3 className="text-sm font-semibold text-slate-200">Pay-by-Link Generator &amp; PCO Congress/Wedding Rooming-List Upload</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
             <span className="font-bold text-slate-200">Generate Instant Pay-by-Link (3D-Secure)</span>
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <span className="text-slate-400">Guest / PCO Name:</span>
-                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200" defaultValue="Dr. Klaus Weber (MICE)" />
+                <input name="pblGuestName" className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200" defaultValue="Dr. Klaus Weber (MICE)" />
               </div>
               <div>
                 <span className="text-slate-400">Amount (TRY):</span>
-                <input className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200 font-mono" defaultValue="18,500.00 TRY" />
+                <input name="pblAmountTry" className="w-full mt-1 p-1.5 bg-slate-800 rounded border border-slate-700 text-slate-200 font-mono" defaultValue="18,500.00 TRY" />
               </div>
             </div>
             <div className="text-slate-400">Token Link: <code className="text-slate-300">https://pay.panoptesh.com/pbl/77a1...9841</code></div>
-            <button className="px-3 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]">
-              Send via WhatsApp & SMS
+            <button
+              type="button"
+              data-action="generate-pay-by-link"
+              data-screen-code="WEB-03"
+              className="px-3 py-1 btn btn-primary text-slate-100 rounded font-semibold text-[11px]"
+            >
+              Send via WhatsApp &amp; SMS
             </button>
           </div>
 
-          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2">
-            <span className="font-bold text-slate-200">PCO Rooming-List Excel Upload Parser</span>
+          <div className="p-3 bg-slate-900 rounded border border-slate-700 space-y-2" data-testid="web-03-pco-rooming-list-table">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-200">PCO Congress / Wedding Rooming-List Upload Table</span>
+              <button
+                type="button"
+                data-action="upload-pco-rooming-list"
+                data-screen-code="WEB-03"
+                className="px-2.5 py-0.5 rounded btn btn-primary text-slate-100 text-[10px] font-semibold"
+              >
+                Commit Rooming List
+              </button>
+            </div>
             <div className="p-2 bg-slate-800 rounded border border-slate-700 text-slate-300">
               <div className="text-slate-400">Event Block:</div>
-              <div className="font-semibold text-slate-100">National Orthopedic & Balneology Congress 2026</div>
+              <div className="font-semibold text-slate-100">National Orthopedic &amp; Balneology Congress 2026</div>
               <div className="text-slate-400 mt-1">Block Status: 120 / 140 Rooms Confirmed</div>
-              <div className="text-emerald-400 mt-0.5 font-semibold">✓ ICAO MRZ & TCKK Verification Pre-Validated</div>
+              <div className="text-emerald-400 mt-0.5 font-semibold">✓ ICAO MRZ &amp; TCKK Verification Pre-Validated</div>
             </div>
           </div>
         </div>
@@ -4221,7 +4349,7 @@ export const Mkt01CdpSegmentationAndRfmCampaignScreen: FC = () => {
   );
 };
 
-// 33. MKT-02: İYS Commercial Consent Sync & Broadcast Studio (WORKSPACE)
+// 33. MKT-02: Repeat-Guest Loyalty, Tier Recognition & İYS Consent Sync Studio (WORKSPACE)
 export const Mkt02IysConsentSyncAndBroadcastScreen: FC = () => {
   return (
     <div data-testid="screen-MKT-02" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
@@ -4233,30 +4361,59 @@ export const Mkt02IysConsentSyncAndBroadcastScreen: FC = () => {
         competitorBenchmark="Zinrelo / Opera *Loyalty*"
         formFactor="WORKSPACE"
         targetRoles="CRM Mgr, GRM, Receptionist"
-        operationalSummary="Turkish İYS (İleti Yönetim Sistemi) statutory consent bridge, omnichannel broadcast engine (WhatsApp/SMS/Email), and automatic suppression list guard."
+        operationalSummary="Multi-tier repeat-guest loyalty recognition (Silver / Gold / Thermal Ambassador), automatic VIP welcome amenity & room upgrade rules, and Turkish İYS (İleti Yönetim Sistemi) statutory consent sync."
       />
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">İYS Registered Brand</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">İYS #884920</div>
-          <div className="text-xs text-slate-400 mt-1">Panoptesh Termal Otelcilik</div>
+          <div className="text-xs text-slate-400 uppercase font-semibold">Active Loyalty Members</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">18,640 Members</div>
+          <div className="text-xs text-slate-400 mt-1">Silver / Gold / Ambassador</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Verified Opt-Ins</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">24,120 Approvals</div>
-          <div className="text-xs text-slate-400 mt-1">SMS: 21.8k | Email: 23.4k</div>
+          <div className="text-xs text-slate-400 uppercase font-semibold">İYS Registered Brand</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">İYS #884920</div>
+          <div className="text-xs text-slate-400 mt-1">24,120 Approvals (Verified Opt-Ins)</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Statutory Fine Risk</div>
           <div className="text-2xl font-bold text-slate-100 mt-1">0.00 TRY Risk</div>
-          <div className="text-xs text-slate-400 mt-1">100% Fail-Closed Guard</div>
+          <div className="text-xs text-slate-400 mt-1">100% Fail-Closed İYS Guard</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Last İYS Sync Batch</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">04:00 TRT</div>
-          <div className="text-xs text-slate-400 mt-1">0 Conflicts Detected</div>
+          <div className="text-xs text-slate-400 uppercase font-semibold">Repeat Stay Share</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">41.2% Repeaters</div>
+          <div className="text-xs text-slate-400 mt-1">Auto-Amenity Triggered</div>
         </div>
+      </div>
+
+      {/* Repeat-Guest Loyalty Tier Recognition & Benefits Ledger */}
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3" data-testid="mkt-02-loyalty-tier-ledger">
+        <h3 className="text-sm font-semibold text-slate-200">Repeat-Guest Loyalty Tier Recognition, Benefits &amp; İYS Consent Ledger</h3>
+        <table className="w-full text-left text-xs text-slate-300">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400">
+              <th className="py-2">Loyalty Tier</th>
+              <th className="py-2">Qualification Threshold</th>
+              <th className="py-2">Entitled In-Stay Benefits</th>
+              <th className="py-2">İYS Consent Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-700/50">
+            <tr>
+              <td className="py-2 font-bold text-amber-300">THERMAL_AMBASSADOR (VIP-1)</td>
+              <td className="py-2 font-mono">10+ Stays or Deeded Owner</td>
+              <td className="py-2">Complimentary Aile Banyosu + Late Checkout 16:00 + Fruit/Wine</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">İYS_OPT_IN_VERIFIED</span></td>
+            </tr>
+            <tr>
+              <td className="py-2 font-bold text-slate-200">GOLD_REPEATER (VIP-2)</td>
+              <td className="py-2 font-mono">4..9 Stays / 30+ Nights</td>
+              <td className="py-2">15% Thermal Spa Discount + Priority Room Upgrade</td>
+              <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">İYS_OPT_IN_VERIFIED</span></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
@@ -4462,10 +4619,11 @@ export function renderDept17To20Screen(
   activeDept17To20LiveState = liveState;
 
   try {
+    let baseVNode: VNode | null = null;
     // Operational Reports: All 32 Report Families (RPT-01..RPT-32 & RPT-STUDIO)
     if (/^RPT-(0[1-9]|[12][0-9]|3[0-2]|STUDIO)$/.test(norm)) {
       const rptSpec = getRptFamilySpecialization(norm);
-      return (
+      baseVNode = (
         <div data-testid={`screen-${norm}`} className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
           <CanonicalScreenHeader
             screenCode={norm}
@@ -4482,73 +4640,69 @@ export function renderDept17To20Screen(
       );
     }
 
-    switch (norm) {
+    if (!baseVNode) {
+      switch (norm) {
       // Dept 17: Human Resources (HR), Workforce Planning, Timekeeping (Puantaj) & Staff Housing (Lojman) (12 screens)
-      case 'HR-01': return <Hr01ShiftRosterAndSgkScreen />;
-      case 'HR-02': return <Hr02DenklestirmeHourBankScreen />;
-      case 'HR-03A': return <Hr03APayrollPuantajAndLogoExportScreen />;
-      case 'HR-03B': return <Hr03BSalaryAdvanceAndGarnishmentDrawer />;
-      case 'HR-09': return <Hr09SeasonalRecruitmentAndAtsScreen />;
-      case 'HR-10': return <Hr10PersonnelFileZimmetAndShuttleDrawer />;
-      case 'HR-11': return <Hr11LeaveSickReportAndCafeteriaDrawer />;
-      case 'HR-04': return <Hr04StaffDormitoryAndBedMatrixScreen />;
-      case 'HR-05': return <Hr05OccupationalHealthSafetyIsgScreen />;
-      case 'HR-07': return <Hr07TipPoolAndCommissionStudioScreen />;
-      case 'HR-12': return <Hr12DisciplinaryTutanakAndClearanceDrawer />;
-      case 'HR-08': return <Hr08LaborProductivityAndClearanceDrawer />;
+      case 'HR-01': baseVNode = <Hr01ShiftRosterAndSgkScreen />; break;
+      case 'HR-02': baseVNode = <Hr02DenklestirmeHourBankScreen />; break;
+      case 'HR-03A': baseVNode = <Hr03APayrollPuantajAndLogoExportScreen />; break;
+      case 'HR-03B': baseVNode = <Hr03BSalaryAdvanceAndGarnishmentDrawer />; break;
+      case 'HR-09': baseVNode = <Hr09SeasonalRecruitmentAndAtsScreen />; break;
+      case 'HR-10': baseVNode = <Hr10PersonnelFileZimmetAndShuttleDrawer />; break;
+      case 'HR-11': baseVNode = <Hr11LeaveSickReportAndCafeteriaDrawer />; break;
+      case 'HR-04': baseVNode = <Hr04StaffDormitoryAndBedMatrixScreen />; break;
+      case 'HR-05': baseVNode = <Hr05OccupationalHealthSafetyIsgScreen />; break;
+      case 'HR-07': baseVNode = <Hr07TipPoolAndCommissionStudioScreen />; break;
+      case 'HR-12': baseVNode = <Hr12DisciplinaryTutanakAndClearanceDrawer />; break;
+      case 'HR-08': baseVNode = <Hr08LaborProductivityAndClearanceDrawer />; break;
 
       // Dept 18: Guest, Member & Property Owner Self-Service Digital Channels (9 screens + OWN-* aliases)
-      case 'APP-01': return <App01ResortHomeAndPreArrivalScreen />;
-      case 'APP-02': return <App02BleRoomKeyAndPreCheckInScreen />;
-      case 'APP-03': return <App03ThermalSpaAndSlotBookerScreen />;
+      case 'APP-01': baseVNode = <App01ResortHomeAndPreArrivalScreen />; break;
+      case 'APP-02': baseVNode = <App02BleRoomKeyAndPreCheckInScreen />; break;
+      case 'APP-03': baseVNode = <App03ThermalSpaAndSlotBookerScreen />; break;
       case 'APP-04':
       case 'OWN-01':
       case 'OWN-02':
       case 'OWN-03':
-      case 'OWN-04': {
-        const node = <App04DevremulkOwnerSelfServiceScreen />;
-        return norm === 'APP-04'
-          ? node
-          : { ...node, props: { ...node.props, 'data-testid': `screen-${norm}` } };
-      }
-      case 'APP-05': return <App05SubFacilityBookingAndFolioCheckoutScreen />;
-      case 'APP-06': return <App06InRoomDiningAndOwnerAidatScreen />;
-      case 'APP-08': return <App08ExpressCheckOutAndConciergeDrawer />;
-      case 'CMS-01': return <Cms01MultilingualGuestAppAndIptvScreen />;
-      case 'KSK-01': return <Ksk01LobbyKioskAndKeycardDispenserDrawer />;
+      case 'OWN-04':
+        baseVNode = <App04DevremulkOwnerSelfServiceScreen />;
+        break;
+      case 'APP-05': baseVNode = <App05SubFacilityBookingAndFolioCheckoutScreen />; break;
+      case 'APP-06': baseVNode = <App06InRoomDiningAndOwnerAidatScreen />; break;
+      case 'APP-08': baseVNode = <App08ExpressCheckOutAndConciergeDrawer />; break;
+      case 'CMS-01': baseVNode = <Cms01MultilingualGuestAppAndIptvScreen />; break;
+      case 'KSK-01': baseVNode = <Ksk01LobbyKioskAndKeycardDispenserDrawer />; break;
 
       // Dept 19: Security, Life Safety, Gate Control & Resort Infirmary (Güvenlik & Revir) (7 screens)
       case 'SEC-01':
       case 'SEC-01A':
-        return <Sec01MainGateAnprAndIncidentScreen screenCode={norm} />;
-      case 'SEC-02': return <Sec02ContractorGateCustodyAndPatrolDrawer />;
-      case 'SEC-03': return <Sec03GuardPatrolAndPerimeterTourScreen />;
-      case 'SEC-04': return <Sec04KaleKilitDoorLockAuditAndKeyDrawer />;
-      case 'SEC-05': return <Sec05EmergencyEvacuationAndMusterScreen />;
-      case 'SEC-06': return <Sec06IncidentReportCctvAndTutanakDrawer />;
-      case 'MED-01': return <Med01InfirmaryTriageAndNarcoticsSafeScreen />;
+        baseVNode = <Sec01MainGateAnprAndIncidentScreen screenCode={norm} />;
+        break;
+      case 'SEC-02': baseVNode = <Sec02ContractorGateCustodyAndPatrolDrawer />; break;
+      case 'SEC-03': baseVNode = <Sec03GuardPatrolAndPerimeterTourScreen />; break;
+      case 'SEC-04': baseVNode = <Sec04KaleKilitDoorLockAuditAndKeyDrawer />; break;
+      case 'SEC-05': baseVNode = <Sec05EmergencyEvacuationAndMusterScreen />; break;
+      case 'SEC-06': baseVNode = <Sec06IncidentReportCctvAndTutanakDrawer />; break;
+      case 'MED-01': baseVNode = <Med01InfirmaryTriageAndNarcoticsSafeScreen />; break;
 
       // Dept 20: Commercial Marketing, Loyalty, Direct Digital Commerce & Property IT Operations (7 screens + CRM-* aliases)
-      case 'WEB-01': return <Web01DirectBookingEngineAndCheckoutScreen />;
-      case 'WEB-02': return <Web02PromoCodeAndB2BExtranetDrawer />;
-      case 'WEB-03': return <Web03AbandonedCartAndPayByLinkDrawer />;
+      case 'WEB-01': baseVNode = <Web01DirectBookingEngineAndCheckoutScreen />; break;
+      case 'WEB-02': baseVNode = <Web02PromoCodeAndB2BExtranetDrawer />; break;
+      case 'WEB-03': baseVNode = <Web03AbandonedCartAndPayByLinkDrawer />; break;
       case 'MKT-01':
       case 'CRM-01':
       case 'CRM-02':
       case 'CRM-03':
-      case 'CRM-04': {
-        const node = <Mkt01CdpSegmentationAndRfmCampaignScreen />;
-        return norm === 'MKT-01'
-          ? node
-          : { ...node, props: { ...node.props, 'data-testid': `screen-${norm}` } };
-      }
-      case 'MKT-02': return <Mkt02IysConsentSyncAndBroadcastScreen />;
-      case 'MKT-03': return <Mkt03MultiTierLoyaltyAndGiftCardScreen />;
-      case 'MKT-04': return <Mkt04HotspotLaw5651AndUpsellScreen />;
+      case 'CRM-04':
+        baseVNode = <Mkt01CdpSegmentationAndRfmCampaignScreen />;
+        break;
+      case 'MKT-02': baseVNode = <Mkt02IysConsentSyncAndBroadcastScreen />; break;
+      case 'MKT-03': baseVNode = <Mkt03MultiTierLoyaltyAndGiftCardScreen />; break;
+      case 'MKT-04': baseVNode = <Mkt04HotspotLaw5651AndUpsellScreen />; break;
 
       // Cross-department fallback for PMS-05A to ensure primary live domain grid renders if requested
       case 'PMS-05A':
-        return (
+        baseVNode = (
           <div data-testid="screen-PMS-05A" className="dept-screen-wrapper">
             <CanonicalScreenHeader
               screenCode="PMS-05A"
@@ -4563,10 +4717,46 @@ export function renderDept17To20Screen(
             <CanonicalScreenFooter departmentNumber={5} screenCode="PMS-05A" liveState={liveState} />
           </div>
         );
+        break;
 
       default:
         return null;
+      }
     }
+
+    if (!baseVNode) return null;
+
+    const headerChild = baseVNode.children[0];
+    const hasFooter = baseVNode.children.length >= 2;
+    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const middleChildren = hasFooter
+      ? baseVNode.children.slice(1, -1)
+      : baseVNode.children.slice(1);
+    const referenceSpecDrawer = (
+      <details
+        open
+        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
+        data-testid="dept-reference-spec-drawer"
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
+          Reference Templates &amp; Field Specifications ({norm})
+        </summary>
+        <div className="mt-3 space-y-4">{middleChildren}</div>
+      </details>
+    );
+
+    return {
+      ...baseVNode,
+      props: {
+        ...baseVNode.props,
+        'data-testid': `screen-${norm}`,
+      },
+      children: headerChild
+        ? footerChild
+          ? [headerChild, footerChild, referenceSpecDrawer]
+          : [headerChild, referenceSpecDrawer]
+        : [referenceSpecDrawer],
+    };
   } finally {
     activeDept17To20LiveState = prevLiveState;
   }

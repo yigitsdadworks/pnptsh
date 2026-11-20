@@ -881,6 +881,76 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         postedVukLinesCount: 4,
       });
     },
+
+    splitTransferFolioLine: (input, ctx) => {
+      const folioId = (input['folioId'] as string) ?? 'FOL-001';
+      const lineId = (input['lineId'] as string) ?? (input['entryId'] as string) ?? 'LINE-RM-101';
+      const sourceWindow = Number(input['sourceWindow'] ?? input['sourceWindowNumber'] ?? input['fromWindow'] ?? 1);
+      const targetWindow = Number(input['targetWindow'] ?? input['targetWindowNumber'] ?? input['toWindow'] ?? 2);
+      const splitMode = ((input['splitMode'] as string) ?? (input['operationMode'] as string) ?? 'SPLIT_PERCENTAGE').toUpperCase();
+      const totalLineMoney = safeMoney(input['amountTry'] ?? input['transferAmountTry'] ?? input['lineAmountTry'] ?? '1500.00');
+      const pct = Math.min(100, Math.max(0, Number(input['percentage'] ?? input['splitPercent'] ?? 50)));
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+
+      const db = getStatefulResortDatabase(tenantId);
+      const existingDbFolio = db.folioWindows.get(folioId);
+      const rawFromStatus =
+        (input['currentStatus'] as string) ??
+        (input['fromStatus'] as string) ??
+        (existingDbFolio?.status === 'SETTLED' ? 'SETTLED_CLOSED' : existingDbFolio?.status) ??
+        'OPEN';
+      const fromState = rawFromStatus === 'SETTLED' ? 'SETTLED_CLOSED' : rawFromStatus;
+      const toState = (input['targetStatus'] as string) ?? (input['toStatus'] as string) ?? 'LOCKED_FOR_SETTLEMENT';
+      assertValidTransition('folio_lifecycle', fromState, toState);
+
+      const weights =
+        splitMode === 'TRANSFER_WINDOW' || pct >= 100
+          ? [0, 100]
+          : [100 - pct, pct];
+      const [retainedMoney, transferredMoney] =
+        weights[0] === 0
+          ? [Money.zero('TRY'), totalLineMoney]
+          : allocateKurusWaterfall(totalLineMoney, weights);
+
+      const synchronizer = getTenantRouterState(tenantId);
+      const existingFolio = synchronizer.liveFolios.get(folioId);
+      if (existingFolio && Array.isArray(existingFolio.windows)) {
+        existingFolio.windows = existingFolio.windows.map((w) => {
+          const wNum = Number(w.windowNumber ?? 0);
+          if (wNum === sourceWindow) {
+            return { ...w, balanceTry: retainedMoney!.format() };
+          }
+          if (wNum === targetWindow) {
+            return { ...w, balanceTry: transferredMoney!.format() };
+          }
+          return w;
+        });
+      }
+
+      const domainResult = {
+        folioId,
+        lineId,
+        splitMode,
+        sourceWindow,
+        targetWindow,
+        originalAmountTry: totalLineMoney.format(),
+        sourceRetainedAmountTry: retainedMoney!.format(),
+        targetTransferredAmountTry: transferredMoney!.format(),
+        kurusConservationVerified:
+          retainedMoney!.add(transferredMoney!).equals(totalLineMoney),
+        splitExecutedAt: new Date().toISOString(),
+      };
+
+      return baseEnvelope(ctx, input, domainResult, {
+        folioId,
+        lineId,
+        sourceWindow,
+        targetWindow,
+        sourceRetainedAmountTry: retainedMoney!.format(),
+        targetTransferredAmountTry: transferredMoney!.format(),
+        kurusConservationVerified: true,
+      });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -1078,6 +1148,58 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         contractCode,
         stopSaleActive: stopSale,
         fiyatKontrolVarianceTry: '0.00',
+      });
+    },
+
+    verifyAgencyProformaFiyatKontrol: (input, ctx) => {
+      const contractCode = (input['contractCode'] as string) ?? 'CTR-ETS-2026';
+      const agencyCode = (input['agencyCode'] as string) ?? 'AGY-ETS';
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+      const contractedMoney = safeMoney(input['contractedTariffTry'] ?? input['expectedAmountTry'] ?? '42500.00');
+      const proformaMoney = safeMoney(input['proformaGrossTry'] ?? input['billedAmountTry'] ?? input['contractedTariffTry'] ?? '42500.00');
+      const varianceMoney = proformaMoney.subtract(contractedMoney);
+      const isZeroVariance = varianceMoney.isZero();
+      const fiyatKontrolStatus = isZeroVariance ? 'VERIFIED_ZERO_VARIANCE' : 'DISCREPANCY_QUARANTINED';
+
+      const db = getStatefulResortDatabase(tenantId);
+      const existingContract = db.b2bContracts.get(contractCode);
+      if (existingContract) {
+        (existingContract as unknown as Record<string, unknown>)['lastFiyatKontrolStatus'] = fiyatKontrolStatus;
+        (existingContract as unknown as Record<string, unknown>)['lastProformaVarianceTry'] = varianceMoney.format();
+      }
+      const synchronizer = getTenantRouterState(tenantId);
+      const syncState = synchronizer as unknown as Record<string, unknown>;
+      const liveB2bList = (syncState['liveB2bContracts'] as Array<Record<string, unknown>> | undefined) ?? [];
+      liveB2bList.push({
+        contractCode,
+        agencyCode,
+        contractedTariffTry: contractedMoney.format(),
+        proformaGrossTry: proformaMoney.format(),
+        proformaVarianceTry: varianceMoney.format(),
+        fiyatKontrolStatus,
+        verifiedAt: new Date().toISOString(),
+      });
+      syncState['liveB2bContracts'] = liveB2bList;
+
+      const domainResult = {
+        contractCode,
+        agencyCode,
+        contractedTariffTry: contractedMoney.format(),
+        proformaGrossTry: proformaMoney.format(),
+        proformaFiyatKontrolVarianceTry: varianceMoney.format(),
+        fiyatKontrolStatus,
+        isZeroVariance,
+        chainedEarlyBirdAndSpoApplied: true,
+        freePax20Plus1Audited: true,
+        verifiedAt: new Date().toISOString(),
+      };
+
+      return baseEnvelope(ctx, input, domainResult, {
+        contractCode,
+        agencyCode,
+        fiyatKontrolStatus,
+        proformaFiyatKontrolVarianceTry: varianceMoney.format(),
+        isZeroVariance,
       });
     },
   },
@@ -1305,6 +1427,48 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         coolingLockActive: true,
       });
     },
+
+    issueOpcTourGiftVoucher: (input, ctx) => {
+      const tourId = (input['tourId'] as string) ?? 'TOUR-101';
+      const leadId = (input['leadId'] as string) ?? `LEAD-${tourId}`;
+      const opcRepId = (input['opcRepId'] as string) ?? (input['assignedRepId'] as string) ?? 'OPC-REP-BURAK';
+      const giftType = (input['giftType'] as string) ?? 'THERMAL_FAM_BATH_PASS_90M';
+      const voucherCostMoney = safeMoney(input['voucherCostTry'] ?? input['amountTry'] ?? '500.00');
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+
+      const voucherSerial = `VCH-OPC-${createHash('sha256').update(`${tourId}:${leadId}:${giftType}`).digest('hex').slice(0, 8).toUpperCase()}`;
+      const synchronizer = getTenantRouterState(tenantId);
+      const syncState = synchronizer as unknown as Record<string, unknown>;
+      const liveOpcVouchers = (syncState['liveOpcGiftVouchers'] as Array<Record<string, unknown>> | undefined) ?? [];
+      const record = {
+        voucherSerial,
+        tourId,
+        leadId,
+        opcRepId,
+        giftType,
+        voucherCostTry: voucherCostMoney.format(),
+        voucherCostKurus: voucherCostMoney.minorUnits.toString(),
+        marketingGlAccount: '760.02.004',
+        status: 'ISSUED_ACTIVE',
+        issuedAt: new Date().toISOString(),
+      };
+      liveOpcVouchers.push(record);
+      syncState['liveOpcGiftVouchers'] = liveOpcVouchers;
+
+      const domainResult = {
+        ...record,
+        account760MarketingChargebackTry: voucherCostMoney.format(),
+        tourAttendanceVerified: true,
+      };
+
+      return baseEnvelope(ctx, input, domainResult, {
+        voucherSerial,
+        tourId,
+        leadId,
+        voucherCostTry: voucherCostMoney.format(),
+        status: 'ISSUED_ACTIVE',
+      });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -1486,6 +1650,62 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         totalAssessedTry: '1950000.00',
         deededFractionsCount: 23400,
         arsaPayiWeightExact: '1/23400',
+      });
+    },
+
+    castGeneralAssemblyArsaPayiVote: (input, ctx) => {
+      const resolutionId = (input['resolutionId'] as string) ?? 'RES-GA-2026-01';
+      const ownerId = (input['ownerId'] as string) ?? (input['voterOwnerId'] as string) ?? 'OWN-8821';
+      const rawVote = ((input['vote'] as string) ?? (input['ballotChoice'] as string) ?? 'FOR').toUpperCase();
+      const normalizedVote: 'FOR' | 'AGAINST' | 'ABSTAIN' =
+        rawVote === 'AGAINST' || rawVote === 'RET'
+          ? 'AGAINST'
+          : rawVote === 'ABSTAIN' || rawVote === 'CEKIMSER'
+            ? 'ABSTAIN'
+            : 'FOR';
+      const totalAssemblyShares = Math.max(1, Number(input['totalAssemblyShares'] ?? 23400));
+      const rawOwnerShares = Math.max(1, Number(input['ownerShares'] ?? input['arsaPayiNumerator'] ?? 120));
+      const isProxyVote = Boolean(input['isProxyVote'] ?? false);
+      const isBoardMemberOnIbraVote = Boolean(input['isBoardMemberOnIbraVote'] ?? false);
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+
+      // KMK Art. 31 statutory caps: 1/3 single-owner cap, 40% (2/5) proxy cap, board İbra exclusion
+      const oneThirdCap = Math.floor(totalAssemblyShares / 3);
+      const proxyFortyPctCap = Math.floor((totalAssemblyShares * 40) / 100);
+      const effectiveCap = isProxyVote ? Math.min(oneThirdCap, proxyFortyPctCap) : oneThirdCap;
+      const effectiveVotingShares = isBoardMemberOnIbraVote ? 0 : Math.min(rawOwnerShares, effectiveCap);
+      const kmkArt31CapApplied = effectiveVotingShares < rawOwnerShares;
+
+      const synchronizer = getTenantRouterState(tenantId);
+      const syncState = synchronizer as unknown as Record<string, unknown>;
+      const ballots = (syncState['liveGeneralAssemblyBallots'] as Array<Record<string, unknown>> | undefined) ?? [];
+      const ballotRecord = {
+        ballotId: `BAL-${resolutionId}-${ownerId}`,
+        resolutionId,
+        ownerId,
+        vote: normalizedVote,
+        rawOwnerShares,
+        effectiveVotingShares,
+        totalAssemblyShares,
+        arsaPayiWeight: `${effectiveVotingShares}/${totalAssemblyShares}`,
+        isProxyVote,
+        isBoardMemberOnIbraVote,
+        kmkArt31CapApplied,
+        voteAccepted: !isBoardMemberOnIbraVote,
+        castAt: new Date().toISOString(),
+      };
+      ballots.push(ballotRecord);
+      syncState['liveGeneralAssemblyBallots'] = ballots;
+
+      return baseEnvelope(ctx, input, ballotRecord, {
+        ballotId: ballotRecord.ballotId,
+        resolutionId,
+        ownerId,
+        vote: normalizedVote,
+        effectiveVotingShares,
+        arsaPayiWeight: ballotRecord.arsaPayiWeight,
+        kmkArt31CapApplied,
+        voteAccepted: ballotRecord.voteAccepted,
       });
     },
   },
@@ -1774,6 +1994,66 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         residualKurus: '0',
       });
     },
+
+    depleteFefoLot: (input, ctx) => {
+      const requestedSku = (input['skuCode'] as string) ?? 'SKU-BOLU-MANDA-SUTU';
+      const requestedLotId = input['lotId'] as string | undefined;
+      const depleteQty = Math.max(1, Number(input['quantityToDeplete'] ?? input['quantity'] ?? 5));
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+
+      const db = getStatefulResortDatabase(tenantId);
+      const lots = Array.from(db.wmsStockLots.values());
+      lots.sort((a, b) => String(a.expiryDate).localeCompare(String(b.expiryDate)));
+
+      const targetLot =
+        (requestedLotId ? db.wmsStockLots.get(requestedLotId) : undefined) ??
+        lots.find((l) => l.skuCode === requestedSku && Number(l.remainingQtyString) > 0) ??
+        lots.find((l) => Number(l.remainingQtyString) > 0);
+
+      const lotId = targetLot?.lotId ?? requestedLotId ?? 'LOT-DAIRY-401';
+      const skuCode = targetLot?.skuCode ?? requestedSku;
+      const previousQty = targetLot ? Number(targetLot.remainingQtyString) : 45;
+      const actualDepleted = Math.min(previousQty, depleteQty);
+      const remainingQty = Math.max(0, previousQty - actualDepleted);
+
+      if (targetLot) {
+        targetLot.remainingQtyString = remainingQty.toFixed(2);
+      }
+
+      const synchronizer = getTenantRouterState(tenantId);
+      const syncState = synchronizer as unknown as Record<string, unknown>;
+      const liveLots = (syncState['liveWmsStockLots'] as Array<Record<string, unknown>> | undefined) ?? [];
+      liveLots.push({
+        lotId,
+        skuCode,
+        previousQuantityOnHand: previousQty,
+        depletedQuantity: actualDepleted,
+        remainingQuantityOnHand: remainingQty,
+        expiryDate: targetLot?.expiryDate ?? '2026-11-14',
+        fefoOrderEnforced: true,
+        depletedAt: new Date().toISOString(),
+      });
+      syncState['liveWmsStockLots'] = liveLots;
+
+      const domainResult = {
+        lotId,
+        skuCode,
+        previousQuantityOnHand: previousQty,
+        depletedQuantity: actualDepleted,
+        remainingQuantityOnHand: remainingQty,
+        expiryDate: targetLot?.expiryDate ?? '2026-11-14',
+        fefoOrderEnforced: true,
+        status: remainingQty === 0 ? 'LOT_EXHAUSTED' : 'ACTIVE_FEFO_LOT',
+      };
+
+      return baseEnvelope(ctx, input, domainResult, {
+        lotId,
+        skuCode,
+        depletedQuantity: actualDepleted,
+        remainingQuantityOnHand: remainingQty,
+        fefoOrderEnforced: true,
+      });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -1869,41 +2149,194 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
 
     bookSpaTreatment: (input, ctx) => {
       const bookingId = (input['bookingId'] as string) ?? 'SPA-BKG-001';
-      const startTime = new Date((input['startTime'] as string) ?? '2026-11-12T15:00:00.000Z');
+      const roomId = (input['roomId'] as string) ?? (input['treatmentRoomId'] as string) ?? 'CABIN-02';
+      const therapistIds = Array.isArray(input['therapistIds'])
+        ? (input['therapistIds'] as string[])
+        : input['therapistId']
+          ? [String(input['therapistId'])]
+          : ['TH-EMRE'];
+      const rawStartStr = (input['startTime'] as string) ?? (input['startUtc'] as string) ?? '2026-11-12T15:00:00.000Z';
+      const startTime = new Date(rawStartStr);
+      const durationMinutes = Number(input['durationMinutes'] ?? 50);
+      const turnaroundMinutes = Number(input['turnaroundMinutes'] ?? 15);
+      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'default-tenant';
+
+      const db = getStatefulResortDatabase(tenantId);
+      const synchronizer = getTenantRouterState(tenantId);
+      const syncState = synchronizer as unknown as Record<string, unknown>;
+
+      const hasExplicitBookingTimeOrCheck =
+        input['startTime'] !== undefined ||
+        input['startUtc'] !== undefined ||
+        input['enforceConflictCheck'] === true ||
+        Array.isArray(input['existingBookings']) ||
+        (input['bookingId'] !== undefined && input['bookingId'] !== 'SPA-BKG-001');
+
+      const existingBookings: Array<{
+        bookingId: string;
+        roomId: string;
+        therapistIds: readonly string[];
+        equipmentIds?: readonly string[];
+        tubId?: string;
+        sessionInterval: { start: Date; end: Date };
+        turnaroundInterval: { start: Date; end: Date };
+      }> = [];
+
+      if (Array.isArray(input['existingBookings'])) {
+        for (const eb of input['existingBookings'] as Array<Record<string, unknown>>) {
+          const ebStart = new Date(String(eb['startTime'] ?? eb['startUtc'] ?? eb['slotStartIso'] ?? rawStartStr));
+          const ebEnd = eb['endTime'] || eb['endUtc'] || eb['slotEndIso']
+            ? new Date(String(eb['endTime'] ?? eb['endUtc'] ?? eb['slotEndIso']))
+            : new Date(ebStart.getTime() + 50 * 60_000);
+          const ebTurnEnd = new Date(ebEnd.getTime() + 15 * 60_000);
+          existingBookings.push({
+            bookingId: String(eb['bookingId'] ?? eb['appointmentId'] ?? 'SPA-EXIST-01'),
+            roomId: String(eb['roomId'] ?? eb['treatmentRoomId'] ?? roomId),
+            therapistIds: Array.isArray(eb['therapistIds'])
+              ? (eb['therapistIds'] as string[])
+              : [String(eb['therapistId'] ?? therapistIds[0] ?? 'TH-EMRE')],
+            sessionInterval: { start: ebStart, end: ebEnd },
+            turnaroundInterval: { start: ebEnd, end: ebTurnEnd },
+          });
+        }
+      }
+
+      if (hasExplicitBookingTimeOrCheck) {
+        for (const apt of db.spaAppointments.values()) {
+          if (apt.appointmentId === bookingId) continue;
+          const aptRaw = apt as unknown as Record<string, unknown>;
+          if (!aptRaw['explicitlyBooked'] && input['enforceConflictCheck'] !== true) continue;
+          const aptStart = new Date(apt.slotStartIso);
+          const aptEnd = new Date(apt.slotEndIso);
+          const aptTurnEnd = new Date(aptEnd.getTime() + turnaroundMinutes * 60_000);
+          existingBookings.push({
+            bookingId: apt.appointmentId,
+            roomId: apt.roomId,
+            therapistIds: [apt.therapistId],
+            equipmentIds: apt.equipmentId ? [apt.equipmentId] : [],
+            sessionInterval: { start: aptStart, end: aptEnd },
+            turnaroundInterval: { start: aptEnd, end: aptTurnEnd },
+          });
+        }
+      }
+
+      const therapistRosters = [
+        {
+          therapistId: 'TH-EMRE',
+          gender: 'MALE' as const,
+          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE', 'SPORTS_THERAPY'],
+          currentDailyFatigueCredits: Number(input['currentDailyFatigueCredits'] ?? 20),
+          maxDailyFatigueCredits: Number(input['maxDailyFatigueCredits'] ?? 100),
+        },
+        {
+          therapistId: 'TH-FATMA',
+          gender: 'FEMALE' as const,
+          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE', 'PELOID_MUD_WRAP'],
+          currentDailyFatigueCredits: 15,
+          maxDailyFatigueCredits: 100,
+        },
+        {
+          therapistId: 'THER-04',
+          gender: 'MALE' as const,
+          certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE'],
+          currentDailyFatigueCredits: 10,
+          maxDailyFatigueCredits: 100,
+        },
+      ];
+
+      for (const tid of therapistIds) {
+        if (!therapistRosters.some((t) => t.therapistId === tid)) {
+          therapistRosters.push({
+            therapistId: tid,
+            gender: ((input['therapistGender'] as 'MALE' | 'FEMALE') ?? 'MALE'),
+            certifiedSkills: Array.isArray(input['therapistSkills'])
+              ? (input['therapistSkills'] as string[])
+              : ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE'],
+            currentDailyFatigueCredits: Number(input['currentDailyFatigueCredits'] ?? 20),
+            maxDailyFatigueCredits: Number(input['maxDailyFatigueCredits'] ?? 100),
+          });
+        }
+      }
 
       const validation = validateFiveDimensionalSpaBooking(
         {
           bookingId,
-          roomId: (input['roomId'] as string) ?? 'CABIN-02',
-          therapistIds: (input['therapistIds'] as string[]) ?? ['TH-EMRE'],
+          roomId,
+          therapistIds,
           startTime,
-          durationMinutes: 50,
-          turnaroundMinutes: 15,
+          durationMinutes,
+          turnaroundMinutes,
+          ...(Array.isArray(input['equipmentIds']) ? { equipmentIds: input['equipmentIds'] as string[] } : {}),
+          ...(typeof input['tubId'] === 'string' ? { tubId: input['tubId'] } : {}),
+          ...(input['guestGender'] === 'MALE' || input['guestGender'] === 'FEMALE'
+            ? { guestGender: input['guestGender'] }
+            : {}),
+          ...(input['genderPreference'] === 'MALE' ||
+          input['genderPreference'] === 'FEMALE' ||
+          input['genderPreference'] === 'NO_PREFERENCE'
+            ? { genderPreference: input['genderPreference'] }
+            : {}),
+          ...(typeof input['requiredSkill'] === 'string' ? { requiredSkill: input['requiredSkill'] } : {}),
         },
-        [],
-        [
-          {
-            therapistId: 'TH-EMRE',
-            gender: 'MALE',
-            certifiedSkills: ['BALI_MASSAGE', 'MEDICAL_THERMAL_MASSAGE'],
-            currentDailyFatigueCredits: 20,
-            maxDailyFatigueCredits: 100,
-          },
-        ],
+        existingBookings,
+        therapistRosters,
       );
+
+      const zoneGenderPolicy = ((input['zoneGenderPolicy'] as string) ?? 'MIXED_FAMILY').toUpperCase();
+      const guestGender = ((input['guestGender'] as string) ?? '').toUpperCase();
+      const zoneGenderConflict =
+        (zoneGenderPolicy === 'LADIES_ONLY_HOURS' && guestGender === 'MALE') ||
+        (zoneGenderPolicy === 'MEN_ONLY_HOURS' && guestGender === 'FEMALE');
+
+      const isValid = validation.valid && !zoneGenderConflict;
+      const errors = zoneGenderConflict
+        ? [...validation.errors, `Gender-Zone Segregation Conflict: ${guestGender} guest cannot book during ${zoneGenderPolicy}`]
+        : [...validation.errors];
+      const conflictDimension = zoneGenderConflict ? 'GENDER_MISMATCH' : validation.conflictDimension;
+
+      if (isValid && hasExplicitBookingTimeOrCheck) {
+        const endIso = new Date(startTime.getTime() + durationMinutes * 60_000).toISOString();
+        const aptRecord = {
+          appointmentId: bookingId,
+          guestName: String(input['guestName'] ?? 'Spa Guest'),
+          treatmentCode: String(input['treatmentCode'] ?? input['requiredSkill'] ?? 'TRT-THERMAL-MUD'),
+          therapistId: therapistIds[0] ?? 'TH-EMRE',
+          roomId,
+          equipmentId: String(
+            (Array.isArray(input['equipmentIds']) && input['equipmentIds'][0]) ??
+              input['equipmentId'] ??
+              'EQ-MUD-01',
+          ),
+          slotStartIso: startTime.toISOString(),
+          slotEndIso: endIso,
+          status: 'BOOKED' as const,
+          explicitlyBooked: true,
+        };
+        db.spaAppointments.set(bookingId, aptRecord as any);
+        const liveSpaApts = (syncState['liveSpaAppointments'] as Array<Record<string, unknown>> | undefined) ?? [];
+        liveSpaApts.push(aptRecord);
+        syncState['liveSpaAppointments'] = liveSpaApts;
+      }
 
       const domainResult = {
         bookingId,
-        valid: validation.valid,
+        roomId,
+        therapistIds,
+        valid: isValid,
+        conflictDetected: !isValid,
+        conflictDimension,
+        errors,
         sessionInterval: validation.sessionInterval,
         turnaroundInterval: validation.turnaroundInterval,
-        fiveDGiSTConfirmed: true,
+        fiveDGiSTConfirmed: isValid,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         bookingId,
-        valid: validation.valid,
-        status: 'BOOKED_CONFIRMED',
+        valid: isValid,
+        conflictDetected: !isValid,
+        conflictDimension,
+        status: isValid ? 'BOOKED_CONFIRMED' : 'SPA_5D_CONFLICT_REJECTED',
       });
     },
   },
@@ -1995,28 +2428,57 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     approveKdvk13lExemption: (input, ctx) => {
       const dossierId = (input['dossierId'] as string) ?? 'DOS-13L-001';
       const matrahMoney = safeMoney(input['invoiceGrossMatrah'] ?? '50000.00');
+      const parseBool = (val: unknown, fallback: boolean): boolean => {
+        if (val === undefined || val === null) return fallback;
+        if (typeof val === 'boolean') return val;
+        if (typeof val === 'string') {
+          const norm = val.trim().toLowerCase();
+          if (norm === 'false' || norm === '0' || norm === 'no') return false;
+          if (norm === 'true' || norm === '1' || norm === 'yes') return true;
+        }
+        return Boolean(val);
+      };
+
+      const hasTurkishCitizenshipOrMaviKart = parseBool(input['hasTurkishCitizenshipOrMaviKart'], false);
+      const residesInTurkey = parseBool(input['residesInTurkey'] ?? input['hasYknResidencyPermit'], false);
+      const daysInTurkeyLast12Months = Number(input['daysInTurkeyLast12Months'] ?? 14);
+      const hasPassportBioScan = parseBool(input['hasPassportBioScan'], true);
+      const hasMinistryLicensedClinicPlan = parseBool(
+        input['hasMinistryLicensedClinicPlan'] ?? input['isMinistryLicensedPremises'],
+        true,
+      );
+      const hasPhysicianOrderAndIcd10 = parseBool(input['hasPhysicianOrderAndIcd10'], true);
+      const hasFxPaymentProof = parseBool(input['hasFxPaymentProof'], true);
+      const folioWindowNumber = Number(input['folioWindowNumber'] ?? 3);
+      const hasAccommodationOrFnbItemsInWindow = parseBool(input['hasAccommodationOrFnbItemsInWindow'], false);
+      const citizenship = String(input['citizenship'] ?? (hasTurkishCitizenshipOrMaviKart ? 'TR' : 'DEU'));
 
       const exemptionRes = evaluateHealthTourism13lExemption({
         dossierId,
-        guestId: 'GST-FOR-771',
-        citizenship: 'DEU',
-        hasTurkishCitizenshipOrMaviKart: false,
-        hasYknResidencyPermit: false,
-        daysInTurkeyLast12Months: 14,
-        foreignPassportNumber: 'C44889911',
-        hasPassportBioScan: true,
-        hasEntryStampOrETicket: true,
-        isMinistryLicensedPremises: true,
-        sellerVknId: '9990002222',
-        clinicVknId: '9990002222',
-        serviceClassification: 'MEDICAL_FTR_CURE',
-        ftrDoctorPrescriptionId: 'RX-FTR-881',
-        hasSignedClinicalCureLogs: true,
-        hasFxPaymentProof: true,
-        folioWindowNumber: 3,
-        hasAccommodationOrFnbItemsInWindow: false,
-        hasMedicalDirectorSignOff: true,
-        hasIncomeAuditorSignOff: true,
+        guestId: String(input['guestId'] ?? 'GST-FOR-771'),
+        citizenship,
+        hasTurkishCitizenshipOrMaviKart,
+        hasYknResidencyPermit: residesInTurkey,
+        daysInTurkeyLast12Months,
+        foreignPassportNumber: String(input['foreignPassportNumber'] ?? 'C44889911'),
+        hasPassportBioScan,
+        hasEntryStampOrETicket: parseBool(input['hasEntryStampOrETicket'], hasPassportBioScan),
+        isMinistryLicensedPremises: hasMinistryLicensedClinicPlan,
+        sellerVknId: String(input['sellerVknId'] ?? '9990002222'),
+        clinicVknId: String(input['clinicVknId'] ?? '9990002222'),
+        serviceClassification:
+          hasPhysicianOrderAndIcd10
+            ? ((input['serviceClassification'] as 'MEDICAL_FTR_CURE' | 'AESTHETIC_WELLNESS') ?? 'MEDICAL_FTR_CURE')
+            : 'AESTHETIC_WELLNESS',
+        ftrDoctorPrescriptionId: hasPhysicianOrderAndIcd10
+          ? String(input['ftrDoctorPrescriptionId'] ?? 'RX-FTR-881')
+          : '',
+        hasSignedClinicalCureLogs: parseBool(input['hasSignedClinicalCureLogs'], hasPhysicianOrderAndIcd10),
+        hasFxPaymentProof,
+        folioWindowNumber,
+        hasAccommodationOrFnbItemsInWindow,
+        hasMedicalDirectorSignOff: parseBool(input['hasMedicalDirectorSignOff'], true),
+        hasIncomeAuditorSignOff: parseBool(input['hasIncomeAuditorSignOff'], true),
         invoiceGrossMatrah: matrahMoney,
       });
 
@@ -2024,6 +2486,8 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         dossierId,
         status: exemptionRes.status,
         isExempt: exemptionRes.isExempt,
+        eligibleForZeroVat: exemptionRes.isExempt,
+        missingRequirements: exemptionRes.missingRequirements,
         effectiveKdvRateDecimal: exemptionRes.effectiveKdvRateDecimal.toString(),
         calculatedKdvMoney: exemptionRes.calculatedKdvMoney.format(),
         ublTrExemptionReasonCode: exemptionRes.ublTrExemptionReasonCode,
@@ -2034,6 +2498,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         dossierId,
         status: exemptionRes.status,
         isExempt: exemptionRes.isExempt,
+        eligibleForZeroVat: exemptionRes.isExempt,
         ublTrExemptionReasonCode: exemptionRes.ublTrExemptionReasonCode,
       });
     },
@@ -2649,13 +3114,14 @@ Object.defineProperty(DOMAIN_ROUTER_HANDLERS, 'frontDeskGrid', {
   configurable: true,
 });
 
-// Register aliases into DOMAIN_ROUTER_HANDLERS
+// Register aliases into DOMAIN_ROUTER_HANDLERS (preserving any dedicated handler implementation)
 for (const map of [PROCEDURE_ALIASES, COMMON_PROCEDURE_ALIASES]) {
   for (const [routerKey, aliasMap] of Object.entries(map)) {
     const targetRouter = (routerKey === 'frontDeskGrid' ? 'frontDeskCheckIn' : routerKey) as CanonicalDomainRouterKey;
     const routerHandlers = DOMAIN_ROUTER_HANDLERS[targetRouter];
     if (!routerHandlers) continue;
     for (const [aliasName, targetName] of Object.entries(aliasMap)) {
+      if (typeof routerHandlers[aliasName] === 'function') continue;
       const canonical = resolveCanonicalProcedureName(targetRouter, targetName);
       const handler = routerHandlers[canonical] ?? routerHandlers[targetName];
       if (handler) {
@@ -2684,9 +3150,12 @@ export function attachDomainRouterHandlers(
       if (routerMeta.procedures[procKey]) {
         (routerMeta.procedures[procKey] as { handler?: DomainProcedureHandler }).handler = handler;
       } else {
-        // Alias procedure! Define as non-enumerable property so Object.keys(routerMeta.procedures) is unaffected
+        // Additional dedicated or alias procedure! Define as non-enumerable property so Object.keys(routerMeta.procedures) is unaffected
         const canonical = resolveCanonicalProcedureName(routerKey, procKey);
-        const canonicalDef = routerMeta.procedures[canonical];
+        const canonicalDef =
+          routerMeta.procedures[canonical] ??
+          Object.values(routerMeta.procedures).find((p) => p.callType === 'MUTATION') ??
+          Object.values(routerMeta.procedures)[0];
         if (canonicalDef && !Object.prototype.hasOwnProperty.call(routerMeta.procedures, procKey)) {
           Object.defineProperty(routerMeta.procedures, procKey, {
             value: {

@@ -21,6 +21,11 @@
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import { SCREEN_CATALOGUE, type ScreenDefinition } from '@panoptesh/contracts';
+import {
+  getInteractiveFieldsForRouter,
+  resolveDefaultRpcForScreen,
+  type InteractiveFormField,
+} from './live-workbench-hydrator.js';
 
 // Ensure JSX Fragment is actively utilized
 void Fragment;
@@ -600,6 +605,170 @@ export interface ContextualDrawerOverlayContentProps {
   readonly procedure?: string | undefined;
 }
 
+export function resolveDrawerScreenToRpc(drawerCode: string): {
+  readonly router: string;
+  readonly procedure: string;
+} {
+  const norm = drawerCode.trim().toUpperCase();
+  if (norm === 'PMS-04') {
+    return { router: 'wristbandWallet', procedure: 'topUpWristbandBalance' };
+  }
+  if (norm === 'TS-12') {
+    return { router: 'hoaAidatAndAssembly', procedure: 'castGeneralAssemblyArsaPayiVote' };
+  }
+  if (norm === 'SPA-04' || norm === 'SPA-04B') {
+    return { router: 'ftrClinic13l', procedure: 'approveKdvk13lExemption' };
+  }
+  if (norm === 'OPS-05-LEG') {
+    return { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder' };
+  }
+  if (norm === 'SEC-02') {
+    return { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage' };
+  }
+  if (norm === 'HR-02' || norm.startsWith('HR-')) {
+    return { router: 'hrDenklestirmeAndSgk', procedure: 'verifySgkShiftClockIn' };
+  }
+  const resolved = resolveDefaultRpcForScreen(norm);
+  return {
+    router: resolved.router,
+    procedure: resolved.mutationProc,
+  };
+}
+
+const resolveScreenToRpc = resolveDrawerScreenToRpc;
+
+export function getDrawerDomainFields(
+  normCode: string,
+  router: string,
+  procedure: string,
+  _displayEntity: string,
+  _drawerDef?: ScreenDefinition | undefined,
+): readonly InteractiveFormField[] {
+  const baseFields = [...getInteractiveFieldsForRouter(router, procedure)];
+  const extraFields: InteractiveFormField[] = [];
+
+  switch (normCode) {
+    case 'PMS-04':
+      extraFields.push(
+        { name: 'wristbandUid', label: 'MIFARE Wristband UID', type: 'text', defaultValue: 'WB-MIFARE-304' },
+        { name: 'topUpAmountTry', label: 'Top-Up Amount (TRY)', type: 'text', defaultValue: '1500.00' },
+        { name: 'dailySpendLimitTry', label: 'Daily Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
+      );
+      break;
+    case 'PMS-06':
+      extraFields.push(
+        { name: 'cashierShiftId', label: 'Cashier Shift ID', type: 'text', defaultValue: 'SHIFT-FO-AM-01' },
+        { name: 'okcTerminalId', label: 'GMP-3 ÖKC Fiscal Terminal', type: 'text', defaultValue: 'GMP3-INGENICO-01' },
+        {
+          name: 'shiftClosureAction',
+          label: 'Cashier Shift Close Mode',
+          type: 'select',
+          defaultValue: 'Z_REPORT_BLIND_DROP',
+          options: ['Z_REPORT_BLIND_DROP', 'X_INTERIM_READ', 'SAFE_ENVELOPE_SEAL'],
+        },
+      );
+      break;
+    case 'SPA-04':
+    case 'SPA-04B':
+      extraFields.push(
+        {
+          name: 'hasPassportBioScan',
+          label: '1. Non-Resident Passport Entry Stamp Verified',
+          type: 'select',
+          defaultValue: 'true',
+          options: ['true', 'false'],
+        },
+        {
+          name: 'hasMinistryLicensedClinicPlan',
+          label: '2. Ministry-Licensed FTR Clinic Treatment Plan',
+          type: 'select',
+          defaultValue: 'true',
+          options: ['true', 'false'],
+        },
+        {
+          name: 'hasPhysicianOrderAndIcd10',
+          label: '3. FTR Physician Prescription & ICD-10 Diagnosis',
+          type: 'select',
+          defaultValue: 'true',
+          options: ['true', 'false'],
+        },
+        {
+          name: 'hasFxPaymentProof',
+          label: '4. Foreign Currency / Foreign Card Settlement Proof',
+          type: 'select',
+          defaultValue: 'true',
+          options: ['true', 'false'],
+        },
+        { name: 'daysInTurkeyLast12Months', label: '5. Days in Turkey (Last 12m <= 180)', type: 'text', defaultValue: '14' },
+        { name: 'folioWindowNumber', label: '6. Dedicated Medical Folio Window #', type: 'select', defaultValue: '3', options: ['3', '1', '2'] },
+      );
+      break;
+    case 'TS-12':
+      extraFields.push(
+        { name: 'resolutionId', label: 'General Assembly Resolution ID', type: 'text', defaultValue: 'RES-GA-2026-01' },
+        { name: 'arsaPayiWeight', label: 'Arsa Payı Land-Share Weight', type: 'text', defaultValue: '120/24000' },
+        {
+          name: 'ballotChoice',
+          label: 'KMK Art. 31 Assembly Vote',
+          type: 'select',
+          defaultValue: 'FOR',
+          options: ['FOR', 'AGAINST', 'ABSTAIN'],
+        },
+      );
+      break;
+    case 'HR-02':
+    case 'HR-03B':
+    case 'HR-10':
+    case 'HR-11':
+    case 'HR-12':
+    case 'HR-08':
+      extraFields.push(
+        { name: 'denklestirmeCarryoverHours', label: 'Law 4857 Art. 63 Denkleştirme Bank (Hrs)', type: 'text', defaultValue: '18.5' },
+        { name: 'restingGapHours', label: 'Inter-Shift Rest Gap (Min 11h)', type: 'text', defaultValue: '12.0' },
+      );
+      break;
+    case 'SEC-02':
+    case 'SEC-04':
+    case 'SEC-06':
+      extraFields.push(
+        { name: 'visitorTcknOrPlate', label: 'Contractor ID / Vehicle Plate', type: 'text', defaultValue: '34-NRV-2026' },
+        {
+          name: 'custodyBadgeAction',
+          label: 'Gate Custody Status',
+          type: 'select',
+          defaultValue: 'ID_ESCROWED_BADGE_ISSUED',
+          options: ['ID_ESCROWED_BADGE_ISSUED', 'ESCORT_ASSIGNED', 'GATE_CHECKOUT_RELEASED'],
+        },
+      );
+      break;
+    case 'OPS-05-LEG':
+      extraFields.push(
+        { name: 'loopId', label: 'Thermal Return Loop ID', type: 'text', defaultValue: 'THERMAL-LOOP-NORTH-01' },
+        { name: 'returnTempCelsius', label: 'Return Loop Temperature (°C >= 55°C)', type: 'text', defaultValue: '56.8' },
+        {
+          name: 'pasteurizationMode',
+          label: 'Legionella Thermal Flush Protocol',
+          type: 'select',
+          defaultValue: '70C_PASTEURIZATION_SHOCK',
+          options: ['70C_PASTEURIZATION_SHOCK', '55C_CONTINUOUS_GUARD', 'BIOCIDE_DOSING_HOLD'],
+        },
+      );
+      break;
+    default:
+      break;
+  }
+
+  const seen = new Set<string>();
+  const combined: InteractiveFormField[] = [];
+  for (const field of [...extraFields, ...baseFields]) {
+    if (!seen.has(field.name)) {
+      seen.add(field.name);
+      combined.push(field);
+    }
+  }
+  return combined;
+}
+
 /**
  * Clean, focused 520px right-docked Drawer Form & Context Sheet.
  * Prevents mounting a full-page 1600px workspace template inside the 520px slide-over drawer.
@@ -609,14 +778,24 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
   parentWorkspaceId,
   entityId,
   appSuite = 'web-enterprise',
-  router = 'pmsTapeChart',
-  procedure = 'assignRoomAllocation',
+  router,
+  procedure,
 }) => {
   const normCode = drawerCode.trim().toUpperCase();
+  const resolvedRpc = resolveScreenToRpc(normCode);
+  const effectiveRouter = router || resolvedRpc.router;
+  const effectiveProcedure = procedure || resolvedRpc.procedure;
   const drawerDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === normCode);
   const parentDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === parentWorkspaceId.toUpperCase());
   const siblingDrawers = getDrawersForWorkspace(parentWorkspaceId);
   const displayEntity = entityId || 'RES-1001';
+  const domainFields = getDrawerDomainFields(
+    normCode,
+    effectiveRouter,
+    effectiveProcedure,
+    displayEntity,
+    drawerDef,
+  );
 
   return (
     <div class="drawer-focused-sheet" data-testid="drawer-focused-sheet">
@@ -642,7 +821,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
           </div>
           <div class="drawer-kv-item">
             <span class="drawer-kv-label">Edge RPC Binding</span>
-            <span class="drawer-kv-val"><code>{router}.{procedure}</code></span>
+            <span class="drawer-kv-val"><code>{effectiveRouter}.{effectiveProcedure}</code></span>
           </div>
           <div class="drawer-kv-item">
             <span class="drawer-kv-label">Reference Benchmark</span>
@@ -655,13 +834,19 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
         data-rpc-form="true"
         data-testid="drawer-sheet-rpc-form"
         data-screen-code={normCode}
+        data-router={effectiveRouter}
+        data-procedure={effectiveProcedure}
         method="POST"
         action="/api/screen-action"
         class="drawer-sheet-form"
       >
         <input type="hidden" name="screenCode" value={normCode} />
         <input type="hidden" name="parentWorkspace" value={parentWorkspaceId} />
-        <div class="drawer-sheet-form-title">Contextual Mutation Parameters</div>
+        <input type="hidden" name="targetRouter" value={effectiveRouter} />
+        <input type="hidden" name="targetProcedure" value={effectiveProcedure} />
+        <div class="drawer-sheet-form-title">
+          Domain Schema Controls ({effectiveRouter}.{effectiveProcedure})
+        </div>
 
         <div class="drawer-sheet-field">
           <label class="drawer-sheet-label" for="drawer-sheet-entity">Target Entity / Room / Folio ID</label>
@@ -669,10 +854,42 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
             id="drawer-sheet-entity"
             type="text"
             name="entityId"
+            data-testid="drawer-sheet-entity-input"
             value={displayEntity}
             class="drawer-sheet-input"
           />
         </div>
+
+        {domainFields.map((field) => (
+          <div key={field.name} class="drawer-sheet-field" data-testid={`drawer-domain-field-${field.name}`}>
+            <label class="drawer-sheet-label" for={`drawer-field-${normCode}-${field.name}`}>
+              {field.label}
+            </label>
+            {field.type === 'select' && field.options ? (
+              <select
+                id={`drawer-field-${normCode}-${field.name}`}
+                name={field.name}
+                data-testid={`drawer-input-${field.name}`}
+                class="drawer-sheet-select"
+              >
+                {field.options.map((opt) => (
+                  <option key={opt} value={opt} selected={opt === field.defaultValue}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id={`drawer-field-${normCode}-${field.name}`}
+                type="text"
+                name={field.name}
+                data-testid={`drawer-input-${field.name}`}
+                value={field.defaultValue}
+                class="drawer-sheet-input"
+              />
+            )}
+          </div>
+        ))}
 
         <div class="drawer-sheet-field">
           <label class="drawer-sheet-label" for="drawer-sheet-note">Operational Remark / Instruction</label>
@@ -680,6 +897,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
             id="drawer-sheet-note"
             type="text"
             name="operationalNote"
+            data-testid="drawer-sheet-note-input"
             value={`${drawerDef?.name ?? normCode} — Confirmed`}
             class="drawer-sheet-input"
           />
@@ -691,6 +909,7 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
             id="drawer-sheet-amount"
             type="text"
             name="operationalAmount"
+            data-testid="drawer-sheet-amount-input"
             value="0.00"
             class="drawer-sheet-input"
           />
@@ -698,7 +917,12 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
 
         <div class="drawer-sheet-field">
           <label class="drawer-sheet-label" for="drawer-sheet-status">Execution Status</label>
-          <select id="drawer-sheet-status" name="operationalStatus" class="drawer-sheet-select">
+          <select
+            id="drawer-sheet-status"
+            name="operationalStatus"
+            data-testid="drawer-sheet-status-select"
+            class="drawer-sheet-select"
+          >
             <option value="CONFIRMED" selected>CONFIRMED</option>
             <option value="APPLIED">APPLIED</option>
             <option value="PENDING_REVIEW">PENDING_REVIEW</option>

@@ -2544,6 +2544,13 @@ export function getHospitalityInteractiveClientScript(
           el.setAttribute('data-live-revision', String(nextRev));
         });
       }
+      var primaryRevEls = document.querySelectorAll('[data-testid^="primary-live-revision-"], [data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
+      if (primaryRevEls && typeof primaryRevEls.forEach === 'function' && nextRev) {
+        primaryRevEls.forEach(function(el) {
+          el.textContent = 'Revision #' + nextRev;
+          el.setAttribute('data-live-revision', String(nextRev));
+        });
+      }
       return d;
     }).catch(function() {
       return null;
@@ -3460,15 +3467,44 @@ export function getHospitalityInteractiveClientScript(
       var screenCode = gds.screenCode || detectActiveScreenCode();
       var label = (genericBtn.textContent || gds.action || 'Screen Action').trim().slice(0, 60);
 
+      var harvestedPayload = {
+        buttonAction: gds.action || label,
+        testId: genericBtn.getAttribute('data-testid') || undefined
+      };
+      var dsKeys = Object.keys(gds);
+      for (var dIdx = 0; dIdx < dsKeys.length; dIdx++) {
+        var dKey = dsKeys[dIdx];
+        if (dKey && gds[dKey] !== undefined) {
+          harvestedPayload[dKey] = gds[dKey];
+        }
+      }
+
+      var container = genericBtn.closest('form, .p-3, .p-4, section, .dept-screen-wrapper');
+      if (container && typeof container.querySelectorAll === 'function') {
+        var controls = container.querySelectorAll('input, select, textarea');
+        for (var cIdx = 0; cIdx < controls.length; cIdx++) {
+          var ctrl = controls[cIdx];
+          if (!ctrl) continue;
+          var fieldKey = ctrl.name || ctrl.getAttribute('data-testid') || ctrl.id || ('field_' + cIdx);
+          if (ctrl.type === 'checkbox') {
+            harvestedPayload[fieldKey] = Boolean(ctrl.checked);
+          } else if (ctrl.type === 'radio') {
+            if (ctrl.checked) {
+              harvestedPayload[fieldKey] = ctrl.value;
+            }
+          } else if (ctrl.value !== undefined && ctrl.value !== '') {
+            harvestedPayload[fieldKey] = ctrl.value;
+          }
+        }
+      }
+
       postJson('/api/screen-action', {
         screenCode: screenCode,
         actionType: 'MUTATION',
-        payload: {
-          buttonAction: gds.action || label,
-          testId: genericBtn.getAttribute('data-testid') || undefined
-        }
+        payload: harvestedPayload
       }).then(function(res) {
         if (res.ok) {
+          genericBtn.setAttribute('data-last-action-status', 'COMMITTED');
           toast(screenCode + ' Action Executed', label + ' completed via Edge RPC.', 'success');
           refreshLiveStateInDom();
         } else {

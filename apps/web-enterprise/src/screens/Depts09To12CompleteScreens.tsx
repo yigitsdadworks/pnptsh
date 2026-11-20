@@ -885,12 +885,6 @@ const CanonicalScreenFooter: FC<{
   liveState?: PortalLiveStateViewModel | undefined;
 }> = ({ departmentNumber, screenCode, liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <div
-      data-testid="dept-reference-spec-drawer"
-      className="dept-reference-spec-drawer text-xs text-slate-400"
-    >
-      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
-    </div>
     <Dept09To12InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGrid screenCode={screenCode} liveState={liveState ?? activeDept09To12LiveState} />
   </footer>
@@ -4266,49 +4260,84 @@ export function renderDept09To12Screen(
   activeDept09To12LiveState = liveState;
 
   try {
+    let baseVNode: VNode | null = null;
     switch (norm) {
       // Dept 09: Food & Beverage (F&B) Service, Bars, Banquets, Room Service & Markets (9 screens)
-      case 'FNB-01': return <Fnb01TouchPosScreen />;
-      case 'FNB-10': return <Fnb10HostReservationScreen />;
-      case 'FNB-03': return <Fnb03RetailAndWaiterPadScreen />;
-      case 'FNB-06': return <Fnb06BarPourAndSettlementScreen />;
-      case 'FNB-07': return <Fnb07RoomServiceDeliveryScreen />;
-      case 'FNB-09': return <Fnb09ArcadeConcessionLeasingScreen />;
-      case 'FNB-11': return <Fnb11MenuAndFlowMeterScreen />;
-      case 'FNB-12': return <Fnb12ZReportChargebackDrawer />;
-      case 'FNB-13': return <Fnb13CostPerGuestAndMarketScreen />;
+      case 'FNB-01': baseVNode = <Fnb01TouchPosScreen />; break;
+      case 'FNB-10': baseVNode = <Fnb10HostReservationScreen />; break;
+      case 'FNB-03': baseVNode = <Fnb03RetailAndWaiterPadScreen />; break;
+      case 'FNB-06': baseVNode = <Fnb06BarPourAndSettlementScreen />; break;
+      case 'FNB-07': baseVNode = <Fnb07RoomServiceDeliveryScreen />; break;
+      case 'FNB-09': baseVNode = <Fnb09ArcadeConcessionLeasingScreen />; break;
+      case 'FNB-11': baseVNode = <Fnb11MenuAndFlowMeterScreen />; break;
+      case 'FNB-12': baseVNode = <Fnb12ZReportChargebackDrawer />; break;
+      case 'FNB-13': baseVNode = <Fnb13CostPerGuestAndMarketScreen />; break;
 
       // Dept 10: Culinary, Main Kitchen, Specialty Kitchens, Butchery, Pastry & Stewarding (7 screens)
-      case 'FNB-02': return <Fnb02KitchenDisplayScreen />;
-      case 'WMS-10': return <Wms10KitchenPrepPlannerScreen />;
-      case 'FNB-05': return <Fnb05BuffetAllergyMonitorScreen />;
-      case 'WMS-05': return <Wms05RecipeBomMenuEngScreen />;
-      case 'WMS-06': return <Wms06ButcheryYieldCostingScreen />;
-      case 'WMS-07': return <Wms07FoodSafetyHaccpScreen />;
-      case 'FNB-14': return <Fnb14StewardingOeAndRinseScreen />;
+      case 'FNB-02': baseVNode = <Fnb02KitchenDisplayScreen />; break;
+      case 'WMS-10': baseVNode = <Wms10KitchenPrepPlannerScreen />; break;
+      case 'FNB-05': baseVNode = <Fnb05BuffetAllergyMonitorScreen />; break;
+      case 'WMS-05': baseVNode = <Wms05RecipeBomMenuEngScreen />; break;
+      case 'WMS-06': baseVNode = <Wms06ButcheryYieldCostingScreen />; break;
+      case 'WMS-07': baseVNode = <Wms07FoodSafetyHaccpScreen />; break;
+      case 'FNB-14': baseVNode = <Fnb14StewardingOeAndRinseScreen />; break;
 
       // Dept 11: Wellness, Thermal Spa, Hammam & Private Family Bath Suites (Aile Banyoları) (11 screens)
-      case 'SPA-01': return <Spa01ThermalGanttScreen />;
-      case 'SPA-05': return <Spa05FamilyBathTurnaroundScreen />;
-      case 'SPA-06': return <Spa06RetailTurnstileControllerScreen />;
-      case 'SPA-07': return <Spa07LockerTowelFatigueRosterScreen />;
-      case 'SPA-08': return <Spa08PoolWaterQualityHammamDrawer />;
-      case 'SPA-09': return <Spa09WellnessPackageRedemptionDrawer />;
-      case 'SPA-10': return <Spa10TherapistMatrixRobeCounterScreen />;
-      case 'SPA-11': return <Spa11MembershipCabanaDayPassDrawer />;
-      case 'SPA-12': return <Spa12IntakeContraindicationDrawer />;
-      case 'SPA-13': return <Spa13MenuEquipmentMudBOMDrawer />;
-      case 'GX-04': return <Gx04GenderScheduleBatherRadarScreen />;
+      case 'SPA-01': baseVNode = <Spa01ThermalGanttScreen />; break;
+      case 'SPA-05': baseVNode = <Spa05FamilyBathTurnaroundScreen />; break;
+      case 'SPA-06': baseVNode = <Spa06RetailTurnstileControllerScreen />; break;
+      case 'SPA-07': baseVNode = <Spa07LockerTowelFatigueRosterScreen />; break;
+      case 'SPA-08': baseVNode = <Spa08PoolWaterQualityHammamDrawer />; break;
+      case 'SPA-09': baseVNode = <Spa09WellnessPackageRedemptionDrawer />; break;
+      case 'SPA-10': baseVNode = <Spa10TherapistMatrixRobeCounterScreen />; break;
+      case 'SPA-11': baseVNode = <Spa11MembershipCabanaDayPassDrawer />; break;
+      case 'SPA-12': baseVNode = <Spa12IntakeContraindicationDrawer />; break;
+      case 'SPA-13': baseVNode = <Spa13MenuEquipmentMudBOMDrawer />; break;
+      case 'GX-04': baseVNode = <Gx04GenderScheduleBatherRadarScreen />; break;
 
       // Dept 12: Medical Spa, Physical Therapy (FTR) & Health Tourism Coordination (4 screens)
-      case 'SPA-02': return <Spa02CurePlanDoctorMatrixScreen />;
-      case 'SPA-03': return <Spa03PhysioHydroExecutionScreen />;
-      case 'SPA-04': return <Spa04HealthTourismKdvDrawer />;
-      case 'SPA-04B': return <Spa04BForeignPatientGopDrawer />;
+      case 'SPA-02': baseVNode = <Spa02CurePlanDoctorMatrixScreen />; break;
+      case 'SPA-03': baseVNode = <Spa03PhysioHydroExecutionScreen />; break;
+      case 'SPA-04': baseVNode = <Spa04HealthTourismKdvDrawer />; break;
+      case 'SPA-04B': baseVNode = <Spa04BForeignPatientGopDrawer />; break;
 
       default:
         return null;
     }
+
+    if (!baseVNode) return null;
+
+    const headerChild = baseVNode.children[0];
+    const hasFooter = baseVNode.children.length >= 2;
+    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const middleChildren = hasFooter
+      ? baseVNode.children.slice(1, -1)
+      : baseVNode.children.slice(1);
+    const referenceSpecDrawer = (
+      <details
+        open
+        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
+        data-testid="dept-reference-spec-drawer"
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
+          Reference Templates &amp; Field Specifications ({norm})
+        </summary>
+        <div className="mt-3 space-y-4">{middleChildren}</div>
+      </details>
+    );
+
+    return {
+      ...baseVNode,
+      props: {
+        ...baseVNode.props,
+        'data-testid': `screen-${norm}`,
+      },
+      children: headerChild
+        ? footerChild
+          ? [headerChild, footerChild, referenceSpecDrawer]
+          : [headerChild, referenceSpecDrawer]
+        : [referenceSpecDrawer],
+    };
   } finally {
     activeDept09To12LiveState = prevLiveState;
   }

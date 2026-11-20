@@ -114,31 +114,14 @@ import {
 } from './screens/PMSScreens.js';
 import {
   GodViewCommandWallScreen,
-  BiStudioAndCopilotScreen,
-  DepartmentHubScreens,
 } from './screens/ExecutiveAndDeptScreens.js';
 import {
-  MultiVknFinanceAndGibScreen,
-  BankPosAndLogoSyncScreen,
-  ElektraCutoverCommandScreen,
   ReportCatalogueStudioScreen,
 } from './screens/FinanceAndStatutoryScreens.js';
 import {
-  ChannelAndRmsScreen,
-  BanquetAndMiceScreen,
-  HrPdksAndKvkkScreen,
-} from './screens/CommercialAndCrmScreens.js';
-import {
   MedicalFtrAndHealthTourismScreen,
   KidsClubAndRecreationScreen,
-  RetailAndConcessionLeasingScreen,
 } from './screens/MedicalAndRecreationScreens.js';
-import {
-  CmmsAndUtilityPlantScreen,
-  IndustrialLaundryAndDemirbasScreen,
-  SecurityAnprAndMusterScreen,
-  TwoTierPolicyGovernanceScreen,
-} from './screens/EngineeringSecurityAndGovernanceScreens.js';
 import { renderDept01To04Screen } from './screens/Depts01To04CompleteScreens.js';
 import { renderDept05To08Screen } from './screens/Depts05To08CompleteScreens.js';
 import { renderDept09To12Screen } from './screens/Depts09To12CompleteScreens.js';
@@ -229,130 +212,46 @@ export function resolveDedicatedScreenVNode(
     return <MaidRoomTurnoverScreen />;
   }
 
-  if (suite === 'guest-superapp' || normId.startsWith('APP-')) {
+  if (suite === 'guest-superapp') {
     return <GuestAndOwnerSuperAppScreen />;
   }
 
   // 2. Canonical Screen ID mappings
   switch (normId) {
-    // Front Office & Reception
+    // Core Front Office & Reception (Layer 04 Workstations)
     case 'PMS-01':
-    case 'PMS-02':
       return <TapeChartScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-03':
-    case 'PMS-04':
-    case 'PMS-07':
-    case 'PMS-08':
       return <ExpressCheckInScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-05':
-    case 'PMS-06':
       return <NWindowFolioScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'PMS-10':
-    case 'FIN-02':
       return <NightAuditScreen {...({ liveState: liveSnapshot } as any)} />;
 
-    // Executive & Governance
+    // Executive Command Wall
     case 'EXEC-01':
     case 'EXEC-01B':
       return <GodViewCommandWallScreen {...({ liveState: liveSnapshot } as any)} />;
 
-    case 'EXEC-02':
-    case 'EXEC-03':
-    case 'EXEC-06A':
-      return <BiStudioAndCopilotScreen {...({ liveState: liveSnapshot } as any)} />;
-
-    case 'EXEC-04C':
-      return <TwoTierPolicyGovernanceScreen />;
-
-    case 'EXEC-06B':
-    case 'EXEC-10':
-      return <ElektraCutoverCommandScreen {...({ liveState: liveSnapshot } as any)} />;
-
-    case 'EXEC-08':
     case 'RPT-STUDIO':
       return <ReportCatalogueStudioScreen {...({ liveState: liveSnapshot } as any)} />;
 
-    // Finance & Statutory
-    case 'FIN-01':
-    case 'FIN-03':
-      return <MultiVknFinanceAndGibScreen {...({ liveState: liveSnapshot } as any)} />;
-
-    case 'FIN-04':
-    case 'FIN-05':
-      return <BankPosAndLogoSyncScreen {...({ liveState: liveSnapshot } as any)} />;
-
-    // Commercial & CRM
-    case 'RMS-01':
-    case 'RMS-03':
-    case 'PMS-11':
-      return <ChannelAndRmsScreen />;
-
-    case 'MICE-01':
-    case 'MICE-02':
-      return <BanquetAndMiceScreen />;
-
-    case 'HR-01':
-    case 'HR-02':
-      return <HrPdksAndKvkkScreen />;
-
-    // Medical, Thermal & Recreation
-    case 'MED-01':
+    // Non-catalogue legacy screen aliases with liveState forwarded
     case 'MED-02':
     case 'MED-03':
     case 'MED-04':
-      return <MedicalFtrAndHealthTourismScreen />;
+      return <MedicalFtrAndHealthTourismScreen {...({ liveState: liveSnapshot } as any)} />;
 
     case 'REC-01':
     case 'REC-03':
     case 'REC-05':
-      return <KidsClubAndRecreationScreen />;
+      return <KidsClubAndRecreationScreen {...({ liveState: liveSnapshot } as any)} />;
 
-    case 'FNB-09':
-    case 'FIN-09':
-      return <RetailAndConcessionLeasingScreen />;
-
-    // Engineering & Facilities
-    case 'ENG-01':
-    case 'ENG-05':
-    case 'ENG-07':
-      return <CmmsAndUtilityPlantScreen />;
-
-    case 'OPS-04':
-    case 'OPS-06':
-    case 'OPS-07':
-      return <IndustrialLaundryAndDemirbasScreen />;
-
-    case 'SEC-01':
-    case 'SEC-04':
-    case 'SEC-05':
-      return <SecurityAnprAndMusterScreen />;
-
-    // Operations & Department Hubs
-    case 'SPA-01':
-    case 'TS-04':
-    case 'WMS-04':
-    case 'OPS-01':
-      return <DepartmentHubScreens {...({ liveState: liveSnapshot } as any)} />;
-
-    // POS & KDS direct screen codes
-    case 'FNB-01':
-    case 'FNB-03':
-    case 'FNB-06':
-      return <TouchPosTerminalScreen />;
-
-    case 'FNB-02':
     case 'FNB-04':
-      return <CoursePacedKdsScreen />;
-
-    // Staff Mobile direct screen codes
-    case 'OPS-02':
-      return <MaidRoomTurnoverScreen />;
-
-    case 'OPS-05':
-      return <ValetAndPoolPlantScreen />;
+      return <CoursePacedKdsScreen {...({ liveState: liveSnapshot } as any)} />;
 
     default:
       // If it's a report family code like RPT-01..32, show ReportCatalogueStudioScreen
@@ -2390,7 +2289,59 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     window.__panopteshOfflineQueue = window.__panopteshOfflineQueue || {
       dbName: 'panoptesh_offline_hlc_queue',
       storeName: 'mutations',
+      storageKey: 'panoptesh_offline_hlc_queue_v1',
+      openIdb: function() {
+        return new Promise(function(resolve, reject) {
+          if (typeof indexedDB === 'undefined') return reject(new Error('NO_IDB'));
+          var req = indexedDB.open('panoptesh_offline_hlc_queue', 1);
+          req.onupgradeneeded = function(e) {
+            var db = e.target.result;
+            if (!db.objectStoreNames.contains('mutations')) {
+              db.createObjectStore('mutations', { keyPath: 'mutationId' });
+            }
+          };
+          req.onsuccess = function(e) { resolve(e.target.result); };
+          req.onerror = function(e) { reject(e.target.error); };
+        });
+      },
+      getQueue: function() {
+        try {
+          var raw = localStorage.getItem('panoptesh_offline_hlc_queue_v1') || localStorage.getItem('panoptesh_offline_hlc_queue');
+          return raw ? JSON.parse(raw) : [];
+        } catch (e) { return []; }
+      },
+      getAll: function() {
+        var self = this;
+        return self.openIdb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            var tx = db.transaction('mutations', 'readonly');
+            var store = tx.objectStore('mutations');
+            var req = store.getAll();
+            req.onsuccess = function(e) { resolve(e.target.result || []); };
+            req.onerror = function(e) { reject(e.target.error); };
+          });
+        }).catch(function() {
+          return self.getQueue();
+        });
+      },
+      clear: function() {
+        var self = this;
+        try {
+          localStorage.removeItem('panoptesh_offline_hlc_queue_v1');
+          localStorage.removeItem('panoptesh_offline_hlc_queue');
+        } catch (e) {}
+        return self.openIdb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            var tx = db.transaction('mutations', 'readwrite');
+            var store = tx.objectStore('mutations');
+            var req = store.clear();
+            req.onsuccess = function() { resolve(true); };
+            req.onerror = function(e) { reject(e.target.error); };
+          });
+        }).catch(function() { return true; });
+      },
       enqueue: function(mutation) {
+        var self = this;
         var entry = {
           mutationId: mutation.mutationId || ('mut_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
           entityId: mutation.entityId || 'ENTITY-LOCAL-01',
@@ -2400,26 +2351,41 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
           payload: mutation.payload || {}
         };
         try {
-          var existing = JSON.parse(localStorage.getItem('panoptesh_offline_hlc_queue') || '[]');
+          var existing = self.getQueue();
           existing.push(entry);
+          localStorage.setItem('panoptesh_offline_hlc_queue_v1', JSON.stringify(existing));
           localStorage.setItem('panoptesh_offline_hlc_queue', JSON.stringify(existing));
         } catch (e) {}
-        return fetch('/api/offline/enqueue', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(entry)
-        }).then(function(r) { return r.json(); }).catch(function() { return { ok: true, queuedOffline: true, queuedItem: entry }; });
+        var idbPromise = self.openIdb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            var tx = db.transaction('mutations', 'readwrite');
+            var store = tx.objectStore('mutations');
+            var req = store.put(entry);
+            req.onsuccess = function() { resolve(entry); };
+            req.onerror = function(e) { reject(e.target.error); };
+          });
+        }).catch(function() { return entry; });
+        return idbPromise.then(function() {
+          return fetch('/api/offline/enqueue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(entry)
+          }).then(function(r) { return r.json(); }).catch(function() { return { ok: true, queuedOffline: true, queuedItem: entry }; });
+        });
       },
       syncToEdge: function(cloudConcurrentMutations) {
-        return fetch('/api/offline/sync-queue', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            cloudConcurrentMutations: cloudConcurrentMutations || []
-          })
-        }).then(function(r) { return r.json(); }).then(function(res) {
-          try { localStorage.removeItem('panoptesh_offline_hlc_queue'); } catch (e) {}
-          return res;
+        var self = this;
+        return self.getAll().then(function(queuedEntries) {
+          return fetch('/api/offline/sync-queue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              queuedMutations: queuedEntries || [],
+              cloudConcurrentMutations: cloudConcurrentMutations || []
+            })
+          }).then(function(r) { return r.json(); }).then(function(res) {
+            return self.clear().then(function() { return res; });
+          });
         });
       }
     };

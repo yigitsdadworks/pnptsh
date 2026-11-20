@@ -542,6 +542,13 @@ export function getInteractiveFormFieldsForRouter(
   }
 }
 
+export function getInteractiveFieldsForRouter(
+  router: CanonicalDomainRouterKey | string,
+  procedure: string = 'mutate',
+): readonly InteractiveFormField[] {
+  return getInteractiveFormFieldsForRouter(router as CanonicalDomainRouterKey, procedure);
+}
+
 // ============================================================================
 // Default Actor & Screen-to-Router RPC Resolver for Live Hydration
 // ============================================================================
@@ -1307,7 +1314,7 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
           </div>
         )}
 
-        {/* Universal Fallback Table for remaining routers */}
+        {/* Full Structured Domain Tables for All Remaining 24 Domain Routers (Zero JSON Truncation) */}
         {router !== 'pmsTapeChart' &&
           router !== 'frontDeskCheckIn' &&
           router !== 'folioBilling' &&
@@ -1315,34 +1322,156 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
           router !== 'posTouchTerminal' &&
           router !== 'kitchenCourseKds' &&
           router !== 'reservationCrs' && (
-            <div class="inspector-section">
-              <h4 class="section-title">Domain State Snapshot: {router}</h4>
-              <table class="live-data-table">
-                <thead>
-                  <tr>
-                    <th>Domain Field</th>
-                    <th>Value / Representation</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Object.entries(snapshot.liveRouterData).slice(0, 10).map(([key, value]) => (
-                    <tr key={key}>
-                      <td class="cell-field-key">{key}</td>
-                      <td class="cell-field-val">
-                        {typeof value === 'object' && value !== null
-                          ? JSON.stringify(value).slice(0, 120)
-                          : String(value ?? '-')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div class="inspector-section" data-testid={`structured-router-inspector-${router}`}>
+              <h4 class="section-title">Structured Domain Ledger: {router}</h4>
+              {renderStructuredRouterDomainTable(router, snapshot)}
+              {renderLiveDomainRecordsTable(screenCode, snapshot)}
             </div>
           )}
       </div>
     </section>
   );
 };
+
+// ============================================================================
+// Structured Multi-Column Domain Table Renderer for All 31 Domain Routers
+// ============================================================================
+
+function formatCellValue(val: unknown): string {
+  if (val === null || val === undefined) return '-';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') {
+    return String(val);
+  }
+  if (Array.isArray(val)) {
+    return val
+      .map((item) =>
+        typeof item === 'object' && item !== null
+          ? Object.entries(item as Record<string, unknown>)
+              .map(([k, v]) => `${k}: ${formatCellValue(v)}`)
+              .join(' | ')
+          : String(item),
+      )
+      .join('; ');
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    if (typeof (obj as { format?: () => string }).format === 'function') {
+      return (obj as { format: () => string }).format();
+    }
+    return Object.entries(obj)
+      .map(([k, v]) => `${k}: ${typeof v === 'object' && v !== null ? String((v as Record<string, unknown>)['id'] ?? (v as Record<string, unknown>)['status'] ?? '[Record]') : String(v ?? '-')}`)
+      .join(' · ');
+  }
+  return String(val);
+}
+
+export function renderStructuredRouterDomainTable(
+  router: CanonicalDomainRouterKey,
+  snapshot: LiveScreenStateSnapshot,
+): VNode {
+  const data = snapshot.liveRouterData ?? {};
+  const arrayEntries = Object.entries(data).filter(([, v]) => Array.isArray(v) && (v as unknown[]).length > 0);
+
+  if (arrayEntries.length > 0) {
+    const [collectionKey, rawRows] = arrayEntries[0] as [string, Array<Record<string, unknown>>];
+    const rows = rawRows.filter((r) => typeof r === 'object' && r !== null);
+    if (rows.length > 0) {
+      const columns = Array.from(
+        rows.reduce((acc, row) => {
+          for (const k of Object.keys(row)) {
+            if (acc.size < 6) acc.add(k);
+          }
+          return acc;
+        }, new Set<string>()),
+      );
+      return (
+        <table class="live-data-table" data-testid={`router-records-table-${router}`} data-collection={collectionKey}>
+          <thead>
+            <tr>
+              {columns.map((col) => (
+                <th key={col}>{col}</th>
+              ))}
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => {
+              const rowId = String(
+                row['id'] ??
+                  row['reservationId'] ??
+                  row['unitId'] ??
+                  row['contractId'] ??
+                  row['lotId'] ??
+                  row['appointmentId'] ??
+                  row['ticketId'] ??
+                  row['workOrderId'] ??
+                  `${router}-${idx + 1}`,
+              );
+              return (
+                <tr key={rowId} data-testid={`router-row-${router}-${rowId}`}>
+                  {columns.map((col) => (
+                    <td key={col} class="cell-field-val">
+                      {formatCellValue(row[col])}
+                    </td>
+                  ))}
+                  <td>
+                    <button
+                      type="button"
+                      class="btn btn-secondary"
+                      data-action={`inspect-${router}-row`}
+                      data-screen-code={snapshot.screenCode}
+                      data-entity-id={rowId}
+                    >
+                      Inspect ({rowId})
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      );
+    }
+  }
+
+  const scalarAndObjectEntries = Object.entries(data);
+  return (
+    <table class="live-data-table" data-testid={`router-records-table-${router}`}>
+      <thead>
+        <tr>
+          <th>Domain Field ({router})</th>
+          <th>Structured Live Value</th>
+          <th>Procedure Binding</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {scalarAndObjectEntries.map(([key, value]) => (
+          <tr key={key} data-testid={`router-field-row-${router}-${key}`}>
+            <td class="cell-field-key">{key}</td>
+            <td class="cell-field-val">{formatCellValue(value)}</td>
+            <td>
+              <code>
+                {router}.{snapshot.mutationProcedure}
+              </code>
+            </td>
+            <td>
+              <button
+                type="button"
+                class="btn btn-secondary"
+                data-action={`sync-${router}-${key}`}
+                data-screen-code={snapshot.screenCode}
+                data-field-key={key}
+              >
+                Sync Field
+              </button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 // ============================================================================
 // Live Domain Records Ledger Table Component / Helper
@@ -1353,9 +1482,13 @@ export const LiveStatefulScreenWorkbench: FC<LiveStatefulScreenWorkbenchProps> =
  * StatefulRouterSynchronizer state (units, reservations, folios, POS checks, HK tasks).
  */
 export function renderLiveDomainRecordsTable(
-  liveState?: LiveScreenStateSnapshot,
+  screenCodeOrLiveState?: string | LiveScreenStateSnapshot,
+  maybeSnapshot?: LiveScreenStateSnapshot,
 ): VNode | null {
-  const snapshot = liveState ?? queryLiveScreenStateSnapshot('PMS-01');
+  const snapshot =
+    typeof screenCodeOrLiveState === 'string'
+      ? (maybeSnapshot ?? queryLiveScreenStateSnapshot(screenCodeOrLiveState))
+      : (screenCodeOrLiveState ?? maybeSnapshot ?? queryLiveScreenStateSnapshot('PMS-01'));
   const synchronizer = getRouterStateSynchronizer('default-tenant');
   const state = synchronizer.state;
 

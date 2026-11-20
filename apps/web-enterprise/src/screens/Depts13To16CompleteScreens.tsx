@@ -905,12 +905,6 @@ const CanonicalScreenFooter: FC<{
   liveState?: PortalLiveStateViewModel | undefined;
 }> = ({ departmentNumber, screenCode, liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <div
-      data-testid="dept-reference-spec-drawer"
-      className="dept-reference-spec-drawer text-xs text-slate-400"
-    >
-      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
-    </div>
     <Dept13To16InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGrid screenCode={screenCode} liveState={liveState ?? activeDept13To16LiveState} />
   </footer>
@@ -4848,108 +4842,191 @@ export function renderDept13To16Screen(
   activeDept13To16LiveState = liveState;
 
   try {
+    let baseVNode: VNode | null = null;
     switch (norm) {
       // Dept 13: Recreation, Kids Club, Adventure Park, Sports, Rentals & Entertainment (8 screens)
       case 'GX-02':
-        return <Gx02KidsClubScreen />;
+      case 'REC-01':
+      case 'REC-03':
+      case 'REC-05':
+        baseVNode = <Gx02KidsClubScreen />;
+        break;
       case 'GX-03':
-        return <Gx03AdventureParkScreen />;
+        baseVNode = <Gx03AdventureParkScreen />;
+        break;
       case 'GX-05':
-        return <Gx05EntertainmentScheduleScreen />;
+        baseVNode = <Gx05EntertainmentScheduleScreen />;
+        break;
       case 'GX-06':
-        return <Gx06CabanaSunbedMapScreen />;
+        baseVNode = <Gx06CabanaSunbedMapScreen />;
+        break;
       case 'GX-07':
-        return <Gx07ExcursionBusScreen />;
+        baseVNode = <Gx07ExcursionBusScreen />;
+        break;
       case 'GX-09':
-        return <Gx09EquipmentRentalScreen />;
+        baseVNode = <Gx09EquipmentRentalScreen />;
+        break;
       case 'GX-15':
-        return <Gx15SportsCourtDrawer />;
+        baseVNode = <Gx15SportsCourtDrawer />;
+        break;
       case 'GX-16':
-        return <Gx16BabysittingDrawer />;
+        baseVNode = <Gx16BabysittingDrawer />;
+        break;
 
       // Dept 14: Procurement, Central Warehouse (WMS), Receiving & Cost Control (11 screens)
       case 'WMS-01A':
-        return <Wms01APurchaseRequisitionScreen />;
+        baseVNode = <Wms01APurchaseRequisitionScreen />;
+        break;
       case 'WMS-01B':
-        return <Wms01BPurchaseOrderStudioScreen />;
+        baseVNode = <Wms01BPurchaseOrderStudioScreen />;
+        break;
       case 'WMS-02':
-        return <Wms02BlindReceivingDockScreen />;
+        baseVNode = <Wms02BlindReceivingDockScreen />;
+        break;
       case 'WMS-03':
-        return <Wms03ThreeWayMatchScreen />;
+        baseVNode = <Wms03ThreeWayMatchScreen />;
+        break;
       case 'WMS-04':
-        return <Wms04MultiDepotFefoScreen />;
+        baseVNode = <Wms04MultiDepotFefoScreen />;
+        break;
       case 'WMS-08':
-        return <Wms08AvtCostVarianceScreen />;
+        baseVNode = <Wms08AvtCostVarianceScreen />;
+        break;
       case 'WMS-09A':
-        return <Wms09ASpoilageBreakageDrawer />;
+        baseVNode = <Wms09ASpoilageBreakageDrawer />;
+        break;
       case 'WMS-09B':
-        return <Wms09BReturnToVendorDrawer />;
+        baseVNode = <Wms09BReturnToVendorDrawer />;
+        break;
       case 'WMS-11':
-        return <Wms11ItemMasterContractScreen />;
+        baseVNode = <Wms11ItemMasterContractScreen />;
+        break;
       case 'WMS-12':
-        return <Wms12MobileStockTakeDrawer />;
+        baseVNode = <Wms12MobileStockTakeDrawer />;
+        break;
       case 'WMS-13':
-        return <Wms13DailyMarketListDrawer />;
+        baseVNode = <Wms13DailyMarketListDrawer />;
+        break;
 
       // Dept 15: Deeded Timeshare (Devremülk), Vacation Club & HOA (Site Yönetimi) (14 screens)
       case 'TS-01':
-        return <Ts01PeriodCalendarMatrixScreen />;
+        baseVNode = <Ts01PeriodCalendarMatrixScreen />;
+        break;
       case 'TS-13':
-        return <Ts13OpcLeadTourDeskDrawer />;
+        baseVNode = <Ts13OpcLeadTourDeskDrawer />;
+        break;
       case 'TS-02':
-        return <Ts02SalesTourReceptionScreen />;
+        baseVNode = <Ts02SalesTourReceptionScreen />;
+        break;
       case 'TS-03':
-        return <Ts03StatutoryContractScreen />;
+        baseVNode = <Ts03StatutoryContractScreen />;
+        break;
       case 'TS-04':
-        return <Ts04CoolingOffTrackerScreen />;
+        baseVNode = <Ts04CoolingOffTrackerScreen />;
+        break;
       case 'TS-14':
-        return <Ts14QaCommissionClawbackDrawer />;
+        baseVNode = <Ts14QaCommissionClawbackDrawer />;
+        break;
       case 'TS-05':
-        return <Ts05InstallmentSenetVaultScreen />;
+        baseVNode = <Ts05InstallmentSenetVaultScreen />;
+        break;
       case 'TS-06':
-        return <Ts06OwnerAnnualUsageScreen />;
+        baseVNode = <Ts06OwnerAnnualUsageScreen />;
+        break;
       case 'TS-07':
-        return <Ts07ClubPointsExchangeDrawer />;
+        baseVNode = <Ts07ClubPointsExchangeDrawer />;
+        break;
       case 'TS-08A':
-        return <Ts08AHoaOperatingBudgetScreen />;
+        baseVNode = <Ts08AHoaOperatingBudgetScreen />;
+        break;
       case 'TS-08B':
-        return <Ts08BAidatCollectionScreen />;
+        baseVNode = <Ts08BAidatCollectionScreen />;
+        break;
       case 'TS-10':
-        return <Ts10RentalPoolPayoutScreen />;
+        baseVNode = <Ts10RentalPoolPayoutScreen />;
+        break;
       case 'TS-11':
-        return <Ts11TitleDeedTransferDrawer />;
+        baseVNode = <Ts11TitleDeedTransferDrawer />;
+        break;
       case 'TS-12':
-        return <Ts12GeneralAssemblyVotingDrawer />;
+        baseVNode = <Ts12GeneralAssemblyVotingDrawer />;
+        break;
 
       // Dept 16: Operational Finance, City Ledger (AR), Cost Allocation & Accounting Bridge (12 screens)
       case 'FIN-01':
-        return <Fin01UsaliMultiVknSyncHubScreen />;
+        baseVNode = <Fin01UsaliMultiVknSyncHubScreen />;
+        break;
       case 'FIN-02':
-        return <Fin02EDocumentSeriesHubScreen />;
+        baseVNode = <Fin02EDocumentSeriesHubScreen />;
+        break;
       case 'FIN-12':
-        return <Fin12GeneralCashierAnaKasaScreen />;
+        baseVNode = <Fin12GeneralCashierAnaKasaScreen />;
+        break;
       case 'FIN-05':
-        return <Fin05CityLedgerArAgingScreen />;
+        baseVNode = <Fin05CityLedgerArAgingScreen />;
+        break;
       case 'FIN-12A':
-        return <Fin12ATourOperatorOtaReconScreen />;
+        baseVNode = <Fin12ATourOperatorOtaReconScreen />;
+        break;
       case 'FIN-04':
-        return <Fin04BankPosValorReconScreen />;
+        baseVNode = <Fin04BankPosValorReconScreen />;
+        break;
       case 'FIN-13':
-        return <Fin13ApInvoiceQueueDrawer />;
+        baseVNode = <Fin13ApInvoiceQueueDrawer />;
+        break;
       case 'FIN-15':
-        return <Fin15PettyCashExpenseDrawer />;
+        baseVNode = <Fin15PettyCashExpenseDrawer />;
+        break;
       case 'FIN-09':
-        return <Fin09UsaliBudgetForecastScreen />;
+        baseVNode = <Fin09UsaliBudgetForecastScreen />;
+        break;
       case 'FIN-16':
-        return <Fin16ManagementFeeReportDrawer />;
+        baseVNode = <Fin16ManagementFeeReportDrawer />;
+        break;
       case 'FIN-17':
-        return <Fin17CommercialTenantLeasingScreen />;
+        baseVNode = <Fin17CommercialTenantLeasingScreen />;
+        break;
       case 'FIN-03':
-        return <Fin03TaxTourismLevySummaryDrawer />;
+        baseVNode = <Fin03TaxTourismLevySummaryDrawer />;
+        break;
 
       default:
         return null;
     }
+
+    if (!baseVNode) return null;
+
+    const headerChild = baseVNode.children[0];
+    const hasFooter = baseVNode.children.length >= 2;
+    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const middleChildren = hasFooter
+      ? baseVNode.children.slice(1, -1)
+      : baseVNode.children.slice(1);
+    const referenceSpecDrawer = (
+      <details
+        open
+        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
+        data-testid="dept-reference-spec-drawer"
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
+          Reference Templates &amp; Field Specifications ({norm})
+        </summary>
+        <div className="mt-3 space-y-4">{middleChildren}</div>
+      </details>
+    );
+
+    return {
+      ...baseVNode,
+      props: {
+        ...baseVNode.props,
+        'data-testid': `screen-${norm}`,
+      },
+      children: headerChild
+        ? footerChild
+          ? [headerChild, footerChild, referenceSpecDrawer]
+          : [headerChild, referenceSpecDrawer]
+        : [referenceSpecDrawer],
+    };
   } finally {
     activeDept13To16LiveState = prevLiveState;
   }

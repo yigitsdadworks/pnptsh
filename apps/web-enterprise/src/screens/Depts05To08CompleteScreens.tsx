@@ -1822,12 +1822,6 @@ const CanonicalScreenFooter: FC<{
   liveState?: PortalLiveStateViewModel | undefined;
 }> = ({ departmentNumber, screenCode, liveState: _liveState }) => (
   <footer className="screen-footer mt-4 pt-3 border-t border-slate-800 space-y-3">
-    <div
-      data-testid="dept-reference-spec-drawer"
-      className="dept-reference-spec-drawer text-xs text-slate-400"
-    >
-      Reference Specification &amp; Interactive RPC Drawer ({screenCode})
-    </div>
     <Dept05To08InteractiveWorkbench departmentNumber={departmentNumber} screenCode={screenCode} />
     <PrimaryLiveDomainGridDept05To08 screenCode={screenCode} />
   </footer>
@@ -3737,86 +3731,123 @@ export function renderDept05To08Screen(
   activeDept05To08LiveState = liveState;
 
   try {
+    let baseVNode: VNode | null = null;
     switch (norm) {
       // Dept 05: Front Office, Reception, Cashiering & Night Audit (13 screens)
       case 'PMS-01':
-        return <Pms01TapeChartScreen />;
+        baseVNode = <Pms01TapeChartScreen />;
+        break;
       case 'PMS-03':
-        return <Pms03ExpressCheckInScreen />;
+        baseVNode = <Pms03ExpressCheckInScreen />;
+        break;
       case 'PMS-03-OUT':
-        return <Pms03OutExpressCheckOutScreen />;
+        baseVNode = <Pms03OutExpressCheckOutScreen />;
+        break;
       case 'PMS-04':
-        return <Pms04WristbandCashlessDrawer />;
+        baseVNode = <Pms04WristbandCashlessDrawer />;
+        break;
       case 'PMS-05':
-        return <Pms05NWindowFolioScreen />;
+        baseVNode = <Pms05NWindowFolioScreen />;
+        break;
       case 'PMS-05-HIST':
-        return <Pms05HistFolioHistoryDrawer />;
+        baseVNode = <Pms05HistFolioHistoryDrawer />;
+        break;
       case 'PMS-06':
-        return <Pms06FiscalCashieringDrawer />;
+        baseVNode = <Pms06FiscalCashieringDrawer />;
+        break;
       case 'PMS-06-CLS':
-        return <Pms06ClsCashierClosureScreen />;
+        baseVNode = <Pms06ClsCashierClosureScreen />;
+        break;
       case 'PMS-07':
-        return <Pms07TurnoverWaveScreen />;
+        baseVNode = <Pms07TurnoverWaveScreen />;
+        break;
       case 'PMS-10':
-        return <Pms10NightAuditScreen />;
+        baseVNode = <Pms10NightAuditScreen />;
+        break;
       case 'PMS-10-IA':
-        return <Pms10IaIncomeAuditScreen />;
+        baseVNode = <Pms10IaIncomeAuditScreen />;
+        break;
       case 'PMS-16':
-        return <Pms16RegCardQueueDrawer />;
+        baseVNode = <Pms16RegCardQueueDrawer />;
+        break;
       case 'PMS-17':
-        return <Pms17BatchAgencyScreen />;
+        baseVNode = <Pms17BatchAgencyScreen />;
+        break;
 
       // Dept 06: Concierge, Guest Relations (CRM), Bell Desk, Valet & Transport (8 screens)
       case 'PMS-09':
-        return <Pms09GoldenProfileScreen />;
+        baseVNode = <Pms09GoldenProfileScreen />;
+        break;
       case 'GX-01':
-        return <Gx01ConciergeInboxScreen />;
+        baseVNode = <Gx01ConciergeInboxScreen />;
+        break;
       case 'GX-10':
-        return <Gx10ServiceRecoveryScreen />;
+        baseVNode = <Gx10ServiceRecoveryScreen />;
+        break;
       case 'GX-11':
-        return <Gx11TransferSchedulerScreen />;
+        baseVNode = <Gx11TransferSchedulerScreen />;
+        break;
       case 'GX-12':
-        return <Gx12LostAndFoundDrawer />;
+        baseVNode = <Gx12LostAndFoundDrawer />;
+        break;
       case 'GX-13':
-        return <Gx13VipAmenityDrawer />;
+        baseVNode = <Gx13VipAmenityDrawer />;
+        break;
       case 'OPS-03A':
-        return <Ops03ABellDeskScreen />;
+        baseVNode = <Ops03ABellDeskScreen />;
+        break;
       case 'OPS-03B':
-        return <Ops03BValetConsoleScreen />;
+        baseVNode = <Ops03BValetConsoleScreen />;
+        break;
 
       // Dept 07: Housekeeping (HK), Room Inventory (Demirbaş), Public Areas & Industrial Laundry (7 screens)
       case 'OPS-01':
-        return <Ops01HkDispatchScreen />;
+        baseVNode = <Ops01HkDispatchScreen />;
+        break;
       case 'OPS-02':
-        return <Ops02MaidMobileScreen />;
+        baseVNode = <Ops02MaidMobileScreen />;
+        break;
       case 'OPS-04':
-        return <Ops04IndustrialLaundryScreen />;
+        baseVNode = <Ops04IndustrialLaundryScreen />;
+        break;
       case 'OPS-06':
-        return <Ops06GuestLaundryDrawer />;
+        baseVNode = <Ops06GuestLaundryDrawer />;
+        break;
       case 'OPS-07':
-        return <Ops07DeepCleanRotationDrawer />;
+        baseVNode = <Ops07DeepCleanRotationDrawer />;
+        break;
       case 'OPS-08':
-        return <Ops08PublicAreaSanitizationDrawer />;
+        baseVNode = <Ops08PublicAreaSanitizationDrawer />;
+        break;
       case 'OPS-09':
-        return <Ops09UniformAndSectionsDrawer />;
+        baseVNode = <Ops09UniformAndSectionsDrawer />;
+        break;
 
       // Dept 08: Technical Services (CMMS), Engineering, Utilities & Grounds (8 screens + ENG-01..08 aliases)
       case 'OPS-05':
-        return <Ops05CmmsConsoleScreen />;
+        baseVNode = <Ops05CmmsConsoleScreen />;
+        break;
       case 'OPS-05-PM':
-        return <Ops05PmPreventativeScreen />;
+        baseVNode = <Ops05PmPreventativeScreen />;
+        break;
       case 'OPS-05-LEG':
-        return <Ops05LegLegionellaDrawer />;
+        baseVNode = <Ops05LegLegionellaDrawer />;
+        break;
       case 'OPS-05-NRG':
-        return <Ops05NrgEnergyDashboardScreen />;
+        baseVNode = <Ops05NrgEnergyDashboardScreen />;
+        break;
       case 'OPS-05-PTW':
-        return <Ops05PtwPermitToWorkDrawer />;
+        baseVNode = <Ops05PtwPermitToWorkDrawer />;
+        break;
       case 'OPS-05-FLT':
-        return <Ops05FltFleetMaintenanceDrawer />;
+        baseVNode = <Ops05FltFleetMaintenanceDrawer />;
+        break;
       case 'OPS-05-GRD':
-        return <Ops05GrdGroundsForestDrawer />;
+        baseVNode = <Ops05GrdGroundsForestDrawer />;
+        break;
       case 'TS-09':
-        return <Ts09UtilitySubMeterScreen />;
+        baseVNode = <Ts09UtilitySubMeterScreen />;
+        break;
       case 'ENG-01':
       case 'ENG-02':
       case 'ENG-03':
@@ -3825,7 +3856,7 @@ export function renderDept05To08Screen(
       case 'ENG-06':
       case 'ENG-07':
       case 'ENG-08':
-        return (
+        baseVNode = (
           <div data-testid={`screen-${norm}`} className="dept-screen-wrapper">
             <CanonicalScreenHeader
               screenCode={norm}
@@ -3837,14 +3868,49 @@ export function renderDept05To08Screen(
               targetRoles="Chief Engineer, Shift Sup, Technician"
               operationalSummary="Work-order dispatch board, direct PMS-01 OOO/OOS hold toggle, geothermal & legionella telemetry, and spare-part stock drawdown."
             />
-            <CmmsAndUtilityPlantScreen />
+            <CmmsAndUtilityPlantScreen {...({ liveState } as any)} />
             <CanonicalScreenFooter departmentNumber={8} screenCode={norm} liveState={liveState} />
           </div>
         );
+        break;
 
       default:
         return null;
     }
+
+    if (!baseVNode) return null;
+
+    const headerChild = baseVNode.children[0];
+    const hasFooter = baseVNode.children.length >= 2;
+    const footerChild = hasFooter ? baseVNode.children[baseVNode.children.length - 1] : null;
+    const middleChildren = hasFooter
+      ? baseVNode.children.slice(1, -1)
+      : baseVNode.children.slice(1);
+    const referenceSpecDrawer = (
+      <details
+        open
+        className="dept-reference-spec-drawer mt-4 rounded border border-[#213B5E] bg-[#0A1628]/60 p-3"
+        data-testid="dept-reference-spec-drawer"
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-[#7F92AD]">
+          Reference Templates &amp; Field Specifications ({norm})
+        </summary>
+        <div className="mt-3 space-y-4">{middleChildren}</div>
+      </details>
+    );
+
+    return {
+      ...baseVNode,
+      props: {
+        ...baseVNode.props,
+        'data-testid': `screen-${norm}`,
+      },
+      children: headerChild
+        ? footerChild
+          ? [headerChild, footerChild, referenceSpecDrawer]
+          : [headerChild, referenceSpecDrawer]
+        : [referenceSpecDrawer],
+    };
   } finally {
     activeDept05To08LiveState = prevLiveState;
   }

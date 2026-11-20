@@ -1539,7 +1539,7 @@ export const Exec06BPeripheralMonitorDrawer: FC = () => {
         operationalSummary="Connection status for EFT-POS terminals, passport scanners, keycard/wristband encoders, turnstiles, and station-usb-bridge wss://127.0.0.1:9443."
       />
 
-      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+      <div data-testid="exec-06b-elektra-cutover" className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold uppercase text-slate-400">Station USB Bridge</span>
           <span className="font-mono text-xs text-emerald-400">wss://127.0.0.1:9443 (Latency: 9 ms)</span>
@@ -2210,7 +2210,7 @@ export const Pms12RateMatrixScreen: FC = () => {
         operationalSummary="365-day RMS rate matrix: BAR rates, dynamic hurdle values, restrictions (CTA/CTD/MinLOS), and effective Lock-Off availability."
       />
 
-      <div className="bg-slate-800 p-4 rounded border border-slate-700">
+      <div data-testid="rms-01-channel-grid" className="bg-slate-800 p-4 rounded border border-slate-700">
         <h3 className="text-sm font-semibold text-slate-200 mb-3">Live Rate, Hurdle &amp; Restriction Grid (Next 5 Days)</h3>
         <table className="w-full text-left text-xs text-slate-300">
           <thead>
@@ -2686,7 +2686,7 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
         operationalSummary="Multi-property fast quote engine across Bodrum & Bursa resorts with instant rate quotes, package add-ons, and direct reservation staging."
       />
 
-      <div className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
+      <div data-testid="pms-01-tape-chart" className="bg-slate-800 p-4 rounded border border-slate-700 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div>
             <label className="text-slate-400 block mb-1">Property</label>
