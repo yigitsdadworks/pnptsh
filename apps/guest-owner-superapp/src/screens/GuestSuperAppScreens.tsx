@@ -189,6 +189,8 @@ export interface LiveAidatMahsupStatementRecord {
   readonly netAfterTaxTry: string;
   readonly aidatOffsetTry: string;
   readonly netPayoutTry: string;
+  readonly overdueInterestPenaltyTry?: string | undefined;
+  readonly monthsOverdue?: number | undefined;
   readonly giderPusulasiDocNo: string;
   readonly muhtasarCode: '041';
   readonly settledAtIso?: string | undefined;
@@ -202,6 +204,9 @@ export interface LiveAssemblyBallotRecord {
   readonly cappedAtOneThird: boolean;
   readonly boardIbraExcluded: boolean;
   readonly vote?: 'KABUL' | 'RED' | 'CEKIMSER' | undefined;
+  readonly arsaPayi?: string | undefined;
+  readonly proxyRepresentativeId?: string | undefined;
+  readonly isBoardMember?: boolean | undefined;
   readonly votedAtIso?: string | undefined;
 }
 

@@ -734,6 +734,84 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
               e.payload['assetId'] === 'ASSET-HEX-LOOP-B2',
           ),
         ).toBe(true);
+
+        // 3. CMMS <-> HK Reclean Interlock: Room 304 has an open OOO_BLOCKING CMMS ticket -> must return 409 CMMS_HK_RECLEAN_INTERLOCK_ACTIVE when marking INSPECTED
+        const blockedInspectRes = await fetch(`${baseUrl}/api/staff/hk-room-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomNumber: 'Room 304 (Deluxe Thermal)',
+            hkCondition: 'INSPECTED',
+          }),
+        });
+        expect(blockedInspectRes.status).toBe(409);
+        const blockedInspectBody = (await blockedInspectRes.json()) as {
+          ok: boolean;
+          error: string;
+          roomNumber: string;
+        };
+        expect(blockedInspectBody.ok).toBe(false);
+        expect(blockedInspectBody.error).toBe('CMMS_HK_RECLEAN_INTERLOCK_ACTIVE');
+
+        // Inspector override permits transition and records corridor timestamps + updates effort credits
+        const overrideInspectRes = await fetch(`${baseUrl}/api/staff/hk-room-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomNumber: 'Room 304 (Deluxe Thermal)',
+            hkCondition: 'INSPECTED',
+            forceInspectorOverride: true,
+          }),
+        });
+        expect(overrideInspectRes.status).toBe(200);
+        const overrideBody = (await overrideInspectRes.json()) as {
+          ok: boolean;
+          room: {
+            roomNumber: string;
+            hkCondition: string;
+            cleanStartedAtIso?: string;
+            cleanDoneAtIso?: string;
+            inspectedAtIso?: string;
+          };
+          completedEffortCredits: number;
+        };
+        expect(overrideBody.ok).toBe(true);
+        expect(overrideBody.room.inspectedAtIso).toBeDefined();
+        expect(overrideBody.completedEffortCredits).toBeGreaterThanOrEqual(14.5);
+
+        // 4. Offline Outbox Sync API
+        const outboxRes = await fetch(`${baseUrl}/api/staff/offline-outbox-sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reconstructOffline: true,
+            mutations: [
+              {
+                id: 'MUT-OFFLINE-305',
+                idempotencyKey: 'IDEM-OFFLINE-305',
+                actorId: 'HK-MAID-12',
+                actorRole: 'MAID',
+                mutationType: 'HK_STAGE_TRANSITION',
+                payload: { roomNumber: 'Room 305 (Thermal Suite)', stage: 'CLEAN_DONE' },
+                clientTimestamp: '2026-11-20T10:00:00.000Z',
+              },
+            ],
+          }),
+        });
+        expect(outboxRes.status).toBe(200);
+        const outboxBody = (await outboxRes.json()) as {
+          ok: boolean;
+          syncReport: {
+            totalProcessed: number;
+            syncedCount: number;
+            results: Array<{ isReconstructed: boolean; status: string }>;
+          };
+          offlineQueueCount: number;
+        };
+        expect(outboxBody.ok).toBe(true);
+        expect(outboxBody.syncReport.syncedCount).toBe(1);
+        expect(outboxBody.syncReport.results[0]?.isReconstructed).toBe(true);
+        expect(outboxBody.offlineQueueCount).toBe(0);
       } finally {
         await new Promise<void>((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));

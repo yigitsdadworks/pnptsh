@@ -34,6 +34,12 @@ export interface LiveRoomTurnover {
   hkCondition: StaffHkCondition;
   assignedMaidId: string;
   linenKitScanned: boolean;
+  effortCredits?: number;
+  isLockOffVilla?: boolean;
+  stripDoneAtIso?: string;
+  cleanStartedAtIso?: string;
+  cleanDoneAtIso?: string;
+  inspectedAtIso?: string;
 }
 
 export interface LiveMinibarPosting {
@@ -95,6 +101,8 @@ export interface LiveStaffMobileStore {
   valetTickets: LiveValetTicket[];
   cmmsWorkOrders: LiveCmmsWorkOrder[];
   preventiveMaintenanceLogs: LivePreventiveMaintenanceLog[];
+  completedEffortCredits?: number;
+  offlineQueueCount?: number;
   revision: number;
 }
 
@@ -461,7 +469,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   maidStaffId = 'HK-MAID-12',
   status = 'CLEAN_STARTED',
   effortCredits = '2.5',
-  offlineQueueCount = 3,
+  offlineQueueCount,
   turnoverRooms = DEFAULT_TURNOVER_ROOMS,
   minibarItems = DEFAULT_MINIBAR_ITEMS,
   onTransitionStage,
@@ -473,6 +481,20 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   tenantId,
 }) => {
   const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
+  const effectiveOfflineQueueCount = offlineQueueCount ?? liveStore.offlineQueueCount ?? 3;
+  const completedTurnoversCredits = (liveStore.roomTurnovers ?? []).reduce((sum, r) => {
+    const isSuiteOrVilla =
+      r.isLockOffVilla === true ||
+      /suite|villa|thermal|lock-off|deluxe/i.test(r.roomNumber);
+    const weight = typeof r.effortCredits === 'number' ? r.effortCredits : isSuiteOrVilla ? 2.5 : 1.0;
+    return r.hkCondition === 'INSPECTED' || r.hkCondition === 'CLEAN' ? sum + weight : sum;
+  }, 0);
+  const effectiveEarnedCredits =
+    typeof liveStore.completedEffortCredits === 'number'
+      ? liveStore.completedEffortCredits
+      : completedTurnoversCredits > 0
+        ? 14.5 + completedTurnoversCredits
+        : 14.5;
 
   return (
     <div data-testid="ops-02-maid-turnover" class="maid-turnover-container">
@@ -502,20 +524,21 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
 
             {/* Offline Mutation Queue Counter */}
             <div data-testid="offline-queue-badge" class="badge badge-offline-queue font-mono">
-              Offline Outbox: {offlineQueueCount} queued
+              Offline Outbox: {effectiveOfflineQueueCount} queued
             </div>
           </div>
 
           {/* Shift Effort Credit Progress Bar */}
           <div
             data-testid="staff-hk-credit-tracker"
+            data-earned-credits={effectiveEarnedCredits.toFixed(1)}
             class="w-full pt-2 border-t border-slate-800 flex flex-col gap-1.5"
           >
             <div class="flex items-center justify-between text-xs">
               <span class="text-slate-300 font-semibold">
                 Shift Effort Credit Quota:{' '}
                 <strong class="text-slate-100 font-mono">
-                  14.5 / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied
+                  {effectiveEarnedCredits.toFixed(1)} / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied
                 </strong>
               </span>
               <span class="text-slate-400 font-mono">Unit Weight: {effortCredits} Cr · HLC Sync Ready</span>

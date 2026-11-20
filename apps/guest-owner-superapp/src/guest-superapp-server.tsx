@@ -1267,52 +1267,76 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 7. POST /api/superapp/aidat-mahsup (GVK Art. 70/94 Stopaj 041, VUK Art. 234 Gider Pusulası)
+      // 7. POST /api/superapp/aidat-mahsup (GVK Art. 70/94 Stopaj 041, VUK Art. 234 Gider Pusulası, KMK Art. 20 5%/mo Overdue Interest)
       if (pathname === '/api/superapp/aidat-mahsup' && req.method === 'POST') {
         const body = await parseRequestBody(req);
         const statementId = String(body.statementId || body.contractId || `MAHSUP-${Date.now()}`);
         const ownerId = String(body.ownerId || 'OWNER-AYDIN-01');
+        const unitCode = String(body.unitCode || body.unitNumber || 'VILLA-303');
 
-        let grossShareDec: Decimal;
+        let grossOwnerShareMoney: Money;
         if (body.grossRentalShareTry !== undefined) {
-          grossShareDec = new Decimal(String(body.grossRentalShareTry));
+          grossOwnerShareMoney = Money.from(String(body.grossRentalShareTry), 'TRY');
         } else if (body.grossRentalRevenueTry !== undefined) {
-          grossShareDec = new Decimal(String(body.grossRentalRevenueTry));
+          grossOwnerShareMoney = Money.from(String(body.grossRentalRevenueTry), 'TRY');
         } else if (body.grossRentalIncome !== undefined) {
-          grossShareDec = new Decimal(String(body.grossRentalIncome)).times(new Decimal('0.70'));
+          // 70% owner share of gross rental pool income via zero-residual Money allocation
+          const totalPoolMoney = Money.from(String(body.grossRentalIncome), 'TRY');
+          grossOwnerShareMoney = totalPoolMoney.multiply('0.70');
         } else {
-          grossShareDec = new Decimal('70000.00');
+          grossOwnerShareMoney = Money.from('70000.00', 'TRY');
         }
 
-        // 20% Stopaj withholding under Law 193 GVK Art. 94/5-a (Muhtasar Code 041)
-        const stopajWithholdingDec = grossShareDec.times(new Decimal('0.20'));
-        const netAfterTaxDec = grossShareDec.minus(stopajWithholdingDec);
+        // 20% Stopaj withholding under Law 193 GVK Art. 94/5-a (Muhtasar Code 041) using @panoptesh/kernel Money
+        const stopajWithholdingMoney = grossOwnerShareMoney.multiply('0.20');
+        const netAfterTaxMoney = grossOwnerShareMoney.subtract(stopajWithholdingMoney);
 
-        let aidatDueDec: Decimal;
+        let baseAidatDueMoney: Money;
         if (body.aidatDueTry !== undefined) {
-          aidatDueDec = new Decimal(String(body.aidatDueTry));
+          baseAidatDueMoney = Money.from(String(body.aidatDueTry), 'TRY');
         } else if (body.outstandingAidat !== undefined) {
-          aidatDueDec = new Decimal(String(body.outstandingAidat));
+          baseAidatDueMoney = Money.from(String(body.outstandingAidat), 'TRY');
         } else {
-          aidatDueDec = new Decimal('25000.00');
+          baseAidatDueMoney = Money.from('25000.00', 'TRY');
         }
 
-        const aidatOffsetDec = netAfterTaxDec.greaterThanOrEqualTo(aidatDueDec) ? aidatDueDec : netAfterTaxDec;
-        const remainingAidatDueDec = aidatDueDec.greaterThan(aidatOffsetDec)
-          ? aidatDueDec.minus(aidatOffsetDec)
-          : new Decimal('0.00');
-        const netPayoutDec = netAfterTaxDec.minus(aidatOffsetDec);
+        // Law 634 KMK Art. 20: Statutory 5%/month overdue penalty (Gecikme Tazminatı) when monthsOverdue > 0
+        const monthsOverdueRaw = body.monthsOverdue ?? body.overdueMonths ?? 0;
+        const monthsOverdue =
+          typeof monthsOverdueRaw === 'number'
+            ? Math.max(0, monthsOverdueRaw)
+            : Math.max(0, parseInt(String(monthsOverdueRaw), 10) || 0);
+        const overduePenaltyRate = new Decimal('0.05').times(monthsOverdue);
+        const overdueInterestPenaltyMoney =
+          monthsOverdue > 0 ? baseAidatDueMoney.multiply(overduePenaltyRate) : Money.zero('TRY');
+        const totalAidatDueMoney = baseAidatDueMoney.add(overdueInterestPenaltyMoney);
+
+        const aidatOffsetMoney =
+          netAfterTaxMoney.toKurus() >= totalAidatDueMoney.toKurus()
+            ? totalAidatDueMoney
+            : netAfterTaxMoney;
+        const remainingAidatDueMoney =
+          totalAidatDueMoney.toKurus() > aidatOffsetMoney.toKurus()
+            ? totalAidatDueMoney.subtract(aidatOffsetMoney)
+            : Money.zero('TRY');
+        const netPayoutMoney = netAfterTaxMoney.subtract(aidatOffsetMoney);
 
         const giderPusulasiDocNo = String(body.giderPusulasiDocNo || `GP-VUK234-${statementId}`);
 
         const statement: LiveAidatMahsupStatementRecord = {
           statementId,
           ownerId,
-          grossRentalShareTry: grossShareDec.toFixed(2),
-          stopajWithholding20PctTry: stopajWithholdingDec.toFixed(2),
-          netAfterTaxTry: netAfterTaxDec.toFixed(2),
-          aidatOffsetTry: aidatOffsetDec.toFixed(2),
-          netPayoutTry: netPayoutDec.toFixed(2),
+          grossRentalShareTry: grossOwnerShareMoney.amount.toFixed(2),
+          stopajWithholding20PctTry: stopajWithholdingMoney.amount.toFixed(2),
+          netAfterTaxTry: netAfterTaxMoney.amount.toFixed(2),
+          aidatOffsetTry: aidatOffsetMoney.amount.toFixed(2),
+          netPayoutTry: netPayoutMoney.amount.toFixed(2),
+          ...(monthsOverdue > 0
+            ? {
+                overdueInterestPenaltyTry: overdueInterestPenaltyMoney.amount.toFixed(2),
+                monthsOverdue,
+              }
+            : {}),
           giderPusulasiDocNo,
           muhtasarCode: '041',
           settledAtIso: new Date().toISOString(),
@@ -1325,6 +1349,7 @@ export function createGuestOwnerSuperAppServer(
           'SUPERAPP_AIDAT_MAHSUP',
           {
             contractId: String(body.contractId || statement.statementId),
+            unitCode,
             grossRentalRevenueTry: String(
               body.grossRentalRevenueTry || statement.grossRentalShareTry,
             ),
@@ -1335,14 +1360,29 @@ export function createGuestOwnerSuperAppServer(
               body.netAidatOffsetCreditTry || statement.aidatOffsetTry,
             ),
             remainingHoaAidatPayableTry: String(
-              body.remainingHoaAidatPayableTry || remainingAidatDueDec.toFixed(2),
+              body.remainingHoaAidatPayableTry || remainingAidatDueMoney.amount.toFixed(2),
             ),
+            ...(monthsOverdue > 0
+              ? {
+                  overdueInterestPenaltyTry: overdueInterestPenaltyMoney.amount.toFixed(2),
+                  monthsOverdue,
+                }
+              : {}),
           },
           tenantId,
         );
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, statement, revision: store.revision }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            statement,
+            remainingAidatDueTry: remainingAidatDueMoney.amount.toFixed(2),
+            overdueInterestPenaltyTry: overdueInterestPenaltyMoney.amount.toFixed(2),
+            monthsOverdue,
+            revision: store.revision,
+          }),
+        );
         return;
       }
 
@@ -1354,17 +1394,28 @@ export function createGuestOwnerSuperAppServer(
         const voterOwnerId = String(body.voterOwnerId || body.voterName || body.ownerId || 'OWNER-01');
         const vote = (String(body.vote || 'KABUL').toUpperCase()) as 'KABUL' | 'RED' | 'CEKIMSER';
         const isBoardMember = body.isBoardMember === true || body.isBoardMember === 'true';
+        const proxyRepresentativeId =
+          body.proxyRepresentativeId || body.proxyOwnerId
+            ? String(body.proxyRepresentativeId || body.proxyOwnerId)
+            : undefined;
         const agendaType = (body.agendaType || body.resolutionType || 'STANDARD') as 'STANDARD' | 'BOARD_DISCHARGE_IBRA' | 'MANAGER_AUDIT_DISPUTE';
 
-        let arsaShare: RationalShare;
-        if (typeof body.arsaPayi === 'string' && body.arsaPayi.includes('/')) {
-          const parts = body.arsaPayi.split('/');
-          arsaShare = new RationalShare(BigInt(parts[0]!.trim()), BigInt(parts[1]!.trim()));
-        } else if (body.arsaPayiNumerator && body.arsaPayiDenominator) {
-          arsaShare = new RationalShare(BigInt(String(body.arsaPayiNumerator)), BigInt(String(body.arsaPayiDenominator)));
-        } else {
-          arsaShare = RationalShare.from(1n, 24n);
-        }
+        const parseArsaPayiShare = (rawVal: unknown, numVal?: unknown, denVal?: unknown): RationalShare => {
+          if (typeof rawVal === 'string' && rawVal.includes('/')) {
+            const parts = rawVal.split('/');
+            return new RationalShare(BigInt(parts[0]!.trim()), BigInt(parts[1]!.trim()));
+          }
+          if (numVal && denVal) {
+            return new RationalShare(BigInt(String(numVal)), BigInt(String(denVal)));
+          }
+          return RationalShare.from(1n, 24n);
+        };
+
+        const arsaShare = parseArsaPayiShare(
+          body.arsaPayi,
+          body.arsaPayiNumerator,
+          body.arsaPayiDenominator,
+        );
 
         // Law 634 KMK Art. 31/1: 1/3 single-owner voting cap
         const ONE_THIRD = RationalShare.from(1n, 3n);
@@ -1374,15 +1425,46 @@ export function createGuestOwnerSuperAppServer(
         const boardIbraExcluded = isBoardMember && (agendaType === 'BOARD_DISCHARGE_IBRA' || agendaType === 'MANAGER_AUDIT_DISPUTE');
         const EffectiveVotesCount = boardIbraExcluded ? 0 : 1;
 
-        const controller = new DevremulkOwnerPortalController();
-        controller.castAssemblyBallot({
+        const ballotRecord: LiveAssemblyBallotRecord = {
           ballotId,
-          ownerId: voterOwnerId,
-          agendaItemId: resolutionId,
+          resolutionId,
+          voterOwnerId,
+          EffectiveVotesCount,
+          cappedAtOneThird,
+          boardIbraExcluded,
           vote,
-          arsaPayi: arsaShare,
+          arsaPayi: arsaShare.toString(),
+          ...(proxyRepresentativeId ? { proxyRepresentativeId } : {}),
           isBoardMember,
-        });
+          votedAtIso: new Date().toISOString(),
+        };
+
+        // Upsert by (voterOwnerId + resolutionId) in store.assemblyBallots so prior ballots are preserved and replayed
+        const existingBallotIdx = store.assemblyBallots.findIndex(
+          (b) => b.resolutionId === resolutionId && b.voterOwnerId === voterOwnerId,
+        );
+        if (existingBallotIdx >= 0) {
+          store.assemblyBallots[existingBallotIdx] = ballotRecord;
+        } else {
+          store.assemblyBallots.push(ballotRecord);
+        }
+
+        // Replay all ballots in store.assemblyBallots matching resolutionId into controller so cumulative tallies work across requests
+        const controller = new DevremulkOwnerPortalController();
+        const priorAndCurrentBallots = store.assemblyBallots.filter(
+          (b) => b.resolutionId === resolutionId,
+        );
+        for (const bRec of priorAndCurrentBallots) {
+          controller.castAssemblyBallot({
+            ballotId: bRec.ballotId,
+            ownerId: bRec.voterOwnerId,
+            agendaItemId: bRec.resolutionId,
+            vote: bRec.vote ?? 'KABUL',
+            arsaPayi: parseArsaPayiShare(bRec.arsaPayi),
+            ...(bRec.proxyRepresentativeId ? { proxyOwnerId: bRec.proxyRepresentativeId } : {}),
+            ...(bRec.isBoardMember !== undefined ? { isBoardMember: bRec.isBoardMember } : {}),
+          });
+        }
 
         const totalOwners =
           body.totalResortOwners !== undefined
@@ -1395,18 +1477,6 @@ export function createGuestOwnerSuperAppServer(
           enforceKmkArt31Caps: true,
         });
 
-        const ballotRecord: LiveAssemblyBallotRecord = {
-          ballotId,
-          resolutionId,
-          voterOwnerId,
-          EffectiveVotesCount,
-          cappedAtOneThird,
-          boardIbraExcluded,
-          vote,
-          votedAtIso: new Date().toISOString(),
-        };
-
-        store.assemblyBallots.push(ballotRecord);
         store.revision += 1;
 
         await emitCrossAppBridgeEvent(
@@ -1616,28 +1686,129 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 8b. POST /api/superapp/book-bath (APP-03 5D Thermal Spa & Family Bath Booker)
+      // 8b. POST /api/superapp/book-bath (APP-03 5D Thermal Spa & Family Bath Booker — Unified with 5D GiST & 4-Header Geothermal Concurrency Solver)
       if (pathname === '/api/superapp/book-bath' && req.method === 'POST') {
         const body = await parseRequestBody(req);
-        const bookingId = String(body.bookingId || `BATH-${Date.now()}`);
-        const facilityId = String(body.facilityId || 'FAM-BATH-01');
-        const facilityName = String(body.facilityName || 'Aile Banyosu #1 — Abant Mineralli Özel Havuz');
-        const slotTime = String(body.slotTime || '14:00 – 15:30');
+        const bathSuiteId = String(
+          body.bathSuiteId || body.slotId || body.facilityId || 'FAM-BATH-01',
+        );
+        const suiteName = String(
+          body.suiteName ||
+            body.bathName ||
+            body.facilityName ||
+            'Aile Banyosu #1 — Abant Mineralli Özel Havuz',
+        );
+        const slotWindow = String(body.slotWindow || body.slotTime || '14:00 – 15:30');
         const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
         const roomNumber = String(body.roomNumber || body.unitNumber || 'Thermal Suite 402');
+        const rawPriceStr = String(body.priceTry || body.price || '1200.00');
+        const guestsCount =
+          typeof body.guestsCount === 'number'
+            ? body.guestsCount
+            : parseInt(String(body.guestsCount ?? '4'), 10) || 4;
 
+        // 1. 5D GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check
+        const existingOverlap = store.bathBookings.find(
+          (b) =>
+            b.bathSuiteId === bathSuiteId &&
+            b.slotWindow === slotWindow &&
+            (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' ||
+              b.turnaroundStatus === 'CONFIRMED'),
+        );
+        if (existingOverlap) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
+              bathSuiteId,
+              slotWindow,
+            }),
+          );
+          return;
+        }
+
+        // 2. Concurrent Geothermal Header Refill Capacity check (maxConcurrentHeaderRefills: 4)
+        const maxConcurrentHeaderRefills = store.maxConcurrentHeaderRefills ?? 4;
+        const concurrentHeaderRefillsInSlot = store.bathBookings.filter(
+          (b) => b.slotWindow === slotWindow,
+        ).length;
+        if (concurrentHeaderRefillsInSlot >= maxConcurrentHeaderRefills) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'GEOTHERMAL_HEADER_REFILL_CAPACITY_EXCEEDED',
+              bathSuiteId,
+              slotWindow,
+              maxConcurrentHeaderRefills,
+            }),
+          );
+          return;
+        }
+
+        // 3. Compute 25-minute turnaround window & charge priceTry to Guest Folio Window 2 via @panoptesh/kernel Money
+        const turnaroundWindow = computeTurnaroundWindow25m(slotWindow);
+        const chargeMoney = Money.from(rawPriceStr, 'TRY');
+        const currentFolioBalanceMoney = Money.from(store.folioBalanceTry, 'TRY');
+        const updatedFolioBalanceMoney = currentFolioBalanceMoney.add(chargeMoney);
+        const priceTryFormatted = chargeMoney.amount.toFixed(2);
+        store.folioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
+
+        const folioLineItem: GuestFolioChargeItem = {
+          date: new Date().toISOString().slice(0, 10),
+          outlet: `${suiteName} (Folio Window 2)`,
+          description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
+          netAmountTry: priceTryFormatted,
+          category: 'Thermal Spa',
+          taxNote: '20% KDV Verified · Folio Window 2',
+        };
+        store.folioItems.push(folioLineItem);
+
+        const bookingId = String(body.bookingId || `BATH-${Date.now()}`);
+        const bookedAtIso = new Date().toISOString();
+        const bookingRecord: LiveThermalBathBookingRecord = {
+          bookingId,
+          bathSuiteId,
+          suiteName,
+          slotWindow,
+          guestName,
+          roomNumber,
+          priceTry: priceTryFormatted,
+          guestsCount,
+          turnaroundMinutes: 25,
+          turnaroundWindow,
+          hydroSanitizationRequired: true,
+          turnaroundStatus: 'HYDRO_SANITIZATION_25M_TURNAROUND',
+          geothermalHeaderValidated: true,
+          folioWindow: 2,
+          bookedAtIso,
+        };
+
+        store.bathBookings.push(bookingRecord);
         store.revision += 1;
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_BATH_BOOKED',
           {
             bookingId,
-            facilityId,
-            facilityName,
-            slotTime,
+            facilityId: bathSuiteId,
+            bathSuiteId,
+            facilityName: suiteName,
+            suiteName,
+            slotTime: slotWindow,
+            slotWindow,
             guestName,
             roomNumber,
+            guestsCount,
+            turnaroundMinutes: 25,
+            turnaroundWindow,
             sanitationTurnaroundBufferMin: 45,
+            hydroSanitizationRequired: true,
+            geothermalHeaderValidated: true,
+            folioWindow: 2,
+            chargedTry: priceTryFormatted,
+            updatedFolioBalanceTry: store.folioBalanceTry,
           },
           tenantId,
         );
@@ -1646,15 +1817,23 @@ export function createGuestOwnerSuperAppServer(
         res.end(
           JSON.stringify({
             ok: true,
+            bookingId,
+            bathSuiteId,
+            suiteName,
+            slotWindow,
+            turnaroundMinutes: 25,
+            turnaroundWindow,
+            hydroSanitizationRequired: true,
+            geothermalHeaderValidated: true,
+            folioWindow: 2,
+            chargedTry: priceTryFormatted,
+            updatedFolioBalanceTry: store.folioBalanceTry,
             booking: {
-              bookingId,
-              facilityId,
-              facilityName,
-              slotTime,
-              guestName,
-              roomNumber,
+              ...bookingRecord,
+              facilityId: bathSuiteId,
+              facilityName: suiteName,
+              slotTime: slotWindow,
               status: 'CONFIRMED_GEOTHERMAL_FILL_SCHEDULED',
-              bookedAtIso: new Date().toISOString(),
             },
             revision: store.revision,
           }),

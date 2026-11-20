@@ -40,6 +40,12 @@ import {
   type StaffCmmsSeverity,
   type StaffPreventiveMaintenanceTaskType,
 } from './screens/StaffMobileScreens.js';
+import {
+  OfflinePwaMutationOutbox,
+  type PwaActorRole,
+  type PwaMutationType,
+  type PwaMutationInput,
+} from './index.js';
 
 void Fragment;
 
@@ -103,7 +109,13 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('sync', (event) => {
   if (event.tag === 'staff-outbox-sync') {
-    event.waitUntil(Promise.resolve());
+    event.waitUntil(
+      fetch('/api/staff/offline-outbox-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger: 'service-worker-background-sync' })
+      }).catch(() => {})
+    );
   }
 });
 `.trim();
@@ -562,6 +574,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   const tenantId = options?.tenantId ?? 'default';
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
+  const pwaOutbox = new OfflinePwaMutationOutbox(true);
 
   async function emitCrossAppBridgeEvent(
     eventType: string,
@@ -660,6 +673,68 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
+      // 3b. Offline Outbox Replay & Sync API
+      if (pathname === '/api/staff/offline-outbox-sync' && method === 'POST') {
+        const body = await parseRequestBody(req);
+        const store = getLiveStaffMobileStore(tenantId);
+
+        if (typeof body['isOnline'] === 'boolean') {
+          pwaOutbox.setOnline(body['isOnline']);
+        }
+
+        const rawMutations: unknown[] = Array.isArray(body['mutations'])
+          ? (body['mutations'] as unknown[])
+          : body['mutation'] && typeof body['mutation'] === 'object'
+            ? [body['mutation']]
+            : [];
+
+        const wasOfflineForBuffering = body['isOffline'] === true || body['reconstructOffline'] === true;
+        if (wasOfflineForBuffering) {
+          pwaOutbox.setOnline(false);
+        }
+
+        for (const item of rawMutations) {
+          if (!item || typeof item !== 'object') continue;
+          const mObj = item as Record<string, unknown>;
+          const mutInput: PwaMutationInput = {
+            id: String(mObj['id'] || `MUT-${Date.now().toString(36).toUpperCase()}`),
+            idempotencyKey: String(
+              mObj['idempotencyKey'] || mObj['id'] || `IDEM-${Date.now().toString(36)}`,
+            ),
+            actorId: String(mObj['actorId'] || 'HK-MAID-12'),
+            actorRole: (String(mObj['actorRole'] || 'MAID').toUpperCase()) as PwaActorRole,
+            mutationType: (String(
+              mObj['mutationType'] || 'HK_STAGE_TRANSITION',
+            ).toUpperCase()) as PwaMutationType,
+            payload:
+              mObj['payload'] && typeof mObj['payload'] === 'object'
+                ? (mObj['payload'] as Record<string, unknown>)
+                : {},
+            clientTimestamp: String(mObj['clientTimestamp'] || new Date().toISOString()),
+          };
+          pwaOutbox.bufferMutation(mutInput);
+        }
+
+        if (body['drainOutbox'] !== false) {
+          pwaOutbox.setOnline(true);
+        }
+
+        const syncReport = pwaOutbox.syncOutbox();
+        store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
+        store.revision += 1;
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            syncReport,
+            offlineQueueCount: store.offlineQueueCount,
+            revision: store.revision,
+          }),
+        );
+        return;
+      }
+
       // 4. HK Room Status Update API
       if (pathname === '/api/staff/hk-room-status' && method === 'POST') {
         const body = await parseRequestBody(req);
@@ -673,10 +748,45 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             'Room 304 (Deluxe Thermal)',
         );
         const unitId = String(body['unitId'] || body['unitNumber'] || roomNumber);
-        const hkCondition = String(
+        const rawCondition = String(
           body['newCondition'] || body['hkCondition'] || body['condition'] || body['status'] || 'INSPECTED',
-        ).toUpperCase() as StaffHkCondition;
+        ).toUpperCase();
+        const hkCondition = (
+          rawCondition === 'INSPECTED_PASSED' ? 'INSPECTED' : rawCondition
+        ) as StaffHkCondition;
         const newCondition = String(body['newCondition'] || hkCondition);
+
+        // CMMS <-> HK Reclean Interlock: Block transition to INSPECTED if an open OOO_BLOCKING or URGENT work order exists on this room
+        const isInspecting = hkCondition === 'INSPECTED' || rawCondition === 'INSPECTED_PASSED';
+        const forceInspectorOverride =
+          body['forceInspectorOverride'] === true || body['forceInspectorOverride'] === 'true';
+        if (isInspecting && !forceInspectorOverride && Array.isArray(store.cmmsWorkOrders)) {
+          const blockingWo = store.cmmsWorkOrders.find((wo) => {
+            const isOpen = wo.status !== 'VERIFIED_CLOSED';
+            const isBlockingSev = wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT';
+            const matchesRoom =
+              wo.roomNumber === roomNumber ||
+              wo.unitId === unitId ||
+              wo.unitId === roomNumber ||
+              wo.roomNumber === unitId;
+            return isOpen && isBlockingSev && matchesRoom;
+          });
+          if (blockingWo) {
+            res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'CMMS_HK_RECLEAN_INTERLOCK_ACTIVE',
+                roomNumber,
+                unitId,
+                blockingWorkOrderId: blockingWo.workOrderId,
+                severity: blockingWo.severity,
+              }),
+            );
+            return;
+          }
+        }
+
         const assignedMaidId = body['assignedMaidId']
           ? String(body['assignedMaidId'])
           : body['attendantName']
@@ -684,19 +794,48 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             : undefined;
         const linenKitScanned =
           body['linenKitScanned'] !== undefined ? Boolean(body['linenKitScanned']) : undefined;
+        const isLockOffOrSuite =
+          body['isLockOffVilla'] === true ||
+          /suite|villa|thermal|lock-off|deluxe/i.test(roomNumber);
+        const defaultCreditWeight = isLockOffOrSuite ? 2.5 : 1.0;
         const effortCredits =
           typeof body['effortCredits'] === 'number'
             ? body['effortCredits']
-            : parseInt(String(body['effortCredits'] ?? '15'), 10) || 15;
+            : body['effortCredits'] !== undefined
+              ? parseFloat(String(body['effortCredits'])) || defaultCreditWeight
+              : defaultCreditWeight;
 
+        const nowIso = new Date().toISOString();
         const existingIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
         let room: LiveRoomTurnover;
         if (existingIdx >= 0) {
+          const prev = store.roomTurnovers[existingIdx]!;
           room = {
-            ...store.roomTurnovers[existingIdx]!,
+            ...prev,
             hkCondition,
-            assignedMaidId: assignedMaidId ?? store.roomTurnovers[existingIdx]!.assignedMaidId,
-            linenKitScanned: linenKitScanned ?? store.roomTurnovers[existingIdx]!.linenKitScanned,
+            assignedMaidId: assignedMaidId ?? prev.assignedMaidId,
+            linenKitScanned: linenKitScanned ?? prev.linenKitScanned,
+            effortCredits,
+            isLockOffVilla: isLockOffOrSuite,
+            ...(rawCondition === 'STRIP_DONE' || hkCondition === 'CLEANING_IN_PROGRESS'
+              ? {
+                  stripDoneAtIso: prev.stripDoneAtIso ?? nowIso,
+                  cleanStartedAtIso: prev.cleanStartedAtIso ?? nowIso,
+                }
+              : {}),
+            ...(rawCondition === 'CLEAN_DONE' || hkCondition === 'CLEAN'
+              ? {
+                  cleanStartedAtIso: prev.cleanStartedAtIso ?? nowIso,
+                  cleanDoneAtIso: nowIso,
+                }
+              : {}),
+            ...(isInspecting
+              ? {
+                  cleanStartedAtIso: prev.cleanStartedAtIso ?? nowIso,
+                  cleanDoneAtIso: prev.cleanDoneAtIso ?? nowIso,
+                  inspectedAtIso: nowIso,
+                }
+              : {}),
           };
           store.roomTurnovers[existingIdx] = room;
         } else {
@@ -706,9 +845,28 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             hkCondition,
             assignedMaidId: assignedMaidId ?? 'HK-MAID-12',
             linenKitScanned: linenKitScanned ?? true,
+            effortCredits,
+            isLockOffVilla: isLockOffOrSuite,
+            stripDoneAtIso: nowIso,
+            cleanStartedAtIso: nowIso,
+            ...(hkCondition === 'CLEAN' || isInspecting ? { cleanDoneAtIso: nowIso } : {}),
+            ...(isInspecting ? { inspectedAtIso: nowIso } : {}),
           };
           store.roomTurnovers.push(room);
         }
+
+        // Recompute cumulative completedEffortCredits across store.roomTurnovers
+        let cumulativeCredits = 0;
+        for (const rt of store.roomTurnovers) {
+          const rtIsSuite =
+            rt.isLockOffVilla === true ||
+            /suite|villa|thermal|lock-off|deluxe/i.test(rt.roomNumber);
+          const rtWeight = typeof rt.effortCredits === 'number' ? rt.effortCredits : rtIsSuite ? 2.5 : 1.0;
+          if (rt.hkCondition === 'INSPECTED' || rt.hkCondition === 'CLEAN') {
+            cumulativeCredits += rtWeight;
+          }
+        }
+        store.completedEffortCredits = cumulativeCredits > 0 ? 12.0 + cumulativeCredits : 14.5;
 
         const attendantName = String(
           body['attendantName'] || room.assignedMaidId || 'Ayşe Yılmaz (HK-MAID-12)',
@@ -722,10 +880,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           newCondition,
           attendantName,
           effortCredits,
+          completedEffortCredits: store.completedEffortCredits,
         });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, room, revision: store.revision }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            room,
+            completedEffortCredits: store.completedEffortCredits,
+            revision: store.revision,
+          }),
+        );
         return;
       }
 

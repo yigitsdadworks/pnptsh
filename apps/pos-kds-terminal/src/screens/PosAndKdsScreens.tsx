@@ -27,11 +27,14 @@ export type KdsTicketStatus = 'HOLD' | 'FIRED' | 'PLATED' | 'BUMPED';
 
 export interface LivePosCheckItem {
   readonly lineId: string;
+  readonly code?: string;
   readonly name: string;
   readonly quantity: number;
   readonly unitPriceTry: string;
   readonly grossTry: string;
   readonly kdvPercent: number;
+  readonly seatNumber?: number;
+  readonly modifiers?: readonly string[];
 }
 
 export interface LivePosSubCheck {
@@ -84,6 +87,10 @@ export interface LiveKdsTicket {
   station: string;
   status: KdsTicketStatus;
   items: LiveKdsTicketItem[];
+  firedAtIso?: string;
+  prepStartedAtIso?: string;
+  expoReadyAtIso?: string;
+  tableDeliveredAtIso?: string;
 }
 
 export interface LivePosKdsStore {
@@ -502,7 +509,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
   activeTable = 'Table 14 (Terrace)',
   coverCount = 4,
   menuItems = DEFAULT_POS_MENU_ITEMS,
-  orderLines = DEFAULT_POS_CHECK_LINES,
+  orderLines,
   offlineFloorLimitTry = '250.00',
   isAdultZone = true,
   wristbandUid = 'NFC-EV3-9981-TEST',
@@ -520,18 +527,66 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
 }) => {
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const activeChecks = liveStore.openChecks ?? liveStore.checks ?? [];
+  const primaryCheck = activeChecks[0];
+  const primaryCheckId = primaryCheck?.checkId ?? 'CHK-101';
+
+  const derivedLinesFromLiveCheck: readonly PosOrderLine[] =
+    primaryCheck && Array.isArray(primaryCheck.items) && primaryCheck.items.length > 0
+      ? primaryCheck.items.map((it, idx) => {
+          const cleanUnitPrice = String(it.unitPriceTry || '250.00').replace(/[^0-9.-]/g, '') || '250.00';
+          const unitPrice = Money.from(cleanUnitPrice, 'TRY');
+          const cleanGross =
+            String(it.grossTry || it.unitPriceTry || '250.00').replace(/[^0-9.-]/g, '') ||
+            unitPrice.multiply(it.quantity || 1).amount.toFixed(2);
+          const lineGross = Money.from(cleanGross, 'TRY');
+          const kdvPercent = (it.kdvPercent === 1 || it.kdvPercent === 20 ? it.kdvPercent : 10) as 1 | 10 | 20;
+          const rateDecimal = new Decimal(kdvPercent).dividedBy(100);
+          const baseAmount = lineGross.amount.dividedBy(new Decimal(1).plus(rateDecimal));
+          const lineKdv = Money.from(lineGross.amount.minus(baseAmount), 'TRY');
+          return {
+            lineId: it.lineId || `LINE-${idx + 1}`,
+            plu: {
+              pluId: it.code || `PLU_${idx + 1}`,
+              code: it.code || `PLU-10${idx + 1}`,
+              name: it.name,
+              unitPrice,
+              taxCategory: kdvPercent === 20 ? 'ALCOHOLIC_BEVERAGE_20' : kdvPercent === 1 ? 'STAPLE_RETAIL_1' : 'FOOD_NON_ALCOHOLIC_10',
+              kdvPercent,
+              isAlcoholic: kdvPercent === 20,
+              sellerVkn: primaryCheck.sellerVkn || 'VKN_HOTEL_OPCO_01',
+              departmentCode: kdvPercent === 20 ? 3 : 2,
+            },
+            quantity: it.quantity || 1,
+            lineGross,
+            lineKdv,
+          };
+        })
+      : DEFAULT_POS_CHECK_LINES;
+
+  const effectiveOrderLines: readonly PosOrderLine[] = orderLines ?? derivedLinesFromLiveCheck;
 
   let subtotalAccumulator = Money.zero('TRY');
   let taxAccumulator = Money.zero('TRY');
   let grossAccumulator = Money.zero('TRY');
 
-  for (const line of orderLines) {
+  for (const line of effectiveOrderLines) {
     grossAccumulator = grossAccumulator.add(line.lineGross);
     taxAccumulator = taxAccumulator.add(line.lineKdv);
   }
-  subtotalAccumulator = grossAccumulator.subtract(taxAccumulator);
-
-  const primaryCheckId = activeChecks[0]?.checkId ?? 'CHK-101';
+  if (!orderLines && primaryCheck && Array.isArray(primaryCheck.voidCompEntries)) {
+    for (const v of primaryCheck.voidCompEntries) {
+      const cleanDed = String(v.deductedTry || '0').replace(/[^0-9.-]/g, '') || '0';
+      const dedMoney = Money.from(cleanDed, 'TRY');
+      grossAccumulator =
+        grossAccumulator.toKurus() >= dedMoney.toKurus()
+          ? grossAccumulator.subtract(dedMoney)
+          : Money.zero('TRY');
+    }
+  }
+  subtotalAccumulator =
+    grossAccumulator.toKurus() >= taxAccumulator.toKurus()
+      ? grossAccumulator.subtract(taxAccumulator)
+      : Money.zero('TRY');
   const defaultWaterfallShares = allocateKurusWaterfall(grossAccumulator, [1, 1, 1]);
   const activeSubChecks: readonly LivePosSubCheck[] =
     liveStore.lastSplitResult?.subChecks ??
@@ -737,9 +792,14 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-testid={`pos-menu-item-${item.code}`}
                   class="pos-menu-tile text-left"
                   data-action="pos-add-item"
+                  data-check-id={primaryCheckId}
+                  data-table-code={activeTable}
+                  data-item-code={item.code}
                   data-item-name={item.name}
                   data-price={item.priceTry}
                   data-price-try={item.priceTry}
+                  data-kdv-percent={String(item.kdvPercent)}
+                  data-is-alcoholic={item.isAlcoholic ? 'true' : 'false'}
                   data-course={String(item.courseNumber)}
                   onClick={() => onAddMenuItem?.(item.code)}
                 >
@@ -768,7 +828,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   type="button"
                   class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
-                  data-check-id="CHK-101"
+                  data-check-id={primaryCheckId}
+                  data-table-code={activeTable}
                   data-course="1"
                   data-course-number="1"
                 >
@@ -778,7 +839,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   type="button"
                   class="btn btn-sm btn-secondary"
                   data-action="pos-fire-course"
-                  data-check-id="CHK-101"
+                  data-check-id={primaryCheckId}
+                  data-table-code={activeTable}
                   data-course="2"
                   data-course-number="2"
                 >
@@ -789,7 +851,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   data-testid="pos-send-order-btn"
                   class="btn btn-sm btn-primary"
                   data-action="pos-fire-course"
-                  data-check-id="CHK-101"
+                  data-check-id={primaryCheckId}
+                  data-table-code={activeTable}
                   data-course="1"
                   onClick={onSendOrder}
                 >
@@ -830,14 +893,16 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
 
                 <span class="text-slate-300 font-mono ml-1">Modifiers:</span>
                 {(['Medium-Rare', 'Gluten-Free', 'No-Garlic', 'Extra-Kaymak'] as const).map((mod) => (
-                  <span
+                  <button
                     key={mod}
+                    type="button"
                     data-testid={`pos-modifier-pill-${mod.toLowerCase()}`}
                     data-modifier={mod}
-                    class="badge badge-blue font-mono"
+                    data-selected="false"
+                    class="badge badge-blue font-mono cursor-pointer"
                   >
                     {mod}
-                  </span>
+                  </button>
                 ))}
               </div>
 
@@ -886,7 +951,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
             <div data-testid="pos-check-panel" class="pos-check-panel">
               <div class="check-header">
                 <div>
-                  <h3 class="text-sm font-bold text-slate-100">Active Check ({orderLines.length} items)</h3>
+                  <h3 class="text-sm font-bold text-slate-100">Active Check ({effectiveOrderLines.length} items)</h3>
                   <span data-testid="pos-active-check-meta" class="text-xs text-slate-400 font-mono">
                     {primaryCheckId} · {activeTable} · Seller VKN: VKN_HOTEL_OPCO_01
                   </span>
@@ -920,10 +985,10 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
               </div>
 
               <div class="check-lines-list">
-                {orderLines.length === 0 ? (
+                {effectiveOrderLines.length === 0 ? (
                   <div class="empty-lines-placeholder">Check is currently empty. Tap items to add.</div>
                 ) : (
-                  orderLines.map((line, idx) => (
+                  effectiveOrderLines.map((line, idx) => (
                     <div
                       key={line.lineId}
                       data-testid={`pos-check-line-${idx}`}
@@ -1093,6 +1158,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <button
                     type="button"
                     data-testid="simulate-wristband-tap-btn"
+                    data-action="pos-simulate-wristband-tap"
+                    data-wristband-id={wristbandUid}
+                    data-check-id={primaryCheckId}
                     class="btn btn-sm btn-secondary"
                     onClick={() => onWristbandTap?.(wristbandUid)}
                   >
@@ -1103,7 +1171,7 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                     data-testid="nfc-charge-folio-btn"
                     class="btn btn-sm btn-primary"
                     data-action="pos-settle-check"
-                    data-check-id="CHK-101"
+                    data-check-id={primaryCheckId}
                     data-room="101"
                     data-wristband-id={wristbandUid}
                     data-tender-type="ROOM_CHARGE"
@@ -1117,6 +1185,9 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                   <button
                     type="button"
                     data-testid="pos-print-fiscal-btn"
+                    data-action="pos-settle-check"
+                    data-check-id={primaryCheckId}
+                    data-tender-type="SETTLED_OKC_FISCAL"
                     class="btn btn-sm btn-secondary"
                     onClick={onPrintFiscalReceipt}
                   >
@@ -1162,7 +1233,7 @@ export interface CoursePacedKdsScreenProps {
 
 export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   stationCode = 'KDS-HOT-LINE',
-  tickets = DEFAULT_KDS_TICKETS,
+  tickets,
   eightySixItems = [
     { pluName: 'Kuzu İncik (Lamb Shank)', remainingPortions: 3 },
     { pluName: 'Levrek Buğulama', remainingPortions: 0 },
@@ -1176,6 +1247,37 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
   const liveStore = (liveState as LivePosKdsStore | undefined) ?? getLivePosKdsStore(tenantId);
   const liveTickets = liveStore.kdsTickets ?? liveStore.tickets ?? [];
 
+  const baseTickets = tickets ?? DEFAULT_KDS_TICKETS;
+  const baseTicketIds = new Set(baseTickets.map((t) => t.ticketId));
+  const mergedLiveTickets: PosKdsTicket[] = liveTickets
+    .filter((lt) => !baseTicketIds.has(lt.ticketId))
+    .map((lt) => ({
+      ticketId: lt.ticketId,
+      checkId: lt.checkId,
+      tableNumber: lt.tableCode.replace(/^Table\s+/i, ''),
+      waiterEmployeeId: 'W-104',
+      items: lt.items.map((it, idx) => ({
+        checkLineId: it.itemId || `CL-${lt.ticketId}-${idx + 1}`,
+        pluName: it.name,
+        quantity: it.quantity || 1,
+        stationCode: lt.station || stationCode,
+        courseIndex: it.courseIndex ?? lt.courseNumber ?? 1,
+      })),
+      state:
+        lt.status === 'HOLD'
+          ? 'HOLD_COURSE'
+          : lt.status === 'PLATED'
+            ? 'EXPO_READY'
+            : lt.status === 'BUMPED'
+              ? 'TABLE_DELIVERED'
+              : 'FIRED_TO_STATION',
+      createdAt: lt.firedAtIso ? new Date(lt.firedAtIso) : new Date('2026-06-15T18:10:00Z'),
+      isExperiment: false,
+      isReconstructed: false,
+    }));
+
+  const effectiveTickets: readonly PosKdsTicket[] = tickets ? tickets : [...baseTickets, ...mergedLiveTickets];
+
   return (
     <div data-testid="fnb-02-kds-board" class="kds-board-container">
       <div data-testid="course-paced-kds-screen" class="space-y-4">
@@ -1186,7 +1288,7 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
               Station: {stationCode}
             </span>
             <span class="active-tickets-counter badge font-mono">
-              Active Tickets: {tickets.length}
+              Active Tickets: {effectiveTickets.length}
             </span>
             <div class="flex flex-wrap gap-1.5">
               <span class="badge badge-blue">All Stations</span>
@@ -1217,10 +1319,10 @@ export const CoursePacedKdsScreen: FC<CoursePacedKdsScreenProps> = ({
 
         {/* Main KDS Grid: High-Contrast Course-Paced Ticket Cards */}
         <div data-testid="kds-tickets-grid" class="kds-tickets-grid">
-          {tickets.length === 0 ? (
+          {effectiveTickets.length === 0 ? (
             <div class="kds-empty-placeholder">No pending tickets fired for this station.</div>
           ) : (
-            tickets.map((ticket, tIdx) => {
+            effectiveTickets.map((ticket, tIdx) => {
               const courseLabels = ['STARTER', 'MAIN', 'DESSERT'];
               const slaStatus =
                 ticket.state === 'HOLD_COURSE'

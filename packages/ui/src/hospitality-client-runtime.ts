@@ -2948,23 +2948,66 @@ export function getHospitalityInteractiveClientScript(
     }
 
     // 8. Touch POS & KDS Actions (:4101)
+    var posModifierPill = target.closest('[data-testid^="pos-modifier-pill-"]');
+    if (posModifierPill) {
+      ev.preventDefault();
+      var isCurrentlySelected = posModifierPill.getAttribute('data-selected') === 'true';
+      var nextSelectedState = !isCurrentlySelected;
+      posModifierPill.setAttribute('data-selected', nextSelectedState ? 'true' : 'false');
+      if (posModifierPill.classList) {
+        if (nextSelectedState) {
+          posModifierPill.classList.add('active');
+        } else {
+          posModifierPill.classList.remove('active');
+        }
+      }
+      return;
+    }
+
     var posAddBtn = target.closest('[data-action="pos-add-item"]');
     if (posAddBtn) {
       ev.preventDefault();
       var pds = posAddBtn.dataset || {};
       var itemName = pds.itemName || pds.name || (posAddBtn.textContent || 'Thermal Menu Item').trim();
-      var unitPriceTry = pds.priceTry || pds.unitPriceTry || '280.00';
+      var unitPriceTry = pds.priceTry || pds.unitPriceTry || pds.price || '280.00';
+      var seatSelectEl = document.querySelector('[data-testid="pos-seat-select"]');
+      var seatNumberVal = (seatSelectEl && seatSelectEl.value) ? (parseInt(String(seatSelectEl.value), 10) || 1) : 1;
+      var selectedModifierPills = document.querySelectorAll('[data-testid^="pos-modifier-pill-"][data-selected="true"]');
+      var activeModifiers = [];
+      if (selectedModifierPills && typeof selectedModifierPills.forEach === 'function') {
+        selectedModifierPills.forEach(function(pill) {
+          var modVal = pill.getAttribute('data-modifier') || (pill.textContent || '').trim();
+          if (modVal) activeModifiers.push(modVal);
+        });
+      }
       postJson('/api/pos/open-check', {
-        checkId: pds.checkId || 'CHK-101',
-        tableCode: pds.tableCode || 'Table 14 (Terrace)',
+        checkId: posAddBtn.getAttribute('data-check-id') || pds.checkId || 'CHK-101',
+        tableCode: posAddBtn.getAttribute('data-table-code') || pds.tableCode || 'Table 14 (Terrace)',
         outletCode: pds.outletCode || 'OUTLET_FNB_BAR_01',
         sellerVkn: pds.sellerVkn || 'VKN_HOTEL_OPCO_01',
+        itemCode: pds.itemCode || undefined,
         itemName: itemName,
         unitPriceTry: unitPriceTry,
-        totalTryFormatted: unitPriceTry + ' TRY'
-      }).then(function() {
-        toast('Item Added to Check', itemName + ' (' + unitPriceTry + ' TRY) added to active table check.', 'success');
+        seatNumber: seatNumberVal,
+        modifiers: activeModifiers
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (rData.check && rData.check.totalTryFormatted) {
+          var totalEl = document.querySelector('[data-testid="pos-check-total"]');
+          if (totalEl) totalEl.textContent = rData.check.totalTryFormatted;
+        }
+        toast('Item Added to Check', itemName + ' (' + unitPriceTry + ' TRY · Seat ' + seatNumberVal + ') added to active table check.', 'success');
       });
+      return;
+    }
+
+    var posWristbandSimBtn = target.closest('[data-action="pos-simulate-wristband-tap"]');
+    if (posWristbandSimBtn) {
+      ev.preventDefault();
+      var wbId = posWristbandSimBtn.getAttribute('data-wristband-id') || 'NFC-EV3-9981-TEST';
+      var uidBadge = document.querySelector('[data-testid="nfc-wristband-uid"]');
+      if (uidBadge) uidBadge.textContent = wbId;
+      toast('MIFARE DESFire EV3 Wristband Detected', 'NFC UID ' + wbId + ' verified for room folio settlement.', 'info');
       return;
     }
 

@@ -183,4 +183,101 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
       ),
     ).toBe(true);
   });
+
+  it('appends new items with seat & modifier pills on POST /api/pos/open-check, accumulates check total with Money, and enforces TouchPosTerminalController.validatePluOrderLine (HTTP 422 on TAPDK minor/zone violation)', async () => {
+    // 1. Append item with Seat 2 & modifiers to existing check CHK-102 (initial total 500.00 TRY, 1 item)
+    const appendRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkId: 'CHK-102',
+        tableCode: 'Table 08 (Garden)',
+        itemName: 'Afyon Kaymaklı Ekmek Kadayıfı',
+        unitPriceTry: '210.00',
+        seatNumber: 2,
+        modifiers: ['Extra-Kaymak', 'Gluten-Free'],
+      }),
+    });
+    expect(appendRes.status).toBe(200);
+    const appendData = (await appendRes.json()) as {
+      ok: boolean;
+      check: {
+        checkId: string;
+        totalTry: string;
+        totalTryFormatted: string;
+        items: Array<{ name: string; seatNumber?: number; modifiers?: string[] }>;
+      };
+    };
+    expect(appendData.ok).toBe(true);
+    expect(appendData.check.items.length).toBe(2);
+    expect(appendData.check.totalTry).toBe('710.00');
+    expect(appendData.check.totalTryFormatted).toBe('710.00 TRY');
+    expect(appendData.check.items[1]?.seatNumber).toBe(2);
+    expect(appendData.check.items[1]?.modifiers).toEqual(['Extra-Kaymak', 'Gluten-Free']);
+
+    // 2. Law 4250 TAPDK Minor Guard: guestCompletedMonths < 216 ordering alcoholic beverage -> HTTP 422
+    const minorAlcoholRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkId: 'CHK-102',
+        itemName: 'Yeni Rakı Ala 35cl (TAPDK 18+)',
+        unitPriceTry: '650.00',
+        isAlcoholicBeverage: true,
+        kdvRatePercent: 20,
+        guestCompletedMonths: 192, // 16 years old (< 216 months)
+      }),
+    });
+    expect(minorAlcoholRes.status).toBe(422);
+    const minorErr = (await minorAlcoholRes.json()) as { ok: boolean; error: string; message: string };
+    expect(minorErr.ok).toBe(false);
+    expect(minorErr.error).toBe('TAPDK_ALCOHOL_GUARD_REJECTED');
+    expect(minorErr.message).toContain('TAPDK_MINOR_ALCOHOL_FORBIDDEN');
+  });
+
+  it('merges live fired KDS tickets into data-testid="kds-tickets-grid" and records corridor timestamps on POST /api/kds/bump-ticket', async () => {
+    const fireRes = await fetch(`${posBaseUrl}/api/pos/fire-course`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        checkId: 'CHK-101',
+        ticketId: 'TKT-SPRINT06-909',
+        tableCode: 'Table 14 (Terrace)',
+        courseNumber: 2,
+        station: 'KDS-HOT-LINE',
+        itemName: 'Bolu Mengen Kuzu İncik',
+        quantity: 2,
+      }),
+    });
+    expect(fireRes.status).toBe(200);
+
+    const kdsHtmlRes = await fetch(`${posBaseUrl}/kds`);
+    const kdsHtml = await kdsHtmlRes.text();
+    expect(kdsHtml).toContain('data-testid="kds-ticket-TKT-SPRINT06-909"');
+    expect(kdsHtml).toContain('data-testid="kds-bump-btn-TKT-SPRINT06-909"');
+
+    const bumpRes = await fetch(`${posBaseUrl}/api/kds/bump-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticketId: 'TKT-SPRINT06-909' }),
+    });
+    expect(bumpRes.status).toBe(200);
+    const bumpData = (await bumpRes.json()) as {
+      ok: boolean;
+      ticket: {
+        ticketId: string;
+        status: string;
+        firedAtIso?: string;
+        prepStartedAtIso?: string;
+        expoReadyAtIso?: string;
+        tableDeliveredAtIso?: string;
+      };
+    };
+    expect(bumpData.ok).toBe(true);
+    expect(bumpData.ticket.status).toBe('BUMPED');
+    expect(bumpData.ticket.firedAtIso).toBeDefined();
+    expect(bumpData.ticket.prepStartedAtIso).toBeDefined();
+    expect(bumpData.ticket.expoReadyAtIso).toBeDefined();
+    expect(bumpData.ticket.tableDeliveredAtIso).toBeDefined();
+  });
 });

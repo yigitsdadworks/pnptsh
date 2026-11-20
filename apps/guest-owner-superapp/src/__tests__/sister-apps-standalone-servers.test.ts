@@ -381,6 +381,105 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(data.revision).toBe(1);
   });
 
+  it('11b. POST /api/superapp/assembly-vote replays prior ballots in store.assemblyBallots so multi-ballot KMK Art. 31 voting tallies accumulate across sequential requests, and POST /api/superapp/book-bath enforces 5D GiST & 4-header geothermal concurrency solver', async () => {
+    const agendaId = 'AGENDA-SPRINT06-MULTI-BALLOT-QUORUM';
+
+    // Request 1: Owner A casts 30/100 KABUL
+    const vote1Res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ballotId: 'BAL-MULTI-1',
+        resolutionId: agendaId,
+        voterOwnerId: 'OWNER-MULTI-A',
+        vote: 'KABUL',
+        arsaPayi: '30/100',
+        totalResortOwners: 3,
+      }),
+    });
+    expect(vote1Res.status).toBe(200);
+    const vote1Json = (await vote1Res.json()) as {
+      tally: {
+        totalBallotsCast: number;
+        totalKabulOwners: number;
+        totalKabulArsaPayi: string;
+        isMotionPassed: boolean;
+      };
+    };
+    expect(vote1Json.tally.totalBallotsCast).toBe(1);
+    expect(vote1Json.tally.totalKabulOwners).toBe(1);
+    expect(vote1Json.tally.totalKabulArsaPayi).toBe('3/10');
+    expect(vote1Json.tally.isMotionPassed).toBe(false);
+
+    // Request 2: Owner B casts 25/100 KABUL -> Replays Owner A's 30/100 + Owner B's 25/100 = 55/100 (11/20 > 50%) and 2/3 owners (> 50%) -> Motion PASSES!
+    const vote2Res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ballotId: 'BAL-MULTI-2',
+        resolutionId: agendaId,
+        voterOwnerId: 'OWNER-MULTI-B',
+        vote: 'KABUL',
+        arsaPayi: '25/100',
+        totalResortOwners: 3,
+      }),
+    });
+    expect(vote2Res.status).toBe(200);
+    const vote2Json = (await vote2Res.json()) as {
+      tally: {
+        totalBallotsCast: number;
+        totalKabulOwners: number;
+        totalKabulArsaPayi: string;
+        isHeadcountMajorityMet: boolean;
+        isArsaPayiMajorityMet: boolean;
+        isMotionPassed: boolean;
+      };
+    };
+    expect(vote2Json.tally.totalBallotsCast).toBe(2);
+    expect(vote2Json.tally.totalKabulOwners).toBe(2);
+    expect(vote2Json.tally.totalKabulArsaPayi).toBe('11/20');
+    expect(vote2Json.tally.isHeadcountMajorityMet).toBe(true);
+    expect(vote2Json.tally.isArsaPayiMajorityMet).toBe(true);
+    expect(vote2Json.tally.isMotionPassed).toBe(true);
+
+    // Verify POST /api/superapp/book-bath enforces 5D GiST slot overlap exclusion and charges Folio Window 2
+    const bath1Res = await fetch(`${baseUrl}/api/superapp/book-bath?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        facilityId: 'FAM-BATH-01',
+        facilityName: 'Sultan Aile Banyosu #1',
+        slotTime: '14:00 - 15:30',
+        priceTry: '1200.00',
+      }),
+    });
+    expect(bath1Res.status).toBe(200);
+    const bath1Json = (await bath1Res.json()) as {
+      ok: boolean;
+      updatedFolioBalanceTry: string;
+      turnaroundMinutes: number;
+    };
+    expect(bath1Json.ok).toBe(true);
+    expect(bath1Json.turnaroundMinutes).toBe(25);
+    expect(bath1Json.updatedFolioBalanceTry).toBe('5250.00');
+
+    // Duplicate slot on /api/superapp/book-bath must return 409 SLOT_ALREADY_BOOKED_GIST_EXCLUSION
+    const bathDupRes = await fetch(`${baseUrl}/api/superapp/book-bath?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        facilityId: 'FAM-BATH-01',
+        facilityName: 'Sultan Aile Banyosu #1',
+        slotTime: '14:00 - 15:30',
+        priceTry: '1200.00',
+      }),
+    });
+    expect(bathDupRes.status).toBe(409);
+    const bathDupJson = (await bathDupRes.json()) as { ok: boolean; error: string };
+    expect(bathDupJson.ok).toBe(false);
+    expect(bathDupJson.error).toBe('SLOT_ALREADY_BOOKED_GIST_EXCLUSION');
+  });
+
   // ==========================================================================
   // 3. Static Code Governance: AST Gate Verification
   // ==========================================================================

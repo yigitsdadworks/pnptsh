@@ -35,6 +35,12 @@ import {
   type LiveKdsTicketItem,
   type PosCheckStatus,
 } from './screens/PosAndKdsScreens.js';
+import {
+  TouchPosTerminalController,
+  type PosPluItem,
+  type PosCustomerContext,
+  type PosOutletContext,
+} from './index.js';
 
 void Fragment;
 
@@ -457,6 +463,22 @@ function renderPosDocumentHtml(
         var target = ev.target;
         if (!target || typeof target.closest !== 'function') return;
 
+        var modPill = target.closest('[data-testid^="pos-modifier-pill-"]');
+        if (modPill) {
+          ev.preventDefault();
+          var curSelected = modPill.getAttribute('data-selected') === 'true';
+          var nextSelected = !curSelected;
+          modPill.setAttribute('data-selected', nextSelected ? 'true' : 'false');
+          if (modPill.classList) {
+            if (nextSelected) {
+              modPill.classList.add('active');
+            } else {
+              modPill.classList.remove('active');
+            }
+          }
+          return;
+        }
+
         var tblEl = target.closest('[data-table-select]');
         if (tblEl && !target.closest('button[data-action]') && !target.closest('a[href]')) {
           var tableCode = tblEl.getAttribute('data-table-code') || tblEl.getAttribute('data-table-select') || 'Table 14 (Terrace)';
@@ -470,14 +492,68 @@ function renderPosDocumentHtml(
           if (metaEl) {
             metaEl.textContent = checkId + ' · ' + tableCode + ' · Seller VKN: VKN_HOTEL_OPCO_01';
           }
-          var splitBtns = document.querySelectorAll('[data-action="pos-split-check"]');
-          splitBtns.forEach(function(btn) {
+          var targetActionSelectors = [
+            '[data-action="pos-add-item"]',
+            '[data-action="pos-fire-course"]',
+            '[data-action="pos-settle-check"]',
+            '[data-action="pos-split-check"]',
+            '[data-testid="pos-manager-void-btn"]',
+            '[data-testid="nfc-charge-folio-btn"]',
+            '[data-testid="pos-print-fiscal-btn"]',
+            '[data-testid="simulate-wristband-tap-btn"]'
+          ].join(', ');
+          var boundBtns = document.querySelectorAll(targetActionSelectors);
+          boundBtns.forEach(function(btn) {
             btn.setAttribute('data-check-id', checkId);
+            btn.setAttribute('data-table-code', tableCode);
           });
           var pdfBtn = document.querySelector('[data-testid="pos-download-adisyon-pdf-btn"]');
           if (pdfBtn) {
             pdfBtn.setAttribute('href', '/api/pos/adisyon-pdf?checkId=' + encodeURIComponent(checkId));
           }
+          fetch('/api/pos/live-state')
+            .then(function(r) { return r.json(); })
+            .then(function(storeData) {
+              var openChecks = (storeData && storeData.openChecks) || [];
+              var selectedChk = openChecks.find(function(c) { return c.checkId === checkId; });
+              if (selectedChk) {
+                var linesListEl = document.querySelector('.check-lines-list');
+                if (linesListEl && Array.isArray(selectedChk.items)) {
+                  linesListEl.innerHTML = selectedChk.items.map(function(it, idx) {
+                    var seatLabel = it.seatNumber ? ('Seat ' + it.seatNumber) : ('Seat ' + ((idx % (selectedChk.covers || 4)) + 1));
+                    var modSuffix = (Array.isArray(it.modifiers) && it.modifiers.length > 0) ? (' · [' + it.modifiers.join(', ') + ']') : '';
+                    return '<div data-testid="pos-check-line-' + idx + '" class="check-line-item">' +
+                      '<div data-testid="check-line-' + (it.lineId || ('L-' + idx)) + '" class="flex items-center justify-between w-full gap-2">' +
+                        '<div class="flex items-center gap-2">' +
+                          '<span class="line-qty badge badge-blue font-mono">' + (it.quantity || 1) + 'x</span>' +
+                          '<div class="line-details flex flex-col">' +
+                            '<span class="line-name font-semibold text-slate-100">' + it.name + '</span>' +
+                            '<span class="line-tax-cat text-xs text-slate-400 font-mono">' +
+                              (it.code || ('PLU-10' + (idx + 1))) + ' · KDV %' + (it.kdvPercent || 10) + ' · ' + seatLabel + modSuffix +
+                            '</span>' +
+                          '</div>' +
+                        '</div>' +
+                        '<div class="line-gross font-mono font-bold text-slate-100">' + (it.grossTry || (it.unitPriceTry + ' TRY')) + '</div>' +
+                      '</div>' +
+                    '</div>';
+                  }).join('');
+                }
+                var totalEl = document.querySelector('[data-testid="pos-check-total"]');
+                if (totalEl && selectedChk.totalTryFormatted) {
+                  totalEl.textContent = selectedChk.totalTryFormatted;
+                }
+                var subListEl = document.querySelector('[data-testid="pos-split-subchecks-list"]');
+                if (subListEl && Array.isArray(selectedChk.subChecks) && selectedChk.subChecks.length > 0) {
+                  subListEl.innerHTML = selectedChk.subChecks.map(function(sub) {
+                    return '<div data-testid="pos-subcheck-' + sub.subCheckId + '" class="flex items-center justify-between text-xs font-mono p-1.5 rounded border" style="background: #152A47; border-color: #213B5E;">' +
+                      '<span class="text-slate-200 font-semibold">' + sub.subCheckId + ' (' + (sub.seatLabel || ('Seat ' + sub.shareIndex)) + ')</span>' +
+                      '<span class="text-slate-100 font-bold">' + sub.amountTry + ' TRY</span>' +
+                    '</div>';
+                  }).join('');
+                }
+              }
+            })
+            .catch(function() {});
           if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
             window.PanopteshUI.toast('Active Floor Table Selected', checkId + ' (' + tableCode + ') loaded into POS workstation.', 'info');
           }
@@ -545,6 +621,17 @@ function renderPosDocumentHtml(
           var reasonVal = (reasonInput && reasonInput.value) || 'VIP_COMP_OR_KITCHEN_REFIRE';
           var seatVal = (seatSelect && seatSelect.value) ? parseInt(String(seatSelect.value), 10) : 1;
 
+          var activeModifierEls = document.querySelectorAll('[data-testid^="pos-modifier-pill-"][data-selected="true"]');
+          var selectedMods = [];
+          if (activeModifierEls && activeModifierEls.length > 0) {
+            activeModifierEls.forEach(function(el) {
+              var m = el.getAttribute('data-modifier') || (el.textContent || '').trim();
+              if (m) selectedMods.push(m);
+            });
+          } else {
+            selectedMods = ['Medium-Rare', 'Extra-Kaymak'];
+          }
+
           fetch('/api/pos/void-or-comp-item', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -557,7 +644,7 @@ function renderPosDocumentHtml(
               managerPin: pinVal,
               reasonCode: reasonVal,
               seatNumber: seatVal,
-              modifiers: ['Medium-Rare', 'Extra-Kaymak']
+              modifiers: selectedMods
             })
           })
           .then(function(r) { return r.json(); })
@@ -700,48 +787,213 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           typeof body['covers'] === 'number'
             ? body['covers']
             : parseInt(String(body['covers'] ?? '2'), 10) || 2;
-        const totalTryFormatted = String(
-          body['totalTryFormatted'] ||
-            (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '350.00 TRY'),
-        );
+        const itemQty =
+          typeof body['quantity'] === 'number'
+            ? body['quantity']
+            : parseInt(String(body['quantity'] ?? '1'), 10) || 1;
+        const seatNumber =
+          typeof body['seatNumber'] === 'number'
+            ? body['seatNumber']
+            : body['seatNumber'] !== undefined
+              ? parseInt(String(body['seatNumber']), 10) || 1
+              : undefined;
+        const modifiers: string[] | undefined = Array.isArray(body['modifiers'])
+          ? (body['modifiers'] as unknown[]).map((m) => String(m))
+          : typeof body['modifiers'] === 'string' && body['modifiers'].trim()
+            ? String(body['modifiers'])
+                .split(',')
+                .map((m) => m.trim())
+                .filter(Boolean)
+            : undefined;
+
+        const rawKdvCandidate =
+          body['kdvRatePercent'] ?? body['kdvPercent'] ?? (body['isAlcoholicBeverage'] === true || body['isAlcoholic'] === true ? 20 : 10);
+        const parsedKdv = typeof rawKdvCandidate === 'number' ? rawKdvCandidate : parseInt(String(rawKdvCandidate), 10);
+        const isAlcoholic =
+          body['isAlcoholicBeverage'] === true ||
+          body['isAlcoholic'] === true ||
+          body['isAlcoholicBeverage'] === 'true' ||
+          body['isAlcoholic'] === 'true' ||
+          String(body['itemName'] ?? '').toLowerCase().includes('rakı') ||
+          String(body['itemName'] ?? '').toLowerCase().includes('raki') ||
+          String(body['itemName'] ?? '').toLowerCase().includes('tapdk');
+
+        const shouldValidatePlu =
+          body['guestCompletedMonths'] !== undefined ||
+          body['guestAgeYears'] !== undefined ||
+          body['isAlcoholicBeverage'] !== undefined ||
+          body['isAlcoholFreeZone'] !== undefined ||
+          body['isProhibitedAlcoholZone'] !== undefined ||
+          body['isTapdkAlcoholLicensed'] !== undefined ||
+          body['kdvRatePercent'] !== undefined ||
+          body['taxCategory'] !== undefined;
+
+        if (shouldValidatePlu) {
+          const posController = new TouchPosTerminalController('POS-TERM-01');
+          const cleanPriceForPlu =
+            String(body['unitPriceTry'] || '250.00')
+              .replace(/[^0-9.-]/g, '')
+              .trim() || '250.00';
+          const effectiveKdv = (isNaN(parsedKdv) ? (isAlcoholic ? 20 : 10) : parsedKdv) as 1 | 10 | 20;
+          const taxCat = (body['taxCategory'] ||
+            (isAlcoholic || effectiveKdv === 20
+              ? 'ALCOHOLIC_BEVERAGE_20'
+              : effectiveKdv === 1
+                ? 'STAPLE_RETAIL_1'
+                : 'FOOD_NON_ALCOHOLIC_10')) as PosPluItem['taxCategory'];
+          const pluItem: PosPluItem = {
+            pluId: String(body['itemCode'] || body['pluId'] || 'PLU-CHECK-ITEM'),
+            code: String(body['itemCode'] || 'PLU-101'),
+            name: String(body['itemName'] || 'POS Menu Item'),
+            unitPrice: Money.from(cleanPriceForPlu, 'TRY'),
+            taxCategory: taxCat,
+            kdvPercent: effectiveKdv,
+            isAlcoholic,
+            sellerVkn,
+            departmentCode: isAlcoholic ? 3 : 2,
+          };
+          const guestCompletedMonths =
+            body['guestCompletedMonths'] !== undefined
+              ? Number(body['guestCompletedMonths'])
+              : undefined;
+          const guestAgeYears =
+            body['guestAgeYears'] !== undefined ? Number(body['guestAgeYears']) : undefined;
+          const customerCtx: PosCustomerContext = {
+            customerType: 'HOTEL_GUEST',
+            ...(guestCompletedMonths !== undefined && !isNaN(guestCompletedMonths)
+              ? { guestCompletedMonths }
+              : {}),
+            ...(guestAgeYears !== undefined && !isNaN(guestAgeYears) ? { guestAgeYears } : {}),
+          };
+          const isAlcoholFreeZone =
+            body['isAlcoholFreeZone'] === true ||
+            body['isAlcoholFreeZone'] === 'true' ||
+            body['isProhibitedAlcoholZone'] === true ||
+            body['isProhibitedAlcoholZone'] === 'true';
+          const isTapdkAlcoholLicensed =
+            body['isTapdkAlcoholLicensed'] !== undefined
+              ? Boolean(body['isTapdkAlcoholLicensed'] !== false && body['isTapdkAlcoholLicensed'] !== 'false')
+              : !isAlcoholFreeZone;
+          const outletCtx: PosOutletContext = {
+            outletId: outletCode,
+            outletName: outletCode,
+            sellerVkn,
+            sellerTitle: 'Narven Otelcilik A.Ş.',
+            isTapdkAlcoholLicensed,
+            isProhibitedAlcoholZone: isAlcoholFreeZone,
+          };
+
+          try {
+            posController.validatePluOrderLine(pluItem, itemQty, customerCtx, outletCtx);
+          } catch (validationErr: unknown) {
+            const errMessage =
+              validationErr instanceof Error ? validationErr.message : String(validationErr);
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: errMessage.includes('TAPDK')
+                  ? 'TAPDK_ALCOHOL_GUARD_REJECTED'
+                  : 'PLU_STATUTORY_KDV_VALIDATION_FAILED',
+                message: errMessage,
+              }),
+            );
+            return;
+          }
+        }
 
         let items: LivePosCheckItem[] = Array.isArray(body['items'])
           ? (body['items'] as LivePosCheckItem[])
           : [];
         if (items.length === 0 && body['itemName']) {
-          const itemQty =
-            typeof body['quantity'] === 'number'
-              ? body['quantity']
-              : parseInt(String(body['quantity'] ?? '1'), 10) || 1;
+          const cleanUnitPrice =
+            String(body['unitPriceTry'] || '250.00')
+              .replace(/[^0-9.-]/g, '')
+              .trim() || '250.00';
+          const lineMoney = Money.from(cleanUnitPrice, 'TRY').multiply(itemQty);
+          const kdvVal = !isNaN(parsedKdv) && (parsedKdv === 1 || parsedKdv === 10 || parsedKdv === 20)
+            ? parsedKdv
+            : isAlcoholic
+              ? 20
+              : 10;
           items = [
             {
-              lineId: `L-${Date.now().toString(36)}`,
+              lineId: `L-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+              ...(body['itemCode'] ? { code: String(body['itemCode']) } : {}),
               name: String(body['itemName']),
               quantity: itemQty,
-              unitPriceTry: String(body['unitPriceTry'] || '250.00'),
-              grossTry: String(
-                body['totalTryFormatted'] ||
-                  (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '250.00 TRY'),
-              ),
-              kdvPercent: 10,
+              unitPriceTry: cleanUnitPrice,
+              grossTry: lineMoney.format(),
+              kdvPercent: kdvVal,
+              ...(seatNumber !== undefined ? { seatNumber } : {}),
+              ...(modifiers && modifiers.length > 0 ? { modifiers } : {}),
             },
           ];
         }
 
+        const computeCheckTotalMoney = (
+          checkItems: readonly LivePosCheckItem[],
+          voidEntries: readonly LivePosVoidCompEntry[] | undefined,
+          fallbackFormatted: string,
+        ): Money => {
+          if (checkItems.length === 0) {
+            const cleanFb = fallbackFormatted.replace(/[^0-9.-]/g, '').trim() || '350.00';
+            return Money.from(cleanFb, 'TRY');
+          }
+          let sum = Money.zero('TRY');
+          for (const it of checkItems) {
+            const rawGross = String(it.grossTry || '').replace(/[^0-9.-]/g, '').trim();
+            if (rawGross) {
+              sum = sum.add(Money.from(rawGross, 'TRY'));
+            } else {
+              const rawUnit = String(it.unitPriceTry || '0').replace(/[^0-9.-]/g, '').trim() || '0';
+              sum = sum.add(Money.from(rawUnit, 'TRY').multiply(it.quantity || 1));
+            }
+          }
+          if (Array.isArray(voidEntries)) {
+            for (const v of voidEntries) {
+              const rawDed = String(v.deductedTry || '0').replace(/[^0-9.-]/g, '').trim() || '0';
+              const dedM = Money.from(rawDed, 'TRY');
+              sum = sum.toKurus() >= dedM.toKurus() ? sum.subtract(dedM) : Money.zero('TRY');
+            }
+          }
+          return sum;
+        };
+
+        const fallbackTotalFormatted = String(
+          body['totalTryFormatted'] ||
+            (body['unitPriceTry'] ? `${body['unitPriceTry']} TRY` : '350.00 TRY'),
+        );
+
         const existingIdx = store.openChecks.findIndex((c) => c.checkId === checkId);
         let check: LivePosCheck;
         if (existingIdx >= 0) {
+          const existingCheck = store.openChecks[existingIdx]!;
+          const replaceItems = body['replaceItems'] === true || body['replaceItems'] === 'true';
+          const mergedItems =
+            items.length > 0
+              ? replaceItems
+                ? items
+                : [...existingCheck.items, ...items]
+              : existingCheck.items;
+          const totalMoney = computeCheckTotalMoney(
+            mergedItems,
+            existingCheck.voidCompEntries,
+            fallbackTotalFormatted || existingCheck.totalTryFormatted,
+          );
           check = {
-            ...store.openChecks[existingIdx]!,
-            tableCode: tableCode || store.openChecks[existingIdx]!.tableCode,
-            outletCode: outletCode || store.openChecks[existingIdx]!.outletCode,
-            sellerVkn: sellerVkn || store.openChecks[existingIdx]!.sellerVkn,
-            covers: covers || store.openChecks[existingIdx]!.covers,
-            totalTryFormatted: totalTryFormatted || store.openChecks[existingIdx]!.totalTryFormatted,
-            items: items.length > 0 ? items : store.openChecks[existingIdx]!.items,
+            ...existingCheck,
+            tableCode: tableCode || existingCheck.tableCode,
+            outletCode: outletCode || existingCheck.outletCode,
+            sellerVkn: sellerVkn || existingCheck.sellerVkn,
+            covers: covers || existingCheck.covers,
+            totalTry: totalMoney.amount.toFixed(2),
+            totalTryFormatted: totalMoney.format(),
+            items: mergedItems,
           };
           store.openChecks[existingIdx] = check;
         } else {
+          const totalMoney = computeCheckTotalMoney(items, [], fallbackTotalFormatted);
           check = {
             checkId,
             tableCode,
@@ -749,7 +1001,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             sellerVkn,
             covers,
             status: 'OPEN',
-            totalTryFormatted,
+            totalTry: totalMoney.amount.toFixed(2),
+            totalTryFormatted: totalMoney.format(),
             items,
           };
           store.openChecks.push(check);
@@ -1170,6 +1423,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
         const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || 'TKT-101');
+        const nowIso = new Date().toISOString();
 
         let ticket = store.kdsTickets.find((t) => t.ticketId === ticketId);
         if (!ticket) {
@@ -1181,9 +1435,17 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             station: String(body['station'] || 'KDS-HOT-LINE'),
             status: 'BUMPED',
             items: [],
+            firedAtIso: nowIso,
+            prepStartedAtIso: nowIso,
+            expoReadyAtIso: nowIso,
+            tableDeliveredAtIso: nowIso,
           };
           store.kdsTickets.push(ticket);
         } else {
+          if (!ticket.firedAtIso) ticket.firedAtIso = nowIso;
+          if (!ticket.prepStartedAtIso) ticket.prepStartedAtIso = nowIso;
+          if (!ticket.expoReadyAtIso) ticket.expoReadyAtIso = nowIso;
+          ticket.tableDeliveredAtIso = nowIso;
           ticket.status = 'BUMPED';
         }
 
@@ -1193,6 +1455,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           ticketId: ticket.ticketId,
           checkId: ticket.checkId,
           status: ticket.status,
+          firedAtIso: ticket.firedAtIso,
+          prepStartedAtIso: ticket.prepStartedAtIso,
+          expoReadyAtIso: ticket.expoReadyAtIso,
+          tableDeliveredAtIso: ticket.tableDeliveredAtIso,
         });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
