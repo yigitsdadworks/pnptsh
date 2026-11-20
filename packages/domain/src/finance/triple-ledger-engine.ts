@@ -82,17 +82,18 @@ export function evaluateVuk7DayInvoiceAgingDeadline(
       : input.evaluatedAtUtc
     : new Date();
 
-  const compYear = compDate.getUTCFullYear();
-  const compMonth = compDate.getUTCMonth(); // 0-indexed (0 = Jan, 10 = Nov)
-  const compDay = compDate.getUTCDate();
+  // Extract Turkish calendar date in Europe/Istanbul (UTC+3)
+  const trtDate = new Date(compDate.getTime() + 3 * 3600_000);
+  const compYear = trtDate.getUTCFullYear();
+  const compMonth = trtDate.getUTCMonth(); // 0-indexed (0 = Jan, 10 = Nov)
+  const compDay = trtDate.getUTCDate();
 
-  // 1. 7 Calendar Days Deadline at 23:59:59.999 UTC
+  // 1. 7 Calendar Days Deadline at 23:59:59.999 UTC (aligned to Turkish calendar date)
   const sevenDayDeadlineUtc = new Date(
     Date.UTC(compYear, compMonth, compDay + 7, 23, 59, 59, 999),
   );
 
-  // 2. Month-End Deadline: last day of completionDate's calendar month at 23:59:59.999 UTC
-  // In Date.UTC, passing day 0 of (compMonth + 1) produces the last day of compMonth.
+  // 2. Month-End Deadline: last day of completionDate's Turkish calendar month at 23:59:59.999 UTC
   const monthEndDeadlineUtc = new Date(
     Date.UTC(compYear, compMonth + 1, 0, 23, 59, 59, 999),
   );
@@ -185,3 +186,5 @@ export function evaluateVuk7DayInvoiceAgingDeadline(
       '213 Sayılı Vergi Usul Kanunu (VUK) Madde 231/5 & Madde 353/1 (Özel Usulsüzlük Cezası)',
   };
 }
+
+export const evaluateVuk7DayInvoiceRule = evaluateVuk7DayInvoiceAgingDeadline;

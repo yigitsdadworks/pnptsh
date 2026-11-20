@@ -129,7 +129,12 @@ export function escapePdfText(str: string): string {
  * ISO 32000-1 Section 14.9.4 /ActualText tagged content, and multi-page (<= 45 lines/page) pagination.
  */
 export function compileStructuredPdf14Binary(title: string, lines: readonly string[]): Buffer {
-  const sanitizeUtf8Comment = (s: string): string => s.replace(/[\r\n]+/g, ' ');
+  const sanitizeUtf8Comment = (s: string): string =>
+    s
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
   const MAX_LINES_PER_PAGE = 45;
   const pageChunks: string[][] = [];
   if (lines.length === 0) {
@@ -501,9 +506,10 @@ ${rowXmls.join('\n')}
 /**
  * Deterministic Turkish number to words converter for promissory notes (Senet).
  */
-export function formatTurkishLiraToWords(moneyValue: Money): string {
+export function numberToTurkishWords(liraBigIntInput: bigint | number): string {
   const units = ['', 'Bir', 'İki', 'Üç', 'Dört', 'Beş', 'Altı', 'Yedi', 'Sekiz', 'Dokuz'];
   const tens = ['', 'On', 'Yirmi', 'Otuz', 'Kırk', 'Elli', 'Altmış', 'Yetmiş', 'Seksen', 'Doksan'];
+  const scales = ['', 'Bin', 'Milyon', 'Milyar', 'Trilyon', 'Katrilyon'];
 
   function convertChunk(n: number): string {
     let s = '';
@@ -527,42 +533,48 @@ export function formatTurkishLiraToWords(moneyValue: Money): string {
     return s;
   }
 
+  let val = BigInt(liraBigIntInput);
+  if (val === 0n) return 'Sıfır';
+  if (val < 0n) val = -val;
+
+  const chunks: string[] = [];
+  let scaleIdx = 0;
+
+  while (val > 0n && scaleIdx < scales.length) {
+    const chunkNum = Number(val % 1000n);
+    if (chunkNum > 0) {
+      const scaleName = scales[scaleIdx] ?? '';
+      if (scaleIdx === 1 && chunkNum === 1) {
+        chunks.unshift('Bin');
+      } else {
+        chunks.unshift(convertChunk(chunkNum) + scaleName);
+      }
+    }
+    val = val / 1000n;
+    scaleIdx++;
+  }
+
+  return chunks.join('');
+}
+
+export function formatTurkishLiraToWords(moneyValue: Money): string {
   const kurusTotal = moneyValue.toKurus();
-  const divisor = BigInt(100);
-  const liraBigInt = kurusTotal / divisor;
-  const kurusBigInt = kurusTotal % divisor;
+  const absKurus = kurusTotal < 0n ? -kurusTotal : kurusTotal;
+  const divisor = 100n;
+  const liraBigInt = absKurus / divisor;
+  const kurusBigInt = absKurus % divisor;
 
-  const liraNumber = parseInt(liraBigInt.toString(), 10);
-  const kurusNumber = parseInt(kurusBigInt.toString(), 10);
-
-  if (liraNumber === 0 && kurusNumber === 0) {
+  if (liraBigInt === 0n && kurusBigInt === 0n) {
     return '#Sıfır Türk Lirası#';
   }
 
   let words = '';
-  if (liraNumber > 0) {
-    const millions = Math.floor(liraNumber / 1_000_000);
-    const thousands = Math.floor((liraNumber % 1_000_000) / 1_000);
-    const remainingLira = liraNumber % 1_000;
-
-    if (millions > 0) {
-      words += convertChunk(millions) + 'Milyon';
-    }
-
-    if (thousands === 1) {
-      words += 'Bin';
-    } else if (thousands > 1) {
-      words += convertChunk(thousands) + 'Bin';
-    }
-
-    if (remainingLira > 0) {
-      words += convertChunk(remainingLira);
-    }
-    words += ' Türk Lirası';
+  if (liraBigInt > 0n) {
+    words += numberToTurkishWords(liraBigInt) + ' Türk Lirası';
   }
 
-  if (kurusNumber > 0) {
-    const kurusWords = convertChunk(kurusNumber);
+  if (kurusBigInt > 0n) {
+    const kurusWords = numberToTurkishWords(kurusBigInt);
     words += (words.length > 0 ? ' ' : '') + kurusWords + ' Kuruş';
   }
 
@@ -1583,7 +1595,7 @@ export function generateUblTr12InvoiceAndVisualPreview(
     </cac:TaxSubtotal>\n`;
   }
 
-  // KDV (0015) / Exemption 325
+  // KDV (0015) / Exemption 325 — emit one <cac:TaxSubtotal> per distinct VAT rate
   if (input.invoiceTypeCode === 'ISTISNA' && input.healthTourismExemption) {
     taxSubtotalsXml += `    <cac:TaxSubtotal>
       <cbc:TaxableAmount currencyID="${currency}">${taxExclusiveTotal.amount.toFixed(2)}</cbc:TaxableAmount>
@@ -1599,9 +1611,30 @@ export function generateUblTr12InvoiceAndVisualPreview(
       </cac:TaxCategory>
     </cac:TaxSubtotal>\n`;
   } else {
-    taxSubtotalsXml += `    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="${currency}">${taxExclusiveTotal.amount.toFixed(2)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="${currency}">${totalKdv.amount.toFixed(2)}</cbc:TaxAmount>
+    const kdvGroups = new Map<string, { rateStr: string; taxable: Money; tax: Money }>();
+    for (let i = 0; i < input.lines.length; i++) {
+      const rawLine = input.lines[i]!;
+      const calcLine = calculatedLines[i]!;
+      const rateDec = toDecimal(rawLine.kdvRatePercent ?? 10);
+      const rateKey = rateDec.toString();
+      const existing = kdvGroups.get(rateKey);
+      if (existing) {
+        existing.taxable = existing.taxable.add(calcLine.lineExtensionAmount);
+        existing.tax = existing.tax.add(calcLine.kdvAmount);
+      } else {
+        kdvGroups.set(rateKey, {
+          rateStr: rateKey,
+          taxable: calcLine.lineExtensionAmount,
+          tax: calcLine.kdvAmount,
+        });
+      }
+    }
+
+    for (const grp of kdvGroups.values()) {
+      taxSubtotalsXml += `    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="${currency}">${grp.taxable.amount.toFixed(2)}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="${currency}">${grp.tax.amount.toFixed(2)}</cbc:TaxAmount>
+      <cbc:Percent>${grp.rateStr}</cbc:Percent>
       <cac:TaxCategory>
         <cac:TaxScheme>
           <cbc:Name>Katma Deger Vergisi</cbc:Name>
@@ -1609,6 +1642,7 @@ export function generateUblTr12InvoiceAndVisualPreview(
         </cac:TaxScheme>
       </cac:TaxCategory>
     </cac:TaxSubtotal>\n`;
+    }
   }
 
   // Withholding Tax Total (Tevkifat)
@@ -1632,10 +1666,26 @@ export function generateUblTr12InvoiceAndVisualPreview(
   // Invoice Lines XML
   const linesXml = calculatedLines
     .map((l, idx) => {
+      const rawLine = input.lines[idx]!;
+      const lineKdvRate = toDecimal(rawLine.kdvRatePercent ?? 10).toString();
       return `  <cac:InvoiceLine>
     <cbc:ID>${idx + 1}</cbc:ID>
     <cbc:InvoicedQuantity unitCode="C62">${l.lineQty.toString()}</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="${currency}">${l.lineExtensionAmount.amount.toFixed(2)}</cbc:LineExtensionAmount>
+    <cac:TaxTotal>
+      <cbc:TaxAmount currencyID="${currency}">${l.kdvAmount.amount.toFixed(2)}</cbc:TaxAmount>
+      <cac:TaxSubtotal>
+        <cbc:TaxableAmount currencyID="${currency}">${l.lineExtensionAmount.amount.toFixed(2)}</cbc:TaxableAmount>
+        <cbc:TaxAmount currencyID="${currency}">${l.kdvAmount.amount.toFixed(2)}</cbc:TaxAmount>
+        <cbc:Percent>${lineKdvRate}</cbc:Percent>
+        <cac:TaxCategory>
+          <cac:TaxScheme>
+            <cbc:Name>Katma Deger Vergisi</cbc:Name>
+            <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
+          </cac:TaxScheme>
+        </cac:TaxCategory>
+      </cac:TaxSubtotal>
+    </cac:TaxTotal>
     <cac:Item>
       <cbc:Name>${escapeXmlText(l.name)}</cbc:Name>
     </cac:Item>
@@ -1798,6 +1848,8 @@ ${linesXml}
     },
   };
 }
+
+export const buildGibUblTr121InvoiceXml = generateUblTr12InvoiceAndVisualPreview;
 
 // ============================================================================
 // 4. GENERATOR 4: EXEC-08 .xlsx Multi-Worksheet Structured Export Engine

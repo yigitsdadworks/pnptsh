@@ -10,12 +10,15 @@ import {
   sweepPackageBreakage,
   computeKatmaDegerTable,
   runNightAuditPipeline,
+  computeCityLedgerAgingSchedule,
+  postDepositLedger340MahsupTransfer,
 } from '../ledger/triple-ledger-engine.js';
 import {
   GoldenProfile,
   scoreProfileMatch,
   mergeProfiles,
   shredGuestPiiEnvelope,
+  executeKvkkCryptoShredding,
   assertIysCommercialConsent,
   assertStaffSgkPreShiftGate,
   ImmutableFinancialLedgerRecord,
@@ -24,6 +27,7 @@ import {
 } from '../identity/golden-profile-engine.js';
 import {
   LockOffDagSolver,
+  LockOffDagInventorySolver,
   PhysicalUnitNode,
   UnitStayDateStatus,
   UnassignedCategoryBooking,
@@ -32,6 +36,7 @@ import {
 import {
   computeCompletedMonthsAge,
   evaluateOccupancyChildPricing,
+  calculateMultiNightResortContractStayQuote,
   validateContiguousChildAgeBrackets,
   RatePlanChildPricingConfig,
 } from '../pricing/completed-month-pricing-engine.js';
@@ -174,6 +179,39 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
       const alcRoll = sweepRollover.find((s) => s.componentCode === 'FNB_ALCOHOL_ENTERTAINMENT');
       expect(alcRoll?.sweptBreakageGrossMoney.isZero()).toBe(true);
       expect(alcRoll?.carriedForwardGrossMoney.equals(alcRoll.allocatedGrossMoney)).toBe(true);
+
+      // Verify zero kuruş leak on 11.15 TRY with 10% KDV + 2% KV
+      const decomp1115 = decomposePackageNightlyPosting('AI', Money.from('11.15', 'TRY'), '0.02');
+      let sumNetKdvKv = Money.zero('TRY');
+      for (const comp of decomp1115.components) {
+        const compSum = comp.netMoney.add(comp.kdvMoney).add(comp.kvMoney);
+        expect(compSum.toKurus()).toBe(comp.grossMoney.toKurus());
+        sumNetKdvKv = sumNetKdvKv.add(compSum);
+      }
+      expect(sumNetKdvKv.toKurus()).toBe(1115n);
+
+      // Verify City Ledger Aging Schedule & 340 Mahsup transfer
+      const aging = computeCityLedgerAgingSchedule(
+        [
+          {
+            invoiceId: 'INV-1',
+            agencyOrCorporateCariId: 'CARI-ETS',
+            issueDate: '2026-10-01',
+            dueDate: '2026-10-15',
+            openBalanceTry: Money.from('10000.00', 'TRY'),
+          },
+        ],
+        '2026-11-20',
+      );
+      expect(aging.bucket31To60DaysTry.format()).toBe('10000.00 TRY');
+
+      const mahsup = postDepositLedger340MahsupTransfer({
+        reservationId: 'RES-340',
+        sellerVknId: VKN_HOTEL,
+        businessDate: '2026-11-12',
+        advanceDepositGrossTry: Money.from('5000.00', 'TRY'),
+      });
+      expect(mahsup.balanced).toBe(true);
     });
 
     it('computes 20-line Katma Değer statement proving exact Net Value Added === Distributed balance', () => {
@@ -296,6 +334,25 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
       expect(merge.primaryProfile.email).toBe('ahmet@example.com');
       expect(merge.secondaryProfile.isMerged).toBe(true);
       expect(merge.secondaryProfile.mergedIntoProfileId).toBe('prof-1');
+
+      // Verify co-owner spouses with distinct TCKNs sharing a deed are NEVER auto-merged
+      const husband: GoldenProfile = {
+        ...p1,
+        profileId: 'spouse-1',
+        tckn: '10000000146',
+        fullName: 'Ahmet Yılmaz',
+        deededTimeshareShareIds: ['DEED-01'],
+      };
+      const wife: GoldenProfile = {
+        ...p1,
+        profileId: 'spouse-2',
+        tckn: '24681357900',
+        fullName: 'Ayşe Yılmaz',
+        deededTimeshareShareIds: ['DEED-01'],
+      };
+      const spouseMatch = scoreProfileMatch(husband, wife);
+      expect(spouseMatch.decision).toBe('MANUAL_REVIEW_SUGGESTION');
+      expect(spouseMatch.totalScore).toBeLessThan(90);
     });
 
     it('crypto-shreds guest PII envelope while strictly preserving immutable VUK/TTK tax records', () => {
@@ -335,10 +392,13 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
       expect(anonymizedProfile.specialAllergyNotes).toBeUndefined();
       expect(anonymizedProfile.piiKeyStatus).toBe('SHREDDED_ANONYMIZED');
 
-      // Verify receipt proofs
+      // Verify receipt proofs and real AES-256-GCM DEK destruction
       expect(receipt.preservedFinancialRecordsCount).toBe(1);
       expect(receipt.preservedFinancialRecordsAuditHash).toBeDefined();
       expect(receipt.confirmationProofHash).toBeDefined();
+      expect(receipt.dekZeroizedInPlace).toBe(true);
+      expect(receipt.ciphertextVerifiedUnrecoverable).toBe(true);
+      expect(executeKvkkCryptoShredding).toBe(shredGuestPiiEnvelope);
     });
 
     it('enforces Law 6563 İYS gate for promotional vs exempt transactional communications', () => {
@@ -530,6 +590,51 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
         expect(lease.isTreeCoupledTogether).toBe(true);
         expect(lease.childUnitIds.length).toBe(2);
       }
+
+      // Verify LockOffDagInventorySolver confirmed booking protection
+      const unitsProtect: PhysicalUnitNode[] = [
+        {
+          unitId: 'P-100',
+          unitNumber: '100',
+          categoryCode: 'CAT_PARENT',
+          role: 'PARENT_COMPOSITE',
+          childUnitIds: ['C-101', 'C-102'],
+        },
+        {
+          unitId: 'C-101',
+          unitNumber: '101',
+          categoryCode: 'CAT_CHILD_A',
+          role: 'CHILD_LEAF',
+          parentUnitId: 'P-100',
+        },
+        {
+          unitId: 'C-102',
+          unitNumber: '102',
+          categoryCode: 'CAT_CHILD_B',
+          role: 'CHILD_LEAF',
+          parentUnitId: 'P-100',
+        },
+      ];
+      const invSolver = new LockOffDagInventorySolver(unitsProtect);
+      const solProtect = invSolver.solveMaxRevenueAllocation([
+        {
+          bookingId: 'CONFIRMED-CHILD',
+          categoryCode: 'CAT_CHILD_A',
+          stayDates: ['2026-11-20'],
+          nightlyRateTry: Money.from('1500.00', 'TRY'),
+          isConfirmedCannotEvict: true,
+        },
+        {
+          bookingId: 'HIGH-YIELD-PARENT',
+          categoryCode: 'CAT_PARENT',
+          stayDates: ['2026-11-20'],
+          nightlyRateTry: Money.from('9000.00', 'TRY'),
+        },
+      ]);
+      expect(
+        solProtect.assignments.some((a) => a.bookingId === 'CONFIRMED-CHILD'),
+      ).toBe(true);
+      expect(solProtect.unassignedBookingIds).toContain('HIGH-YIELD-PARENT');
     });
   });
 
@@ -640,6 +745,28 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
       expect(rNight2.evaluatedChildren[0]?.assignedBracketCode).toBe('CHILD_1');
       // 50% discount on adult rate (3000 * 0.50 = 1500 TRY supplement)
       expect(rNight2.totalChildSupplementsMoney.amount.toString()).toBe('1500');
+
+      // 3. Multi-night 7=6 Stay-Pay quote discounting cheapest night
+      const stayDates7 = [
+        '2026-07-01',
+        '2026-07-02',
+        '2026-07-03',
+        '2026-07-04',
+        '2026-07-05',
+        '2026-07-06',
+        '2026-07-07',
+      ];
+      const stayQuote = calculateMultiNightResortContractStayQuote(config, {
+        stayDates: stayDates7,
+        arrivalDate: '2026-07-01',
+        bookingDate: '2026-06-01',
+        adultCount: 2,
+        children: [],
+        stayPayOffer: { stayNights: 7, payNights: 6 },
+      });
+      expect(stayQuote.totalNights).toBe(7);
+      expect(stayQuote.freeStayPayNightsCount).toBe(1);
+      expect(stayQuote.stayPayDiscountGrossMoney.isPositive()).toBe(true);
     });
   });
 });

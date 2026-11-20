@@ -165,10 +165,15 @@ function produceReadOnlyTelemetry(
   turnNonce: string,
   ctx?: StaffSessionContext,
 ): Record<string, unknown> {
+  const liveSnapshot =
+    args.liveSnapshot && typeof args.liveSnapshot === 'object'
+      ? (args.liveSnapshot as Record<string, unknown>)
+      : undefined;
+
   const liveOverride =
     args.liveTelemetryOverride && typeof args.liveTelemetryOverride === 'object'
       ? (args.liveTelemetryOverride as Record<string, unknown>)
-      : undefined;
+      : liveSnapshot;
 
   const providerResult =
     activeCopilotLiveTelemetryProvider && ctx
@@ -178,6 +183,7 @@ function produceReadOnlyTelemetry(
   const effectiveArgs: Record<string, unknown> = {
     ...args,
     ...(providerResult ?? {}),
+    ...(liveSnapshot ?? {}),
     ...(liveOverride ?? {}),
   };
 
@@ -1456,6 +1462,8 @@ export async function invokeRegisteredCopilotTool(
     isLocalInferenceHealthy,
   );
 }
+
+export const executeScopedCopilotToolFromCatalogue = invokeRegisteredCopilotTool;
 
 // =============================================================================
 // 7. Verification Function

@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  containsRawPii,
+  isValidTckn,
+  isValidVkn,
+  isValidIban,
+  isValidLuhnPan,
+} from '@panoptesh/kernel';
 
 /**
  * Default for EVERY field in the 153-table schema is PROPRIETARY.
@@ -165,6 +172,20 @@ export function extractKeyTokens(key: string): string[] {
     .filter(Boolean);
 }
 
+export const ALLOWED_TOP_LEVEL_EXPORT_KEYS = new Set<string>([
+  'header',
+  'payload',
+  'structuralEntities',
+  'installationId',
+  'exportId',
+  'schemaVersion',
+  'exportedAt',
+  'exportTimestampUtc',
+  'tenantPseudonymHash',
+  'merkleRootHex',
+  'signatureHex',
+]);
+
 /**
  * Validates a structural export payload against HOSPITALITY_STRUCTURAL_ALLOWLIST
  * and PROHIBITED_EXPORT_KEYWORDS.
@@ -184,6 +205,15 @@ export function validateStructuralExportPayload(payload: unknown): StructuralVal
   }
 
   const rawObj = payload as Record<string, unknown>;
+  if (rawObj.structuralEntities && typeof rawObj.structuralEntities === 'object') {
+    for (const topKey of Object.keys(rawObj)) {
+      if (!ALLOWED_TOP_LEVEL_EXPORT_KEYS.has(topKey)) {
+        violations.push(`FORBIDDEN_TOP_LEVEL_FIELD:${topKey}`);
+        unregisteredFields.push(topKey);
+      }
+    }
+  }
+
   const structuralEntities =
     rawObj.structuralEntities && typeof rawObj.structuralEntities === 'object'
       ? (rawObj.structuralEntities as Record<string, unknown>)
@@ -192,15 +222,70 @@ export function validateStructuralExportPayload(payload: unknown): StructuralVal
   const prohibitedSet = new Set<string>(PROHIBITED_EXPORT_KEYWORDS);
   const allowlistMap = HOSPITALITY_STRUCTURAL_ALLOWLIST as Record<string, readonly string[]>;
 
+  function scanValueForForbiddenKeys(val: unknown, path: string): void {
+    if (val === null || val === undefined) return;
+    if (typeof val === 'string') {
+      if (containsRawPii(val)) {
+        violations.push(`RAW_PII_VALUE_DETECTED:${path}`);
+        const tcknMatches = val.match(/\b[1-9]\d{10}\b/g);
+        if (tcknMatches?.some((m) => isValidTckn(m))) {
+          prohibitedTokensFound.push('RAW_TCKN_IN_VALUE');
+        }
+        const vknMatches = val.match(/\b\d{10}\b/g);
+        if (!val.startsWith('coh_') && vknMatches?.some((m) => isValidVkn(m))) {
+          prohibitedTokensFound.push('RAW_VKN_IN_VALUE');
+        }
+        const ibanMatches = val.match(
+          /\b[A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?\b/gi,
+        );
+        if (ibanMatches?.some((m) => isValidIban(m.replace(/\s+/g, '')))) {
+          prohibitedTokensFound.push('RAW_IBAN_IN_VALUE');
+        }
+        const panMatches = val.match(/\b(?:\d{4}[ -]?){3}\d{4}\b|\b\d{13,19}\b/g);
+        if (panMatches?.some((m) => isValidLuhnPan(m.replace(/[\s-]+/g, '')))) {
+          prohibitedTokensFound.push('RAW_CARD_PAN_IN_VALUE');
+        }
+      }
+      return;
+    }
+    if (Array.isArray(val)) {
+      for (let idx = 0; idx < val.length; idx++) {
+        scanValueForForbiddenKeys(val[idx], `${path}[${idx}]`);
+      }
+      return;
+    }
+    if (typeof val === 'object') {
+      for (const [subKey, subVal] of Object.entries(val as Record<string, unknown>)) {
+        const subTokens = extractKeyTokens(subKey);
+        for (const token of subTokens) {
+          if (prohibitedSet.has(token)) {
+            violations.push(`Prohibited token "${token}" found in nested key "${path}.${subKey}"`);
+            prohibitedTokensFound.push(token);
+          }
+        }
+        scanValueForForbiddenKeys(subVal, `${path}.${subKey}`);
+      }
+    }
+  }
+
   for (const [sectionName, records] of Object.entries(structuralEntities)) {
+    // Also scan sectionName itself for prohibited tokens
+    for (const secToken of extractKeyTokens(sectionName)) {
+      if (prohibitedSet.has(secToken)) {
+        violations.push(`Prohibited token "${secToken}" found in section "${sectionName}"`);
+        prohibitedTokensFound.push(secToken);
+      }
+    }
+
     if (!allowlistMap[sectionName]) {
       const msg = `Unregistered section: "${sectionName}" is not in HOSPITALITY_STRUCTURAL_ALLOWLIST`;
       violations.push(msg);
       unregisteredFields.push(sectionName);
-      continue;
     }
 
-    const allowedFields = new Set<string>(allowlistMap[sectionName]);
+    const allowedFields = allowlistMap[sectionName]
+      ? new Set<string>(allowlistMap[sectionName])
+      : null;
 
     if (!Array.isArray(records)) {
       violations.push(`Section "${sectionName}" must contain an array of records`);
@@ -216,7 +301,7 @@ export function validateStructuralExportPayload(payload: unknown): StructuralVal
 
       for (const key of Object.keys(rec)) {
         // 1. Positive allowlist check
-        if (!allowedFields.has(key)) {
+        if (allowedFields && !allowedFields.has(key)) {
           const msg = `Unregistered field "${key}" in section "${sectionName}"`;
           violations.push(msg);
           unregisteredFields.push(`${sectionName}.${key}`);
@@ -231,6 +316,12 @@ export function validateStructuralExportPayload(payload: unknown): StructuralVal
             prohibitedTokensFound.push(token);
           }
         }
+
+        // 3. Value-level PII scan
+        scanValueForForbiddenKeys(
+          (rec as Record<string, unknown>)[key],
+          `${sectionName}[${i}].${key}`,
+        );
       }
     }
   }

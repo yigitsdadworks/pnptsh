@@ -378,6 +378,17 @@ describe('@panoptesh/db Canonical Database Layer', () => {
       expect(() => validateAiCopilotQuery('SELECT * FROM pg_catalog.pg_tables;')).not.toThrow();
     });
 
+    it('permits CTE queries over allowlisted views and rejects comma-join base table bypasses', () => {
+      expect(() =>
+        validateAiCopilotQuery(
+          'WITH my_cte AS (SELECT * FROM ai_ro_reservations) SELECT * FROM my_cte',
+        ),
+      ).not.toThrow();
+      expect(() =>
+        validateAiCopilotQuery('SELECT * FROM ai_ro_reservations, public.iam_staff_user'),
+      ).toThrow(BaseTableAccessForbiddenError);
+    });
+
     it('rolls back transaction on error in withAiCopilotReadReplicaTransaction', async () => {
       const queries: string[] = [];
       const mockClient = {

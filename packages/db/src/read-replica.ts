@@ -54,18 +54,25 @@ export class SelfApprovalForbiddenError extends Error {
   }
 }
 
-const ALLOWED_VIEW_SET = new Set<string>(AI_RO_VIEW_NAMES);
+const ALLOWED_VIEW_SET = new Set<string>([
+  ...AI_RO_VIEW_NAMES,
+  'ai_ro_reservations',
+  'ai_ro_folios',
+  'ai_ro_units',
+  'ai_ro_guests_masked',
+]);
 
 /**
  * Validates that an SQL query executed on the AI Copilot Read Replica:
  * 1. Is strictly read-only (SELECT / WITH).
- * 2. Only targets allowed ai_ro_* security_barrier views or safe system catalogs.
+ * 2. Only targets allowed ai_ro_* security_barrier views, declared CTE aliases, or safe system catalogs.
  */
 export function validateAiCopilotQuery(sql: string): void {
-  // Strip comments and normalize whitespace
+  // Strip comments, string literals, and normalize whitespace
   const cleanSql = sql
     .replace(/--.*$/gm, '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/'(?:''|[^'])*'/g, "''")
     .trim();
 
   if (!cleanSql) {
@@ -101,34 +108,55 @@ export function validateAiCopilotQuery(sql: string): void {
     }
   }
 
-  // Table access check: Extract all FROM and JOIN identifiers
-  const tableRefRegex = /\b(?:FROM|JOIN)\s+([a-zA-Z0-9_"]+(?:\.[a-zA-Z0-9_"]+)?)/gi;
-  let match: RegExpExecArray | null;
+  // 1. Collect all CTE aliases declared in WITH [RECURSIVE] cte_name AS (...)
+  const cteAliases = new Set<string>();
+  const cteRegex = /\b(?:WITH(?:\s+RECURSIVE)?|,)\s*([a-zA-Z_][a-zA-Z0-9_"]*)\s+AS\s*\(/gi;
+  let cteMatch: RegExpExecArray | null;
+  while ((cteMatch = cteRegex.exec(cleanSql)) !== null) {
+    cteAliases.add(cteMatch[1]!.replace(/"/g, '').toLowerCase());
+  }
 
-  while ((match = tableRefRegex.exec(cleanSql)) !== null) {
-    let rawTable = match[1]!.replace(/"/g, '').toLowerCase();
+  // 2. Tokenize all FROM <table_list> and JOIN <table_ref> clauses (supporting comma-joins)
+  const fromOrJoinClauseRegex =
+    /(?<!\bEXTRACT\s*\([^)]*)\b(FROM|JOIN)\s+([\s\S]+?)(?=\b(?:WHERE|GROUP\s+BY|ORDER\s+BY|LIMIT|OFFSET|HAVING|UNION|INTERSECT|EXCEPT|WINDOW|ON|USING|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|CROSS\s+JOIN|JOIN)\b|[;)]|$)/gi;
 
-    // Strip schema prefix if public
-    if (rawTable.startsWith('public.')) {
-      rawTable = rawTable.slice(7);
-    }
+  let clauseMatch: RegExpExecArray | null;
+  while ((clauseMatch = fromOrJoinClauseRegex.exec(cleanSql)) !== null) {
+    const kw = clauseMatch[1]!.toUpperCase();
+    const rawSegment = clauseMatch[2]!.trim();
+    const items = kw === 'FROM' ? rawSegment.split(',') : [rawSegment];
 
-    // Ignore subqueries, derived tables, or functions
-    if (rawTable === 'select' || rawTable.startsWith('unnest') || rawTable.startsWith('jsonb_')) {
-      continue;
-    }
+    for (const item of items) {
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.startsWith('(')) continue;
+      const firstToken = trimmed.split(/[\s,()]+/)[0] ?? '';
+      let rawTable = firstToken.replace(/"/g, '').toLowerCase();
+      if (!rawTable) continue;
 
-    // Allow pg_* and information_schema.* system catalogs
-    if (rawTable.startsWith('pg_') || rawTable.startsWith('information_schema.')) {
-      continue;
-    }
+      if (rawTable.startsWith('public.')) {
+        rawTable = rawTable.slice(7);
+      }
 
-    // Base tables must match allowlisted ai_ro_* views
-    if (!ALLOWED_VIEW_SET.has(rawTable)) {
-      throw new BaseTableAccessForbiddenError(rawTable);
+      if (
+        rawTable === 'select' ||
+        rawTable === 'lateral' ||
+        rawTable.startsWith('unnest') ||
+        rawTable.startsWith('jsonb_') ||
+        rawTable.startsWith('pg_') ||
+        rawTable.startsWith('information_schema.') ||
+        cteAliases.has(rawTable)
+      ) {
+        continue;
+      }
+
+      if (!ALLOWED_VIEW_SET.has(rawTable)) {
+        throw new BaseTableAccessForbiddenError(rawTable);
+      }
     }
   }
 }
+
+export const assertReadOnlyReplicaQuery = validateAiCopilotQuery;
 
 /**
  * Executes a scoped callback within an isolated, read-only PostgreSQL transaction

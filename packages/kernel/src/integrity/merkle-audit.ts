@@ -18,7 +18,7 @@ export function canonicalizeJson(value: unknown): string {
   }
 
   if (typeof value === 'bigint') {
-    return value.toString();
+    return JSON.stringify(value.toString(10));
   }
 
   if (typeof value === 'string') {
@@ -97,4 +97,130 @@ export function wrapUntrustedFreeTextWithNonce(rawText: string, turnNonce: strin
   const sanitized = rawText.replace(/<\/?inert_data[^>]*>/gi, '');
 
   return `<inert_data_${turnNonce}>${sanitized}</inert_data_${turnNonce}>`;
+}
+
+export interface MerkleSiblingStep {
+  readonly siblingHashHex: string;
+  readonly direction: 'LEFT' | 'RIGHT';
+}
+
+export type MerkleInclusionProofNode = MerkleSiblingStep;
+
+export interface MerkleInclusionProof extends Array<MerkleSiblingStep> {
+  readonly leafPayload: string;
+  readonly leafHashHex: string;
+  readonly targetIndex: number;
+  readonly steps: readonly MerkleSiblingStep[];
+  readonly rootHashHex: string;
+}
+
+export function hashRfc6962MerkleLeaf(leafPayload: string): string {
+  return createHash('sha256')
+    .update(Buffer.from([0x00]))
+    .update(Buffer.from(leafPayload, 'utf8'))
+    .digest('hex');
+}
+
+export function hashRfc6962MerkleInternal(leftHex: string, rightHex: string): string {
+  return createHash('sha256')
+    .update(Buffer.from([0x01]))
+    .update(Buffer.from(leftHex, 'hex'))
+    .update(Buffer.from(rightHex, 'hex'))
+    .digest('hex');
+}
+
+export function computeMerkleRoot(leaves: readonly string[]): string {
+  if (leaves.length === 0) {
+    return createHash('sha256').update('', 'utf8').digest('hex');
+  }
+  let level = leaves.map((l) => hashRfc6962MerkleLeaf(l));
+  while (level.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i]!;
+      const right = i + 1 < level.length ? level[i + 1]! : left;
+      next.push(hashRfc6962MerkleInternal(left, right));
+    }
+    level = next;
+  }
+  return level[0]!;
+}
+
+export function generateMerkleInclusionProof(
+  leaves: readonly string[],
+  targetIndex: number,
+): MerkleInclusionProof {
+  if (targetIndex < 0 || targetIndex >= leaves.length) {
+    throw new Error(`Leaf index ${targetIndex} out of bounds for ${leaves.length} leaves`);
+  }
+  const steps: MerkleSiblingStep[] = [];
+  let idx = targetIndex;
+  const leafPayload = leaves[targetIndex]!;
+  const leafHashHex = hashRfc6962MerkleLeaf(leafPayload);
+  let level = leaves.map((l) => hashRfc6962MerkleLeaf(l));
+  while (level.length > 1) {
+    const isRight = idx % 2 === 1;
+    const siblingIdx = isRight ? idx - 1 : idx + 1 < level.length ? idx + 1 : idx;
+    steps.push({
+      siblingHashHex: level[siblingIdx]!,
+      direction: isRight ? 'LEFT' : 'RIGHT',
+    });
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i]!;
+      const right = i + 1 < level.length ? level[i + 1]! : left;
+      next.push(hashRfc6962MerkleInternal(left, right));
+    }
+    level = next;
+    idx = Math.floor(idx / 2);
+  }
+  const rootHashHex = level[0]!;
+  const proofArr = [...steps] as unknown as MerkleInclusionProof;
+  Object.defineProperties(proofArr, {
+    leafPayload: { value: leafPayload, enumerable: true },
+    leafHashHex: { value: leafHashHex, enumerable: true },
+    targetIndex: { value: targetIndex, enumerable: true },
+    steps: { value: steps, enumerable: true },
+    rootHashHex: { value: rootHashHex, enumerable: true },
+  });
+  return proofArr;
+}
+
+export function verifyMerkleInclusionProof(
+  proofOrLeafPayload:
+    | MerkleInclusionProof
+    | {
+        readonly leafPayload?: string;
+        readonly leafHashHex?: string;
+        readonly steps: readonly MerkleSiblingStep[];
+        readonly rootHashHex: string;
+      }
+    | string,
+  proofSteps?: readonly MerkleSiblingStep[],
+  expectedRootHex?: string,
+): boolean {
+  if (typeof proofOrLeafPayload === 'string') {
+    if (!proofSteps || !expectedRootHex) return false;
+    let hash = hashRfc6962MerkleLeaf(proofOrLeafPayload);
+    for (const step of proofSteps) {
+      hash =
+        step.direction === 'LEFT'
+          ? hashRfc6962MerkleInternal(step.siblingHashHex, hash)
+          : hashRfc6962MerkleInternal(hash, step.siblingHashHex);
+    }
+    return hash === expectedRootHex;
+  }
+
+  let hash =
+    proofOrLeafPayload.leafPayload !== undefined
+      ? hashRfc6962MerkleLeaf(proofOrLeafPayload.leafPayload)
+      : (proofOrLeafPayload.leafHashHex ?? '');
+  if (!hash) return false;
+  for (const step of proofOrLeafPayload.steps) {
+    hash =
+      step.direction === 'LEFT'
+        ? hashRfc6962MerkleInternal(step.siblingHashHex, hash)
+        : hashRfc6962MerkleInternal(hash, step.siblingHashHex);
+  }
+  return hash === proofOrLeafPayload.rootHashHex;
 }

@@ -1,6 +1,22 @@
 import { Decimal, toDecimal } from './decimal.js';
 
-export type SupportedCurrency = 'TRY' | 'EUR' | 'USD' | 'GBP';
+export type SupportedCurrency = 'TRY' | 'EUR' | 'USD' | 'GBP' | 'CHF' | 'RUB' | 'SAR' | 'AED';
+export type CurrencyCode = SupportedCurrency;
+
+export const SUPPORTED_CURRENCY_CODES: readonly SupportedCurrency[] = [
+  'TRY',
+  'EUR',
+  'USD',
+  'GBP',
+  'CHF',
+  'RUB',
+  'SAR',
+  'AED',
+];
+
+export const SUPPORTED_CURRENCY_SET: ReadonlySet<string> = new Set<SupportedCurrency>(
+  SUPPORTED_CURRENCY_CODES,
+);
 
 export class CurrencyMismatchError extends Error {
   constructor(c1: string, c2: string) {
@@ -23,12 +39,19 @@ export class InvalidAllocationError extends Error {
 export class Money {
   readonly amount: Decimal;
   readonly currency: SupportedCurrency;
+  readonly minorUnits: bigint;
 
   constructor(amount: Decimal | string | number | bigint, currency: string) {
     const dec = toDecimal(amount);
+    const normCurrency = String(currency ?? '').trim().toUpperCase();
+    if (!SUPPORTED_CURRENCY_SET.has(normCurrency)) {
+      throw new CurrencyMismatchError(String(currency), 'TRY');
+    }
     // Round strictly to 2 decimal places (kuruş) using ROUND_HALF_EVEN
     this.amount = dec.toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
-    this.currency = currency.toUpperCase() as SupportedCurrency;
+    this.currency = normCurrency as SupportedCurrency;
+    const kurusDec = this.amount.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+    this.minorUnits = BigInt(kurusDec.toFixed(0));
   }
 
   static from(amount: Decimal | string | number | bigint, currency: string): Money {
@@ -91,14 +114,33 @@ export class Money {
   }
 
   /**
-   * Divides exactly by integer divisor. Throws if remainder cannot be represented cleanly.
+   * Divides exactly by divisor. Throws if remainder cannot be represented cleanly in kuruş.
    */
-  divideExact(divisor: bigint | number): Money {
-    const d = new Decimal(divisor.toString());
-    if (d.isZero()) {
-      throw new InvalidAllocationError('Division by zero in divideExact');
+  divideExact(divisor: Decimal | bigint | number | string): Money {
+    const d = toDecimal(divisor);
+    if (!d.isFinite() || d.lte(0)) {
+      throw new InvalidAllocationError('divideExact divisor must be a finite positive number');
     }
-    return new Money(this.amount.dividedBy(d), this.currency);
+    if (d.isInteger()) {
+      const divisorBig = BigInt(d.toFixed(0));
+      if (this.minorUnits % divisorBig !== 0n) {
+        throw new InvalidAllocationError(
+          `Non-exact kuruş division in divideExact: ${this.format()} / ${d.toString()} leaves a fractional kuruş remainder (use allocateKurusWaterfall instead)`,
+        );
+      }
+    }
+    const rawQuotient = this.amount.dividedBy(d);
+    const exactMinor = rawQuotient.times(100);
+    if (!exactMinor.isInteger()) {
+      throw new InvalidAllocationError(
+        `Non-exact kuruş division in divideExact: ${this.format()} / ${d.toString()} leaves a fractional kuruş remainder (use allocateKurusWaterfall instead)`,
+      );
+    }
+    return new Money(rawQuotient, this.currency);
+  }
+
+  allocate(weights: readonly (number | bigint | Decimal)[]): Money[] {
+    return allocateKurusWaterfall(this, weights);
   }
 
   equals(other: Money): boolean {
@@ -140,7 +182,7 @@ export class Money {
  */
 export function allocateKurusWaterfall(
   total: Money,
-  weights: (number | bigint | Decimal)[],
+  weights: readonly (number | bigint | Decimal)[],
 ): Money[] {
   if (weights.length === 0) return [];
   if (weights.length === 1) return [total];
@@ -245,12 +287,16 @@ export interface HospitalityWaterfallInput {
   campaignDiscountPercent?: number | Decimal;
   campaignDiscountAmount?: Money;
   childSupplements?: Money[];
+  applyDiscountsToChildSupplements?: boolean | undefined;
   stayDate?: string | Date;
   kvRateOverride?: number | Decimal;
   kdvRate?: number | Decimal;
   isHistorical2023RateLock?: boolean; // Pre-July 2023 rate lock (8% instead of 10%, 18% instead of 20%)
   isExemptKv?: boolean; // Diplomatic or student accommodation exemption
 }
+
+export type EightStepWaterfallInput = HospitalityWaterfallInput;
+export type EightStepWaterfallResult = HospitalityWaterfallResult;
 
 /**
  * 8-Step Commercial Discount & Tax Waterfall Result
@@ -287,6 +333,19 @@ export function computeEightStepHospitalityWaterfall(
   // Step 1: Base Contract Rate
   const step1BaseRate = input.baseContractRate;
 
+  // Step 4 (pre-evaluated for optional discount base): Completed-Month Child Tier Pricing supplements
+  let step4ChildSupplementsTotal = Money.zero(currency);
+  if (input.childSupplements && input.childSupplements.length > 0) {
+    for (const supp of input.childSupplements) {
+      supp.assertSameCurrency(step1BaseRate);
+      step4ChildSupplementsTotal = step4ChildSupplementsTotal.add(supp);
+    }
+  }
+
+  const discountableInitialBase = input.applyDiscountsToChildSupplements
+    ? step1BaseRate.add(step4ChildSupplementsTotal)
+    : step1BaseRate;
+
   // Step 2: Early-Bird Discount
   let step2EarlyBirdDiscount = Money.zero(currency);
   if (input.earlyBirdDiscountAmount) {
@@ -294,15 +353,15 @@ export function computeEightStepHospitalityWaterfall(
     step2EarlyBirdDiscount = input.earlyBirdDiscountAmount;
   } else if (input.earlyBirdDiscountPercent != null) {
     const ebPercent = toDecimal(input.earlyBirdDiscountPercent);
-    step2EarlyBirdDiscount = step1BaseRate.multiply(ebPercent);
+    step2EarlyBirdDiscount = discountableInitialBase.multiply(ebPercent);
   }
-  // Clamp discount to base rate
-  if (step2EarlyBirdDiscount.amount.greaterThan(step1BaseRate.amount)) {
-    step2EarlyBirdDiscount = step1BaseRate;
+  // Clamp discount to discountable initial base
+  if (step2EarlyBirdDiscount.amount.greaterThan(discountableInitialBase.amount)) {
+    step2EarlyBirdDiscount = discountableInitialBase;
   }
 
   // Balance after EB
-  const balanceAfterEb = step1BaseRate.subtract(step2EarlyBirdDiscount);
+  const balanceAfterEb = discountableInitialBase.subtract(step2EarlyBirdDiscount);
 
   // Step 3: Campaign / Sequential Discount (applied to remaining balance)
   let step3CampaignDiscount = Money.zero(currency);
@@ -318,19 +377,10 @@ export function computeEightStepHospitalityWaterfall(
     step3CampaignDiscount = balanceAfterEb;
   }
 
-  // Step 4: Completed-Month Child Tier Pricing supplements
-  let step4ChildSupplementsTotal = Money.zero(currency);
-  if (input.childSupplements && input.childSupplements.length > 0) {
-    for (const supp of input.childSupplements) {
-      supp.assertSameCurrency(step1BaseRate);
-      step4ChildSupplementsTotal = step4ChildSupplementsTotal.add(supp);
-    }
-  }
-
   // Step 5: Net Accommodation Base (Matrah)
-  const step5NetAccommodationBase = balanceAfterEb
-    .subtract(step3CampaignDiscount)
-    .add(step4ChildSupplementsTotal);
+  const step5NetAccommodationBase = input.applyDiscountsToChildSupplements
+    ? balanceAfterEb.subtract(step3CampaignDiscount)
+    : balanceAfterEb.subtract(step3CampaignDiscount).add(step4ChildSupplementsTotal);
 
   // Step 6: 2% Konaklama Vergisi (Law 7194 / 6802 Art. 34)
   // Evaluated strictly on Net Accommodation Base, NEVER compounded with KDV

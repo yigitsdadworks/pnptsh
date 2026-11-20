@@ -14,6 +14,7 @@ import {
   Decimal,
   toDecimal,
   Money,
+  allocateKurusWaterfall,
 } from '@panoptesh/kernel';
 
 import {
@@ -319,7 +320,7 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
         totalSoldRooms: live?.soldRoomNights ? `${1435 + soldRoomNights}` : '1805',
         totalRoomRevenueTry: live?.netRoomRevenueTry ? Money.from('7111210.00', 'TRY').add(netRoomRevenueTry).format() : '8,961,210.00 TRY',
         totalRevenueTry: live?.totalNetRevenueTry ? Money.from('11880000.00', 'TRY').add(totalNetRevenueTry).format() : '14,980,000.00 TRY',
-        averageAdrTry: live?.netRoomRevenueTry ? Money.from('7111210.00', 'TRY').add(netRoomRevenueTry).divideExact(1435 + soldRoomNights).format() : '4,964.66 TRY',
+        averageAdrTry: live?.netRoomRevenueTry ? Money.from('7111210.00', 'TRY').add(netRoomRevenueTry).multiplyRatio(1, 1435 + soldRoomNights).format() : '4,964.66 TRY',
       },
       formulaAuditNotes: [
         '30-Day trend audited against night audit day-close entries (folio_ledger_entry).',
@@ -996,21 +997,54 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
       { key: 'closingBalanceTry', label: 'Closing Balance', dataType: 'MONEY_TRY' },
       { key: 'trialBalanceProof', label: 'Proof Status', dataType: 'TEXT' },
     ];
+    const [guestOpening, cityOpening, depositOpening] = [
+      Money.from('450000.00', 'TRY'),
+      Money.from('620000.00', 'TRY'),
+      Money.from('380000.00', 'TRY'),
+    ];
+    const [guestDebits, cityDebits, depositDebits] = allocateKurusWaterfall(debits, [65, 26, 9]);
+    const [guestCredits, cityCredits, depositCredits] = allocateKurusWaterfall(credits, [65, 26, 9]);
+    const guestClosing = guestOpening.add(guestDebits!).subtract(guestCredits!);
+    const cityClosing = cityOpening.add(cityDebits!).subtract(cityCredits!);
+    const depositClosing = depositOpening.add(depositDebits!).subtract(depositCredits!);
+    const totalOpening = guestOpening.add(cityOpening).add(depositOpening);
+    const totalClosing = guestClosing.add(cityClosing).add(depositClosing);
+
     const rows = [
-      { ledgerCategory: 'Guest In-House Ledger', openingBalanceTry: '450,000.00 TRY', debitTransfersTry: live?.totalFolioDebitTry ? debits.multiply(toDecimal('0.65')).format() : '1,850,000.00 TRY', creditTransfersTry: live?.totalFolioCreditTry ? credits.multiply(toDecimal('0.56239015817')).format() : '1,600,000.00 TRY', closingBalanceTry: '700,000.00 TRY', trialBalanceProof: 'BALANCED' },
-      { ledgerCategory: 'City Ledger (AR)', openingBalanceTry: '620,000.00 TRY', debitTransfersTry: live?.totalFolioDebitTry ? debits.multiply(toDecimal('0.26010544815')).format() : '740,000.00 TRY', creditTransfersTry: live?.totalFolioCreditTry ? credits.multiply(toDecimal('0.20386643233')).format() : '580,000.00 TRY', closingBalanceTry: '780,000.00 TRY', trialBalanceProof: 'BALANCED' },
-      { ledgerCategory: 'Advance Deposit Ledger', openingBalanceTry: '380,000.00 TRY', debitTransfersTry: live?.totalFolioDebitTry ? debits.multiply(toDecimal('0.08989455185')).format() : '255,000.00 TRY', creditTransfersTry: live?.totalFolioCreditTry ? credits.multiply(toDecimal('0.2337434095')).format() : '665,000.00 TRY', closingBalanceTry: '790,000.00 TRY', trialBalanceProof: 'BALANCED' },
+      {
+        ledgerCategory: 'Guest In-House Ledger',
+        openingBalanceTry: guestOpening.format(),
+        debitTransfersTry: guestDebits!.format(),
+        creditTransfersTry: guestCredits!.format(),
+        closingBalanceTry: guestClosing.format(),
+        trialBalanceProof: 'BALANCED',
+      },
+      {
+        ledgerCategory: 'City Ledger (AR)',
+        openingBalanceTry: cityOpening.format(),
+        debitTransfersTry: cityDebits!.format(),
+        creditTransfersTry: cityCredits!.format(),
+        closingBalanceTry: cityClosing.format(),
+        trialBalanceProof: 'BALANCED',
+      },
+      {
+        ledgerCategory: 'Advance Deposit Ledger',
+        openingBalanceTry: depositOpening.format(),
+        debitTransfersTry: depositDebits!.format(),
+        creditTransfersTry: depositCredits!.format(),
+        closingBalanceTry: depositClosing.format(),
+        trialBalanceProof: 'BALANCED',
+      },
     ];
     return applyLiveOverrides('RPT-11', {
       columns,
       rows,
       summaryTotals: {
-        totalOpeningBalanceTry: '1,450,000.00 TRY',
+        totalOpeningBalanceTry: live?.totalFolioDebitTry ? totalOpening.format() : '1,450,000.00 TRY',
         totalDebitsTry: live?.totalFolioDebitTry ? debits.format() : '2,845,000.00 TRY',
-        totalCreditsTry: live?.totalFolioCreditTry || live?.totalFolioDebitTry ? credits.format() : '2,845,000.00 TRY',
-        totalClosingBalanceTry: live?.totalFolioDebitTry
-          ? Money.from('1450000.00', 'TRY').add(debits).subtract(credits).format()
-          : '2,270,000.00 TRY',
+        totalCreditsTry:
+          live?.totalFolioCreditTry || live?.totalFolioDebitTry ? credits.format() : '2,845,000.00 TRY',
+        totalClosingBalanceTry: live?.totalFolioDebitTry ? totalClosing.format() : '1,450,000.00 TRY',
         trialBalanceVarianceTry: trialVariance.format(),
         mathematicalProofStatus: debits.equals(credits)
           ? 'DEBIT_EQUALS_CREDIT_EXACT_ZERO_RESIDUAL'

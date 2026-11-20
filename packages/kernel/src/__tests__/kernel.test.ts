@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   Decimal,
   Money,
+  CurrencyCode,
+  CurrencyMismatchError,
+  InvalidAllocationError,
   allocateKurusWaterfall,
   computeEightStepHospitalityWaterfall,
   computeThreeDateFxSplit,
@@ -17,9 +20,13 @@ import {
   isValidVkn,
   isValidIban,
   isValidLuhnPan,
+  scrubTextPii,
   scrubCopilotOutputPii,
   canonicalizeJson,
   computeAuditChainHash,
+  computeMerkleRoot,
+  generateMerkleInclusionProof,
+  verifyMerkleInclusionProof,
   computePreconditionStateHash,
   wrapUntrustedFreeTextWithNonce,
 } from '../index.js';
@@ -63,6 +70,15 @@ describe('1. Largest-Remainder Zero-Residual Allocation Waterfall', () => {
 
     const sumKurus = splits.reduce((acc, m) => acc + m.toKurus(), 0n);
     expect(sumKurus).toBe(-10000n);
+  });
+
+  it('enforces runtime currency validation, divideExact remainder guard, and allocate() alias', () => {
+    expect(() => Money.from('10.00', 'TRY').divideExact(3)).toThrow(InvalidAllocationError);
+    expect(() => Money.from('10.00', 'XYZ' as CurrencyCode)).toThrow(CurrencyMismatchError);
+
+    const allocated = Money.from('100.00', 'TRY').allocate([1, 1, 1]);
+    expect(allocated.map((m) => m.amount.toString())).toEqual(['33.34', '33.33', '33.33']);
+    expect(Money.from('12.00', 'TRY').divideExact(3).format()).toBe('4.00 TRY');
   });
 });
 
@@ -448,6 +464,29 @@ describe('6. Statutory Turkish & International PII Validators & Scrubber', () =>
     expect(scrubbed.logistics.passport).toBe('[REDACTED_PASSPORT]');
     expect(scrubbed.logistics.diagnosis).toBe('Diagnosis confirmed as [REDACTED_ICD10]');
   });
+
+  it('does not falsely redact hotel room/block codes while redacting real ICD-10 and license plates, and preserves Date/Money/Decimal', () => {
+    expect(scrubTextPii('Room B20 and Villa A10 and C05 and 14 A 102')).toBe(
+      'Room B20 and Villa A10 and C05 and 14 A 102',
+    );
+    const redacted = scrubTextPii('Diagnosis M54.5 and J06.9 and ICD-10: A09 Plate 34 ABC 123 and 06AB1234 and Plaka: 14 A 1024');
+    expect(redacted).not.toContain('M54.5');
+    expect(redacted).not.toContain('J06.9');
+    expect(redacted).not.toContain('A09');
+    expect(redacted).not.toContain('34 ABC 123');
+    expect(redacted).not.toContain('06AB1234');
+    expect(redacted).not.toContain('14 A 1024');
+
+    const dateVal = new Date('2026-07-01T12:00:00Z');
+    const moneyVal = Money.from('250.00', 'TRY');
+    const decVal = new Decimal('12.345');
+    const obj = scrubCopilotOutputPii({ dateVal, moneyVal, decVal, text: 'Room B20' });
+    expect(obj.dateVal).toBeInstanceOf(Date);
+    expect(obj.moneyVal).toBeInstanceOf(Money);
+    expect(obj.moneyVal.toKurus()).toBe(25000n);
+    expect(obj.decVal).toBeInstanceOf(Decimal);
+    expect(obj.text).toBe('Room B20');
+  });
 });
 
 describe('7. RFC 8785 Canonical JSON & Merkle Hash Integrity', () => {
@@ -485,5 +524,22 @@ describe('7. RFC 8785 Canonical JSON & Merkle Hash Integrity', () => {
     expect(wrapped.endsWith('</inert_data_turn_xyz123>')).toBe(true);
     expect(wrapped).not.toContain('<inert_data_fake>');
     expect(wrapped).not.toContain('</inert_data_fake>');
+  });
+
+  it('quotes BigInt in canonicalizeJson and verifies RFC 6962 binary Merkle tree inclusion proofs', () => {
+    const jsonStr = canonicalizeJson({ minor: 9007199254740993n });
+    const parsed = JSON.parse(jsonStr) as { minor: string };
+    expect(parsed.minor).toBe('9007199254740993');
+
+    const leaves = ['entry_0', 'entry_1', 'entry_2', 'entry_3', 'entry_4'];
+    const root = computeMerkleRoot(leaves);
+    expect(root).toHaveLength(64);
+
+    for (let idx = 0; idx < leaves.length; idx++) {
+      const proof = generateMerkleInclusionProof(leaves, idx);
+      expect(verifyMerkleInclusionProof(proof)).toBe(true);
+      expect(verifyMerkleInclusionProof(leaves[idx]!, proof, root)).toBe(true);
+      expect(verifyMerkleInclusionProof('tampered_leaf', proof, root)).toBe(false);
+    }
   });
 });

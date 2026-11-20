@@ -2,7 +2,13 @@ import {
   isValidTckn,
   canonicalizeJson,
 } from '@panoptesh/kernel';
-import { createHash, randomUUID } from 'crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+} from 'crypto';
 
 // ============================================================================
 // Types: Golden Guest & Owner Profile
@@ -95,6 +101,29 @@ export function scoreProfileMatch(
   const matchedSignals: string[] = [];
   let score = 0;
 
+  // Check for conflicting statutory identity documents (e.g. husband & wife co-owning the same Tapu deed)
+  const hasDistinctTckn = Boolean(
+    profileA.tckn &&
+      profileB.tckn &&
+      profileA.tckn.trim().length > 0 &&
+      profileB.tckn.trim().length > 0 &&
+      profileA.tckn.trim() !== profileB.tckn.trim(),
+  );
+  const hasDistinctPassport = Boolean(
+    profileA.passportNumber &&
+      profileB.passportNumber &&
+      profileA.passportNumber.trim().length > 0 &&
+      profileB.passportNumber.trim().length > 0 &&
+      profileA.passportNumber.trim().toUpperCase() !== profileB.passportNumber.trim().toUpperCase(),
+  );
+  const firstNameA = profileA.fullName ? normalizeName(profileA.fullName).split(' ')[0] : '';
+  const firstNameB = profileB.fullName ? normalizeName(profileB.fullName).split(' ')[0] : '';
+  const hasDistinctFirstName = Boolean(
+    firstNameA && firstNameB && firstNameA !== firstNameB,
+  );
+  const isDistinctCoOwnerIdentity =
+    hasDistinctTckn || hasDistinctPassport || hasDistinctFirstName;
+
   // 1. TCKN Match
   if (profileA.tckn && profileB.tckn) {
     const tcknA = profileA.tckn.trim();
@@ -115,8 +144,13 @@ export function scoreProfileMatch(
     const sharesB = new Set(profileB.deededTimeshareShareIds);
     const commonShares = profileA.deededTimeshareShareIds.filter((s) => sharesB.has(s));
     if (commonShares.length > 0) {
-      score += 100;
-      matchedSignals.push(`DEEDED_TIMESHARE_TAPU_LINK (${commonShares.join(',')})`);
+      if (isDistinctCoOwnerIdentity) {
+        score += 65;
+        matchedSignals.push(`CO_OWNER_SHARED_DEED_REVIEW (${commonShares.join(',')})`);
+      } else {
+        score += 100;
+        matchedSignals.push(`DEEDED_TIMESHARE_TAPU_LINK (${commonShares.join(',')})`);
+      }
     }
   }
 
@@ -165,7 +199,13 @@ export function scoreProfileMatch(
   }
 
   let decision: DeduplicationDecision = 'DISTINCT_PROFILE';
-  if (score >= 90) {
+  if ((hasDistinctTckn || hasDistinctPassport) && score >= 60) {
+    // Never auto-merge two profiles with conflicting statutory TCKNs or Passports (e.g. spouses sharing phone/email/deed)
+    decision = 'MANUAL_REVIEW_SUGGESTION';
+    if (score >= 90) {
+      score = 65;
+    }
+  } else if (score >= 90) {
     decision = 'AUTO_MERGE';
   } else if (score >= 60) {
     decision = 'MANUAL_REVIEW_SUGGESTION';
@@ -246,12 +286,101 @@ export interface ImmutableFinancialLedgerRecord {
   readonly statutoryRetentionRule: 'VUK_253_5_YEARS' | 'TTK_82_10_YEARS';
 }
 
+export interface SubjectEncryptedFieldCipher {
+  readonly ivHex: string;
+  readonly authTagHex: string;
+  readonly ciphertextHex: string;
+}
+
+export interface SubjectDekEnvelopeRecord {
+  readonly subjectProfileId: string;
+  readonly dekBuffer: Buffer;
+  readonly keyFingerprintSha256: string;
+  readonly encryptedFields: Readonly<Record<string, SubjectEncryptedFieldCipher>>;
+  isShredded: boolean;
+}
+
+export interface SubjectEncryptionKeyRepositoryPort {
+  getSubjectDek(subjectProfileId: string): SubjectDekEnvelopeRecord | undefined;
+  saveSubjectDek(record: SubjectDekEnvelopeRecord): void;
+  deleteSubjectDek(subjectProfileId: string): void;
+}
+
+class InMemorySubjectEncryptionKeyVault implements SubjectEncryptionKeyRepositoryPort {
+  private readonly store = new Map<string, SubjectDekEnvelopeRecord>();
+
+  getSubjectDek(subjectProfileId: string): SubjectDekEnvelopeRecord | undefined {
+    return this.store.get(subjectProfileId);
+  }
+
+  saveSubjectDek(record: SubjectDekEnvelopeRecord): void {
+    this.store.set(record.subjectProfileId, record);
+  }
+
+  deleteSubjectDek(subjectProfileId: string): void {
+    this.store.delete(subjectProfileId);
+  }
+}
+
+const defaultSubjectKeyVault = new InMemorySubjectEncryptionKeyVault();
+
+export function registerSubjectPiiEncryptionKey(
+  profile: GoldenProfile,
+  repository: SubjectEncryptionKeyRepositoryPort = defaultSubjectKeyVault,
+): SubjectDekEnvelopeRecord {
+  const existing = repository.getSubjectDek(profile.profileId);
+  if (existing && !existing.isShredded) {
+    return existing;
+  }
+
+  const dekBuffer = randomBytes(32);
+  const keyFingerprintSha256 = createHash('sha256').update(dekBuffer).digest('hex');
+
+  const piiMap: Record<string, string> = {
+    fullName: profile.fullName,
+  };
+  if (profile.tckn) piiMap.tckn = profile.tckn;
+  if (profile.passportNumber) piiMap.passportNumber = profile.passportNumber;
+  if (profile.phoneE164) piiMap.phoneE164 = profile.phoneE164;
+  if (profile.email) piiMap.email = profile.email;
+  if (profile.birthDate) piiMap.birthDate = profile.birthDate;
+  if (profile.residentialAddress) piiMap.residentialAddress = profile.residentialAddress;
+  if (profile.specialAllergyNotes) piiMap.specialAllergyNotes = profile.specialAllergyNotes;
+
+  const encryptedFields: Record<string, SubjectEncryptedFieldCipher> = {};
+  for (const [field, plaintext] of Object.entries(piiMap)) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', dekBuffer, iv);
+    const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    encryptedFields[field] = {
+      ivHex: iv.toString('hex'),
+      authTagHex: authTag.toString('hex'),
+      ciphertextHex: ciphertext.toString('hex'),
+    };
+  }
+
+  const record: SubjectDekEnvelopeRecord = {
+    subjectProfileId: profile.profileId,
+    dekBuffer,
+    keyFingerprintSha256,
+    encryptedFields,
+    isShredded: false,
+  };
+
+  repository.saveSubjectDek(record);
+  return record;
+}
+
 export interface KvkkShreddingReceipt {
   readonly receiptId: string;
   readonly subjectProfileId: string;
   readonly shreddedAt: string;
   readonly piiKeyStatus: 'SHREDDED_ANONYMIZED';
   readonly destroyedFields: readonly string[];
+  readonly destroyedKeyFingerprintSha256: string;
+  readonly dekZeroizedInPlace: boolean;
+  readonly ciphertextVerifiedUnrecoverable: boolean;
   readonly preservedFinancialRecordsCount: number;
   readonly preservedFinancialRecordsAuditHash: string;
   readonly confirmationProofHash: string;
@@ -263,15 +392,50 @@ export interface ShredPiiEnvelopeResult {
 }
 
 /**
- * Destroys subject's AES-256-GCM data encryption key, replaces PII with '[KVKK_SHREDDED]',
+ * Destroys subject's 32-byte AES-256-GCM data encryption key via in-place zero-fill (dekBuffer.fill(0)),
+ * verifies that AES-256-GCM decryption with the wiped key throws, replaces PII with '[KVKK_SHREDDED]',
  * while strictly PRESERVING immutable statutory financial/tax ledger records (VUK 253 / TTK 82).
  */
 export function shredGuestPiiEnvelope(
   profile: GoldenProfile,
-  immutableFinancialRecords: readonly ImmutableFinancialLedgerRecord[],
+  immutableFinancialRecords: readonly ImmutableFinancialLedgerRecord[] = [],
+  repository: SubjectEncryptionKeyRepositoryPort = defaultSubjectKeyVault,
 ): ShredPiiEnvelopeResult {
   const receiptId = randomUUID();
   const shreddedAt = new Date().toISOString();
+
+  // Locate or allocate subject's 32-byte AES-256-GCM DEK
+  const dekRecord = registerSubjectPiiEncryptionKey(profile, repository);
+  const destroyedKeyFingerprintSha256 = dekRecord.keyFingerprintSha256;
+  const dekBuffer = dekRecord.dekBuffer;
+
+  // Zero-fill the 32-byte DEK buffer in place
+  dekBuffer.fill(0);
+  dekRecord.isShredded = true;
+  repository.deleteSubjectDek(profile.profileId);
+
+  const dekZeroizedInPlace = dekBuffer.every((byte) => byte === 0);
+
+  // Verify that attempting AES-256-GCM decryption with the zeroized DEK fails authentication
+  let ciphertextVerifiedUnrecoverable = false;
+  const sampleCipher = dekRecord.encryptedFields.fullName;
+  if (sampleCipher) {
+    try {
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        dekBuffer,
+        Buffer.from(sampleCipher.ivHex, 'hex'),
+      );
+      decipher.setAuthTag(Buffer.from(sampleCipher.authTagHex, 'hex'));
+      Buffer.concat([
+        decipher.update(Buffer.from(sampleCipher.ciphertextHex, 'hex')),
+        decipher.final(),
+      ]);
+      ciphertextVerifiedUnrecoverable = false;
+    } catch {
+      ciphertextVerifiedUnrecoverable = true;
+    }
+  }
 
   // Canonical SHA-256 digest over preserved financial records to prove zero alteration
   const preservedRecordsDigest = createHash('sha256')
@@ -311,7 +475,7 @@ export function shredGuestPiiEnvelope(
 
   const confirmationProofHash = createHash('sha256')
     .update(
-      `${receiptId}\x00${profile.profileId}\x00${shreddedAt}\x00${preservedRecordsDigest}`,
+      `${receiptId}\x00${profile.profileId}\x00${shreddedAt}\x00${destroyedKeyFingerprintSha256}\x00${preservedRecordsDigest}`,
     )
     .digest('hex');
 
@@ -321,6 +485,9 @@ export function shredGuestPiiEnvelope(
     shreddedAt,
     piiKeyStatus: 'SHREDDED_ANONYMIZED',
     destroyedFields,
+    destroyedKeyFingerprintSha256,
+    dekZeroizedInPlace,
+    ciphertextVerifiedUnrecoverable,
     preservedFinancialRecordsCount: immutableFinancialRecords.length,
     preservedFinancialRecordsAuditHash: preservedRecordsDigest,
     confirmationProofHash,
@@ -331,6 +498,8 @@ export function shredGuestPiiEnvelope(
     receipt,
   };
 }
+
+export const executeKvkkCryptoShredding = shredGuestPiiEnvelope;
 
 // ============================================================================
 // 3. Law 6563 İYS Commercial Electronic Message Consent Gate

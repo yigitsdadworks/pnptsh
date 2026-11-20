@@ -84,7 +84,12 @@ export interface MultiNightBookingRequest {
   readonly stayDates: readonly string[]; // contiguous multi-night stay
   readonly nightlyRateTry: Money;
   readonly priorityWeight?: number;
+  readonly isPinnedToUnit?: boolean;
+  readonly pinnedUnitId?: string;
+  readonly isConfirmedCannotEvict?: boolean;
 }
+
+export type LockOffAllocationRequest = MultiNightBookingRequest;
 
 export interface MultiNightMaxFlowSolution {
   readonly totalAssignedBookings: number;
@@ -427,6 +432,7 @@ export class LockOffDagSolver {
       // 5. Compute Final Remaining Sellable Inventory per Category
       // Count sellable parents: coupled pairs where Parent and ALL children remain free
       let sellableParents = 0;
+      const sellableParentsByCategory = new Map<string, number>();
       let sellableChildA = 0;
       let sellableChildB = 0;
 
@@ -440,6 +446,11 @@ export class LockOffDagSolver {
 
         if (parentFree && treeChildrenFree) {
           sellableParents++;
+          const parentCat = tree.parentUnit.categoryCode;
+          sellableParentsByCategory.set(
+            parentCat,
+            (sellableParentsByCategory.get(parentCat) ?? 0) + 1,
+          );
         }
 
         // Individual child availability
@@ -471,7 +482,7 @@ export class LockOffDagSolver {
         );
 
         if (isParent) {
-          available = sellableParents;
+          available = sellableParentsByCategory.get(catCode) ?? 0;
         } else {
           for (const u of unitsOfCat) {
             if (
@@ -580,6 +591,7 @@ export class LockOffDagSolver {
     ): boolean => {
       const u = this.units.get(unitId);
       if (!u || u.categoryCode !== req.categoryCode) return false;
+      if (req.isPinnedToUnit && req.pinnedUnitId && req.pinnedUnitId !== unitId) return false;
 
       const ancestors = this.ancestorsMap.get(unitId) ?? new Set();
       const descendants = this.descendantsMap.get(unitId) ?? new Set();
@@ -755,101 +767,178 @@ export class LockOffDagSolver {
         }
       }
 
-      // Step B: Search residual graph for augmenting paths (re-routing along residual backward edges)
-      for (const cand of candidateUnits) {
-        const conflictingReqIds = findConflictingBookings(cand.unitId, req);
-        if (conflictingReqIds.size === 0) continue;
-
-        let canReassignAll = true;
-        const reassignments = new Map<string, string>(); // conflictingReqId -> newUnitId
-
-        // Temporarily unassign conflicting bookings
-        for (const cReqId of conflictingReqIds) {
-          const cUnitId = currentAssignments.get(cReqId)!;
-          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-          applyBookingLock(cUnitId, cReq.stayDates, activeDirectlyBooked, false);
-          for (const d of cReq.stayDates) {
-            unitDateBooking.delete(`${cUnitId}:${d}`);
+      // Step B: Multi-hop BFS/DFS augmenting-path search in residual graph (up to depth 4)
+      const MAX_AUGMENT_DEPTH = 4;
+      const tryRelocateConflictingChain = (
+        reqIdsToRelocate: readonly string[],
+        depth: number,
+        visitedUnits: Set<string>,
+        visitedBookings: Set<string>,
+      ): boolean => {
+        if (depth > MAX_AUGMENT_DEPTH) return false;
+        for (const cReqId of reqIdsToRelocate) {
+          if (visitedBookings.has(cReqId)) return false;
+          const cEnriched = enrichedRequests.find((r) => r.request.bookingId === cReqId);
+          if (!cEnriched) return false;
+          if (cEnriched.request.isPinnedToUnit && cEnriched.request.pinnedUnitId) {
+            return false;
           }
         }
 
-        // Test if req fits on cand
-        if (isUnitAvailableForRequest(cand.unitId, req, activeDirectlyBooked)) {
-          applyBookingLock(cand.unitId, req.stayDates, activeDirectlyBooked, true);
+        // Unassign current positions of reqIdsToRelocate
+        const previousUnits = new Map<string, string>();
+        for (const cReqId of reqIdsToRelocate) {
+          const origU = currentAssignments.get(cReqId);
+          if (!origU) continue;
+          previousUnits.set(cReqId, origU);
+          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
+          applyBookingLock(origU, cReq.stayDates, activeDirectlyBooked, false);
+          for (const d of cReq.stayDates) {
+            unitDateBooking.delete(`${origU}:${d}`);
+          }
+          currentAssignments.delete(cReqId);
+        }
 
-          // Find alternate units for each conflicting booking
-          for (const cReqId of conflictingReqIds) {
-            const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-            let foundAlt = false;
-            for (const altUnit of this.units.values()) {
-              if (
-                altUnit.unitId !== cand.unitId &&
-                isUnitAvailableForRequest(altUnit.unitId, cReq, activeDirectlyBooked)
-              ) {
-                reassignments.set(cReqId, altUnit.unitId);
-                applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, true);
-                foundAlt = true;
-                break;
+        const assignInOrder = (idx: number): boolean => {
+          if (idx >= reqIdsToRelocate.length) return true;
+          const cReqId = reqIdsToRelocate[idx]!;
+          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
+          const origU = previousUnits.get(cReqId);
+
+          // 1. Direct free alternate unit
+          for (const altUnit of this.units.values()) {
+            if (
+              altUnit.unitId !== origU &&
+              !visitedUnits.has(altUnit.unitId) &&
+              altUnit.categoryCode === cReq.categoryCode &&
+              isUnitAvailableForRequest(altUnit.unitId, cReq, activeDirectlyBooked)
+            ) {
+              currentAssignments.set(cReqId, altUnit.unitId);
+              applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, true);
+              for (const d of cReq.stayDates) {
+                unitDateBooking.set(`${altUnit.unitId}:${d}`, cReqId);
+              }
+              if (assignInOrder(idx + 1)) {
+                return true;
+              }
+              currentAssignments.delete(cReqId);
+              applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, false);
+              for (const d of cReq.stayDates) {
+                unitDateBooking.delete(`${altUnit.unitId}:${d}`);
               }
             }
-            if (!foundAlt) {
-              canReassignAll = false;
-              break;
+          }
+
+          // 2. Multi-hop swap into occupied alternate unit of same category
+          if (depth < MAX_AUGMENT_DEPTH) {
+            for (const altUnit of this.units.values()) {
+              if (
+                altUnit.unitId === origU ||
+                visitedUnits.has(altUnit.unitId) ||
+                altUnit.categoryCode !== cReq.categoryCode
+              ) {
+                continue;
+              }
+              const subConflicts = Array.from(findConflictingBookings(altUnit.unitId, cReq));
+              if (
+                subConflicts.length === 0 ||
+                subConflicts.some((id) => visitedBookings.has(id))
+              ) {
+                continue;
+              }
+
+              const nextVisitedUnits = new Set(visitedUnits);
+              nextVisitedUnits.add(altUnit.unitId);
+              const nextVisitedBookings = new Set(visitedBookings);
+              for (const id of reqIdsToRelocate) nextVisitedBookings.add(id);
+
+              if (
+                tryRelocateConflictingChain(
+                  subConflicts,
+                  depth + 1,
+                  nextVisitedUnits,
+                  nextVisitedBookings,
+                )
+              ) {
+                if (isUnitAvailableForRequest(altUnit.unitId, cReq, activeDirectlyBooked)) {
+                  currentAssignments.set(cReqId, altUnit.unitId);
+                  applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, true);
+                  for (const d of cReq.stayDates) {
+                    unitDateBooking.set(`${altUnit.unitId}:${d}`, cReqId);
+                  }
+                  if (assignInOrder(idx + 1)) {
+                    return true;
+                  }
+                  currentAssignments.delete(cReqId);
+                  applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, false);
+                  for (const d of cReq.stayDates) {
+                    unitDateBooking.delete(`${altUnit.unitId}:${d}`);
+                  }
+                }
+              }
             }
           }
 
-          // Clean temporary tests
-          for (const [cReqId, altUnitId] of reassignments.entries()) {
-            const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-            applyBookingLock(altUnitId, cReq.stayDates, activeDirectlyBooked, false);
-          }
-          applyBookingLock(cand.unitId, req.stayDates, activeDirectlyBooked, false);
-        } else {
-          canReassignAll = false;
+          return false;
+        };
+
+        if (assignInOrder(0)) {
+          return true;
         }
 
-        // Apply if successful
-        if (canReassignAll) {
-          for (const [cReqId, altUnitId] of reassignments.entries()) {
-            const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-            currentAssignments.set(cReqId, altUnitId);
-            applyBookingLock(altUnitId, cReq.stayDates, activeDirectlyBooked, true);
-            for (const d of cReq.stayDates) {
-              unitDateBooking.set(`${altUnitId}:${d}`, cReqId);
-            }
+        // Rollback to previousUnits
+        for (const [cReqId, origU] of previousUnits.entries()) {
+          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
+          currentAssignments.set(cReqId, origU);
+          applyBookingLock(origU, cReq.stayDates, activeDirectlyBooked, true);
+          for (const d of cReq.stayDates) {
+            unitDateBooking.set(`${origU}:${d}`, cReqId);
           }
-          currentAssignments.set(req.bookingId, cand.unitId);
-          applyBookingLock(cand.unitId, req.stayDates, activeDirectlyBooked, true);
-          for (const d of req.stayDates) {
-            unitDateBooking.set(`${cand.unitId}:${d}`, req.bookingId);
-          }
-          residualGraphAugmentingPathsCount++;
-          return true;
-        } else {
-          // Restore original positions
-          for (const cReqId of conflictingReqIds) {
-            const origUnitId = currentAssignments.get(cReqId)!;
-            const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-            applyBookingLock(origUnitId, cReq.stayDates, activeDirectlyBooked, true);
-            for (const d of cReq.stayDates) {
-              unitDateBooking.set(`${origUnitId}:${d}`, cReqId);
+        }
+        return false;
+      };
+
+      for (const cand of candidateUnits) {
+        const conflictingReqIds = Array.from(findConflictingBookings(cand.unitId, req));
+        if (conflictingReqIds.length === 0) continue;
+
+        const visitedUnits = new Set<string>([cand.unitId]);
+        const visitedBookings = new Set<string>([req.bookingId]);
+
+        if (tryRelocateConflictingChain(conflictingReqIds, 1, visitedUnits, visitedBookings)) {
+          if (isUnitAvailableForRequest(cand.unitId, req, activeDirectlyBooked)) {
+            currentAssignments.set(req.bookingId, cand.unitId);
+            applyBookingLock(cand.unitId, req.stayDates, activeDirectlyBooked, true);
+            for (const d of req.stayDates) {
+              unitDateBooking.set(`${cand.unitId}:${d}`, req.bookingId);
             }
+            residualGraphAugmentingPathsCount++;
+            return true;
           }
         }
       }
 
       // Step C: Lock-Off Revenue Mutual Exclusion Conflict Resolution
-      // Compare revenue of req vs conflicting bookings.
-      // If req produces strictly higher revenue than conflicting bookings,
-      // displace lower-yielding bookings along residual backward edges!
+      // Never evict a confirmed or pinned reservation (isConfirmedCannotEvict === true or isPinnedToUnit === true).
       for (const cand of candidateUnits) {
         const conflictingReqIds = findConflictingBookings(cand.unitId, req);
         if (conflictingReqIds.size === 0) continue;
 
+        let hasProtectedBooking = false;
         let conflictingKurus = 0n;
         for (const cReqId of conflictingReqIds) {
           const cEnriched = enrichedRequests.find((r) => r.request.bookingId === cReqId)!;
+          if (
+            cEnriched.request.isConfirmedCannotEvict === true ||
+            cEnriched.request.isPinnedToUnit === true
+          ) {
+            hasProtectedBooking = true;
+            break;
+          }
           conflictingKurus += cEnriched.kurus;
+        }
+        if (hasProtectedBooking) {
+          continue;
         }
 
         if (item.kurus > conflictingKurus) {
@@ -882,8 +971,13 @@ export class LockOffDagSolver {
       return false;
     };
 
-    // Sort requests by total revenue descending (prioritize higher-value bookings)
+    // Sort requests: confirmed/pinned requests first, then by total revenue descending
     const sortedByRevenue = [...enrichedRequests].sort((a, b) => {
+      const aConfirmed =
+        a.request.isConfirmedCannotEvict === true || a.request.isPinnedToUnit === true ? 1 : 0;
+      const bConfirmed =
+        b.request.isConfirmedCannotEvict === true || b.request.isPinnedToUnit === true ? 1 : 0;
+      if (bConfirmed !== aConfirmed) return bConfirmed - aConfirmed;
       if (b.kurus > a.kurus) return 1;
       if (b.kurus < a.kurus) return -1;
       return 0;
@@ -947,7 +1041,25 @@ export class LockOffDagSolver {
       residualGraphAugmentingPathsCount,
     };
   }
+
+  public computeDailySellableInventory(
+    stayDates: readonly string[],
+    existingBlocks: readonly UnitStayDateStatus[],
+    unassignedBookings: readonly UnassignedCategoryBooking[] = [],
+  ): readonly DayInventorySnapshot[] {
+    return this.computeSellableInventory(stayDates, existingBlocks, unassignedBookings);
+  }
+
+  public solveMaxRevenueAllocation(
+    requests: readonly MultiNightBookingRequest[],
+    existingBlocks: readonly UnitStayDateStatus[] = [],
+  ): MultiNightMaxFlowSolution {
+    return this.solveMultiNightBipartiteMaxFlow(requests, existingBlocks);
+  }
 }
+
+export const LockOffDagInventorySolver = LockOffDagSolver;
+export type LockOffDagInventorySolver = LockOffDagSolver;
 
 // ============================================================================
 // 2. Connected Root-Tree WAN Partition Lease Allocator

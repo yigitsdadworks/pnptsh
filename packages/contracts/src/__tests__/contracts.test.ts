@@ -670,6 +670,39 @@ describe('@panoptesh/contracts Canonical Specifications', () => {
         expect(res.valid).toBe(false);
         expect(res.violations.length).toBeGreaterThan(0);
       }
+
+      // 3. Extra top-level wrapper key bypass check
+      const topLevelBypassPayload = {
+        structuralEntities: {
+          PhysicalUnitStructure: [
+            {
+              id_structural_hash: 'coh_valid',
+              unitCategoryArchetype: 'SUITE_LOCKOFF',
+            },
+          ],
+        },
+        extraLeak: [{ tckn: '10000000146' }],
+      };
+      const resTop = validateStructuralExportPayload(topLevelBypassPayload);
+      expect(resTop.valid).toBe(false);
+      expect(resTop.violations).toContain('FORBIDDEN_TOP_LEVEL_FIELD:extraLeak');
+
+      // 4. Value-level raw PII check inside allowlisted field
+      const rawPiiValuePayload = {
+        structuralEntities: {
+          PhysicalUnitStructure: [
+            {
+              id_structural_hash: 'TR330006100519786457841326',
+              unitCategoryArchetype: '10000000146',
+            },
+          ],
+        },
+      };
+      const resValPii = validateStructuralExportPayload(rawPiiValuePayload);
+      expect(resValPii.valid).toBe(false);
+      expect(
+        resValPii.violations.some((v) => v.startsWith('RAW_PII_VALUE_DETECTED:')),
+      ).toBe(true);
     });
   });
 });

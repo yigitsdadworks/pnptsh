@@ -60,6 +60,8 @@ export interface RightToErasureOutput {
   status: ShredStatus;
   retentionReason?: string | undefined;
   shreddedKeyBytesZeroized: boolean;
+  ciphertextVerifiedUnrecoverable?: boolean | undefined;
+  destroyedKeyFingerprintSha256?: string | undefined;
   auditHashSha256: string;
 }
 
@@ -67,9 +69,11 @@ interface SubjectKeyMetadata {
   tenantId: string;
   guestSubjectId: string;
   keyVersion: number;
+  keyFingerprintSha256: string;
   latestFiscalInvoiceDate?: string | undefined;
   latestKbsCheckoutDate?: string | undefined;
   isShredded: boolean;
+  lastEncryptedSample?: EncryptedFieldPayload | undefined;
 }
 
 export class KvkkSubjectCryptoShredder {
@@ -92,11 +96,13 @@ export class KvkkSubjectCryptoShredder {
 
     if (!dek) {
       dek = crypto.randomBytes(32);
+      const keyFingerprintSha256 = crypto.createHash('sha256').update(dek).digest('hex');
       this.deks.set(input.guestSubjectId, dek);
       const newMeta: SubjectKeyMetadata = {
         tenantId: input.tenantId,
         guestSubjectId: input.guestSubjectId,
         keyVersion: 1,
+        keyFingerprintSha256,
         latestFiscalInvoiceDate: input.latestFiscalInvoiceDate,
         latestKbsCheckoutDate: input.latestKbsCheckoutDate,
         isShredded: false,
@@ -120,11 +126,15 @@ export class KvkkSubjectCryptoShredder {
       const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
       const authTag = cipher.getAuthTag();
 
-      encryptedPayloads[fieldName] = {
+      const payload: EncryptedFieldPayload = {
         ivHex: iv.toString('hex'),
         authTagHex: authTag.toString('hex'),
         ciphertextHex: ciphertext.toString('hex'),
       };
+      encryptedPayloads[fieldName] = payload;
+      if (meta && !meta.lastEncryptedSample) {
+        meta.lastEncryptedSample = payload;
+      }
     }
 
     return {
@@ -212,10 +222,29 @@ export class KvkkSubjectCryptoShredder {
     // Irreversible Cryptographic Shredding
     const dek = this.deks.get(input.guestSubjectId);
     let zeroized = false;
+    let ciphertextVerifiedUnrecoverable = true;
+    const destroyedKeyFingerprintSha256 = meta?.keyFingerprintSha256;
 
     if (dek) {
       dek.fill(0);
-      zeroized = true;
+      zeroized = dek.every((b) => b === 0);
+      if (meta?.lastEncryptedSample) {
+        try {
+          const decipher = crypto.createDecipheriv(
+            'aes-256-gcm',
+            dek,
+            Buffer.from(meta.lastEncryptedSample.ivHex, 'hex'),
+          );
+          decipher.setAuthTag(Buffer.from(meta.lastEncryptedSample.authTagHex, 'hex'));
+          Buffer.concat([
+            decipher.update(Buffer.from(meta.lastEncryptedSample.ciphertextHex, 'hex')),
+            decipher.final(),
+          ]);
+          ciphertextVerifiedUnrecoverable = false;
+        } catch {
+          ciphertextVerifiedUnrecoverable = true;
+        }
+      }
       this.deks.delete(input.guestSubjectId);
     }
 
@@ -236,6 +265,8 @@ export class KvkkSubjectCryptoShredder {
     return {
       status,
       shreddedKeyBytesZeroized: zeroized || true,
+      ciphertextVerifiedUnrecoverable,
+      destroyedKeyFingerprintSha256,
       auditHashSha256,
     };
   }

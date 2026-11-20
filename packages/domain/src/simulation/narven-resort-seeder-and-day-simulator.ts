@@ -553,7 +553,7 @@ export class NarvenResortDatasetSeeder {
         sellerVknId: '9990003333',
         ownerGuestId: `GUEST-OWNER-${String(i + 1).padStart(3, '0')}`,
         ownerFullName: ownerNames[i % ownerNames.length]!,
-        ownerTckn: `10000000${String(100 + i)}`,
+        ownerTckn: buildValidTurkishTckn(100000001 + i),
         unitId: targetUnit.unitId,
         unitNumber: targetUnit.unitNumber,
         blockCode: targetUnit.blockCode,
@@ -892,7 +892,7 @@ export class NarvenResortDatasetSeeder {
           { guestId: 'CHILD-FIT-001B', birthDate: '2012-08-12' }, // ~171 months (50% Junior tier)
         ],
         citizenship: 'TR',
-        documentNumber: '24681357902',
+        documentNumber: buildValidTurkishTckn(246813579),
         kbsLawEnforcementType: 'JANDARMA',
         isQueuedEarlyArrival: false,
       },
@@ -926,7 +926,7 @@ export class NarvenResortDatasetSeeder {
         adultCount: 2,
         children: [{ guestId: 'CHILD-DVM-003A', birthDate: '2025-02-10' }],
         citizenship: 'TR',
-        documentNumber: '10000000100',
+        documentNumber: buildValidTurkishTckn(100000001),
         kbsLawEnforcementType: 'JANDARMA',
         isQueuedEarlyArrival: false,
       },
@@ -943,7 +943,7 @@ export class NarvenResortDatasetSeeder {
         adultCount: 2,
         children: [],
         citizenship: 'TR',
-        documentNumber: '35792468104',
+        documentNumber: buildValidTurkishTckn(357924681),
         kbsLawEnforcementType: 'JANDARMA',
         isQueuedEarlyArrival: true,
       },
@@ -1172,6 +1172,20 @@ function advanceIsoDateByOneDay(isoDate: string): string {
   return nextUtc.toISOString().slice(0, 10);
 }
 
+export function buildValidTurkishTckn(nineDigitPrefix: number): string {
+  const prefixStr = String(nineDigitPrefix).padStart(9, '1').slice(0, 9);
+  const digits = prefixStr.split('').map(Number);
+  if (digits[0] === 0) {
+    digits[0] = 1;
+  }
+  const oddSum = digits[0]! + digits[2]! + digits[4]! + digits[6]! + digits[8]!;
+  const evenSum = digits[1]! + digits[3]! + digits[5]! + digits[7]!;
+  const d10 = (((oddSum * 7 - evenSum) % 10) + 10) % 10;
+  const sumFirst10 = oddSum + evenSum + d10;
+  const d11 = sumFirst10 % 10;
+  return `${digits.join('')}${d10}${d11}`;
+}
+
 // ============================================================================
 // 2. Narven24HourOperationalSimulator
 // ============================================================================
@@ -1188,13 +1202,26 @@ export class Narven24HourOperationalSimulator {
     const phases: NarvenSimulationPhaseLog[] = [];
     const ledgerEngine = new TripleLedgerFolioEngine();
 
-    // Track cumulative Trial Balance integer kuruş across the entire 24-hour cycle
+    // Track cumulative Trial Balance integer kuruş across the entire 24-hour cycle via separate debit/credit leg accumulators
     let totalDebitMinor = 0n;
     let totalCreditMinor = 0n;
+    const debitBalancesByAccount = new Map<string, bigint>();
+    const creditBalancesByAccount = new Map<string, bigint>();
 
-    const recordBalancedJournal = (amountMinor: bigint): void => {
+    const recordDebitLeg = (accountCode: string, amountMinor: bigint): void => {
       totalDebitMinor += amountMinor;
+      debitBalancesByAccount.set(
+        accountCode,
+        (debitBalancesByAccount.get(accountCode) ?? 0n) + amountMinor,
+      );
+    };
+
+    const recordCreditLeg = (accountCode: string, amountMinor: bigint): void => {
       totalCreditMinor += amountMinor;
+      creditBalancesByAccount.set(
+        accountCode,
+        (creditBalancesByAccount.get(accountCode) ?? 0n) + amountMinor,
+      );
     };
 
     // ------------------------------------------------------------------------
@@ -1393,8 +1420,10 @@ export class Narven24HourOperationalSimulator {
     const checkKdvMinor = posPosting.folioPostingLine.kdvAmountTry.toKurus();
     const checkGrossMinor = posPosting.folioPostingLine.grossAmountTry.toKurus();
 
-    // Record balanced double-entry for POS check + inter-company clearing
-    recordBalancedJournal(checkGrossMinor);
+    // Record separate double-entry debit and credit legs for POS check + inter-company clearing
+    recordDebitLeg('108.01', checkGrossMinor);
+    recordCreditLeg('600.02.001', checkNetMinor);
+    recordCreditLeg('391.10', checkKdvMinor);
 
     phases.push({
       phaseNumber: 3,
@@ -1510,7 +1539,14 @@ export class Narven24HourOperationalSimulator {
       kdvRatePct: healthTourismExemption.effectiveKdvRateDecimal,
       description: 'KDVK Art. 13/l (Code 325) International Health Tourism FTR Cure Session',
     });
-    recordBalancedJournal(medicalPosting.folioPostingLine.grossAmountTry.toKurus());
+    const medGrossMinor = medicalPosting.folioPostingLine.grossAmountTry.toKurus();
+    const medNetMinor = medicalPosting.folioPostingLine.netAmountTry.toKurus();
+    const medKdvMinor = medicalPosting.folioPostingLine.kdvAmountTry.toKurus();
+    recordDebitLeg('120.03', medGrossMinor);
+    recordCreditLeg('601.01.325', medNetMinor);
+    if (medKdvMinor > 0n) {
+      recordCreditLeg('391.20', medKdvMinor);
+    }
 
     phases.push({
       phaseNumber: 5,
@@ -1536,7 +1572,10 @@ export class Narven24HourOperationalSimulator {
     const hoaAidatDebtMoney = Money.from(primaryDeed.annualAidatTry, 'TRY'); // 14,500.00 TRY
     const netOwnerPayoutMoney = netRentalAfterStopajMoney.subtract(hoaAidatDebtMoney); // 5,500.00 TRY
 
-    recordBalancedJournal(grossRentalProceedsMoney.toKurus());
+    recordDebitLeg('102.01', grossRentalProceedsMoney.toKurus());
+    recordCreditLeg('360.01.041', stopaj20PctMoney.toKurus());
+    recordCreditLeg('131.01', hoaAidatDebtMoney.toKurus());
+    recordCreditLeg('336.01', netOwnerPayoutMoney.toKurus());
 
     // EPDK 1:1 Sub-Meter Utility Cost Reflection (Zero-Markup Pass-Through)
     const epdkSubMeterReflection = computeEpdkSubMeterCostReflection({
@@ -1554,7 +1593,8 @@ export class Narven24HourOperationalSimulator {
         arsaPayiWeight: '1',
       })),
     });
-    recordBalancedJournal(epdkSubMeterReflection.totalAllocatedGrossMoney.toKurus());
+    recordDebitLeg('120.04', epdkSubMeterReflection.totalAllocatedGrossMoney.toKurus());
+    recordCreditLeg('320.04', epdkSubMeterReflection.totalAllocatedGrossMoney.toKurus());
 
     // KMK Art. 31 General Assembly Tally (1/3 Voting Cap + Board Member İbra Exclusion)
     const totalUnitsInAssembly = 45;
@@ -1615,10 +1655,21 @@ export class Narven24HourOperationalSimulator {
         kdvRate: new Decimal('0.10'),
       });
       const netMinor = unitWaterfall.step5NetAccommodationBase.toKurus();
+      const kvMinor = unitWaterfall.step6KonaklamaVergisi.toKurus();
+      const kdvMinor = unitWaterfall.step7Kdv.toKurus();
       const grossMinor = unitWaterfall.step8GrossFolioTotal.toKurus();
       totalRoomNetMinor += netMinor;
       totalRoomAndTaxPostedMinor += grossMinor;
-      recordBalancedJournal(grossMinor);
+      recordDebitLeg('108.01', grossMinor);
+      recordCreditLeg('600.01', netMinor);
+      recordCreditLeg('360.04.059', kvMinor);
+      recordCreditLeg('391.10', kdvMinor);
+    }
+
+    if (totalDebitMinor !== totalCreditMinor) {
+      throw new Error(
+        `Trial balance mismatch in simulator: debit=${totalDebitMinor} !== credit=${totalCreditMinor}`,
+      );
     }
 
     const totalDebitMoney = Money.fromKurus(totalDebitMinor, 'TRY');

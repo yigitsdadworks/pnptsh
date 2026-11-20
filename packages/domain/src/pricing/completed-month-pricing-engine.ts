@@ -21,7 +21,8 @@ export interface ChildAgeBracket {
   readonly bracketCode: string;
   readonly minMonths: number; // inclusive, starts at 0
   readonly maxMonths: number; // inclusive, up to 215
-  readonly discountPercent?: (Decimal | number) | undefined; // e.g. 1.00 for 100% free, 0.50 for 50% discount
+  readonly childPositionIndex?: number | undefined; // 1 = 1st child, 2 = 2nd child, 3 = 3rd+ child
+  readonly discountPercent?: (Decimal | number | string) | undefined; // e.g. 1.00 for 100% free, 0.50 for 50% discount
   readonly fixedSupplementMoney?: Money | undefined; // fixed supplement amount instead of percent
 }
 
@@ -32,7 +33,11 @@ export interface RatePlanChildPricingConfig {
   readonly singleAdultOverride: boolean; // 1 Adult + 1 Child bills child as 2nd Adult
   readonly brackets: readonly ChildAgeBracket[];
   readonly adultBaseRate: Money;
-  readonly singleSupplementMultiplier?: (Decimal | number) | undefined; // e.g. 1.50 or 1.70
+  readonly baseOccupancyAdults?: number | undefined;
+  readonly singleSupplementMultiplier?: (Decimal | number | string) | undefined; // e.g. 1.50 or 1.70
+  readonly thirdAdultDiscountPercent?: (Decimal | number | string) | undefined; // e.g. 0.30 or '30'
+  readonly fourthAdultDiscountPercent?: (Decimal | number | string) | undefined; // e.g. 0.50 or '50'
+  readonly extraAdultSupplementTry?: Money | undefined;
 }
 
 export interface OccupancyPricingNightInput {
@@ -48,6 +53,7 @@ export interface EvaluatedChildDetail {
   readonly birthDate: string;
   readonly completedMonths: number;
   readonly isChild: boolean; // true if completedMonths <= 215
+  readonly childPositionIndex?: number | undefined;
   readonly assignedBracketCode: string;
   readonly billedAsAdult: boolean;
   readonly supplementMoney: Money;
@@ -125,7 +131,11 @@ export function validateContiguousChildAgeBrackets(brackets: readonly ChildAgeBr
     throw new Error('Child age bracket configuration cannot be empty');
   }
 
-  const sorted = [...brackets].sort((a, b) => a.minMonths - b.minMonths);
+  // Group by childPositionIndex (or 0 for position-agnostic) to validate contiguous coverage per group
+  const baseGroup = brackets.filter((b) => b.childPositionIndex == null || b.childPositionIndex === 1);
+  const targetBrackets = baseGroup.length > 0 ? baseGroup : brackets;
+
+  const sorted = [...targetBrackets].sort((a, b) => a.minMonths - b.minMonths);
 
   if (sorted[0]!.minMonths !== 0) {
     throw new Error(`First child age bracket must start at month 0, but starts at ${sorted[0]!.minMonths}`);
@@ -209,7 +219,7 @@ export function evaluateOccupancyChildPricing(
     }
   }
 
-  // 3. Sort true children per childOrderingRule
+  // 3. Sort true children per childOrderingRule (default YOUNGEST_FIRST ascending by completedMonths for positional child index)
   if (config.childOrderingRule === 'OLDEST_FIRST') {
     trueChildren.sort((a, b) => b.completedMonths - a.completedMonths);
   } else {
@@ -221,6 +231,12 @@ export function evaluateOccupancyChildPricing(
   const supplements: Money[] = [];
 
   let isFirstChildForSingleAdultOverride = true;
+  let positionalChildIndex = 1;
+
+  const normalizePercentToRatio = (rawVal: Decimal | number | string): Decimal => {
+    const dec = new Decimal(rawVal.toString());
+    return dec.greaterThan(1) ? dec.dividedBy(100) : dec;
+  };
 
   for (const item of trueChildren) {
     // Check singleAdultOverride: if exactly 1 adult and child present, bill first child as 2nd adult
@@ -238,6 +254,7 @@ export function evaluateOccupancyChildPricing(
         birthDate: item.guest.birthDate,
         completedMonths: item.completedMonths,
         isChild: true,
+        childPositionIndex: 0,
         assignedBracketCode: 'SINGLE_ADULT_OVERRIDE',
         billedAsAdult: true,
         supplementMoney: Money.zero(config.adultBaseRate.currency),
@@ -245,10 +262,23 @@ export function evaluateOccupancyChildPricing(
       continue;
     }
 
-    // Match child to age bracket
-    const bracket = config.brackets.find(
-      (b) => item.completedMonths >= b.minMonths && item.completedMonths <= b.maxMonths,
-    );
+    const currentChildPos = positionalChildIndex;
+    positionalChildIndex++;
+
+    // Match child to position-specific bracket first, then fall back to position-agnostic bracket
+    const bracket =
+      config.brackets.find(
+        (b) =>
+          b.childPositionIndex === currentChildPos &&
+          item.completedMonths >= b.minMonths &&
+          item.completedMonths <= b.maxMonths,
+      ) ??
+      config.brackets.find(
+        (b) =>
+          b.childPositionIndex == null &&
+          item.completedMonths >= b.minMonths &&
+          item.completedMonths <= b.maxMonths,
+      );
 
     if (!bracket) {
       throw new Error(
@@ -262,9 +292,7 @@ export function evaluateOccupancyChildPricing(
       bracket.fixedSupplementMoney.assertSameCurrency(config.adultBaseRate);
       supplement = bracket.fixedSupplementMoney;
     } else if (bracket.discountPercent != null) {
-      // discountPercent e.g. 1.00 (100% free -> supplement 0)
-      // discountPercent e.g. 0.50 (50% discount -> supplement = adultBaseRate * 0.50)
-      const discountDec = new Decimal(bracket.discountPercent);
+      const discountDec = normalizePercentToRatio(bracket.discountPercent);
       const chargeRatio = new Decimal(1).minus(discountDec);
       if (chargeRatio.greaterThan(0)) {
         supplement = config.adultBaseRate.multiply(chargeRatio);
@@ -278,6 +306,7 @@ export function evaluateOccupancyChildPricing(
       birthDate: item.guest.birthDate,
       completedMonths: item.completedMonths,
       isChild: true,
+      childPositionIndex: currentChildPos,
       assignedBracketCode: bracket.bracketCode,
       billedAsAdult: false,
       supplementMoney: supplement,
@@ -305,13 +334,45 @@ export function evaluateOccupancyChildPricing(
     totalSupplements = totalSupplements.add(s);
   }
 
-  // Determine base contract rate for adults:
-  // If single adult (effectiveAdultCount === 1) and multiplier provided:
+  // Determine base contract rate for adults (including 3rd/4th adult discount curves when configured):
+  const baseOccupancyAdults = config.baseOccupancyAdults ?? 2;
   let adultBaseRate = config.adultBaseRate;
   if (effectiveAdultCount === 1 && config.singleSupplementMultiplier != null) {
-    adultBaseRate = config.adultBaseRate.multiply(new Decimal(config.singleSupplementMultiplier));
+    adultBaseRate = config.adultBaseRate.multiply(
+      new Decimal(config.singleSupplementMultiplier.toString()),
+    );
   } else if (effectiveAdultCount > 1) {
-    adultBaseRate = config.adultBaseRate.multiply(effectiveAdultCount);
+    const hasExtraAdultDiscounts =
+      config.thirdAdultDiscountPercent != null ||
+      config.fourthAdultDiscountPercent != null ||
+      config.extraAdultSupplementTry != null ||
+      config.baseOccupancyAdults != null;
+
+    if (effectiveAdultCount <= baseOccupancyAdults || !hasExtraAdultDiscounts) {
+      adultBaseRate = config.adultBaseRate.multiply(effectiveAdultCount);
+    } else {
+      adultBaseRate = config.adultBaseRate.multiply(baseOccupancyAdults);
+      const extraAdults = effectiveAdultCount - baseOccupancyAdults;
+      for (let extraIdx = 1; extraIdx <= extraAdults; extraIdx++) {
+        if (config.extraAdultSupplementTry) {
+          adultBaseRate = adultBaseRate.add(config.extraAdultSupplementTry);
+        } else if (extraIdx === 1) {
+          const thirdDisc =
+            config.thirdAdultDiscountPercent != null
+              ? normalizePercentToRatio(config.thirdAdultDiscountPercent)
+              : new Decimal('0.30');
+          const thirdChargeRatio = new Decimal(1).minus(thirdDisc);
+          adultBaseRate = adultBaseRate.add(config.adultBaseRate.multiply(thirdChargeRatio));
+        } else {
+          const fourthDisc =
+            config.fourthAdultDiscountPercent != null
+              ? normalizePercentToRatio(config.fourthAdultDiscountPercent)
+              : new Decimal('0.50');
+          const fourthChargeRatio = new Decimal(1).minus(fourthDisc);
+          adultBaseRate = adultBaseRate.add(config.adultBaseRate.multiply(fourthChargeRatio));
+        }
+      }
+    }
   }
 
   // Execute 8-Step Hospitality Waterfall
@@ -345,5 +406,147 @@ export function evaluateOccupancyChildPricing(
     evaluatedChildren: evaluatedChildrenDetails,
     totalChildSupplementsMoney: totalSupplements,
     hospitalityWaterfall,
+  };
+}
+
+export const calculateCompletedMonthNightPrice = evaluateOccupancyChildPricing;
+export const computeStayChildPricing = evaluateOccupancyChildPricing;
+
+export type BoardPlanCode = 'RO' | 'BB' | 'HB' | 'FB_PLUS' | 'UAI';
+
+export interface StayPayOfferRule {
+  readonly stayNights: number; // e.g. 7
+  readonly payNights: number; // e.g. 6
+}
+
+export interface SeasonalRateBand {
+  readonly startDate: string; // YYYY-MM-DD inclusive
+  readonly endDate: string; // YYYY-MM-DD inclusive
+  readonly adultBaseRate: Money;
+}
+
+export interface MultiNightResortContractStayInput {
+  readonly stayDates: readonly string[]; // YYYY-MM-DD
+  readonly arrivalDate: string;
+  readonly bookingDate: string;
+  readonly adultCount: number;
+  readonly children: readonly ChildGuestProfile[];
+  readonly boardPlanCode?: BoardPlanCode | undefined;
+  readonly boardSupplementPerAdultTry?: Money | undefined;
+  readonly seasonalBands?: readonly SeasonalRateBand[] | undefined;
+  readonly stayPayOffer?: StayPayOfferRule | undefined;
+  readonly earlyBirdDiscountPercent?: (Decimal | number) | undefined;
+  readonly campaignDiscountPercent?: (Decimal | number) | undefined;
+  readonly kvRateOverride?: (Decimal | number) | undefined;
+  readonly kdvRate?: (Decimal | number) | undefined;
+}
+
+export interface MultiNightResortContractStayQuote {
+  readonly nightlyResults: readonly OccupancyPricingNightResult[];
+  readonly totalNights: number;
+  readonly freeStayPayNightsCount: number;
+  readonly stayPayDiscountGrossMoney: Money;
+  readonly totalNetAccommodationBase: Money;
+  readonly totalKonaklamaVergisi: Money;
+  readonly totalKdv: Money;
+  readonly totalGrossFolioStayQuote: Money;
+}
+
+export function calculateMultiNightResortContractStayQuote(
+  config: RatePlanChildPricingConfig,
+  stayInput: MultiNightResortContractStayInput,
+): MultiNightResortContractStayQuote {
+  const currency = config.adultBaseRate.currency;
+  const nightlyResults: OccupancyPricingNightResult[] = [];
+
+  for (const stayDate of stayInput.stayDates) {
+    let nightBaseRate = config.adultBaseRate;
+    if (stayInput.seasonalBands && stayInput.seasonalBands.length > 0) {
+      const band = stayInput.seasonalBands.find(
+        (b) => stayDate >= b.startDate && stayDate <= b.endDate,
+      );
+      if (band) {
+        nightBaseRate = band.adultBaseRate;
+      }
+    }
+    if (stayInput.boardSupplementPerAdultTry) {
+      nightBaseRate = nightBaseRate.add(stayInput.boardSupplementPerAdultTry);
+    }
+
+    const nightConfig: RatePlanChildPricingConfig = {
+      ...config,
+      adultBaseRate: nightBaseRate,
+    };
+
+    const nightRes = evaluateOccupancyChildPricing(
+      nightConfig,
+      {
+        stayDate,
+        arrivalDate: stayInput.arrivalDate,
+        bookingDate: stayInput.bookingDate,
+        adultCount: stayInput.adultCount,
+        children: stayInput.children,
+      },
+      {
+        earlyBirdDiscountPercent: stayInput.earlyBirdDiscountPercent,
+        campaignDiscountPercent: stayInput.campaignDiscountPercent,
+        kvRateOverride: stayInput.kvRateOverride,
+        kdvRate: stayInput.kdvRate,
+      },
+    );
+    nightlyResults.push(nightRes);
+  }
+
+  let freeStayPayNightsCount = 0;
+  if (
+    stayInput.stayPayOffer &&
+    stayInput.stayPayOffer.stayNights > stayInput.stayPayOffer.payNights &&
+    stayInput.stayPayOffer.stayNights > 0 &&
+    nightlyResults.length >= stayInput.stayPayOffer.stayNights
+  ) {
+    const cycles = Math.floor(nightlyResults.length / stayInput.stayPayOffer.stayNights);
+    const freePerCycle = stayInput.stayPayOffer.stayNights - stayInput.stayPayOffer.payNights;
+    freeStayPayNightsCount = cycles * freePerCycle;
+  }
+
+  // Sort nights ascending by gross total to discount the cheapest night(s) under Stay-Pay (e.g. 7=6)
+  const sortedByCheapest = [...nightlyResults].sort((a, b) => {
+    const diff =
+      a.hospitalityWaterfall.step8GrossFolioTotal.toKurus() -
+      b.hospitalityWaterfall.step8GrossFolioTotal.toKurus();
+    return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+  });
+
+  const freeNightDates = new Set<string>(
+    sortedByCheapest.slice(0, freeStayPayNightsCount).map((n) => n.stayDate),
+  );
+
+  let stayPayDiscountGrossMoney = Money.zero(currency);
+  let totalNetAccommodationBase = Money.zero(currency);
+  let totalKonaklamaVergisi = Money.zero(currency);
+  let totalKdv = Money.zero(currency);
+  let totalGrossFolioStayQuote = Money.zero(currency);
+
+  for (const nr of nightlyResults) {
+    const wf = nr.hospitalityWaterfall;
+    if (freeNightDates.has(nr.stayDate)) {
+      stayPayDiscountGrossMoney = stayPayDiscountGrossMoney.add(wf.step8GrossFolioTotal);
+    } else {
+      totalNetAccommodationBase = totalNetAccommodationBase.add(wf.step5NetAccommodationBase);
+      totalKonaklamaVergisi = totalKonaklamaVergisi.add(wf.step6KonaklamaVergisi);
+      totalKdv = totalKdv.add(wf.step7Kdv);
+      totalGrossFolioStayQuote = totalGrossFolioStayQuote.add(wf.step8GrossFolioTotal);
+    }
+  }
+
+  return {
+    nightlyResults,
+    totalNights: nightlyResults.length,
+    freeStayPayNightsCount,
+    stayPayDiscountGrossMoney,
+    totalNetAccommodationBase,
+    totalKonaklamaVergisi,
+    totalKdv,
+    totalGrossFolioStayQuote,
   };
 }

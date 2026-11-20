@@ -258,6 +258,7 @@ export interface TurkishPayrollDenklestirmeInput {
   readonly previousCumulativeTaxBaseTry?: Money; // Kümülatif Gelir Vergisi Matrahı prior to current month
   readonly hasZeroOverdueSgkDebt?: boolean; // Law 5510 5-point treasury incentive (15.75% vs 20.75%)
   readonly minimumWageGrossTry?: Money; // Statutory minimum wage gross (default 20,002.50 TRY)
+  readonly sgkCeilingGrossTry?: Money | undefined; // Law 5510 Art. 82 7.5x SGK ceiling (default 7.5 * minimumWageGrossTry)
   readonly annualCumulativeOvertimeHours?: number; // For statutory 270h annual overtime cap check
 }
 
@@ -276,6 +277,8 @@ export interface TurkishPayrollDenklestirmeResult {
   // Gross & Employee Deductions
   readonly baseGrossSalaryTry: Money;
   readonly totalGrossWageTry: Money;
+  readonly sgkCeilingTry: Money;
+  readonly sgkBaseTry: Money;
   readonly sgkEmployeeShareTry: Money; // 14%
   readonly unemploymentEmployeeShareTry: Money; // 1%
   readonly totalEmployeeSgkTry: Money; // 15%
@@ -361,16 +364,22 @@ export function computeTurkishPayrollAndDenklestirme(
   const isStatutory270HourCapExceeded = totalAnnualOvertime.greaterThan(270);
 
   // ---------------------------------------------------------------------------
-  // 2. Gross-to-Net Payroll Computation
+  // 2. Gross-to-Net Payroll Computation (with Law 5510 Art. 82 7.5x SGK Ceiling)
   // ---------------------------------------------------------------------------
   // Total Gross Wage = Base Gross + Overtime Pay
   const totalGrossWageTry = input.baseGrossSalaryTry.add(overtimePayTry);
 
-  // Employee Social Security Deductions: 14% SGK + 1% Unemployment
-  const sgkEmployeeDec = totalGrossWageTry.amount.times(toDecimal('0.14'));
+  const minWageGross = input.minimumWageGrossTry ?? Money.from('20002.50', 'TRY');
+  const sgkCeilingTry = input.sgkCeilingGrossTry ?? minWageGross.multiply('7.5');
+  const sgkBaseTry = totalGrossWageTry.amount.greaterThan(sgkCeilingTry.amount)
+    ? sgkCeilingTry
+    : totalGrossWageTry;
+
+  // Employee Social Security Deductions: 14% SGK + 1% Unemployment (evaluated on sgkBaseTry capped at 7.5x minimum wage)
+  const sgkEmployeeDec = sgkBaseTry.amount.times(toDecimal('0.14'));
   const sgkEmployeeShareTry = Money.from(sgkEmployeeDec, 'TRY');
 
-  const unempEmployeeDec = totalGrossWageTry.amount.times(toDecimal('0.01'));
+  const unempEmployeeDec = sgkBaseTry.amount.times(toDecimal('0.01'));
   const unemploymentEmployeeShareTry = Money.from(unempEmployeeDec, 'TRY');
 
   const totalEmployeeSgkTry = sgkEmployeeShareTry.add(unemploymentEmployeeShareTry);
@@ -394,7 +403,6 @@ export function computeTurkishPayrollAndDenklestirme(
   const grossStampTaxTry = Money.from(grossStampTaxDec, 'TRY');
 
   // Minimum Wage Tax Exemption (Asgari Ücret Vergi İstisnası)
-  const minWageGross = input.minimumWageGrossTry ?? Money.from('20002.50', 'TRY');
   const minWageEmployeeSgkDec = minWageGross.amount.times(toDecimal('0.15'));
   const minWageTaxBaseDec = minWageGross.amount.minus(minWageEmployeeSgkDec);
 
@@ -421,18 +429,18 @@ export function computeTurkishPayrollAndDenklestirme(
   const netSalaryTry = totalGrossWageTry.subtract(totalEmployeeDeductionsTry);
 
   // ---------------------------------------------------------------------------
-  // 3. Employer Costs & Law 5510 5-Point Treasury Incentive
+  // 3. Employer Costs & Law 5510 5-Point Treasury Incentive (capped at sgkBaseTry)
   // ---------------------------------------------------------------------------
   // If zero overdue SGK debt, 5-point discount applies: 15.75% vs 20.75%
   const hasZeroDebt = input.hasZeroOverdueSgkDebt ?? true;
   const employerSgkRate = hasZeroDebt ? toDecimal('0.1575') : toDecimal('0.2075');
   const hasTreasury5PointIncentiveApplied = hasZeroDebt;
 
-  const employerSgkDec = totalGrossWageTry.amount.times(employerSgkRate);
+  const employerSgkDec = sgkBaseTry.amount.times(employerSgkRate);
   const employerSgkShareTry = Money.from(employerSgkDec, 'TRY');
 
   // Employer Unemployment: 2.0%
-  const employerUnempDec = totalGrossWageTry.amount.times(toDecimal('0.02'));
+  const employerUnempDec = sgkBaseTry.amount.times(toDecimal('0.02'));
   const employerUnemploymentShareTry = Money.from(employerUnempDec, 'TRY');
 
   // Total Employer Cost = Gross + Employer SGK + Employer Unemployment
@@ -453,6 +461,8 @@ export function computeTurkishPayrollAndDenklestirme(
     dailyCapViolationDetected,
     baseGrossSalaryTry: input.baseGrossSalaryTry,
     totalGrossWageTry,
+    sgkCeilingTry,
+    sgkBaseTry,
     sgkEmployeeShareTry,
     unemploymentEmployeeShareTry,
     totalEmployeeSgkTry,

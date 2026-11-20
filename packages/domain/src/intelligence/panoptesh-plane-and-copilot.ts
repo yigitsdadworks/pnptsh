@@ -185,6 +185,15 @@ export function scrubCopilotOutputPii<T>(data: T): T {
   }
 
   if (typeof data === 'object') {
+    if (
+      data instanceof Date ||
+      data instanceof Money ||
+      data instanceof Decimal ||
+      typeof (data as { toKurus?: unknown }).toKurus === 'function' ||
+      typeof (data as { toDecimalPlaces?: unknown }).toDecimalPlaces === 'function'
+    ) {
+      return data;
+    }
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
       res[k] = scrubCopilotOutputPii(v);

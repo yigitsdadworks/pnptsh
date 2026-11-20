@@ -37,6 +37,7 @@ export interface SpaBookingRequest {
   readonly refillDurationMinutes?: number; // Default 10m
   readonly guestGender?: 'MALE' | 'FEMALE';
   readonly genderPreference?: 'MALE' | 'FEMALE' | 'NO_PREFERENCE';
+  readonly requiredSkill?: string | undefined;
 }
 
 export interface GeothermalRefillPoolConfig {
@@ -63,6 +64,7 @@ export interface SpaBookingValidationResult {
     | 'GEOTHERMAL_REFILL_CAPACITY'
     | 'GENDER_MISMATCH'
     | 'FATIGUE_CAP_EXCEEDED'
+    | 'UNCERTIFIED_SKILL'
     | undefined;
   readonly sessionInterval?: SpaBookingInterval | undefined;
   readonly turnaroundInterval?: SpaBookingInterval | undefined;
@@ -138,6 +140,20 @@ export function validateFiveDimensionalSpaBooking(
         valid: false,
         errors,
         conflictDimension: 'THERAPIST',
+        sessionInterval,
+        turnaroundInterval,
+        refillInterval,
+      };
+    }
+
+    if (request.requiredSkill && !roster.certifiedSkills.includes(request.requiredSkill)) {
+      errors.push(
+        `Dimension 2 Skill Error: Therapist "${tid}" is not certified for skill "${request.requiredSkill}".`,
+      );
+      return {
+        valid: false,
+        errors,
+        conflictDimension: 'UNCERTIFIED_SKILL',
         sessionInterval,
         turnaroundInterval,
         refillInterval,
@@ -787,11 +803,11 @@ export function evaluateWristbandSpend(input: WristbandSpendInput): WristbandSpe
     }
 
     const birth = input.guestBirthDate;
-    const now = input.transactionTimestamp;
+    const nowTrt = new Date(input.transactionTimestamp.getTime() + 3 * 3600_000);
     const completedMonths =
-      (now.getFullYear() - birth.getFullYear()) * 12 +
-      (now.getMonth() - birth.getMonth()) -
-      (now.getDate() < birth.getDate() ? 1 : 0);
+      (nowTrt.getUTCFullYear() - birth.getUTCFullYear()) * 12 +
+      (nowTrt.getUTCMonth() - birth.getUTCMonth()) -
+      (nowTrt.getUTCDate() < birth.getUTCDate() ? 1 : 0);
 
     if (completedMonths < 216) {
       return {
@@ -804,9 +820,14 @@ export function evaluateWristbandSpend(input: WristbandSpendInput): WristbandSpe
       };
     }
 
-    // Check retail take-out alcohol hours (22:00 to 06:00)
+    // Check retail take-out alcohol hours (22:00 to 06:00 in Europe/Istanbul Turkish statutory time)
     if (input.outletType === 'RETAIL') {
-      const hour = input.transactionTimestamp.getHours();
+      const hourStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Europe/Istanbul',
+        hour: 'numeric',
+        hour12: false,
+      }).format(input.transactionTimestamp);
+      const hour = parseInt(hourStr, 10) % 24;
       if (hour >= 22 || hour < 6) {
         return {
           approved: false,

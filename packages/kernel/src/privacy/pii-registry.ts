@@ -1,3 +1,6 @@
+import { Decimal } from '../numbers/decimal.js';
+import { Money } from '../numbers/money.js';
+
 /**
  * Canonical KVKK PII Registry & Scrubbing Engine
  * Governs per-subject AES-256-GCM crypto-shredding field registry,
@@ -210,8 +213,52 @@ const IBAN_REGEX = /\b[A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?\
 const LUHN_PAN_REGEX = /\b(?:\d{4}[ -]?){3}\d{4}\b|\b\d{13,19}\b/g;
 const PASSPORT_MRZ_REGEX = /\b[A-PR-WY][0-9]{8}\b|\b[Uu][0-9]{8}\b|P<[A-Z]{3}[A-Z0-9<]+/g;
 const PHONE_TR_E164_REGEX = /(?:\+90\s*|0)?\s*5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\+\d{1,3}[\s.-]?\d{6,14}\b/g;
-const TR_PLATE_REGEX = /\b(?:0[1-9]|[1-7][0-9]|8[01])\s*[A-Z]{1,3}\s*\d{2,4}\b/gi;
-const ICD10_REGEX = /\b[A-TV-Z][0-9][0-9AB](?:\.[0-9A-TV-Z]{1,4})?\b/g;
+const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const TR_PLATE_REGEX =
+  /(?<!(?:BLOCK|BLOK|ROOM|ODA|UNIT|FLOOR|KAT)\s*)\b(?:0[1-9]|[1-7][0-9]|8[01])(?:\s+[A-Z]{2,3}\s+\d{2,4}|\s+[A-Z]\s+\d{4}|[A-Z]{2,3}\d{2,4}|[A-Z]\d{4})\b/gi;
+const ICD10_REGEX =
+  /(?:\b[A-TV-Z][0-9][0-9AB]\.[0-9A-TV-Z]{1,4}\b|(?<=ICD(?:-?10)?\s*[:=-]?\s*)\b[A-TV-Z][0-9][0-9AB]\b)/gi;
+
+export function containsRawPii(text: string): boolean {
+  if (!text || typeof text !== 'string') return false;
+  if (text.startsWith('coh_')) return false;
+
+  const ibanMatches = text.match(IBAN_REGEX);
+  if (ibanMatches) {
+    for (const m of ibanMatches) {
+      if (isValidIban(m.replace(/\s+/g, ''))) return true;
+    }
+  }
+
+  const panMatches = text.match(LUHN_PAN_REGEX);
+  if (panMatches) {
+    for (const m of panMatches) {
+      if (isValidLuhnPan(m.replace(/[\s-]+/g, ''))) return true;
+    }
+  }
+
+  const tcknMatches = text.match(TCKN_REGEX);
+  if (tcknMatches) {
+    for (const m of tcknMatches) {
+      if (isValidTckn(m)) return true;
+    }
+  }
+
+  const vknMatches = text.match(VKN_REGEX);
+  if (vknMatches) {
+    for (const m of vknMatches) {
+      if (isValidVkn(m)) return true;
+    }
+  }
+
+  if (new RegExp(PASSPORT_MRZ_REGEX.source, 'g').test(text)) return true;
+  if (new RegExp(PHONE_TR_E164_REGEX.source, 'g').test(text)) return true;
+  if (new RegExp(EMAIL_REGEX.source, 'g').test(text)) return true;
+  if (new RegExp(TR_PLATE_REGEX.source, 'gi').test(text)) return true;
+  if (new RegExp(ICD10_REGEX.source, 'gi').test(text)) return true;
+
+  return false;
+}
 
 /**
  * Scrubs a single text string by substituting all 8 PII categories with redaction tokens.
@@ -291,9 +338,12 @@ export function scrubCopilotOutputPii<T>(value: T): T {
   }
 
   if (typeof value === 'object') {
-    // Leave Dates, BigInts, Decimals, Buffers as-is
+    // Leave Dates, Money, Decimals, Buffers as-is
     if (
       value instanceof Date ||
+      value instanceof Money ||
+      value instanceof Decimal ||
+      typeof (value as { toKurus?: unknown }).toKurus === 'function' ||
       typeof (value as { toDecimalPlaces?: unknown }).toDecimalPlaces === 'function'
     ) {
       return value;

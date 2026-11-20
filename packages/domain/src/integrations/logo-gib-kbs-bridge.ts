@@ -293,6 +293,15 @@ export interface KbsDispatchResult {
   readonly isCellular4gFallback: boolean;
 }
 
+export function escapeXml(str: string): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 /**
  * Builds dual-jurisdiction KBS (EGM Polis vs. Jandarma) XML payload with 4G failover.
  */
@@ -305,13 +314,13 @@ export function buildDualJurisdictionKbsPayload(input: KbsDispatchInput): KbsDis
   const guestXmlFragments = input.guests.map((g) => {
     const isTurkish = g.nationalityCode === 'TUR';
     return `    <KimlikBilgisi>
-      <KimlikNo>${g.tcknOrPassport}</KimlikNo>
-      <Uyruk>${g.nationalityCode}</Uyruk>
-      <Adi>${g.firstName.toUpperCase()}</Adi>
-      <Soyadi>${g.lastName.toUpperCase()}</Soyadi>
-      <BabaAdi>${g.fatherName.toUpperCase()}</BabaAdi>
-      <AnaAdi>${g.motherName.toUpperCase()}</AnaAdi>
-      <DogumTarihi>${g.birthDate.toISOString().slice(0, 10)}</DogumTarihi>
+      <KimlikNo>${escapeXml(g.tcknOrPassport)}</KimlikNo>
+      <Uyruk>${escapeXml(g.nationalityCode)}</Uyruk>
+      <Adi>${escapeXml(g.firstName.toUpperCase())}</Adi>
+      <Soyadi>${escapeXml(g.lastName.toUpperCase())}</Soyadi>
+      <BabaAdi>${escapeXml(g.fatherName.toUpperCase())}</BabaAdi>
+      <AnaAdi>${escapeXml(g.motherName.toUpperCase())}</AnaAdi>
+      <DogumTarihi>${escapeXml(g.birthDate.toISOString().slice(0, 10))}</DogumTarihi>
       <KimlikTuru>${isTurkish ? 'TC_KIMLIK_KARTI' : 'YABANCI_PASAPORT'}</KimlikTuru>
     </KimlikBilgisi>`;
   }).join('\n');
@@ -323,14 +332,14 @@ export function buildDualJurisdictionKbsPayload(input: KbsDispatchInput): KbsDis
 
   const xmlPayload = `<?xml version="1.0" encoding="UTF-8"?>
 <KBSKonaklamaBildirim kbsAuthority="${authorityTag}">
-  <TesisKodu>${input.tesisKodu}</TesisKodu>
-  <IslemTipi>${input.islemTipi}</IslemTipi>
-  <PanopteshStayId>${input.stayId}</PanopteshStayId>
-  <OdaNumarasi>${input.roomNumber}</OdaNumarasi>
+  <TesisKodu>${escapeXml(input.tesisKodu)}</TesisKodu>
+  <IslemTipi>${escapeXml(input.islemTipi)}</IslemTipi>
+  <PanopteshStayId>${escapeXml(input.stayId)}</PanopteshStayId>
+  <OdaNumarasi>${escapeXml(input.roomNumber)}</OdaNumarasi>
   <Konaklayanlar>
 ${guestXmlFragments}
   </Konaklayanlar>
-  <KonaklamaTuru>${input.accommodationType}</KonaklamaTuru>
+  <KonaklamaTuru>${escapeXml(input.accommodationType)}</KonaklamaTuru>
   <BildirimZamani>${new Date().toISOString()}</BildirimZamani>
 </KBSKonaklamaBildirim>`;
 
@@ -354,6 +363,8 @@ export interface PriorOkcReceipt {
 
 export interface OkcFinalReconciliationInput {
   readonly folioId: string;
+  readonly invoiceSellerVknId?: string | undefined;
+  readonly strictVknMatch?: boolean | undefined;
   readonly grossFolioBaseMatrah: Money;
   readonly statutoryKdvRate: Decimal | number;
   readonly statutoryKvRate: Decimal | number;
@@ -367,6 +378,7 @@ export interface OkcFinalReconciliationResult {
   readonly netKdvPayableOnFinalEFaturaMoney: Money;
   readonly netKvPayableOnFinalEFaturaMoney: Money;
   readonly priorOkcReceiptReferences: readonly string[];
+  readonly excludedCrossVknReceiptsCount?: number | undefined;
   readonly ublTrPrepaymentXmlFragment: string;
 }
 
@@ -387,12 +399,24 @@ export function reconcileOkcReceiptsOnFinalEFatura(
   const unadjustedKdv = baseMatrah.multiply(kdvRate);
   const originalGrossTotal = baseMatrah.add(unadjustedKv).add(unadjustedKdv);
 
-  // 2. Sum prior ÖKC receipts
+  // 2. Filter and sum prior ÖKC receipts matching invoiceSellerVknId (when specified)
   let totalPriorOkcAmount = Money.zero(currency);
   let totalPriorOkcKdv = Money.zero(currency);
   const refs: string[] = [];
+  const matchedReceipts: PriorOkcReceipt[] = [];
+  let excludedCrossVknReceiptsCount = 0;
 
   for (const r of input.priorOkcReceipts) {
+    if (input.invoiceSellerVknId && r.outletVknId !== input.invoiceSellerVknId) {
+      if (input.strictVknMatch) {
+        throw new Error(
+          `Cross-VKN ÖKC receipt deduction forbidden: receipt ${r.receiptNumber} belongs to outlet VKN ${r.outletVknId}, but invoice seller VKN is ${input.invoiceSellerVknId}`,
+        );
+      }
+      excludedCrossVknReceiptsCount++;
+      continue;
+    }
+    matchedReceipts.push(r);
     totalPriorOkcAmount = totalPriorOkcAmount.add(r.amountTry);
     totalPriorOkcKdv = totalPriorOkcKdv.add(r.kdvTry);
     refs.push(`ÖKC-${r.receiptNumber}/Z-${r.zNumber}`);
@@ -413,9 +437,9 @@ export function reconcileOkcReceiptsOnFinalEFatura(
 
   // 4. Generate UBL-TR 1.2 Prepayment Deduction Fragment
   const ublTrPrepaymentXmlFragment = refs.map((ref, idx) => {
-    const rcpt = input.priorOkcReceipts[idx]!;
+    const rcpt = matchedReceipts[idx]!;
     return `  <cac:PrepaidPayment>
-    <cbc:ID>${ref}</cbc:ID>
+    <cbc:ID>${escapeXml(ref)}</cbc:ID>
     <cbc:PaidAmount currencyID="${currency}">${rcpt.amountTry.amount.toFixed(2)}</cbc:PaidAmount>
     <cbc:ReceivedDate>${rcpt.fiscalDate.toISOString().slice(0, 10)}</cbc:ReceivedDate>
     <cbc:InstructionNote>YN OKC Fis Mahsubu - Tekrarlanan KDV Onleme</cbc:InstructionNote>
@@ -429,6 +453,7 @@ export function reconcileOkcReceiptsOnFinalEFatura(
     netKdvPayableOnFinalEFaturaMoney: netKdv,
     netKvPayableOnFinalEFaturaMoney: netKv,
     priorOkcReceiptReferences: refs,
+    excludedCrossVknReceiptsCount,
     ublTrPrepaymentXmlFragment,
   };
 }
