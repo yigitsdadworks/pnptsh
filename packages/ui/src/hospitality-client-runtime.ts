@@ -677,17 +677,17 @@ export function getHospitalityInteractiveClientScript(
 
   function openBadgeSwitchModal() {
     var presets = [
-      { label: 'General Manager', roleCode: 'GENERAL_MANAGER', actorId: 'ACTOR-GM-PORTAL-01', badgeUid: 'BADGE-GM-01' },
-      { label: 'Front Desk Agent', roleCode: 'FRONT_DESK_AGENT', actorId: 'ACTOR-FD-01', badgeUid: 'BADGE-FD-01' },
-      { label: 'Night Auditor', roleCode: 'NIGHT_AUDITOR', actorId: 'ACTOR-NA-01', badgeUid: 'BADGE-NA-01' },
-      { label: 'F&B Cashier', roleCode: 'FNB_CASHIER', actorId: 'ACTOR-POS-01', badgeUid: 'BADGE-POS-01' },
-      { label: 'Medical FTR Director', roleCode: 'MEDICAL_DIRECTOR', actorId: 'ACTOR-MED-01', badgeUid: 'BADGE-MED-01' },
-      { label: 'Devremülk Admin', roleCode: 'TIMESHARE_ADMIN', actorId: 'ACTOR-TS-01', badgeUid: 'BADGE-TS-01' }
+      { label: 'General Manager', roleCode: 'GENERAL_MANAGER', actorId: 'ACTOR-GM-PORTAL-01', badgeUid: 'BADGE-GM-01', defaultPin: '1234' },
+      { label: 'Front Desk Agent', roleCode: 'FRONT_DESK_AGENT', actorId: 'ACTOR-FD-01', badgeUid: 'BADGE-FD-01', defaultPin: '1234' },
+      { label: 'Night Auditor', roleCode: 'NIGHT_AUDITOR', actorId: 'ACTOR-NA-01', badgeUid: 'BADGE-NA-01', defaultPin: '2026' },
+      { label: 'F&B Cashier', roleCode: 'FNB_CASHIER', actorId: 'ACTOR-POS-01', badgeUid: 'BADGE-POS-01', defaultPin: '1234' },
+      { label: 'Medical FTR Director', roleCode: 'MEDICAL_DIRECTOR', actorId: 'ACTOR-MED-01', badgeUid: 'BADGE-MED-01', defaultPin: '1234' },
+      { label: 'Devremülk Admin', roleCode: 'TIMESHARE_ADMIN', actorId: 'ACTOR-TS-01', badgeUid: 'BADGE-TS-01', defaultPin: '1234' }
     ];
 
     var presetButtonsHtml = presets.map(function(p, idx) {
       return '<button type="button" class="panoptesh-role-preset-btn' + (idx === 0 ? ' selected' : '') + '" ' +
-        'data-preset-role="' + p.roleCode + '" data-preset-actor="' + p.actorId + '" data-preset-badge="' + p.badgeUid + '" ' +
+        'data-preset-role="' + p.roleCode + '" data-preset-actor="' + p.actorId + '" data-preset-badge="' + p.badgeUid + '" data-preset-pin="' + p.defaultPin + '" ' +
         'data-testid="badge-preset-' + p.roleCode.toLowerCase() + '">' +
         '<span class="role-title">' + p.label + '</span>' +
         '<span class="role-code">' + p.roleCode + ' · ' + p.badgeUid + '</span>' +
@@ -704,7 +704,7 @@ export function getHospitalityInteractiveClientScript(
       '  </div>',
       '  <div class="panoptesh-modal-field">',
       '    <label>4-Digit Operator PIN</label>',
-      '    <input type="password" id="panoptesh-badge-pin-input" data-testid="badge-pin-input" value="1923" maxlength="8" />',
+      '    <input type="password" id="panoptesh-badge-pin-input" data-testid="badge-pin-input" value="1234" maxlength="8" />',
       '  </div>',
       '</div>',
       '<input type="hidden" id="panoptesh-badge-role-input" value="GENERAL_MANAGER" />',
@@ -719,6 +719,7 @@ export function getHospitalityInteractiveClientScript(
       onMount: function(modalCard) {
         var presetBtns = modalCard.querySelectorAll('.panoptesh-role-preset-btn');
         var uidInput = modalCard.querySelector('#panoptesh-badge-uid-input');
+        var pinInput = modalCard.querySelector('#panoptesh-badge-pin-input');
         var roleInput = modalCard.querySelector('#panoptesh-badge-role-input');
         var actorInput = modalCard.querySelector('#panoptesh-badge-actor-input');
 
@@ -727,6 +728,7 @@ export function getHospitalityInteractiveClientScript(
             presetBtns.forEach(function(b) { b.classList.remove('selected'); });
             btn.classList.add('selected');
             if (uidInput) uidInput.value = btn.getAttribute('data-preset-badge') || 'BADGE-GM-01';
+            if (pinInput) pinInput.value = btn.getAttribute('data-preset-pin') || '1234';
             if (roleInput) roleInput.value = btn.getAttribute('data-preset-role') || 'GENERAL_MANAGER';
             if (actorInput) actorInput.value = btn.getAttribute('data-preset-actor') || 'ACTOR-GM-PORTAL-01';
           });
@@ -739,7 +741,7 @@ export function getHospitalityInteractiveClientScript(
         var actorInput = modalCard.querySelector('#panoptesh-badge-actor-input');
 
         var badgeUid = uidInput && uidInput.value ? uidInput.value.trim() : 'BADGE-GM-01';
-        var pinCode = pinInput && pinInput.value ? pinInput.value.trim() : '1923';
+        var pinCode = pinInput && pinInput.value ? pinInput.value.trim() : '1234';
         var roleCode = roleInput && roleInput.value ? roleInput.value.trim() : 'GENERAL_MANAGER';
         var actorId = actorInput && actorInput.value ? actorInput.value.trim() : 'ACTOR-GM-PORTAL-01';
 

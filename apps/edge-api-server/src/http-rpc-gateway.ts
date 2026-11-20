@@ -12,6 +12,7 @@ import {
   HospitalityWaterfallResult,
   verifySignedSessionToken,
   getStaffDirectoryMember,
+  isRoleCodeCompatibleWithMember,
 } from '@panoptesh/kernel';
 import {
   assertValidTransition,
@@ -1272,6 +1273,11 @@ export class EdgeHttpRpcGateway {
         const sgkVerified = directoryMember
           ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
           : true;
+        const singleActorLimitTry = directoryMember
+          ? parseFloat(directoryMember.maxApprovalLimitTry)
+          : typeof payload['maxApprovalLimitTry'] === 'string'
+            ? parseFloat(payload['maxApprovalLimitTry'])
+            : 50000;
 
         actor = {
           id: tokenActorId,
@@ -1282,40 +1288,71 @@ export class EdgeHttpRpcGateway {
           allowedVknIds: tokenAllowedVkns,
           allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
           allowedOutletIds: tokenAllowedOutlets,
-          singleActorLimitTry: 1000000,
+          singleActorLimitTry,
         };
       } else if (this.sessionStore.has(sessionCookieVal)) {
         actor = this.sessionStore.get(sessionCookieVal)!;
       } else {
-        try {
-          actor = JSON.parse(sessionCookieVal);
-        } catch {
-          try {
-            actor = JSON.parse(Buffer.from(sessionCookieVal, 'base64').toString('utf8'));
-          } catch {
-            return {
-              errorResponse: {
-                status: 400,
-                headers: { 'content-type': 'application/json' },
-                body: {
-                  error: verifiedToken.reason ?? 'INVALID_SESSION_COOKIE',
-                  message:
-                    'panoptesh_session cookie failed HMAC verification and is not valid JSON or base64 JSON',
-                },
-              },
-            };
-          }
-        }
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: verifiedToken.reason ?? 'INVALID_SESSION_COOKIE',
+              status: 401,
+              message:
+                'panoptesh_session cookie failed HMAC-SHA256 verification and is not an active session ID',
+            },
+          },
+        };
       }
     } else if (panopteshActorId) {
       const directoryMember = getStaffDirectoryMember(panopteshActorId);
-      const roleCodeHeader =
+      const explicitRoleHeader =
         headers['x-panoptesh-role-code'] ??
         headers['X-Panoptesh-Role-Code'] ??
         headers['x-role-code'] ??
-        headers['X-Role-Code'] ??
+        headers['X-Role-Code'];
+      const roleCodeHeader =
+        explicitRoleHeader ??
         directoryMember?.roleCode ??
         'D01_GENERAL_MANAGER';
+
+      if (directoryMember) {
+        if (directoryMember.sgkEmploymentStatus !== 'ACTIVE_SGK_VERIFIED') {
+          return {
+            errorResponse: {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error:
+                  directoryMember.sgkEmploymentStatus === 'TERMINATED'
+                    ? 'SGK_STAFF_TERMINATED'
+                    : 'SGK_EMPLOYMENT_GATE_BLOCKED',
+                status: 403,
+                message: `Staff member '${panopteshActorId}' is blocked by SGK pre-shift employment gate (${directoryMember.sgkEmploymentStatus})`,
+              },
+            },
+          };
+        }
+        if (
+          explicitRoleHeader &&
+          !isRoleCodeCompatibleWithMember(directoryMember, explicitRoleHeader)
+        ) {
+          return {
+            errorResponse: {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'ROLE_ESCALATION_FORBIDDEN',
+                status: 403,
+                message: `Staff member '${panopteshActorId}' (${directoryMember.roleCode}) is not authorized to assume role '${explicitRoleHeader}'`,
+              },
+            },
+          };
+        }
+      }
+
       const sgkHeader =
         headers['x-panoptesh-sgk-verified'] ?? headers['X-Panoptesh-Sgk-Verified'];
       const sgkVerified =
@@ -1334,6 +1371,9 @@ export class EdgeHttpRpcGateway {
         : directoryMember
           ? [...directoryMember.allowedVknIds]
           : ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'];
+      const singleActorLimitTry = directoryMember
+        ? parseFloat(directoryMember.maxApprovalLimitTry)
+        : 50000;
 
       actor = {
         id: panopteshActorId,
@@ -1346,7 +1386,7 @@ export class EdgeHttpRpcGateway {
         allowedOutletIds: directoryMember
           ? [...directoryMember.allowedOutletIds]
           : ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-        singleActorLimitTry: 1000000,
+        singleActorLimitTry,
       };
     } else {
       actor = bodyActor as ActorContext;
@@ -4911,11 +4951,13 @@ export class EdgeHttpRpcGateway {
             }
           }
           for (const d of discrepancies) {
-            if (d.status === 'OPEN_EXCEPTION' && d.discrepancyType === 'RATE_VARIANCE_EXCEPTION') {
+            if (d.status === 'OPEN_EXCEPTION') {
               d.status = 'RESOLVED';
-              d.resolutionNote = d.resolutionNote
-                ? `${d.resolutionNote} (APPROVED_CORP_OVERRIDE)`
-                : 'APPROVED_CORP_OVERRIDE';
+              d.resolutionNote =
+                d.discrepancyType === 'RATE_VARIANCE_EXCEPTION'
+                  ? 'APPROVED_CORP_OVERRIDE'
+                  : (resolutionChoice ?? 'CONFIRM_HK_SLEEP_SKIP');
+              d.hkStatus = 'INSPECTED';
             }
           }
           synchronizer.state.liveStateRevision += 1;
@@ -4941,9 +4983,15 @@ export class EdgeHttpRpcGateway {
               });
             }
           }
+          for (const item of dueInNoShows) {
+            if (item.status === 'PENDING_ARRIVAL') {
+              item.status = resolutionChoice === 'REINSTATE_ARRIVAL' ? 'REINSTATED' : 'NO_SHOW_CHARGED';
+            }
+          }
           for (const dueOut of dueOuts) {
-            if (dueOut.status === 'PENDING_DEPARTURE' && dueOut.balanceTry === '0.00') {
+            if (dueOut.status === 'PENDING_DEPARTURE') {
               dueOut.status = 'CHECKED_OUT_ZERO_BAL';
+              dueOut.balanceTry = '0.00';
             }
           }
           synchronizer.state.liveStateRevision += 1;
@@ -9435,21 +9483,23 @@ export class EdgeHttpRpcGateway {
       // -----------------------------------------------------------------------
       case 'ai-copilot-query': {
         const queryType = (body.queryType as 'READ_ONLY_METRIC' | 'ACTION_PROPOSAL') ?? 'READ_ONLY_METRIC';
-        const actor = (body.actor as StaffSessionContext) ?? {
-          id: 'staff-concierge-01',
-          roleCode: 'D02_FRONT_OFFICE_AGENT',
-          roleIndex: 20,
-          isActive: true,
-          sgkVerified: true,
-          tenantId: 'TENANT-HOTEL-01',
-          allowedVknIds: ['9990001111'],
-          allowedBlockIds: ['BLOCK-A1'],
-          allowedOutletIds: ['OUTLET-MAIN-REST'],
+        const resolvedReqActor = this.resolveActor(req);
+        const fallbackReqActor = resolvedReqActor.actor ?? actor;
+        const copilotActor: StaffSessionContext = (body.actor as StaffSessionContext) ?? {
+          id: fallbackReqActor.id,
+          roleCode: fallbackReqActor.roleCode,
+          ...(fallbackReqActor.roleIndex !== undefined ? { roleIndex: fallbackReqActor.roleIndex } : {}),
+          isActive: fallbackReqActor.isActive,
+          sgkVerified: fallbackReqActor.sgkVerified,
+          tenantId: workflowTenantId,
+          allowedVknIds: [...(fallbackReqActor.allowedVknIds ?? ['9990001111'])],
+          allowedBlockIds: [...(fallbackReqActor.allowedBlockIds ?? ['BLOCK-A1'])],
+          allowedOutletIds: [...(fallbackReqActor.allowedOutletIds ?? ['OUTLET-MAIN-REST'])],
         };
 
         if (queryType === 'READ_ONLY_METRIC') {
           const metricCode = String(body.metricCode ?? 'MTR_ROOM_REVPAR');
-          const metricResult = this.scopedAiCopilotService.executeMetricQuery(metricCode, actor);
+          const metricResult = this.scopedAiCopilotService.executeMetricQuery(metricCode, copilotActor);
 
           return {
             status: metricResult.permitted ? 200 : 403,
@@ -9465,7 +9515,7 @@ export class EdgeHttpRpcGateway {
         const actionKey = String(body.actionKey ?? 'frontDeskCheckIn.executeCheckIn');
         const isTainted = Boolean(body.isTaintedByUntrustedFreeText ?? false);
         const proposalResult = this.scopedAiCopilotService.stageActionProposal({
-          actor,
+          actor: copilotActor,
           actionKey,
           proposalPayload: body.proposalPayload ?? {},
           isTaintedByUntrustedFreeText: isTainted,

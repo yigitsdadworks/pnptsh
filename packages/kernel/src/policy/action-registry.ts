@@ -256,7 +256,7 @@ export const ROLE_CATALOGUE: RoleDefinition[] = [
     roleIndex: 16,
     departmentNo: 3,
     departmentName: "Central Reservations (CRS), Tour Operator Voucher Ops & Call Center (CRO)",
-    roleCode: "D03_CALL_CENTER",
+    roleCode: "D03_CALL_CENTER_MANAGER",
     title: "Call Center (CRO) Manager",
     wordIndex: 0,
     bitOffset: 16n,
@@ -265,7 +265,7 @@ export const ROLE_CATALOGUE: RoleDefinition[] = [
     roleIndex: 17,
     departmentNo: 3,
     departmentName: "Central Reservations (CRS), Tour Operator Voucher Ops & Call Center (CRO)",
-    roleCode: "D03_CALL_CENTER",
+    roleCode: "D03_CALL_CENTER_TEAM_LEADER",
     title: "Call Center (CRO) Team Leader",
     wordIndex: 0,
     bitOffset: 17n,
@@ -1533,6 +1533,13 @@ for (const r of ROLE_CATALOGUE) {
   const shortCode = r.roleCode.replace(/^D\d{2}_/, '');
   if (!ROLE_BY_CODE.has(shortCode)) {
     ROLE_BY_CODE.set(shortCode, r);
+  }
+}
+if (!ROLE_BY_CODE.has('D03_CALL_CENTER')) {
+  const croMgr = ROLE_BY_INDEX.get(16);
+  if (croMgr) {
+    ROLE_BY_CODE.set('D03_CALL_CENTER', croMgr);
+    ROLE_BY_CODE.set('CALL_CENTER', croMgr);
   }
 }
 

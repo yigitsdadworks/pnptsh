@@ -40,6 +40,7 @@ import {
   StaffIamAuthenticator as DirectStaffIamAuthenticator,
   verifyStaffBadgeSwitch as directVerifyStaffBadgeSwitch,
   verifySignedSessionToken as directVerifySignedSessionToken,
+  isRoleCodeCompatibleWithMember as directIsRoleCodeCompatibleWithMember,
 } from '../../../packages/kernel/src/policy/staff-auth-verifier.js';
 
 const StaffIamAuthenticator =
@@ -48,6 +49,8 @@ const verifyStaffBadgeSwitch =
   KernelNamespace.verifyStaffBadgeSwitch ?? directVerifyStaffBadgeSwitch;
 const verifySignedSessionToken =
   KernelNamespace.verifySignedSessionToken ?? directVerifySignedSessionToken;
+const isRoleCodeCompatibleWithMember =
+  KernelNamespace.isRoleCodeCompatibleWithMember ?? directIsRoleCodeCompatibleWithMember;
 import {
   renderToHtml,
   UniversalScreenWorkspace,
@@ -168,7 +171,9 @@ export const DEFAULT_PORTAL_ACTOR: ActorContext = {
   allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
   allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
   allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-  singleActorLimitTry: 1000000,
+  singleActorLimitTry: parseFloat(
+    StaffIamAuthenticator.getStaffDirectoryMember('ACTOR-GM-PORTAL-01')?.maxApprovalLimitTry ?? '1000000.00',
+  ),
 };
 
 // ============================================================================
@@ -2582,24 +2587,38 @@ export function parseActiveSessionFromCookie(
     const payload = sigVerification.payload;
     const cachedActor =
       sessionActors?.get(normalizedId) ?? sessionActors?.get(rawSessionToken);
+    const resolvedActorId = String(payload['actorId'] ?? cachedActor?.id ?? fallbackActor.id);
+    const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(resolvedActorId);
+    const sgkVerified = dirMember
+      ? dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
+      : (cachedActor?.sgkVerified ?? true);
+    const singleActorLimitTry = dirMember
+      ? parseFloat(dirMember.maxApprovalLimitTry)
+      : typeof payload['maxApprovalLimitTry'] === 'string'
+        ? parseFloat(payload['maxApprovalLimitTry'])
+        : (cachedActor?.singleActorLimitTry ?? 50000);
     const verifiedActor: ActorContext = {
-      id: String(payload['actorId'] ?? cachedActor?.id ?? fallbackActor.id),
+      id: resolvedActorId,
       roleCode: String(payload['roleCode'] ?? cachedActor?.roleCode ?? fallbackActor.roleCode),
       roleIndex: cachedActor?.roleIndex ?? 20,
-      isActive: true,
-      sgkVerified: true,
+      isActive: sgkVerified,
+      sgkVerified,
       allowedVknIds: Array.isArray(payload['allowedVknIds'])
         ? (payload['allowedVknIds'] as string[])
         : cachedActor?.allowedVknIds
           ? [...cachedActor.allowedVknIds]
-          : [...fallbackActor.allowedVknIds],
+          : dirMember
+            ? [...dirMember.allowedVknIds]
+            : [...fallbackActor.allowedVknIds],
       allowedBlockIds: cachedActor?.allowedBlockIds
         ? [...cachedActor.allowedBlockIds]
         : ['BLOCK-A1', 'BLOCK-B2'],
       allowedOutletIds: cachedActor?.allowedOutletIds
         ? [...cachedActor.allowedOutletIds]
-        : ['OUTLET-MAIN-REST'],
-      singleActorLimitTry: cachedActor?.singleActorLimitTry ?? 1000000,
+        : dirMember
+          ? [...dirMember.allowedOutletIds]
+          : ['OUTLET-MAIN-REST'],
+      singleActorLimitTry,
     };
     return {
       actor: verifiedActor,
@@ -3710,19 +3729,30 @@ export function createPanopteshPortalServer(
       (req.headers['x-panoptesh-actor-id'] as string | undefined);
     if (typeof headerActorId === 'string' && headerActorId.trim()) {
       const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(headerActorId.trim());
-      const headerRoleCode =
+      const requestedRole =
         (req.headers['x-role-code'] as string | undefined) ??
-        (req.headers['x-panoptesh-role-code'] as string | undefined) ??
-        dirMember?.roleCode ??
-        defaultActor.roleCode;
+        (req.headers['x-panoptesh-role-code'] as string | undefined);
+      const headerRoleCode =
+        dirMember && requestedRole && !isRoleCodeCompatibleWithMember(dirMember, requestedRole)
+          ? dirMember.roleCode
+          : (requestedRole ?? dirMember?.roleCode ?? defaultActor.roleCode);
+      const sgkVerified = dirMember
+        ? dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
+        : defaultActor.sgkVerified;
+      const singleActorLimitTry = dirMember
+        ? parseFloat(dirMember.maxApprovalLimitTry)
+        : 50000;
       return {
         actor: {
           ...defaultActor,
           id: headerActorId.trim(),
           roleCode: headerRoleCode,
+          isActive: sgkVerified,
+          sgkVerified,
           allowedVknIds: dirMember
             ? [...dirMember.allowedVknIds]
             : [...defaultActor.allowedVknIds],
+          singleActorLimitTry,
         },
         sessionSignatureVerified: false,
       };
@@ -3744,6 +3774,15 @@ export function createPanopteshPortalServer(
     }
 
     try {
+      if (req.url && req.url.startsWith('/workbench/')) {
+        const rest = req.url.slice('/workbench/'.length);
+        const [rawScreen, rawQuery] = rest.split('?');
+        const screenCode = (rawScreen || 'PMS-01').trim();
+        req.url = rawQuery
+          ? `/?screen=${encodeURIComponent(screenCode)}&${rawQuery}`
+          : `/?screen=${encodeURIComponent(screenCode)}`;
+      }
+
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const searchParams = parsedUrl.searchParams;
@@ -4115,20 +4154,25 @@ export function createPanopteshPortalServer(
         }
 
         const verifiedMember = authResult.staffMember!;
-        const newAllowedVknIds = Array.isArray(allowedVknIds)
-          ? (allowedVknIds as string[])
-          : [...verifiedMember.allowedVknIds];
+        const dirMember =
+          StaffIamAuthenticator.getStaffDirectoryMember(verifiedMember.actorId) ??
+          verifiedMember;
+        const sgkVerifiedFlag = dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
+        const singleActorLimitTry = dirMember
+          ? parseFloat(dirMember.maxApprovalLimitTry)
+          : 50000;
+        const newAllowedVknIds = [...verifiedMember.allowedVknIds];
 
         const activeActor: ActorContext = {
           id: verifiedMember.actorId,
           roleCode: verifiedMember.roleCode,
           roleIndex: 20,
-          isActive: true,
-          sgkVerified: true,
+          isActive: sgkVerifiedFlag,
+          sgkVerified: sgkVerifiedFlag,
           allowedVknIds: newAllowedVknIds,
           allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
           allowedOutletIds: [...verifiedMember.allowedOutletIds],
-          singleActorLimitTry: 1000000,
+          singleActorLimitTry,
         };
 
         const callerCookies = parseCookies(req.headers.cookie);
@@ -4310,10 +4354,12 @@ export function createPanopteshPortalServer(
           gateway.sseHub.publish('all', 'SCREEN_ACTION_EXECUTED', eventData);
         }
 
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        const httpStatus = gwRes.status >= 400 ? gwRes.status : 200;
+        const isOk = gwRes.status < 400;
+        res.writeHead(httpStatus, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
-            ok: true,
+            ok: isOk,
             screenCode,
             router,
             procedure,

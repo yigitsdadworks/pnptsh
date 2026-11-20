@@ -49,6 +49,7 @@ export interface SignedSessionTokenPayload {
   readonly roleCode: string;
   readonly allowedVknIds: readonly string[];
   readonly stationId: string;
+  readonly maxApprovalLimitTry?: string | undefined;
   readonly issuedAtIso: string;
   readonly expiresAtIso: string;
   readonly authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE';
@@ -86,18 +87,6 @@ const REVOKED_OR_BAD_PINS: ReadonlySet<string> = new Set([
   'BAD_PIN',
   'REVOKED_PIN',
 ]);
-
-const STANDARD_WORKSTATION_PINS: readonly string[] = [
-  '1234',
-  '4829',
-  '2026',
-  '4321',
-  '1923',
-  '9384',
-  '5510',
-  '7742',
-  '6145',
-];
 
 /**
  * Computes a deterministic PBKDF2-SHA256 hex digest for a staff PIN and salt.
@@ -409,6 +398,54 @@ export const CANONICAL_STAFF_DIRECTORY: readonly StaffDirectoryMember[] = [
     mifareBadgeUidHex: 'BADGE-SWAPPED-01',
     maxApprovalLimitTry: '50000.00',
   }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-NA-01',
+    displayName: 'Gece Denetçisi (F12 Preset) — Emre Yılmaz',
+    roleCode: 'NIGHT_AUDITOR',
+    allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_na_01',
+    defaultPin: '2026',
+    mifareBadgeUidHex: 'BADGE-NA-01',
+    maxApprovalLimitTry: '250000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-POS-01',
+    displayName: 'F&B Kasiyeri (F12 Preset) — Burak Şahin',
+    roleCode: 'FNB_CASHIER',
+    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-BAR-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_pos_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-POS-01',
+    maxApprovalLimitTry: '25000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-MED-01',
+    displayName: 'FTR Medikal Direktörü (F12 Preset) — Dr. Derya Aksoy',
+    roleCode: 'MEDICAL_DIRECTOR',
+    allowedVknIds: ['9990002222', '9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-SPA-01', 'OUTLET-FTR-CLINIC-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_med_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-MED-01',
+    maxApprovalLimitTry: '100000.00',
+  }),
+  buildCanonicalMember({
+    actorId: 'ACTOR-TS-01',
+    displayName: 'Devremülk Yöneticisi (F12 Preset) — Hakan Arslan',
+    roleCode: 'TIMESHARE_ADMIN',
+    allowedVknIds: ['9990003333', '9990001111', 'VKN-HOTEL-01'],
+    allowedOutletIds: ['OUTLET-TS-SALES-01'],
+    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
+    pinSalt: 'salt_nrv_ts_01',
+    defaultPin: '1234',
+    mifareBadgeUidHex: 'BADGE-TS-01',
+    maxApprovalLimitTry: '350000.00',
+  }),
 ];
 
 const canonicalDirectoryMap = new Map<string, StaffDirectoryMember>(
@@ -541,7 +578,12 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'FRONT_DESK_AGENT',
     'D05_FRONT_DESK_AGENT',
   ]),
-  new Set(['NIGHT_AUDITOR', 'D06_NIGHT_AUDITOR', 'D05_NIGHT_AUDITOR']),
+  new Set([
+    'NIGHT_AUDITOR',
+    'D06_NIGHT_AUDITOR',
+    'D05_NIGHT_AUDITOR',
+    'D04_NIGHT_AUDITOR',
+  ]),
   new Set([
     'FINANCIAL_CONTROLLER',
     'FINANCE_CONTROLLER',
@@ -550,8 +592,23 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
   ]),
   new Set(['CFO_FINANCE_DIRECTOR', 'D16_CFO_FINANCE_DIRECTOR']),
   new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK']),
-  new Set(['SPA_WELLNESS_DIRECTOR', 'D12_SPA_WELLNESS_DIRECTOR', 'SPA_DIRECTOR']),
-  new Set(['FB_OUTLET_CAPTAIN', 'D09_FB_OUTLET_CAPTAIN', 'FNB_CASHIER', 'D09_FNB_CASHIER']),
+  new Set([
+    'SPA_WELLNESS_DIRECTOR',
+    'D12_SPA_WELLNESS_DIRECTOR',
+    'SPA_DIRECTOR',
+    'MEDICAL_DIRECTOR',
+    'D12_MEDICAL_DIRECTOR',
+    'D12_FTR_CLINIC_DIRECTOR',
+    'FTR_CLINIC_DIRECTOR',
+  ]),
+  new Set([
+    'FB_OUTLET_CAPTAIN',
+    'D09_FB_OUTLET_CAPTAIN',
+    'FNB_CASHIER',
+    'D09_FNB_CASHIER',
+    'D08_POS_CASHIER',
+    'POS_CASHIER',
+  ]),
   new Set(['D09_POS_WAITER', 'POS_WAITER']),
   new Set(['HK_FLOOR_SUPERVISOR', 'D07_HK_FLOOR_SUPERVISOR']),
   new Set([
@@ -565,6 +622,8 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'D19_TIMESHARE_SALES_DIRECTOR',
     'TIMESHARE_ADMIN',
     'D19_TIMESHARE_ADMIN',
+    'D06_TIMESHARE_DIRECTOR',
+    'TIMESHARE_DIRECTOR',
   ]),
 ];
 
@@ -665,28 +724,12 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
-  let pinMatched = false;
-  if (customMember) {
-    // Custom-registered staff member must match their exact registered PIN hash
-    pinMatched = verifyPinHashConstantTime(
-      rawPinCode,
-      customMember.pinSalt,
-      customMember.pinHashHex,
-    );
-  } else if (canonicalMember) {
-    // Canonical member matches either their primary PIN hash or an authorized workstation PIN hash
-    if (verifyPinHashConstantTime(rawPinCode, canonicalMember.pinSalt, canonicalMember.pinHashHex)) {
-      pinMatched = true;
-    } else {
-      for (const wsPin of STANDARD_WORKSTATION_PINS) {
-        const wsHash = hashStaffPinPbkdf2(wsPin, canonicalMember.pinSalt);
-        if (verifyPinHashConstantTime(rawPinCode, canonicalMember.pinSalt, wsHash)) {
-          pinMatched = true;
-          break;
-        }
-      }
-    }
-  }
+  const activeMember = customMember ?? canonicalMember!;
+  const pinMatched = verifyPinHashConstantTime(
+    rawPinCode,
+    activeMember.pinSalt,
+    activeMember.pinHashHex,
+  );
 
   if (!pinMatched) {
     return {
@@ -695,7 +738,7 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
-  const verifiedMember = knownMember!;
+  const verifiedMember = activeMember;
   if (!isRoleCodeCompatibleWithMember(verifiedMember, rawRoleCode)) {
     return {
       authenticated: false,
@@ -703,10 +746,24 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
-  const resolvedAllowedVkns =
-    input.allowedVknIds && input.allowedVknIds.length > 0
-      ? [...input.allowedVknIds]
-      : [...verifiedMember.allowedVknIds];
+  let resolvedAllowedVkns = [...verifiedMember.allowedVknIds];
+  if (input.allowedVknIds && input.allowedVknIds.length > 0) {
+    const memberVknSet = new Set(verifiedMember.allowedVknIds);
+    const hasUnauthorizedVkn = input.allowedVknIds.some(
+      (vkn) => !memberVknSet.has(vkn) && !memberVknSet.has('*'),
+    );
+    if (
+      hasUnauthorizedVkn &&
+      verifiedMember.roleCode !== 'GENERAL_MANAGER' &&
+      verifiedMember.roleCode !== 'D01_GENERAL_MANAGER'
+    ) {
+      return {
+        authenticated: false,
+        reason: 'VKN_SCOPE_ESCALATION_FORBIDDEN',
+      };
+    }
+    resolvedAllowedVkns = [...input.allowedVknIds];
+  }
 
   const resolvedStaffMember: StaffDirectoryMember = {
     ...verifiedMember,
@@ -724,6 +781,7 @@ export function verifyStaffBadgeSwitch(
     roleCode: resolvedStaffMember.roleCode,
     allowedVknIds: resolvedStaffMember.allowedVknIds,
     stationId,
+    maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,
     issuedAtIso,
     expiresAtIso,
     authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',

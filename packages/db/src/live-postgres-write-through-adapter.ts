@@ -1282,7 +1282,14 @@ export class LivePostgresWriteThroughAdapter {
     // 11. public.reservation_stay_occupant
     // Note: reservation_stay_occupant has GiST exclusion constraint on (tenant_id, unit_id, daterange(arrival_date, departure_date))
     // where occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT').
-    // Track used unit_id ranges in this batch so we never trigger 23P01 overlap on the same unit.
+    // First mark prior active occupant rows for this tenant as CHECKED_OUT before upserting current snapshot stays,
+    // and track used unit_id ranges in this batch so we never trigger 23P01 overlap on the same unit.
+    lines.push(`
+      UPDATE public.reservation_stay_occupant
+      SET occupant_status = 'CHECKED_OUT'
+      WHERE tenant_id = '${tenantUuid}'::uuid
+        AND occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT');
+    `);
     const usedStayUnits = new Set<string>();
     const firstFolioWinUuid =
       folioCodeToWindowUuid.values().next().value ?? defaultFolioWindowUuid;
@@ -1484,6 +1491,11 @@ export class LivePostgresWriteThroughAdapter {
 
     // 14. public.spa_cabin_resource & public.spa_appointment_booking
     lines.push(`
+      UPDATE public.spa_appointment_booking
+      SET booking_status = 'CANCELLED'
+      WHERE tenant_id = '${tenantUuid}'::uuid
+        AND booking_status NOT IN ('CANCELLED', 'VOIDED');
+
       INSERT INTO public.spa_cabin_resource (
         cabin_id, tenant_id, seller_vkn_id, cabin_code
       ) VALUES (
@@ -1598,6 +1610,10 @@ export class LivePostgresWriteThroughAdapter {
         const custodyStatus = String(s['status'] ?? 'IN_VAULT').trim().slice(0, 40) || 'IN_VAULT';
 
         lines.push(`
+          DELETE FROM public.promissory_senet_note
+          WHERE tenant_id = '${tenantUuid}'::uuid
+            AND (senet_id = '${senetUuid}'::uuid OR (ts_contract_id = '${firstContractUuid}'::uuid AND installment_seq_no = ${idx + 1}));
+
           INSERT INTO public.promissory_senet_note (
             senet_id, tenant_id, seller_vkn_id, ts_contract_id, installment_seq_no,
             total_installments, note_legal_form, due_date, amount_try, custody_status
@@ -1613,7 +1629,9 @@ export class LivePostgresWriteThroughAdapter {
             ${amountDec}::numeric(18,2),
             ${escapeSqlLiteral(custodyStatus)}
           )
-          ON CONFLICT (ts_contract_id, installment_seq_no) DO UPDATE SET
+          ON CONFLICT (senet_id) DO UPDATE SET
+            ts_contract_id = EXCLUDED.ts_contract_id,
+            installment_seq_no = EXCLUDED.installment_seq_no,
             custody_status = EXCLUDED.custody_status;
         `);
       }

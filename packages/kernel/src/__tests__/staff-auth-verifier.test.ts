@@ -237,8 +237,8 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     expect(gmAssumingRole.staffMember?.roleCode).toBe('D05_FRONT_DESK_AGENT');
   });
 
-  it('pre-seeds and verifies all 19 canonical + workstation/test actors with their registered PINs', () => {
-    expect(CANONICAL_STAFF_DIRECTORY.length).toBe(19);
+  it('pre-seeds and verifies all 23 canonical + workstation/F12 preset actors with their registered PINs and rejects cross-account PINs and VKN escalation', () => {
+    expect(CANONICAL_STAFF_DIRECTORY.length).toBe(23);
 
     const activeActorPinVector: ReadonlyArray<{
       actorId: string;
@@ -262,6 +262,10 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
       { actorId: 'ACTOR-CLIENT-A-FINANCE', roleCode: 'CFO_FINANCE_DIRECTOR', pinCode: '4829' },
       { actorId: 'ACTOR-CLIENT-B-HK', roleCode: 'HK_MAID', pinCode: '9384' },
       { actorId: 'ACTOR-SWAPPED-01', roleCode: 'FRONT_DESK_AGENT', pinCode: '1234' },
+      { actorId: 'ACTOR-NA-01', roleCode: 'NIGHT_AUDITOR', pinCode: '2026' },
+      { actorId: 'ACTOR-POS-01', roleCode: 'FNB_CASHIER', pinCode: '1234' },
+      { actorId: 'ACTOR-MED-01', roleCode: 'MEDICAL_DIRECTOR', pinCode: '1234' },
+      { actorId: 'ACTOR-TS-01', roleCode: 'TIMESHARE_ADMIN', pinCode: '1234' },
     ];
 
     for (const entry of activeActorPinVector) {
@@ -283,7 +287,34 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
       expect(authRes.sessionToken).toBeDefined();
     }
 
-    // Plus the 2 terminated/suspended canonical records (total 19)
+    // Verify cross-account PIN rejection (zero STANDARD_WORKSTATION_PINS fallback backdoor)
+    const crossPinNightAuditor = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-NIGHT-AUDITOR-01',
+      roleCode: 'NIGHT_AUDITOR',
+      pinCode: '1234',
+    });
+    expect(crossPinNightAuditor.authenticated).toBe(false);
+    expect(crossPinNightAuditor.reason).toBe('INVALID_BADGE_PIN');
+
+    const crossPinFinController = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-FIN-CONTROLLER-01',
+      roleCode: 'FINANCIAL_CONTROLLER',
+      pinCode: '1234',
+    });
+    expect(crossPinFinController.authenticated).toBe(false);
+    expect(crossPinFinController.reason).toBe('INVALID_BADGE_PIN');
+
+    // Verify VKN scope escalation rejection
+    const vknEscalationRes = verifyStaffBadgeSwitch({
+      actorId: 'ACTOR-FD-01',
+      roleCode: 'FRONT_DESK_AGENT',
+      pinCode: '1234',
+      allowedVknIds: ['9990001111', '9990002222'],
+    });
+    expect(vknEscalationRes.authenticated).toBe(false);
+    expect(vknEscalationRes.reason).toBe('VKN_SCOPE_ESCALATION_FORBIDDEN');
+
+    // Plus the 2 terminated/suspended canonical records (total 23)
     expect(getStaffDirectoryMember('ACTOR-TERMINATED-STAFF-99')?.sgkEmploymentStatus).toBe('TERMINATED');
     expect(getStaffDirectoryMember('ACTOR-SUSPENDED-STAFF-98')?.sgkEmploymentStatus).toBe('SUSPENDED');
   });

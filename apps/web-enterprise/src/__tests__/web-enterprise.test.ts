@@ -351,7 +351,7 @@ describe('@panoptesh/web-enterprise', () => {
         dispatchedBy: 'usr_gm_01',
       });
       expect(woRes.success).toBe(true);
-      expect(woRes.targetTable).toBe('work_order_dispatch');
+      expect(woRes.targetTable).toBe('cmms_engineering_work_order');
 
       // 3. Formal DÖF / CAPA Case
       const capaRes = execController.dispatchActionDrawerAction('FORMAL_DOF_CAPA', {
