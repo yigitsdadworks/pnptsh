@@ -5035,7 +5035,7 @@ export function createPanopteshPortalServer(
           searchParams.get('tenantId') ||
           'default-tenant';
 
-        if (gwRes.status === 404 && pmsSubpath === 'tape-chart-grid') {
+        if (gwRes.status === 404 && (pmsSubpath === 'tape-chart-grid' || pmsSubpath === 'tape-chart-window')) {
           const startDateParam = searchParams.get('startDate') || '2026-07-14';
           const daysCount = parseInt(searchParams.get('days') || '10', 10) || 10;
           const synchronizer = getRouterStateSynchronizer(tenantId);
@@ -5078,7 +5078,7 @@ export function createPanopteshPortalServer(
               ),
             );
             const label = `${months[dt.getUTCMonth()] ?? 'Jul'} ${String(dt.getUTCDate()).padStart(2, '0')} ${weekdays[dt.getUTCDay()] ?? 'Tue'}`;
-            return { date: iso, label, occPct: '92%' };
+            return { date: iso, label, occPct: '0%' };
           });
           const endDateExclusive = shiftIso(startDateParam, daysCount);
           const endDate = shiftIso(startDateParam, daysCount - 1);
@@ -5148,6 +5148,27 @@ export function createPanopteshPortalServer(
             }
           }
           const unitCodes = ['101', '102', '103', '201', '202', '301', '302', '401'];
+          const sellableUnits = unitCodes.filter((uc) => {
+            const liveU =
+              synchronizer.state.units.get(uc) ??
+              synchronizer.state.units.get(`UNIT-STD-${uc}`) ??
+              synchronizer.state.units.get(`ROOM-${uc}`);
+            return (
+              !liveU ||
+              (!liveU.isOutOfOrder &&
+                liveU.foOccupancyStatus !== 'OUT_OF_ORDER' &&
+                liveU.hkConditionStatus !== 'OUT_OF_ORDER')
+            );
+          });
+          const totalSellable = Math.max(1, sellableUnits.length);
+          for (const col of dateColumns) {
+            const occupiedOnDay = sellableUnits.filter((uc) =>
+              seedBookings.some(
+                (b) => b.unitCode === uc && b.checkInDate <= col.date && b.checkOutDate > col.date,
+              ),
+            ).length;
+            col.occPct = `${Math.min(100, Math.round((occupiedOnDay / totalSellable) * 100))}%`;
+          }
           const rows = unitCodes.map((unitCode) => {
             const matching = seedBookings
               .filter(
@@ -5183,106 +5204,12 @@ export function createPanopteshPortalServer(
               rows,
             },
           };
-        } else if (gwRes.status === 404 && pmsSubpath === 'look-to-book-quote') {
-          const synchronizer = getRouterStateSynchronizer(tenantId);
-          const payloadObj =
-            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-          const checkInDate = String(payloadObj['checkInDate'] ?? '2026-07-15');
-          const checkOutDate = String(payloadObj['checkOutDate'] ?? '2026-07-19');
-          const adults = parseInt(String(payloadObj['adults'] ?? '2'), 10) || 2;
-          const guestName = String(payloadObj['guestName'] ?? 'Doç. Dr. Hakan Yıldız');
-          const roomCategory = String(payloadObj['roomCategory'] ?? 'DELUXE_THERMAL');
-          const bookNow = payloadObj['bookNow'] === true;
-          const baseNightly = parseMoneyAmountSafe('4850.00');
-          const nights = 4;
-          const totalNet = baseNightly.multiply(nights);
-          const konaklamaTax = parseMoneyAmountSafe('97.00').multiply(nights);
-          const kdvTax = parseMoneyAmountSafe('485.00').multiply(nights);
-          const totalGross = totalNet.add(konaklamaTax).add(kdvTax);
-          const reservationId = `RES-LTB-${Date.now()}`;
-          const assignedUnitNumber = '103';
-          if (bookNow) {
-            synchronizer.state.liveReservations.set(reservationId, {
-              reservationId,
-              guestName,
-              unitNumber: assignedUnitNumber,
-              roomCategory,
-              checkInDate,
-              checkOutDate,
-              adults,
-              status: 'CONFIRMED',
-              totalGrossTry: totalGross.toString(),
-            });
-            synchronizer.state.liveStateRevision += 1;
-          }
-          gwRes = {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: true,
-              checkInDate,
-              checkOutDate,
-              adults,
-              roomCategory,
-              guestName,
-              assignedUnitNumber,
-              reservationId: bookNow ? reservationId : undefined,
-              booked: bookNow,
-              totalNetTry: totalNet.toString(),
-              konaklamaTaxTry: konaklamaTax.toString(),
-              kdvTaxTry: kdvTax.toString(),
-              totalGrossTry: totalGross.toString(),
-              liveStateRevision: synchronizer.liveStateRevision,
-            },
-          };
-        } else if (gwRes.status === 404 && pmsSubpath === 'group-rooming-import') {
-          const synchronizer = getRouterStateSynchronizer(tenantId);
-          const payloadObj =
-            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-          const groupCode = String(payloadObj['groupCode'] ?? 'GRP-TUI-THERMAL-26');
-          const agencyName = String(payloadObj['agencyName'] ?? 'TUI Tantur');
-          const rawRows = Array.isArray(payloadObj['rows'])
-            ? (payloadObj['rows'] as Array<Record<string, unknown>>)
-            : [];
-          const reservationIds: string[] = [];
-          rawRows.forEach((r, idx) => {
-            const resId = String(r['reservationId'] ?? `RES-${groupCode}-${idx + 1}`);
-            const unitNumber = String(r['unitNumber'] ?? `${104 + idx}`);
-            const guestName = String(r['guestName'] ?? `Group Guest #${idx + 1}`);
-            const checkInDate = String(r['checkInDate'] ?? '2026-07-15');
-            const checkOutDate = String(r['checkOutDate'] ?? '2026-07-19');
-            const rateTry = String(r['rateTry'] ?? '4200.00');
-            synchronizer.state.liveReservations.set(resId, {
-              reservationId: resId,
-              groupCode,
-              agencyName,
-              guestName,
-              unitNumber,
-              checkInDate,
-              checkOutDate,
-              rateTry,
-              status: 'CONFIRMED',
-            });
-            reservationIds.push(resId);
-          });
-          synchronizer.state.liveStateRevision += 1;
-          gwRes = {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: true,
-              groupCode,
-              agencyName,
-              importedCount: reservationIds.length,
-              reservationIds,
-              liveStateRevision: synchronizer.liveStateRevision,
-            },
-          };
         } else if (gwRes.status === 404 && pmsSubpath === 'folio-settle-payment') {
           const synchronizer = getRouterStateSynchronizer(tenantId);
           const payloadObj =
             typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-          const folioId = String(payloadObj['folioId'] ?? 'FOLIO-1001');
+          const rawFolioId = String(payloadObj['folioId'] ?? 'FOL-001');
+          const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
           const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
           const tenderType = String(payloadObj['tenderType'] ?? 'CASH_TRY');
           const fxCurrency = payloadObj['fxCurrency'] ? String(payloadObj['fxCurrency']) : undefined;
@@ -5382,7 +5309,8 @@ export function createPanopteshPortalServer(
               },
             };
           } else {
-            const folioId = String(payloadObj['folioId'] ?? 'FOLIO-1001');
+            const rawFolioId = String(payloadObj['folioId'] ?? 'FOL-001');
+            const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
             const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
             const entryId = String(payloadObj['entryId'] ?? 'RM-101');
             const operation = String(payloadObj['operation'] ?? 'VOID_LINE');
@@ -5499,57 +5427,45 @@ export function createPanopteshPortalServer(
           ? pathname.slice('/api/documents/'.length)
           : pathname.slice('/documents/'.length);
 
-        if (docSubpath === 'pdf-download') {
-          const docType = searchParams.get('type') || 'FOLIO_INVOICE';
-          const windowNo = searchParams.get('window') || '1';
-          const sellerVkn = searchParams.get('vkn') || 'VKN_HOTEL_OPCO_01';
-          const tenantId = searchParams.get('tenantId') || 'default-tenant';
-          const synchronizer = getRouterStateSynchronizer(tenantId);
-          const bizDate = synchronizer.state.businessDate || '2026-11-12';
-          const filename =
-            docType === 'NIGHT_AUDIT_PACK'
-              ? `panoptesh-night-audit-pack-${bizDate}.pdf`
-              : `panoptesh-folio-win${windowNo}-${sellerVkn}-${bizDate}.pdf`;
+        const { actor: reqActor } = resolveRequestActor(req);
+        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
+        const enrichedBody =
+          typeof body === 'object' && body !== null
+            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            : { actor: reqActor };
 
-          const turkishHeaderLine = encodeTurkishWinAnsiPdfText(
-            `NARVEN TERMAL KASABA — RESMİ MALİ BELGE (Ğ İ Ş ğ ı ş Ç ç Ö ö Ü ü)`,
-          );
-          const streamLines = [
-            'BT',
-            '/F1 12 Tf',
-            '40 780 Td',
-            `(PANOPTESH STATUTORY ${docType} - WIN ${windowNo} - ${sellerVkn} - ${bizDate}) Tj`,
-            '0 -20 Td',
-            `(${turkishHeaderLine}) Tj`,
-            'ET',
-          ].join('\n');
+        const gwRes = await gateway.handleRpcRequest({
+          method: (req.method as 'GET' | 'POST') ?? 'GET',
+          path: `/documents/${docSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
+          headers: req.headers as Record<string, string | undefined>,
+          body: enrichedBody,
+        });
 
-          const pdfContent = [
-            '%PDF-1.4',
-            `% Panoptesh Statutory Document: ${docType}`,
-            `% Seller VKN: ${sellerVkn} | Window: ${windowNo} | Business Date: ${bizDate}`,
-            `% Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES`,
-            '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
-            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
-            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
-            `4 0 obj << /Length ${Buffer.byteLength(streamLines, 'utf-8')} >> stream\n${streamLines}\nendstream endobj`,
-            '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >> endobj',
-            `6 0 obj << /Type /Encoding /BaseEncoding /WinAnsiEncoding ${WINANSI_TR_ISO8859_9_DIFFERENCES} >> endobj`,
-            'trailer << /Size 7 /Root 1 0 R >>',
-            '%%EOF',
-          ].join('\n');
+        const isBinaryPdf = Buffer.isBuffer(gwRes.body) || gwRes.body instanceof Uint8Array;
+        const wantsJson =
+          searchParams.get('format') === 'json' ||
+          (req.headers.accept &&
+            req.headers.accept.includes('application/json') &&
+            !req.headers.accept.includes('application/pdf') &&
+            !req.headers.accept.includes('*/*'));
 
-          const pdfBuffer = Buffer.from(pdfContent, 'utf-8');
-
-          const wantsJson =
-            searchParams.get('format') === 'json' ||
-            (req.headers.accept &&
-              req.headers.accept.includes('application/json') &&
-              !req.headers.accept.includes('application/pdf') &&
-              !req.headers.accept.includes('*/*'));
-
+        if (isBinaryPdf) {
+          const pdfBuffer = Buffer.isBuffer(gwRes.body)
+            ? gwRes.body
+            : Buffer.from(gwRes.body as Uint8Array);
           if (wantsJson) {
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            const docType = searchParams.get('type') || 'FOLIO_INVOICE';
+            const windowNo = searchParams.get('window') || '1';
+            const sellerVkn = searchParams.get('vkn') || 'VKN_HOTEL_OPCO_01';
+            const tenantId = searchParams.get('tenantId') || 'default-tenant';
+            const synchronizer = getRouterStateSynchronizer(tenantId);
+            const bizDate = synchronizer.state.businessDate || '2026-11-12';
+            const filename =
+              docType === 'NIGHT_AUDIT_PACK'
+                ? `panoptesh-night-audit-pack-${bizDate}.pdf`
+                : `panoptesh-folio-win${windowNo}-${sellerVkn}-${bizDate}.pdf`;
+
+            res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(
               JSON.stringify({
                 ok: true,
@@ -5563,34 +5479,21 @@ export function createPanopteshPortalServer(
                 differencesTable: WINANSI_TR_ISO8859_9_DIFFERENCES,
                 pdfHeader: '%PDF-1.4',
                 pdfBase64: pdfBuffer.toString('base64'),
+                sha256Digest: gwRes.headers?.['x-panoptesh-pdf-sha256'],
               }),
             );
             return;
           }
 
-          res.writeHead(200, {
+          res.writeHead(gwRes.status, {
             'Content-Type': 'application/pdf',
-            'Content-Disposition': `inline; filename="${filename}"`,
-            'Content-Length': String(pdfBuffer.length),
             'Cache-Control': 'no-cache',
+            ...gwRes.headers,
+            'Content-Length': String(pdfBuffer.length),
           });
           res.end(pdfBuffer);
           return;
         }
-
-        const { actor: reqActor } = resolveRequestActor(req);
-        const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
-        const enrichedBody =
-          typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
-            : body;
-
-        const gwRes = await gateway.handleRpcRequest({
-          method: (req.method as 'GET' | 'POST') ?? 'POST',
-          path: `/documents/${docSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: req.headers as Record<string, string | undefined>,
-          body: enrichedBody,
-        });
 
         res.writeHead(gwRes.status, {
           'Content-Type': 'application/json; charset=utf-8',

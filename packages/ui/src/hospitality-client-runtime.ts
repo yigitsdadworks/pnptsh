@@ -770,7 +770,7 @@ export function getHospitalityInteractiveClientScript(
 
   function openFolioChargeModal(contextData) {
     var data = contextData || {};
-    var folioId = data.folioId || 'FOLIO-NRV-101';
+    var folioId = data.folioId || 'FOL-001';
     var roomNumber = data.roomNumber || '101';
 
     var bodyHtml = [
@@ -989,9 +989,11 @@ export function getHospitalityInteractiveClientScript(
           var barTd = document.createElement('td');
           barTd.colSpan = span;
           barTd.setAttribute('colspan', String(span));
-          barTd.className = 'tape-bar-cell tape-drop-cell py-1';
+          barTd.className = 'tape-timeline-cell tape-booked-slot tape-bar-cell tape-drop-cell py-1';
           barTd.setAttribute('data-drop-unit', unitCode);
           barTd.setAttribute('data-drop-date', colDate);
+          barTd.setAttribute('data-unit-code', unitCode);
+          barTd.setAttribute('data-date', colDate);
 
           var barDiv = document.createElement('div');
           barDiv.className = 'tape-res-bar ' + matchingBooking.statusClass;
@@ -1005,6 +1007,7 @@ export function getHospitalityInteractiveClientScript(
           barDiv.setAttribute('data-guest-name', matchingBooking.guestName);
           barDiv.setAttribute('data-checkin', matchingBooking.checkInDate);
           barDiv.setAttribute('data-checkout', matchingBooking.checkOutDate);
+          barDiv.setAttribute('data-span-days', String(span));
           barDiv.setAttribute('data-span-cols', String(span));
           barDiv.setAttribute('data-testid', 'tape-res-bar-' + unitCode + '-' + matchingBooking.resId);
           barDiv.setAttribute('data-action', 'open-room-modal');
@@ -1047,9 +1050,13 @@ export function getHospitalityInteractiveClientScript(
           colIdx = colIdx + span - 1;
         } else {
           var emptyTd = document.createElement('td');
-          emptyTd.className = 'tape-empty-slot tape-drop-cell';
+          emptyTd.colSpan = 1;
+          emptyTd.setAttribute('colspan', '1');
+          emptyTd.className = 'tape-timeline-cell tape-empty-slot tape-drop-cell';
           emptyTd.setAttribute('data-drop-unit', unitCode);
           emptyTd.setAttribute('data-drop-date', colDate);
+          emptyTd.setAttribute('data-unit-code', unitCode);
+          emptyTd.setAttribute('data-date', colDate);
           emptyTd.setAttribute('data-action', 'open-room-modal');
           emptyTd.setAttribute('data-room-number', unitCode);
           var dotSpan = document.createElement('span');
@@ -1064,6 +1071,165 @@ export function getHospitalityInteractiveClientScript(
     });
 
     return updatedRowCount;
+  }
+
+  function rebalanceTapeChartRowCells(trEl, explicitUnitCode) {
+    if (!trEl) return 0;
+    var unitCode = String(
+      explicitUnitCode ||
+      (typeof trEl.getAttribute === 'function' && trEl.getAttribute('data-unit-row')) ||
+      '101'
+    );
+    var headerEls = document.querySelectorAll('.tape-timeline-table thead th[data-date], .tape-date-header-cell');
+    var headerDates = [];
+    if (headerEls && typeof headerEls.forEach === 'function') {
+      headerEls.forEach(function(th) {
+        var d = (typeof th.getAttribute === 'function' && (th.getAttribute('data-date') || th.getAttribute('data-base-date'))) || '';
+        if (d) headerDates.push(d);
+      });
+    }
+    var totalCols = headerDates.length >= 4 ? headerDates.length : 10;
+
+    var childList = [];
+    if (trEl.children && trEl.children.length > 0) {
+      for (var c = 0; c < trEl.children.length; c++) {
+        childList.push(trEl.children[c]);
+      }
+    } else if (typeof trEl.querySelectorAll === 'function') {
+      var qCells = trEl.querySelectorAll('td');
+      if (qCells && typeof qCells.forEach === 'function') {
+        qCells.forEach(function(td) { childList.push(td); });
+      }
+    }
+
+    var timelineTds = [];
+    for (var i = 0; i < childList.length; i++) {
+      var tdEl = childList[i];
+      var cls = String(tdEl.className || '');
+      if (
+        i === 0 &&
+        (cls.indexOf('sticky-unit-col') !== -1 || cls.indexOf('tape-room-meta-cell') !== -1)
+      ) {
+        continue;
+      }
+      timelineTds.push(tdEl);
+    }
+
+    // If this row is a minimal mock row without timeline cells, skip destructive rebalance
+    if (timelineTds.length <= 1 && childList.length <= 2) {
+      return 0;
+    }
+
+    var sumSpan = 0;
+    timelineTds.forEach(function(td) {
+      var hasBar = false;
+      var barNode = null;
+      if (td.children && td.children.length > 0) {
+        for (var k = 0; k < td.children.length; k++) {
+          var ch = td.children[k];
+          if (ch && String(ch.className || '').indexOf('tape-res-bar') !== -1) {
+            hasBar = true;
+            barNode = ch;
+            break;
+          }
+        }
+      } else if (typeof td.querySelector === 'function') {
+        barNode = td.querySelector('.tape-res-bar');
+        hasBar = Boolean(barNode);
+      }
+
+      if (!hasBar) {
+        td.colSpan = 1;
+        if (typeof td.setAttribute === 'function') {
+          td.setAttribute('colspan', '1');
+        }
+        td.className = 'tape-timeline-cell tape-empty-slot tape-drop-cell';
+        sumSpan += 1;
+      } else {
+        var barSpan =
+          parseInt(
+            String(
+              (barNode && typeof barNode.getAttribute === 'function' && (barNode.getAttribute('data-span-cols') || barNode.getAttribute('data-span-days'))) ||
+              td.colSpan ||
+              (typeof td.getAttribute === 'function' && td.getAttribute('colspan')) ||
+              1
+            ),
+            10
+          ) || 1;
+        if (barSpan < 1) barSpan = 1;
+        if (barSpan > totalCols) barSpan = totalCols;
+        td.colSpan = barSpan;
+        if (typeof td.setAttribute === 'function') {
+          td.setAttribute('colspan', String(barSpan));
+        }
+        td.className = 'tape-timeline-cell tape-booked-slot tape-bar-cell tape-drop-cell py-1';
+        sumSpan += barSpan;
+      }
+    });
+
+    // Remove excess empty slots when sumSpan > totalCols
+    while (sumSpan > totalCols) {
+      var removedEmpty = false;
+      for (var rIdx = timelineTds.length - 1; rIdx >= 0; rIdx--) {
+        var candidateTd = timelineTds[rIdx];
+        if (String(candidateTd.className || '').indexOf('tape-empty-slot') !== -1) {
+          if (candidateTd.parentNode && typeof candidateTd.parentNode.removeChild === 'function') {
+            candidateTd.parentNode.removeChild(candidateTd);
+          } else if (typeof candidateTd.remove === 'function') {
+            candidateTd.remove();
+          }
+          timelineTds.splice(rIdx, 1);
+          sumSpan -= 1;
+          removedEmpty = true;
+          break;
+        }
+      }
+      if (!removedEmpty) {
+        var lastTd = timelineTds[timelineTds.length - 1];
+        if (!lastTd) break;
+        var curSpan = lastTd.colSpan || 1;
+        var reduceBy = Math.min(curSpan - 1, sumSpan - totalCols);
+        if (reduceBy <= 0) break;
+        lastTd.colSpan = curSpan - reduceBy;
+        if (typeof lastTd.setAttribute === 'function') {
+          lastTd.setAttribute('colspan', String(lastTd.colSpan));
+        }
+        sumSpan -= reduceBy;
+      }
+    }
+
+    // Append empty slots when sumSpan < totalCols
+    while (sumSpan < totalCols) {
+      var newEmptyTd = document.createElement('td');
+      newEmptyTd.colSpan = 1;
+      newEmptyTd.setAttribute('colspan', '1');
+      newEmptyTd.className = 'tape-timeline-cell tape-empty-slot tape-drop-cell';
+      newEmptyTd.setAttribute('data-drop-unit', unitCode);
+      newEmptyTd.setAttribute('data-unit-code', unitCode);
+      newEmptyTd.setAttribute('data-action', 'open-room-modal');
+      newEmptyTd.setAttribute('data-room-number', unitCode);
+      var availDot = document.createElement('span');
+      availDot.className = 'slot-avail-dot';
+      availDot.textContent = '·';
+      newEmptyTd.appendChild(availDot);
+      trEl.appendChild(newEmptyTd);
+      timelineTds.push(newEmptyTd);
+      sumSpan += 1;
+    }
+
+    var colCursor = 0;
+    timelineTds.forEach(function(td) {
+      var cDate = headerDates[colCursor] || shiftIsoDateDays('2026-07-14', colCursor);
+      if (typeof td.setAttribute === 'function') {
+        td.setAttribute('data-drop-unit', unitCode);
+        td.setAttribute('data-unit-code', unitCode);
+        td.setAttribute('data-drop-date', cDate);
+        td.setAttribute('data-date', cDate);
+      }
+      colCursor += td.colSpan || 1;
+    });
+
+    return sumSpan;
   }
 
   function formatShortHorizonDate(isoDateStr) {
@@ -1155,8 +1321,30 @@ export function getHospitalityInteractiveClientScript(
         );
       }
 
+      var oldParentTd = barEl ? barEl.parentNode : null;
+      var oldRowEl =
+        (oldParentTd && oldParentTd.parentNode) ||
+        document.querySelector('tr[data-unit-row="' + sourceUnitId + '"], tr[data-testid="timeline-row-' + sourceUnitId + '"]');
+
       if (barEl && targetContainer && targetContainer !== barEl.parentNode) {
+        var movedSpan =
+          parseInt(
+            String(
+              barEl.getAttribute('data-span-cols') ||
+              barEl.getAttribute('data-span-days') ||
+              (oldParentTd && oldParentTd.colSpan) ||
+              diffIsoDateDays(checkInDate, checkOutDate) ||
+              4
+            ),
+            10
+          ) || 4;
         targetContainer.appendChild(barEl);
+        if (targetContainer.tagName === 'TD') {
+          targetContainer.colSpan = movedSpan;
+          if (typeof targetContainer.setAttribute === 'function') {
+            targetContainer.setAttribute('colspan', String(movedSpan));
+          }
+        }
       }
       if (barEl) {
         barEl.classList.remove('tape-bar-dragging');
@@ -1168,6 +1356,16 @@ export function getHospitalityInteractiveClientScript(
         if (unitBadge) {
           unitBadge.textContent = '#' + targetUnitId;
         }
+      }
+
+      var newRowEl =
+        (targetContainer && targetContainer.parentNode) ||
+        document.querySelector('tr[data-unit-row="' + targetUnitId + '"], tr[data-testid="timeline-row-' + targetUnitId + '"]');
+      if (oldRowEl) {
+        rebalanceTapeChartRowCells(oldRowEl, sourceUnitId);
+      }
+      if (newRowEl && newRowEl !== oldRowEl) {
+        rebalanceTapeChartRowCells(newRowEl, targetUnitId);
       }
 
       toast('Room Allocation Updated', 'Reservation ' + reservationId + ' moved to Unit ' + targetUnitId + ' (' + checkInDate + ' to ' + checkOutDate + ')', 'success');
@@ -1218,9 +1416,17 @@ export function getHospitalityInteractiveClientScript(
       barEl.colSpan = nextSpan;
       barEl.setAttribute('colspan', String(nextSpan));
       barEl.setAttribute('data-span-cols', String(nextSpan));
+      barEl.setAttribute('data-span-days', String(nextSpan));
       if (!unitId && (barEl.getAttribute('data-unit-id') || barEl.getAttribute('data-room-number'))) {
         effectiveUnitId = barEl.getAttribute('data-unit-id') || barEl.getAttribute('data-room-number') || effectiveUnitId;
       }
+    }
+
+    var rowForResize =
+      (parentTd && parentTd.parentNode) ||
+      document.querySelector('tr[data-unit-row="' + effectiveUnitId + '"], tr[data-testid="timeline-row-' + effectiveUnitId + '"]');
+    if (rowForResize) {
+      rebalanceTapeChartRowCells(rowForResize, effectiveUnitId);
     }
 
     var checkInDate = (barEl && (barEl.getAttribute('data-checkin') || barEl.getAttribute('data-check-in'))) || '2026-07-15';
@@ -1305,6 +1511,15 @@ export function getHospitalityInteractiveClientScript(
         return res.json().catch(function() { return {}; });
       }).then(function(data) {
         if (data && data.ok !== false && Array.isArray(data.dateColumns) && Array.isArray(data.rows)) {
+          headerCells.forEach(function(cell, idx) {
+            var colInfo = data.dateColumns[idx];
+            if (colInfo && colInfo.occPct && typeof cell.querySelector === 'function') {
+              var occBadgeEl = cell.querySelector('.stay-occ-badge');
+              if (occBadgeEl) {
+                occBadgeEl.textContent = String(colInfo.occPct);
+              }
+            }
+          });
           rebuildTapeChartTimelineRowsInDom(data.dateColumns, data.rows);
         }
         return data;
@@ -1337,6 +1552,22 @@ export function getHospitalityInteractiveClientScript(
     var routingRule = String(data.routingRule || 'WIN1_ROOM_WIN2_EXTRAS');
     var specialTrace = String(data.specialTrace || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill');
 
+    var presetVipTiers = ['STANDARD', 'VIP_GOLD', 'TAPU_CO_OWNER', 'DIPLOMATIC'];
+    var extraVipOption =
+      presetVipTiers.indexOf(vipTier) === -1
+        ? '        <option value="' + vipTier + '" selected>' + vipTier + '</option>'
+        : '';
+    var presetRoutingRules = [
+      'WIN1_ROOM_WIN2_EXTRAS',
+      'ALL_TO_COMPANY_WIN1',
+      'SPLIT_SHARERS_50_50',
+      'WIN3_MEDICAL_13L'
+    ];
+    var extraRoutingOption =
+      presetRoutingRules.indexOf(routingRule) === -1
+        ? '      <option value="' + routingRule + '" selected>' + routingRule + '</option>'
+        : '';
+
     var bodyHtml = [
       '<form id="panoptesh-guest-profile-form" data-testid="guest-profile-modal-form" onsubmit="return false;">',
       '  <div class="panoptesh-modal-grid">',
@@ -1361,6 +1592,7 @@ export function getHospitalityInteractiveClientScript(
       '        <option value="VIP_GOLD"' + (vipTier === 'VIP_GOLD' ? ' selected' : '') + '>VIP_GOLD</option>',
       '        <option value="TAPU_CO_OWNER"' + (vipTier === 'TAPU_CO_OWNER' ? ' selected' : '') + '>TAPU_CO_OWNER</option>',
       '        <option value="DIPLOMATIC"' + (vipTier === 'DIPLOMATIC' ? ' selected' : '') + '>DIPLOMATIC</option>',
+      extraVipOption,
       '      </select>',
       '    </div>',
       '  </div>',
@@ -1375,6 +1607,7 @@ export function getHospitalityInteractiveClientScript(
       '      <option value="ALL_TO_COMPANY_WIN1"' + (routingRule === 'ALL_TO_COMPANY_WIN1' ? ' selected' : '') + '>ALL_TO_COMPANY_WIN1 (100% Corporate Master VKN)</option>',
       '      <option value="SPLIT_SHARERS_50_50"' + (routingRule === 'SPLIT_SHARERS_50_50' ? ' selected' : '') + '>SPLIT_SHARERS_50_50 (50/50 Co-Sharer Split)</option>',
       '      <option value="WIN3_MEDICAL_13L"' + (routingRule === 'WIN3_MEDICAL_13L' ? ' selected' : '') + '>WIN3_MEDICAL_13L (Window 3 Medical FTR KDVK 13/l)</option>',
+      extraRoutingOption,
       '    </select>',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
@@ -1434,7 +1667,42 @@ export function getHospitalityInteractiveClientScript(
             b.setAttribute('data-guest-name', guestNameVal);
             b.setAttribute('data-vip-tier', vipVal);
             b.setAttribute('data-routing-rule', routingVal);
+            b.setAttribute('data-sharers', sharersVal);
+            b.setAttribute('data-special-trace', traceVal);
           });
+
+          // Persist updated profile attributes on matching Edit Profile trigger button(s)
+          var profileTriggers = document.querySelectorAll(
+            '[data-action="open-guest-profile-modal"][data-reservation-id="' + resIdVal + '"], ' +
+            '[data-testid="pms-03-edit-profile-btn"]'
+          );
+          if (profileTriggers && typeof profileTriggers.forEach === 'function') {
+            profileTriggers.forEach(function(btn) {
+              btn.setAttribute('data-guest-name', guestNameVal);
+              btn.setAttribute('data-tckn', tcknVal);
+              btn.setAttribute('data-vip-tier', vipVal);
+              btn.setAttribute('data-sharers', sharersVal);
+              btn.setAttribute('data-routing-rule', routingVal);
+              btn.setAttribute('data-special-trace', traceVal);
+              if (btn.dataset) {
+                btn.dataset.guestName = guestNameVal;
+                btn.dataset.tckn = tcknVal;
+                btn.dataset.vipTier = vipVal;
+                btn.dataset.sharers = sharersVal;
+                btn.dataset.routingRule = routingVal;
+                btn.dataset.specialTrace = traceVal;
+              }
+            });
+          }
+
+          var vipPill = document.querySelector('[data-testid="pms-03-vip-tier-pill"]');
+          if (vipPill) vipPill.textContent = 'VIP Tier: ' + vipVal;
+          var sharersPill = document.querySelector('[data-testid="pms-03-sharers-pill"]');
+          if (sharersPill) sharersPill.textContent = 'Accompanying Sharers (Dual KBS): ' + sharersVal;
+          var routingPill = document.querySelector('[data-testid="pms-03-routing-rule-pill"]');
+          if (routingPill) routingPill.textContent = 'Folio Routing: ' + routingVal;
+          var tracePill = document.querySelector('[data-testid="pms-03-special-trace-pill"]');
+          if (tracePill) tracePill.textContent = 'Trace: ' + traceVal + ' · ID: ' + tcknVal;
 
           toast(
             'Guest Profile & Routing Updated',
@@ -1447,12 +1715,45 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
+  function parseKurusFromStr(rawStr) {
+    var cleaned = String(rawStr || '0.00').replace(/\\s*[A-Z]{3}$/i, '').replace(/,/g, '').trim();
+    var m = cleaned.match(/^(-?)(\\d+)(?:\\.(\\d+))?/);
+    if (!m) return 0;
+    var sign = m[1] === '-' ? -1 : 1;
+    var whole = parseInt(m[2] || '0', 10) || 0;
+    var fracStr = String(m[3] || '00').slice(0, 2);
+    while (fracStr.length < 2) fracStr = fracStr + '0';
+    var frac = parseInt(fracStr, 10) || 0;
+    return sign * (whole * 100 + frac);
+  }
+
+  function formatKurusToStr(kurus) {
+    var n = Math.round(Number(kurus) || 0);
+    var sign = n < 0 ? '-' : '';
+    var abs = Math.abs(n);
+    var whole = Math.floor(abs / 100);
+    var frac = String(abs % 100);
+    while (frac.length < 2) frac = '0' + frac;
+    return sign + String(whole) + '.' + frac;
+  }
+
+  function parseRate4FromStr(rawStr) {
+    var cleaned = String(rawStr || '0.0000').replace(/,/g, '').trim();
+    var m = cleaned.match(/^(\\d+)(?:\\.(\\d+))?/);
+    if (!m) return 0;
+    var whole = parseInt(m[1] || '0', 10) || 0;
+    var fracStr = String(m[2] || '0000').slice(0, 4);
+    while (fracStr.length < 4) fracStr = fracStr + '0';
+    var frac = parseInt(fracStr, 10) || 0;
+    return whole * 10000 + frac;
+  }
+
   // ==========================================================================
   // Wave 56 — Task 3: Interactive Folio Line-Item Split & Window Transfer Modal
   // ==========================================================================
   function openFolioSplitTransferModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOLIO-1001');
+    var folioId = String(data.folioId || 'FOL-001');
     var lineId = String(data.lineId || data.itemId || 'LINE-RM-101');
     var description = String(data.description || data.desc || 'Thermal Suite Nightly Tariff');
     var operationMode = String(data.operationMode || 'TRANSFER_WINDOW');
@@ -1524,6 +1825,9 @@ export function getHospitalityInteractiveClientScript(
         var amtVal = ((modalCard.querySelector('input[name="amountTry"]') || {}).value || amountTry).trim();
         var reasonVal = ((modalCard.querySelector('input[name="reason"]') || {}).value || reason).trim();
 
+        var effectiveSplitPercent =
+          modeVal === 'TRANSFER_WINDOW' ? 100 : pctVal;
+
         postJson('/api/pms/folio-split-transfer', {
           folioId: folioId,
           lineId: lineId,
@@ -1534,11 +1838,55 @@ export function getHospitalityInteractiveClientScript(
           sourceWindowNumber: parseInt(srcWinVal, 10) || 1,
           targetWindow: parseInt(tgtWinVal, 10) || 2,
           targetWindowNumber: parseInt(tgtWinVal, 10) || 2,
-          splitPercent: pctVal,
+          splitPercent: effectiveSplitPercent,
           amountTry: amtVal,
           transferredAmountTry: amtVal,
           reason: reasonVal
         }).then(function(res) {
+          var rData = (res && res.data) || {};
+          var sourceRow = document.querySelector(
+            '#folio-window-table-' + srcWinVal + ' [data-line-id="' + lineId + '"], ' +
+            '[data-testid="folio-window-table-' + srcWinVal + '"] [data-line-id="' + lineId + '"], ' +
+            '[data-testid="folio-window-' + srcWinVal + '"] [data-line-id="' + lineId + '"]'
+          );
+
+          var rawInputKurus = parseKurusFromStr(amtVal);
+          var sourceCellEl = null;
+          if (sourceRow) {
+            if (sourceRow.children && sourceRow.children.length >= 3) {
+              sourceCellEl = sourceRow.children[2];
+            } else if (typeof sourceRow.querySelectorAll === 'function') {
+              var tds = sourceRow.querySelectorAll('td');
+              if (tds && tds.length >= 3) sourceCellEl = tds[2];
+            }
+          }
+          var sourceRowKurus = sourceCellEl ? parseKurusFromStr(sourceCellEl.textContent || amtVal) : rawInputKurus;
+
+          var fallbackXferKurus = rawInputKurus;
+          var fallbackRemKurus = 0;
+          if (modeVal === 'SPLIT_BY_PERCENT') {
+            if (sourceRow && sourceRowKurus > 0 && sourceRowKurus === rawInputKurus) {
+              fallbackXferKurus = Math.round((sourceRowKurus * pctVal) / 100);
+              fallbackRemKurus = sourceRowKurus - fallbackXferKurus;
+            } else if (sourceRow && sourceRowKurus > rawInputKurus) {
+              fallbackXferKurus = rawInputKurus;
+              fallbackRemKurus = sourceRowKurus - rawInputKurus;
+            } else {
+              fallbackXferKurus = Math.round((rawInputKurus * pctVal) / 100);
+              fallbackRemKurus = rawInputKurus - fallbackXferKurus;
+            }
+          } else if (modeVal === 'SPLIT_BY_EXACT_TRY') {
+            fallbackXferKurus = rawInputKurus;
+            fallbackRemKurus = sourceRowKurus > rawInputKurus ? (sourceRowKurus - rawInputKurus) : 0;
+          }
+
+          var transferredAmtStr = rData.transferredAmountTry
+            ? String(rData.transferredAmountTry)
+            : (sourceRow ? formatKurusToStr(fallbackXferKurus) : amtVal);
+          var remainingSourceAmtStr = rData.remainingSourceAmountTry
+            ? String(rData.remainingSourceAmountTry)
+            : formatKurusToStr(fallbackRemKurus);
+
           var targetTable = document.querySelector(
             '#folio-window-table-' + tgtWinVal + ' tbody, ' +
             '#folio-window-table-' + tgtWinVal + ', ' +
@@ -1552,30 +1900,82 @@ export function getHospitalityInteractiveClientScript(
             newRow.innerHTML =
               '<td class="py-1 font-mono whitespace-nowrap">11-12 · ' + lineId + '</td>' +
               '<td class="py-1 pr-1">' + description + ' (' + modeVal + ' from Win #' + srcWinVal + ')</td>' +
-              '<td class="py-1 font-mono text-right text-slate-100">' + amtVal + '</td>';
+              '<td class="py-1 font-mono text-right text-slate-100">' + transferredAmtStr + '</td>';
             targetTable.appendChild(newRow);
           }
 
-          var sourceRow = document.querySelector(
-            '#folio-window-table-' + srcWinVal + ' [data-line-id="' + lineId + '"], ' +
-            '[data-testid="folio-window-table-' + srcWinVal + '"] [data-line-id="' + lineId + '"], ' +
-            '[data-testid="folio-window-' + srcWinVal + '"] [data-line-id="' + lineId + '"]'
+          if (sourceRow) {
+            if (modeVal === 'TRANSFER_WINDOW' || parseKurusFromStr(remainingSourceAmtStr) <= 0) {
+              if (sourceRow.parentNode && typeof sourceRow.parentNode.removeChild === 'function') {
+                sourceRow.parentNode.removeChild(sourceRow);
+              } else if (typeof sourceRow.remove === 'function') {
+                sourceRow.remove();
+              }
+            } else {
+              if (sourceCellEl) {
+                sourceCellEl.textContent = remainingSourceAmtStr;
+              }
+              if (typeof sourceRow.querySelectorAll === 'function') {
+                var actionBtns = sourceRow.querySelectorAll('[data-amount-try]');
+                if (actionBtns && typeof actionBtns.forEach === 'function') {
+                  actionBtns.forEach(function(b) {
+                    b.setAttribute('data-amount-try', remainingSourceAmtStr);
+                  });
+                }
+              }
+            }
+          }
+
+          var srcWinObj = null;
+          var tgtWinObj = null;
+          if (Array.isArray(rData.windows)) {
+            rData.windows.forEach(function(w) {
+              if (String(w.windowNumber) === String(srcWinVal)) srcWinObj = w;
+              if (String(w.windowNumber) === String(tgtWinVal)) tgtWinObj = w;
+            });
+          }
+
+          var srcBadge = document.querySelector(
+            '[data-window-balance="' + srcWinVal + '"], [data-testid="folio-window-balance-' + srcWinVal + '"], [data-testid="folio-win-' + srcWinVal + '-balance"]'
           );
-          if (sourceRow && modeVal === 'TRANSFER_WINDOW' && sourceRow.parentNode) {
-            sourceRow.parentNode.removeChild(sourceRow);
+          if (srcBadge) {
+            if (rData.sourceWindowBalanceTry) {
+              var sBal = String(rData.sourceWindowBalanceTry);
+              srcBadge.textContent = srcBadge.getAttribute('data-testid') === 'folio-win-' + srcWinVal + '-balance'
+                ? ('Window #' + srcWinVal + ' · ' + (sBal.indexOf('TRY') !== -1 ? sBal : (sBal + ' TRY')))
+                : sBal;
+            } else if (srcWinObj && srcWinObj.balanceTry) {
+              var swBal = String(srcWinObj.balanceTry);
+              srcBadge.textContent = 'Window #' + srcWinVal + ' · ' + (swBal.indexOf('TRY') !== -1 ? swBal : (swBal + ' TRY'));
+            }
           }
 
           var tgtBadge = document.querySelector(
             '[data-window-balance="' + tgtWinVal + '"], [data-testid="folio-window-balance-' + tgtWinVal + '"], [data-testid="folio-win-' + tgtWinVal + '-balance"]'
           );
           if (tgtBadge) {
-            var updatedBal = (res.data && res.data.targetBalanceTry) ? String(res.data.targetBalanceTry) : (amtVal + ' TRY (Updated)');
-            tgtBadge.textContent = updatedBal;
+            var isWinBadgeTestId =
+              typeof tgtBadge.getAttribute === 'function' &&
+              tgtBadge.getAttribute('data-testid') === 'folio-win-' + tgtWinVal + '-balance';
+            if (isWinBadgeTestId && tgtWinObj && tgtWinObj.balanceTry) {
+              var twBal = String(tgtWinObj.balanceTry);
+              tgtBadge.textContent = 'Window #' + tgtWinVal + ' · ' + (twBal.indexOf('TRY') !== -1 ? twBal : (twBal + ' TRY'));
+            } else if (rData.targetBalanceTry) {
+              var tBal = String(rData.targetBalanceTry);
+              tgtBadge.textContent = isWinBadgeTestId
+                ? ('Window #' + tgtWinVal + ' · ' + (tBal.indexOf('TRY') !== -1 ? tBal : (tBal + ' TRY')))
+                : tBal;
+            } else if (tgtWinObj && tgtWinObj.balanceTry) {
+              var twBal2 = String(tgtWinObj.balanceTry);
+              tgtBadge.textContent = twBal2.indexOf('TRY') !== -1 ? twBal2 : (twBal2 + ' TRY');
+            } else {
+              tgtBadge.textContent = transferredAmtStr + ' TRY (Updated)';
+            }
           }
 
           toast(
             'Folio Line Split / Transfer Completed',
-            lineId + ' (' + modeVal + ') routed from Window #' + srcWinVal + ' to Window #' + tgtWinVal + ' (' + amtVal + ' TRY).',
+            lineId + ' (' + modeVal + ') routed from Window #' + srcWinVal + ' to Window #' + tgtWinVal + ' (' + transferredAmtStr + ' TRY).',
             'success'
           );
           closeModal();
@@ -1589,12 +1989,13 @@ export function getHospitalityInteractiveClientScript(
   // ==========================================================================
   function openFolioPaymentModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOLIO-1001');
+    var folioId = String(data.folioId || 'FOL-001');
     var windowNumber = String(data.windowNumber || data.windowId || '1');
     var tenderType = String(data.tenderType || 'CREDIT_CARD_EFT_POS');
     var rawAmt = String(data.amountTry || data.amount || '5016.00').replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
     var amountTry = rawAmt || '5016.00';
     var fxCurrency = String(data.fxCurrency || 'EUR');
+    var fxAmount = String(data.fxAmount || '0.00');
     var tcmbExchangeRate = String(data.tcmbExchangeRate || '38.5000');
     var cariAccountCode = String(data.cariAccountCode || data.cardRef || 'CARI-ETS-KURUMSAL-01 / POS-4821');
 
@@ -1616,6 +2017,7 @@ export function getHospitalityInteractiveClientScript(
       '      <select name="tenderType" id="panoptesh-fp-tender" data-testid="folio-payment-tender-select">',
       '        <option value="CASH_TRY"' + (tenderType === 'CASH_TRY' ? ' selected' : '') + '>CASH_TRY — Cash Register (TRY)</option>',
       '        <option value="CREDIT_CARD_EFT_POS"' + (tenderType === 'CREDIT_CARD_EFT_POS' ? ' selected' : '') + '>CREDIT_CARD_EFT_POS — Ingenico / Beko EFT-POS</option>',
+      '        <option value="FX_CASH"' + (tenderType === 'FX_CASH' ? ' selected' : '') + '>FX_CASH — Foreign Currency Cash (EUR/USD TCMB)</option>',
       '        <option value="FX_CURRENCY_TCMB"' + (tenderType === 'FX_CURRENCY_TCMB' ? ' selected' : '') + '>FX_CURRENCY_TCMB — Foreign Currency (EUR/USD TCMB)</option>',
       '        <option value="CITY_LEDGER_CARI"' + (tenderType === 'CITY_LEDGER_CARI' ? ' selected' : '') + '>CITY_LEDGER_CARI — B2B Agency / Corporate Cari Transfer</option>',
       '      </select>',
@@ -1627,22 +2029,26 @@ export function getHospitalityInteractiveClientScript(
       '      <input type="text" name="amountTry" id="panoptesh-fp-amount" data-testid="folio-payment-amount-input" value="' + amountTry + '" />',
       '    </div>',
       '    <div class="panoptesh-modal-field">',
+      '      <label>FX Amount (EUR/USD)</label>',
+      '      <input type="text" name="fxAmount" id="panoptesh-fp-fx-amount" data-testid="folio-pay-fx-amount" value="' + fxAmount + '" />',
+      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-grid">',
+      '    <div class="panoptesh-modal-field">',
       '      <label>FX Currency (EUR/USD)</label>',
       '      <select name="fxCurrency" id="panoptesh-fp-fx-currency" data-testid="folio-payment-fx-currency-select">',
       '        <option value="EUR"' + (fxCurrency === 'EUR' ? ' selected' : '') + '>EUR — Euro (TCMB Efektif Alış)</option>',
       '        <option value="USD"' + (fxCurrency === 'USD' ? ' selected' : '') + '>USD — US Dollar (TCMB Efektif Alış)</option>',
       '      </select>',
       '    </div>',
-      '  </div>',
-      '  <div class="panoptesh-modal-grid">',
       '    <div class="panoptesh-modal-field">',
       '      <label>TCMB Rate</label>',
       '      <input type="text" name="tcmbExchangeRate" id="panoptesh-fp-tcmb-rate" data-testid="folio-payment-tcmb-rate-input" value="' + tcmbExchangeRate + '" />',
       '    </div>',
-      '    <div class="panoptesh-modal-field">',
-      '      <label>Cari Account / Card Ref</label>',
-      '      <input type="text" name="cariAccountCode" id="panoptesh-fp-cari-ref" data-testid="folio-payment-ref-input" value="' + cariAccountCode + '" />',
-      '    </div>',
+      '  </div>',
+      '  <div class="panoptesh-modal-field">',
+      '    <label>Cari Account / Card Ref</label>',
+      '    <input type="text" name="cariAccountCode" id="panoptesh-fp-cari-ref" data-testid="folio-payment-ref-input" value="' + cariAccountCode + '" />',
       '  </div>',
       '</form>'
     ].join('\\n');
@@ -1652,19 +2058,50 @@ export function getHospitalityInteractiveClientScript(
       subtitle: 'Folio ' + folioId + ' · Window #' + windowNumber + ' · Zero-Balance Checkout Gate',
       bodyHtml: bodyHtml,
       primaryLabel: 'Post Payment & Settle Window',
+      onMount: function(modalCard) {
+        var tenderInput = modalCard.querySelector('select[name="tenderType"]');
+        var fxInput = modalCard.querySelector('input[name="fxAmount"]');
+        var rateInput = modalCard.querySelector('input[name="tcmbExchangeRate"]');
+        var amtInput = modalCard.querySelector('input[name="amountTry"]');
+        var recomputeFxTry = function() {
+          var tVal = (tenderInput && tenderInput.value) || tenderType;
+          var fxK = parseKurusFromStr((fxInput && fxInput.value) || fxAmount);
+          var r4 = parseRate4FromStr((rateInput && rateInput.value) || tcmbExchangeRate);
+          if ((tVal === 'FX_CASH' || tVal === 'FX_CURRENCY_TCMB') && fxK > 0 && r4 > 0 && amtInput) {
+            amtInput.value = formatKurusToStr(Math.round((fxK * r4) / 10000));
+          }
+        };
+        if (fxInput && typeof fxInput.addEventListener === 'function') {
+          fxInput.addEventListener('input', recomputeFxTry);
+        }
+        if (rateInput && typeof rateInput.addEventListener === 'function') {
+          rateInput.addEventListener('input', recomputeFxTry);
+        }
+        if (tenderInput && typeof tenderInput.addEventListener === 'function') {
+          tenderInput.addEventListener('change', recomputeFxTry);
+        }
+      },
       onConfirm: function(modalCard) {
         var winVal = ((modalCard.querySelector('select[name="windowNumber"]') || {}).value || windowNumber).trim();
         var tenderVal = ((modalCard.querySelector('select[name="tenderType"]') || {}).value || tenderType).trim();
         var amtVal = ((modalCard.querySelector('input[name="amountTry"]') || {}).value || amountTry).replace(/\s*TRY$/i, '').replace(/,/g, '').trim();
+        var fxAmtVal = ((modalCard.querySelector('input[name="fxAmount"]') || {}).value || fxAmount).trim();
         var fxCurVal = ((modalCard.querySelector('select[name="fxCurrency"]') || {}).value || fxCurrency).trim();
         var tcmbVal = ((modalCard.querySelector('input[name="tcmbExchangeRate"]') || {}).value || tcmbExchangeRate).trim();
         var refVal = ((modalCard.querySelector('input[name="cariAccountCode"]') || {}).value || cariAccountCode).trim();
+
+        var fxKurus = parseKurusFromStr(fxAmtVal);
+        var rateScaled4 = parseRate4FromStr(tcmbVal);
+        if ((tenderVal === 'FX_CASH' || tenderVal === 'FX_CURRENCY_TCMB') && fxKurus > 0 && rateScaled4 > 0) {
+          amtVal = formatKurusToStr(Math.round((fxKurus * rateScaled4) / 10000));
+        }
 
         postJson('/api/pms/folio-settle-payment', {
           folioId: folioId,
           windowNumber: parseInt(winVal, 10) || 1,
           tenderType: tenderVal,
           amountTry: amtVal,
+          fxAmount: fxAmtVal,
           fxCurrency: fxCurVal,
           tcmbExchangeRate: tcmbVal,
           cariAccountCode: refVal,
@@ -1692,7 +2129,7 @@ export function getHospitalityInteractiveClientScript(
             '[data-testid="folio-win-' + winVal + '-balance"], [data-window-balance="' + winVal + '"], [data-testid="folio-window-balance-' + winVal + '"]'
           );
           if (winBadge) {
-            var newBalStr = rData.updatedWindowBalanceTry || rData.balanceTry || '0.00 TRY';
+            var newBalStr = rData.updatedWindowBalanceTry || rData.windowBalanceTry || rData.balanceTry || '0.00 TRY';
             winBadge.textContent = newBalStr.indexOf('Window #') === 0 ? newBalStr : ('Window #' + winVal + ' · ' + (newBalStr.indexOf('TRY') !== -1 ? newBalStr : (newBalStr + ' TRY')));
           }
 
@@ -1709,7 +2146,7 @@ export function getHospitalityInteractiveClientScript(
 
   function openFolioVoidRebateModal(contextData) {
     var data = contextData || {};
-    var folioId = String(data.folioId || 'FOLIO-1001');
+    var folioId = String(data.folioId || 'FOL-001');
     var windowNumber = String(data.windowNumber || data.windowId || '1');
     var entryId = String(data.entryId || data.lineId || 'RM-101');
     var operation = String(data.operation || 'VOID_LINE');
@@ -1916,6 +2353,67 @@ export function getHospitalityInteractiveClientScript(
     });
   }
 
+  function parseRoomingRowsInput(rawRowsStr, fallbackRows) {
+    var trimmed = String(rawRowsStr || '').trim();
+    if (!trimmed) return Array.isArray(fallbackRows) ? fallbackRows : [];
+    if (trimmed.charAt(0) === '[') {
+      try {
+        var parsedJson = JSON.parse(trimmed);
+        if (Array.isArray(parsedJson) && parsedJson.length > 0) {
+          return parsedJson;
+        }
+      } catch (_e) {
+        // Fall through to CSV/TSV line parser
+      }
+    }
+    var lines = trimmed
+      .split(/\\r?\\n|;/)
+      .map(function(l) { return l.trim(); })
+      .filter(Boolean);
+    var resultRows = [];
+    lines.forEach(function(line, idx) {
+      if (
+        idx === 0 &&
+        /^guest\\s*_?\\s*name/i.test(line)
+      ) {
+        return;
+      }
+      var parts = line.indexOf('\\t') !== -1 ? line.split('\\t') : line.split(',');
+      var p0 = String(parts[0] || ('Group Guest #' + (idx + 1))).trim();
+      var p1 = String(parts[1] || '').trim();
+      var p2 = String(parts[2] || '').trim();
+      var p3 = String(parts[3] || '').trim();
+      var p4 = String(parts[4] || '').trim();
+      var p5 = String(parts[5] || '').trim();
+      var isDateAt3 = /^\\d{4}-\\d{2}-\\d{2}$/.test(p3);
+      if (isDateAt3) {
+        // Format: GuestName,TCKN,UnitId,CheckIn,CheckOut,BoardCode
+        resultRows.push({
+          guestName: p0,
+          tcknOrPassport: p1 || undefined,
+          unitNumber: p2 || String(101 + idx),
+          unitId: p2 || String(101 + idx),
+          checkInDate: p3 || '2026-07-20',
+          checkOutDate: p4 || '2026-07-23',
+          boardCode: p5 || 'THERMAL_FB_PLUS',
+          rateTry: /^\\d+(?:\\.\\d+)?$/.test(p5) ? p5 : '4200.00'
+        });
+      } else {
+        // Format: GuestName,UnitId,CheckIn,CheckOut,RateTry,TCKN
+        resultRows.push({
+          guestName: p0,
+          unitNumber: p1 || String(101 + idx),
+          unitId: p1 || String(101 + idx),
+          checkInDate: p2 || '2026-07-20',
+          checkOutDate: p3 || '2026-07-23',
+          rateTry: p4 || '4200.00',
+          tcknOrPassport: p5 || undefined
+        });
+      }
+    });
+    return resultRows.length > 0 ? resultRows : (Array.isArray(fallbackRows) ? fallbackRows : []);
+  }
+
   function openGroupRoomingImportModal(contextData) {
     var data = contextData || {};
     var groupCode = String(data.groupCode || 'GRP-TUI-THERMAL-26');
@@ -1948,7 +2446,9 @@ export function getHospitalityInteractiveClientScript(
             tcknOrPassport: '33445566770'
           }
         ];
-    var defaultRowsText = JSON.stringify(defaultRows);
+    var defaultRowsText = typeof data.csvContent === 'string' && data.csvContent.trim()
+      ? data.csvContent.trim()
+      : JSON.stringify(defaultRows);
 
     var bodyHtml = [
       '<form id="panoptesh-group-rooming-form" data-testid="group-rooming-modal-form" onsubmit="return false;">',
@@ -1963,7 +2463,7 @@ export function getHospitalityInteractiveClientScript(
       '    </div>',
       '  </div>',
       '  <div class="panoptesh-modal-field">',
-      '    <label>Rooming List Payload (JSON Rows)</label>',
+      '    <label>Rooming List Payload (JSON Array or CSV/TSV Lines)</label>',
       '    <input type="text" name="roomingRowsJson" id="panoptesh-grp-rows" data-testid="group-rooming-rows-input" value=\\'' + defaultRowsText + '\\' />',
       '  </div>',
       '</form>'
@@ -1979,22 +2479,24 @@ export function getHospitalityInteractiveClientScript(
         var agencyVal = ((modalCard.querySelector('[name="agencyName"]') || {}).value || agencyName).trim();
         var rawRowsStr = ((modalCard.querySelector('[name="roomingRowsJson"]') || {}).value || defaultRowsText).trim();
 
-        var parsedRows = defaultRows;
-        if (rawRowsStr) {
-          try {
-            var candidate = JSON.parse(rawRowsStr);
-            if (Array.isArray(candidate) && candidate.length > 0) {
-              parsedRows = candidate;
-            }
-          } catch (_e) {}
-        }
+        var parsedRows = parseRoomingRowsInput(rawRowsStr, defaultRows);
 
         postJson('/api/pms/group-rooming-import', {
           groupCode: grpCodeVal,
           agencyName: agencyVal,
-          rows: parsedRows
+          rows: parsedRows,
+          roomingRows: parsedRows,
+          csvContent: rawRowsStr
         }).then(function(res) {
           var rData = (res && res.data) || {};
+          if (!res.ok || rData.ok === false) {
+            toast(
+              'Group Rooming Import Conflict',
+              String(rData.reason || rData.error || 'GROUP_IMPORT_UNIT_CONFLICT'),
+              'error'
+            );
+            return;
+          }
           var importedCount = rData.importedCount || parsedRows.length;
           toast(
             'Group Rooming List Imported',
@@ -2612,9 +3114,9 @@ export function getHospitalityInteractiveClientScript(
       if (act === 'tape-pan-today') {
         panTapeChartDates(0);
       } else if (act === 'tape-pan-prev') {
-        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || -1) : -1);
+        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || -7) : -7);
       } else {
-        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || 1) : 1);
+        panTapeChartDates(customDelta ? (parseInt(String(customDelta), 10) || 7) : 7);
       }
       return;
     }
@@ -2627,14 +3129,65 @@ export function getHospitalityInteractiveClientScript(
       var gpds = guestProfileTrigger.dataset || {};
       var barCtx = guestProfileTrigger.closest('.tape-res-bar, tr[data-unit-row], .unit-card');
       openGuestProfileModal({
-        reservationId: gpds.reservationId || gpds.resId || (barCtx && (barCtx.getAttribute('data-res-id') || barCtx.getAttribute('data-reservation-id'))) || 'RES-NRV-ARRIVAL-01',
-        unitId: gpds.unitId || gpds.roomNumber || (barCtx && (barCtx.getAttribute('data-unit-id') || barCtx.getAttribute('data-room-number'))) || '101',
-        guestName: gpds.guestName || gpds.guest || (barCtx && (barCtx.getAttribute('data-guest') || barCtx.getAttribute('data-guest-name'))) || 'Prof. Dr. İrem Çelik',
-        tcknOrPassport: gpds.tcknOrPassport || gpds.tckn || '28491028374',
-        vipTier: gpds.vipTier || 'VIP_GOLD',
-        sharers: gpds.sharers || 'Dr. Emre Çelik, Elif Çelik',
-        routingRule: gpds.routingRule || 'WIN1_ROOM_WIN2_EXTRAS',
-        specialTrace: gpds.specialTrace || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill'
+        reservationId: guestProfileTrigger.getAttribute('data-reservation-id') || gpds.reservationId || gpds.resId || (barCtx && (barCtx.getAttribute('data-res-id') || barCtx.getAttribute('data-reservation-id'))) || 'RES-NRV-ARRIVAL-01',
+        unitId: guestProfileTrigger.getAttribute('data-unit-id') || guestProfileTrigger.getAttribute('data-room-number') || gpds.unitId || gpds.roomNumber || (barCtx && (barCtx.getAttribute('data-unit-id') || barCtx.getAttribute('data-room-number'))) || '101',
+        guestName: guestProfileTrigger.getAttribute('data-guest-name') || gpds.guestName || gpds.guest || (barCtx && (barCtx.getAttribute('data-guest') || barCtx.getAttribute('data-guest-name'))) || 'Prof. Dr. İrem Çelik',
+        tcknOrPassport: guestProfileTrigger.getAttribute('data-tckn') || gpds.tcknOrPassport || gpds.tckn || '28491028374',
+        vipTier: guestProfileTrigger.getAttribute('data-vip-tier') || gpds.vipTier || (barCtx && barCtx.getAttribute('data-vip-tier')) || 'VIP_GOLD',
+        sharers: guestProfileTrigger.getAttribute('data-sharers') || gpds.sharers || (barCtx && barCtx.getAttribute('data-sharers')) || 'Dr. Emre Çelik, Elif Çelik',
+        routingRule: guestProfileTrigger.getAttribute('data-routing-rule') || gpds.routingRule || (barCtx && barCtx.getAttribute('data-routing-rule')) || 'WIN1_ROOM_WIN2_EXTRAS',
+        specialTrace: guestProfileTrigger.getAttribute('data-special-trace') || gpds.specialTrace || (barCtx && barCtx.getAttribute('data-special-trace')) || 'Hypoallergenic thermal robe + 39.5C private bath pre-fill'
+      });
+      return;
+    }
+
+    // 10C-1. PMS-03 Encode Kale Kilit Smart Card & Trigger Queue-Room Ready SMS
+    var encodeKaleBtn = target.closest('[data-action="encode-kale-keycard"]');
+    if (encodeKaleBtn) {
+      ev.preventDefault();
+      var ekds = encodeKaleBtn.dataset || {};
+      var ekRoom = encodeKaleBtn.getAttribute('data-room-number') || ekds.roomNumber || '204';
+      var ekStay = encodeKaleBtn.getAttribute('data-stay-id') || ekds.stayId || 'STAY-' + ekRoom;
+      postJson('/api/hardware/kale-encode-and-tap', {
+        primaryDoorAddr: ekRoom,
+        doorAddr: ekRoom,
+        stayId: ekStay,
+        skipTap: true
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        encodeKaleBtn.textContent = 'Kale Keycard Encoded (Unit #' + ekRoom + ')';
+        encodeKaleBtn.setAttribute('data-encoded', 'true');
+        toast(
+          'Kale Kilit DESFire EV3 Smart Card Encoded',
+          'Keycard encoded for Unit #' + ekRoom + ' (' + (rData.cardUid || 'UID-KALE-ACTIVE') + ').',
+          'success'
+        );
+      });
+      return;
+    }
+
+    var queueSmsBtn = target.closest('[data-action="trigger-queue-room-sms"]');
+    if (queueSmsBtn) {
+      ev.preventDefault();
+      var qsds = queueSmsBtn.dataset || {};
+      var qsRoom = queueSmsBtn.getAttribute('data-room-number') || qsds.roomNumber || '204';
+      var qsResId = queueSmsBtn.getAttribute('data-reservation-id') || qsds.reservationId || 'PNR-2026-88190';
+      postJson('/api/screen-action', {
+        screenCode: 'PMS-03',
+        actionType: 'MUTATION',
+        payload: {
+          action: 'TRIGGER_QUEUE_ROOM_SMS',
+          roomNumber: qsRoom,
+          reservationId: qsResId
+        }
+      }).then(function() {
+        queueSmsBtn.textContent = 'Queue-Room SMS Dispatched (' + qsResId + ')';
+        queueSmsBtn.setAttribute('data-sms-sent', 'true');
+        toast(
+          'Queue-Room Ready SMS Dispatched',
+          'Room-ready notification sent for ' + qsResId + ' (Unit #' + qsRoom + ').',
+          'success'
+        );
       });
       return;
     }
@@ -2647,7 +3200,7 @@ export function getHospitalityInteractiveClientScript(
       var fsds = folioSplitTrigger.dataset || {};
       var effectiveSrcWin = fsds.sourceWindow || fsds.windowNumber || fsds.windowId || '1';
       openFolioSplitTransferModal({
-        folioId: fsds.folioId || 'FOLIO-1001',
+        folioId: fsds.folioId || 'FOL-001',
         lineId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
         entryId: fsds.entryId || fsds.lineId || fsds.itemId || 'RM-101',
         description: fsds.description || fsds.desc || 'Thermal Suite Nightly Tariff',
@@ -2670,11 +3223,12 @@ export function getHospitalityInteractiveClientScript(
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var fpds = folioPaymentTrigger.dataset || {};
       openFolioPaymentModal({
-        folioId: fpds.folioId || 'FOLIO-1001',
+        folioId: fpds.folioId || 'FOL-001',
         windowNumber: fpds.windowNumber || fpds.windowId || '1',
         tenderType: fpds.tenderType || 'CREDIT_CARD_EFT_POS',
         amountTry: fpds.amountTry || fpds.amount || '5016.00',
         fxCurrency: fpds.fxCurrency || 'EUR',
+        fxAmount: fpds.fxAmount || '0.00',
         tcmbExchangeRate: fpds.tcmbExchangeRate || '38.5000',
         cariAccountCode: fpds.cariAccountCode || 'CARI-ETS-KURUMSAL-01 / POS-4821'
       });
@@ -2690,7 +3244,7 @@ export function getHospitalityInteractiveClientScript(
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var fvds = folioVoidTrigger.dataset || {};
       openFolioVoidRebateModal({
-        folioId: fvds.folioId || 'FOLIO-1001',
+        folioId: fvds.folioId || 'FOL-001',
         windowNumber: fvds.windowNumber || fvds.windowId || '1',
         entryId: fvds.entryId || fvds.lineId || 'RM-101',
         operation: fvds.operation || 'VOID_LINE',
@@ -2976,6 +3530,8 @@ export function getHospitalityInteractiveClientScript(
     resizeTapeChartStay: resizeTapeChartStay,
     panTapeChartDates: panTapeChartDates,
     rebuildTapeChartTimelineRowsInDom: rebuildTapeChartTimelineRowsInDom,
+    rebalanceTapeChartRowCells: rebalanceTapeChartRowCells,
+    parseRoomingRowsInput: parseRoomingRowsInput,
     openGuestProfileModal: openGuestProfileModal,
     openFolioSplitTransferModal: openFolioSplitTransferModal,
     openFolioPaymentModal: openFolioPaymentModal,

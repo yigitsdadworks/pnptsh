@@ -8,7 +8,7 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
-import { Money, toDecimal } from '@panoptesh/kernel';
+import { Money, toDecimal, computeEightStepHospitalityWaterfall } from '@panoptesh/kernel';
 import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
@@ -817,6 +817,21 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     }
   }
 
+  const sellableTimelineRows = blokajTimelineRows.filter(
+    (row) => row.hkCondition !== 'OUT_OF_ORDER' && (row.foStatus as string) !== 'OUT_OF_ORDER',
+  );
+  const totalSellableUnits = Math.max(1, sellableTimelineRows.length);
+  stayDateColumns.forEach((col, idx) => {
+    const occupiedOnDay = sellableTimelineRows.filter((row) =>
+      row.bookings.some(
+        (b) =>
+          (b.checkInDate <= col.date && b.checkOutDate > col.date) ||
+          (idx >= b.startCol && idx < b.startCol + b.spanCols),
+      ),
+    ).length;
+    col.occPct = `${Math.min(100, Math.round((occupiedOnDay / totalSellableUnits) * 100))}%`;
+  });
+
   const occupiedCount = rooms.filter((r) => r.foStatus === 'OCCUPIED_STAYOVER').length;
   const dueInCount = rooms.filter((r) => r.foStatus === 'DUE_IN').length;
   const inspectedReadyCount = rooms.filter((r) => r.foStatus === 'VACANT' && r.hkCondition === 'INSPECTED').length;
@@ -838,6 +853,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               type="button"
               className="btn btn-secondary btn-sm"
               data-action="tape-pan-prev"
+              data-delta-days="-7"
               data-testid="tape-pan-prev-btn"
             >
               ◀ Prev 7d
@@ -854,6 +870,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               type="button"
               className="btn btn-secondary btn-sm"
               data-action="tape-pan-next"
+              data-delta-days="7"
               data-testid="tape-pan-next-btn"
             >
               Next 7d ▶
@@ -998,9 +1015,11 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                         <td
                           key={cIdx}
                           colSpan={effectiveSpan}
-                          className="tape-bar-cell tape-drop-cell py-1"
+                          className="tape-timeline-cell tape-booked-slot tape-bar-cell tape-drop-cell py-1"
                           data-drop-unit={row.unitCode}
                           data-drop-date={col.date}
+                          data-unit-code={row.unitCode}
+                          data-date={col.date}
                         >
                           <div
                             className={`tape-res-bar ${bookingAtCol.statusClass}`}
@@ -1011,6 +1030,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                             data-guest={bookingAtCol.guestName}
                             data-checkin={bookingAtCol.checkInDate}
                             data-checkout={bookingAtCol.checkOutDate}
+                            data-span-days={String(effectiveSpan)}
+                            data-span-cols={String(effectiveSpan)}
                             data-testid={`tape-res-bar-${row.unitCode}-${bookingAtCol.resId}`}
                             data-action="open-room-modal"
                             data-room-number={row.unitCode}
@@ -1051,9 +1072,12 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       rowCells.push(
                         <td
                           key={cIdx}
-                          className="tape-empty-slot tape-drop-cell"
+                          colSpan={1}
+                          className="tape-timeline-cell tape-empty-slot tape-drop-cell"
                           data-drop-unit={row.unitCode}
                           data-drop-date={col.date}
+                          data-unit-code={row.unitCode}
+                          data-date={col.date}
                           data-action="open-room-modal"
                           data-room-number={row.unitCode}
                           data-guest-name={row.guestName}
@@ -1072,7 +1096,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                       key={`${row.unitCode}-${row.resId}-${rIdx}`}
                       data-testid={`timeline-row-${row.unitCode}`}
                       data-unit-row={row.unitCode}
-                      className="h-[34px]"
+                      className="tape-timeline-row h-[34px]"
                     >
                       <td
                         className="sticky-unit-col tape-unit-sticky-col unit-card py-1 px-2"
@@ -1535,6 +1559,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                 data-vip-tier={activeVipTier}
                 data-sharers={activeSharersText}
                 data-routing-rule={activeRoutingRule}
+                data-special-trace={activeSpecialTrace}
                 className="btn btn-secondary btn-sm"
               >
                 Edit Guest Profile &amp; Sharers
@@ -1704,6 +1729,8 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               <button
                 type="button"
                 data-testid="encode-keycard-btn"
+                data-action="encode-kale-keycard"
+                data-room-number={assignedRoom}
                 className="btn btn-primary"
                 onClick={props.onEncodeKeycard}
               >
@@ -1725,6 +1752,9 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               <button
                 type="button"
                 data-testid="queue-room-sms-btn"
+                data-action="trigger-queue-room-sms"
+                data-room-number={assignedRoom}
+                data-reservation-id={pnr}
                 className="btn btn-secondary"
                 onClick={props.onSendQueueRoomSms}
               >
@@ -1806,6 +1836,10 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
                         data-action="open-guest-profile-modal"
                         data-reservation-id={item.id}
                         data-guest-name={item.guestName}
+                        data-vip-tier={item.vipTier ?? activeVipTier}
+                        data-sharers={item.sharers ?? ''}
+                        data-routing-rule={item.routingRule ?? activeRoutingRule}
+                        data-special-trace={item.specialTrace ?? ''}
                       >
                         Edit Profile
                       </button>
@@ -1932,7 +1966,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
 
   const windows = props.windows ?? DEFAULT_FOLIO_WINDOWS;
   const activeWinId = props.activeWindowId ?? 1;
-  const waterfall = props.taxWaterfall ?? DEFAULT_TAX_WATERFALL;
+  let waterfall = props.taxWaterfall ?? DEFAULT_TAX_WATERFALL;
 
   const handleWindowClick = (winId: number) => {
     if (props.onSelectWindow) {
@@ -2140,7 +2174,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               type="button"
               data-testid="post-folio-charge-btn"
               data-action="post-folio-charge"
-              data-folio-id="FOLIO-1001"
+              data-folio-id="FOL-001"
               className="btn btn-primary"
             >
               Post New Charge / Split Routing
@@ -2186,7 +2220,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               type="button"
               data-testid="pms-05-settle-payment-btn"
               data-action="open-folio-payment-modal"
-              data-folio-id="FOLIO-1001"
+              data-folio-id="FOL-001"
               data-window-number={activeWinId}
               className="btn btn-primary btn-sm"
             >
@@ -2196,7 +2230,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               type="button"
               data-testid="pms-05-void-rebate-btn"
               data-action="open-folio-void-modal"
-              data-folio-id="FOLIO-1001"
+              data-folio-id="FOL-001"
               data-window-number={activeWinId}
               className="btn btn-secondary btn-sm"
             >
@@ -2399,6 +2433,34 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             ? computedWinMoney.format()
             : ledgerData.subtotalTry;
 
+          if (isActive && !props.taxWaterfall && hasLiveItemsInWin) {
+            let liveNetBaseMoney = Money.zero('TRY');
+            for (const ml of mergedWindowLines) {
+              if (ml.code === 'TAX-KV') continue;
+              const rawLineTotal = String(ml.total).trim();
+              if (!rawLineTotal.startsWith('-')) {
+                liveNetBaseMoney = liveNetBaseMoney.add(safeMoneyFromStr(rawLineTotal, 'TRY'));
+              }
+            }
+            if (liveNetBaseMoney.toKurus() > 0n) {
+              const liveWf = computeEightStepHospitalityWaterfall({
+                baseContractRate: liveNetBaseMoney,
+                kvRateOverride: toDecimal('0.02'),
+                kdvRate: toDecimal('0.10'),
+              });
+              waterfall = {
+                grossAmount: liveWf.step1BaseRate.toJSON().amount,
+                discountAmount: liveWf.step2EarlyBirdDiscount
+                  .add(liveWf.step3CampaignDiscount)
+                  .toJSON().amount,
+                netTaxableBase: liveWf.step5NetAccommodationBase.toJSON().amount,
+                accommodationTax2Pct: liveWf.step6KonaklamaVergisi.toJSON().amount,
+                vatAmount: liveWf.step7Kdv.toJSON().amount,
+                grandTotal: liveWf.step8GrossFolioTotal.toJSON().amount,
+              };
+            }
+          }
+
           return (
             <div
               key={win.windowId}
@@ -2418,6 +2480,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                     type="button"
                     data-testid={`folio-win-${win.windowId}-settle-btn`}
                     data-action="open-folio-payment-modal"
+                    data-folio-id="FOL-001"
                     data-window-number={win.windowId}
                     data-amount-try={dynamicSubtotalStr}
                     className="btn btn-primary btn-xs font-mono"
@@ -2473,6 +2536,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                             type="button"
                             className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5"
                             data-action="open-folio-split-modal"
+                            data-folio-id="FOL-001"
                             data-entry-id={line.code}
                             data-window-number={win.windowId}
                             data-amount-try={line.total}
@@ -2485,6 +2549,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                             type="button"
                             className="btn btn-secondary btn-xs font-mono text-[10px] px-1.5 py-0.5 ml-1"
                             data-action="open-folio-void-modal"
+                            data-folio-id="FOL-001"
                             data-entry-id={line.code}
                             data-window-number={win.windowId}
                             data-amount-try={line.total}
@@ -3011,7 +3076,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           },
         ];
 
-  const rateVarianceRows = [
+  const defaultRateVarianceRows = [
     {
       roomNumber: '104',
       reservationId: 'RES-UNIT-104',
@@ -3040,6 +3105,57 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
       approvalStatus: 'PARITY_MATCHED',
     },
   ];
+
+  const rawRateVariances =
+    liveStateObj['nightAuditRateVariances'] ??
+    liveStateObj['rateVarianceRows'] ??
+    liveRouterDataObj['nightAuditRateVariances'];
+  const liveReservationsMap = synchronizer?.state?.liveReservations;
+  const dynamicResList: Array<Record<string, unknown>> =
+    liveReservationsMap instanceof Map
+      ? Array.from(liveReservationsMap.values())
+      : Array.isArray(liveStateObj['reservations'])
+        ? (liveStateObj['reservations'] as Array<Record<string, unknown>>)
+        : [];
+  const dynamicRateVarianceFromRes = dynamicResList
+    .filter(
+      (r) =>
+        r &&
+        typeof r['reservationId'] === 'string' &&
+        !defaultRateVarianceRows.some((d) => d.reservationId === r['reservationId']),
+    )
+    .slice(0, 5)
+    .map((r) => {
+      const activeRateStr = String(r['nightlyRateTry'] ?? r['rateTry'] ?? '4500.00');
+      const contractedRateStr = String(r['contractedRateTry'] ?? activeRateStr);
+      const ratePlanStr = String(r['ratePlanCode'] ?? 'BAR_THERMAL_STD');
+      return {
+        roomNumber: String(r['unitNumber'] ?? '101'),
+        reservationId: String(r['reservationId']),
+        guestName: String(r['guestName'] ?? 'In-House Guest'),
+        contractedTariffTry: `${contractedRateStr} TRY (${ratePlanStr})`,
+        activeStayRateTry: `${activeRateStr} TRY`,
+        varianceTry:
+          contractedRateStr === activeRateStr ? '0.00 TRY' : 'RATE_OVERRIDE_VARIANCE',
+        approvalStatus:
+          contractedRateStr === activeRateStr ? 'PARITY_MATCHED' : 'APPROVED_CORP_OVERRIDE',
+      };
+    });
+
+  const rateVarianceRows =
+    Array.isArray(rawRateVariances) && rawRateVariances.length > 0
+      ? rawRateVariances.map((rv: any) => ({
+          roomNumber: String(rv?.['roomNumber'] ?? rv?.['unitNumber'] ?? '104'),
+          reservationId: String(rv?.['reservationId'] ?? 'RES-UNIT-104'),
+          guestName: String(rv?.['guestName'] ?? 'Murat & Zeynep Arslan'),
+          contractedTariffTry: String(
+            rv?.['contractedTariffTry'] ?? '5,200.00 TRY (BAR_THERMAL_STD)',
+          ),
+          activeStayRateTry: String(rv?.['activeStayRateTry'] ?? '4,500.00 TRY'),
+          varianceTry: String(rv?.['varianceTry'] ?? '-700.00 TRY'),
+          approvalStatus: String(rv?.['approvalStatus'] ?? 'APPROVED_CORP_OVERRIDE'),
+        }))
+      : [...defaultRateVarianceRows, ...dynamicRateVarianceFromRes];
 
   return (
     <div data-testid="pms-10-night-audit" className="night-audit-container pms-screen">

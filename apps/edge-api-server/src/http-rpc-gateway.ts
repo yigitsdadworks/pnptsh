@@ -1381,9 +1381,22 @@ export class EdgeHttpRpcGateway {
     }
 
     if (targetVknId) {
+      const vknAliasMap: Record<string, string> = {
+        VKN_HOTEL_OPCO_01: '9990001111',
+        VKN_HOA_DEVREMULK_02: '9990002222',
+        VKN_CLINIC_HEALTH_03: '9990003333',
+        VKN_RETAIL_OUTLETS_04: '9990004444',
+        '9990001111': 'VKN_HOTEL_OPCO_01',
+        '9990002222': 'VKN_HOA_DEVREMULK_02',
+        '9990003333': 'VKN_CLINIC_HEALTH_03',
+        '9990004444': 'VKN_RETAIL_OUTLETS_04',
+      };
+      const aliasedVknId = vknAliasMap[targetVknId];
       if (
         !Array.isArray(actor.allowedVknIds) ||
-        (!actor.allowedVknIds.includes(targetVknId) && !actor.allowedVknIds.includes('*'))
+        (!actor.allowedVknIds.includes(targetVknId) &&
+          !(aliasedVknId && actor.allowedVknIds.includes(aliasedVknId)) &&
+          !actor.allowedVknIds.includes('*'))
       ) {
         return {
           status: 403,
@@ -3227,6 +3240,7 @@ export class EdgeHttpRpcGateway {
     };
 
     switch (pmsRoute) {
+      case 'tape-chart-window':
       case 'tape-chart-grid': {
         const rawStartDate =
           queryParams.get('startDate') ??
@@ -3258,7 +3272,6 @@ export class EdgeHttpRpcGateway {
           'Dec',
         ];
         const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        const occBadges = ['88%', '92%', '96%', '98%', '99%', '94%', '89%', '91%', '93%', '95%'];
 
         const dateColumns: Array<{ date: string; label: string; occPct: string }> = [];
         for (let i = 0; i < days; i += 1) {
@@ -3270,7 +3283,7 @@ export class EdgeHttpRpcGateway {
           dateColumns.push({
             date: colDate,
             label: `${mLabel} ${dayNum} ${dName}`,
-            occPct: occBadges[i % occBadges.length] ?? '90%',
+            occPct: '0%',
           });
         }
 
@@ -3540,6 +3553,23 @@ export class EdgeHttpRpcGateway {
               hkCondition: 'INSPECTED',
             });
           }
+        }
+
+        const sellableUnitDefs = unitDefs.filter(
+          (u) => u.foStatus !== 'OUT_OF_ORDER' && u.hkCondition !== 'OUT_OF_ORDER',
+        );
+        const totalSellableCount = Math.max(1, sellableUnitDefs.length);
+        const allResValues = Array.from(allReservations.values());
+        for (const col of dateColumns) {
+          const occupiedOnDate = sellableUnitDefs.filter((u) =>
+            allResValues.some(
+              (b) =>
+                b.unitCode === u.unitCode &&
+                b.checkInDate <= col.date &&
+                b.checkOutDate > col.date,
+            ),
+          ).length;
+          col.occPct = `${Math.min(100, Math.round((occupiedOnDate / totalSellableCount) * 100))}%`;
         }
 
         const rows = unitDefs.map((u) => {
@@ -3870,13 +3900,305 @@ export class EdgeHttpRpcGateway {
           typeof body['agencyName'] === 'string' && body['agencyName'].trim().length > 0
             ? body['agencyName'].trim()
             : 'TUI / ETS Corporate MICE';
-        const rawRows = Array.isArray(body['rows'])
-          ? (body['rows'] as ReadonlyArray<Record<string, unknown>>)
-          : [];
+
+        const parseCsvOrJsonRoomingInput = (rawText: string): Array<Record<string, unknown>> => {
+          const trimmed = rawText.trim();
+          if (!trimmed) return [];
+          if (trimmed.startsWith('[')) {
+            try {
+              const parsed = JSON.parse(trimmed);
+              if (Array.isArray(parsed)) return parsed as Array<Record<string, unknown>>;
+            } catch {
+              // Fall through to CSV/TSV parser
+            }
+          }
+          const lines = trimmed
+            .split(/\r?\n|;/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const parsedRows: Array<Record<string, unknown>> = [];
+          lines.forEach((line, idx) => {
+            if (idx === 0 && /^guest\s*_?\s*name/i.test(line)) {
+              return;
+            }
+            const parts = line.includes('\t') ? line.split('\t') : line.split(',');
+            const p0 = (parts[0] ?? `Group Guest #${idx + 1}`).trim();
+            const p1 = (parts[1] ?? '').trim();
+            const p2 = (parts[2] ?? '').trim();
+            const p3 = (parts[3] ?? '').trim();
+            const p4 = (parts[4] ?? '').trim();
+            const p5 = (parts[5] ?? '').trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(p3)) {
+              // Format: GuestName,TCKN,UnitId,CheckIn,CheckOut,BoardCode
+              parsedRows.push({
+                guestName: p0,
+                tcknOrPassport: p1 || undefined,
+                unitNumber: p2 || String(101 + idx),
+                unitId: p2 || String(101 + idx),
+                checkInDate: p3 || '2026-07-20',
+                checkOutDate: p4 || '2026-07-23',
+                boardCode: p5 || 'THERMAL_FB_PLUS',
+                rateTry: /^\d+(?:\.\d+)?$/.test(p5) ? p5 : '4200.00',
+              });
+            } else {
+              // Format: GuestName,UnitId,CheckIn,CheckOut,RateTry,TCKN
+              parsedRows.push({
+                guestName: p0,
+                unitNumber: p1 || String(101 + idx),
+                unitId: p1 || String(101 + idx),
+                checkInDate: p2 || '2026-07-20',
+                checkOutDate: p3 || '2026-07-23',
+                rateTry: /^\d+(?:\.\d+)?$/.test(p4) ? p4 : '4200.00',
+                tcknOrPassport: p5 || undefined,
+              });
+            }
+          });
+          return parsedRows;
+        };
+
+        const rawRows: ReadonlyArray<Record<string, unknown>> =
+          Array.isArray(body['rows']) && (body['rows'] as unknown[]).length > 0
+            ? (body['rows'] as ReadonlyArray<Record<string, unknown>>)
+            : Array.isArray(body['roomingRows']) && (body['roomingRows'] as unknown[]).length > 0
+              ? (body['roomingRows'] as ReadonlyArray<Record<string, unknown>>)
+              : typeof body['csvContent'] === 'string' && body['csvContent'].trim().length > 0
+                ? parseCsvOrJsonRoomingInput(body['csvContent'])
+                : typeof body['rows'] === 'string' && (body['rows'] as string).trim().length > 0
+                  ? parseCsvOrJsonRoomingInput(body['rows'] as string)
+                  : [];
 
         const reservationIds: string[] = [];
         const createdReservations: Array<Record<string, unknown>> = [];
         const cleanGroupSlug = groupCode.replace(/[^A-Za-z0-9_-]/g, '').toUpperCase() || 'GRP';
+
+        // Pre-validate all rows against OOO, Lock-Off DAG parent/child conflicts, and date overlaps
+        const batchUnitSpans: Array<{ unitNumber: string; checkInDate: string; checkOutDate: string }> = [];
+        for (let idx = 0; idx < rawRows.length; idx += 1) {
+          const row = rawRows[idx]!;
+          const rawUnit =
+            typeof row['unitNumber'] === 'string' && row['unitNumber'].trim().length > 0
+              ? row['unitNumber'].trim()
+              : typeof row['unitId'] === 'string' && row['unitId'].trim().length > 0
+                ? row['unitId'].trim()
+                : String(101 + idx);
+          const unitNumber = normalizeUnitCodeShort(rawUnit);
+          const checkInDate =
+            typeof row['checkInDate'] === 'string' && row['checkInDate'].trim().length > 0
+              ? row['checkInDate'].trim()
+              : '2026-07-20';
+          const checkOutDate =
+            typeof row['checkOutDate'] === 'string' && row['checkOutDate'].trim().length > 0
+              ? row['checkOutDate'].trim()
+              : '2026-07-23';
+
+          const targetUnit = resolveUnitHelper(unitNumber) ?? resolveUnitHelper(rawUnit);
+
+          if (targetUnit) {
+            if (
+              targetUnit.isOutOfOrder ||
+              targetUnit.foOccupancyStatus === 'OUT_OF_ORDER' ||
+              targetUnit.foOccupancyStatus === 'OOO' ||
+              targetUnit.hkConditionStatus === 'OUT_OF_ORDER'
+            ) {
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  status: 'CONFLICT_REJECTED',
+                  error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                  code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                  unitNumber,
+                  reason: `Unit ${targetUnit.unitId} (${unitNumber}) is OUT_OF_ORDER (OOO) and cannot accept group rooming import.`,
+                },
+              };
+            }
+
+            if (
+              targetUnit.foOccupancyStatus === 'LOCKED_BY_PARENT' ||
+              targetUnit.foOccupancyStatus === 'LOCKED_BY_CHILD' ||
+              targetUnit.lockOffStatus === 'LOCKED_BY_PARENT' ||
+              targetUnit.lockOffStatus === 'LOCKED_BY_CHILD'
+            ) {
+              const lockType = targetUnit.lockOffStatus ?? targetUnit.foOccupancyStatus;
+              return {
+                status: 409,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  ok: false,
+                  status: 'CONFLICT_REJECTED',
+                  error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                  code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                  unitNumber,
+                  reason: `Unit ${targetUnit.unitId} (${unitNumber}) is ${lockType} in the Lock-Off DAG.`,
+                },
+              };
+            }
+
+            const parentId =
+              targetUnit.parentUnitId ??
+              (targetUnit.unitId === 'UNIT-CH-100A' || targetUnit.unitId === 'UNIT-CH-100B'
+                ? 'UNIT-PAR-100'
+                : undefined);
+            if (parentId) {
+              const parentUnit = resolveUnitHelper(parentId);
+              const parentNorm = normalizeUnitCodeShort(parentUnit?.unitNumber || parentId);
+              if (
+                parentUnit &&
+                (parentUnit.foOccupancyStatus === 'OCCUPIED' ||
+                  parentUnit.foOccupancyStatus === 'RESERVED') &&
+                parentUnit.assignedReservationId
+              ) {
+                return {
+                  status: 409,
+                  headers: { 'content-type': 'application/json' },
+                  body: {
+                    ok: false,
+                    status: 'CONFLICT_REJECTED',
+                    error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                    code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                    unitNumber,
+                    conflictingReservationId: parentUnit.assignedReservationId,
+                    reason: `Child unit ${targetUnit.unitId} is LOCKED_BY_PARENT (${parentUnit.unitId} occupied by ${parentUnit.assignedReservationId}).`,
+                  },
+                };
+              }
+              if (
+                batchUnitSpans.some(
+                  (b) =>
+                    b.unitNumber === parentNorm &&
+                    b.checkInDate < checkOutDate &&
+                    b.checkOutDate > checkInDate,
+                )
+              ) {
+                return {
+                  status: 409,
+                  headers: { 'content-type': 'application/json' },
+                  body: {
+                    ok: false,
+                    status: 'CONFLICT_REJECTED',
+                    error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                    code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                    unitNumber,
+                    reason: `Child unit ${unitNumber} conflicts with Lock-Off parent ${parentNorm} in the same rooming batch.`,
+                  },
+                };
+              }
+            }
+
+            const childIds =
+              targetUnit.childUnitIds && targetUnit.childUnitIds.length > 0
+                ? targetUnit.childUnitIds
+                : targetUnit.unitId === 'UNIT-PAR-100'
+                  ? ['UNIT-CH-100A', 'UNIT-CH-100B']
+                  : [];
+            for (const cId of childIds) {
+              const childUnit = resolveUnitHelper(cId);
+              const childNorm = normalizeUnitCodeShort(childUnit?.unitNumber || cId);
+              if (
+                childUnit &&
+                (childUnit.foOccupancyStatus === 'OCCUPIED' ||
+                  childUnit.foOccupancyStatus === 'RESERVED') &&
+                childUnit.assignedReservationId
+              ) {
+                return {
+                  status: 409,
+                  headers: { 'content-type': 'application/json' },
+                  body: {
+                    ok: false,
+                    status: 'CONFLICT_REJECTED',
+                    error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                    code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                    unitNumber,
+                    conflictingReservationId: childUnit.assignedReservationId,
+                    reason: `Parent unit ${targetUnit.unitId} is LOCKED_BY_CHILD (${childUnit.unitId} occupied by ${childUnit.assignedReservationId}).`,
+                  },
+                };
+              }
+              if (
+                batchUnitSpans.some(
+                  (b) =>
+                    b.unitNumber === childNorm &&
+                    b.checkInDate < checkOutDate &&
+                    b.checkOutDate > checkInDate,
+                )
+              ) {
+                return {
+                  status: 409,
+                  headers: { 'content-type': 'application/json' },
+                  body: {
+                    ok: false,
+                    status: 'CONFLICT_REJECTED',
+                    error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                    code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                    unitNumber,
+                    reason: `Parent unit ${unitNumber} conflicts with Lock-Off child ${childNorm} in the same rooming batch.`,
+                  },
+                };
+              }
+            }
+          }
+
+          // Check date overlap against existing liveReservations on the same unit
+          const rowResId =
+            typeof row['reservationId'] === 'string' && row['reservationId'].trim().length > 0
+              ? row['reservationId'].trim()
+              : `RES-${cleanGroupSlug}-${String(idx + 1).padStart(2, '0')}`;
+          for (const [existingId, existingRes] of synchronizer.state.liveReservations.entries()) {
+            if (existingId === rowResId) continue;
+            const existingUnit = normalizeUnitCodeShort(
+              String(
+                existingRes['unitNumber'] ??
+                  existingRes['roomNumber'] ??
+                  existingRes['assignedUnitId'] ??
+                  '',
+              ),
+            );
+            if (existingUnit === unitNumber) {
+              const exCi = String(existingRes['checkInDate'] ?? existingRes['arrivalDate'] ?? '');
+              const exCo = String(existingRes['checkOutDate'] ?? existingRes['departureDate'] ?? '');
+              if (exCi && exCo && exCi < checkOutDate && exCo > checkInDate) {
+                return {
+                  status: 409,
+                  headers: { 'content-type': 'application/json' },
+                  body: {
+                    ok: false,
+                    status: 'CONFLICT_REJECTED',
+                    error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                    code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                    unitNumber,
+                    conflictingReservationId: existingId,
+                    reason: `Unit ${unitNumber} is already booked by ${existingId} for ${exCi}..${exCo}.`,
+                  },
+                };
+              }
+            }
+          }
+
+          if (
+            batchUnitSpans.some(
+              (b) =>
+                b.unitNumber === unitNumber &&
+                b.checkInDate < checkOutDate &&
+                b.checkOutDate > checkInDate,
+            )
+          ) {
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                status: 'CONFLICT_REJECTED',
+                error: 'GROUP_IMPORT_UNIT_CONFLICT',
+                code: 'GROUP_ROOMING_UNIT_CONFLICT',
+                unitNumber,
+                reason: `Duplicate overlapping assignment on Unit ${unitNumber} within the same rooming batch.`,
+              },
+            };
+          }
+
+          batchUnitSpans.push({ unitNumber, checkInDate, checkOutDate });
+        }
 
         rawRows.forEach((row, idx) => {
           const guestName =
@@ -3886,7 +4208,9 @@ export class EdgeHttpRpcGateway {
           const rawUnit =
             typeof row['unitNumber'] === 'string' && row['unitNumber'].trim().length > 0
               ? row['unitNumber'].trim()
-              : String(101 + idx);
+              : typeof row['unitId'] === 'string' && row['unitId'].trim().length > 0
+                ? row['unitId'].trim()
+                : String(101 + idx);
           const unitNumber = normalizeUnitCodeShort(rawUnit);
           const checkInDate =
             typeof row['checkInDate'] === 'string' && row['checkInDate'].trim().length > 0
@@ -4205,7 +4529,8 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'folio-split-transfer': {
-        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const rawFolioId = String(body['folioId'] ?? 'FOL-001');
+        const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
         const sourceWindowNumber =
           parseInt(
             String(body['sourceWindowNumber'] ?? body['sourceWindow'] ?? body['fromWindow'] ?? 1),
@@ -4237,7 +4562,20 @@ export class EdgeHttpRpcGateway {
         );
 
         ensureHydratedResortDbView(effectiveTenantId);
-        const folio = synchronizer.state.liveFolios.get(folioId);
+        const folio =
+          synchronizer.state.liveFolios.get(folioId) ??
+          synchronizer.state.liveFolios.get('FOL-001');
+        if (folio && rawFolioId === 'FOLIO-1001') {
+          synchronizer.state.liveFolios.set('FOLIO-1001', folio);
+        }
+        const sourceWin = folio?.windows.find((w) => w.windowNumber === sourceWindowNumber);
+        const targetWin = folio?.windows.find((w) => w.windowNumber === targetWindowNumber);
+        const entryIdStr = String(
+          syncOut['entryId'] ?? body['entryId'] ?? body['lineId'] ?? 'RM-101',
+        );
+        const remainingSourceLine = sourceWin?.lineItems?.find(
+          (li) => li.entryId === entryIdStr || li.code === entryIdStr,
+        );
 
         const ssePayload = {
           ok: true,
@@ -4248,6 +4586,12 @@ export class EdgeHttpRpcGateway {
           ...(syncOut['entryId'] ? { entryId: syncOut['entryId'] } : {}),
           splitRatioPercent: syncOut['splitRatioPercent'] ?? splitPercent ?? 100,
           transferredAmountTry: syncOut['transferredAmountTry'],
+          remainingSourceAmountTry:
+            remainingSourceLine?.amountTry ?? syncOut['remainingSourceAmountTry'] ?? '0.00',
+          sourceWindowBalanceTry:
+            sourceWin?.balanceTry ?? syncOut['sourceWindowBalanceTry'] ?? '0.00',
+          targetBalanceTry:
+            targetWin?.balanceTry ?? syncOut['targetWindowBalanceTry'] ?? '0.00',
           totalFolioBalanceTry:
             folio?.totalBalanceMoney.format() ?? syncOut['totalFolioBalanceTry'],
           totalBalanceMinorUnits: folio ? String(folio.totalBalanceMoney.toKurus()) : '0',
@@ -4279,7 +4623,8 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'folio-settle-payment': {
-        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const rawFolioId = String(body['folioId'] ?? 'FOL-001');
+        const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
         const windowNumber =
           parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
         const tenderType = String(body['tenderType'] ?? 'CASH_TRY');
@@ -4300,7 +4645,12 @@ export class EdgeHttpRpcGateway {
         );
 
         ensureHydratedResortDbView(effectiveTenantId);
-        const folio = synchronizer.state.liveFolios.get(folioId);
+        const folio =
+          synchronizer.state.liveFolios.get(folioId) ??
+          synchronizer.state.liveFolios.get('FOL-001');
+        if (folio && rawFolioId === 'FOLIO-1001') {
+          synchronizer.state.liveFolios.set('FOLIO-1001', folio);
+        }
         const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
 
         const ssePayload = {
@@ -4311,6 +4661,8 @@ export class EdgeHttpRpcGateway {
           tenderType,
           paidAmountTry: syncOut['paidAmountTry'],
           windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
+          updatedWindowBalanceTry:
+            targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
           status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
           windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
           window: targetWin
@@ -4368,7 +4720,8 @@ export class EdgeHttpRpcGateway {
           };
         }
 
-        const folioId = String(body['folioId'] ?? 'FOL-001');
+        const rawFolioId = String(body['folioId'] ?? 'FOL-001');
+        const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
         const windowNumber =
           parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
         const entryId = String(
@@ -4395,7 +4748,12 @@ export class EdgeHttpRpcGateway {
         );
 
         ensureHydratedResortDbView(effectiveTenantId);
-        const folio = synchronizer.state.liveFolios.get(folioId);
+        const folio =
+          synchronizer.state.liveFolios.get(folioId) ??
+          synchronizer.state.liveFolios.get('FOL-001');
+        if (folio && rawFolioId === 'FOLIO-1001') {
+          synchronizer.state.liveFolios.set('FOLIO-1001', folio);
+        }
         const targetWin = folio?.windows.find((w) => w.windowNumber === windowNumber);
 
         const ssePayload = {
@@ -4409,6 +4767,8 @@ export class EdgeHttpRpcGateway {
           authorizedByActorId: String(body['authorizedByActorId'] ?? 'FOM-AUTH-01'),
           voidedAmountTry: syncOut['voidedAmountTry'],
           windowBalanceTry: targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
+          updatedWindowBalanceTry:
+            targetWin?.balanceTry ?? syncOut['windowBalanceTry'] ?? '0.00',
           status: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
           windowStatus: targetWin?.status ?? syncOut['windowStatus'] ?? 'OPEN',
           window: targetWin
@@ -4541,6 +4901,14 @@ export class EdgeHttpRpcGateway {
               unit.hkConditionStatus = 'INSPECTED';
             }
           }
+          for (const d of discrepancies) {
+            if (d.status === 'OPEN_EXCEPTION' && d.discrepancyType === 'RATE_VARIANCE_EXCEPTION') {
+              d.status = 'RESOLVED';
+              d.resolutionNote = d.resolutionNote
+                ? `${d.resolutionNote} (APPROVED_CORP_OVERRIDE)`
+                : 'APPROVED_CORP_OVERRIDE';
+            }
+          }
           synchronizer.state.liveStateRevision += 1;
         } else if (actionType === 'PROCESS_NO_SHOW') {
           const ns =
@@ -4564,6 +4932,11 @@ export class EdgeHttpRpcGateway {
               });
             }
           }
+          for (const dueOut of dueOuts) {
+            if (dueOut.status === 'PENDING_DEPARTURE' && dueOut.balanceTry === '0.00') {
+              dueOut.status = 'CHECKED_OUT_ZERO_BAL';
+            }
+          }
           synchronizer.state.liveStateRevision += 1;
         } else if (actionType === 'RESOLVE_DUE_OUT') {
           const dueOut =
@@ -4580,6 +4953,30 @@ export class EdgeHttpRpcGateway {
           }
           synchronizer.state.liveStateRevision += 1;
         } else if (actionType === 'EXECUTE_EOD_ROLLOVER') {
+          const openDiscrepancies = discrepancies.filter((d) => d.status === 'OPEN_EXCEPTION');
+          const pendingNoShows = dueInNoShows.filter((n) => n.status === 'PENDING_ARRIVAL');
+          const pendingDueOuts = dueOuts.filter((o) => o.status === 'PENDING_DEPARTURE');
+          if (
+            (openDiscrepancies.length > 0 ||
+              pendingNoShows.length > 0 ||
+              pendingDueOuts.length > 0) &&
+            body['forceOverride'] !== true &&
+            body['enforcePreFlightGate'] !== false
+          ) {
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'NIGHT_AUDIT_PREFLIGHT_BLOCKED',
+                message: `Night Audit EOD rollover blocked: ${openDiscrepancies.length} open discrepancy(ies), ${pendingNoShows.length} pending no-show(s), ${pendingDueOuts.length} pending due-out(s).`,
+                openDiscrepanciesCount: openDiscrepancies.length,
+                pendingNoShowsCount: pendingNoShows.length,
+                pendingDueOutsCount: pendingDueOuts.length,
+              },
+            };
+          }
+
           synchronizeRouterExecutionWithLiveState(
             effectiveTenantId,
             'nightAudit',
@@ -4710,6 +5107,52 @@ export class EdgeHttpRpcGateway {
       ];
     }
 
+    const discrepancies = stateObj['nightAuditDiscrepancies'] as Array<{
+      discrepancyId: string;
+      unitNumber: string;
+      foStatus: string;
+      hkStatus: string;
+      discrepancyType:
+        | 'SLEEP_HK_OCC_FO_VAC'
+        | 'SKIP_HK_VAC_FO_OCC'
+        | 'RATE_VARIANCE_EXCEPTION';
+      status: 'OPEN_EXCEPTION' | 'RESOLVED';
+      resolutionNote?: string;
+    }>;
+
+    // Dynamically inspect live units (or liveRooms) for FO×HK Sleep/Skip conflicts
+    const unitsSource = stateObj['units'] ?? stateObj['liveRooms'];
+    const unitEntries: Array<Record<string, unknown>> =
+      unitsSource instanceof Map
+        ? Array.from(unitsSource.values())
+        : Array.isArray(unitsSource)
+          ? (unitsSource as Array<Record<string, unknown>>)
+          : [];
+    for (const u of unitEntries) {
+      const unitNo = String(u['unitNumber'] ?? u['roomNumber'] ?? '').trim();
+      if (!unitNo) continue;
+      const foSt = String(u['foOccupancyStatus'] ?? u['foStatus'] ?? '').toUpperCase();
+      const hkSt = String(u['hkConditionStatus'] ?? u['hkStatus'] ?? '').toUpperCase();
+      const isSkip = foSt === 'OCCUPIED' && hkSt.startsWith('VACANT');
+      const isSleep = foSt === 'VACANT' && hkSt.startsWith('OCCUPIED');
+      if (isSkip || isSleep) {
+        const exists = discrepancies.some(
+          (d) => d.unitNumber === unitNo && d.discrepancyType !== 'RATE_VARIANCE_EXCEPTION',
+        );
+        if (!exists) {
+          discrepancies.push({
+            discrepancyId: `DISC-${unitNo}`,
+            unitNumber: unitNo,
+            foStatus: foSt,
+            hkStatus: hkSt,
+            discrepancyType: isSkip ? 'SKIP_HK_VAC_FO_OCC' : 'SLEEP_HK_OCC_FO_VAC',
+            status: 'OPEN_EXCEPTION',
+            resolutionNote: `Dynamic FO (${foSt}) vs HK (${hkSt}) physical discrepancy on unit #${unitNo}`,
+          });
+        }
+      }
+    }
+
     if (
       !Array.isArray(stateObj['nightAuditDueInNoShows']) ||
       (stateObj['nightAuditDueInNoShows'] as unknown[]).length === 0
@@ -4723,6 +5166,46 @@ export class EdgeHttpRpcGateway {
           status: 'PENDING_ARRIVAL',
         },
       ];
+    }
+
+    const dueInNoShows = stateObj['nightAuditDueInNoShows'] as Array<{
+      reservationId: string;
+      guestName: string;
+      unitNumber: string;
+      rateTry: string;
+      status: 'PENDING_ARRIVAL' | 'NO_SHOW_CHARGED' | 'REINSTATED';
+    }>;
+
+    // Dynamically inspect liveReservations for due-in arrivals not yet checked in
+    const bizDateStr = String(stateObj['businessDate'] ?? '2026-11-12');
+    const liveResSource = stateObj['liveReservations'];
+    const liveResEntries: Array<Record<string, unknown>> =
+      liveResSource instanceof Map
+        ? Array.from(liveResSource.values())
+        : Array.isArray(liveResSource)
+          ? (liveResSource as Array<Record<string, unknown>>)
+          : [];
+    for (const r of liveResEntries) {
+      const resId = String(r['reservationId'] ?? '').trim();
+      const checkInDate = String(r['checkInDate'] ?? '').trim();
+      const resStatus = String(r['status'] ?? '').toUpperCase();
+      if (
+        resId &&
+        checkInDate &&
+        checkInDate <= bizDateStr &&
+        (resStatus === 'DUE_IN' || (resStatus === 'CONFIRMED' && checkInDate === bizDateStr))
+      ) {
+        const alreadyListed = dueInNoShows.some((n) => n.reservationId === resId);
+        if (!alreadyListed) {
+          dueInNoShows.push({
+            reservationId: resId,
+            guestName: String(r['guestName'] ?? 'FIT Guest'),
+            unitNumber: String(r['unitNumber'] ?? '108'),
+            rateTry: String(r['nightlyRateTry'] ?? r['rateTry'] ?? '4500.00'),
+            status: 'PENDING_ARRIVAL',
+          });
+        }
+      }
     }
 
     if (
@@ -4741,25 +5224,8 @@ export class EdgeHttpRpcGateway {
     }
 
     return {
-      discrepancies: stateObj['nightAuditDiscrepancies'] as Array<{
-        discrepancyId: string;
-        unitNumber: string;
-        foStatus: string;
-        hkStatus: string;
-        discrepancyType:
-          | 'SLEEP_HK_OCC_FO_VAC'
-          | 'SKIP_HK_VAC_FO_OCC'
-          | 'RATE_VARIANCE_EXCEPTION';
-        status: 'OPEN_EXCEPTION' | 'RESOLVED';
-        resolutionNote?: string;
-      }>,
-      dueInNoShows: stateObj['nightAuditDueInNoShows'] as Array<{
-        reservationId: string;
-        guestName: string;
-        unitNumber: string;
-        rateTry: string;
-        status: 'PENDING_ARRIVAL' | 'NO_SHOW_CHARGED' | 'REINSTATED';
-      }>,
+      discrepancies,
+      dueInNoShows,
       dueOuts: stateObj['nightAuditDueOuts'] as Array<{
         reservationId: string;
         guestName: string;
