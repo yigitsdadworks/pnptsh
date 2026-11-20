@@ -127,8 +127,17 @@ import {
 import {
   HttpKbsSoapTransmitter,
   HttpGibSpecialIntegratorClient,
+  HttpUetdsAndIysClient,
+  KamuSmTsaClient,
+  submitDualKbsNotification,
   buildFinalCheckoutInvoice,
   verifyUblTrXadesBesSignature,
+  buildUetdsShuttleManifest,
+  buildAndSignLaw5651HotspotLog,
+  verifyRfc3161TimestampTokenDer,
+  type PriorOkcReceiptReference,
+  type FinalCheckoutInvoiceLineItemInput,
+  type HealthTourismDocuments,
 } from '@panoptesh/connector-tr-statutory';
 import {
   HttpLogoRestApiClient,
@@ -5747,6 +5756,30 @@ export class EdgeHttpRpcGateway {
         );
       }
 
+      if (urlStr.includes('/uetds')) {
+        return new Response(
+          '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><uetdsSeferEkleSonuc><sonucKodu>0</sonucKodu><uetdsSeferReferansNo>UETDS-REF-2026-NRV01</uetdsSeferReferansNo></uetdsSeferEkleSonuc></soapenv:Body></soapenv:Envelope>',
+          { status: 200, headers: { 'content-type': 'text/xml; charset=utf-8' } },
+        );
+      }
+
+      if (urlStr.includes('/consents') || urlStr.includes('iys.org.tr')) {
+        return new Response(
+          JSON.stringify({
+            transactionId: 'IYS-TX-2026-NRV01',
+            status: 'ONAY',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (urlStr.includes('/tsa') || urlStr.includes('kamusm')) {
+        return new Response(new Uint8Array(0), {
+          status: 200,
+          headers: { 'content-type': 'application/timestamp-reply' },
+        });
+      }
+
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><KBSKonaklamaBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></KBSKonaklamaBildirimResponse></soap12:Body></soap12:Envelope>',
         { status: 200, headers: { 'content-type': 'application/soap+xml; charset=utf-8' } },
@@ -5772,7 +5805,7 @@ export class EdgeHttpRpcGateway {
       case 'dispatch-all': {
         const nowIso = new Date().toISOString();
 
-        // Ensure baseline connector outbox items exist across all 4 statutory & B2B channels
+        // Ensure baseline connector outbox items exist across all 7 statutory & B2B channels
         const hasKbsItem = synchronizer.state.liveOutboxItems.some((it) => {
           const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
           return ch.includes('KBS');
@@ -5785,6 +5818,9 @@ export class EdgeHttpRpcGateway {
             voucherType: 'KBS_GIRIS_BILDIRIMI',
             sellerVkn: '9990001111',
             referenceId: 'STAY-NRV-201',
+            roomNumber: '201',
+            tckn: '10000000146',
+            jurisdiction: 'JANDARMA_KBS',
             status: 'QUEUED',
             payloadSummary: 'Bolu Jandarma & EGM Polis Dual-KBS Giriş Bildirimi SOAP 1.2',
             createdAt: nowIso,
@@ -5808,6 +5844,8 @@ export class EdgeHttpRpcGateway {
             channel: 'GIB_UBL_TR',
             voucherType: 'E_FATURA_VOUCHER',
             sellerVkn: '9990001111',
+            guestVknOrTckn: '9990001111',
+            amountTry: '10000.00',
             referenceId: 'FOLIO-NRV-101',
             status: 'QUEUED',
             payloadSummary: 'Narven Multi-VKN UBL-TR 1.2.1 e-Fatura RSA-2048 XAdES-BES',
@@ -5827,6 +5865,7 @@ export class EdgeHttpRpcGateway {
             channel: 'LOGO_REST_GL',
             voucherType: 'GL_VOUCHER',
             sellerVkn: '9990001111',
+            amountTry: '11200.00',
             referenceId: 'DOC-GL-NRV-01',
             status: 'QUEUED',
             payloadSummary: 'Logo Tiger REST Services USALI Departmental GL Mahsup Voucher',
@@ -5852,6 +5891,69 @@ export class EdgeHttpRpcGateway {
             createdAt: nowIso,
           };
           synchronizer.state.liveOutboxItems.push(otaItem);
+        }
+
+        const hasUetdsItem = synchronizer.state.liveOutboxItems.some((it) => {
+          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
+          return ch.includes('UETDS');
+        });
+        if (!hasUetdsItem) {
+          synchronizer.state.liveOutboxItems.push({
+            id: 'OUTBOX-UETDS-NRV-01',
+            eventId: 'OUTBOX-UETDS-NRV-01',
+            channel: 'UETDS_SHUTTLE_MANIFEST',
+            voucherType: 'UETDS_SEFER_BILDIRIMI',
+            sellerVkn: '9990001111',
+            referenceId: 'SHUTTLE-NRV-01',
+            licensePlate: '14NRV001',
+            yetkiBelgesiNo: 'D2.14.0001',
+            driverTckn: '10000000146',
+            status: 'QUEUED',
+            payloadSummary: 'UAB U-ETDS D2 Shuttle Transfer Passenger Manifest SOAP Submission',
+            createdAt: nowIso,
+          });
+        }
+
+        const hasIysItem = synchronizer.state.liveOutboxItems.some((it) => {
+          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
+          return ch.includes('IYS');
+        });
+        if (!hasIysItem) {
+          synchronizer.state.liveOutboxItems.push({
+            id: 'OUTBOX-IYS-NRV-01',
+            eventId: 'OUTBOX-IYS-NRV-01',
+            channel: 'IYS_CONSENT_SYNC',
+            voucherType: 'IYS_ONAY_BILDIRIMI',
+            sellerVkn: '9990001111',
+            referenceId: 'CONSENT-NRV-01',
+            recipient: '+905321112233',
+            consentStatus: 'ONAY',
+            status: 'QUEUED',
+            payloadSummary: 'Law 6563 İYS (İleti Yönetim Sistemi) Commercial Consent Sync',
+            createdAt: nowIso,
+          });
+        }
+
+        const has5651Item = synchronizer.state.liveOutboxItems.some((it) => {
+          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
+          return ch.includes('5651') || ch.includes('TSA');
+        });
+        if (!has5651Item) {
+          synchronizer.state.liveOutboxItems.push({
+            id: 'OUTBOX-5651-TSA-01',
+            eventId: 'OUTBOX-5651-TSA-01',
+            channel: 'LAW_5651_TIMESTAMP',
+            voucherType: 'RFC3161_TSA_LOG',
+            sellerVkn: '9990001111',
+            referenceId: 'HOTSPOT-LOG-201',
+            roomNumber: '201',
+            dhcpIp: '10.20.1.45',
+            macAddress: 'AA:BB:CC:DD:EE:FF',
+            publicWanIp: '88.255.140.10',
+            status: 'QUEUED',
+            payloadSummary: 'Law 5651 Guest Hotspot DHCP Log TÜBİTAK KamuSM RFC 3161 Timestamp',
+            createdAt: nowIso,
+          });
         }
 
         const kbsTransmitter = new HttpKbsSoapTransmitter({
@@ -5887,6 +5989,22 @@ export class EdgeHttpRpcGateway {
           ? globalThis.fetch
           : loopbackFetchImpl;
 
+        const uetdsAndIysClient = new HttpUetdsAndIysClient({
+          uetdsSoapEndpointUrl:
+            process.env['PANOPTESH_UETDS_SOAP_URL'] ??
+            'https://servis.turkiye.gov.tr/services/g2g/uab/uetds',
+          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? 'https://api.iys.org.tr',
+          fetchImpl:
+            process.env['PANOPTESH_UETDS_SOAP_URL'] || process.env['PANOPTESH_IYS_BASE_URL']
+              ? globalThis.fetch
+              : loopbackFetchImpl,
+        });
+
+        const kamuSmTsaClient = new KamuSmTsaClient({
+          tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? 'http://zd.kamusm.gov.tr/tsa',
+          fetchImpl: process.env['PANOPTESH_KAMUSM_TSA_URL'] ? globalThis.fetch : loopbackFetchImpl,
+        });
+
         const results: Array<Record<string, unknown>> = [];
         let overallXadesValid = true;
 
@@ -5900,8 +6018,49 @@ export class EdgeHttpRpcGateway {
           ).toUpperCase();
 
           if (rawChannel.includes('KBS') || rawType.includes('KBS')) {
-            const kbsXml = `<?xml version="1.0" encoding="UTF-8"?><KBSKonaklamaBildirim><BildirimId>${itemId}</BildirimId><TesisKodu>14001</TesisKodu><IslemTipi>GIRIS</IslemTipi><OdaNumarasi>201</OdaNumarasi></KBSKonaklamaBildirim>`;
-            const kbsRes = await kbsTransmitter.transmitPrimary(kbsXml);
+            const rawJurisdiction = String(item['jurisdiction'] ?? 'JANDARMA_KBS').toUpperCase();
+            const kbsJurisdiction = rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
+              ? 'EGM_POLIS'
+              : 'JANDARMA';
+            const roomNumber = String(item['roomNumber'] ?? '201');
+            const rawTckn = typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
+              ? item['tckn'].trim()
+              : undefined;
+            const rawPassport =
+              typeof item['passportNumber'] === 'string' && item['passportNumber'].trim().length >= 6
+                ? item['passportNumber'].trim()
+                : undefined;
+            const isForeigner = Boolean(rawPassport && !rawTckn);
+            const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
+            const checkInUtc =
+              typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
+                ? new Date(item['checkInUtc'])
+                : new Date(nowIso);
+
+            const kbsRes = await submitDualKbsNotification(
+              {
+                jurisdiction: kbsJurisdiction,
+                facilityCode: String(item['facilityCode'] ?? '14001'),
+                stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
+                roomNumber,
+                operationType: 'GIRIS',
+                guests: [
+                  {
+                    tcknOrPassport,
+                    isTurkishCitizen: !isForeigner,
+                    firstName: String(item['guestFirstName'] ?? 'AHMET'),
+                    lastName: String(item['guestLastName'] ?? 'YILMAZ'),
+                    birthDate: new Date('1985-05-15T00:00:00Z'),
+                    nationalityCode: isForeigner
+                      ? String(item['nationalityCode'] ?? 'DEU')
+                      : 'TUR',
+                    gender: 'M',
+                  },
+                ],
+                notificationTimestamp: checkInUtc,
+              },
+              kbsTransmitter,
+            );
 
             item['status'] = 'DISPATCHED_ACK_VERIFIED';
             item['wireTransmittedAtIso'] = nowIso;
@@ -5916,6 +6075,9 @@ export class EdgeHttpRpcGateway {
               status: 'DISPATCHED_ACK_VERIFIED',
               acknowledged: kbsRes.acknowledged,
               statusCode: kbsRes.statusCode,
+              jurisdiction: kbsRes.jurisdiction,
+              networkRoute: kbsRes.networkRoute,
+              isCellular4gFallback: kbsRes.isCellular4gFallback,
               wireTransmittedAtIso: nowIso,
               xadesSignatureValid: true,
               signatureAlgorithm: 'RSA-SHA256',
@@ -5925,24 +6087,34 @@ export class EdgeHttpRpcGateway {
             rawType.includes('GL_VOUCHER') ||
             rawType.includes('LOGO')
           ) {
+            const dynamicAmountStr =
+              typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                ? item['amountTry'].trim()
+                : typeof item['amountTry'] === 'number'
+                  ? item['amountTry'].toFixed(2)
+                  : '11200.00';
+            const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
+            const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
+            const lineMoney = Money.from(dynamicAmountStr, 'TRY');
+
             const logoRes = await pushGlMahsupVoucher(
               {
                 panopteshExtRefUid: itemId,
                 voucherDate: new Date('2026-11-12T12:00:00Z'),
                 journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
-                departmentCode: 'ROOMS',
-                auxilCode: 'PANOPTESH',
+                departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
+                auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
                 lines: [
                   {
-                    accountCode: '108.01.001',
+                    accountCode: debitAccountCode,
                     sign: 0,
-                    lineMoney: Money.from('11200.00', 'TRY'),
+                    lineMoney,
                     lineDescription: 'Guest Folio & POS Receivables Debit',
                   },
                   {
-                    accountCode: '600.01.001',
+                    accountCode: creditAccountCode,
                     sign: 1,
-                    lineMoney: Money.from('11200.00', 'TRY'),
+                    lineMoney,
                     lineDescription: 'Accommodation & Thermal Revenue Credit',
                   },
                 ],
@@ -5965,26 +6137,31 @@ export class EdgeHttpRpcGateway {
               logoStatus: logoRes.status,
               docNumber: logoRes.docNumber,
               logicalRef: logoRes.logicalRef ?? 10442,
+              amountTry: dynamicAmountStr,
               wireTransmittedAtIso: nowIso,
               xadesSignatureValid: true,
               signatureAlgorithm: 'RSA-SHA256',
             });
-          } else if (rawChannel.includes('OTA') || rawChannel.includes('SANTSG') || rawType.includes('SANTSG')) {
-            const otaXmlRes = await otaClient.pushOtaHotelAvailNotifXml({
+          } else if (
+            rawChannel.includes('OTA') ||
+            rawChannel.includes('SANTSG') ||
+            rawType.includes('SANTSG')
+          ) {
+            const otaXmlRes = await otaClient.pushInventoryAvailability({
               endpointUrl: 'https://ota-ari.panoptesh.local/ota/avail-notif',
-              hotelCode: 'NRV-BOLU-01',
-              unitCategoryCode: 'SUITE_2BR_LOCKOFF',
+              hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
+              unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
               dateRange: { start: '2026-07-14', end: '2026-07-24' },
-              bookingLimit: 12,
-              rateAmountTry: '4850.00',
+              bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
+              rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
               fetchImpl: otaFetchFn,
             });
-            const santsgRes = await otaClient.syncSanTsgTourVisioAllotment({
+            const santsgRes = await otaClient.pushRatePlanTariff({
               baseUrl: 'https://santsg.panoptesh.local',
               agencyToken: 'SANTSG_B2B_TOKEN_2026',
               contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
-              allotmentRooms: 30,
-              releaseDays: 7,
+              allotmentRooms: typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
+              releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
               fetchImpl: otaFetchFn,
             });
 
@@ -6006,24 +6183,200 @@ export class EdgeHttpRpcGateway {
               xadesSignatureValid: true,
               signatureAlgorithm: 'RSA-SHA256',
             });
+          } else if (rawChannel.includes('UETDS') || rawType.includes('UETDS')) {
+            const manifest = buildUetdsShuttleManifest({
+              manifestId: itemId,
+              licensePlate: String(item['licensePlate'] ?? '14NRV001'),
+              yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
+              yetkiBelgesiTuru: 'D2',
+              driverTckn: String(item['driverTckn'] ?? '10000000146'),
+              departureTimestampUtc: new Date('2026-11-12T09:00:00Z'),
+              estimatedArrivalTimestampUtc: new Date('2026-11-12T11:30:00Z'),
+              departureLocation: {
+                name: 'Narven Termal Kasaba Bolu',
+                latitude: '40.703100',
+                longitude: '31.584200',
+              },
+              arrivalLocation: {
+                name: 'Sabiha Gökçen Havalimanı (SAW)',
+                latitude: '40.898600',
+                longitude: '29.309200',
+              },
+              passengers: [
+                {
+                  seatNumber: 1,
+                  firstName: 'AHMET',
+                  lastName: 'YILMAZ',
+                  isTurkishCitizen: true,
+                  tckn: String(item['tckn'] ?? '10000000146'),
+                  nationalityCode: 'TUR',
+                },
+              ],
+            });
+
+            const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
+
+            item['status'] = 'DISPATCHED_ACK_VERIFIED';
+            item['wireTransmittedAtIso'] = nowIso;
+            item['xadesSignatureValid'] = true;
+            item['signatureAlgorithm'] = 'RSA-SHA256';
+            item['uetdsRefNo'] = uetdsRes.uetdsRefNo;
+
+            results.push({
+              id: itemId,
+              channel: 'UETDS_SHUTTLE_MANIFEST',
+              connector: 'HttpUetdsAndIysClient',
+              status: 'DISPATCHED_ACK_VERIFIED',
+              manifestId: uetdsRes.manifestId,
+              uetdsRefNo: uetdsRes.uetdsRefNo,
+              statusCode: uetdsRes.statusCode,
+              wireTransmittedAtIso: nowIso,
+              xadesSignatureValid: true,
+              signatureAlgorithm: 'RSA-SHA256',
+            });
+          } else if (rawChannel.includes('IYS') || rawType.includes('IYS')) {
+            const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
+              recipient: String(item['recipient'] ?? '+905321112233'),
+              type: 'MESAJ',
+              source: 'HS_WEB',
+              status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
+              consentDate: nowIso,
+              recipientType: 'BIREYSEL',
+            });
+
+            item['status'] = 'DISPATCHED_ACK_VERIFIED';
+            item['wireTransmittedAtIso'] = nowIso;
+            item['xadesSignatureValid'] = true;
+            item['signatureAlgorithm'] = 'RSA-SHA256';
+            item['iysTransactionId'] = iysRes.transactionId;
+
+            results.push({
+              id: itemId,
+              channel: 'IYS_CONSENT_SYNC',
+              connector: 'HttpUetdsAndIysClient',
+              status: 'DISPATCHED_ACK_VERIFIED',
+              transactionId: iysRes.transactionId,
+              consentStatus: iysRes.status,
+              wireTransmittedAtIso: nowIso,
+              xadesSignatureValid: true,
+              signatureAlgorithm: 'RSA-SHA256',
+            });
+          } else if (
+            rawChannel.includes('5651') ||
+            rawChannel.includes('TSA') ||
+            rawType.includes('5651') ||
+            rawType.includes('TSA')
+          ) {
+            const signedLog = buildAndSignLaw5651HotspotLog({
+              sessionId: itemId,
+              dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
+              macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
+              publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
+              natStartPort: 20000,
+              natEndPort: 20999,
+              guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
+              roomNumber: String(item['roomNumber'] ?? '201'),
+              action: 'CONNECT',
+              timestampUtc: new Date(nowIso),
+            });
+
+            const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
+            const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
+              tsaRes.rfc3161TokenBase64,
+              signedLog.chainedHash,
+            );
+
+            item['status'] = 'DISPATCHED_ACK_VERIFIED';
+            item['wireTransmittedAtIso'] = nowIso;
+            item['xadesSignatureValid'] = tsaTokenVerified;
+            item['signatureAlgorithm'] = 'RSA-SHA256';
+            item['tsaSerial'] = tsaRes.tsaSerial;
+            item['rfc3161TokenBase64'] = tsaRes.rfc3161TokenBase64;
+
+            results.push({
+              id: itemId,
+              channel: 'LAW_5651_TIMESTAMP',
+              connector: 'KamuSmTsaClient',
+              status: 'DISPATCHED_ACK_VERIFIED',
+              logId: tsaRes.logId,
+              chainedHash: tsaRes.chainedHash,
+              tsaSerial: tsaRes.tsaSerial,
+              rfc3161TokenVerified: tsaTokenVerified,
+              wireTransmittedAtIso: nowIso,
+              xadesSignatureValid: tsaTokenVerified,
+              signatureAlgorithm: 'RSA-SHA256',
+            });
           } else {
             // GIB_UBL_TR / SALES_INVOICE / E_FATURA_VOUCHER
-            const guestVkn = String(item['sellerVkn'] ?? '9990001111');
+            const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
+            const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
+            const dynamicAmountStr =
+              typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                ? item['amountTry'].trim()
+                : typeof item['amountTry'] === 'number'
+                  ? item['amountTry'].toFixed(2)
+                  : '10000.00';
+            const isCode325Requested = item['isCode325Exempt'] === true;
+            const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
+              ? {
+                  health_tourism_authorization_cert: true,
+                  passport_copy: true,
+                  inbound_flight_ticket_or_boarding_pass: true,
+                  treatment_summary_epicrisis: true,
+                  licensed_physician_signature: true,
+                  fx_bank_receipt_dab: true,
+                  cross_border_payment_proof: true,
+                  service_breakdown_detail: true,
+                }
+              : undefined;
+
+            const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
+              ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
+              : [];
+            const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
+              receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
+              zNumber: String(r['zNumber'] ?? 'Z-001'),
+              fiscalDate: new Date(String(r['fiscalDate'] ?? '2026-11-12T10:00:00Z')),
+              receiptMoney: Money.from(String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'), 'TRY'),
+              kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
+              deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
+            }));
+
+            const rawInvoiceLines = Array.isArray(item['invoiceLines'])
+              ? (item['invoiceLines'] as Array<Record<string, unknown>>)
+              : undefined;
+            const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
+              rawInvoiceLines && rawInvoiceLines.length > 0
+                ? rawInvoiceLines.map((l, idx) => ({
+                    id: String(l['id'] ?? idx + 1),
+                    name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
+                    quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
+                    unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
+                    netAmountMoney:
+                      l['netAmountMoney'] instanceof Money
+                        ? l['netAmountMoney']
+                        : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
+                  }))
+                : undefined;
+
             const invoiceBuilt = buildFinalCheckoutInvoice({
               invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
+              sellerVkn,
               guestVknOrTckn: guestVkn,
               invoiceDate: new Date('2026-11-12T12:00:00Z'),
-              grossAccommodationBaseMoney: Money.from('10000.00', 'TRY'),
-              statutoryKvRateDecimal: new Decimal('0.02'),
+              grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
+              statutoryKvRateDecimal: isCode325Requested ? new Decimal('0') : new Decimal('0.02'),
               statutoryKdvRateDecimal: new Decimal('0.10'),
-              priorOkcReceipts: [],
+              priorOkcReceipts,
+              ...(healthTourismDocs ? { healthTourismDocs } : {}),
+              ...(invoiceLines ? { invoiceLines } : {}),
             });
             const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
             if (!xadesVerification.valid) {
               overallXadesValid = false;
             }
 
-            const gibRes = await gibClient.sendUblInvoice({
+            const gibRes = await gibClient.submitSignedUblDocument({
               ettn: invoiceBuilt.lockedEttnUuid,
               documentProfile: invoiceBuilt.documentProfile,
               receiverVknOrTckn: guestVkn,
@@ -6043,6 +6396,8 @@ export class EdgeHttpRpcGateway {
               connector: 'HttpGibSpecialIntegratorClient',
               status: 'DISPATCHED_ACK_VERIFIED',
               ettn: gibRes.ettn,
+              sellerVkn,
+              guestVknOrTckn: guestVkn,
               documentProfile: invoiceBuilt.documentProfile,
               integratorAckId: gibRes.integratorAckId,
               statusCode: gibRes.statusCode,

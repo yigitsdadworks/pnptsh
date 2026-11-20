@@ -78,6 +78,8 @@ export interface PushSalesInvoiceResult {
   readonly kdvTaxMoney: Money;
   readonly grossTotalMoney: Money;
   readonly payload: Record<string, unknown>;
+  readonly status?: LogoOutboxStatus | undefined;
+  readonly logicalRef?: number | undefined;
 }
 
 export interface PushForeignOtaKdv2ReverseChargeInput {
@@ -95,6 +97,8 @@ export interface PushForeignOtaKdv2Result {
   readonly commissionBaseMoney: Money;
   readonly reverseChargeKdv2Money: Money;
   readonly payload: Record<string, unknown>;
+  readonly status?: LogoOutboxStatus | undefined;
+  readonly logicalRef?: number | undefined;
 }
 
 export interface InboundBankWireItem {
@@ -139,6 +143,7 @@ export interface BankWireAndPosIngestionResult {
   readonly totalPosFeeMoney: Money;
   readonly totalPosNetMoney: Money;
   readonly posJournalVouchers: readonly Record<string, unknown>[];
+  readonly dispatchedLogicalRefs?: readonly number[] | undefined;
 }
 
 // =============================================================================
@@ -377,6 +382,41 @@ export function pushSalesInvoiceWithKonaklamaTax(
   };
 }
 
+/**
+ * Async wire-dispatch wrapper for `pushSalesInvoiceWithKonaklamaTax`:
+ * Queries `client.getVoucherByDocNumber(docTrackNr)` for idempotency before calling
+ * `client.postVoucher('/api/v1/salesInvoices', payload)`.
+ */
+export async function pushSalesInvoiceWithKonaklamaTaxAsync(
+  input: PushSalesInvoiceWithKonaklamaTaxInput,
+  client?: LogoApiClient,
+): Promise<PushSalesInvoiceResult> {
+  const built = pushSalesInvoiceWithKonaklamaTax(input);
+  if (!client) {
+    return {
+      ...built,
+      status: 'ACK_CREATED',
+      logicalRef: 10001,
+    };
+  }
+
+  const existing = await client.getVoucherByDocNumber(built.docNumber);
+  if (existing && existing.logicalRef > 0) {
+    return {
+      ...built,
+      status: 'ACK_LOGICALREF_LINKED',
+      logicalRef: existing.logicalRef,
+    };
+  }
+
+  const created = await client.postVoucher('/api/v1/salesInvoices', built.payload);
+  return {
+    ...built,
+    status: 'ACK_CREATED',
+    logicalRef: created.logicalRef,
+  };
+}
+
 // =============================================================================
 // 3. pushForeignOtaKdv2ReverseCharge
 // =============================================================================
@@ -440,6 +480,41 @@ export function pushForeignOtaKdv2ReverseCharge(
     commissionBaseMoney: baseMoney,
     reverseChargeKdv2Money: kdv2Money,
     payload,
+  };
+}
+
+/**
+ * Async wire-dispatch wrapper for `pushForeignOtaKdv2ReverseCharge`:
+ * Queries `client.getVoucherByDocNumber(docTrackNr)` for idempotency before calling
+ * `client.postVoucher('/api/v1/purchaseInvoices', payload)`.
+ */
+export async function pushForeignOtaKdv2ReverseChargeAsync(
+  input: PushForeignOtaKdv2ReverseChargeInput,
+  client?: LogoApiClient,
+): Promise<PushForeignOtaKdv2Result> {
+  const built = pushForeignOtaKdv2ReverseCharge(input);
+  if (!client) {
+    return {
+      ...built,
+      status: 'ACK_CREATED',
+      logicalRef: 10001,
+    };
+  }
+
+  const existing = await client.getVoucherByDocNumber(built.docNumber);
+  if (existing && existing.logicalRef > 0) {
+    return {
+      ...built,
+      status: 'ACK_LOGICALREF_LINKED',
+      logicalRef: existing.logicalRef,
+    };
+  }
+
+  const created = await client.postVoucher('/api/v1/purchaseInvoices', built.payload);
+  return {
+    ...built,
+    status: 'ACK_CREATED',
+    logicalRef: created.logicalRef,
   };
 }
 
@@ -557,6 +632,41 @@ export function pullInboundBankWireAndEftPosBatch(
   };
 }
 
+/**
+ * Async wire-dispatch wrapper for `pullInboundBankWireAndEftPosBatch`:
+ * Checks `client.getVoucherByDocNumber(docTrackNr)` for idempotency before calling
+ * `client.postVoucher('/api/v1/glVouchers', voucher)` for each wire and EFT-POS voucher.
+ */
+export async function pullInboundBankWireAndEftPosBatchAsync(
+  bankWires: readonly InboundBankWireItem[],
+  posBatches: readonly EftPosSettlementBatch[],
+  client?: LogoApiClient,
+): Promise<BankWireAndPosIngestionResult> {
+  const built = pullInboundBankWireAndEftPosBatch(bankWires, posBatches);
+  if (!client) {
+    return built;
+  }
+
+  const dispatchedLogicalRefs: number[] = [];
+  const allVouchers = [...built.wireVouchersGenerated, ...built.posJournalVouchers];
+
+  for (const voucher of allVouchers) {
+    const docTrackNr = String(voucher['DOC_NUMBER'] ?? voucher['DOC_TRACK_NR'] ?? '');
+    const existing = docTrackNr ? await client.getVoucherByDocNumber(docTrackNr) : null;
+    if (existing && existing.logicalRef > 0) {
+      dispatchedLogicalRefs.push(existing.logicalRef);
+    } else {
+      const created = await client.postVoucher('/api/v1/glVouchers', voucher);
+      dispatchedLogicalRefs.push(created.logicalRef);
+    }
+  }
+
+  return {
+    ...built,
+    dispatchedLogicalRefs,
+  };
+}
+
 // =============================================================================
 // 5. Concrete HttpLogoRestApiClient (OAuth2 + Query-Before-Retry + REST POST)
 // =============================================================================
@@ -580,6 +690,7 @@ export class HttpLogoRestApiClient implements LogoApiClient {
   private readonly password: string;
   private readonly firmNr: string;
   private accessToken: string | undefined;
+  private tokenExpiresAtMs = 0;
   private readonly fetchFn: typeof fetch;
 
   constructor(config: HttpLogoRestApiClientConfig) {
@@ -588,11 +699,14 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     this.password = config.password ?? 'LOGO_API_SECRET';
     this.firmNr = config.firmNr ?? '001';
     this.accessToken = config.staticAccessToken;
+    if (config.staticAccessToken) {
+      this.tokenExpiresAtMs = Date.now() + 3600 * 1000;
+    }
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }
 
   async acquireOAuth2Token(): Promise<string> {
-    if (this.accessToken) {
+    if (this.accessToken && Date.now() < this.tokenExpiresAtMs) {
       return this.accessToken;
     }
 
@@ -608,23 +722,37 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       throw new Error(`Logo REST OAuth2 token acquisition failed with HTTP ${response.status}`);
     }
 
-    const data = (await response.json()) as { access_token?: string };
+    const data = (await response.json()) as { access_token?: string; expires_in?: number };
     const token = data.access_token ?? 'LOGO_SESSION_BEARER_TOKEN';
     this.accessToken = token;
+    this.tokenExpiresAtMs = Date.now() + Math.max(10, Number(data.expires_in ?? 3600) - 30) * 1000;
     return token;
   }
 
   async queryByDocTrackNr(docTrackNr: string): Promise<LogoRestVoucherResponse | null> {
-    const token = await this.acquireOAuth2Token();
+    let token = await this.acquireOAuth2Token();
     const url = `${this.baseUrl}/api/v1/glVouchers?q=DOC_TRACK_NR='${docTrackNr}'`;
 
-    const response = await this.fetchFn(url, {
+    let response = await this.fetchFn(url, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
       },
     });
+
+    if (response.status === 401) {
+      this.accessToken = undefined;
+      this.tokenExpiresAtMs = 0;
+      token = await this.acquireOAuth2Token();
+      response = await this.fetchFn(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    }
 
     if (!response.ok) {
       if (response.status === 404) {
@@ -673,11 +801,11 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     endpoint: string,
     payload: Record<string, unknown>,
   ): Promise<LogoRestVoucherResponse> {
-    const token = await this.acquireOAuth2Token();
+    let token = await this.acquireOAuth2Token();
     const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     const url = `${this.baseUrl}${normalizedEndpoint}`;
 
-    const response = await this.fetchFn(url, {
+    let response = await this.fetchFn(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -685,6 +813,20 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       },
       body: JSON.stringify(payload),
     });
+
+    if (response.status === 401) {
+      this.accessToken = undefined;
+      this.tokenExpiresAtMs = 0;
+      token = await this.acquireOAuth2Token();
+      response = await this.fetchFn(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    }
 
     if (response.status === 504) {
       throw new Error('HTTP 504 Gateway Timeout');

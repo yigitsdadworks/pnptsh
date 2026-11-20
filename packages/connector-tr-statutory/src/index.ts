@@ -374,9 +374,21 @@ export interface PriorOkcReceiptReference {
   readonly deviceSerial: string;
 }
 
+export interface FinalCheckoutInvoiceLineItemInput {
+  readonly id: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly unitCode?: string | undefined;
+  readonly netAmountMoney: Money;
+}
+
 export interface FinalCheckoutInvoiceInput {
   readonly invoiceRef: string;
   readonly guestVknOrTckn: string;
+  readonly sellerVkn?: string | undefined;
+  readonly sellerPartyName?: string | undefined;
+  readonly customerPartyName?: string | undefined;
+  readonly invoiceLines?: ReadonlyArray<FinalCheckoutInvoiceLineItemInput> | undefined;
   readonly existingEttnUuid?: string | undefined;
   readonly invoiceDate: Date;
   readonly grossAccommodationBaseMoney: Money;
@@ -547,16 +559,109 @@ function encodeAsn1DerUtcTime(str: string): Buffer {
   return Buffer.concat([Buffer.from([0x17]), encodeAsn1DerLength(b.length), b]);
 }
 
+function readAsn1DerElement(
+  buf: Buffer,
+  offset: number,
+): { readonly tag: number; readonly headerLen: number; readonly contentLen: number; readonly totalLen: number } | null {
+  if (offset >= buf.length) return null;
+  const tag = buf[offset]!;
+  if (offset + 1 >= buf.length) return null;
+  const firstLenByte = buf[offset + 1]!;
+  if ((firstLenByte & 0x80) === 0) {
+    const contentLen = firstLenByte;
+    const headerLen = 2;
+    const totalLen = headerLen + contentLen;
+    return offset + totalLen <= buf.length ? { tag, headerLen, contentLen, totalLen } : null;
+  }
+  const numLenBytes = firstLenByte & 0x7f;
+  if (numLenBytes === 0 || numLenBytes > 4 || offset + 2 + numLenBytes > buf.length) {
+    return null;
+  }
+  let contentLen = 0;
+  for (let i = 0; i < numLenBytes; i += 1) {
+    contentLen = (contentLen << 8) | buf[offset + 2 + i]!;
+  }
+  const headerLen = 2 + numLenBytes;
+  const totalLen = headerLen + contentLen;
+  return offset + totalLen <= buf.length ? { tag, headerLen, contentLen, totalLen } : null;
+}
+
+/**
+ * Extracts SubjectPublicKeyInfo (spki) DER from an ASN.1 DER-encoded X.509 Certificate
+ * and returns a Node `crypto.KeyObject`, or `null` if malformed.
+ */
+export function extractPublicKeyFromX509CertBase64(certBase64: string): crypto.KeyObject | null {
+  try {
+    const certDer = Buffer.from(certBase64.trim(), 'base64');
+    // Try native X509Certificate first if valid X.509 DER
+    try {
+      const x509 = new crypto.X509Certificate(certDer);
+      if (x509.publicKey) {
+        return x509.publicKey;
+      }
+    } catch {
+      // Fall back to direct ASN.1 DER walk of Certificate -> TBSCertificate -> SubjectPublicKeyInfo
+    }
+
+    const outerSeq = readAsn1DerElement(certDer, 0);
+    if (!outerSeq || outerSeq.tag !== 0x30) return null;
+    const tbsOffset = outerSeq.headerLen;
+    const tbsSeq = readAsn1DerElement(certDer, tbsOffset);
+    if (!tbsSeq || tbsSeq.tag !== 0x30) return null;
+
+    let cursor = tbsOffset + tbsSeq.headerLen;
+    const tbsEnd = tbsOffset + tbsSeq.totalLen;
+
+    // 1. Optional explicit version [0] (tag 0xa0)
+    const firstField = readAsn1DerElement(certDer, cursor);
+    if (!firstField) return null;
+    if (firstField.tag === 0xa0) {
+      cursor += firstField.totalLen;
+    }
+
+    // Skip: serialNumber, signature (AlgorithmIdentifier), issuer, validity, subject (5 elements)
+    for (let i = 0; i < 5; i += 1) {
+      const el = readAsn1DerElement(certDer, cursor);
+      if (!el || cursor + el.totalLen > tbsEnd) return null;
+      cursor += el.totalLen;
+    }
+
+    // Next element is SubjectPublicKeyInfo (SEQUENCE 0x30)
+    const spkiEl = readAsn1DerElement(certDer, cursor);
+    if (!spkiEl || spkiEl.tag !== 0x30 || cursor + spkiEl.totalLen > tbsEnd) return null;
+    const spkiDer = certDer.subarray(cursor, cursor + spkiEl.totalLen);
+    return crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' });
+  } catch {
+    return null;
+  }
+}
+
 function buildMaliMuhurRsa2048AndX509Material(): {
   readonly privateKeyPem: string;
   readonly publicKeyPem: string;
   readonly x509CertBase64: string;
 } {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  });
+  const envPrivPem = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']?.trim();
+  const envPubPem = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']?.trim();
+
+  let privateKey: string;
+  let publicKey: string;
+
+  if (envPrivPem && envPrivPem.includes('PRIVATE KEY')) {
+    privateKey = envPrivPem;
+    publicKey =
+      envPubPem && envPubPem.includes('PUBLIC KEY')
+        ? envPubPem
+        : crypto.createPublicKey(envPrivPem).export({ type: 'spki', format: 'pem' }).toString();
+  } else {
+    const generated = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    privateKey = generated.privateKey;
+    publicKey = generated.publicKey;
+  }
 
   const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
 
@@ -701,10 +806,15 @@ export function verifyUblTrXadesBesSignature(
 
   let rsaSignatureVerified = false;
   try {
+    const resolvedPublicKey =
+      publicKeyPem ??
+      (x509Match?.[1] ? extractPublicKeyFromX509CertBase64(x509Match[1]) : null) ??
+      MALI_MUHUR_RSA_PUBLIC_KEY_PEM;
+
     rsaSignatureVerified = crypto.verify(
       'sha256',
       Buffer.from(signedInfoXml, 'utf8'),
-      publicKeyPem ?? MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
+      resolvedPublicKey,
       Buffer.from(sigValBase64, 'base64'),
     );
   } catch {
@@ -849,6 +959,60 @@ export function buildFinalCheckoutInvoice(
   const kdvPercentStr = effectiveKdvRate.times(100).toFixed(0);
   const kvPercentStr = input.statutoryKvRateDecimal.times(100).toFixed(0);
 
+  const resolvedSellerVkn = input.sellerVkn ?? '9990001111';
+  const resolvedSellerPartyName = input.sellerPartyName ?? 'NARVEN TERMAL KASABA TURIZM A.S.';
+  const resolvedCustomerSchemeId = input.guestVknOrTckn.length === 11 ? 'TCKN' : 'VKN';
+  const resolvedCustomerPartyName = input.customerPartyName ?? 'KONAKLAMA MISAFIR / CARI';
+
+  const resolvedInvoiceLines: ReadonlyArray<FinalCheckoutInvoiceLineItemInput> =
+    input.invoiceLines && input.invoiceLines.length > 0
+      ? input.invoiceLines
+      : [
+          {
+            id: '1',
+            name: 'Otel Konaklama Hizmeti',
+            quantity: 1,
+            unitCode: 'DAY',
+            netAmountMoney: baseMoney,
+          },
+        ];
+
+  const invoiceLinesXml = resolvedInvoiceLines
+    .map((line, idx) => {
+      const lineId = line.id || String(idx + 1);
+      const qty = line.quantity > 0 ? line.quantity : 1;
+      const unitCode = line.unitCode ?? 'DAY';
+      const unitPrice = line.netAmountMoney.amount.dividedBy(qty).toFixed(2);
+      return `  <cac:InvoiceLine>
+    <cbc:ID>${lineId}</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="${unitCode}">${qty}</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="${currency}">${line.netAmountMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
+    <cac:Item>
+      <cbc:Name>${line.name}</cbc:Name>
+    </cac:Item>
+    <cac:Price>
+      <cbc:PriceAmount currencyID="${currency}">${unitPrice}</cbc:PriceAmount>
+    </cac:Price>
+  </cac:InvoiceLine>`;
+    })
+    .join('\n');
+
+  const omitKonaklamaTaxSubtotal = kvMoney.isZero() && isCode325Exempt === true;
+  const konaklamaTaxSubtotalXml = omitKonaklamaTaxSubtotal
+    ? ''
+    : `
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="${currency}">${kvMoney.amount.toFixed(2)}</cbc:TaxAmount>
+      <cbc:Percent>${kvPercentStr}</cbc:Percent>
+      <cac:TaxCategory>
+        <cac:TaxScheme>
+          <cbc:Name>Konaklama Vergisi</cbc:Name>
+          <cbc:TaxTypeCode>0059</cbc:TaxTypeCode>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>`;
+
   const invoiceCoreFieldsXml = `  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
   <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
   <cbc:ProfileID>${gibInfo.documentProfile}</cbc:ProfileID>
@@ -858,10 +1022,10 @@ export function buildFinalCheckoutInvoice(
   <cbc:InvoiceTypeCode>${isCode325Exempt ? 'ISTISNA' : 'SATIS'}</cbc:InvoiceTypeCode>
   <cbc:DocumentCurrencyCode>${currency}</cbc:DocumentCurrencyCode>
   <cac:Signature>
-    <cbc:ID schemeID="VKN_TCKN">9990001111</cbc:ID>
+    <cbc:ID schemeID="VKN_TCKN">${resolvedSellerVkn}</cbc:ID>
     <cac:SignatoryParty>
       <cac:PartyIdentification>
-        <cbc:ID schemeID="VKN">9990001111</cbc:ID>
+        <cbc:ID schemeID="VKN">${resolvedSellerVkn}</cbc:ID>
       </cac:PartyIdentification>
     </cac:SignatoryParty>
     <cac:DigitalSignatureAttachment>
@@ -873,10 +1037,10 @@ export function buildFinalCheckoutInvoice(
   <cac:AccountingSupplierParty>
     <cac:Party>
       <cac:PartyIdentification>
-        <cbc:ID schemeID="VKN">9990001111</cbc:ID>
+        <cbc:ID schemeID="VKN">${resolvedSellerVkn}</cbc:ID>
       </cac:PartyIdentification>
       <cac:PartyName>
-        <cbc:Name>NARVEN TERMAL KASABA TURIZM A.S.</cbc:Name>
+        <cbc:Name>${resolvedSellerPartyName}</cbc:Name>
       </cac:PartyName>
       <cac:PostalAddress>
         <cbc:CitySubdivisionName>Merkez</cbc:CitySubdivisionName>
@@ -895,10 +1059,11 @@ export function buildFinalCheckoutInvoice(
   <cac:AccountingCustomerParty>
     <cac:Party>
       <cac:PartyIdentification>
+        <cbc:ID schemeID="${resolvedCustomerSchemeId}">${input.guestVknOrTckn}</cbc:ID>
         <cbc:ID schemeID="VKN_OR_TCKN">${input.guestVknOrTckn}</cbc:ID>
       </cac:PartyIdentification>
       <cac:PartyName>
-        <cbc:Name>KONAKLAMA MISAFIR / CARI</cbc:Name>
+        <cbc:Name>${resolvedCustomerPartyName}</cbc:Name>
       </cac:PartyName>
     </cac:Party>
   </cac:AccountingCustomerParty>
@@ -916,18 +1081,7 @@ ${prepaymentFragments.join('\n')}
           <cbc:TaxTypeCode>0015</cbc:TaxTypeCode>
         </cac:TaxScheme>
       </cac:TaxCategory>
-    </cac:TaxSubtotal>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="${currency}">${kvMoney.amount.toFixed(2)}</cbc:TaxAmount>
-      <cbc:Percent>${kvPercentStr}</cbc:Percent>
-      <cac:TaxCategory>
-        <cac:TaxScheme>
-          <cbc:Name>Konaklama Vergisi</cbc:Name>
-          <cbc:TaxTypeCode>0059</cbc:TaxTypeCode>
-        </cac:TaxScheme>
-      </cac:TaxCategory>
-    </cac:TaxSubtotal>
+    </cac:TaxSubtotal>${konaklamaTaxSubtotalXml}
   </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
     <cbc:LineExtensionAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
@@ -936,17 +1090,7 @@ ${prepaymentFragments.join('\n')}
     <cbc:PrepaidAmount currencyID="${currency}">${totalPriorOkcMoney.amount.toFixed(2)}</cbc:PrepaidAmount>
     <cbc:PayableAmount currencyID="${currency}">${netInvoicePayableMoney.amount.toFixed(2)}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
-  <cac:InvoiceLine>
-    <cbc:ID>1</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="DAY">1</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:LineExtensionAmount>
-    <cac:Item>
-      <cbc:Name>Otel Konaklama Hizmeti</cbc:Name>
-    </cac:Item>
-    <cac:Price>
-      <cbc:PriceAmount currencyID="${currency}">${baseMoney.amount.toFixed(2)}</cbc:PriceAmount>
-    </cac:Price>
-  </cac:InvoiceLine>
+${invoiceLinesXml}
 </Invoice>`;
 
   const invoiceOpenHeader = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1166,6 +1310,12 @@ export class HttpGibSpecialIntegratorClient {
       integratorAckId: body.integratorAckId ?? `ACK-GIB-${input.ettn.slice(0, 8)}`,
       wireDispatched: true,
     };
+  }
+
+  async submitSignedUblDocument(
+    input: GibIntegratorSendInvoiceInput,
+  ): Promise<GibIntegratorSendInvoiceResult> {
+    return this.sendUblInvoice(input);
   }
 
   async queryMukellefListesi(taxIdentifier: string): Promise<GibMukellefInfo> {

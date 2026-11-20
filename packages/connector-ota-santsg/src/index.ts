@@ -130,6 +130,7 @@ export interface ProcessedReservationResult {
   readonly totalGrossMoney: Money;
   readonly receivedAt: Date;
   readonly scheduledDrainAt?: Date | undefined;
+  readonly isDuplicateReplay?: boolean | undefined;
   readonly message: string;
 }
 
@@ -576,6 +577,12 @@ export class InFlightHoldQueueManager {
 // 5. Inbound OTA Reservation Webhook Ingestion Engine
 // =============================================================================
 
+export const processedOtaWebhookRegistry = new Map<string, ProcessedReservationResult>();
+
+export function clearProcessedOtaWebhookRegistry(): void {
+  processedOtaWebhookRegistry.clear();
+}
+
 /**
  * Idempotently ingests bookings/modifications/cancellations from OTAs (Booking.com, Expedia,
  * Airbnb, Hotelbeds, SAN TSG, ETS, Jolly, Setur), maps completed-month child tiers, tokenizes VCCs,
@@ -588,6 +595,13 @@ export function processInboundOtaReservationWebhook(
 ): ProcessedReservationResult {
   const version = payload.versionNumber ?? 1;
   const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
+
+  if (processedOtaWebhookRegistry.has(idempotencyKey)) {
+    return {
+      ...processedOtaWebhookRegistry.get(idempotencyKey)!,
+      isDuplicateReplay: true,
+    };
+  }
 
   // 1. Map Completed-Month Child Tiers
   const mappedChildren = payload.childGuests.map((child) => {
@@ -623,16 +637,18 @@ export function processInboundOtaReservationWebhook(
       totalGrossMoney: payload.totalGrossMoney,
       receivedAt: payload.webhookReceivedAt,
       scheduledDrainAt: drainDate,
+      isDuplicateReplay: false,
       message: `Reservation received during Cutover Night window (00:00-02:00). Safely buffered in In-Flight Hold Queue to prevent night audit ledger race conditions.`,
     };
 
     if (queueManager) {
       queueManager.enqueue(bufferedResult);
     }
+    processedOtaWebhookRegistry.set(idempotencyKey, bufferedResult);
     return bufferedResult;
   }
 
-  return {
+  const result: ProcessedReservationResult = {
     idempotencyKey,
     channelCode: payload.channelCode,
     channelReservationId: payload.channelReservationId,
@@ -642,8 +658,11 @@ export function processInboundOtaReservationWebhook(
     vccRecord,
     totalGrossMoney: payload.totalGrossMoney,
     receivedAt: payload.webhookReceivedAt,
+    isDuplicateReplay: false,
     message: `Successfully ingested ${payload.action} for ${payload.channelCode} reservation ${payload.channelReservationId}.`,
   };
+  processedOtaWebhookRegistry.set(idempotencyKey, result);
+  return result;
 }
 
 // =============================================================================
@@ -784,5 +803,17 @@ export class HttpSanTsgTourVisioAndOtaClient {
       syncId: body.syncId ?? `SANTSG-SYNC-${input.contractCode}`,
       wireDispatched: true,
     };
+  }
+
+  async pushInventoryAvailability(
+    input: PushOtaHotelAvailNotifXmlInput,
+  ): Promise<PushOtaHotelAvailNotifXmlResult> {
+    return this.pushOtaHotelAvailNotifXml(input);
+  }
+
+  async pushRatePlanTariff(
+    input: SyncSanTsgTourVisioAllotmentInput,
+  ): Promise<SyncSanTsgTourVisioAllotmentResult> {
+    return this.syncSanTsgTourVisioAllotment(input);
   }
 }
