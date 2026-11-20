@@ -794,11 +794,14 @@ export class HardwareAndCutoverClusterController {
     // Phase B: Overnight Beta Cutover Runbook (23:30 -> 07:00)
     // -------------------------------------------------------------------------
     const openingBalance = Money.from('1505280.00', 'TRY');
+    const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
+      ? openingBalance
+      : openingBalance.add(parity.totalUnexplainedVariance);
     const trialBalanceProof: CutoverTrialBalanceOpeningDebitsCredits = {
       openingDebits: openingBalance,
       openingCredits: openingBalance,
       elektraWebClosingBalance: openingBalance,
-      panopteshOpeningBalance: openingBalance,
+      panopteshOpeningBalance,
     };
 
     const runbookExecutor = new OvernightBetaCutoverRunbookExecutor();

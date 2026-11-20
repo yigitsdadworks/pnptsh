@@ -7,6 +7,7 @@
  * - Phase B: Overnight Beta Cutover Execution Timeline (23:30 -> 07:00 with AI Scheduler Quiesce Gate)
  */
 
+import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
 
 // =============================================================================
@@ -593,3 +594,165 @@ export class OvernightBetaCutoverRunbookExecutor {
     };
   }
 }
+
+// =============================================================================
+// Direct CLI Runner (runElektraCutoverCli)
+// =============================================================================
+
+export function runElektraCutoverCli(argv: readonly string[] = []): {
+  exitCode: number;
+  summary: Record<string, unknown>;
+} {
+  const simulateVariance = argv.includes('--simulate-variance');
+  const now = new Date('2026-11-11T12:00:00Z');
+
+  const crosswalk = importElektraMasterCrosswalk(
+    {
+      rooms: [
+        {
+          roomId: 'room-parent-204',
+          roomNumber: 'RES-B-204-P',
+          categoryCode: 'RES_2PLUS1_PARENT',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: false,
+          doorLockHardwareAddr: 'B-204',
+          currentKeySeqCounter: 3,
+        },
+        {
+          roomId: 'room-child-205',
+          roomNumber: 'RES-B-205-C',
+          categoryCode: 'RES_1PLUS1_CHILD',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: true,
+          parentRoomId: 'room-parent-204',
+          connectingDoorAddr: 'B-204-CONN-205',
+          doorLockHardwareAddr: 'B-205',
+          currentKeySeqCounter: 1,
+        },
+      ],
+      contracts: [
+        {
+          contractId: 'contract-ets-001',
+          agencyCode: 'ETS_TUR',
+          agencyName: 'Etur Turizm A.S.',
+          currency: 'TRY',
+          marketSegment: 'DOMESTIC_B2B_FIT',
+          contractedDailyRate: Money.from('4500.00', 'TRY'),
+          earlyBirdDiscountPct: 0.15,
+          paymentTermsDays: 14,
+          validFrom: '2026-01-01',
+          validUntil: '2026-12-31',
+        },
+      ],
+      timeshares: [
+        {
+          deedContractId: 'ts-deed-0842',
+          ownerFullName: 'Ahmet Yilmaz',
+          ownerTcknOrVkn: '12345678902',
+          unitNumber: 'RES-B-402',
+          annualPeriodNo: 14,
+          contractDate: '2026-11-05',
+          coolingOffLockedUntil: '2026-11-19T23:59:59Z',
+          coolingOffStatus: 'LOCKED',
+          senetNotes: [
+            {
+              senetNumber: 'SNT-2026-0842-01',
+              installmentNo: 1,
+              dueDate: '2026-12-05',
+              nominalAmount: Money.from('18500.00', 'TRY'),
+              protestStatus: 'CLEAN',
+            },
+          ],
+        },
+      ],
+      logoAccounts: [
+        {
+          elektraAccountCode: '120.ETS',
+          logoGlCode: '120.02.001',
+          logoCariArpCode: '120.02.ETS001',
+          accountDescription: 'ETS Tur Cari Hesabi',
+        },
+      ],
+    },
+    now,
+  );
+
+  const replayDates = [
+    '2026-11-01',
+    '2026-11-02',
+    '2026-11-03',
+    '2026-11-04',
+    '2026-11-05',
+    '2026-11-06',
+    '2026-11-07',
+  ];
+
+  const dailyComparisons: ReplayDailyComparisonItem[] = replayDates.map((businessDate, idx) => {
+    const legacyRoomRev = Money.from('180000.00', 'TRY');
+    const panopteshRoomRev =
+      simulateVariance && idx === 6
+        ? Money.from('180015.00', 'TRY')
+        : Money.from('180000.00', 'TRY');
+    const childPricing = Money.from('12000.00', 'TRY');
+    const kdv = Money.from('19200.00', 'TRY');
+    const kv = Money.from('3840.00', 'TRY');
+    const glTotal = Money.from('215040.00', 'TRY');
+    return {
+      businessDate,
+      legacyRoomRevenue: legacyRoomRev,
+      panopteshRoomRevenue: panopteshRoomRev,
+      legacyChildPricing: childPricing,
+      panopteshChildPricing: childPricing,
+      legacyKdv: kdv,
+      panopteshKdv: kdv,
+      legacyKv: kv,
+      panopteshKv: kv,
+      legacyLogoGlDebit: glTotal,
+      panopteshLogoGlDebit: glTotal,
+      legacyLogoGlCredit: glTotal,
+      panopteshLogoGlCredit: glTotal,
+    };
+  });
+
+  const parity = runShadowReplayParityDiff(dailyComparisons);
+  const openingBalance = Money.from('1505280.00', 'TRY');
+  const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
+    ? openingBalance
+    : openingBalance.add(parity.totalUnexplainedVariance);
+
+  const executor = new OvernightBetaCutoverRunbookExecutor();
+  const runbook = executor.executeRunbook({
+    trialBalanceProof: {
+      openingDebits: openingBalance,
+      openingCredits: openingBalance,
+      elektraWebClosingBalance: openingBalance,
+      panopteshOpeningBalance,
+    },
+    roomCountInHouseAndOtbParity: true,
+    physicalKaleJoinCardTestPass: true,
+    gmp3TestReceiptPass: true,
+    logoKbsHeartbeatPass: true,
+  });
+
+  const decision = runbook.goNoGoEvaluation.decision;
+  const exitCode = decision === 'NO_GO_ABORT' || !parity.isBetaCutoverUnlocked ? 1 : 0;
+
+  const summary: Record<string, unknown> = {
+    totalReconstructedRecordCount: crosswalk.totalReconstructedRecordCount,
+    daysReplayed: parity.daysReplayed,
+    totalUnexplainedVariance: parity.totalUnexplainedVariance.format(),
+    isBetaCutoverUnlocked: parity.isBetaCutoverUnlocked,
+    decision,
+    overallStatus: runbook.overallStatus,
+    completionSignOffTime: runbook.completionSignOffTime,
+  };
+
+  return { exitCode, summary };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { exitCode, summary } = runElektraCutoverCli(process.argv.slice(2));
+  console.log(JSON.stringify(summary, null, 2));
+  process.exitCode = exitCode;
+}
+

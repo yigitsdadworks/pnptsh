@@ -191,7 +191,11 @@ export interface DesfireEv3ApduSequence {
   writeSector1ApduHex: string;
   writeSector2ApduHex: string;
   crc32Hex: string;
+  diversifiedKeySector1Hex: string;
+  diversifiedKeySector2Hex: string;
 }
+
+export const KALE_MASTER_AES_KEY = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
 
 /**
  * Genuine IEEE 802.3 / MIFARE DESFire EV3 CRC-32 calculation over Buffer bytes.
@@ -276,11 +280,22 @@ export function buildDesfireEv3ApduSequence(payload: KaleKeycardPayload): Desfir
   // AuthenticateAES Key #1
   const authAesApdu = Buffer.from([0x90, 0xaa, 0x00, 0x00, 0x01, 0x01, 0x00]);
 
+  const cardUidHex = payload.cardUidHex ?? '04A1B2C3D4E5F6';
+  const keySector1 = deriveDiversifiedDesfireSectorKey(KALE_MASTER_AES_KEY, cardUidHex, 1);
+  const keySector2 = deriveDiversifiedDesfireSectorKey(KALE_MASTER_AES_KEY, cardUidHex, 2);
+
   const sec1Text = `BLK:${payload.buildingBlock ?? 'MAIN'}|DOOR:${payload.primaryDoorAddr}|ACT:${payload.doorActivationState ?? 'ACTIVE'}|SEQ:${payload.keySequenceCounter}`;
   const sec2Text = `LOCKOFF:${(payload.lockOffConnectingDoors ?? []).join(',') || 'NONE'}|UNTIL:${payload.validUntilIso ?? ''}`;
 
-  const sec1Buf = Buffer.from(sec1Text, 'utf-8');
-  const sec2Buf = Buffer.from(sec2Text, 'utf-8');
+  const sec1Raw = Buffer.from(sec1Text, 'utf-8');
+  const sec2Raw = Buffer.from(sec2Text, 'utf-8');
+
+  // Append 4-byte diversified sector MAC tag derived from AN10922 sector key
+  const sec1Mac4 = crypto.createHmac('sha256', keySector1).update(sec1Raw).digest().subarray(0, 4);
+  const sec2Mac4 = crypto.createHmac('sha256', keySector2).update(sec2Raw).digest().subarray(0, 4);
+
+  const sec1Buf = Buffer.concat([sec1Raw, sec1Mac4]);
+  const sec2Buf = Buffer.concat([sec2Raw, sec2Mac4]);
 
   const writeSector1Apdu = buildDesfireWriteDataApdu(0x01, sec1Buf);
   const writeSector2Apdu = buildDesfireWriteDataApdu(0x02, sec2Buf);
@@ -294,6 +309,8 @@ export function buildDesfireEv3ApduSequence(payload: KaleKeycardPayload): Desfir
     writeSector1ApduHex: writeSector1Apdu.toString('hex'),
     writeSector2ApduHex: writeSector2Apdu.toString('hex'),
     crc32Hex,
+    diversifiedKeySector1Hex: keySector1.toString('hex'),
+    diversifiedKeySector2Hex: keySector2.toString('hex'),
   };
 }
 
@@ -613,7 +630,8 @@ export class MrzDocumentParser {
 
     // Format birthDate (YYMMDD -> YYYY-MM-DD)
     const yy = parseInt(dobRaw.substring(0, 2), 10);
-    const fullYear = yy > 30 ? 1900 + yy : 2000 + yy;
+    const currentYy = new Date().getUTCFullYear() % 100;
+    const fullYear = yy > currentYy ? 1900 + yy : 2000 + yy;
     const mm = dobRaw.substring(2, 4);
     const dd = dobRaw.substring(4, 6);
     const birthDateIso = `${fullYear}-${mm}-${dd}`;
@@ -671,7 +689,8 @@ export class MrzDocumentParser {
     const givenNames = givenNamesPart.replace(/</g, ' ').trim();
 
     const yy = parseInt(dobRaw.substring(0, 2), 10);
-    const fullYear = yy > 30 ? 1900 + yy : 2000 + yy;
+    const currentYy = new Date().getUTCFullYear() % 100;
+    const fullYear = yy > currentYy ? 1900 + yy : 2000 + yy;
     const mm = dobRaw.substring(2, 4);
     const dd = dobRaw.substring(4, 6);
     const birthDateIso = `${fullYear}-${mm}-${dd}`;
@@ -757,15 +776,71 @@ function encodeWsTextFrame(text: string): Buffer {
   return Buffer.concat([header, payload]);
 }
 
+function decodeWsClientFrame(buf: Buffer): { opcode: number; payload: Buffer; text: string } | null {
+  if (buf.length < 2) {
+    return null;
+  }
+  const opcode = (buf[0] ?? 0) & 0x0f;
+  const secondByte = buf[1] ?? 0;
+  const isMasked = (secondByte & 0x80) !== 0;
+  let payloadLen = secondByte & 0x7f;
+  let offset = 2;
+
+  if (payloadLen === 126) {
+    if (buf.length < 4) return null;
+    payloadLen = buf.readUInt16BE(2);
+    offset = 4;
+  } else if (payloadLen === 127) {
+    if (buf.length < 10) return null;
+    payloadLen = Number(buf.readBigUInt64BE(2));
+    offset = 10;
+  }
+
+  let maskKey: Buffer = Buffer.alloc(0);
+  if (isMasked) {
+    if (buf.length < offset + 4) return null;
+    maskKey = buf.subarray(offset, offset + 4);
+    offset += 4;
+  }
+
+  if (buf.length < offset + payloadLen) {
+    return null;
+  }
+
+  const payload = Buffer.from(buf.subarray(offset, offset + payloadLen));
+  if (isMasked && maskKey.length === 4) {
+    for (let i = 0; i < payload.length; i++) {
+      payload[i] = (payload[i] ?? 0) ^ (maskKey[i % 4] ?? 0);
+    }
+  }
+
+  return {
+    opcode,
+    payload,
+    text: payload.toString('utf-8'),
+  };
+}
+
 export async function startStationUsbBridgeDaemon(
-  options?: StationUsbBridgeDaemonOptions,
+  options?: StationUsbBridgeDaemonOptions | number,
 ): Promise<StationUsbBridgeDaemonHandle> {
-  const host = options?.host ?? '127.0.0.1';
-  const requestedPort = options?.port ?? 0;
+  const normalizedOptions: StationUsbBridgeDaemonOptions =
+    typeof options === 'number' ? { port: options } : (options ?? {});
+  const host = normalizedOptions.host ?? '127.0.0.1';
+  const requestedPort = normalizedOptions.port ?? 0;
 
   const sessionBinder = new StationSessionBinder('FRONT_DESK_WS_01');
   const kaleEncoder = new KaleCardEncoder('USB_HID_KALE_01');
   const upgradedSockets = new Set<import('node:stream').Duplex>();
+
+  const broadcastWsEvent = (eventPayload: Record<string, unknown>): void => {
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload));
+    for (const sock of upgradedSockets) {
+      if (!sock.destroyed) {
+        sock.write(frame);
+      }
+    }
+  };
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -801,23 +876,28 @@ export async function startStationUsbBridgeDaemon(
             ? new Date(`${body.referenceDateIso}T00:00:00Z`)
             : new Date('2026-11-16T00:00:00Z');
 
+        const mrzPayload = {
+          success: true,
+          documentType: parsed.documentType,
+          issuingCountry: parsed.issuingCountry,
+          documentNumberMasked: parsed.documentNumberMasked,
+          nationality: parsed.nationality,
+          birthDateIso: parsed.birthDateIso,
+          expiryDateIso: parsed.expiryDateIso,
+          sex: parsed.sex,
+          surname: parsed.surname,
+          givenNames: parsed.givenNames,
+          allCheckDigitsValid: parsed.allCheckDigitsValid,
+          completedMonths: parsed.completedMonthsAtDate(refDate),
+        };
+        broadcastWsEvent({
+          type: 'MRZ_DOCUMENT_SCANNED',
+          stationId: sessionBinder.stationId,
+          ...mrzPayload,
+        });
+
         res.writeHead(200);
-        res.end(
-          JSON.stringify({
-            success: true,
-            documentType: parsed.documentType,
-            issuingCountry: parsed.issuingCountry,
-            documentNumberMasked: parsed.documentNumberMasked,
-            nationality: parsed.nationality,
-            birthDateIso: parsed.birthDateIso,
-            expiryDateIso: parsed.expiryDateIso,
-            sex: parsed.sex,
-            surname: parsed.surname,
-            givenNames: parsed.givenNames,
-            allCheckDigitsValid: parsed.allCheckDigitsValid,
-            completedMonths: parsed.completedMonthsAtDate(refDate),
-          }),
-        );
+        res.end(JSON.stringify(mrzPayload));
         return;
       }
 
@@ -846,6 +926,14 @@ export async function startStationUsbBridgeDaemon(
         };
 
         const encoded = kaleEncoder.encodeCard(encodeReq);
+        broadcastWsEvent({
+          type: 'KALE_KEYCARD_ENCODED',
+          stationId: sessionBinder.stationId,
+          stayId: encodeReq.stayId,
+          primaryDoorAddr: encodeReq.primaryDoorAddr,
+          ...encoded,
+        });
+
         res.writeHead(200);
         res.end(
           JSON.stringify({
@@ -889,6 +977,91 @@ export async function startStationUsbBridgeDaemon(
     socket.write(responseHeaders);
     upgradedSockets.add(socket);
     socket.on('close', () => upgradedSockets.delete(socket));
+    socket.on('error', () => upgradedSockets.delete(socket));
+
+    socket.on('data', (chunk: Buffer) => {
+      const frame = decodeWsClientFrame(chunk);
+      if (!frame) return;
+
+      if (frame.opcode === 0x08) {
+        upgradedSockets.delete(socket);
+        socket.end();
+        return;
+      }
+
+      if (frame.opcode === 0x09) {
+        // RFC 6455 Ping -> Reply with Pong (0x8a) + JSON PONG text frame
+        const pongPayload = frame.payload.subarray(0, Math.min(frame.payload.length, 125));
+        socket.write(Buffer.concat([Buffer.from([0x8a, pongPayload.length]), pongPayload]));
+        socket.write(
+          encodeWsTextFrame(
+            JSON.stringify({
+              type: 'PONG',
+              stationId: sessionBinder.stationId,
+              timestampUtc: new Date().toISOString(),
+            }),
+          ),
+        );
+        return;
+      }
+
+      if (frame.opcode === 0x01) {
+        let parsedCmd: Record<string, unknown> | null = null;
+        try {
+          parsedCmd = JSON.parse(frame.text) as Record<string, unknown>;
+        } catch {
+          parsedCmd = null;
+        }
+        const action =
+          typeof parsedCmd?.action === 'string'
+            ? parsedCmd.action
+            : typeof parsedCmd?.type === 'string'
+              ? parsedCmd.type
+              : frame.text.trim();
+        if (action === 'ENCODE_KEYCARD') {
+          const encoded = kaleEncoder.encodeCard({
+            encoderStationId: 'FO_RECEPTION_DESK_01',
+            stayId:
+              typeof parsedCmd?.stayId === 'string' ? parsedCmd.stayId : `STAY_WS_${Date.now()}`,
+            folioWindowId: 'FOLIO_W1',
+            buildingBlock:
+              typeof parsedCmd?.buildingBlock === 'string' ? parsedCmd.buildingBlock : 'RES_BLOCK_A',
+            primaryDoorAddr:
+              typeof parsedCmd?.primaryDoorAddr === 'string' ? parsedCmd.primaryDoorAddr : 'A-101',
+            lockOffConnectingDoors: Array.isArray(parsedCmd?.lockOffConnectingDoors)
+              ? parsedCmd.lockOffConnectingDoors.map((d) => String(d))
+              : [],
+            validFromIso: '2026-11-16T14:00:00Z',
+            validUntilIso: '2026-11-20T12:00:00Z',
+            keySequenceCounter:
+              typeof parsedCmd?.keySequenceCounter === 'number' ? parsedCmd.keySequenceCounter : 1,
+            overridePreviousGuestKeys: true,
+            doorActivationState: 'ACTIVE',
+          });
+          socket.write(
+            encodeWsTextFrame(
+              JSON.stringify({
+                type: 'KALE_KEYCARD_ENCODED',
+                stationId: sessionBinder.stationId,
+                ...encoded,
+              }),
+            ),
+          );
+          return;
+        }
+
+        socket.write(
+          encodeWsTextFrame(
+            JSON.stringify({
+              type: 'PONG',
+              stationId: sessionBinder.stationId,
+              echo: parsedCmd ?? frame.text,
+              timestampUtc: new Date().toISOString(),
+            }),
+          ),
+        );
+      }
+    });
 
     const greeting = JSON.stringify({
       type: 'STATION_USB_BRIDGE_READY',

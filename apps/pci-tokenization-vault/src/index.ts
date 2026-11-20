@@ -243,6 +243,7 @@ export class PciTokenizationVault {
     currentDateIso?: string | undefined;
     merchantTransactionRef?: string | undefined;
   }): {
+    record: VaultTokenRecord;
     pan: string;
     maskedPan: string;
     cardBrand: string;
@@ -269,6 +270,7 @@ export class PciTokenizationVault {
 
     const pan = this.decryptPan(params.token);
     return {
+      record,
       pan,
       maskedPan: record.maskedPan,
       cardBrand: record.cardBrand,
@@ -490,11 +492,13 @@ function readVaultJsonBody(req: http.IncomingMessage): Promise<Record<string, un
 }
 
 export async function startPciTokenizationVaultDaemon(
-  options?: PciTokenizationVaultDaemonOptions,
+  options?: PciTokenizationVaultDaemonOptions | number,
 ): Promise<PciTokenizationVaultDaemonHandle> {
-  const host = options?.host ?? '127.0.0.1';
-  const requestedPort = options?.port ?? 0;
-  const vault = new PciTokenizationVault(options?.masterKek);
+  const normalizedOptions: PciTokenizationVaultDaemonOptions =
+    typeof options === 'number' ? { port: options } : (options ?? {});
+  const host = normalizedOptions.host ?? '127.0.0.1';
+  const requestedPort = normalizedOptions.port ?? 0;
+  const vault = new PciTokenizationVault(normalizedOptions.masterKek);
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -600,11 +604,55 @@ export async function startPciTokenizationVaultDaemon(
             success: true,
             token,
             pan: detok.pan,
-            maskedPan: detok.maskedPan,
+            maskedPan: detok.record.maskedPan,
             cardBrand: detok.cardBrand,
             expiryMonth: detok.expiryMonth,
             expiryYear: detok.expiryYear,
             isVirtualCreditCard: detok.isVirtualCreditCard,
+            ...(detok.vccChargeResult
+              ? {
+                  vccChargeResult: {
+                    success: detok.vccChargeResult.success,
+                    token: detok.vccChargeResult.token,
+                    chargedAmount: detok.vccChargeResult.chargedAmount.format(),
+                    remainingAmount: detok.vccChargeResult.remainingAmount.format(),
+                    merchantTransactionRef: detok.vccChargeResult.merchantTransactionRef,
+                    timestampUtc: detok.vccChargeResult.timestampUtc,
+                  },
+                }
+              : {}),
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/pci/audit-expiring-vccs') {
+        const body = await readVaultJsonBody(req);
+        const referenceDateIso =
+          typeof body.referenceDateIso === 'string'
+            ? body.referenceDateIso.slice(0, 10)
+            : new Date().toISOString().slice(0, 10);
+        const thresholdDays =
+          typeof body.thresholdDays === 'number' || typeof body.thresholdDays === 'string'
+            ? Number(body.thresholdDays)
+            : 3;
+
+        const alerts = new VccRulesEngine(vault)
+          .auditExpiringVccs(referenceDateIso, thresholdDays)
+          .map((a) => ({
+            ...a,
+            remainingChargeableAmountFormatted: a.remainingChargeableAmount.format(),
+          }));
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            ok: true,
+            success: true,
+            referenceDateIso,
+            thresholdDays,
+            alertCount: alerts.length,
+            alerts,
           }),
         );
         return;

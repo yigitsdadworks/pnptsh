@@ -329,6 +329,25 @@ export async function startPanopteshAlphaCluster(options = {}) {
     };
   }
 
+  const startHardwareDaemons = options.startHardwareDaemons !== false;
+  const [edgeLanHandle, usbBridgeHandle, pciVaultHandle] = startHardwareDaemons
+    ? await Promise.all([
+        startEdgeLanHardwareDaemon({
+          host,
+          httpPort: options.edgeLanHttpPort ?? 0,
+          tcpPrinterPort: options.edgeLanTcpPort ?? 0,
+        }),
+        startStationUsbBridgeDaemon({
+          host,
+          port: options.usbBridgePort ?? 0,
+        }),
+        startPciTokenizationVaultDaemon({
+          host,
+          port: options.pciVaultPort ?? 0,
+        }),
+      ])
+    : [null, null, null];
+
   const hardwareDaemons = {
     statusEndpoint: `${urls.portal}/api/hardware/daemon-status`,
     gmp3TlvReady: true,
@@ -339,18 +358,32 @@ export async function startPanopteshAlphaCluster(options = {}) {
       service: '@panoptesh/edge-lan-hardware-service',
       vip: '10.10.0.10',
       gmp3TlvReady: true,
+      httpUrl: edgeLanHandle?.httpUrl ?? null,
+      url: edgeLanHandle?.httpUrl ?? null,
+      httpPort: edgeLanHandle?.httpPort ?? null,
+      port: edgeLanHandle?.httpPort ?? null,
+      tcpPort: edgeLanHandle?.tcpPort ?? null,
+      handle: edgeLanHandle,
       startDaemon: startEdgeLanHardwareDaemon,
     },
     stationUsbBridge: {
       service: '@panoptesh/station-usb-bridge',
-      endpoint: 'wss://127.0.0.1:9443',
+      endpoint: usbBridgeHandle?.wsUrl ?? 'wss://127.0.0.1:9443',
+      url: usbBridgeHandle?.url ?? null,
+      wsUrl: usbBridgeHandle?.wsUrl ?? null,
+      port: usbBridgeHandle?.port ?? null,
       desfireApduReady: true,
       apduStepCount: 5,
+      handle: usbBridgeHandle,
       startDaemon: startStationUsbBridgeDaemon,
     },
     pciTokenizationVault: {
       service: '@panoptesh/pci-tokenization-vault',
       pciVaultReady: true,
+      url: pciVaultHandle?.url ?? null,
+      httpUrl: pciVaultHandle?.url ?? null,
+      port: pciVaultHandle?.port ?? null,
+      handle: pciVaultHandle,
       startDaemon: startPciTokenizationVaultDaemon,
     },
     async getStatus() {
@@ -410,14 +443,18 @@ export async function startPanopteshAlphaCluster(options = {}) {
  * } | null | undefined} cluster
  */
 export async function stopPanopteshAlphaCluster(cluster) {
-  if (!cluster || !cluster.servers) {
+  if (!cluster) {
     return;
   }
+  const daemons = cluster.hardwareDaemons;
   await Promise.all([
-    closeServer(cluster.servers.portal),
-    closeServer(cluster.servers.posKds),
-    closeServer(cluster.servers.staffPwa),
-    closeServer(cluster.servers.guestSuperApp),
+    closeServer(cluster.servers?.portal),
+    closeServer(cluster.servers?.posKds),
+    closeServer(cluster.servers?.staffPwa),
+    closeServer(cluster.servers?.guestSuperApp),
+    daemons?.edgeLanHardwareService?.handle?.stop?.(),
+    daemons?.stationUsbBridge?.handle?.stop?.(),
+    daemons?.pciTokenizationVault?.handle?.stop?.(),
   ]);
   if (cluster._viteLoader) {
     await cluster._viteLoader.close();

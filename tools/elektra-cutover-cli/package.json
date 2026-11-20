@@ -8,7 +8,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "cutover:ingest": "node ./src/index.js"
+    "cutover:ingest": "node --import tsx ./src/index.ts"
   },
   "dependencies": {
     "@panoptesh/contracts": "workspace:*",

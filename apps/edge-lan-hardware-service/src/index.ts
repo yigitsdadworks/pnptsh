@@ -147,7 +147,7 @@ export class PatroniFailoverCoordinator {
 // 2. Networked TCP/IP GMP-3 YN ÖKC Fiscal Dispatcher
 // ============================================================================
 
-export type Gmp3TenderType = 'CASH' | 'CREDIT_CARD' | 'ROOM_FOLIO_CARI';
+export type Gmp3TenderType = 'CASH' | 'CREDIT_CARD' | 'ROOM_FOLIO_CARI' | 'WRISTBAND';
 
 export interface Gmp3ReceiptItem {
   departmentCode: number; // 1: 1% KDV, 2: 10% KDV, 3: 20% KDV, etc.
@@ -165,6 +165,7 @@ export interface Gmp3ReceiptRequest {
   folioWindowId?: string;
   items: Gmp3ReceiptItem[];
   tenders: { tenderType: Gmp3TenderType; amount: Money }[];
+  readonly tipLiability?: Money | undefined;
 }
 
 export interface Gmp3BinaryTlvFields {
@@ -299,6 +300,10 @@ export class Gmp3FiscalDispatcher {
     }
   > = new Map();
 
+  hasTerminal(terminalId: string): boolean {
+    return this.terminalStates.has(terminalId);
+  }
+
   registerTerminal(terminalId: string, ip: string, port = 4444): void {
     this.terminalStates.set(terminalId, {
       ip,
@@ -384,7 +389,7 @@ export class Gmp3FiscalDispatcher {
       sequenceNo: term.lastReceiptNumber,
       matrahKurus,
       kdvKurus,
-      tipKurus: 0n,
+      tipKurus: (request.tipLiability ?? Money.zero('TRY')).toKurus(),
     });
 
     return {
@@ -734,37 +739,43 @@ export class EscPosPrinterRouter {
 
     // ESC @ (Initialize printer)
     bufferParts.push(Buffer.from([0x1b, 0x40]));
+    // ESC t 13 (Select PC857 Turkish codepage)
+    bufferParts.push(Buffer.from([0x1b, 0x74, 0x0d]));
 
     if (isFailover) {
       // ESC B 5 2 (Sound buzzer 5 times)
       bufferParts.push(Buffer.from([0x1b, 0x42, 0x05, 0x02]));
       // Banner text
       const banner = `\n****************************************\n*** REROUTED FROM [${primaryId}]: ${primaryPrinter.status} ***\n****************************************\n\n`;
-      bufferParts.push(Buffer.from(banner, 'utf-8'));
+      bufferParts.push(encodePc857TurkishBuffer(banner));
     }
 
     // Header (Double height/width)
     bufferParts.push(Buffer.from([0x1b, 0x21, 0x30])); // Double height + width
-    bufferParts.push(Buffer.from(`ORDER #${ticket.orderNumber}\n`, 'utf-8'));
+    bufferParts.push(encodePc857TurkishBuffer(`ORDER #${ticket.orderNumber}\n`));
     bufferParts.push(Buffer.from([0x1b, 0x21, 0x00])); // Standard font
-    bufferParts.push(Buffer.from(`Location: ${ticket.tableOrRoom} | Server: ${ticket.serverName}\n`, 'utf-8'));
-    bufferParts.push(Buffer.from(`Time: ${ticket.timestampUtc}\n`, 'utf-8'));
-    bufferParts.push(Buffer.from('----------------------------------------\n', 'utf-8'));
+    bufferParts.push(
+      encodePc857TurkishBuffer(
+        `Location: ${ticket.tableOrRoom} | Server: ${ticket.serverName}\n`,
+      ),
+    );
+    bufferParts.push(encodePc857TurkishBuffer(`Time: ${ticket.timestampUtc}\n`));
+    bufferParts.push(encodePc857TurkishBuffer('----------------------------------------\n'));
 
     // Items
     for (const item of ticket.items) {
-      bufferParts.push(Buffer.from(`${item.qty}x  ${item.name}\n`, 'utf-8'));
+      bufferParts.push(encodePc857TurkishBuffer(`${item.qty}x  ${item.name}\n`));
       if (item.modifiers && item.modifiers.length > 0) {
         for (const mod of item.modifiers) {
-          bufferParts.push(Buffer.from(`    * ${mod}\n`, 'utf-8'));
+          bufferParts.push(encodePc857TurkishBuffer(`    * ${mod}\n`));
         }
       }
       if (item.notes) {
-        bufferParts.push(Buffer.from(`    Note: ${item.notes}\n`, 'utf-8'));
+        bufferParts.push(encodePc857TurkishBuffer(`    Note: ${item.notes}\n`));
       }
     }
 
-    bufferParts.push(Buffer.from('----------------------------------------\n\n\n', 'utf-8'));
+    bufferParts.push(encodePc857TurkishBuffer('----------------------------------------\n\n\n'));
     // GS V 0 (Cut paper)
     bufferParts.push(Buffer.from([0x1d, 0x56, 0x00]));
 
@@ -1047,6 +1058,8 @@ export interface EdgeLanHardwareDaemonHandle {
   coordinator: PatroniFailoverCoordinator;
   gmp3Dispatcher: Gmp3FiscalDispatcher;
   escPosRouter: EscPosPrinterRouter;
+  turnstileController: TurnstileController;
+  anprMatcher: AnprGateMatcher;
   getSpooledJobs(): readonly SpooledEscPosJob[];
   stop(): Promise<void>;
 }
@@ -1072,17 +1085,27 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown
 }
 
 export async function startEdgeLanHardwareDaemon(
-  options?: EdgeLanHardwareDaemonOptions,
+  options?: EdgeLanHardwareDaemonOptions | number,
+  tcpPrinterPortArg?: number,
 ): Promise<EdgeLanHardwareDaemonHandle> {
-  const host = options?.host ?? '127.0.0.1';
-  const requestedHttpPort = options?.httpPort ?? 0;
-  const requestedTcpPort = options?.tcpPrinterPort ?? 0;
+  const normalizedOptions: EdgeLanHardwareDaemonOptions =
+    typeof options === 'number'
+      ? {
+          httpPort: options,
+          ...(tcpPrinterPortArg !== undefined ? { tcpPrinterPort: tcpPrinterPortArg } : {}),
+        }
+      : (options ?? {});
+  const host = normalizedOptions.host ?? '127.0.0.1';
+  const requestedHttpPort = normalizedOptions.httpPort ?? 0;
+  const requestedTcpPort = normalizedOptions.tcpPrinterPort ?? 0;
 
   const coordinator = new PatroniFailoverCoordinator('NODE_A');
   const gmp3Dispatcher = new Gmp3FiscalDispatcher();
   gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', host, 4444);
 
   const escPosRouter = new EscPosPrinterRouter();
+  const turnstileController = new TurnstileController();
+  const anprMatcher = new AnprGateMatcher();
   const spooledJobs: SpooledEscPosJob[] = [];
 
   // 1. Start TCP :9100 Raw ESC/POS Printer Spool Server
@@ -1170,19 +1193,8 @@ export async function startEdgeLanHardwareDaemon(
         const cashierId = typeof body.cashierId === 'string' ? body.cashierId : 'STAFF_01';
         const receiptNumber = typeof body.receiptNumber === 'number' ? body.receiptNumber : 1;
 
-        // Ensure terminal is registered
-        try {
-          await gmp3Dispatcher.dispatchFiscalReceipt({
-            terminalId,
-            cashierId,
-            receiptNumber,
-            items: [],
-            tenders: [],
-          });
-        } catch (err) {
-          if (err instanceof Error && err.message.includes('not registered')) {
-            gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
-          }
+        if (!gmp3Dispatcher.hasTerminal(terminalId)) {
+          gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
         }
 
         const rawItems = Array.isArray(body.items) ? body.items : null;
@@ -1218,12 +1230,43 @@ export async function startEdgeLanHardwareDaemon(
           totalMoney = totalMoney.add(item.unitAmount.multiply(item.unitQty));
         }
 
+        const rawTenders = Array.isArray(body.tenders) ? body.tenders : null;
+        const tenders: { tenderType: Gmp3TenderType; amount: Money }[] =
+          rawTenders && rawTenders.length > 0
+            ? rawTenders.map((t: Record<string, unknown>) => {
+                const rawType = typeof t.tenderType === 'string' ? t.tenderType : 'CREDIT_CARD';
+                const tenderType: Gmp3TenderType =
+                  rawType === 'CASH' ||
+                  rawType === 'CREDIT_CARD' ||
+                  rawType === 'ROOM_FOLIO_CARI' ||
+                  rawType === 'WRISTBAND'
+                    ? rawType
+                    : 'CREDIT_CARD';
+                const rawAmt =
+                  typeof t.amount === 'string' || typeof t.amount === 'number'
+                    ? String(t.amount)
+                    : typeof t.amountTry === 'string' || typeof t.amountTry === 'number'
+                      ? String(t.amountTry)
+                      : totalMoney.amount.toFixed(2);
+                return {
+                  tenderType,
+                  amount: Money.from(rawAmt, 'TRY'),
+                };
+              })
+            : [{ tenderType: 'CREDIT_CARD', amount: totalMoney }];
+
+        const tipLiability =
+          typeof body.tipTry === 'string' || typeof body.tipTry === 'number'
+            ? Money.from(String(body.tipTry), 'TRY')
+            : undefined;
+
         const receiptRes = await gmp3Dispatcher.dispatchFiscalReceipt({
           terminalId,
           cashierId,
           receiptNumber,
           items,
-          tenders: [{ tenderType: 'CREDIT_CARD', amount: totalMoney }],
+          tenders,
+          ...(tipLiability ? { tipLiability } : {}),
         });
 
         res.writeHead(200);
@@ -1241,6 +1284,168 @@ export async function startEdgeLanHardwareDaemon(
             crc16CcittHex: receiptRes.crc16CcittHex,
             rawFrameHex: receiptRes.rawFrameHex,
             timestampUtc: receiptRes.timestampUtc,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/gmp3/z-report') {
+        const body = await readJsonBody(req);
+        const terminalId =
+          typeof body.terminalId === 'string' ? body.terminalId : 'OKC_FRONT_DESK_01';
+        if (!gmp3Dispatcher.hasTerminal(terminalId)) {
+          gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
+        }
+        const zRes = await gmp3Dispatcher.triggerDailyZReport(terminalId);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: zRes.success,
+            terminalId: zRes.terminalId,
+            zNumber: zRes.zNumber,
+            totalGrossRevenue: zRes.totalGrossRevenue.format(),
+            totalKdv: zRes.totalKdv.format(),
+            receiptCount: zRes.receiptCount,
+            timestampUtc: zRes.timestampUtc,
+            clearedFromAccumulator: zRes.clearedFromAccumulator,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/turnstile/tap') {
+        const body = await readJsonBody(req);
+        const turnstileId =
+          typeof body.turnstileId === 'string' ? body.turnstileId : 'TURNSTILE_THERMAL_01';
+        const zoneId = typeof body.zoneId === 'string' ? body.zoneId : 'THERMAL_MAIN';
+        const isExit = Boolean(body.isExit);
+        if (
+          body.scheduleMode === 'WOMEN_ONLY' ||
+          body.scheduleMode === 'MEN_ONLY' ||
+          body.scheduleMode === 'MIXED_FAMILY' ||
+          body.scheduleMode === 'TRANSITION_SWEEP'
+        ) {
+          turnstileController.setSchedule(zoneId, body.scheduleMode);
+        }
+        const rawCard =
+          body.card && typeof body.card === 'object'
+            ? (body.card as Record<string, unknown>)
+            : body;
+        const roomNumber =
+          typeof rawCard.roomNumber === 'string' ? rawCard.roomNumber : '101';
+        if (typeof body.roomReady === 'boolean') {
+          turnstileController.setRoomReady(roomNumber, body.roomReady);
+        }
+        const cardTap: TurnstileCardTap = {
+          cardUid: typeof rawCard.cardUid === 'string' ? rawCard.cardUid : '04A1B2C3D4E5F6',
+          stayId: typeof rawCard.stayId === 'string' ? rawCard.stayId : 'STAY-101',
+          guestGender:
+            rawCard.guestGender === 'FEMALE' ||
+            rawCard.guestGender === 'MALE' ||
+            rawCard.guestGender === 'UNSPECIFIED'
+              ? rawCard.guestGender
+              : 'FEMALE',
+          guestName: typeof rawCard.guestName === 'string' ? rawCard.guestName : 'Misafir',
+          allowedZones: Array.isArray(rawCard.allowedZones)
+            ? rawCard.allowedZones.map((z) => String(z))
+            : [zoneId],
+          doorActivationState:
+            rawCard.doorActivationState === 'HELD_UNTIL_ROOM_READY'
+              ? 'HELD_UNTIL_ROOM_READY'
+              : 'ACTIVE',
+          roomNumber,
+        };
+        const tapResult = turnstileController.evaluateCardTap(
+          turnstileId,
+          zoneId,
+          cardTap,
+          isExit,
+        );
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            ...tapResult,
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/turnstile/fire-alarm') {
+        const body = await readJsonBody(req);
+        if (body.reset === true) {
+          const officerId =
+            typeof body.authorizedOfficerId === 'string'
+              ? body.authorizedOfficerId
+              : 'SEC_OFFICER_01';
+          turnstileController.resetFireAlarm(officerId);
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              success: true,
+              fireAlarmActive: turnstileController.isFireAlarmActive(),
+              alertCode: turnstileController.getLastFireAlertCode(),
+            }),
+          );
+          return;
+        }
+        const alertCode =
+          typeof body.alertCode === 'string' ? body.alertCode : 'FIRE_ALARM_EMERGENCY_01';
+        const alarmRes = turnstileController.triggerFireAlarmFailOpen(alertCode);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            ...alarmRes,
+            fireAlarmActive: turnstileController.isFireAlarmActive(),
+            alertCode: turnstileController.getLastFireAlertCode(),
+          }),
+        );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/anpr/plate-read') {
+        const body = await readJsonBody(req);
+        const rawPlate =
+          typeof body.plate === 'string'
+            ? body.plate
+            : typeof body.rawPlate === 'string'
+              ? body.rawPlate
+              : '34ABC123';
+        if (body.registerBlacklist && typeof body.registerBlacklist === 'object') {
+          const bl = body.registerBlacklist as Record<string, unknown>;
+          anprMatcher.registerBlacklist({
+            plate: typeof bl.plate === 'string' ? bl.plate : rawPlate,
+            reason: typeof bl.reason === 'string' ? bl.reason : 'Security Alert',
+            enteredBy: typeof bl.enteredBy === 'string' ? bl.enteredBy : 'SEC_01',
+          });
+        }
+        if (body.registerInHouse && typeof body.registerInHouse === 'object') {
+          const ih = body.registerInHouse as Record<string, unknown>;
+          anprMatcher.registerInHouseGuest({
+            plate: typeof ih.plate === 'string' ? ih.plate : rawPlate,
+            guestName: typeof ih.guestName === 'string' ? ih.guestName : 'VIP Misafir',
+            stayId: typeof ih.stayId === 'string' ? ih.stayId : 'STAY-101',
+            roomNumber: typeof ih.roomNumber === 'string' ? ih.roomNumber : '101',
+            isVip: Boolean(ih.isVip),
+          });
+        }
+        if (body.registerExpectedArrival && typeof body.registerExpectedArrival === 'object') {
+          const ea = body.registerExpectedArrival as Record<string, unknown>;
+          anprMatcher.registerExpectedArrival({
+            plate: typeof ea.plate === 'string' ? ea.plate : rawPlate,
+            guestName: typeof ea.guestName === 'string' ? ea.guestName : 'Beklenen Misafir',
+            stayId: typeof ea.stayId === 'string' ? ea.stayId : 'STAY-102',
+            expectedDate: typeof ea.expectedDate === 'string' ? ea.expectedDate : '2026-11-20',
+            isVip: Boolean(ea.isVip),
+          });
+        }
+        const plateResult = anprMatcher.processPlateRead(rawPlate);
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: true,
+            ...plateResult,
           }),
         );
         return;
@@ -1331,6 +1536,8 @@ export async function startEdgeLanHardwareDaemon(
     coordinator,
     gmp3Dispatcher,
     escPosRouter,
+    turnstileController,
+    anprMatcher,
     getSpooledJobs: () => spooledJobs,
     stop: async () => {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
