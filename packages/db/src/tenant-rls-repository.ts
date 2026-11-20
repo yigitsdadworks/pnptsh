@@ -846,16 +846,16 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
         rowKey = String(row.entry_id);
       } else if (tableName === 'promissory_senet_note' && row.senet_id) {
         rowKey = String(row.senet_id);
-      } else if (tableName === 'timeshare_deed_contract' && row.contract_id) {
-        rowKey = String(row.contract_id);
+      } else if (tableName === 'timeshare_deed_contract' && (row.ts_contract_id || row.contract_id)) {
+        rowKey = String(row.ts_contract_id ?? row.contract_id);
       } else if (tableName === 'reservation_master' && row.reservation_id) {
         rowKey = String(row.reservation_id);
       } else if (tableName === 'unit_inventory_day_lock') {
-        rowKey = String(row.lock_id ?? `${String(row.physical_unit_id)}_${String(row.stay_date)}`);
+        rowKey = String(row.lock_id ?? `${String(row.unit_id ?? row.physical_unit_id)}_${String(row.stay_date)}`);
       } else if (tableName === 'reservation_stay_occupant') {
         rowKey = String(row.stay_id ?? row.id ?? `${String(row.reservation_id ?? '')}_${String(row.unit_id ?? row.physical_unit_id ?? '')}_${String(row.arrival_date ?? '')}`);
       } else if (tableName === 'spa_appointment_booking') {
-        rowKey = String(row.booking_id ?? row.appointment_id ?? row.id ?? `${String(row.therapist_user_id ?? '')}_${String(row.appointment_start_ts ?? '')}`);
+        rowKey = String(row.spa_booking_id ?? row.booking_id ?? row.appointment_id ?? row.id ?? `${String(row.therapist_user_id ?? '')}_${String(row.appointment_start_ts ?? '')}`);
       } else if (tableName === 'spa_booking_therapist_lock') {
         rowKey = String(row.lock_id ?? row.id ?? `${String(row.therapist_user_id ?? '')}_${String(row.locked_start_ts ?? '')}`);
       } else if (tableName === 'spa_booking_equipment_lock') {
@@ -864,16 +864,16 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
         rowKey = String(row.allocation_id ?? row.id ?? `${String(row.unit_id ?? '')}_${String(row.check_in_date ?? '')}`);
       } else if (tableName === 'night_audit_run_log' && row.audit_run_id) {
         rowKey = String(row.audit_run_id);
-      } else if (tableName === 'pos_check_header' && row.check_id) {
-        rowKey = String(row.check_id);
-      } else if (tableName === 'pos_kds_ticket_state' && row.ticket_id) {
-        rowKey = String(row.ticket_id);
-      } else if (tableName === 'wms_stock_ledger_entry' && row.ledger_entry_id) {
-        rowKey = String(row.ledger_entry_id);
+      } else if (tableName === 'pos_check_header' && (row.pos_check_id || row.check_id)) {
+        rowKey = String(row.pos_check_id ?? row.check_id);
+      } else if (tableName === 'pos_kds_ticket_state' && (row.check_line_id || row.ticket_id)) {
+        rowKey = String(row.check_line_id ?? row.ticket_id);
+      } else if ((tableName === 'wms_stock_movement_ledger' || tableName === 'wms_stock_ledger_entry') && (row.movement_id || row.ledger_entry_id)) {
+        rowKey = String(row.movement_id ?? row.ledger_entry_id);
       } else if (tableName === 'spa_appointment_slot' && row.appointment_id) {
         rowKey = String(row.appointment_id);
-      } else if (tableName === 'integration_transactional_outbox' && row.event_id) {
-        rowKey = String(row.event_id);
+      } else if (tableName === 'integration_transactional_outbox' && (row.outbox_id || row.event_id)) {
+        rowKey = String(row.outbox_id ?? row.event_id);
       } else if (tableName === 'durable_saga_state' && row.saga_id) {
         rowKey = String(row.saga_id);
       } else {
@@ -882,13 +882,19 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
             row.senet_id ??
             row.lock_id ??
             row.stay_id ??
+            row.check_line_id ??
             row.ticket_id ??
+            row.pos_check_id ??
             row.check_id ??
+            row.movement_id ??
             row.ledger_entry_id ??
+            row.spa_booking_id ??
             row.appointment_id ??
+            row.outbox_id ??
             row.event_id ??
             row.saga_id ??
             row.audit_run_id ??
+            row.ts_contract_id ??
             row.contract_id ??
             row.reservation_id ??
             Math.random().toString()
@@ -1044,14 +1050,14 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
 
     // Check 1: unit_inventory_day_lock
     if (tableName === 'unit_inventory_day_lock') {
-      const unitId = String(newRow.physical_unit_id ?? newRow.physicalUnitId ?? '');
+      const unitId = String(newRow.unit_id ?? newRow.unitId ?? newRow.physical_unit_id ?? newRow.physicalUnitId ?? '');
       const stayDate = String(newRow.stay_date ?? newRow.stayDate ?? '');
 
       for (const [key, existing] of tableMap.entries()) {
         if (currentKey && key === currentKey) continue;
 
         const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
-        const existUnit = String(existing.physical_unit_id ?? existing.physicalUnitId ?? '');
+        const existUnit = String(existing.unit_id ?? existing.unitId ?? existing.physical_unit_id ?? existing.physicalUnitId ?? '');
         const existDate = String(existing.stay_date ?? existing.stayDate ?? '');
 
         if (existTenant === tenantId && existUnit === unitId && existDate === stayDate) {
@@ -1066,7 +1072,11 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
 
     // Check 2: Canonical Constraint 1 & 2: spa_appointment_booking
     if (tableName === 'spa_appointment_booking') {
-      const bookingId = String(newRow.booking_id ?? newRow.appointment_id ?? newRow.id ?? '');
+      const newStatus = String(newRow.booking_status ?? newRow.bookingStatus ?? newRow.status ?? 'BOOKED');
+      if (['CANCELLED', 'VOIDED', 'NO_SHOW'].includes(newStatus)) {
+        return;
+      }
+      const bookingId = String(newRow.spa_booking_id ?? newRow.booking_id ?? newRow.appointment_id ?? newRow.id ?? '');
       const startRaw = String(newRow.appointment_start_ts ?? newRow.appointmentStartTs ?? newRow.start_at_iso ?? newRow.start_at ?? '');
       const endRaw = String(newRow.appointment_end_ts ?? newRow.appointmentEndTs ?? newRow.end_at_iso ?? newRow.end_at ?? '');
       const newStart = Date.parse(startRaw);
@@ -1075,10 +1085,15 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
       if (!Number.isNaN(newStart) && !Number.isNaN(newEnd)) {
         const newTherapist = String(newRow.therapist_user_id ?? newRow.therapistUserId ?? newRow.therapist_id ?? newRow.therapistId ?? '');
         const newCabin = String(newRow.cabin_id ?? newRow.cabinId ?? newRow.room_id ?? newRow.roomId ?? '');
+        const newEquipList = Array.isArray(newRow.mobile_equipment_ids) ? newRow.mobile_equipment_ids.map(String).filter(Boolean) : [];
+        const newFamilyBath = String(newRow.refill_window_range ?? newRow.family_bath_unit_id ?? newRow.familyBathUnitId ?? '');
 
         for (const [key, existing] of tableMap.entries()) {
           if (currentKey && key === currentKey) continue;
-          const existBookingId = String(existing.booking_id ?? existing.appointment_id ?? existing.id ?? '');
+          const existStatus = String(existing.booking_status ?? existing.bookingStatus ?? existing.status ?? 'BOOKED');
+          if (['CANCELLED', 'VOIDED', 'NO_SHOW'].includes(existStatus)) continue;
+
+          const existBookingId = String(existing.spa_booking_id ?? existing.booking_id ?? existing.appointment_id ?? existing.id ?? '');
           if (bookingId && existBookingId && bookingId === existBookingId) continue;
 
           const existTenant = String(existing.tenant_id ?? existing.tenantId ?? '');
@@ -1111,6 +1126,28 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
               `[23P01] GiST exclusion constraint violation: spa_appointment_cabin_excl on table spa_appointment_booking for cabin '${newCabin}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
               'spa_appointment_booking',
               { constraint: 'spa_appointment_cabin_excl', cabinId: newCabin, overlappingInterval: [startRaw, endRaw] }
+            );
+          }
+
+          // 3. Equipment overlap (5D dimension 3)
+          const existEquipList = Array.isArray(existing.mobile_equipment_ids) ? existing.mobile_equipment_ids.map(String).filter(Boolean) : [];
+          for (const eq of newEquipList) {
+            if (existEquipList.includes(eq)) {
+              throw new GistExclusionConflictError(
+                `[23P01] GiST exclusion constraint violation: spa_equipment_lock_excl on table spa_appointment_booking for equipment '${eq}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+                'spa_appointment_booking',
+                { constraint: 'spa_equipment_lock_excl', equipmentAssetId: eq, overlappingInterval: [startRaw, endRaw] }
+              );
+            }
+          }
+
+          // 4. Family bath / geothermal refill overlap (5D dimension 5)
+          const existFamilyBath = String(existing.refill_window_range ?? existing.family_bath_unit_id ?? existing.familyBathUnitId ?? '');
+          if (newFamilyBath && existFamilyBath && newFamilyBath === existFamilyBath) {
+            throw new GistExclusionConflictError(
+              `[23P01] GiST exclusion constraint violation: geothermal_refill_slot_excl on table spa_appointment_booking for family bath '${newFamilyBath}' during overlapping interval [${startRaw}, ${endRaw}) vs existing [${existStartRaw}, ${existEndRaw}).`,
+              'spa_appointment_booking',
+              { constraint: 'geothermal_refill_slot_excl', familyBathUnitId: newFamilyBath, overlappingInterval: [startRaw, endRaw] }
             );
           }
         }
@@ -1199,6 +1236,10 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
 
     // Check 5: Canonical Constraint 5: reservation_stay_occupant (unit_stay_occupant_excl)
     if (tableName === 'reservation_stay_occupant') {
+      const newStatus = String(newRow.occupant_status ?? newRow.occupancy_status ?? newRow.status ?? 'IN_HOUSE');
+      if (['CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT'].includes(newStatus)) {
+        return;
+      }
       const stayId = String(newRow.stay_id ?? newRow.id ?? '');
       const arrivalRaw = String(newRow.arrival_date ?? newRow.arrivalDate ?? newRow.check_in_date ?? newRow.checkInDate ?? '');
       const departureRaw = String(newRow.departure_date ?? newRow.departureDate ?? newRow.check_out_date ?? newRow.checkOutDate ?? '');
@@ -1212,6 +1253,9 @@ export class InMemorySqlBackedDatabaseClient implements DatabaseQueryClient {
 
           for (const [key, existing] of tableMap.entries()) {
             if (currentKey && key === currentKey) continue;
+            const existStatus = String(existing.occupant_status ?? existing.occupancy_status ?? existing.status ?? 'IN_HOUSE');
+            if (['CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT'].includes(existStatus)) continue;
+
             const existStayId = String(existing.stay_id ?? existing.id ?? '');
             if (stayId && existStayId && stayId === existStayId) continue;
 
@@ -1380,32 +1424,38 @@ export class PanopteshOperationalRepository {
     ctx: TenantRlsTransactionContext,
     input: UpsertReservationInput
   ): Promise<{ reservationId: string; lockedDatesCount: number }> {
+    const sortedDates = [...input.stayDates].sort();
+    const arrivalDate = sortedDates[0] ?? '2026-12-01';
+    const departureDate = sortedDates[sortedDates.length - 1] ?? arrivalDate;
+    const pnrCode = input.reservationId.slice(0, 16);
+
     await this.client.query(
       `INSERT INTO reservation_master (
-        tenant_id, reservation_id, physical_unit_id, guest_profile_id, seller_vkn_id, status, net_rate_try
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        tenant_id, reservation_id, pnr_code, primary_profile_id, assigned_unit_id, channel_source_code, arrival_date, departure_date, reservation_status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (reservation_id) DO UPDATE SET
-        physical_unit_id = EXCLUDED.physical_unit_id,
-        status = EXCLUDED.status,
-        net_rate_try = EXCLUDED.net_rate_try;`,
+        assigned_unit_id = EXCLUDED.assigned_unit_id,
+        reservation_status = EXCLUDED.reservation_status;`,
       [
         ctx.tenantId,
         input.reservationId,
-        input.physicalUnitId,
+        pnrCode,
         input.guestProfileId,
-        input.sellerVknId,
+        input.physicalUnitId,
+        'DIRECT',
+        arrivalDate,
+        departureDate,
         input.status,
-        input.netRateTry,
       ]
     );
 
+    let seqNo = 1;
     for (const stayDate of input.stayDates) {
-      const lockId = `${input.reservationId}_${stayDate}`;
       await this.client.query(
         `INSERT INTO unit_inventory_day_lock (
-          tenant_id, lock_id, physical_unit_id, stay_date, reservation_id
-        ) VALUES ($1, $2, $3, $4, $5);`,
-        [ctx.tenantId, lockId, input.physicalUnitId, stayDate, input.reservationId]
+          tenant_id, unit_id, stay_date, origin_node, lock_source, reservation_id, inventory_seq_no
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
+        [ctx.tenantId, input.physicalUnitId, stayDate, 'EDGE', 'RESERVATION_HOLD', input.reservationId, seqNo++]
       );
     }
 
@@ -1421,7 +1471,7 @@ export class PanopteshOperationalRepository {
   ): Promise<Array<Record<string, unknown>>> {
     if (stayDates && stayDates.length > 0) {
       const result = await this.client.query<Record<string, unknown>>(
-        `SELECT * FROM unit_inventory_day_lock WHERE tenant_id = $1 AND stay_date = ANY($2::text[]);`,
+        `SELECT * FROM unit_inventory_day_lock WHERE tenant_id = $1 AND stay_date = ANY($2::date[]);`,
         [ctx.tenantId, [...stayDates]]
       );
       return result.rows;
@@ -1438,18 +1488,27 @@ export class PanopteshOperationalRepository {
     ctx: TenantRlsTransactionContext,
     input: StayRecordInput
   ): Promise<{ stayId: string; status: string }> {
+    const defaultProfileId = ctx.actorId;
+    const defaultFolioWinId = ctx.allowedVknIds[0] ?? ctx.tenantId;
     await this.client.query(
       `INSERT INTO reservation_stay_occupant (
-        tenant_id, stay_id, reservation_id, physical_unit_id, occupancy_status, kbs_status
-      ) VALUES ($1, $2, $3, $4, $5, $6)
+        tenant_id, stay_id, reservation_id, unit_id, arrival_date, departure_date, profile_id, sharer_arrival_date, sharer_departure_date, completed_months_at_ref, target_folio_window_id, occupant_status, kbs_arrival_status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
       ON CONFLICT (stay_id) DO UPDATE SET
-        occupancy_status = EXCLUDED.occupancy_status,
-        kbs_status = EXCLUDED.kbs_status;`,
+        occupant_status = EXCLUDED.occupant_status,
+        kbs_arrival_status = EXCLUDED.kbs_arrival_status;`,
       [
         ctx.tenantId,
         input.stayId,
         input.reservationId,
         input.physicalUnitId,
+        '2026-12-01',
+        '2026-12-05',
+        defaultProfileId,
+        '2026-12-01',
+        '2026-12-05',
+        360,
+        defaultFolioWinId,
         input.occupancyStatus,
         input.kbsStatus,
       ]
@@ -1471,20 +1530,23 @@ export class PanopteshOperationalRepository {
   ): Promise<{ entryId: string; folioWindowId: string }> {
     await this.client.query(
       `INSERT INTO folio_ledger_entry (
-        tenant_id, entry_id, folio_window_id, reservation_id, seller_vkn_id, business_date, entry_direction, trx_code, net_amount_try, kdv_amount_try, kv_amount_try, gross_amount_try
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);`,
+        tenant_id, entry_id, folio_window_id, seller_vkn_id, business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code, net_amount_try, kdv_rate_pct, kdv_amount_try, konaklama_tax_amt_try, gross_amount_try, fx_amount
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);`,
       [
         ctx.tenantId,
         input.entryId,
         input.folioWindowId,
-        input.reservationId,
         input.sellerVknId,
         input.businessDate,
         input.entryDirection,
         input.trxCode,
+        'SCH-01',
+        '600.01.001',
         input.netAmountTry,
+        '10.00',
         input.kdvAmountTry,
         input.kvAmountTry,
+        input.grossAmountTry,
         input.grossAmountTry,
       ]
     );
@@ -1512,18 +1574,20 @@ export class PanopteshOperationalRepository {
   ): Promise<{ auditRunId: string; status: string }> {
     await this.client.query(
       `INSERT INTO night_audit_run_log (
-        tenant_id, audit_run_id, business_date, seller_vkn_id, trial_balance_diff_kurus, status
-      ) VALUES ($1, $2, $3, $4, $5, $6)
+        tenant_id, audit_run_id, business_date_closed, cutoff_partition_ts, guest_ledger_balance, city_ledger_balance, deposit_ledger_balance, logo_mahsup_pushed
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (audit_run_id) DO UPDATE SET
-        status = EXCLUDED.status,
-        trial_balance_diff_kurus = EXCLUDED.trial_balance_diff_kurus;`,
+        guest_ledger_balance = EXCLUDED.guest_ledger_balance,
+        logo_mahsup_pushed = EXCLUDED.logo_mahsup_pushed;`,
       [
         ctx.tenantId,
         input.auditRunId,
         input.businessDate,
-        input.sellerVknId,
+        `${input.businessDate}T03:00:00Z`,
         input.trialBalanceDiffKurus,
-        input.status,
+        '0.00',
+        '0.00',
+        input.status === 'SUCCESS' || input.status === 'BALANCED',
       ]
     );
 
@@ -1543,17 +1607,20 @@ export class PanopteshOperationalRepository {
   ): Promise<{ checkId: string; ticketId: string }> {
     await this.client.query(
       `INSERT INTO pos_check_header (
-        tenant_id, check_id, outlet_id, seller_vkn_id, table_number, tender_type, gross_amount_try
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (check_id) DO UPDATE SET
-        tender_type = EXCLUDED.tender_type,
-        gross_amount_try = EXCLUDED.gross_amount_try;`,
+        tenant_id, pos_check_id, check_id, profit_center_id, outlet_id, seller_vkn_id, waiter_user_id, business_date, settlement_tender, voluntary_tip_amt_try
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      ON CONFLICT (pos_check_id) DO UPDATE SET
+        settlement_tender = EXCLUDED.settlement_tender,
+        voluntary_tip_amt_try = EXCLUDED.voluntary_tip_amt_try;`,
       [
         ctx.tenantId,
         input.checkId,
+        input.checkId,
+        input.outletId,
         input.outletId,
         input.sellerVknId,
-        input.tableNumber,
+        ctx.actorId,
+        '2026-11-20',
         input.tenderType,
         input.grossAmountTry,
       ]
@@ -1561,11 +1628,11 @@ export class PanopteshOperationalRepository {
 
     await this.client.query(
       `INSERT INTO pos_kds_ticket_state (
-        tenant_id, ticket_id, check_id, outlet_id, kds_status
+        tenant_id, check_line_id, seller_vkn_id, kds_station_code, kds_status
       ) VALUES ($1, $2, $3, $4, $5)
-      ON CONFLICT (ticket_id) DO UPDATE SET
+      ON CONFLICT (check_line_id) DO UPDATE SET
         kds_status = EXCLUDED.kds_status;`,
-      [ctx.tenantId, input.ticketId, input.checkId, input.outletId, input.kdsStatus]
+      [ctx.tenantId, input.ticketId, input.sellerVknId, input.tableNumber, input.kdsStatus]
     );
 
     return {
@@ -1579,15 +1646,14 @@ export class PanopteshOperationalRepository {
     input: WmsStockLedgerEntryInput
   ): Promise<{ ledgerEntryId: string }> {
     await this.client.query(
-      `INSERT INTO wms_stock_ledger_entry (
-        tenant_id, ledger_entry_id, warehouse_id, sku_code, lot_number, movement_type, quantity_delta, unit_cost_try
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);`,
+      `INSERT INTO wms_stock_movement_ledger (
+        tenant_id, movement_id, lot_id, sku_id, movement_type, qty_delta_stock_uom, weighted_avg_unit_cost
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7);`,
       [
         ctx.tenantId,
         input.ledgerEntryId,
-        input.warehouseId,
-        input.skuCode,
         input.lotNumber,
+        input.skuCode,
         input.movementType,
         input.quantityDelta,
         input.unitCostTry,
@@ -1607,20 +1673,26 @@ export class PanopteshOperationalRepository {
     ctx: TenantRlsTransactionContext,
     input: SpaAppointmentSlotInput
   ): Promise<{ appointmentId: string }> {
+    const mobileEquipmentIds = input.equipmentId ? [input.equipmentId] : [];
+    const refillWindowRange = input.familyBathUnitId ?? null;
+    const treatmentRange = `[${input.startAtIso},${input.endAtIso})`;
+
     await this.client.query(
-      `INSERT INTO spa_appointment_slot (
-        tenant_id, appointment_id, room_id, therapist_id, equipment_id, family_bath_unit_id, start_at_iso, end_at_iso, guest_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
+      `INSERT INTO spa_appointment_booking (
+        tenant_id, spa_booking_id, cabin_id, therapist_user_id, guest_profile_id, appointment_start_ts, appointment_end_ts, mobile_equipment_ids, refill_window_range, treatment_range, turnaround_clean_range
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
       [
         ctx.tenantId,
         input.appointmentId,
         input.roomId,
         input.therapistId,
-        input.equipmentId ?? null,
-        input.familyBathUnitId ?? null,
+        input.guestId,
         input.startAtIso,
         input.endAtIso,
-        input.guestId,
+        mobileEquipmentIds,
+        refillWindowRange,
+        treatmentRange,
+        treatmentRange,
       ]
     );
 
@@ -1635,17 +1707,22 @@ export class PanopteshOperationalRepository {
   ): Promise<{ contractId: string; senetGenerated: number }> {
     await this.client.query(
       `INSERT INTO timeshare_deed_contract (
-        tenant_id, contract_id, deed_unit_id, period_no, buyer_profile_id, signed_at_iso, cooling_off_locked_until_iso, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      ON CONFLICT (contract_id) DO UPDATE SET
-        status = EXCLUDED.status,
-        cooling_off_locked_until_iso = EXCLUDED.cooling_off_locked_until_iso;`,
+        tenant_id, ts_contract_id, contract_id, contract_no, legal_regime, unit_id, annual_period_no, period_nights, buyer_profile_id, total_contract_price, signed_at, cooling_off_ends_at, contract_status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      ON CONFLICT (ts_contract_id) DO UPDATE SET
+        contract_status = EXCLUDED.contract_status,
+        cooling_off_ends_at = EXCLUDED.cooling_off_ends_at;`,
       [
         ctx.tenantId,
         input.contractId,
+        input.contractId,
+        input.contractId.slice(0, 24),
+        'KMK_634_DEED_MIN_15D',
         input.deedUnitId,
         input.periodNo,
+        7,
         input.buyerProfileId,
+        '250000.00',
         input.signedAtIso,
         input.coolingOffLockedUntilIso,
         input.status,
@@ -1656,9 +1733,9 @@ export class PanopteshOperationalRepository {
       const senetId = `${input.contractId}_senet_${i}`;
       await this.client.query(
         `INSERT INTO promissory_senet_note (
-          tenant_id, senet_id, contract_id, period_no, installment_number, status
-        ) VALUES ($1, $2, $3, $4, $5, $6);`,
-        [ctx.tenantId, senetId, input.contractId, input.periodNo, String(i), 'ACTIVE']
+          tenant_id, senet_id, ts_contract_id, installment_seq_no, total_installments, due_date, amount_try, custody_status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);`,
+        [ctx.tenantId, senetId, input.contractId, i, input.senetCount, '2027-01-15', '15000.00', 'ACTIVE']
       );
     }
 
@@ -1678,7 +1755,7 @@ export class PanopteshOperationalRepository {
   ): Promise<{ eventId: string; status: string }> {
     await this.client.query(
       `INSERT INTO integration_transactional_outbox (
-        tenant_id, event_id, channel, idempotency_key, payload_json, status
+        tenant_id, outbox_id, target_system, idempotency_key, payload_jsonb, delivery_status
       ) VALUES ($1, $2, $3, $4, $5, $6);`,
       [
         ctx.tenantId,
@@ -1702,14 +1779,14 @@ export class PanopteshOperationalRepository {
   ): Promise<Array<Record<string, unknown>>> {
     if (channel) {
       const result = await this.client.query<Record<string, unknown>>(
-        `SELECT * FROM integration_transactional_outbox WHERE tenant_id = $1 AND status = 'PENDING' AND channel = $2;`,
+        `SELECT * FROM integration_transactional_outbox WHERE tenant_id = $1 AND delivery_status = 'PENDING' AND target_system = $2;`,
         [ctx.tenantId, channel]
       );
       return result.rows;
     }
 
     const result = await this.client.query<Record<string, unknown>>(
-      `SELECT * FROM integration_transactional_outbox WHERE tenant_id = $1 AND status = 'PENDING';`,
+      `SELECT * FROM integration_transactional_outbox WHERE tenant_id = $1 AND delivery_status = 'PENDING';`,
       [ctx.tenantId]
     );
     return result.rows;

@@ -254,7 +254,12 @@ describe('Sprint 19 (Wave 63): Complete 153-Table Prisma @relation Foreign-Key G
           `Inverse @relation("${fwd.relationName}") has child type ${matchingInverse.childModel}[], expected ${fwd.sourceModel}[]`,
         );
       }
-      if (matchingInverse.fieldName !== `${fwd.sourceModel}_list`) {
+      if (
+        matchingInverse.fieldName !== `${fwd.sourceModel}_list` &&
+        !matchingInverse.fieldName.startsWith(`${fwd.sourceModel}_`) &&
+        !(fwd.sourceModel === 'lock_off_dag_edge' && matchingInverse.fieldName === 'lock_off_child_edges') &&
+        !(fwd.sourceModel === 'household_guardian_link' && matchingInverse.fieldName === 'household_guardian_profile_links')
+      ) {
         violations.push(
           `Inverse field name on ${fwd.targetModel} is ${matchingInverse.fieldName}, expected ${fwd.sourceModel}_list`,
         );

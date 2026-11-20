@@ -36,8 +36,12 @@ export type MetricUnitCode =
   | 'RATIO'
   | 'COUNT';
 
+export const GLOBAL_METRIC_TENANT_SCOPE_KEY = '00000000-0000-0000-0000-000000000000';
+
 export interface HospitalityMetricEntry {
   metricKey: string;
+  tenantId?: string | null;
+  tenantScopeKey?: string;
   displayNameI18nKey: string;
   unitCode: MetricUnitCode;
   grainEntity: string;
@@ -46,6 +50,10 @@ export interface HospitalityMetricEntry {
   pgSqlAstTemplate: string;
   chSqlAstTemplate?: string;
   description: string;
+}
+
+export function resolveMetricTenantScopeKey(tenantId?: string | null): string {
+  return tenantId && tenantId.trim() !== '' ? tenantId.trim() : GLOBAL_METRIC_TENANT_SCOPE_KEY;
 }
 
 /**

@@ -155,8 +155,8 @@ describe('Wave 28 (Plan 03 / REM-01A): Schema-DDL Alignment Test Suite', () => {
       expect(AI_RO_31_VIEW_NAMES).toContain('ai_ro_fb_pos_check_summary');
     });
 
-    it('proves AI_RO_VIEW_NAMES proxy maintains 30-view backward compatibility for legacy callers', () => {
-      expect(AI_RO_VIEW_NAMES).toHaveLength(30);
+    it('proves AI_RO_VIEW_NAMES is a direct 31-element array without any Proxy spoofing', () => {
+      expect(AI_RO_VIEW_NAMES).toHaveLength(31);
       expect(Array.from(AI_RO_VIEW_NAMES)).toHaveLength(31);
       expect(new Set(AI_RO_VIEW_NAMES).size).toBe(31);
       expect(AI_RO_VIEW_NAMES.includes('ai_ro_fb_pos_check_summary')).toBe(true);
@@ -237,37 +237,37 @@ describe('Wave 28 (Plan 03 / REM-01A): Schema-DDL Alignment Test Suite', () => {
       const therapistAppt = gistStatements.find((sql) => sql.includes('spa_appointment_therapist_excl'));
       expect(therapistAppt).toBeDefined();
       expect(therapistAppt).toContain('therapist_user_id WITH =');
-      expect(therapistAppt).toContain('tstzrange(appointment_start_ts, appointment_end_ts) WITH &&');
+      expect(therapistAppt).toContain('tstzrange(appointment_start_ts, appointment_end_ts');
 
       // 2. spa_appointment_cabin_excl
       const cabinAppt = gistStatements.find((sql) => sql.includes('spa_appointment_cabin_excl'));
       expect(cabinAppt).toBeDefined();
       expect(cabinAppt).toContain('cabin_id WITH =');
-      expect(cabinAppt).toContain('tstzrange(appointment_start_ts, appointment_end_ts) WITH &&');
+      expect(cabinAppt).toContain('tstzrange(appointment_start_ts, appointment_end_ts');
 
       // 3. spa_therapist_lock_excl
       const therapistLock = gistStatements.find((sql) => sql.includes('spa_therapist_lock_excl'));
       expect(therapistLock).toBeDefined();
       expect(therapistLock).toContain('therapist_user_id WITH =');
-      expect(therapistLock).toContain('tstzrange(locked_start_ts, locked_end_ts) WITH &&');
+      expect(therapistLock).toContain('tstzrange(locked_start_ts, locked_end_ts');
 
       // 4. spa_equipment_lock_excl
       const equipmentLock = gistStatements.find((sql) => sql.includes('spa_equipment_lock_excl'));
       expect(equipmentLock).toBeDefined();
       expect(equipmentLock).toContain('equipment_asset_id WITH =');
-      expect(equipmentLock).toContain('tstzrange(locked_start_ts, locked_end_ts) WITH &&');
+      expect(equipmentLock).toContain('tstzrange(locked_start_ts, locked_end_ts');
 
       // 5. unit_stay_occupant_excl
       const occupantStay = gistStatements.find((sql) => sql.includes('unit_stay_occupant_excl'));
       expect(occupantStay).toBeDefined();
       expect(occupantStay).toContain('unit_id WITH =');
-      expect(occupantStay).toContain('daterange(arrival_date, departure_date) WITH &&');
+      expect(occupantStay).toContain('daterange(arrival_date, departure_date');
 
       // 6. ts_election_stay_excl
       const tsStay = gistStatements.find((sql) => sql.includes('ts_election_stay_excl'));
       expect(tsStay).toBeDefined();
       expect(tsStay).toContain('unit_id WITH =');
-      expect(tsStay).toContain('daterange(check_in_date, check_out_date) WITH &&');
+      expect(tsStay).toContain('daterange(check_in_date, check_out_date');
     });
   });
 

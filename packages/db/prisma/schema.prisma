@@ -194,7 +194,7 @@ model resort_tenant_campus {
 model legal_entity_vkn {
   vkn_id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id               String   @db.Uuid
-  vkn_tax_number          String   @unique @db.VarChar(11)
+  vkn_tax_number          String   @db.VarChar(11)
   legal_title             String   @db.Text
   tax_office_name         String   @db.Text
   mersis_no               String?  @db.VarChar(20)
@@ -247,6 +247,7 @@ model legal_entity_vkn {
   engineering_legionella_and_energy_log_list engineering_legionella_and_energy_log[] @relation("EngineeringLegionellaAndEnergyLogToLegalEntityVkn")
   gift_card_stored_value_voucher_list gift_card_stored_value_voucher[] @relation("GiftCardStoredValueVoucherToLegalEntityVkn")
 
+  @@unique([tenant_id, vkn_tax_number])
   @@index([tenant_id])
   @@map("legal_entity_vkn")
 }
@@ -256,7 +257,7 @@ model profit_center_facility {
   profit_center_id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id               String  @db.Uuid
   seller_vkn_id           String  @db.Uuid
-  facility_code           String  @unique @db.VarChar(24)
+  facility_code           String  @db.VarChar(24)
   facility_name_tr        String  @db.Text
   department_no           Int     @db.SmallInt
   usali_schedule_code     String  @db.VarChar(16)
@@ -280,6 +281,7 @@ model profit_center_facility {
   stewarding_oe_breakage_log_list stewarding_oe_breakage_log[] @relation("StewardingOeBreakageLogToProfitCenterFacility")
   spa_service_menu_item_list spa_service_menu_item[] @relation("SpaServiceMenuItemToProfitCenterFacility")
 
+  @@unique([tenant_id, facility_code])
   @@index([tenant_id])
   @@map("profit_center_facility")
 }
@@ -428,6 +430,7 @@ model master_reason_code {
 
   tenant_campus resort_tenant_campus @relation("MasterReasonCodeToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
 
+  @@unique([tenant_id, reason_code])
   @@index([tenant_id])
   @@map("master_reason_code")
 }
@@ -563,7 +566,7 @@ model internal_domain_events {
 model metric_definition {
   metric_key               String   @db.VarChar(64)
   tenant_id                String?  @db.Uuid
-  tenant_scope_key         String?  @db.Uuid
+  tenant_scope_key         String   @default("00000000-0000-0000-0000-000000000000") @db.Uuid
   display_name_i18n_key    String   @db.VarChar(128)
   unit_code                String   @db.VarChar(24)
   grain_entity             String   @db.VarChar(64)
@@ -577,6 +580,8 @@ model metric_definition {
   tenant_campus resort_tenant_campus? @relation("MetricDefinitionToTenant", fields: [tenant_id], references: [tenant_id], onDelete: SetNull)
 
   @@id([tenant_scope_key, metric_key])
+  @@unique([tenant_scope_key, metric_key])
+  @@unique([tenant_id, metric_key])
   @@index([tenant_id])
   @@map("metric_definition")
 }
@@ -878,6 +883,7 @@ model physical_unit {
   unit_category_rel unit_category @relation("PhysicalUnitToUnitCategory", fields: [category_id], references: [category_id], onDelete: Cascade)
 
   lock_off_dag_edge_list lock_off_dag_edge[] @relation("LockOffDagEdgeToPhysicalUnit")
+  lock_off_child_edges lock_off_dag_edge[] @relation("LockOffChildUnit")
   unit_inventory_day_lock_list unit_inventory_day_lock[] @relation("UnitInventoryDayLockToPhysicalUnit")
   reservation_master_list reservation_master[] @relation("ReservationMasterToPhysicalUnit")
   reservation_stay_occupant_list reservation_stay_occupant[] @relation("ReservationStayOccupantToPhysicalUnit")
@@ -906,6 +912,7 @@ model lock_off_dag_edge {
 
   tenant_campus resort_tenant_campus @relation("LockOffDagEdgeToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   physical_unit_rel physical_unit @relation("LockOffDagEdgeToPhysicalUnit", fields: [parent_unit_id], references: [unit_id], onDelete: Cascade)
+  child_unit_rel physical_unit @relation("LockOffChildUnit", fields: [child_unit_id], references: [unit_id], onDelete: Restrict)
 
   @@id([parent_unit_id, child_unit_id])
   @@index([tenant_id])
@@ -952,7 +959,7 @@ model rms_demand_calendar_day {
 model package_wrapper {
   package_id                 String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  package_code               String  @unique @db.VarChar(24)
+  package_code               String  @db.VarChar(24)
   package_name_tr            String  @db.Text
   allowance_rollover_mode    String  @default("DAILY_USE_OR_LOSE") @db.VarChar(24)
   is_bundled_konaklama_base  Boolean @default(true)
@@ -963,6 +970,7 @@ model package_wrapper {
   rms_rate_plan_list rms_rate_plan[] @relation("RmsRatePlanToPackageWrapper")
   reservation_master_list reservation_master[] @relation("ReservationMasterToPackageWrapper")
 
+  @@unique([tenant_id, package_code])
   @@index([tenant_id])
   @@map("package_wrapper")
 }
@@ -994,7 +1002,7 @@ model package_allowance_split_line {
 model cancellation_deposit_policy {
   policy_id                 String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  policy_code               String  @unique @db.VarChar(24)
+  policy_code               String  @db.VarChar(24)
   deposit_pct_at_booking    Decimal @default("30.00") @db.Decimal(5, 2)
   balance_due_days_before   Int     @default(14) @db.SmallInt
   free_cancel_days_before   Int     @default(7) @db.SmallInt
@@ -1005,6 +1013,7 @@ model cancellation_deposit_policy {
 
   rms_rate_plan_list rms_rate_plan[] @relation("RmsRatePlanToCancellationDepositPolicy")
 
+  @@unique([tenant_id, policy_code])
   @@index([tenant_id])
   @@map("cancellation_deposit_policy")
 }
@@ -1013,7 +1022,7 @@ model cancellation_deposit_policy {
 model rms_rate_plan {
   rate_plan_id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  rate_plan_code           String    @unique @db.VarChar(24)
+  rate_plan_code           String    @db.VarChar(24)
   rate_plan_name_tr        String    @db.Text
   package_id               String    @db.Uuid
   cancel_policy_id         String    @db.Uuid
@@ -1038,6 +1047,7 @@ model rms_rate_plan {
   corporate_rate_agreement_list corporate_rate_agreement[] @relation("CorporateRateAgreementToRmsRatePlan")
   reservation_master_list reservation_master[] @relation("ReservationMasterToRmsRatePlan")
 
+  @@unique([tenant_id, rate_plan_code])
   @@index([tenant_id])
   @@map("rms_rate_plan")
 }
@@ -1091,7 +1101,7 @@ model rms_daily_rate_restriction_grid {
 model channel_manager_connection {
   channel_id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  channel_code             String    @unique @db.VarChar(32)
+  channel_code             String    @db.VarChar(32)
   channel_name             String    @db.Text
   endpoint_url             String    @db.Text
   commission_default_pct   Decimal   @default("15.00") @db.Decimal(5, 2)
@@ -1104,6 +1114,7 @@ model channel_manager_connection {
 
   channel_sku_mapping_list channel_sku_mapping[] @relation("ChannelSkuMappingToChannelManagerConnection")
 
+  @@unique([tenant_id, channel_code])
   @@index([tenant_id])
   @@map("channel_manager_connection")
 }
@@ -1145,7 +1156,7 @@ model rms_pace_forecast_snapshot {
 
   tenant_campus resort_tenant_campus @relation("RmsPaceForecastSnapshotToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
 
-  @@id([snapshot_date, target_stay_date, segment_code])
+  @@id([tenant_id, snapshot_date, target_stay_date, segment_code])
   @@index([tenant_id])
   @@map("rms_pace_forecast_snapshot")
 }
@@ -1184,6 +1195,7 @@ model golden_profile {
   audit_trail_events_list audit_trail_events[] @relation("AuditTrailEventsToGoldenProfile")
   profile_identity_document_history_list profile_identity_document_history[] @relation("ProfileIdentityDocumentHistoryToGoldenProfile")
   household_guardian_link_list household_guardian_link[] @relation("HouseholdGuardianLinkToGoldenProfile")
+  household_guardian_profile_links household_guardian_link[] @relation("HouseholdGuardianProfile")
   profile_allergy_flag_list profile_allergy_flag[] @relation("ProfileAllergyFlagToGoldenProfile")
   reservation_master_list reservation_master[] @relation("ReservationMasterToGoldenProfile")
   reservation_stay_occupant_list reservation_stay_occupant[] @relation("ReservationStayOccupantToGoldenProfile")
@@ -1246,6 +1258,7 @@ model household_guardian_link {
 
   tenant_campus resort_tenant_campus @relation("HouseholdGuardianLinkToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   golden_profile_rel golden_profile @relation("HouseholdGuardianLinkToGoldenProfile", fields: [child_profile_id], references: [profile_id], onDelete: Cascade)
+  guardian_profile_rel golden_profile @relation("HouseholdGuardianProfile", fields: [guardian_profile_id], references: [profile_id], onDelete: Restrict)
 
   @@id([child_profile_id, guardian_profile_id])
   @@index([tenant_id])
@@ -1273,7 +1286,7 @@ model b2b_cari_account {
   cari_id                   String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   account_type              String  @db.VarChar(24)
-  logo_arp_code             String  @unique @db.VarChar(32)
+  logo_arp_code             String  @db.VarChar(32)
   vkn_tax_number            String? @db.VarChar(20)
   legal_title               String  @db.Text
   tursab_license_no         String? @db.VarChar(24)
@@ -1296,6 +1309,7 @@ model b2b_cari_account {
   wms_purchase_order_list wms_purchase_order[] @relation("WmsPurchaseOrderToB2bCariAccount")
   medical_insurance_gop_guarantee_list medical_insurance_gop_guarantee[] @relation("MedicalInsuranceGopGuaranteeToB2bCariAccount")
 
+  @@unique([tenant_id, logo_arp_code])
   @@index([tenant_id])
   @@map("b2b_cari_account")
 }
@@ -1305,7 +1319,7 @@ model b2b_tour_operator_contract {
   to_contract_id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   cari_id                   String   @db.Uuid
-  contract_code             String   @unique @db.VarChar(32)
+  contract_code             String   @db.VarChar(32)
   season_year               Int      @db.SmallInt
   market_nationality_codes  String[] @db.Char(2)
   contract_currency         String   @db.Char(3)
@@ -1325,6 +1339,7 @@ model b2b_tour_operator_contract {
   b2b_eb_advance_cash_pool_list b2b_eb_advance_cash_pool[] @relation("B2bEbAdvanceCashPoolToB2bTourOperatorContract")
   to_voucher_price_check_queue_list to_voucher_price_check_queue[] @relation("ToVoucherPriceCheckQueueToB2bTourOperatorContract")
 
+  @@unique([tenant_id, contract_code])
   @@index([tenant_id])
   @@map("b2b_tour_operator_contract")
 }
@@ -1354,7 +1369,7 @@ model b2b_contract_spo_offer {
   spo_id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   to_contract_id            String   @db.Uuid
-  spo_code                  String   @unique @db.VarChar(24)
+  spo_code                  String   @db.VarChar(24)
   sale_date_from            DateTime @db.Date
   sale_date_to              DateTime @db.Date
   stay_date_from            DateTime @db.Date
@@ -1367,6 +1382,7 @@ model b2b_contract_spo_offer {
   tenant_campus resort_tenant_campus @relation("B2bContractSpoOfferToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   b2b_tour_operator_contract_rel b2b_tour_operator_contract @relation("B2bContractSpoOfferToB2bTourOperatorContract", fields: [to_contract_id], references: [to_contract_id], onDelete: Cascade)
 
+  @@unique([tenant_id, spo_code])
   @@index([tenant_id])
   @@map("b2b_contract_spo_offer")
 }
@@ -1456,7 +1472,7 @@ model corporate_rate_agreement {
 model group_block_master {
   group_id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  group_code              String   @unique @db.VarChar(24)
+  group_code              String   @db.VarChar(24)
   group_name              String   @db.Text
   organizer_cari_id       String   @db.Uuid
   arrival_date            DateTime @db.Date
@@ -1473,6 +1489,7 @@ model group_block_master {
   reservation_master_list reservation_master[] @relation("ReservationMasterToGroupBlockMaster")
   folio_routing_rule_list folio_routing_rule[] @relation("FolioRoutingRuleToGroupBlockMaster")
 
+  @@unique([tenant_id, group_code])
   @@index([tenant_id])
   @@map("group_block_master")
 }
@@ -1481,7 +1498,7 @@ model group_block_master {
 model mice_function_space {
   space_id               String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  space_code             String  @unique @db.VarChar(24)
+  space_code             String  @db.VarChar(24)
   space_name_tr          String  @db.Text
   is_composite_ballroom  Boolean @default(false)
   area_sqm               Decimal @db.Decimal(8, 2)
@@ -1495,6 +1512,7 @@ model mice_function_space {
   mice_space_dag_edge_list mice_space_dag_edge[] @relation("MiceSpaceDagEdgeToMiceFunctionSpace")
   banquet_event_order_beo_list banquet_event_order_beo[] @relation("BanquetEventOrderBeoToMiceFunctionSpace")
 
+  @@unique([tenant_id, space_code])
   @@index([tenant_id])
   @@map("mice_function_space")
 }
@@ -1517,7 +1535,7 @@ model mice_space_dag_edge {
 model banquet_event_order_beo {
   beo_id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  beo_number           String    @unique @db.VarChar(24)
+  beo_number           String    @db.VarChar(24)
   group_id             String?   @db.Uuid
   space_id             String    @db.Uuid
   event_start_ts       DateTime  @db.Timestamptz(6)
@@ -1538,6 +1556,7 @@ model banquet_event_order_beo {
   beo_redline_revision_alert_list beo_redline_revision_alert[] @relation("BeoRedlineRevisionAlertToBanquetEventOrderBeo")
   stewarding_oe_breakage_log_list stewarding_oe_breakage_log[] @relation("StewardingOeBreakageLogToBanquetEventOrderBeo")
 
+  @@unique([tenant_id, beo_number])
   @@index([tenant_id])
   @@map("banquet_event_order_beo")
 }
@@ -1866,7 +1885,7 @@ model cashier_shift_session {
 model night_audit_run_log {
   audit_run_id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  business_date_closed    DateTime  @unique @db.Date
+  business_date_closed    DateTime  @db.Date
   cutoff_partition_ts     DateTime  @db.Timestamptz(6)
   guest_ledger_balance    Decimal   @db.Decimal(18, 2)
   city_ledger_balance     Decimal   @db.Decimal(18, 2)
@@ -1878,6 +1897,7 @@ model night_audit_run_log {
   tenant_campus resort_tenant_campus @relation("NightAuditRunLogToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   iam_staff_user_rel iam_staff_user? @relation("NightAuditRunLogToIamStaffUser", fields: [income_auditor_user_id], references: [user_id], onDelete: SetNull)
 
+  @@unique([tenant_id, business_date_closed])
   @@index([tenant_id])
   @@map("night_audit_run_log")
 }
@@ -2048,9 +2068,9 @@ model e_document_invoice {
   folio_window_id         String?   @db.Uuid
   seller_vkn_id           String    @db.Uuid
   buyer_cari_id           String?   @db.Uuid
-  gib_ettn_uuid           String    @unique @db.Uuid
+  gib_ettn_uuid           String    @db.Uuid
   document_type           String    @db.VarChar(24)
-  gib_invoice_number      String    @unique @db.VarChar(16)
+  gib_invoice_number      String    @db.VarChar(16)
   fiscal_document_ts      DateTime  @db.Timestamptz(6)
   business_date           DateTime  @db.Date
   earliest_checkout_date  DateTime? @db.Date
@@ -2068,6 +2088,8 @@ model e_document_invoice {
 
   city_ledger_ar_settlement_list city_ledger_ar_settlement[] @relation("CityLedgerArSettlementToEDocumentInvoice")
 
+  @@unique([tenant_id, gib_ettn_uuid])
+  @@unique([tenant_id, gib_invoice_number])
   @@index([tenant_id])
   @@map("e_document_invoice")
 }
@@ -2169,7 +2191,7 @@ model integration_transactional_outbox {
   tenant_id                  String           @db.Uuid
   seller_vkn_id              String?          @db.Uuid
   target_system      String   @db.VarChar(24)
-  idempotency_key    String   @unique @db.VarChar(128)
+  idempotency_key    String   @db.VarChar(128)
   payload_jsonb      Json
   delivery_status    String   @default("PENDING") @db.VarChar(24)
   retry_count        Int      @default(0) @db.SmallInt
@@ -2180,6 +2202,7 @@ model integration_transactional_outbox {
   tenant_campus resort_tenant_campus @relation("IntegrationTransactionalOutboxToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   legal_entity_vkn_rel legal_entity_vkn? @relation("IntegrationTransactionalOutboxToLegalEntityVkn", fields: [seller_vkn_id], references: [vkn_id], onDelete: SetNull)
 
+  @@unique([tenant_id, idempotency_key])
   @@index([tenant_id])
   @@map("integration_transactional_outbox")
 }
@@ -2238,7 +2261,7 @@ model ts_opc_lead_tour {
   closing_to_manager_id      String?          @db.Uuid
   tour_table_no              Int?             @db.SmallInt
   tour_status                String           @default("BOOKED") @db.VarChar(24)
-  gift_voucher_barcode       String?          @unique @db.VarChar(32)
+  gift_voucher_barcode       String?          @db.VarChar(32)
   gift_ikram_cost_try        Decimal          @default(0.00) @db.Decimal(18, 2)
   soft_hold_expires_at       DateTime?        @db.Timestamptz(6)
   business_date              DateTime?        @db.Date
@@ -2249,6 +2272,7 @@ model ts_opc_lead_tour {
   golden_profile_rel golden_profile @relation("TsOpcLeadTourToGoldenProfile", fields: [prospect_profile_id], references: [profile_id], onDelete: Cascade)
   iam_staff_user_rel iam_staff_user @relation("TsOpcLeadTourToIamStaffUser", fields: [opc_agent_user_id], references: [user_id], onDelete: Cascade)
 
+  @@unique([tenant_id, gift_voucher_barcode])
   @@index([tenant_id])
   @@map("ts_opc_lead_tour")
 }
@@ -2575,7 +2599,7 @@ model hoa_assembly_resolution_vote {
 model wms_depot_location {
   depot_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  depot_code                 String           @unique @db.VarChar(24)
+  depot_code                 String           @db.VarChar(24)
   depot_name_tr              String           @db.Text
   profit_center_id           String?          @db.Uuid
   temperature_regime         String           @default("AMBIENT") @db.VarChar(16)
@@ -2587,6 +2611,7 @@ model wms_depot_location {
   bar_shift_bottle_count_list bar_shift_bottle_count[] @relation("BarShiftBottleCountToWmsDepotLocation")
   wms_requisition_header_list wms_requisition_header[] @relation("WmsRequisitionHeaderToWmsDepotLocation")
 
+  @@unique([tenant_id, depot_code])
   @@index([tenant_id])
   @@map("wms_depot_location")
 }
@@ -2595,7 +2620,7 @@ model wms_depot_location {
 model wms_sku_master {
   sku_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  sku_code                   String           @unique @db.VarChar(32)
+  sku_code                   String           @db.VarChar(32)
   sku_name_tr                String           @db.Text
   purchasing_uom             String           @db.VarChar(16)
   stocking_uom               String           @db.VarChar(16)
@@ -2616,6 +2641,7 @@ model wms_sku_master {
   wms_stock_movement_ledger_list wms_stock_movement_ledger[] @relation("WmsStockMovementLedgerToWmsSkuMaster")
   stewarding_oe_breakage_log_list stewarding_oe_breakage_log[] @relation("StewardingOeBreakageLogToWmsSkuMaster")
 
+  @@unique([tenant_id, sku_code])
   @@index([tenant_id])
   @@map("wms_sku_master")
 }
@@ -2650,7 +2676,7 @@ model wms_depot_physical_lot {
 model culinary_recipe_bom_header {
   recipe_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  recipe_code                String           @unique @db.VarChar(32)
+  recipe_code                String           @db.VarChar(32)
   recipe_name_tr             String           @db.Text
   is_sub_recipe_prep         Boolean          @default(false)
   portion_yield_count        Decimal          @default(1.00) @db.Decimal(10, 2)
@@ -2666,6 +2692,7 @@ model culinary_recipe_bom_header {
   buffet_pan_replenishment_log_list buffet_pan_replenishment_log[] @relation("BuffetPanReplenishmentLogToCulinaryRecipeBomHeader")
   spa_service_menu_item_list spa_service_menu_item[] @relation("SpaServiceMenuItemToCulinaryRecipeBomHeader")
 
+  @@unique([tenant_id, recipe_code])
   @@index([tenant_id])
   @@map("culinary_recipe_bom_header")
 }
@@ -2712,7 +2739,7 @@ model butchery_carcass_breakdown {
 model haccp_witness_sample_72h {
   sample_id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  sample_qr_code             String           @unique @db.VarChar(32)
+  sample_qr_code             String           @db.VarChar(32)
   recipe_id                  String           @db.Uuid
   meal_period                String           @db.VarChar(16)
   collected_at               DateTime         @default(now()) @db.Timestamptz(6)
@@ -2723,6 +2750,7 @@ model haccp_witness_sample_72h {
   tenant_campus resort_tenant_campus @relation("HaccpWitnessSample72hToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   culinary_recipe_bom_header_rel culinary_recipe_bom_header @relation("HaccpWitnessSample72hToCulinaryRecipeBomHeader", fields: [recipe_id], references: [recipe_id], onDelete: Cascade)
 
+  @@unique([tenant_id, sample_qr_code])
   @@index([tenant_id])
   @@map("haccp_witness_sample_72h")
 }
@@ -2732,7 +2760,7 @@ model pos_menu_plu_item {
   plu_id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
-  plu_code                   String           @unique @db.VarChar(24)
+  plu_code                   String           @db.VarChar(24)
   ean13_or_scale_prefix      String?          @db.VarChar(16)
   scale_barcode_profile      String?          @db.VarChar(24)
   item_name_tr               String           @db.Text
@@ -2752,6 +2780,7 @@ model pos_menu_plu_item {
 
   pos_check_line_list pos_check_line[] @relation("PosCheckLineToPosMenuPluItem")
 
+  @@unique([tenant_id, plu_code])
   @@index([tenant_id])
   @@map("pos_menu_plu_item")
 }
@@ -2818,7 +2847,7 @@ model pos_check_header {
   opened_at                  DateTime         @default(now()) @db.Timestamptz(6)
   closed_at                  DateTime?        @db.Timestamptz(6)
   guest_cover_count          Int              @default(1) @db.SmallInt
-  e_adisyon_ettn_uuid        String?          @unique @db.Uuid
+  e_adisyon_ettn_uuid        String?          @db.Uuid
   gmp3_okc_receipt_no        String?          @db.VarChar(32)
   settlement_tender          String?          @db.VarChar(32)
   ikram_target_dept_no       Int?             @db.SmallInt
@@ -2838,6 +2867,7 @@ model pos_check_header {
   income_audit_exception_task_list income_audit_exception_task[] @relation("IncomeAuditExceptionTaskToPosCheckHeader")
   pos_check_line_list pos_check_line[] @relation("PosCheckLineToPosCheckHeader")
 
+  @@unique([tenant_id, e_adisyon_ettn_uuid])
   @@index([tenant_id])
   @@map("pos_check_header")
 }
@@ -2987,7 +3017,7 @@ model wms_rfq_bid_comparison {
 model wms_purchase_order {
   po_id                      String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  po_number                  String           @unique @db.VarChar(24)
+  po_number                  String           @db.VarChar(24)
   vendor_cari_id             String           @db.Uuid
   expected_delivery_date     DateTime         @db.Date
   po_lines_jsonb             Json
@@ -3000,6 +3030,7 @@ model wms_purchase_order {
   wms_three_way_match_voucher_list wms_three_way_match_voucher[] @relation("WmsThreeWayMatchVoucherToWmsPurchaseOrder")
   main_gate_access_log_list main_gate_access_log[] @relation("MainGateAccessLogToWmsPurchaseOrder")
 
+  @@unique([tenant_id, po_number])
   @@index([tenant_id])
   @@map("wms_purchase_order")
 }
@@ -3033,7 +3064,7 @@ model wms_three_way_match_voucher {
   seller_vkn_id              String?          @db.Uuid
   po_id                      String           @db.Uuid
   receiving_id               String           @db.Uuid
-  supplier_e_fatura_ettn     String           @unique @db.Uuid
+  supplier_e_fatura_ettn     String           @db.Uuid
   qty_variance_pct           Decimal          @default(0.00) @db.Decimal(6, 2)
   price_variance_try         Decimal          @default(0.00) @db.Decimal(18, 2)
   match_status               String           @db.VarChar(24)
@@ -3044,6 +3075,7 @@ model wms_three_way_match_voucher {
   wms_purchase_order_rel wms_purchase_order @relation("WmsThreeWayMatchVoucherToWmsPurchaseOrder", fields: [po_id], references: [po_id], onDelete: Cascade)
   wms_blind_receiving_slip_rel wms_blind_receiving_slip @relation("WmsThreeWayMatchVoucherToWmsBlindReceivingSlip", fields: [receiving_id], references: [receiving_id], onDelete: Cascade)
 
+  @@unique([tenant_id, supplier_e_fatura_ettn])
   @@index([tenant_id])
   @@map("wms_three_way_match_voucher")
 }
@@ -3105,7 +3137,7 @@ model spa_cabin_resource {
   cabin_id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   seller_vkn_id              String?          @db.Uuid
-  cabin_code                 String           @unique @db.VarChar(24)
+  cabin_code                 String           @db.VarChar(24)
   is_private_family_bath     Boolean          @default(false)
   capability_tags            String[]
   aile_banyosu_state         String           @default("READY_INSPECTED") @db.VarChar(32)
@@ -3120,6 +3152,7 @@ model spa_cabin_resource {
 
   spa_appointment_booking_list spa_appointment_booking[] @relation("SpaAppointmentBookingToSpaCabinResource")
 
+  @@unique([tenant_id, cabin_code])
   @@index([tenant_id])
   @@map("spa_cabin_resource")
 }
@@ -3129,7 +3162,7 @@ model spa_service_menu_item {
   service_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
   profit_center_id           String           @db.Uuid
-  service_code               String           @unique @db.VarChar(24)
+  service_code               String           @db.VarChar(24)
   service_name_tr            String           @db.Text
   duration_minutes           Int              @db.SmallInt
   turnaround_buffer_mins     Int              @default(15) @db.SmallInt
@@ -3147,6 +3180,7 @@ model spa_service_menu_item {
 
   spa_appointment_booking_list spa_appointment_booking[] @relation("SpaAppointmentBookingToSpaServiceMenuItem")
 
+  @@unique([tenant_id, service_code])
   @@index([tenant_id])
   @@map("spa_service_menu_item")
 }
@@ -3728,7 +3762,7 @@ model infirmary_and_muster_log {
 model gift_card_stored_value_voucher {
   voucher_id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                  String           @db.Uuid
-  voucher_code_qr            String           @unique @db.VarChar(32)
+  voucher_code_qr            String           @db.VarChar(32)
   seller_vkn_id              String           @db.Uuid
   initial_amount_try         Decimal          @db.Decimal(18, 2)
   remaining_balance_try      Decimal          @db.Decimal(18, 2)
@@ -3737,6 +3771,7 @@ model gift_card_stored_value_voucher {
   tenant_campus resort_tenant_campus @relation("GiftCardStoredValueVoucherToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   legal_entity_vkn_rel legal_entity_vkn @relation("GiftCardStoredValueVoucherToLegalEntityVkn", fields: [seller_vkn_id], references: [vkn_id], onDelete: Cascade)
 
+  @@unique([tenant_id, voucher_code_qr])
   @@index([tenant_id])
   @@map("gift_card_stored_value_voucher")
 }
@@ -3872,7 +3907,7 @@ model hr_lojman_bed_assignment {
   tenant_campus resort_tenant_campus @relation("HrLojmanBedAssignmentToTenant", fields: [tenant_id], references: [tenant_id], onDelete: Cascade)
   hr_employee_operational_card_rel hr_employee_operational_card? @relation("HrLojmanBedAssignmentToHrEmployeeOperationalCard", fields: [occupant_employee_id], references: [employee_id], onDelete: SetNull)
 
-  @@unique([building_room_code, bed_no])
+  @@unique([tenant_id, building_room_code, bed_no])
   @@index([tenant_id])
   @@map("hr_lojman_bed_assignment")
 }

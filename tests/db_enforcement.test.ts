@@ -11,6 +11,8 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import {
   CANONICAL_TABLE_REGISTRY,
   CANONICAL_ROLES,
@@ -25,11 +27,61 @@ import {
   BaseTableAccessForbiddenError,
   PreconditionStateHashInvalidError,
   InMemorySqlBackedDatabaseClient,
+  PanopteshOperationalRepository,
   withTenantTransaction,
   withTenantRlsTransaction,
   GistExclusionConflictError,
   RlsInvalidTenantContextError,
 } from '@panoptesh/db';
+
+function resolvePsqlBinary(): string {
+  const candidates = [
+    '/Applications/Postgres.app/Contents/Versions/latest/bin/psql',
+    '/Applications/Postgres.app/Contents/Versions/17/bin/psql',
+    '/opt/homebrew/bin/psql',
+    '/usr/local/bin/psql',
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return 'psql';
+}
+
+function runLiveTestDbSql(sql: string, options: { expectError?: boolean } = {}): string {
+  const psqlBin = resolvePsqlBinary();
+  try {
+    return execFileSync(
+      psqlBin,
+      [
+        '-h',
+        '127.0.0.1',
+        '-p',
+        '5432',
+        '-d',
+        'panoptesh_test',
+        '-X',
+        '-q',
+        '-t',
+        '-A',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-v',
+        'VERBOSITY=verbose',
+      ],
+      {
+        input: sql,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    ).trim();
+  } catch (err: unknown) {
+    if (options.expectError) {
+      const execErr = err as { stderr?: string; stdout?: string; message?: string };
+      return `${execErr.stderr ?? ''}\n${execErr.stdout ?? ''}\n${execErr.message ?? ''}`.trim();
+    }
+    throw err;
+  }
+}
 
 describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcement.test.ts`)', () => {
   const ddlStatements = buildCanonicalConstraintsSql();
@@ -74,8 +126,9 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       expect(ddlFullText).toContain('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ai_stage_writer;');
     });
 
-    it('proves ai_copilot_ro is granted SELECT exclusively on all 30 WITH (security_barrier = true) ai_ro_* views', () => {
-      expect(AI_RO_VIEW_NAMES).toHaveLength(30);
+    it('proves ai_copilot_ro is granted SELECT exclusively on all 31 WITH (security_barrier = true) ai_ro_* views', () => {
+      expect(AI_RO_VIEW_NAMES).toHaveLength(31);
+      expect(AI_RO_VIEW_NAMES.length).toBe(31);
       for (const viewName of AI_RO_VIEW_NAMES) {
         expect(ddlFullText).toContain(`GRANT SELECT ON ${viewName} TO ai_copilot_ro;`);
       }
@@ -249,41 +302,44 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       expect(ddlFullText).toContain('ADD CONSTRAINT spa_appointment_therapist_excl');
       expect(ddlFullText).toContain('EXCLUDE USING gist (');
       expect(ddlFullText).toContain('therapist_user_id WITH =,');
-      expect(ddlFullText).toContain('tstzrange(appointment_start_ts, appointment_end_ts) WITH &&');
+      expect(ddlFullText).toContain("tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&");
+      expect(ddlFullText).toContain("WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'))");
     });
 
     it('enforces non-overlapping cabin scheduling on spa_appointment_booking using tstzrange', () => {
       expect(ddlFullText).toContain('ADD CONSTRAINT spa_appointment_cabin_excl');
       expect(ddlFullText).toContain('cabin_id WITH =,');
-      expect(ddlFullText).toContain('tstzrange(appointment_start_ts, appointment_end_ts) WITH &&');
+      expect(ddlFullText).toContain("tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&");
+      expect(ddlFullText).toContain("WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'))");
     });
 
     it('enforces non-overlapping therapist reservation locks on spa_booking_therapist_lock', () => {
       expect(ddlFullText).toContain('ALTER TABLE spa_booking_therapist_lock');
       expect(ddlFullText).toContain('ADD CONSTRAINT spa_therapist_lock_excl');
       expect(ddlFullText).toContain('therapist_user_id WITH =,');
-      expect(ddlFullText).toContain('tstzrange(locked_start_ts, locked_end_ts) WITH &&');
+      expect(ddlFullText).toContain("tstzrange(locked_start_ts, locked_end_ts, '[)') WITH &&");
     });
 
     it('enforces non-overlapping hydrotherapy/laser equipment locks on spa_booking_equipment_lock', () => {
       expect(ddlFullText).toContain('ALTER TABLE spa_booking_equipment_lock');
       expect(ddlFullText).toContain('ADD CONSTRAINT spa_equipment_lock_excl');
       expect(ddlFullText).toContain('equipment_asset_id WITH =,');
-      expect(ddlFullText).toContain('tstzrange(locked_start_ts, locked_end_ts) WITH &&');
+      expect(ddlFullText).toContain("tstzrange(locked_start_ts, locked_end_ts, '[)') WITH &&");
     });
 
     it('enforces non-overlapping physical unit stay dates on reservation_stay_occupant using daterange', () => {
       expect(ddlFullText).toContain('ALTER TABLE reservation_stay_occupant');
       expect(ddlFullText).toContain('ADD CONSTRAINT unit_stay_occupant_excl');
       expect(ddlFullText).toContain('unit_id WITH =,');
-      expect(ddlFullText).toContain('daterange(arrival_date, departure_date) WITH &&');
+      expect(ddlFullText).toContain("daterange(arrival_date, departure_date, '[)') WITH &&");
+      expect(ddlFullText).toContain("WHERE (occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT'))");
     });
 
     it('enforces non-overlapping timeshare election allocations on ts_election_stay_allocation using daterange', () => {
       expect(ddlFullText).toContain('ALTER TABLE ts_election_stay_allocation');
       expect(ddlFullText).toContain('ADD CONSTRAINT ts_election_stay_excl');
       expect(ddlFullText).toContain('unit_id WITH =,');
-      expect(ddlFullText).toContain('daterange(check_in_date, check_out_date) WITH &&');
+      expect(ddlFullText).toContain("daterange(check_in_date, check_out_date, '[)') WITH &&");
     });
 
     it('proves all 6 canonical GiST exclusion constraints enforce non-overlapping ranges with SQLSTATE 23P01', async () => {
@@ -417,12 +473,15 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       }
     });
 
-    it('enforces fail-closed tenant predicate using NULLIF(current_setting(...), "")::uuid', () => {
+    it('enforces fail-closed tenant predicate using NULLIF(current_setting(...), "")::uuid with USING and WITH CHECK', () => {
       const rlsTables = CANONICAL_TABLE_REGISTRY.filter((t) => t.hasTenantRls);
       for (const table of rlsTables) {
         expect(ddlFullText).toContain(`CREATE POLICY rls_${table.tableName}_tenant ON ${table.tableName}`);
         expect(ddlFullText).toContain(
-          `USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
+          `USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)`,
+        );
+        expect(ddlFullText).toContain(
+          `WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`,
         );
       }
     });
@@ -527,7 +586,7 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
   // 6. Conditional Finality on ai_action_proposal & Stored Function Contract
   // ===========================================================================
   describe('6. ai_action_proposal Finality & stage_ai_action_proposal Function', () => {
-    it('enforces finality trigger blocking modification of payload or hash on finalised proposals', () => {
+    it('enforces finality trigger blocking modification or deletion of finalised proposals', () => {
       expect(ddlFullText).toContain('CREATE OR REPLACE FUNCTION enforce_ai_action_proposal_finality()');
       expect(ddlFullText).toContain(
         "IF OLD.approval_status IN ('APPROVED_AND_EXECUTED', 'REJECTED_BY_USER', 'ABORTED_STALE_PRECONDITION', 'EXPIRED_UNACTED') THEN",
@@ -537,7 +596,7 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       );
       expect(ddlFullText).toContain("USING ERRCODE = '55000';");
       expect(ddlFullText).toContain('CREATE TRIGGER ai_action_proposal_finality');
-      expect(ddlFullText).toContain('BEFORE UPDATE ON ai_action_proposal');
+      expect(ddlFullText).toContain('BEFORE UPDATE OR DELETE ON ai_action_proposal');
     });
 
     it('proves stage_ai_action_proposal is defined as SECURITY DEFINER with search_path = public', () => {
@@ -561,6 +620,196 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
       const applied = await applyCanonicalConstraints(mockClient);
       expect(applied.appliedCount).toBe(ddlStatements.length);
       expect(mockClient.query).toHaveBeenCalledTimes(ddlStatements.length);
+    });
+  });
+
+  // ===========================================================================
+  // 7. Live PostgreSQL 17.11 Physical Constraint & Relational Enforcement (`panoptesh_test`)
+  // ===========================================================================
+  describe('7. Live PostgreSQL 17.11 Physical Constraint & Relational Enforcement (`panoptesh_test`)', () => {
+    it('verifies base_tables >= 153, ai_ro_views = 31, foreign_keys >= 406, and gist_exclusions >= 5 in live panoptesh_test', () => {
+      const countsLine = runLiveTestDbSql(`
+        SELECT
+          (SELECT COUNT(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE') || '|' ||
+          (SELECT COUNT(*)::int FROM information_schema.views WHERE table_schema = 'public' AND table_name LIKE 'ai_ro_%') || '|' ||
+          (SELECT COUNT(*)::int FROM pg_constraint WHERE contype = 'f') || '|' ||
+          (SELECT COUNT(*)::int FROM pg_constraint WHERE contype = 'x') || '|' ||
+          (SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'metric_definition' AND column_name = 'tenant_scope_key') || '|' ||
+          (SELECT typname FROM pg_type WHERE typname = 'timeshare_legal_regime_enum');
+      `);
+
+      const [baseTablesStr, aiViewsStr, fksStr, gistStr, isNullableScopeKey, enumTypeName] = countsLine.split('|');
+      expect(Number(baseTablesStr)).toBeGreaterThanOrEqual(153);
+      expect(Number(aiViewsStr)).toBe(31);
+      expect(Number(fksStr)).toBeGreaterThanOrEqual(406);
+      expect(Number(gistStr)).toBeGreaterThanOrEqual(5);
+      expect(isNullableScopeKey).toBe('NO');
+      expect(enumTypeName).toBe('timeshare_legal_regime_enum');
+    });
+
+    it('rejects inserting an orphan reservation_master with a non-existent assigned_unit_id with PostgreSQL 23503 (foreign_key_violation)', () => {
+      const tenantId = 'a1111111-1111-4111-8111-111111111111';
+      const profileId = 'a2222222-2222-4222-8222-222222222222';
+      const missingUnitId = 'a9999999-9999-4999-8999-999999999999';
+
+      const errOutput = runLiveTestDbSql(
+        `
+        BEGIN;
+        INSERT INTO resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+        VALUES ('${tenantId}'::uuid, 'CMP-FK-TEST', 'FK Test Campus', '2026-12-01'::date);
+
+        INSERT INTO golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+        VALUES ('${profileId}'::uuid, '${tenantId}'::uuid, 'TR', 'Deniz', 'Arslan');
+
+        INSERT INTO reservation_master (
+          tenant_id, pnr_code, primary_profile_id, assigned_unit_id, channel_source_code, arrival_date, departure_date, reservation_status
+        ) VALUES (
+          '${tenantId}'::uuid,
+          'PNR-ORPHAN-1',
+          '${profileId}'::uuid,
+          '${missingUnitId}'::uuid,
+          'DIRECT',
+          '2026-12-01'::date,
+          '2026-12-05'::date,
+          'CONFIRMED'
+        );
+        ROLLBACK;
+      `,
+        { expectError: true },
+      );
+
+      expect(errOutput).toContain('23503');
+      expect(errOutput).toContain('violates foreign key constraint');
+    });
+
+    it('allows identical pnr_code / natural key across two different tenants while rejecting duplicate under the same tenant with PostgreSQL 23505 (unique_violation)', () => {
+      const tenantA = 'b1111111-1111-4111-8111-111111111111';
+      const tenantB = 'b2222222-2222-4222-8222-222222222222';
+      const profileA = 'b3333333-3333-4333-8333-333333333333';
+      const profileB = 'b4444444-4444-4444-8444-444444444444';
+
+      // 1. Cross-tenant identical pnr_code succeeds
+      const crossTenantOut = runLiveTestDbSql(`
+        BEGIN;
+        INSERT INTO resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+        VALUES
+          ('${tenantA}'::uuid, 'CMP-UNQ-A', 'Unique Campus A', '2026-12-01'::date),
+          ('${tenantB}'::uuid, 'CMP-UNQ-B', 'Unique Campus B', '2026-12-01'::date);
+
+        INSERT INTO golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+        VALUES
+          ('${profileA}'::uuid, '${tenantA}'::uuid, 'TR', 'Guest', 'A'),
+          ('${profileB}'::uuid, '${tenantB}'::uuid, 'TR', 'Guest', 'B');
+
+        INSERT INTO reservation_master (
+          tenant_id, pnr_code, primary_profile_id, channel_source_code, arrival_date, departure_date, reservation_status
+        ) VALUES
+          ('${tenantA}'::uuid, 'SHARED-PNR-2026', '${profileA}'::uuid, 'DIRECT', '2026-12-01'::date, '2026-12-05'::date, 'CONFIRMED'),
+          ('${tenantB}'::uuid, 'SHARED-PNR-2026', '${profileB}'::uuid, 'DIRECT', '2026-12-01'::date, '2026-12-05'::date, 'CONFIRMED');
+
+        SELECT 'CROSS_TENANT_COUNT=' || COUNT(*) FROM reservation_master WHERE pnr_code = 'SHARED-PNR-2026';
+        ROLLBACK;
+      `);
+      expect(crossTenantOut).toContain('CROSS_TENANT_COUNT=2');
+
+      // 2. Same-tenant duplicate pnr_code fails with 23505
+      const sameTenantErr = runLiveTestDbSql(
+        `
+        BEGIN;
+        INSERT INTO resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+        VALUES ('${tenantA}'::uuid, 'CMP-UNQ-DUP', 'Unique Dup Campus', '2026-12-01'::date);
+
+        INSERT INTO golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+        VALUES ('${profileA}'::uuid, '${tenantA}'::uuid, 'TR', 'Guest', 'Dup');
+
+        INSERT INTO reservation_master (
+          tenant_id, pnr_code, primary_profile_id, channel_source_code, arrival_date, departure_date, reservation_status
+        ) VALUES
+          ('${tenantA}'::uuid, 'DUP-PNR-999', '${profileA}'::uuid, 'DIRECT', '2026-12-01'::date, '2026-12-05'::date, 'CONFIRMED'),
+          ('${tenantA}'::uuid, 'DUP-PNR-999', '${profileA}'::uuid, 'DIRECT', '2026-12-10'::date, '2026-12-15'::date, 'CONFIRMED');
+        ROLLBACK;
+      `,
+        { expectError: true },
+      );
+      expect(sameTenantErr).toContain('23505');
+      expect(sameTenantErr).toContain('duplicate key value violates unique constraint');
+    });
+
+    it('verifies partial GiST exclusion on reservation_stay_occupant and spa_appointment_booking: CANCELLED rows do NOT block new active bookings for the same unit/therapist and dates', () => {
+      const tenantId = 'c1111111-1111-4111-8111-111111111111';
+      const vknId = 'c2222222-2222-4222-8222-222222222222';
+      const blockId = 'c3333333-3333-4333-8333-333333333333';
+      const catId = 'c4444444-4444-4444-8444-444444444444';
+      const unitId = 'c5555555-5555-4555-8555-555555555555';
+      const profileId = 'c6666666-6666-4666-8666-666666666666';
+      const resId = 'c7777777-7777-4777-8777-777777777777';
+      const winId = 'c8888888-8888-4888-8888-888888888888';
+      const cabinId = 'c9999999-9999-4999-8999-999999999999';
+      const therapistId = 'caaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+      const output = runLiveTestDbSql(`
+        BEGIN;
+        INSERT INTO resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+        VALUES ('${tenantId}'::uuid, 'CMP-GIST-PARTIAL', 'Partial GiST Campus', '2026-12-01'::date);
+
+        INSERT INTO legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
+        VALUES ('${vknId}'::uuid, '${tenantId}'::uuid, '9988776655', 'Partial VKN', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1);
+
+        INSERT INTO campus_building_block (block_id, tenant_id, block_code, block_name, block_type)
+        VALUES ('${blockId}'::uuid, '${tenantId}'::uuid, 'BLK-G', 'Block G', 'HOTEL');
+
+        INSERT INTO unit_category (category_id, tenant_id, category_code, category_name_tr, max_adults, max_children)
+        VALUES ('${catId}'::uuid, '${tenantId}'::uuid, 'CAT-G', 'Villa', 2, 1);
+
+        INSERT INTO physical_unit (unit_id, tenant_id, unit_number, block_id, floor_number, hk_section_code, category_id)
+        VALUES ('${unitId}'::uuid, '${tenantId}'::uuid, 'G-101', '${blockId}'::uuid, 1, 'SG', '${catId}'::uuid);
+
+        INSERT INTO golden_profile (profile_id, tenant_id, citizenship_country, first_name, last_name)
+        VALUES ('${profileId}'::uuid, '${tenantId}'::uuid, 'TR', 'Selim', 'Yildiz');
+
+        INSERT INTO reservation_master (reservation_id, tenant_id, pnr_code, primary_profile_id, channel_source_code, arrival_date, departure_date, reservation_status)
+        VALUES ('${resId}'::uuid, '${tenantId}'::uuid, 'PNR-G101', '${profileId}'::uuid, 'DIRECT', '2026-12-01'::date, '2026-12-05'::date, 'CONFIRMED');
+
+        INSERT INTO folio_window (folio_window_id, tenant_id, reservation_id, window_number, window_purpose, seller_vkn_id)
+        VALUES ('${winId}'::uuid, '${tenantId}'::uuid, '${resId}'::uuid, 1, 'MAIN', '${vknId}'::uuid);
+
+        -- 1. Insert CANCELLED stay for [2026-12-01, 2026-12-05)
+        INSERT INTO reservation_stay_occupant (
+          tenant_id, unit_id, arrival_date, departure_date, reservation_id, profile_id, sharer_arrival_date, sharer_departure_date, completed_months_at_ref, target_folio_window_id, occupant_status
+        ) VALUES (
+          '${tenantId}'::uuid, '${unitId}'::uuid, '2026-12-01'::date, '2026-12-05'::date, '${resId}'::uuid, '${profileId}'::uuid, '2026-12-01'::date, '2026-12-05'::date, 360, '${winId}'::uuid, 'CANCELLED'
+        );
+
+        -- 2. Insert active IN_HOUSE stay for the exact same unit and dates [2026-12-01, 2026-12-05) -> MUST SUCCEED
+        INSERT INTO reservation_stay_occupant (
+          tenant_id, unit_id, arrival_date, departure_date, reservation_id, profile_id, sharer_arrival_date, sharer_departure_date, completed_months_at_ref, target_folio_window_id, occupant_status
+        ) VALUES (
+          '${tenantId}'::uuid, '${unitId}'::uuid, '2026-12-01'::date, '2026-12-05'::date, '${resId}'::uuid, '${profileId}'::uuid, '2026-12-01'::date, '2026-12-05'::date, 360, '${winId}'::uuid, 'IN_HOUSE'
+        );
+
+        -- 3. Insert CANCELLED spa appointment and then BOOKED spa appointment for the exact same slot -> MUST SUCCEED
+        INSERT INTO spa_cabin_resource (cabin_id, tenant_id, cabin_code)
+        VALUES ('${cabinId}'::uuid, '${tenantId}'::uuid, 'CAB-PARTIAL-1');
+
+        INSERT INTO spa_appointment_booking (
+          tenant_id, therapist_user_id, guest_profile_id, cabin_id, appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range, booking_status
+        ) VALUES (
+          '${tenantId}'::uuid, '${therapistId}'::uuid, '${profileId}'::uuid, '${cabinId}'::uuid,
+          '2026-12-01T14:00:00Z'::timestamptz, '2026-12-01T15:00:00Z'::timestamptz, '[2026-12-01T14:00:00Z,2026-12-01T15:00:00Z)', '[2026-12-01T15:00:00Z,2026-12-01T15:15:00Z)', 'CANCELLED'
+        );
+
+        INSERT INTO spa_appointment_booking (
+          tenant_id, therapist_user_id, guest_profile_id, cabin_id, appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range, booking_status
+        ) VALUES (
+          '${tenantId}'::uuid, '${therapistId}'::uuid, '${profileId}'::uuid, '${cabinId}'::uuid,
+          '2026-12-01T14:00:00Z'::timestamptz, '2026-12-01T15:00:00Z'::timestamptz, '[2026-12-01T14:00:00Z,2026-12-01T15:00:00Z)', '[2026-12-01T15:00:00Z,2026-12-01T15:15:00Z)', 'BOOKED'
+        );
+
+        SELECT 'PARTIAL_GIST_OK=1';
+        ROLLBACK;
+      `);
+
+      expect(output).toContain('PARTIAL_GIST_OK=1');
     });
   });
 });

@@ -233,7 +233,7 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       expect(ddlText).toContain("ALTER TABLE resort_tenant_campus ENABLE ROW LEVEL SECURITY;");
       expect(ddlText).toContain("ALTER TABLE resort_tenant_campus FORCE ROW LEVEL SECURITY;");
       expect(ddlText).toContain(
-        "USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);",
+        "USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)",
       );
 
       // 4. 31 ai_ro_* security_barrier views

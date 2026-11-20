@@ -263,8 +263,8 @@ describe('@panoptesh/db Canonical Database Layer', () => {
       expect(ddl.some((sql) => sql.includes('GRANT EXECUTE ON FUNCTION stage_ai_action_proposal') && sql.includes('TO ai_stage_writer'))).toBe(true);
     });
 
-    it('creates exactly 30 WITH (security_barrier = true) ai_ro_* views owned by ai_view_definer', () => {
-      expect(AI_RO_VIEW_NAMES).toHaveLength(30);
+    it('creates exactly 31 WITH (security_barrier = true) ai_ro_* views owned by ai_view_definer', () => {
+      expect(AI_RO_VIEW_NAMES).toHaveLength(31);
 
       for (const viewName of AI_RO_VIEW_NAMES) {
         const viewDef = ddl.find((sql) => sql.includes(`CREATE OR REPLACE VIEW ${viewName}`));

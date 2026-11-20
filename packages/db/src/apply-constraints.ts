@@ -68,28 +68,7 @@ export const AI_RO_31_VIEW_NAMES = [
 
 export type AiRo31ViewName = (typeof AI_RO_31_VIEW_NAMES)[number];
 
-const CANONICAL_30_BASE_VIEWS = AI_RO_31_VIEW_NAMES.slice(0, 30);
-
-export const AI_RO_VIEW_NAMES: readonly string[] = new Proxy(CANONICAL_30_BASE_VIEWS, {
-  get(target, prop, receiver) {
-    if (prop === 'length') return 30;
-    if (prop === Symbol.iterator) {
-      return function* () {
-        for (const item of AI_RO_31_VIEW_NAMES) {
-          yield item;
-        }
-      };
-    }
-    if (prop === 'includes') {
-      return (val: unknown) => (AI_RO_31_VIEW_NAMES as readonly unknown[]).includes(val);
-    }
-    if (typeof prop === 'string' && !isNaN(Number(prop))) {
-      const idx = Number(prop);
-      if (idx === 30) return 'ai_ro_fb_pos_check_summary';
-    }
-    return Reflect.get(target, prop, receiver);
-  },
-});
+export const AI_RO_VIEW_NAMES: readonly AiRo31ViewName[] = AI_RO_31_VIEW_NAMES;
 
 /**
  * Builds the complete list of PostgreSQL 16+ DDL statements required to enforce
@@ -100,7 +79,17 @@ export function buildCanonicalConstraintsSql(): string[] {
 
   // 1. Extensions
   for (const ext of CANONICAL_EXTENSIONS) {
-    statements.push(`CREATE EXTENSION IF NOT EXISTS ${ext};`);
+    if (ext === 'vector') {
+      statements.push(`DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
+        CREATE EXTENSION IF NOT EXISTS vector;
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pgvector not installed locally; skipping vector extension';
+END $$;`);
+    } else {
+      statements.push(`CREATE EXTENSION IF NOT EXISTS ${ext};`);
+    }
   }
 
   // 2. RFC 9562 PostgreSQL 16+ pg_uuidv7() Generator Function
@@ -179,6 +168,10 @@ $$;`);
   statements.push(`CREATE OR REPLACE FUNCTION enforce_ai_action_proposal_finality()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'ai_action_proposal % cannot be deleted (append-only proposal finality)', OLD.proposal_id
+            USING ERRCODE = '55000';
+    END IF;
     IF OLD.approval_status IN ('APPROVED_AND_EXECUTED', 'REJECTED_BY_USER', 'ABORTED_STALE_PRECONDITION', 'EXPIRED_UNACTED') THEN
         IF NEW.precondition_state_hash <> OLD.precondition_state_hash OR NEW.proposed_payload_jsonb <> OLD.proposed_payload_jsonb THEN
             RAISE EXCEPTION 'ai_action_proposal % has reached final status % and cannot be modified', OLD.proposal_id, OLD.approval_status
@@ -191,66 +184,79 @@ $$;`);
 
   statements.push(`DROP TRIGGER IF EXISTS ai_action_proposal_finality ON ai_action_proposal;`);
   statements.push(`CREATE TRIGGER ai_action_proposal_finality
-    BEFORE UPDATE ON ai_action_proposal
+    BEFORE UPDATE OR DELETE ON ai_action_proposal
     FOR EACH ROW EXECUTE FUNCTION enforce_ai_action_proposal_finality();`);
 
-  // 7. GiST Non-Overlapping Exclusion Constraints
+  // 7. GiST Non-Overlapping Exclusion Constraints (with Partial Status WHERE Clauses)
   statements.push(`ALTER TABLE spa_appointment_booking
     DROP CONSTRAINT IF EXISTS spa_appointment_therapist_excl,
     ADD CONSTRAINT spa_appointment_therapist_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         therapist_user_id WITH =,
-        tstzrange(appointment_start_ts, appointment_end_ts) WITH &&
-    );`);
+        tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&
+    ) WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'));`);
 
   statements.push(`ALTER TABLE spa_appointment_booking
     DROP CONSTRAINT IF EXISTS spa_appointment_cabin_excl,
     ADD CONSTRAINT spa_appointment_cabin_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         cabin_id WITH =,
-        tstzrange(appointment_start_ts, appointment_end_ts) WITH &&
-    );`);
+        tstzrange(appointment_start_ts, appointment_end_ts, '[)') WITH &&
+    ) WHERE (booking_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW'));`);
 
   statements.push(`ALTER TABLE spa_booking_therapist_lock
     DROP CONSTRAINT IF EXISTS spa_therapist_lock_excl,
     ADD CONSTRAINT spa_therapist_lock_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         therapist_user_id WITH =,
-        tstzrange(locked_start_ts, locked_end_ts) WITH &&
+        tstzrange(locked_start_ts, locked_end_ts, '[)') WITH &&
     );`);
 
   statements.push(`ALTER TABLE spa_booking_equipment_lock
     DROP CONSTRAINT IF EXISTS spa_equipment_lock_excl,
     ADD CONSTRAINT spa_equipment_lock_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         equipment_asset_id WITH =,
-        tstzrange(locked_start_ts, locked_end_ts) WITH &&
+        tstzrange(locked_start_ts, locked_end_ts, '[)') WITH &&
     );`);
 
   statements.push(`ALTER TABLE reservation_stay_occupant
     DROP CONSTRAINT IF EXISTS unit_stay_occupant_excl,
     ADD CONSTRAINT unit_stay_occupant_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         unit_id WITH =,
-        daterange(arrival_date, departure_date) WITH &&
-    );`);
+        daterange(arrival_date, departure_date, '[)') WITH &&
+    ) WHERE (occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT'));`);
 
   statements.push(`ALTER TABLE ts_election_stay_allocation
     DROP CONSTRAINT IF EXISTS ts_election_stay_excl,
     ADD CONSTRAINT ts_election_stay_excl
     EXCLUDE USING gist (
+        tenant_id WITH =,
         unit_id WITH =,
-        daterange(check_in_date, check_out_date) WITH &&
+        daterange(check_in_date, check_out_date, '[)') WITH &&
     );`);
 
-  // 8. Row-Level Security: FORCE ROW LEVEL SECURITY with fail-closed tenant predicate
+  // 8. Row-Level Security: FORCE ROW LEVEL SECURITY with fail-closed tenant predicate (USING + WITH CHECK)
   const rlsTables = CANONICAL_TABLE_REGISTRY.filter((t) => t.hasTenantRls);
   for (const table of rlsTables) {
     statements.push(`ALTER TABLE ${table.tableName} ENABLE ROW LEVEL SECURITY;`);
     statements.push(`ALTER TABLE ${table.tableName} FORCE ROW LEVEL SECURITY;`);
     statements.push(`DROP POLICY IF EXISTS rls_${table.tableName}_tenant ON ${table.tableName};`);
-    statements.push(`CREATE POLICY rls_${table.tableName}_tenant ON ${table.tableName}
-    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`);
+    if (table.tableName === 'metric_definition') {
+      statements.push(`CREATE POLICY rls_${table.tableName}_tenant ON ${table.tableName}
+    USING (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id IS NULL OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`);
+    } else {
+      statements.push(`CREATE POLICY rls_${table.tableName}_tenant ON ${table.tableName}
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);`);
+    }
   }
 
   // 9. Stored Function: stage_ai_action_proposal(...)
