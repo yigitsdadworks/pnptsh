@@ -205,70 +205,99 @@ export function isValidLuhnPan(pan: string): boolean {
 // =============================================================================
 
 /**
- * Regex patterns for the 8 PII categories to scrub from Copilot outputs:
+ * Regex patterns for the PII categories to scrub from Copilot outputs:
  */
 const TCKN_REGEX = /\b[1-9]\d{10}\b/g;
 const VKN_REGEX = /\b\d{10}\b/g;
 const IBAN_REGEX = /\b[A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?\b/gi;
 const LUHN_PAN_REGEX = /\b(?:\d{4}[ -]?){3}\d{4}\b|\b\d{13,19}\b/g;
-const PASSPORT_MRZ_REGEX = /\b[A-PR-WY][0-9]{8}\b|\b[Uu][0-9]{8}\b|P<[A-Z]{3}[A-Z0-9<]+/g;
-const PHONE_TR_E164_REGEX = /(?:\+90\s*|0)?\s*5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\+\d{1,3}[\s.-]?\d{6,14}\b/g;
+const PASSPORT_MRZ_REGEX =
+  /P<[A-Z]{3}[A-Z0-9<]{5,45}(?:\r?\n[A-Z0-9<]{9}\d[A-Z]{3}\d{6}\d[MF<]\d{6}\d[A-Z0-9<]{0,20})?|[A-Z0-9<]{9}\d[A-Z]{3}\d{6}\d[MF<]\d{6}\d[A-Z0-9<]{0,20}|[IAC][A-Z0-9<][A-Z]{3}[A-Z0-9<]{9}\d[A-Z0-9<]{14,20}(?:\r?\n\d{6}\d[MF<]\d{6}\d[A-Z]{3}[A-Z0-9<]{11}\d)?|\d{6}\d[MF<]\d{6}\d[A-Z]{3}[A-Z0-9<]{11}\d/g;
+const PASSPORT_NO_REGEX =
+  /\b[A-PR-WY][0-9]{8}\b|\b[Uu][0-9]{8}\b|\b(?:PASSPORT|PASAPORT|DOC(?:_NO)?)[\s:=#-]+(?=[A-Z0-9]{6,12}\b)[A-Z0-9]*\d[A-Z0-9]*\b/gi;
+const INTL_E164_PHONE_REGEX =
+  /\+[1-9]\d{0,2}(?:[\s.-]+\(?\d{1,10}\)?){1,5}\b|\+[1-9]\d{6,14}\b/g;
+const PHONE_TR_E164_REGEX =
+  /(?:\+90\s*|0)\s*5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}\b|\b5\d{2}[\s.-]\d{3}[\s.-]\d{2}[\s.-]\d{2}\b|\b5\d{9}\b/g;
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const UUID_SURROGATE_REGEX =
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const TR_PLATE_REGEX =
   /(?<!(?:BLOCK|BLOK|ROOM|ODA|UNIT|FLOOR|KAT)\s*)\b(?:0[1-9]|[1-7][0-9]|8[01])(?:\s+[A-Z]{2,3}\s+\d{2,4}|\s+[A-Z]\s+\d{4}|[A-Z]{2,3}\d{2,4}|[A-Z]\d{4})\b/gi;
 const ICD10_REGEX =
   /(?:\b[A-TV-Z][0-9][0-9AB]\.[0-9A-TV-Z]{1,4}\b|(?<=ICD(?:-?10)?\s*[:=-]?\s*)\b[A-TV-Z][0-9][0-9AB]\b)/gi;
 
+function isValidE164PhoneMatch(match: string): boolean {
+  const digits = match.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15;
+}
+
 export function containsRawPii(text: string): boolean {
   if (!text || typeof text !== 'string') return false;
   if (text.startsWith('coh_')) return false;
 
-  const ibanMatches = text.match(IBAN_REGEX);
+  const scanText = text.replace(UUID_SURROGATE_REGEX, ' ');
+
+  const ibanMatches = scanText.match(IBAN_REGEX);
   if (ibanMatches) {
     for (const m of ibanMatches) {
       if (isValidIban(m.replace(/\s+/g, ''))) return true;
     }
   }
 
-  const panMatches = text.match(LUHN_PAN_REGEX);
+  const panMatches = scanText.match(LUHN_PAN_REGEX);
   if (panMatches) {
     for (const m of panMatches) {
       if (isValidLuhnPan(m.replace(/[\s-]+/g, ''))) return true;
     }
   }
 
-  const tcknMatches = text.match(TCKN_REGEX);
+  const tcknMatches = scanText.match(TCKN_REGEX);
   if (tcknMatches) {
     for (const m of tcknMatches) {
       if (isValidTckn(m)) return true;
     }
   }
 
-  const vknMatches = text.match(VKN_REGEX);
+  const vknMatches = scanText.match(VKN_REGEX);
   if (vknMatches) {
     for (const m of vknMatches) {
       if (isValidVkn(m)) return true;
     }
   }
 
-  if (new RegExp(PASSPORT_MRZ_REGEX.source, 'g').test(text)) return true;
-  if (new RegExp(PHONE_TR_E164_REGEX.source, 'g').test(text)) return true;
-  if (new RegExp(EMAIL_REGEX.source, 'g').test(text)) return true;
-  if (new RegExp(TR_PLATE_REGEX.source, 'gi').test(text)) return true;
-  if (new RegExp(ICD10_REGEX.source, 'gi').test(text)) return true;
+  if (new RegExp(PASSPORT_MRZ_REGEX.source, 'g').test(scanText)) return true;
+  if (new RegExp(PASSPORT_NO_REGEX.source, 'gi').test(scanText)) return true;
+  const intlPhoneMatches = scanText.match(INTL_E164_PHONE_REGEX);
+  if (intlPhoneMatches?.some((m) => isValidE164PhoneMatch(m))) return true;
+  if (new RegExp(PHONE_TR_E164_REGEX.source, 'g').test(scanText)) return true;
+  if (new RegExp(EMAIL_REGEX.source, 'g').test(scanText)) return true;
+  if (new RegExp(TR_PLATE_REGEX.source, 'gi').test(scanText)) return true;
+  if (new RegExp(ICD10_REGEX.source, 'gi').test(scanText)) return true;
 
   return false;
 }
 
 /**
- * Scrubs a single text string by substituting all 8 PII categories with redaction tokens.
+ * Scrubs a single text string by substituting all PII categories with redaction tokens.
+ * Guarantee: `containsRawPii(scrubTextPii(x)) === false`.
  */
 export function scrubTextPii(text: string): string {
   if (!text || typeof text !== 'string') return text;
 
-  let result = text;
+  const preservedUuids: string[] = [];
+  let result = text.replace(UUID_SURROGATE_REGEX, (uuid) => {
+    const idx = preservedUuids.push(uuid) - 1;
+    return `\uE000UUID_${idx}\uE001`;
+  });
 
-  // 1. IBAN (check before generic numbers)
+  // 1. Email Addresses (must run before number/ICD10 scrubbers to avoid partial local-part artifacts)
+  result = result.replace(EMAIL_REGEX, '[REDACTED_EMAIL]');
+
+  // 2. Passport ICAO TD3/TD1 MRZ (must run before TCKN/VKN/passport-no so MRZ digits do not fragment)
+  result = result.replace(PASSPORT_MRZ_REGEX, '[REDACTED_PASSPORT_MRZ]');
+
+  // 3. IBAN (check before generic numbers)
   result = result.replace(IBAN_REGEX, (match) => {
     const clean = match.replace(/\s+/g, '');
     if (isValidIban(clean)) {
@@ -277,7 +306,7 @@ export function scrubTextPii(text: string): string {
     return match;
   });
 
-  // 2. Credit Card / VCC Luhn PAN
+  // 4. Credit Card / VCC Luhn PAN
   result = result.replace(LUHN_PAN_REGEX, (match) => {
     const clean = match.replace(/[\s-]+/g, '');
     if (isValidLuhnPan(clean)) {
@@ -286,7 +315,12 @@ export function scrubTextPii(text: string): string {
     return match;
   });
 
-  // 3. TCKN / YKN
+  // 5. International +E.164 Phone Numbers (before TCKN/VKN so 10-digit foreign subscriber numbers are not misclassified)
+  result = result.replace(INTL_E164_PHONE_REGEX, (match) =>
+    isValidE164PhoneMatch(match) ? '[REDACTED_PHONE]' : match,
+  );
+
+  // 6. TCKN / YKN
   result = result.replace(TCKN_REGEX, (match) => {
     if (isValidTckn(match)) {
       return '[REDACTED_TCKN]';
@@ -294,7 +328,7 @@ export function scrubTextPii(text: string): string {
     return match;
   });
 
-  // 4. VKN
+  // 7. VKN
   result = result.replace(VKN_REGEX, (match) => {
     if (isValidVkn(match)) {
       return '[REDACTED_VKN]';
@@ -302,21 +336,27 @@ export function scrubTextPii(text: string): string {
     return match;
   });
 
-  // 5. Passport & MRZ
-  result = result.replace(PASSPORT_MRZ_REGEX, '[REDACTED_PASSPORT]');
+  // 8. Passport Numbers & Labeled Document Numbers
+  result = result.replace(PASSPORT_NO_REGEX, '[REDACTED_PASSPORT]');
 
-  // 6. E.164 / TR Phone Numbers
+  // 9. Domestic TR Phone Numbers
   result = result.replace(PHONE_TR_E164_REGEX, '[REDACTED_PHONE]');
 
-  // 7. TR License Plates
+  // 10. TR License Plates
   result = result.replace(TR_PLATE_REGEX, '[REDACTED_PLATE]');
 
-  // 8. ICD-10 Medical Diagnosis Codes
+  // 11. ICD-10 Medical Diagnosis Codes
   result = result.replace(ICD10_REGEX, (match) => {
     // Avoid false positives for common short uppercase acronyms like PM, AM, OK
     if (/^[A-Z]{2,4}$/.test(match)) return match;
     return '[REDACTED_ICD10]';
   });
+
+  if (preservedUuids.length > 0) {
+    result = result.replace(/\uE000UUID_(\d+)\uE001/g, (_, idxStr: string) => {
+      return preservedUuids[Number(idxStr)] ?? '';
+    });
+  }
 
   return result;
 }

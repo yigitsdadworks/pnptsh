@@ -1004,4 +1004,112 @@ describe('Wave 20A: 45 Scoped AI Layer 1 Copilot Tools & 30 ai_ro_* Views', () =
       expect(STAGED_AI_ACTION_PROPOSALS_STORE.size).toBe(0);
     });
   });
+
+  // ===========================================================================
+  // 11. Live DB canonicalReadSql Execution Under ai_copilot_ro + PII Scrubbing
+  // ===========================================================================
+  describe('11. Live DB canonicalReadSql Execution Under ai_copilot_ro', () => {
+    it('executes READ_ONLY canonicalReadSql via db under ai_copilot_ro with set_config and scrubs PII', async () => {
+      const executedSql: Array<{ sql: string; params?: unknown[] }> = [];
+      const mockDb = {
+        query: async <T = unknown>(sql: string, params?: unknown[]) => {
+          executedSql.push({ sql, params });
+          if (sql.includes('FROM ai_ro_fd_arrival_readiness')) {
+            return {
+              rows: [
+                {
+                  id: 'row-1',
+                  tenant_id: '00000000-0000-4000-8000-000000000001',
+                  seller_vkn_id: '00000000-0000-4000-8000-000000000002',
+                  created_at: '2026-11-21T10:00:00Z',
+                  guest_note: 'VIP email guest@example.com TCKN 10000000146',
+                },
+              ] as T[],
+            };
+          }
+          return { rows: [] as T[] };
+        },
+      };
+
+      const tenantUuid = '00000000-0000-4000-8000-000000000001';
+      const vknUuid = '00000000-0000-4000-8000-000000000002';
+      const scopedCtx: StaffSessionContext = {
+        ...authorizedGm,
+        tenantId: tenantUuid,
+        allowedVknIds: [vknUuid],
+      };
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-db-ro' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedCtx,
+        {},
+        turnState,
+        true,
+        {
+          db: mockDb,
+          tenantUuid,
+          allowedVknUuids: [vknUuid],
+        },
+      );
+
+      expect(result.status).toBe('OK');
+      expect(executedSql.some((q) => q.sql.includes('SET LOCAL ROLE ai_copilot_ro'))).toBe(true);
+      expect(
+        executedSql.some((q) => q.sql.includes("set_config('app.current_tenant_id'")),
+      ).toBe(true);
+      expect(
+        executedSql.some((q) => q.sql.includes("set_config('app.allowed_vkn_ids'")),
+      ).toBe(true);
+      expect(
+        executedSql.some((q) => q.sql.includes('FROM ai_ro_fd_arrival_readiness')),
+      ).toBe(true);
+
+      if (result.status === 'OK') {
+        const rows = result.data.rows as Array<Record<string, unknown>>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.guest_note).toBe('VIP email [REDACTED_EMAIL] TCKN [REDACTED_TCKN]');
+      }
+    });
+
+    it('blocks DB cohort queries failing k >= 5 dominance gate', async () => {
+      const mockDb = {
+        query: async <T = unknown>(sql: string) => {
+          if (sql.includes('FROM ai_ro_')) {
+            return {
+              rows: [
+                { cohort_revenue_try: 50000 },
+                { cohort_revenue_try: 10000 },
+              ] as T[],
+            };
+          }
+          return { rows: [] as T[] };
+        },
+      };
+
+      const tenantUuid = '00000000-0000-4000-8000-000000000001';
+      const vknUuid = '00000000-0000-4000-8000-000000000002';
+      const scopedCtx: StaffSessionContext = {
+        ...authorizedGm,
+        tenantId: tenantUuid,
+        allowedVknIds: [vknUuid],
+      };
+      const turnState: TurnState = { taintedByUntrustedFreeText: false, turnNonce: 'nonce-cohort-fail' };
+
+      const result = await invokeRegisteredCopilotTool(
+        'FO_ARRIVAL_READ',
+        scopedCtx,
+        {},
+        turnState,
+        true,
+        {
+          db: mockDb,
+          tenantUuid,
+          allowedVknUuids: [vknUuid],
+        },
+      );
+
+      expect(result).toEqual(BYTE_IDENTICAL_REFUSAL);
+    });
+  });
 });

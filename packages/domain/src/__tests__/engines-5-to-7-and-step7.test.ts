@@ -38,6 +38,11 @@ import {
   CopilotToolDescriptor,
   TurnState,
   ThreeMarginVarianceInput,
+
+  // Step 6 Statutory Reports & Payroll
+  computeKonaklamaVergisi,
+  computeTurkishPayrollAndDenklestirme,
+  STATUTORY_PAYROLL_SCHEDULES,
 } from '../index.js';
 
 describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane Intelligence', () => {
@@ -656,14 +661,20 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       expect(resUnverified.status).toBe('REFUSED');
       expect(resUnverified.code).toBe('ENTITY_NOT_FOUND_OR_UNAUTHORIZED');
 
-      // 4. PII Scrubber removes TCKN, IBAN and phone numbers
-      const rawTextWithPii = 'Guest with TCKN 10000000146 and IBAN TR330006100519786457841326 called from +90 532 123 45 67';
+      // 4. PII Scrubber delegates to kernel and removes TCKN, IBAN, phone, email, MRZ, and intl +E.164
+      const rawTextWithPii =
+        'Guest with TCKN 10000000146, email vip@example.com, IBAN TR330006100519786457841326 called from +90 532 123 45 67 and +44 20 7946 0958; MRZ P<TURKAYA<<MEHMET<<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456780TUR8501011M3001015<<<<<<<<<<<<<<04';
       const scrubbed = scrubCopilotOutputPii(rawTextWithPii);
       expect(scrubbed).not.toContain('10000000146');
+      expect(scrubbed).not.toContain('vip@example.com');
       expect(scrubbed).not.toContain('TR330006100519786457841326');
+      expect(scrubbed).not.toContain('+44 20 7946 0958');
+      expect(scrubbed).not.toContain('P<TURKAYA');
       expect(scrubbed).toContain('[REDACTED_TCKN]');
+      expect(scrubbed).toContain('[REDACTED_EMAIL]');
       expect(scrubbed).toContain('[REDACTED_IBAN]');
       expect(scrubbed).toContain('[REDACTED_PHONE]');
+      expect(scrubbed).toContain('[REDACTED_PASSPORT_MRZ]');
     });
 
     it('computes Three-Margin Truth (T-440) & 6-component exact variance with 0.00 kuruş residual (T-441)', () => {
@@ -817,6 +828,103 @@ describe('Wave 3 Part B: Core Hospitality Engines 5, 6, 7 & Step 7 Dual-Plane In
       });
       expect(proposal.status).toBe('PENDING_HUMAN_APPROVAL');
       expect(proposal.proposalId.startsWith('prop-')).toBe(true);
+    });
+  });
+
+  // ===========================================================================
+  // ROUND-2 HARDENING: KONAKLAMA VERGİSİ WINDOW & EFFECTIVE-DATED PAYROLL
+  // ===========================================================================
+  describe('Step 6 Statutory Taxes & Effective-Dated Payroll Hardening', () => {
+    it('enforces Presidential Decree 11263 1% KV strictly within 2026-05-01..2026-12-31 and 2% outside', () => {
+      const base = Money.from('10000.00', 'TRY');
+      expect(
+        computeKonaklamaVergisi({ grossPackagePriceExclKdvTry: base, businessDate: '2026-04-30' })
+          .ratePercent.toFixed(2),
+      ).toBe('0.02');
+      expect(
+        computeKonaklamaVergisi({ grossPackagePriceExclKdvTry: base, businessDate: '2026-05-01' })
+          .ratePercent.toFixed(2),
+      ).toBe('0.01');
+      expect(
+        computeKonaklamaVergisi({ grossPackagePriceExclKdvTry: base, businessDate: '2026-12-31' })
+          .ratePercent.toFixed(2),
+      ).toBe('0.01');
+      expect(
+        computeKonaklamaVergisi({ grossPackagePriceExclKdvTry: base, businessDate: '2027-01-01' })
+          .ratePercent.toFixed(2),
+      ).toBe('0.02');
+    });
+
+    it('supports 2024/2025/2026 statutory payroll schedules, cumulative min-wage exemption, and fails closed on SGK discount', () => {
+      expect(STATUTORY_PAYROLL_SCHEDULES[2024]).toBeDefined();
+      expect(STATUTORY_PAYROLL_SCHEDULES[2025]).toBeDefined();
+      expect(STATUTORY_PAYROLL_SCHEDULES[2026]).toBeDefined();
+
+      // Fail-closed when hasZeroOverdueSgkDebt is omitted or explicitly false -> 0.2075
+      const omittedDebt = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-SGK-OMIT',
+        baseGrossSalaryTry: Money.from('45000.00', 'TRY'),
+        taxYear: 2026,
+      });
+      expect(omittedDebt.employerSgkRate.toFixed(4)).toBe('0.2075');
+      expect(omittedDebt.hasTreasury5PointIncentiveApplied).toBe(false);
+
+      const explicitFalseDebt = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-SGK-FALSE',
+        baseGrossSalaryTry: Money.from('45000.00', 'TRY'),
+        taxYear: 2026,
+        hasZeroOverdueSgkDebt: false,
+      });
+      expect(explicitFalseDebt.employerSgkRate.toFixed(4)).toBe('0.2075');
+      expect(explicitFalseDebt.hasTreasury5PointIncentiveApplied).toBe(false);
+
+      // Confirmed zero debt -> 0.1575
+      const confirmedZeroDebt = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-SGK-TRUE',
+        baseGrossSalaryTry: Money.from('45000.00', 'TRY'),
+        taxYear: 2026,
+        hasZeroOverdueSgkDebt: true,
+        sgkDebtClearanceVerifiedAtIso: '2026-11-21T08:00:00Z',
+      });
+      expect(confirmedZeroDebt.taxYear).toBe(2026);
+      expect(confirmedZeroDebt.employerSgkRate.toFixed(4)).toBe('0.1575');
+      expect(confirmedZeroDebt.hasTreasury5PointIncentiveApplied).toBe(true);
+
+      // 2026 schedule vs 2024 schedule brackets differ on cumulative base above 110,000 TRY
+      const pay2024 = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-YR-2024',
+        baseGrossSalaryTry: Money.from('40000.00', 'TRY'),
+        previousCumulativeTaxBaseTry: Money.from('120000.00', 'TRY'),
+        taxYear: 2024,
+      });
+      const pay2026 = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-YR-2026',
+        baseGrossSalaryTry: Money.from('40000.00', 'TRY'),
+        previousCumulativeTaxBaseTry: Money.from('120000.00', 'TRY'),
+        taxYear: 2026,
+      });
+      // In 2024, 120k..154k falls in 20% bracket; in 2026, 120k..154k falls in 15% bracket
+      expect(pay2024.grossIncomeTaxTry.amount.greaterThan(pay2026.grossIncomeTaxTry.amount)).toBe(true);
+      // Cumulative min-wage exemption evaluated across brackets in later months (month 9 crosses into 20% in 2024)
+      const month9Exemption = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-EXEMPT-M9',
+        baseGrossSalaryTry: Money.from('40000.00', 'TRY'),
+        previousCumulativeTaxBaseTry: Money.from('136000.00', 'TRY'),
+        payrollMonthIndex: 9,
+        taxYear: 2024,
+      });
+      const month1Exemption = computeTurkishPayrollAndDenklestirme({
+        employeeId: 'EMP-EXEMPT-M1',
+        baseGrossSalaryTry: Money.from('40000.00', 'TRY'),
+        previousCumulativeTaxBaseTry: Money.from('136000.00', 'TRY'),
+        payrollMonthIndex: 1,
+        taxYear: 2024,
+      });
+      expect(
+        month9Exemption.incomeTaxExemptionTry.amount.greaterThan(
+          month1Exemption.incomeTaxExemptionTry.amount,
+        ),
+      ).toBe(true);
     });
   });
 });

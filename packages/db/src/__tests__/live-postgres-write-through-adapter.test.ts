@@ -17,7 +17,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   LivePostgresWriteThroughAdapter,
   RuntimeTenantSnapshotEnvelope,
+  toDeterministicUuid,
 } from '../live-postgres-write-through-adapter.js';
+import {
+  getSharedPostgresPoolDriver,
+  mapPostgresErrorToHttpStatus,
+} from '../pg-pool-driver.js';
 import {
   resolvePrismaSchemaPath,
   verifyPrismaAndCanonicalTableParity,
@@ -307,6 +312,214 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
             r['reservationId'] === 'RES-W63-003' && r['guestName'] === 'Doç. Dr. Bora Yalçın',
         ),
       ).toBe(true);
+    });
+  });
+
+  describe('3. Spot 2 & Spot 3 True OLTP Integrity: Balanced Ledger, GiST Rejections & Full Public Schema', () => {
+    const adapter = new LivePostgresWriteThroughAdapter();
+
+    it('writes balanced D/C folio ledger entries with statutory KDV + KV rates and populates operational public.* tables', async () => {
+      const tenantId = `spot3-balanced-${Date.now()}`;
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const envelope: RuntimeTenantSnapshotEnvelope = {
+        ...createSampleEnvelope(10),
+        tenantId,
+        businessDate: '2026-11-16',
+        devremulkContracts: [
+          { contractId: 'DVR-SPOT3-01', unitId: 'B1-101', periodNights: 15, status: 'ACTIVE' },
+        ],
+      };
+
+      const res = await adapter.persistTenantSnapshotToPostgresAsync(envelope);
+      expect(res.persisted).toBe(true);
+
+      const poolDriver = getSharedPostgresPoolDriver();
+      const sumsRes = await poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+        client.query<{
+          debit_sum: string;
+          credit_sum: string;
+          kv_rate: string;
+          kdv_rate: string;
+        }>(
+          `SELECT
+             COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::text AS debit_sum,
+             COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::text AS credit_sum,
+             MAX(konaklama_tax_rate_pct)::text AS kv_rate,
+             MAX(kdv_rate_pct)::text AS kdv_rate
+           FROM public.folio_ledger_entry
+           WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        ),
+      );
+      const row = sumsRes.rows[0]!;
+      expect(row.debit_sum).toBe('14500.00');
+      expect(row.credit_sum).toBe('14500.00');
+      expect(row.kv_rate).toBe('1.00');
+      expect(row.kdv_rate).toBe('10.00');
+
+      const countsRes = await poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+        client.query<{ tbl: string; cnt: string }>(
+          `SELECT 'b2b_cari_account' AS tbl, COUNT(*)::text AS cnt FROM public.b2b_cari_account WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'b2b_tour_operator_contract', COUNT(*)::text FROM public.b2b_tour_operator_contract WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'group_block_master', COUNT(*)::text FROM public.group_block_master WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'banquet_event_order_beo', COUNT(*)::text FROM public.banquet_event_order_beo WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'e_document_invoice', COUNT(*)::text FROM public.e_document_invoice WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'city_ledger_ar_settlement', COUNT(*)::text FROM public.city_ledger_ar_settlement WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'cashier_shift_session', COUNT(*)::text FROM public.cashier_shift_session WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'wms_depot_physical_lot', COUNT(*)::text FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'wms_purchase_order', COUNT(*)::text FROM public.wms_purchase_order WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'cmms_engineering_work_order', COUNT(*)::text FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'engineering_legionella_and_energy_log', COUNT(*)::text FROM public.engineering_legionella_and_energy_log WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'pool_thermal_water_quality_log', COUNT(*)::text FROM public.pool_thermal_water_quality_log WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'hoa_aidat_installment_accrual', COUNT(*)::text FROM public.hoa_aidat_installment_accrual WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'hoa_assembly_resolution_vote', COUNT(*)::text FROM public.hoa_assembly_resolution_vote WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'health_tourism_exemption_dossier', COUNT(*)::text FROM public.health_tourism_exemption_dossier WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'kids_club_custody_session', COUNT(*)::text FROM public.kids_club_custody_session WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'hr_pdks_attendance_punch', COUNT(*)::text FROM public.hr_pdks_attendance_punch WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'subject_encryption_keys', COUNT(*)::text FROM public.subject_encryption_keys WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'maker_checker_approval_request', COUNT(*)::text FROM public.maker_checker_approval_request WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'audit_trail_events', COUNT(*)::text FROM public.audit_trail_events WHERE tenant_id = $1::uuid
+           UNION ALL SELECT 'internal_domain_events', COUNT(*)::text FROM public.internal_domain_events WHERE tenant_id = $1::uuid`,
+          [tenantUuid],
+        ),
+      );
+      for (const r of countsRes.rows) {
+        expect(Number(r.cnt), `Expected >= 1 row in public.${r.tbl}`).toBeGreaterThanOrEqual(1);
+      }
+    });
+
+    it('enforces real GiST 23P01 exclusions for overlapping active stays and spa bookings without mass status wipes', async () => {
+      const tenantId = `spot3-gist-${Date.now()}`;
+
+      // Overlapping active stays on unit B1-101 must trigger 23P01 -> HTTP 409
+      const overlappingStaysEnvelope: RuntimeTenantSnapshotEnvelope = {
+        ...createSampleEnvelope(1),
+        tenantId,
+        stays: [
+          {
+            stayId: 'STAY-GIST-1',
+            reservationId: 'RES-W55-001',
+            unitId: 'B1-101',
+            arrivalDate: '2026-11-16',
+            departureDate: '2026-11-20',
+            occupantStatus: 'IN_HOUSE',
+          },
+          {
+            stayId: 'STAY-GIST-2',
+            reservationId: 'RES-W55-002',
+            unitId: 'B1-101',
+            arrivalDate: '2026-11-18',
+            departureDate: '2026-11-21',
+            occupantStatus: 'IN_HOUSE',
+          },
+        ],
+      };
+
+      let stayOverlapErr: unknown;
+      try {
+        await adapter.persistTenantSnapshotToPostgresAsync(overlappingStaysEnvelope);
+      } catch (err) {
+        stayOverlapErr = err;
+      }
+      expect(stayOverlapErr).toBeDefined();
+      expect(mapPostgresErrorToHttpStatus(stayOverlapErr).status).toBe(409);
+
+      // Overlapping BOOKED spa appointments on same cabin CAB-A must trigger 23P01 -> HTTP 409
+      const overlappingSpaEnvelope: RuntimeTenantSnapshotEnvelope = {
+        ...createSampleEnvelope(2),
+        tenantId: `${tenantId}-spa`,
+        stays: [],
+        spaAppointments: [
+          {
+            appointmentId: 'SPA-GIST-1',
+            cabinId: 'CAB-A',
+            therapistUserId: 'THER-1',
+            startUtc: '2026-11-16T10:00:00.000Z',
+            endUtc: '2026-11-16T11:00:00.000Z',
+            bookingStatus: 'BOOKED',
+          },
+          {
+            appointmentId: 'SPA-GIST-2',
+            cabinId: 'CAB-A',
+            therapistUserId: 'THER-2',
+            startUtc: '2026-11-16T10:30:00.000Z',
+            endUtc: '2026-11-16T11:30:00.000Z',
+            bookingStatus: 'BOOKED',
+          },
+        ],
+      };
+
+      let spaOverlapErr: unknown;
+      try {
+        await adapter.persistTenantSnapshotToPostgresAsync(overlappingSpaEnvelope);
+      } catch (err) {
+        spaOverlapErr = err;
+      }
+      expect(spaOverlapErr).toBeDefined();
+      expect(mapPostgresErrorToHttpStatus(spaOverlapErr).status).toBe(409);
+    });
+
+    it('enforces chk_kmk_634_min_15_nights and chk_folio_entry_direction statutory CHECK constraints with SQLSTATE 23514', async () => {
+      const tenantId = `spot2-chk-${Date.now()}`;
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      await adapter.persistTenantSnapshotToPostgresAsync({
+        ...createSampleEnvelope(1),
+        tenantId,
+      });
+
+      const poolDriver = getSharedPostgresPoolDriver();
+
+      let kmkErr: unknown;
+      try {
+        await poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+          client.query(
+            `INSERT INTO public.timeshare_deed_contract (
+               tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+               annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+               signed_at, cooling_off_ends_at, contract_status
+             )
+             SELECT
+               tenant_id, seller_vkn_id, 'INVALID-7D-KMK', 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum, unit_id,
+               2, 7, buyer_profile_id, 240000.00,
+               NOW(), NOW() + interval '14 days', 'ACTIVE'
+             FROM public.timeshare_deed_contract
+             WHERE tenant_id = $1::uuid
+             LIMIT 1`,
+            [tenantUuid],
+          ),
+        );
+      } catch (err) {
+        kmkErr = err;
+      }
+      expect(kmkErr).toBeDefined();
+      expect(mapPostgresErrorToHttpStatus(kmkErr).status).toBe(422);
+
+      let dirErr: unknown;
+      try {
+        await poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+          client.query(
+            `INSERT INTO public.folio_ledger_entry (
+               tenant_id, folio_window_id, seller_vkn_id, business_date, entry_direction,
+               trx_code, usali_schedule_code, logo_gl_account_code, net_amount_try,
+               kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+               gross_amount_try, fx_currency_code, fx_amount
+             )
+             SELECT
+               tenant_id, folio_window_id, seller_vkn_id, business_date, 'X',
+               'BAD-DIR', 'SCH-01-ROOMS', '600.01.001', 100.00,
+               10.00, 10.00, 1.00, 1.00,
+               111.00, 'TRY', 111.00
+             FROM public.folio_ledger_entry
+             WHERE tenant_id = $1::uuid
+             LIMIT 1`,
+            [tenantUuid],
+          ),
+        );
+      } catch (err) {
+        dirErr = err;
+      }
+      expect(dirErr).toBeDefined();
+      expect(mapPostgresErrorToHttpStatus(dirErr).status).toBe(422);
     });
   });
 });

@@ -24,6 +24,22 @@ import {
   TOTAL_REPORT_FAMILIES,
   TOTAL_REPORT_VIEWS,
 } from '@panoptesh/contracts';
+import {
+  hydrateLiveReportDataSource as hydrateLiveReportSqlDataSource,
+  LiveReportSqlHydrator,
+  type DatabaseQueryClient,
+  type SqlQueryDriver,
+} from '@panoptesh/db';
+
+export { LiveReportSqlHydrator };
+
+export async function hydrateLiveReportDataSource(
+  db: DatabaseQueryClient | SqlQueryDriver,
+  tenantUuid: string,
+  businessDate: string,
+): Promise<LiveResortReportDataSource> {
+  return hydrateLiveReportSqlDataSource(db, tenantUuid, businessDate);
+}
 
 import {
   computeUsaliPropertyKpis,
@@ -71,6 +87,7 @@ export interface ReportExecutionFilterInput {
   readonly tenantId?: string;
   readonly sellerVknId?: string;
   readonly businessDate?: string; // default '2026-11-12'
+  readonly generatedAtIso?: string | undefined;
   readonly viewIndex?: number; // 0..viewCount-1
   readonly viewName?: string;
   readonly customParams?: Record<string, unknown>;
@@ -1882,7 +1899,7 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
         tgaTurizmPayiTry: tga.levyAmountTry.format(),
       },
       formulaAuditNotes: [
-        'Konaklama Vergisi: 1% through 2026-12-31 per Presidential Decree 11263; 2% effective 2027-01-01.',
+        'Konaklama Vergisi: 1% strictly for 2026-05-01..2026-12-31 per Presidential Decree 11263; 2% prior to 2026-05-01 and effective 2027-01-01.',
         'TGA Tourism Promotion Levy: Exact 0.50% (Binde Beş) on net commercial tourism turnover net of passive rents and returns.',
       ],
     }, filter);
@@ -2270,7 +2287,7 @@ export function executeCanonicalReportFamily(
   const selectedViewName: string = reportDef.views[selectedViewIndex] ?? reportDef.views[0] ?? '';
   const businessDate = filter?.businessDate ?? '2026-11-12';
   const sellerVknId = filter?.sellerVknId ?? '1234567890';
-  const generatedAtIso = '2026-11-12T13:00:00.000Z';
+  const generatedAtIso = filter?.generatedAtIso ?? new Date().toISOString();
 
   const builder = REPORT_FAMILY_BUILDERS[reportDef.code];
   if (!builder) {
@@ -2342,6 +2359,7 @@ export function executeAll32ReportFamiliesSummary(
 }
 
 export const executeCanonicalReportView = executeCanonicalReportFamily;
+export const generateCanonicalReportFamily = executeCanonicalReportFamily;
 export const executeAll32ReportFamilies = executeAll32ReportFamiliesSummary;
 
 /**

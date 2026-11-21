@@ -7,10 +7,7 @@ import {
   can,
   ActorContext,
   RoleBitmask192,
-  isValidTckn,
-  isValidVkn,
-  isValidIban,
-  isValidLuhnPan,
+  scrubTextPii,
   canonicalizeJson,
   computeThreeDateFxSplit,
   ThreeDateFxSplitResult,
@@ -108,76 +105,14 @@ export async function padConstantRefusalFloor(startedAt: number, floorMs = 50): 
 
 /**
  * PII Scrubber (scrubCopilotOutputPii)
- * Sanitizes output data by detecting and redacting:
- * - 11-digit TCKN / YKN with checksum validation
- * - 10-digit VKN with mod-10 validation
- * - Generic and TR IBANs passing ISO 13616 mod-97
- * - Payment card PANs passing Luhn
- * - Turkish vehicle license plates (e.g. "34 ABC 123", "06 XXX 999")
- * - International and TR phone numbers
- * - ICD-10 diagnostic codes
+ * Delegates string scrubbing directly to `@panoptesh/kernel`'s `scrubTextPii`
+ * while recursively traversing objects/arrays and preserving Money, Decimal, and Date value objects.
  */
 export function scrubCopilotOutputPii<T>(data: T): T {
   if (data === null || data === undefined) return data;
 
   if (typeof data === 'string') {
-    let scrubbed: string = data;
-
-    // 1. IBAN scrub
-    const ibanRegex = /[A-Z]{2}\d{2}[A-Z0-9]{11,30}/g;
-    scrubbed = scrubbed.replace(ibanRegex, (match) => {
-      if (isValidIban(match)) {
-        return '[REDACTED_IBAN]';
-      }
-      return match;
-    });
-
-    // 2. Card PAN scrub (13-19 numeric digits)
-    const panRegex = /\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{1,7}\b/g;
-    scrubbed = scrubbed.replace(panRegex, (match) => {
-      if (isValidLuhnPan(match)) {
-        return '[REDACTED_PAN]';
-      }
-      return match;
-    });
-
-    // 3. TCKN / YKN scrub (11 numeric digits)
-    const tcknRegex = /\b\d{11}\b/g;
-    scrubbed = scrubbed.replace(tcknRegex, (match) => {
-      if (isValidTckn(match)) {
-        return '[REDACTED_TCKN]';
-      }
-      return match;
-    });
-
-    // 4. VKN scrub (10 numeric digits)
-    const vknRegex = /\b\d{10}\b/g;
-    scrubbed = scrubbed.replace(vknRegex, (match) => {
-      if (isValidVkn(match)) {
-        return '[REDACTED_VKN]';
-      }
-      return match;
-    });
-
-    // 5. Vehicle license plate scrub (e.g. "34 ABC 1234", "06 A 9999", "14 AA 123")
-    const plateRegex = /\b(0[1-9]|[1-7][0-9]|8[01])\s*[A-Z]{1,3}\s*\d{2,4}\b/g;
-    scrubbed = scrubbed.replace(plateRegex, '[REDACTED_PLATE]');
-
-    // 6. Turkish & E.164 phone numbers
-    const phoneRegex = /(\+90\s*5\d{2}\s*\d{3}\s*\d{2}\s*\d{2}|05\d{2}\s*\d{3}\s*\d{2}\s*\d{2})/g;
-    scrubbed = scrubbed.replace(phoneRegex, '[REDACTED_PHONE]');
-
-    // 7. ICD-10 medical diagnostic codes (e.g. M54.5, M17.1, I10)
-    const icd10Regex = /\b[A-TV-Z][0-9]{2}(\.[0-9A-Z]{1,4})?\b/g;
-    scrubbed = scrubbed.replace(icd10Regex, (match) => {
-      // Avoid redacting common hotel/room tokens like B2-104 or M05
-      if (/^[A-Z]\d{2}(\.\d{1,4})?$/.test(match) && match.includes('.')) {
-        return '[REDACTED_ICD10]';
-      }
-      return match;
-    });
-
-    return scrubbed as unknown as T;
+    return scrubTextPii(data) as unknown as T;
   }
 
   if (Array.isArray(data)) {

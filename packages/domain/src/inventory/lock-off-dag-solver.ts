@@ -767,153 +767,212 @@ export class LockOffDagSolver {
         }
       }
 
-      // Step B: Multi-hop BFS/DFS augmenting-path search in residual graph (up to depth 4)
-      const MAX_AUGMENT_DEPTH = 4;
-      const tryRelocateConflictingChain = (
-        reqIdsToRelocate: readonly string[],
-        depth: number,
-        visitedUnits: Set<string>,
-        visitedBookings: Set<string>,
+      // Step B: Deterministic Edmonds-Karp BFS Shortest Augmenting Path over the conflict-free state graph
+      const MAX_BFS_STATES = 50_000;
+      const requestById = new Map<string, MultiNightBookingRequest>();
+      const stayDateSetById = new Map<string, Set<string>>();
+      for (const e of enrichedRequests) {
+        requestById.set(e.request.bookingId, e.request);
+        stayDateSetById.set(e.request.bookingId, new Set(e.request.stayDates));
+      }
+
+      const unitClosureMap = new Map<string, Set<string>>();
+      for (const u of this.units.values()) {
+        const closure = new Set<string>([u.unitId]);
+        for (const aId of this.ancestorsMap.get(u.unitId) ?? []) closure.add(aId);
+        for (const dId of this.descendantsMap.get(u.unitId) ?? []) closure.add(dId);
+        unitClosureMap.set(u.unitId, closure);
+      }
+
+      const isInitiallyBlockedWithDag = (
+        unitId: string,
+        stayDates: readonly string[],
       ): boolean => {
-        if (depth > MAX_AUGMENT_DEPTH) return false;
-        for (const cReqId of reqIdsToRelocate) {
-          if (visitedBookings.has(cReqId)) return false;
-          const cEnriched = enrichedRequests.find((r) => r.request.bookingId === cReqId);
-          if (!cEnriched) return false;
-          if (cEnriched.request.isPinnedToUnit && cEnriched.request.pinnedUnitId) {
-            return false;
-          }
-        }
-
-        // Unassign current positions of reqIdsToRelocate
-        const previousUnits = new Map<string, string>();
-        for (const cReqId of reqIdsToRelocate) {
-          const origU = currentAssignments.get(cReqId);
-          if (!origU) continue;
-          previousUnits.set(cReqId, origU);
-          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-          applyBookingLock(origU, cReq.stayDates, activeDirectlyBooked, false);
-          for (const d of cReq.stayDates) {
-            unitDateBooking.delete(`${origU}:${d}`);
-          }
-          currentAssignments.delete(cReqId);
-        }
-
-        const assignInOrder = (idx: number): boolean => {
-          if (idx >= reqIdsToRelocate.length) return true;
-          const cReqId = reqIdsToRelocate[idx]!;
-          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-          const origU = previousUnits.get(cReqId);
-
-          // 1. Direct free alternate unit
-          for (const altUnit of this.units.values()) {
-            if (
-              altUnit.unitId !== origU &&
-              !visitedUnits.has(altUnit.unitId) &&
-              altUnit.categoryCode === cReq.categoryCode &&
-              isUnitAvailableForRequest(altUnit.unitId, cReq, activeDirectlyBooked)
-            ) {
-              currentAssignments.set(cReqId, altUnit.unitId);
-              applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, true);
-              for (const d of cReq.stayDates) {
-                unitDateBooking.set(`${altUnit.unitId}:${d}`, cReqId);
-              }
-              if (assignInOrder(idx + 1)) {
-                return true;
-              }
-              currentAssignments.delete(cReqId);
-              applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, false);
-              for (const d of cReq.stayDates) {
-                unitDateBooking.delete(`${altUnit.unitId}:${d}`);
-              }
-            }
-          }
-
-          // 2. Multi-hop swap into occupied alternate unit of same category
-          if (depth < MAX_AUGMENT_DEPTH) {
-            for (const altUnit of this.units.values()) {
-              if (
-                altUnit.unitId === origU ||
-                visitedUnits.has(altUnit.unitId) ||
-                altUnit.categoryCode !== cReq.categoryCode
-              ) {
-                continue;
-              }
-              const subConflicts = Array.from(findConflictingBookings(altUnit.unitId, cReq));
-              if (
-                subConflicts.length === 0 ||
-                subConflicts.some((id) => visitedBookings.has(id))
-              ) {
-                continue;
-              }
-
-              const nextVisitedUnits = new Set(visitedUnits);
-              nextVisitedUnits.add(altUnit.unitId);
-              const nextVisitedBookings = new Set(visitedBookings);
-              for (const id of reqIdsToRelocate) nextVisitedBookings.add(id);
-
-              if (
-                tryRelocateConflictingChain(
-                  subConflicts,
-                  depth + 1,
-                  nextVisitedUnits,
-                  nextVisitedBookings,
-                )
-              ) {
-                if (isUnitAvailableForRequest(altUnit.unitId, cReq, activeDirectlyBooked)) {
-                  currentAssignments.set(cReqId, altUnit.unitId);
-                  applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, true);
-                  for (const d of cReq.stayDates) {
-                    unitDateBooking.set(`${altUnit.unitId}:${d}`, cReqId);
-                  }
-                  if (assignInOrder(idx + 1)) {
-                    return true;
-                  }
-                  currentAssignments.delete(cReqId);
-                  applyBookingLock(altUnit.unitId, cReq.stayDates, activeDirectlyBooked, false);
-                  for (const d of cReq.stayDates) {
-                    unitDateBooking.delete(`${altUnit.unitId}:${d}`);
-                  }
-                }
-              }
-            }
-          }
-
-          return false;
-        };
-
-        if (assignInOrder(0)) {
-          return true;
-        }
-
-        // Rollback to previousUnits
-        for (const [cReqId, origU] of previousUnits.entries()) {
-          const cReq = enrichedRequests.find((r) => r.request.bookingId === cReqId)!.request;
-          currentAssignments.set(cReqId, origU);
-          applyBookingLock(origU, cReq.stayDates, activeDirectlyBooked, true);
-          for (const d of cReq.stayDates) {
-            unitDateBooking.set(`${origU}:${d}`, cReqId);
+        const closure = unitClosureMap.get(unitId);
+        if (!closure) return true;
+        for (const d of stayDates) {
+          const initBlocked = initialDirectBlocksByDate.get(d);
+          if (!initBlocked) continue;
+          for (const relId of closure) {
+            if (initBlocked.has(relId)) return true;
           }
         }
         return false;
       };
 
+      const datesOverlap = (aId: string, bId: string): boolean => {
+        const aDates = stayDateSetById.get(aId);
+        const bDates = stayDateSetById.get(bId);
+        if (!aDates || !bDates) return false;
+        for (const d of aDates) {
+          if (bDates.has(d)) return true;
+        }
+        return false;
+      };
+
+      interface AugmentMove {
+        readonly bookingId: string;
+        readonly fromUnitId: string;
+        readonly toUnitId: string;
+      }
+
+      interface BfsState {
+        readonly moves: readonly AugmentMove[];
+        readonly pendingConflicts: readonly string[];
+      }
+
+      const commitAugmentingPath = (moves: readonly AugmentMove[]): boolean => {
+        // 1. Vacate original assignments for relocated bookings
+        for (const m of moves) {
+          if (!m.fromUnitId) continue;
+          const mReq = requestById.get(m.bookingId)!;
+          applyBookingLock(m.fromUnitId, mReq.stayDates, activeDirectlyBooked, false);
+          for (const d of mReq.stayDates) {
+            unitDateBooking.delete(`${m.fromUnitId}:${d}`);
+          }
+          currentAssignments.delete(m.bookingId);
+        }
+
+        // 2. Apply new assignments while validating lock-off DAG closure at every hop
+        for (const m of moves) {
+          const mReq = requestById.get(m.bookingId)!;
+          if (!isUnitAvailableForRequest(m.toUnitId, mReq, activeDirectlyBooked)) {
+            throw new Error(
+              `Lock-off DAG closure invariant violated during augmenting path commit for ${m.bookingId} -> ${m.toUnitId}`,
+            );
+          }
+          currentAssignments.set(m.bookingId, m.toUnitId);
+          applyBookingLock(m.toUnitId, mReq.stayDates, activeDirectlyBooked, true);
+          for (const d of mReq.stayDates) {
+            unitDateBooking.set(`${m.toUnitId}:${d}`, m.bookingId);
+          }
+        }
+
+        residualGraphAugmentingPathsCount++;
+        return true;
+      };
+
+      const queue: BfsState[] = [];
+      const visitedStateKeys = new Set<string>();
+      const makeStateKey = (
+        moves: readonly AugmentMove[],
+        pending: readonly string[],
+      ): string => {
+        const movePart = [...moves]
+          .sort((a, b) => a.bookingId.localeCompare(b.bookingId))
+          .map((m) => `${m.bookingId}->${m.toUnitId}`)
+          .join(',');
+        const pendingPart = [...pending].sort().join(',');
+        return `${movePart}|${pendingPart}`;
+      };
+
       for (const cand of candidateUnits) {
-        const conflictingReqIds = Array.from(findConflictingBookings(cand.unitId, req));
+        const conflictingReqIds = Array.from(findConflictingBookings(cand.unitId, req)).sort();
         if (conflictingReqIds.length === 0) continue;
+        const hasPinnedConflict = conflictingReqIds.some((cId) => {
+          const cReq = requestById.get(cId);
+          return !cReq || (cReq.isPinnedToUnit === true && Boolean(cReq.pinnedUnitId));
+        });
+        if (hasPinnedConflict) continue;
 
-        const visitedUnits = new Set<string>([cand.unitId]);
-        const visitedBookings = new Set<string>([req.bookingId]);
+        const initMoves: AugmentMove[] = [
+          { bookingId: req.bookingId, fromUnitId: '', toUnitId: cand.unitId },
+        ];
+        const key = makeStateKey(initMoves, conflictingReqIds);
+        if (!visitedStateKeys.has(key)) {
+          visitedStateKeys.add(key);
+          queue.push({ moves: initMoves, pendingConflicts: conflictingReqIds });
+        }
+      }
 
-        if (tryRelocateConflictingChain(conflictingReqIds, 1, visitedUnits, visitedBookings)) {
-          if (isUnitAvailableForRequest(cand.unitId, req, activeDirectlyBooked)) {
-            currentAssignments.set(req.bookingId, cand.unitId);
-            applyBookingLock(cand.unitId, req.stayDates, activeDirectlyBooked, true);
-            for (const d of req.stayDates) {
-              unitDateBooking.set(`${cand.unitId}:${d}`, req.bookingId);
+      let queueIdx = 0;
+      let statesExplored = 0;
+
+      while (queueIdx < queue.length && statesExplored < MAX_BFS_STATES) {
+        const state = queue[queueIdx++]!;
+        statesExplored++;
+
+        if (state.pendingConflicts.length === 0) {
+          return commitAugmentingPath(state.moves);
+        }
+
+        const nextBookingId = state.pendingConflicts[0]!;
+        const restPending = state.pendingConflicts.slice(1);
+        const nextReq = requestById.get(nextBookingId);
+        if (!nextReq) continue;
+        if (nextReq.isPinnedToUnit && nextReq.pinnedUnitId) continue;
+
+        const origUnitId = currentAssignments.get(nextBookingId) ?? '';
+        const movedMap = new Map<string, AugmentMove>();
+        const vacatedSet = new Set<string>(state.pendingConflicts);
+        for (const m of state.moves) {
+          movedMap.set(m.bookingId, m);
+          vacatedSet.add(m.bookingId);
+        }
+
+        for (const altUnit of this.units.values()) {
+          if (altUnit.unitId === origUnitId) continue;
+          if (altUnit.categoryCode !== nextReq.categoryCode) continue;
+          if (
+            nextReq.isPinnedToUnit &&
+            nextReq.pinnedUnitId &&
+            nextReq.pinnedUnitId !== altUnit.unitId
+          ) {
+            continue;
+          }
+          if (isInitiallyBlockedWithDag(altUnit.unitId, nextReq.stayDates)) {
+            continue;
+          }
+
+          const altClosure = unitClosureMap.get(altUnit.unitId)!;
+
+          // Validate against tentative moves in this augmenting path using lock-off DAG closure
+          let conflictsWithPathMove = false;
+          for (const m of state.moves) {
+            if (altClosure.has(m.toUnitId) && datesOverlap(nextBookingId, m.bookingId)) {
+              conflictsWithPathMove = true;
+              break;
             }
-            residualGraphAugmentingPathsCount++;
-            return true;
+          }
+          if (conflictsWithPathMove) continue;
+
+          // Collect unmoved conflicting bookings across altUnit and its lock-off DAG closure
+          const newConflicts = new Set<string>();
+          for (const d of nextReq.stayDates) {
+            for (const relUnitId of altClosure) {
+              const bookedReqId = unitDateBooking.get(`${relUnitId}:${d}`);
+              if (bookedReqId && bookedReqId !== nextBookingId && !vacatedSet.has(bookedReqId)) {
+                newConflicts.add(bookedReqId);
+              }
+            }
+          }
+
+          let hasPinnedSubConflict = false;
+          for (const cId of newConflicts) {
+            const cReq = requestById.get(cId);
+            if (!cReq || (cReq.isPinnedToUnit === true && Boolean(cReq.pinnedUnitId))) {
+              hasPinnedSubConflict = true;
+              break;
+            }
+          }
+          if (hasPinnedSubConflict) continue;
+
+          const nextMoves: AugmentMove[] = [
+            ...state.moves,
+            { bookingId: nextBookingId, fromUnitId: origUnitId, toUnitId: altUnit.unitId },
+          ];
+          const nextPending = Array.from(
+            new Set([...restPending, ...newConflicts]),
+          ).sort();
+
+          if (nextPending.length === 0) {
+            return commitAugmentingPath(nextMoves);
+          }
+
+          const stateKey = makeStateKey(nextMoves, nextPending);
+          if (!visitedStateKeys.has(stateKey)) {
+            visitedStateKeys.add(stateKey);
+            queue.push({ moves: nextMoves, pendingConflicts: nextPending });
           }
         }
       }

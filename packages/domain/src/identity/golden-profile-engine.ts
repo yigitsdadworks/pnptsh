@@ -3,6 +3,10 @@ import {
   canonicalizeJson,
 } from '@panoptesh/kernel';
 import {
+  PostgresSubjectEncryptionKeyRepository,
+  type SqlQueryDriver,
+} from '@panoptesh/db';
+import {
   createCipheriv,
   createDecipheriv,
   createHash,
@@ -16,6 +20,7 @@ import {
 
 export interface GoldenProfile {
   readonly profileId: string;
+  readonly tenantId?: string | undefined;
   readonly tckn?: string | undefined;
   readonly passportNumber?: string | undefined;
   readonly nationalityCountryCode?: string | undefined;
@@ -294,6 +299,7 @@ export interface SubjectEncryptedFieldCipher {
 
 export interface SubjectDekEnvelopeRecord {
   readonly subjectProfileId: string;
+  readonly tenantId?: string | undefined;
   readonly dekBuffer: Buffer;
   readonly keyFingerprintSha256: string;
   readonly encryptedFields: Readonly<Record<string, SubjectEncryptedFieldCipher>>;
@@ -303,7 +309,15 @@ export interface SubjectDekEnvelopeRecord {
 export interface SubjectEncryptionKeyRepositoryPort {
   getSubjectDek(subjectProfileId: string): SubjectDekEnvelopeRecord | undefined;
   saveSubjectDek(record: SubjectDekEnvelopeRecord): void;
-  deleteSubjectDek(subjectProfileId: string): void;
+  deleteSubjectDek(
+    subjectProfileId: string,
+    options?: { readonly tenantId?: string | undefined; readonly dsarId?: string | undefined },
+  ): void;
+  persistSubjectDekAsync?(record: SubjectDekEnvelopeRecord): Promise<void>;
+  shredSubjectAndProfileAsync?(
+    subjectProfileId: string,
+    options?: { readonly tenantId?: string | undefined; readonly dsarId?: string | undefined },
+  ): Promise<void>;
 }
 
 class InMemorySubjectEncryptionKeyVault implements SubjectEncryptionKeyRepositoryPort {
@@ -322,7 +336,102 @@ class InMemorySubjectEncryptionKeyVault implements SubjectEncryptionKeyRepositor
   }
 }
 
-const defaultSubjectKeyVault = new InMemorySubjectEncryptionKeyVault();
+export interface PostgresBackedSubjectEncryptionKeyRepositoryOptions {
+  readonly driver: SqlQueryDriver;
+  readonly defaultTenantId: string;
+  readonly masterKekHex?: string | undefined;
+}
+
+/**
+ * Production PostgreSQL adapter for `SubjectEncryptionKeyRepositoryPort` backed by
+ * `public.subject_encryption_keys` (AES-256-GCM wrapped DEKs under `PANOPTESH_KVKK_MASTER_KEK_HEX`)
+ * and `public.golden_profile`.
+ */
+export class PostgresBackedSubjectEncryptionKeyRepository implements SubjectEncryptionKeyRepositoryPort {
+  private readonly store = new Map<string, SubjectDekEnvelopeRecord>();
+  private readonly pgRepo: PostgresSubjectEncryptionKeyRepository;
+  private readonly defaultTenantId: string;
+  private readonly pendingWrites: Promise<void>[] = [];
+
+  constructor(options: PostgresBackedSubjectEncryptionKeyRepositoryOptions) {
+    this.pgRepo = new PostgresSubjectEncryptionKeyRepository({
+      driver: options.driver,
+      masterKekHex: options.masterKekHex,
+    });
+    this.defaultTenantId = options.defaultTenantId;
+  }
+
+  public getSubjectDek(subjectProfileId: string): SubjectDekEnvelopeRecord | undefined {
+    return this.store.get(subjectProfileId);
+  }
+
+  public saveSubjectDek(record: SubjectDekEnvelopeRecord): void {
+    this.store.set(record.subjectProfileId, record);
+    this.pendingWrites.push(this.persistSubjectDekAsync(record));
+  }
+
+  public deleteSubjectDek(
+    subjectProfileId: string,
+    options?: { readonly tenantId?: string | undefined; readonly dsarId?: string | undefined },
+  ): void {
+    const existing = this.store.get(subjectProfileId);
+    this.store.delete(subjectProfileId);
+    const tenantId = options?.tenantId ?? existing?.tenantId ?? this.defaultTenantId;
+    this.pendingWrites.push(
+      this.shredSubjectAndProfileAsync(subjectProfileId, {
+        tenantId,
+        dsarId: options?.dsarId,
+      }),
+    );
+  }
+
+  public async persistSubjectDekAsync(record: SubjectDekEnvelopeRecord): Promise<void> {
+    const tenantId = record.tenantId ?? this.defaultTenantId;
+    await this.pgRepo.upsertSubjectEncryptionKey({
+      profileId: record.subjectProfileId,
+      tenantId,
+      dekBuffer: Buffer.from(record.dekBuffer),
+    });
+  }
+
+  public async shredSubjectAndProfileAsync(
+    subjectProfileId: string,
+    options?: { readonly tenantId?: string | undefined; readonly dsarId?: string | undefined },
+  ): Promise<void> {
+    const tenantId = options?.tenantId ?? this.defaultTenantId;
+    await this.pgRepo.shredSubjectEncryptionKeyAndProfile({
+      profileId: subjectProfileId,
+      tenantId,
+      dsarId: options?.dsarId ?? null,
+    });
+  }
+
+  public async loadSubjectDekFromPostgresAsync(
+    subjectProfileId: string,
+    tenantId = this.defaultTenantId,
+  ): Promise<Buffer | null> {
+    const row = await this.pgRepo.getSubjectEncryptionKey(subjectProfileId, tenantId);
+    if (!row || row.shreddedAt !== null || row.dekBuffer === null) {
+      return null;
+    }
+    return row.dekBuffer;
+  }
+
+  public async flushPendingWrites(): Promise<void> {
+    if (this.pendingWrites.length === 0) return;
+    const batch = this.pendingWrites.splice(0, this.pendingWrites.length);
+    await Promise.all(batch);
+  }
+}
+
+let defaultSubjectKeyVault: SubjectEncryptionKeyRepositoryPort =
+  new InMemorySubjectEncryptionKeyVault();
+
+export function setDefaultSubjectEncryptionKeyRepository(
+  repository: SubjectEncryptionKeyRepositoryPort,
+): void {
+  defaultSubjectKeyVault = repository;
+}
 
 export function registerSubjectPiiEncryptionKey(
   profile: GoldenProfile,
@@ -362,6 +471,7 @@ export function registerSubjectPiiEncryptionKey(
 
   const record: SubjectDekEnvelopeRecord = {
     subjectProfileId: profile.profileId,
+    tenantId: profile.tenantId,
     dekBuffer,
     keyFingerprintSha256,
     encryptedFields,
@@ -369,6 +479,19 @@ export function registerSubjectPiiEncryptionKey(
   };
 
   repository.saveSubjectDek(record);
+  return record;
+}
+
+export async function registerSubjectPiiEncryptionKeyAsync(
+  profile: GoldenProfile,
+  repository: SubjectEncryptionKeyRepositoryPort = defaultSubjectKeyVault,
+): Promise<SubjectDekEnvelopeRecord> {
+  const record = registerSubjectPiiEncryptionKey(profile, repository);
+  if (repository instanceof PostgresBackedSubjectEncryptionKeyRepository) {
+    await repository.flushPendingWrites();
+  } else if (repository.persistSubjectDekAsync) {
+    await repository.persistSubjectDekAsync(record);
+  }
   return record;
 }
 
@@ -391,15 +514,22 @@ export interface ShredPiiEnvelopeResult {
   readonly receipt: KvkkShreddingReceipt;
 }
 
+export interface ShredGuestPiiOptions {
+  readonly dsarId?: string | undefined;
+  readonly tenantId?: string | undefined;
+}
+
 /**
  * Destroys subject's 32-byte AES-256-GCM data encryption key via in-place zero-fill (dekBuffer.fill(0)),
  * verifies that AES-256-GCM decryption with the wiped key throws, replaces PII with '[KVKK_SHREDDED]',
- * while strictly PRESERVING immutable statutory financial/tax ledger records (VUK 253 / TTK 82).
+ * persists DEK shredding (`encrypted_dek = NULL, shredded_at = NOW()`) & `public.golden_profile` erasure
+ * when backed by PostgreSQL, while strictly PRESERVING immutable statutory financial/tax ledger records (VUK 253 / TTK 82).
  */
 export function shredGuestPiiEnvelope(
   profile: GoldenProfile,
   immutableFinancialRecords: readonly ImmutableFinancialLedgerRecord[] = [],
   repository: SubjectEncryptionKeyRepositoryPort = defaultSubjectKeyVault,
+  options?: ShredGuestPiiOptions,
 ): ShredPiiEnvelopeResult {
   const receiptId = randomUUID();
   const shreddedAt = new Date().toISOString();
@@ -412,7 +542,10 @@ export function shredGuestPiiEnvelope(
   // Zero-fill the 32-byte DEK buffer in place
   dekBuffer.fill(0);
   dekRecord.isShredded = true;
-  repository.deleteSubjectDek(profile.profileId);
+  repository.deleteSubjectDek(profile.profileId, {
+    tenantId: options?.tenantId ?? profile.tenantId,
+    dsarId: options?.dsarId,
+  });
 
   const dekZeroizedInPlace = dekBuffer.every((byte) => byte === 0);
 
@@ -500,6 +633,29 @@ export function shredGuestPiiEnvelope(
 }
 
 export const executeKvkkCryptoShredding = shredGuestPiiEnvelope;
+
+export async function shredGuestPiiEnvelopeAsync(
+  profile: GoldenProfile,
+  immutableFinancialRecords: readonly ImmutableFinancialLedgerRecord[] = [],
+  repository: SubjectEncryptionKeyRepositoryPort = defaultSubjectKeyVault,
+  options?: ShredGuestPiiOptions,
+): Promise<ShredPiiEnvelopeResult> {
+  const result = shredGuestPiiEnvelope(
+    profile,
+    immutableFinancialRecords,
+    repository,
+    options,
+  );
+  if (repository instanceof PostgresBackedSubjectEncryptionKeyRepository) {
+    await repository.flushPendingWrites();
+  } else if (repository.shredSubjectAndProfileAsync) {
+    await repository.shredSubjectAndProfileAsync(profile.profileId, {
+      tenantId: options?.tenantId ?? profile.tenantId,
+      dsarId: options?.dsarId,
+    });
+  }
+  return result;
+}
 
 // ============================================================================
 // 3. Law 6563 İYS Commercial Electronic Message Consent Gate

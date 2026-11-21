@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalizeJson } from '@panoptesh/kernel';
 import {
+  validateAiCopilotQuery,
+  type DatabaseQueryClient,
+  type SqlQueryDriver,
+} from '@panoptesh/db';
+import {
   StaffSessionContext,
   CopilotToolDescriptor,
   TurnState,
@@ -1439,24 +1444,129 @@ export function getScopedCopilotTool(keyOrName: string): ScopedCopilotToolRegist
   );
 }
 
+export interface CopilotLiveDbExecutionOptions {
+  readonly db?: DatabaseQueryClient | SqlQueryDriver | undefined;
+  readonly tenantUuid?: string | undefined;
+  readonly allowedVknUuids?: readonly string[] | undefined;
+  readonly isLocalInferenceHealthy?: boolean | undefined;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isSqlQueryDriver(db: DatabaseQueryClient | SqlQueryDriver): db is SqlQueryDriver {
+  return typeof (db as Partial<SqlQueryDriver>).withTenantTransaction === 'function';
+}
+
+async function runCanonicalReadSqlUnderAiRo(
+  db: DatabaseQueryClient | SqlQueryDriver,
+  sql: string,
+  tenantUuid: string,
+  allowedVknUuids: readonly string[],
+): Promise<Record<string, unknown>[]> {
+  if (!UUID_REGEX.test(tenantUuid)) {
+    throw new Error(`Invalid tenantUuid for ai_copilot_ro execution: '${tenantUuid}'`);
+  }
+  for (const vkn of allowedVknUuids) {
+    if (!UUID_REGEX.test(vkn)) {
+      throw new Error(`Invalid VKN UUID for ai_copilot_ro execution: '${vkn}'`);
+    }
+  }
+  validateAiCopilotQuery(sql);
+
+  const runScopedQueries = async (
+    client: DatabaseQueryClient,
+  ): Promise<Record<string, unknown>[]> => {
+    await client.query('SET LOCAL ROLE ai_copilot_ro;');
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true);", [tenantUuid]);
+    await client.query("SELECT set_config('app.allowed_vkn_ids', $1, true);", [
+      allowedVknUuids.join(','),
+    ]);
+    const res = await client.query<Record<string, unknown>>(sql);
+    return res.rows;
+  };
+
+  if (isSqlQueryDriver(db)) {
+    return db.withTenantTransaction(tenantUuid, async (txClient) => {
+      await txClient.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;');
+      return runScopedQueries(txClient);
+    });
+  }
+
+  await db.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;');
+  try {
+    const rows = await runScopedQueries(db);
+    await db.query('COMMIT;');
+    return rows;
+  } catch (err) {
+    await db.query('ROLLBACK;').catch(() => {});
+    throw err;
+  }
+}
+
 export async function invokeRegisteredCopilotTool(
   keyOrName: string,
   ctx: StaffSessionContext,
   args: Record<string, unknown>,
   turnState: TurnState,
-  isLocalInferenceHealthy = true,
+  isLocalInferenceHealthyOrOptions: boolean | CopilotLiveDbExecutionOptions = true,
+  dbOptionsArg?: CopilotLiveDbExecutionOptions,
 ): Promise<CopilotEnvelope<Record<string, unknown>>> {
   const startedAt = performance.now();
   const tool = getScopedCopilotTool(keyOrName);
+
+  const dbOptions: CopilotLiveDbExecutionOptions | undefined =
+    typeof isLocalInferenceHealthyOrOptions === 'object'
+      ? isLocalInferenceHealthyOrOptions
+      : dbOptionsArg;
+  const isLocalInferenceHealthy =
+    typeof isLocalInferenceHealthyOrOptions === 'boolean'
+      ? isLocalInferenceHealthyOrOptions
+      : (dbOptions?.isLocalInferenceHealthy ?? true);
 
   if (!tool) {
     await padConstantRefusalFloor(startedAt, 50);
     return BYTE_IDENTICAL_REFUSAL;
   }
 
+  let descriptor = tool.descriptor;
+  if (dbOptions?.db && tool.mode === 'READ_ONLY') {
+    const liveDb = dbOptions.db;
+    const tenantUuid = dbOptions.tenantUuid ?? ctx.tenantId;
+    const allowedVknUuids = dbOptions.allowedVknUuids ?? ctx.allowedVknIds;
+    descriptor = {
+      ...tool.descriptor,
+      runReadPhase: async () => {
+        const rows = await runCanonicalReadSqlUnderAiRo(
+          liveDb,
+          tool.canonicalReadSql,
+          tenantUuid,
+          allowedVknUuids,
+        );
+        const cohortValues = rows
+          .map(
+            (r) =>
+              r['cohort_revenue_try'] ??
+              r['cohortRevenueTry'] ??
+              r['cohort_value'] ??
+              r['cohortValue'],
+          )
+          .filter((v) => v !== undefined && v !== null);
+        return {
+          value: {
+            view: tool.backingAiRoViewName,
+            rows,
+            rowCount: rows.length,
+            executedCanonicalSql: tool.canonicalReadSql,
+            ...(cohortValues.length > 0 ? { cohortValues } : {}),
+          },
+        };
+      },
+    };
+  }
+
   return executeScopedCopilotTool(
     ctx,
-    tool.descriptor,
+    descriptor,
     args,
     turnState,
     isLocalInferenceHealthy,

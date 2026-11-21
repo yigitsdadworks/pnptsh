@@ -1,6 +1,26 @@
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { canonicalizeJson } from '@panoptesh/kernel';
+import { canonicalizeJson, containsRawPii } from '@panoptesh/kernel';
+import {
+  toDeterministicUuid,
+  type DatabaseQueryClient,
+  type SqlQueryDriver,
+} from '@panoptesh/db';
 import { getRouterStateSynchronizer } from '../state/router-state-synchronizer.js';
+
+export function compressGodViewWidgetPayloads(
+  widgets: Record<string, unknown>,
+): string {
+  const payloadBytes = Buffer.from(canonicalizeJson(widgets), 'utf8');
+  const zstdCompress = (zlib as unknown as {
+    zstdCompressSync?: (input: Buffer) => Buffer;
+  }).zstdCompressSync;
+  const compressed =
+    typeof zstdCompress === 'function'
+      ? zstdCompress(payloadBytes)
+      : zlib.gzipSync(payloadBytes);
+  return compressed.toString('base64');
+}
 
 export function decompressGodViewWidgetPayloads(
   compressedB64: string,
@@ -9,7 +29,20 @@ export function decompressGodViewWidgetPayloads(
   if (trimmed.startsWith('{')) {
     return JSON.parse(trimmed) as Record<string, unknown>;
   }
-  const decompressed = zlib.gunzipSync(Buffer.from(trimmed, 'base64')).toString('utf8');
+  const buf = Buffer.from(trimmed, 'base64');
+  // Gzip magic bytes: 0x1f 0x8b
+  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+    const decompressed = zlib.gunzipSync(buf).toString('utf8');
+    return JSON.parse(decompressed) as Record<string, unknown>;
+  }
+  const zstdDecompress = (zlib as unknown as {
+    zstdDecompressSync?: (input: Buffer) => Buffer;
+  }).zstdDecompressSync;
+  if (typeof zstdDecompress === 'function') {
+    const decompressed = zstdDecompress(buf).toString('utf8');
+    return JSON.parse(decompressed) as Record<string, unknown>;
+  }
+  const decompressed = zlib.gunzipSync(buf).toString('utf8');
   return JSON.parse(decompressed) as Record<string, unknown>;
 }
 
@@ -178,8 +211,32 @@ export interface CaptureSnapshotInput {
   readonly widgetStates: Partial<Record<GodViewWidgetId, Record<string, unknown>>>;
 }
 
+function toFlightRecorderUuid(namespace: string, rawId: string): string {
+  return toDeterministicUuid(namespace, rawId);
+}
+
+export interface PersistGodViewSnapshotOptions {
+  readonly tenantUuid?: string | undefined;
+  readonly actorUserUuid?: string | undefined;
+  readonly sellerVknUuid?: string | undefined;
+}
+
 export class FlightRecorderStateRing {
   private readonly snapshots = new Map<string, FactGodviewState1m>();
+  private driver: SqlQueryDriver | DatabaseQueryClient | undefined;
+  private lastPersistedHashByTenant = new Map<string, string>();
+
+  constructor(options?: { driver?: SqlQueryDriver | DatabaseQueryClient | undefined }) {
+    this.driver = options?.driver;
+  }
+
+  public setDriver(driver: SqlQueryDriver | DatabaseQueryClient | undefined): void {
+    this.driver = driver;
+  }
+
+  public getDriver(): SqlQueryDriver | DatabaseQueryClient | undefined {
+    return this.driver;
+  }
 
   private buildKey(tenantId: string, minute: string): string {
     return `${tenantId}:${minute}`;
@@ -207,6 +264,81 @@ export class FlightRecorderStateRing {
 
     // Identical or older LSN -> deduplicate (ReplacingMergeTree idempotency)
     return { snapshot: existing, action: 'DEDUPLICATED' };
+  }
+
+  public async persistSnapshotToAuditTrail(
+    snapshot: FactGodviewState1m,
+    db: SqlQueryDriver | DatabaseQueryClient | undefined = this.driver,
+    options: PersistGodViewSnapshotOptions = {},
+  ): Promise<{ persisted: boolean; eventUuid?: string }> {
+    if (!db) {
+      return { persisted: false };
+    }
+    const tenantUuid = options.tenantUuid ?? toFlightRecorderUuid('tenant', snapshot.tenantId);
+    const actorUserUuid =
+      options.actorUserUuid ?? toFlightRecorderUuid(`staff:${tenantUuid}`, 'sys_operator');
+    const eventUuid = toFlightRecorderUuid(
+      `godview_audit:${tenantUuid}`,
+      `${snapshot.snapshotMinute}:${snapshot.cdcLsnVersion.toString()}`,
+    );
+    const aggregateId = toFlightRecorderUuid('godview_ring', snapshot.tenantId);
+    const occurredAtIso = /^\d{4}-\d{2}-\d{2}T/.test(snapshot.snapshotMinute)
+      ? snapshot.snapshotMinute
+      : new Date().toISOString();
+    const businessDate = occurredAtIso.slice(0, 10);
+    const prevHash =
+      this.lastPersistedHashByTenant.get(tenantUuid) ??
+      crypto.createHash('sha256').update(`godview_genesis:${tenantUuid}`).digest('hex');
+    const diffPayload = {
+      snapshotMinute: snapshot.snapshotMinute,
+      wanPartitionActive: snapshot.wanPartitionActive,
+      isReconstructed: snapshot.isReconstructed,
+      cdcLsnVersion: snapshot.cdcLsnVersion.toString(),
+      widgetPayloadsZstd: snapshot.widgetPayloadsZstd,
+    };
+    const currHash = crypto
+      .createHash('sha256')
+      .update(`${prevHash}:${canonicalizeJson(diffPayload)}`)
+      .digest('hex');
+    this.lastPersistedHashByTenant.set(tenantUuid, currHash);
+
+    const insertSql = `
+      INSERT INTO public.audit_trail_events (
+        event_uuid, tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no,
+        occurred_at, business_date, actor_user_id, department_code, screen_code,
+        action_type, aggregate_type, aggregate_id, public_diff_jsonb,
+        prev_event_sha256, event_sha256
+      ) VALUES (
+        $1::uuid, $2::uuid, $3::uuid, 'CLOUD', 0, $4::bigint,
+        $5::timestamptz, $6::date, $7::uuid, 'EXEC', 'EXEC-01B',
+        'GODVIEW_1M_SNAPSHOT', 'GODVIEW_RING', $8::uuid, $9::jsonb,
+        $10, $11
+      )
+      ON CONFLICT DO NOTHING
+    `;
+    const params = [
+      eventUuid,
+      tenantUuid,
+      options.sellerVknUuid ?? null,
+      snapshot.cdcLsnVersion.toString(),
+      occurredAtIso,
+      businessDate,
+      actorUserUuid,
+      aggregateId,
+      JSON.stringify(diffPayload),
+      prevHash,
+      currHash,
+    ];
+
+    if (typeof (db as Partial<SqlQueryDriver>).withTenantTransaction === 'function') {
+      await (db as SqlQueryDriver).withTenantTransaction(tenantUuid, async (client) => {
+        await client.query(insertSql, params);
+      });
+    } else {
+      await db.query(insertSql, params);
+    }
+
+    return { persisted: true, eventUuid };
   }
 
   getByMinute(tenantId: string, minute: string): FactGodviewState1m | undefined {
@@ -240,6 +372,11 @@ function assertZeroPiiPayload(data: unknown): void {
   ];
 
   const json = canonicalizeJson(data);
+  if (containsRawPii(json)) {
+    throw new Error(
+      `PII Violation in Flight Recorder Snapshot: detected raw personal identifier in state payload`,
+    );
+  }
   for (const pattern of prohibitedPiiPatterns) {
     if (pattern.test(json)) {
       throw new Error(
@@ -255,6 +392,7 @@ function assertZeroPiiPayload(data: unknown): void {
  * 1. WAN Partition flag: Sets wan_partition_active = 1 if wanHeartbeatLatencyMs > 6000ms.
  * 2. ReplacingMergeTree(cdc_lsn_version) deduplication semantics.
  * 3. Strict Zero-PII compliance across all 18 widgets.
+ * 4. Node 22 native zstd payload compression (`widgetPayloadsZstd`).
  */
 export function captureGodView1mSnapshot(
   input: CaptureSnapshotInput,
@@ -299,13 +437,34 @@ export function captureGodView1mSnapshot(
     wanPartitionActive,
     isReconstructed,
     cdcLsnVersion: input.cdcLsnVersion,
-    widgetPayloadsZstd: zlib
-      .gzipSync(Buffer.from(canonicalizeJson(fullWidgets), 'utf8'))
-      .toString('base64'),
+    widgetPayloadsZstd: compressGodViewWidgetPayloads(fullWidgets),
     widgetStates: fullWidgets,
   };
 
   return ring.insertOrReplace(snapshot);
+}
+
+export async function captureGodView1mSnapshotAsync(
+  input: CaptureSnapshotInput,
+  options: PersistGodViewSnapshotOptions & {
+    readonly ring?: FlightRecorderStateRing | undefined;
+    readonly db?: SqlQueryDriver | DatabaseQueryClient | undefined;
+  } = {},
+): Promise<{
+  snapshot: FactGodviewState1m;
+  action: 'INSERTED' | 'REPLACED' | 'DEDUPLICATED';
+  persistedToAuditTrail: boolean;
+  auditEventUuid?: string;
+}> {
+  const ring = options.ring ?? globalFlightRecorderStateRing;
+  const captured = captureGodView1mSnapshot(input, ring);
+  const db = options.db ?? ring.getDriver();
+  const auditRes = await ring.persistSnapshotToAuditTrail(captured.snapshot, db, options);
+  return {
+    ...captured,
+    persistedToAuditTrail: auditRes.persisted,
+    ...(auditRes.eventUuid ? { auditEventUuid: auditRes.eventUuid } : {}),
+  };
 }
 
 // =============================================================================

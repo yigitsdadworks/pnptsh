@@ -123,6 +123,8 @@ import {
 } from './offline/wan-partition-sync-controller.js';
 import {
   LivePostgresWriteThroughAdapter,
+  mapPostgresErrorToHttpStatus,
+  type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
 } from '@panoptesh/db';
 import {
@@ -1109,6 +1111,7 @@ export class EdgeHttpRpcGateway {
   public readonly sessionHmacSecret?: string | undefined;
   public readonly autoWriteThroughPostgres: boolean;
   private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly lastWriteThroughErrors = new Map<string, PostgresErrorHttpMapping>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
   private readonly hardwareCutoverController = new HardwareAndCutoverClusterController();
   private readonly pciVault = new PciTokenizationVault();
@@ -1996,6 +1999,12 @@ export class EdgeHttpRpcGateway {
     };
   }
 
+  public getLastWriteThroughError(tenantId = 'default-tenant'): PostgresErrorHttpMapping | null {
+    const safeTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    return this.lastWriteThroughErrors.get(safeTenantId) ?? null;
+  }
+
   /**
    * Schedules a non-blocking debounced (`25ms`) async PostgreSQL 17.11 write-through
    * for `tenantId` using `this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope)`.
@@ -2021,9 +2030,32 @@ export class EdgeHttpRpcGateway {
       this.autoWriteThroughTimers.delete(safeTenantId);
       try {
         const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
-        void this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope).catch(() => {});
-      } catch {
-        // Ignore background snapshot build errors
+        void this.pgWriteThrough
+          .persistTenantSnapshotToPostgresAsync(envelope)
+          .then(() => {
+            this.lastWriteThroughErrors.delete(safeTenantId);
+          })
+          .catch((err: unknown) => {
+            const mapped = mapPostgresErrorToHttpStatus(err);
+            this.lastWriteThroughErrors.set(safeTenantId, mapped);
+            this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+              tenantId: safeTenantId,
+              procedureName: safeProc,
+              status: mapped.status,
+              code: mapped.code,
+              message: mapped.message,
+            });
+          });
+      } catch (buildErr: unknown) {
+        const mapped = mapPostgresErrorToHttpStatus(buildErr);
+        this.lastWriteThroughErrors.set(safeTenantId, mapped);
+        this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+          tenantId: safeTenantId,
+          procedureName: safeProc,
+          status: mapped.status,
+          code: mapped.code,
+          message: mapped.message,
+        });
       }
     }, 25);
 
@@ -3139,32 +3171,47 @@ export class EdgeHttpRpcGateway {
               ? body['lastMutationProcedure'].trim()
               : 'persistence.flushToPostgres';
 
-        const flushResult = this.flushTenantStateToPostgres(
-          effectiveTenantId,
-          vknId,
-          procedureName,
-        );
-        const journal = this.pgWriteThrough.queryRuntimeJournalFromPostgres(effectiveTenantId, 25);
+        try {
+          const flushResult = this.flushTenantStateToPostgres(
+            effectiveTenantId,
+            vknId,
+            procedureName,
+          );
+          const journal = this.pgWriteThrough.queryRuntimeJournalFromPostgres(effectiveTenantId, 25);
 
-        const ssePayload = {
-          status: 'FLUSHED_TO_POSTGRES_17',
-          ...flushResult,
-          journalCount: journal.length,
-        };
-        this.sseHub.publish('god-view-telemetry', 'POSTGRES_STATE_FLUSHED', ssePayload);
-        this.sseHub.publish('all', 'POSTGRES_STATE_FLUSHED', ssePayload);
-
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: {
-            ok: true,
+          const ssePayload = {
             status: 'FLUSHED_TO_POSTGRES_17',
             ...flushResult,
             journalCount: journal.length,
-            journal,
-          },
-        };
+          };
+          this.sseHub.publish('god-view-telemetry', 'POSTGRES_STATE_FLUSHED', ssePayload);
+          this.sseHub.publish('all', 'POSTGRES_STATE_FLUSHED', ssePayload);
+
+          return {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: true,
+              status: 'FLUSHED_TO_POSTGRES_17',
+              ...flushResult,
+              journalCount: journal.length,
+              journal,
+            },
+          };
+        } catch (err: unknown) {
+          const mapped = mapPostgresErrorToHttpStatus(err);
+          this.lastWriteThroughErrors.set(effectiveTenantId, mapped);
+          return {
+            status: mapped.status,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              status: mapped.status,
+              error: mapped.code,
+              message: mapped.message,
+            },
+          };
+        }
       }
 
       case 'restore-from-postgres': {

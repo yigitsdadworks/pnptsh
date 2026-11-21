@@ -18,6 +18,9 @@ import {
   scoreProfileMatch,
   mergeProfiles,
   shredGuestPiiEnvelope,
+  shredGuestPiiEnvelopeAsync,
+  registerSubjectPiiEncryptionKeyAsync,
+  PostgresBackedSubjectEncryptionKeyRepository,
   executeKvkkCryptoShredding,
   assertIysCommercialConsent,
   assertStaffSgkPreShiftGate,
@@ -401,6 +404,118 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
       expect(executeKvkkCryptoShredding).toBe(shredGuestPiiEnvelope);
     });
 
+    it('persists AES-256-GCM wrapped DEK to public.subject_encryption_keys and shreds DEK + golden_profile while leaving VUK 253 tables intact', async () => {
+      const executedQueries: Array<{ sql: string; params: unknown[] }> = [];
+      const mockTableStore = new Map<string, { encrypted_dek: Buffer | null; shredded_at: Date | null }>();
+      const fakeDriver = {
+        query: async <T = unknown>(sql: string, params: readonly unknown[] = []) => {
+          executedQueries.push({ sql, params: [...params] });
+          return { rows: [] as T[], rowCount: 0 };
+        },
+        withTenantTransaction: async <R>(
+          _tenantUuid: string,
+          fn: (client: { query: <T = unknown>(sql: string, params?: unknown[]) => Promise<{ rows: T[]; rowCount?: number }> }) => Promise<R>,
+        ): Promise<R> => {
+          return fn({
+            query: async <T = unknown>(sql: string, params: unknown[] = []) => {
+              executedQueries.push({ sql, params: [...params] });
+              if (sql.includes('INSERT INTO public.subject_encryption_keys') && params.length >= 4 && Buffer.isBuffer(params[3])) {
+                mockTableStore.set(String(params[0]), {
+                  encrypted_dek: params[3] as Buffer,
+                  shredded_at: null,
+                });
+              } else if (sql.includes('SELECT profile_id, tenant_id, encrypted_dek')) {
+                const row = mockTableStore.get(String(params[0]));
+                return {
+                  rows: (row
+                    ? [
+                        {
+                          profile_id: String(params[0]),
+                          tenant_id: String(params[1]),
+                          encrypted_dek: row.encrypted_dek,
+                          shredded_at: row.shredded_at,
+                          shred_reason_dsar_id: null,
+                        },
+                      ]
+                    : []) as T[],
+                  rowCount: row ? 1 : 0,
+                };
+              } else if (sql.includes('UPDATE public.subject_encryption_keys')) {
+                const row = mockTableStore.get(String(params[0]));
+                if (row) {
+                  row.encrypted_dek = null;
+                  row.shredded_at = new Date();
+                  return { rows: [{ profile_id: String(params[0]) }] as T[], rowCount: 1 };
+                }
+                return { rows: [] as T[], rowCount: 0 };
+              }
+              return { rows: [] as T[], rowCount: 1 };
+            },
+          });
+        },
+      };
+
+      const tenantId = '00000000-0000-4000-8000-000000000001';
+      const profileId = '00000000-0000-4000-8000-000000000099';
+      const dsarId = '00000000-0000-4000-8000-000000000777';
+      const repo = new PostgresBackedSubjectEncryptionKeyRepository({
+        driver: fakeDriver,
+        defaultTenantId: tenantId,
+        masterKekHex: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      });
+
+      const profile: GoldenProfile = {
+        profileId,
+        tenantId,
+        tckn: '10000000146',
+        fullName: 'Deniz Arslan',
+        email: 'deniz@example.com',
+        phoneE164: '+905321112233',
+        piiKeyStatus: 'ACTIVE_ENCRYPTED',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      };
+
+      const registered = await registerSubjectPiiEncryptionKeyAsync(profile, repo);
+      const persistedRow = mockTableStore.get(profileId);
+      expect(persistedRow?.encrypted_dek).toBeInstanceOf(Buffer);
+      // 12B IV + 16B GCM authTag + 32B wrapped DEK = 60 bytes
+      expect(persistedRow?.encrypted_dek?.length).toBe(60);
+
+      const unwrapped = await repo.loadSubjectDekFromPostgresAsync(profileId, tenantId);
+      expect(unwrapped?.equals(registered.dekBuffer)).toBe(true);
+
+      const { anonymizedProfile, receipt } = await shredGuestPiiEnvelopeAsync(
+        profile,
+        [
+          {
+            entryId: 'inv-1',
+            voucherOrInvoiceNo: 'PAN2026000000001',
+            businessDate: '2026-11-12',
+            grossAmountFormatted: '5000.00 TRY',
+            sellerVknId: VKN_HOTEL,
+            statutoryRetentionRule: 'VUK_253_5_YEARS',
+          },
+        ],
+        repo,
+        { dsarId, tenantId },
+      );
+
+      expect(anonymizedProfile.piiKeyStatus).toBe('SHREDDED_ANONYMIZED');
+      expect(receipt.dekZeroizedInPlace).toBe(true);
+      expect(mockTableStore.get(profileId)?.encrypted_dek).toBeNull();
+      expect(mockTableStore.get(profileId)?.shredded_at).toBeInstanceOf(Date);
+      expect(
+        executedQueries.some((q) => q.sql.includes('UPDATE public.golden_profile')),
+      ).toBe(true);
+      expect(
+        executedQueries.some(
+          (q) =>
+            q.sql.includes('folio_ledger_entry') || q.sql.includes('e_document_invoice'),
+        ),
+      ).toBe(false);
+    });
+
     it('enforces Law 6563 İYS gate for promotional vs exempt transactional communications', () => {
       const consentOnay: IysRecipientConsent = {
         recipientId: 'guest-1',
@@ -635,6 +750,76 @@ describe('Wave 3 Part A: Core Hospitality Engines 1 to 4', () => {
         solProtect.assignments.some((a) => a.bookingId === 'CONFIRMED-CHILD'),
       ).toBe(true);
       expect(solProtect.unassignedBookingIds).toContain('HIGH-YIELD-PARENT');
+    });
+
+    it('solves a 5-hop (6-unit) deep augmenting-path relocation chain via BFS without MAX_AUGMENT_DEPTH cutoff', () => {
+      // U1..U6 all share category CAT_CHAIN, plus parent lock-off P1 over U1 to verify DAG closure checks
+      const units: PhysicalUnitNode[] = [
+        {
+          unitId: 'P1',
+          unitNumber: 'Suite-P1',
+          categoryCode: 'CAT_PARENT',
+          role: 'PARENT_COMPOSITE',
+          childUnitIds: ['U1'],
+        },
+        { unitId: 'U1', unitNumber: '101', categoryCode: 'CAT_CHAIN', role: 'CHILD_LEAF', parentUnitId: 'P1' },
+        { unitId: 'U2', unitNumber: '102', categoryCode: 'CAT_CHAIN', role: 'STANDALONE' },
+        { unitId: 'U3', unitNumber: '103', categoryCode: 'CAT_CHAIN', role: 'STANDALONE' },
+        { unitId: 'U4', unitNumber: '104', categoryCode: 'CAT_CHAIN', role: 'STANDALONE' },
+        { unitId: 'U5', unitNumber: '105', categoryCode: 'CAT_CHAIN', role: 'STANDALONE' },
+        { unitId: 'U6', unitNumber: '106', categoryCode: 'CAT_CHAIN', role: 'STANDALONE' },
+      ];
+
+      // Initial blocks force an exact 5-hop chain on shared date D_SHARED:
+      // - R1 fits {U1, U2}; R2 fits {U1..U3}; R3 fits {U1..U4}; R4 fits {U1..U5}; R5 fits {U1..U6}; R_new fits ONLY {U1}
+      const existingBlocks: UnitStayDateStatus[] = [
+        // D_R1: U3..U6 blocked
+        { unitId: 'U3', stayDate: 'D_R1', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U4', stayDate: 'D_R1', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U5', stayDate: 'D_R1', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U6', stayDate: 'D_R1', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        // D_R2: U4..U6 blocked
+        { unitId: 'U4', stayDate: 'D_R2', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U5', stayDate: 'D_R2', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U6', stayDate: 'D_R2', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        // D_R3: U5..U6 blocked
+        { unitId: 'U5', stayDate: 'D_R3', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U6', stayDate: 'D_R3', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        // D_R4: U6 blocked
+        { unitId: 'U6', stayDate: 'D_R4', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        // D_NEW: U2..U6 blocked so R_new fits ONLY U1
+        { unitId: 'U2', stayDate: 'D_NEW', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U3', stayDate: 'D_NEW', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U4', stayDate: 'D_NEW', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U5', stayDate: 'D_NEW', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+        { unitId: 'U6', stayDate: 'D_NEW', isFree: false, blockReason: 'MAINTENANCE_OOO' },
+      ];
+
+      const solver = new LockOffDagInventorySolver(units);
+      const sol = solver.solveMaxRevenueAllocation(
+        [
+          { bookingId: 'R1', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_R1'], nightlyRateTry: Money.from('5000.00', 'TRY') },
+          { bookingId: 'R2', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_R2'], nightlyRateTry: Money.from('4900.00', 'TRY') },
+          { bookingId: 'R3', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_R3'], nightlyRateTry: Money.from('4800.00', 'TRY') },
+          { bookingId: 'R4', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_R4'], nightlyRateTry: Money.from('4700.00', 'TRY') },
+          { bookingId: 'R5', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_R5'], nightlyRateTry: Money.from('4600.00', 'TRY') },
+          { bookingId: 'R_NEW', categoryCode: 'CAT_CHAIN', stayDates: ['D_SHARED', 'D_NEW'], nightlyRateTry: Money.from('1000.00', 'TRY') },
+        ],
+        existingBlocks,
+      );
+
+      expect(sol.unassignedBookingIds).toEqual([]);
+      expect(sol.totalAssignedBookings).toBe(6);
+      expect(sol.residualGraphAugmentingPathsCount).toBeGreaterThanOrEqual(1);
+      const byBooking = new Map(
+        sol.assignments.map((a) => [a.bookingId, a.assignedPhysicalUnitId]),
+      );
+      expect(byBooking.get('R_NEW')).toBe('U1');
+      expect(byBooking.get('R1')).toBe('U2');
+      expect(byBooking.get('R2')).toBe('U3');
+      expect(byBooking.get('R3')).toBe('U4');
+      expect(byBooking.get('R4')).toBe('U5');
+      expect(byBooking.get('R5')).toBe('U6');
     });
   });
 

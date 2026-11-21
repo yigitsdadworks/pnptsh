@@ -14,6 +14,227 @@
  */
 
 import crypto from 'node:crypto';
+import type { SqlQueryDriver } from './pg-pool-driver.js';
+import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
+
+// ============================================================================
+// 0. PostgreSQL Per-Subject Encryption Key Repository (AES-256-GCM KEK Wrap)
+// ============================================================================
+
+export const KVKK_WRAPPED_DEK_BYTE_LENGTH = 12 + 16 + 32; // [12B IV || 16B AuthTag || 32B DEK] = 60B
+
+function resolveKvkkMasterKekBuffer(explicitHex?: string): Buffer {
+  const rawHex = (explicitHex ?? process.env['PANOPTESH_KVKK_MASTER_KEK_HEX'] ?? '').trim();
+  if (rawHex.length > 0) {
+    if (!/^[0-9a-fA-F]{64}$/.test(rawHex)) {
+      throw new Error(
+        'INVALID_KVKK_MASTER_KEK: PANOPTESH_KVKK_MASTER_KEK_HEX must be a 64-character hex string (32 bytes).',
+      );
+    }
+    return Buffer.from(rawHex, 'hex');
+  }
+
+  const isProd = process.env['NODE_ENV'] === 'production';
+  const isStrict = process.env['PANOPTESH_STRICT_SECURITY'] === '1';
+  const allowDevDefaults =
+    !isProd &&
+    !isStrict &&
+    (process.env['PANOPTESH_ALLOW_DEV_DEFAULTS'] === 'true' ||
+      process.env['NODE_ENV'] === 'test' ||
+      Boolean(process.env['VITEST']));
+
+  if (!allowDevDefaults) {
+    throw new Error(
+      'MISSING_KVKK_MASTER_KEK: PANOPTESH_KVKK_MASTER_KEK_HEX is required when production or strict security is enabled.',
+    );
+  }
+
+  // Deterministic dev/test-only KEK (never permitted in production or PANOPTESH_STRICT_SECURITY=1)
+  return crypto
+    .createHash('sha256')
+    .update('panoptesh-dev-only-kvkk-master-kek-v1')
+    .digest();
+}
+
+export interface PostgresSubjectEncryptionKeyRepositoryOptions {
+  readonly driver: SqlQueryDriver;
+  readonly masterKekHex?: string | undefined;
+}
+
+export interface SubjectKeyDbRecord {
+  readonly profileId: string;
+  readonly tenantId: string;
+  readonly dekBuffer: Buffer | null;
+  readonly shreddedAt: Date | null;
+  readonly shredReasonDsarId: string | null;
+}
+
+export class PostgresSubjectEncryptionKeyRepository {
+  private readonly driver: SqlQueryDriver;
+  private readonly masterKek: Buffer;
+
+  constructor(options: PostgresSubjectEncryptionKeyRepositoryOptions) {
+    this.driver = options.driver;
+    this.masterKek = resolveKvkkMasterKekBuffer(options.masterKekHex);
+  }
+
+  /**
+   * Wraps a 32-byte DEK using AES-256-GCM under the master KEK:
+   * Layout: [12-byte wrap IV || 16-byte GCM authTag || 32-byte wrapped DEK]
+   */
+  public wrapDek(dekBuffer: Buffer): Buffer {
+    if (dekBuffer.length !== 32) {
+      throw new Error(`INVALID_DEK_LENGTH: Expected 32 bytes, received ${dekBuffer.length}`);
+    }
+    const wrapIv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrapIv);
+    const wrappedDek = Buffer.concat([cipher.update(dekBuffer), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return Buffer.concat([wrapIv, authTag, wrappedDek]);
+  }
+
+  /**
+   * Unwraps a 60-byte `encrypted_dek` BYTEA column back into a 32-byte plaintext DEK.
+   */
+  public unwrapDek(encryptedDek: Buffer): Buffer {
+    if (encryptedDek.length !== KVKK_WRAPPED_DEK_BYTE_LENGTH) {
+      throw new Error(
+        `INVALID_WRAPPED_DEK_LENGTH: Expected ${KVKK_WRAPPED_DEK_BYTE_LENGTH} bytes, received ${encryptedDek.length}`,
+      );
+    }
+    const wrapIv = encryptedDek.subarray(0, 12);
+    const authTag = encryptedDek.subarray(12, 28);
+    const wrappedDek = encryptedDek.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', this.masterKek, wrapIv);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(wrappedDek), decipher.final()]);
+  }
+
+  public async upsertSubjectEncryptionKey(input: {
+    profileId: string;
+    tenantId: string;
+    dekBuffer: Buffer;
+    keyAlgorithm?: string;
+  }): Promise<{ profileId: string; tenantId: string; encryptedDek: Buffer }> {
+    const encryptedDek = this.wrapDek(input.dekBuffer);
+    const keyAlgorithm = input.keyAlgorithm ?? 'AES-256-GCM';
+
+    await this.driver.withTenantTransaction(input.tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO public.subject_encryption_keys (
+           profile_id,
+           tenant_id,
+           key_algorithm,
+           encrypted_dek,
+           shredded_at,
+           shred_reason_dsar_id
+         ) VALUES ($1::uuid, $2::uuid, $3, $4, NULL, NULL)
+         ON CONFLICT (profile_id) DO UPDATE SET
+           key_algorithm = EXCLUDED.key_algorithm,
+           encrypted_dek = EXCLUDED.encrypted_dek,
+           shredded_at = NULL,
+           shred_reason_dsar_id = NULL`,
+        [input.profileId, input.tenantId, keyAlgorithm, encryptedDek],
+      );
+    });
+
+    return {
+      profileId: input.profileId,
+      tenantId: input.tenantId,
+      encryptedDek,
+    };
+  }
+
+  public async getSubjectEncryptionKey(
+    profileId: string,
+    tenantId: string,
+  ): Promise<SubjectKeyDbRecord | null> {
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<{
+        profile_id: string;
+        tenant_id: string;
+        encrypted_dek: Buffer | null;
+        shredded_at: Date | string | null;
+        shred_reason_dsar_id: string | null;
+      }>(
+        `SELECT profile_id, tenant_id, encrypted_dek, shredded_at, shred_reason_dsar_id
+         FROM public.subject_encryption_keys
+         WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [profileId, tenantId],
+      );
+      if (res.rows.length === 0) {
+        return null;
+      }
+      const row = res.rows[0]!;
+      const dekBuffer =
+        row.encrypted_dek !== null && row.encrypted_dek !== undefined
+          ? this.unwrapDek(Buffer.isBuffer(row.encrypted_dek) ? row.encrypted_dek : Buffer.from(row.encrypted_dek))
+          : null;
+      return {
+        profileId: row.profile_id,
+        tenantId: row.tenant_id,
+        dekBuffer,
+        shreddedAt: row.shredded_at ? new Date(row.shredded_at) : null,
+        shredReasonDsarId: row.shred_reason_dsar_id ?? null,
+      };
+    });
+  }
+
+  /**
+   * Irreversibly shreds `public.subject_encryption_keys.encrypted_dek` (sets NULL + shredded_at = NOW())
+   * and overwrites PII columns in `public.golden_profile` while strictly preserving
+   * `public.folio_ledger_entry` and `public.e_document_invoice` (213 VUK Art. 253).
+   */
+  public async shredSubjectEncryptionKeyAndProfile(input: {
+    profileId: string;
+    tenantId: string;
+    dsarId?: string | null;
+  }): Promise<void> {
+    await this.driver.withTenantTransaction(input.tenantId, async (client) => {
+      const updateKeyRes = await client.query<{ profile_id: string }>(
+        `UPDATE public.subject_encryption_keys
+         SET encrypted_dek = NULL,
+             shredded_at = NOW(),
+             shred_reason_dsar_id = $2::uuid
+         WHERE profile_id = $1::uuid AND tenant_id = $3::uuid
+         RETURNING profile_id`,
+        [input.profileId, input.dsarId ?? null, input.tenantId],
+      );
+
+      if (updateKeyRes.rows.length === 0) {
+        await client.query(
+          `INSERT INTO public.subject_encryption_keys (
+             profile_id,
+             tenant_id,
+             key_algorithm,
+             encrypted_dek,
+             shredded_at,
+             shred_reason_dsar_id
+           ) VALUES ($1::uuid, $2::uuid, 'AES-256-GCM', NULL, NOW(), $3::uuid)
+           ON CONFLICT (profile_id) DO UPDATE SET
+             encrypted_dek = NULL,
+             shredded_at = NOW(),
+             shred_reason_dsar_id = EXCLUDED.shred_reason_dsar_id`,
+          [input.profileId, input.tenantId, input.dsarId ?? null],
+        );
+      }
+
+      await client.query(
+        `UPDATE public.golden_profile
+         SET tckn_or_passport = CASE WHEN tckn_or_passport IS NOT NULL THEN '[KVKK_SHREDDED]' ELSE NULL END,
+             first_name = '[KVKK_SHREDDED]',
+             last_name = '[KVKK_SHREDDED]',
+             father_name = NULL,
+             mother_name = NULL,
+             birth_date = NULL,
+             mobile_phone_e164 = NULL,
+             email_address = NULL
+         WHERE profile_id = $1::uuid AND tenant_id = $2::uuid`,
+        [input.profileId, input.tenantId],
+      );
+    });
+  }
+}
 
 // ============================================================================
 // 1. KVKK Subject Crypto-Shredder (REM-10)
@@ -76,13 +297,49 @@ interface SubjectKeyMetadata {
   lastEncryptedSample?: EncryptedFieldPayload | undefined;
 }
 
+export interface KvkkSubjectCryptoShredderOptions {
+  readonly driver?: SqlQueryDriver | undefined;
+  readonly keyRepository?: PostgresSubjectEncryptionKeyRepository | undefined;
+  readonly masterKekHex?: string | undefined;
+}
+
 export class KvkkSubjectCryptoShredder {
   private readonly deks: Map<string, Buffer> = new Map();
   private readonly subjects: Map<string, SubjectKeyMetadata> = new Map();
   private readonly shreddedSubjectIds: Set<string> = new Set();
+  private readonly keyRepository: PostgresSubjectEncryptionKeyRepository | undefined;
+  private readonly pendingDbWrites: Promise<void>[] = [];
+
+  constructor(options: KvkkSubjectCryptoShredderOptions = {}) {
+    if (options.keyRepository) {
+      this.keyRepository = options.keyRepository;
+    } else if (options.driver) {
+      this.keyRepository = new PostgresSubjectEncryptionKeyRepository({
+        driver: options.driver,
+        masterKekHex: options.masterKekHex,
+      });
+    }
+  }
+
+  public async flushPendingDbWrites(): Promise<void> {
+    if (this.pendingDbWrites.length === 0) return;
+    const batch = this.pendingDbWrites.splice(0, this.pendingDbWrites.length);
+    await Promise.all(batch);
+  }
+
+  private trackDbWrite(promise: Promise<unknown>): void {
+    const wrapped = promise.then(
+      () => undefined,
+      (err) => {
+        throw err;
+      },
+    );
+    this.pendingDbWrites.push(wrapped);
+  }
 
   /**
    * Registers a data subject and encrypts sensitive PII fields under a dedicated 256-bit DEK.
+   * When a PostgreSQL key repository is attached, schedules wrapped-DEK persistence to `public.subject_encryption_keys`.
    */
   public registerSubjectAndEncryptPii(input: RegisterSubjectPiiInput): RegisterSubjectPiiOutput {
     if (this.shreddedSubjectIds.has(input.guestSubjectId)) {
@@ -93,9 +350,11 @@ export class KvkkSubjectCryptoShredder {
 
     let dek = this.deks.get(input.guestSubjectId);
     let meta = this.subjects.get(input.guestSubjectId);
+    let createdNewDek = false;
 
     if (!dek) {
       dek = crypto.randomBytes(32);
+      createdNewDek = true;
       const keyFingerprintSha256 = crypto.createHash('sha256').update(dek).digest('hex');
       this.deks.set(input.guestSubjectId, dek);
       const newMeta: SubjectKeyMetadata = {
@@ -116,6 +375,16 @@ export class KvkkSubjectCryptoShredder {
       if (input.latestKbsCheckoutDate !== undefined) {
         meta.latestKbsCheckoutDate = input.latestKbsCheckoutDate;
       }
+    }
+
+    if (createdNewDek && this.keyRepository) {
+      this.trackDbWrite(
+        this.keyRepository.upsertSubjectEncryptionKey({
+          profileId: input.guestSubjectId,
+          tenantId: input.tenantId,
+          dekBuffer: dek,
+        }),
+      );
     }
 
     const encryptedPayloads: Record<string, EncryptedFieldPayload> = {};
@@ -142,6 +411,39 @@ export class KvkkSubjectCryptoShredder {
       keyVersion: meta?.keyVersion ?? 1,
       encryptedPayloads,
     };
+  }
+
+  public async registerSubjectAndEncryptPiiAsync(
+    input: RegisterSubjectPiiInput,
+  ): Promise<RegisterSubjectPiiOutput> {
+    if (this.keyRepository && !this.deks.has(input.guestSubjectId)) {
+      const dbKey = await this.keyRepository.getSubjectEncryptionKey(
+        input.guestSubjectId,
+        input.tenantId,
+      );
+      if (dbKey) {
+        if (dbKey.shreddedAt !== null || dbKey.dekBuffer === null) {
+          this.shreddedSubjectIds.add(input.guestSubjectId);
+        } else {
+          this.deks.set(input.guestSubjectId, dbKey.dekBuffer);
+          this.subjects.set(input.guestSubjectId, {
+            tenantId: input.tenantId,
+            guestSubjectId: input.guestSubjectId,
+            keyVersion: 1,
+            keyFingerprintSha256: crypto
+              .createHash('sha256')
+              .update(dbKey.dekBuffer)
+              .digest('hex'),
+            latestFiscalInvoiceDate: input.latestFiscalInvoiceDate,
+            latestKbsCheckoutDate: input.latestKbsCheckoutDate,
+            isShredded: false,
+          });
+        }
+      }
+    }
+    const res = this.registerSubjectAndEncryptPii(input);
+    await this.flushPendingDbWrites();
+    return res;
   }
 
   /**
@@ -179,11 +481,35 @@ export class KvkkSubjectCryptoShredder {
     return decrypted;
   }
 
+  public async decryptSubjectPiiAsync(
+    input: DecryptSubjectPiiInput & { tenantId?: string },
+  ): Promise<Record<string, string>> {
+    const tenantId = input.tenantId ?? this.subjects.get(input.guestSubjectId)?.tenantId;
+    if (this.keyRepository && tenantId && !this.deks.has(input.guestSubjectId)) {
+      const dbKey = await this.keyRepository.getSubjectEncryptionKey(
+        input.guestSubjectId,
+        tenantId,
+      );
+      if (dbKey) {
+        if (dbKey.shreddedAt !== null || dbKey.dekBuffer === null) {
+          this.shreddedSubjectIds.add(input.guestSubjectId);
+          throw new Error(
+            'KVKK_SUBJECT_KEY_SHREDDED: Subject DEK has been irreversibly destroyed under KVKK Art. 7',
+          );
+        }
+        this.deks.set(input.guestSubjectId, dbKey.dekBuffer);
+      }
+    }
+    return this.decryptSubjectPii(input);
+  }
+
   /**
    * Evaluates statutory retention (213 VUK Art. 253 10-year rule) and irreversibly shreds the DEK
-   * if eligible, zeroizing memory with Buffer.fill(0).
+   * if eligible, zeroizing memory with Buffer.fill(0) and updating PostgreSQL when attached.
    */
-  public executeRightToErasureShred(input: RightToErasureInput): RightToErasureOutput {
+  public executeRightToErasureShred(
+    input: RightToErasureInput & { dsarId?: string | null },
+  ): RightToErasureOutput {
     const meta = this.subjects.get(input.guestSubjectId);
 
     // Evaluate 10-Year Statutory Fiscal Retention Gate under 213 VUK Art. 253 & 6102 TTK Art. 82
@@ -253,6 +579,16 @@ export class KvkkSubjectCryptoShredder {
       meta.isShredded = true;
     }
 
+    if (this.keyRepository) {
+      this.trackDbWrite(
+        this.keyRepository.shredSubjectEncryptionKeyAndProfile({
+          profileId: input.guestSubjectId,
+          tenantId: input.tenantId,
+          dsarId: input.dsarId ?? null,
+        }),
+      );
+    }
+
     const status: ShredStatus = input.forceOverrideNonFiscalOnly
       ? 'PARTIAL_NON_FISCAL_SHREDDED'
       : 'SHREDDED_CRYPTOGRAPHICALLY';
@@ -269,6 +605,14 @@ export class KvkkSubjectCryptoShredder {
       destroyedKeyFingerprintSha256,
       auditHashSha256,
     };
+  }
+
+  public async executeRightToErasureShredAsync(
+    input: RightToErasureInput & { dsarId?: string | null },
+  ): Promise<RightToErasureOutput> {
+    const out = this.executeRightToErasureShred(input);
+    await this.flushPendingDbWrites();
+    return out;
   }
 
   public isSubjectShredded(guestSubjectId: string): boolean {
@@ -327,8 +671,95 @@ export interface ProcessBatchResult {
   dlqIds: string[];
 }
 
+export interface TransactionalOutboxWorkerOptions {
+  readonly driver?: SqlQueryDriver | undefined;
+  readonly sellerVknId?: string | undefined;
+  readonly defaultMaxAttempts?: number | undefined;
+}
+
+function toOutboxUuid(namespace: string, rawId: string): string {
+  return toDeterministicUuid(namespace, rawId);
+}
+
+interface OutboxDbRow {
+  outbox_id: string;
+  tenant_id: string;
+  target_system: string;
+  idempotency_key: string;
+  payload_jsonb: Record<string, unknown>;
+  delivery_status: string;
+  retry_count: number;
+  next_retry_at: Date | string;
+  last_error_detail: string | null;
+}
+
 export class TransactionalOutboxWorker {
   private readonly envelopes: Map<string, OutboxEnvelope> = new Map();
+  private readonly driver: SqlQueryDriver | undefined;
+  private readonly defaultSellerVknId: string | undefined;
+  private readonly defaultMaxAttempts: number;
+  private readonly pendingDbWrites: Promise<void>[] = [];
+
+  constructor(options: TransactionalOutboxWorkerOptions = {}) {
+    this.driver = options.driver;
+    this.defaultSellerVknId = options.sellerVknId;
+    this.defaultMaxAttempts = options.defaultMaxAttempts ?? 5;
+  }
+
+  public async flushPendingDbWrites(): Promise<void> {
+    if (this.pendingDbWrites.length === 0) return;
+    const batch = this.pendingDbWrites.splice(0, this.pendingDbWrites.length);
+    await Promise.all(batch);
+  }
+
+  private trackDbWrite(promise: Promise<unknown>): void {
+    const wrapped = promise.then(
+      () => undefined,
+      (err) => {
+        throw err;
+      },
+    );
+    this.pendingDbWrites.push(wrapped);
+  }
+
+  private async persistEnqueueToDb(env: OutboxEnvelope): Promise<void> {
+    if (!this.driver) return;
+    const tenantUuid = toOutboxUuid('tenant', env.tenantId);
+    const outboxUuid = toOutboxUuid(`outbox:${tenantUuid}`, env.outboxId);
+    const sellerVknUuid = this.defaultSellerVknId
+      ? toOutboxUuid(`vkn:${tenantUuid}`, this.defaultSellerVknId)
+      : null;
+
+    await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO public.integration_transactional_outbox (
+           outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+           payload_jsonb, delivery_status, retry_count, next_retry_at
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4, $5,
+           $6::jsonb, $7, $8, $9::timestamptz
+         )
+         ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET
+           target_system = EXCLUDED.target_system,
+           payload_jsonb = EXCLUDED.payload_jsonb,
+           delivery_status = EXCLUDED.delivery_status,
+           retry_count = EXCLUDED.retry_count,
+           next_retry_at = EXCLUDED.next_retry_at,
+           last_error_detail = NULL`,
+        [
+          outboxUuid,
+          tenantUuid,
+          sellerVknUuid,
+          env.topic.slice(0, 24),
+          env.outboxId.slice(0, 128),
+          JSON.stringify(env.payload),
+          env.status.slice(0, 24),
+          env.attemptCount,
+          new Date(env.nextAttemptAtMs).toISOString(),
+        ],
+      );
+    });
+  }
 
   /**
    * Enqueues a new integration event into the transactional outbox table.
@@ -350,14 +781,29 @@ export class TransactionalOutboxWorker {
       payload: envelope.payload,
       status: 'PENDING',
       attemptCount: 0,
-      maxAttempts: envelope.maxAttempts ?? 5,
+      maxAttempts: envelope.maxAttempts ?? this.defaultMaxAttempts,
       nextAttemptAtMs: now,
       lastError: undefined,
       publishedAtIso: undefined,
     };
 
     this.envelopes.set(outboxId, storedEnvelope);
+    if (this.driver) {
+      this.trackDbWrite(this.persistEnqueueToDb(storedEnvelope));
+    }
     return storedEnvelope;
+  }
+
+  public async enqueueAsync(
+    envelope: Omit<OutboxEnvelope, 'status' | 'attemptCount' | 'nextAttemptAtMs'> & {
+      maxAttempts?: number;
+      nowMs?: number;
+      outboxId?: string;
+    },
+  ): Promise<OutboxEnvelope> {
+    const stored = this.enqueue(envelope);
+    await this.flushPendingDbWrites();
+    return stored;
   }
 
   /**
@@ -371,12 +817,137 @@ export class TransactionalOutboxWorker {
   }
 
   /**
+   * Processes pending or retry-scheduled envelopes from PostgreSQL (`FOR UPDATE SKIP LOCKED`)
+   * when a `SqlQueryDriver` is attached, falling back to in-memory processing otherwise.
+   */
+  public async processBatchAsync(
+    handler: (env: OutboxEnvelope) => Promise<{ ok: boolean; error?: string }>,
+    options: {
+      tenantId?: string | undefined;
+      nowMs?: number | undefined;
+      limit?: number | undefined;
+      maxAttempts?: number | undefined;
+    } = {},
+  ): Promise<ProcessBatchResult> {
+    const currentMs = options.nowMs ?? Date.now();
+    if (!this.driver) {
+      return this.processBatch(handler, currentMs);
+    }
+
+    await this.flushPendingDbWrites();
+
+    const publishedIds: string[] = [];
+    const retriedIds: string[] = [];
+    const dlqIds: string[] = [];
+    let processedCount = 0;
+
+    const tenantFilter = options.tenantId
+      ? toOutboxUuid('tenant', options.tenantId)
+      : '00000000-0000-0000-0000-000000000000';
+    const hasTenantFilter = Boolean(options.tenantId);
+    const dueIso = new Date(currentMs).toISOString();
+    const limit = Math.max(1, Math.trunc(options.limit ?? 100));
+
+    await this.driver.withTenantTransaction(tenantFilter, async (client) => {
+      const selected = await client.query<OutboxDbRow>(
+        `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
+                payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
+         FROM public.integration_transactional_outbox
+         WHERE ($1::boolean = FALSE OR tenant_id = $2::uuid)
+           AND delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
+           AND next_retry_at <= $3::timestamptz
+         ORDER BY created_at ASC, outbox_id ASC
+         LIMIT $4
+         FOR UPDATE SKIP LOCKED`,
+        [hasTenantFilter, tenantFilter, dueIso, limit],
+      );
+
+      for (const row of selected.rows) {
+        processedCount += 1;
+        const memoryMatch = this.envelopes.get(row.idempotency_key);
+        const maxAttempts =
+          memoryMatch?.maxAttempts ?? options.maxAttempts ?? this.defaultMaxAttempts;
+        const env: OutboxEnvelope = memoryMatch ?? {
+          outboxId: row.idempotency_key,
+          tenantId: options.tenantId ?? row.tenant_id,
+          topic: row.target_system as OutboxTopic,
+          payload: (row.payload_jsonb ?? {}) as Record<string, unknown>,
+          status: row.delivery_status as TransactionalOutboxStatus,
+          attemptCount: Number(row.retry_count ?? 0),
+          maxAttempts,
+          nextAttemptAtMs: new Date(row.next_retry_at).getTime(),
+          lastError: row.last_error_detail ?? undefined,
+        };
+
+        let result: { ok: boolean; error?: string };
+        try {
+          result = await handler(env);
+        } catch (err) {
+          result = {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+
+        if (result.ok) {
+          env.status = 'PUBLISHED';
+          env.publishedAtIso = new Date(currentMs).toISOString();
+          env.lastError = undefined;
+          publishedIds.push(env.outboxId);
+        } else {
+          env.attemptCount += 1;
+          env.lastError = result.error ?? 'Unknown failure';
+          if (env.attemptCount >= maxAttempts) {
+            env.status = 'DEAD_LETTER_QUEUE';
+            dlqIds.push(env.outboxId);
+          } else {
+            env.status = 'RETRY_SCHEDULED';
+            env.nextAttemptAtMs = currentMs + this.computeBackoffDelayMs(env.attemptCount);
+            retriedIds.push(env.outboxId);
+          }
+        }
+
+        this.envelopes.set(env.outboxId, env);
+
+        await client.query(
+          `UPDATE public.integration_transactional_outbox
+           SET delivery_status = $2,
+               retry_count = $3,
+               next_retry_at = $4::timestamptz,
+               last_error_detail = $5
+           WHERE outbox_id = $1::uuid`,
+          [
+            row.outbox_id,
+            env.status.slice(0, 24),
+            env.attemptCount,
+            new Date(env.nextAttemptAtMs).toISOString(),
+            env.lastError ?? null,
+          ],
+        );
+      }
+    });
+
+    return { processedCount, publishedIds, retriedIds, dlqIds };
+  }
+
+  /**
    * Processes all pending or retry-scheduled envelopes due at or before nowMs.
    */
   public async processBatch(
     handler: (env: OutboxEnvelope) => Promise<{ ok: boolean; error?: string }>,
     nowMs?: number,
   ): Promise<ProcessBatchResult> {
+    if (this.driver) {
+      await this.flushPendingDbWrites();
+      const firstTenant = this.envelopes.values().next().value?.tenantId;
+      if (this.envelopes.size === 0 || firstTenant) {
+        return this.processBatchAsync(handler, {
+          tenantId: firstTenant,
+          nowMs,
+        });
+      }
+    }
+
     const currentMs = nowMs ?? Date.now();
     const publishedIds: string[] = [];
     const retriedIds: string[] = [];
@@ -437,6 +1008,40 @@ export class TransactionalOutboxWorker {
     return Array.from(this.envelopes.values()).filter((env) => env.status === 'DEAD_LETTER_QUEUE');
   }
 
+  public async getDeadLetterQueueAsync(tenantId?: string): Promise<OutboxEnvelope[]> {
+    if (!this.driver) {
+      return this.getDeadLetterQueue();
+    }
+    await this.flushPendingDbWrites();
+    const tenantFilter = tenantId
+      ? toOutboxUuid('tenant', tenantId)
+      : '00000000-0000-0000-0000-000000000000';
+    const hasTenant = Boolean(tenantId);
+
+    return this.driver.withTenantTransaction(tenantFilter, async (client) => {
+      const res = await client.query<OutboxDbRow>(
+        `SELECT outbox_id::text, tenant_id::text, target_system, idempotency_key,
+                payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail
+         FROM public.integration_transactional_outbox
+         WHERE ($1::boolean = FALSE OR tenant_id = $2::uuid)
+           AND delivery_status = 'DEAD_LETTER_QUEUE'
+         ORDER BY created_at ASC`,
+        [hasTenant, tenantFilter],
+      );
+      return res.rows.map((r) => ({
+        outboxId: r.idempotency_key,
+        tenantId: tenantId ?? r.tenant_id,
+        topic: r.target_system as OutboxTopic,
+        payload: (r.payload_jsonb ?? {}) as Record<string, unknown>,
+        status: r.delivery_status as TransactionalOutboxStatus,
+        attemptCount: Number(r.retry_count ?? 0),
+        maxAttempts: this.envelopes.get(r.idempotency_key)?.maxAttempts ?? this.defaultMaxAttempts,
+        nextAttemptAtMs: new Date(r.next_retry_at).getTime(),
+        lastError: r.last_error_detail ?? undefined,
+      }));
+    });
+  }
+
   /**
    * Replays an envelope from the DLQ by resetting its attempt counter and returning it to PENDING.
    */
@@ -457,7 +1062,79 @@ export class TransactionalOutboxWorker {
     env.lastError = undefined;
     env.publishedAtIso = undefined;
 
+    if (this.driver) {
+      const tenantUuid = toOutboxUuid('tenant', env.tenantId);
+      const nextIso = new Date(env.nextAttemptAtMs).toISOString();
+      this.trackDbWrite(
+        this.driver.withTenantTransaction(tenantUuid, async (client) => {
+          await client.query(
+            `UPDATE public.integration_transactional_outbox
+             SET delivery_status = 'PENDING',
+                 retry_count = 0,
+                 next_retry_at = $3::timestamptz,
+                 last_error_detail = NULL
+             WHERE tenant_id = $1::uuid AND idempotency_key = $2`,
+            [tenantUuid, env.outboxId, nextIso],
+          );
+        }),
+      );
+    }
+
     return env;
+  }
+
+  public async replayFromDlqAsync(
+    outboxId: string,
+    nowMs?: number,
+    tenantId?: string,
+  ): Promise<OutboxEnvelope> {
+    if (!this.driver) {
+      return this.replayFromDlq(outboxId, nowMs);
+    }
+    await this.flushPendingDbWrites();
+    if (this.envelopes.has(outboxId)) {
+      const replayed = this.replayFromDlq(outboxId, nowMs);
+      await this.flushPendingDbWrites();
+      return replayed;
+    }
+
+    const effectiveTenantUuid = toOutboxUuid('tenant', tenantId ?? 'default-tenant');
+    const nextIso = new Date(nowMs ?? Date.now()).toISOString();
+    const row = await this.driver.withTenantTransaction(effectiveTenantUuid, async (client) => {
+      const res = await client.query<OutboxDbRow>(
+        `UPDATE public.integration_transactional_outbox
+         SET delivery_status = 'PENDING',
+             retry_count = 0,
+             next_retry_at = $3::timestamptz,
+             last_error_detail = NULL
+         WHERE tenant_id = $1::uuid
+           AND idempotency_key = $2
+           AND delivery_status = 'DEAD_LETTER_QUEUE'
+         RETURNING outbox_id::text, tenant_id::text, target_system, idempotency_key,
+                   payload_jsonb, delivery_status, retry_count, next_retry_at, last_error_detail`,
+        [effectiveTenantUuid, outboxId, nextIso],
+      );
+      return res.rows[0] ?? null;
+    });
+
+    if (!row) {
+      throw new Error(`OUTBOX_NOT_IN_DLQ_OR_NOT_FOUND: Envelope ${outboxId}`);
+    }
+
+    const replayedEnv: OutboxEnvelope = {
+      outboxId: row.idempotency_key,
+      tenantId: tenantId ?? row.tenant_id,
+      topic: row.target_system as OutboxTopic,
+      payload: (row.payload_jsonb ?? {}) as Record<string, unknown>,
+      status: 'PENDING',
+      attemptCount: 0,
+      maxAttempts: this.defaultMaxAttempts,
+      nextAttemptAtMs: new Date(nextIso).getTime(),
+      lastError: undefined,
+      publishedAtIso: undefined,
+    };
+    this.envelopes.set(outboxId, replayedEnv);
+    return replayedEnv;
   }
 
   public getEnvelope(outboxId: string): OutboxEnvelope | undefined {

@@ -5,6 +5,8 @@ import {
   TransactionalOutboxWorker,
   type OutboxEnvelope,
 } from '../kvkk-crypto-shredder-and-outbox-worker.js';
+import { getSharedPostgresPoolDriver } from '../pg-pool-driver.js';
+import { LivePostgresWriteThroughAdapter } from '../live-postgres-write-through-adapter.js';
 import {
   OfflineDowntimePackEngine,
 } from '../../../../apps/edge-api-server/src/offline/offline-downtime-pack.js';
@@ -359,6 +361,69 @@ describe('Wave 35: KVKK Subject Crypto-Shredder & Transactional Outbox Worker', 
       const replayRes = await worker.processBatch(async () => ({ ok: true }), 5000);
       expect(replayRes.publishedIds).toEqual(['env_dlq']);
       expect(worker.getEnvelope('env_dlq')?.status).toBe('PUBLISHED');
+    });
+
+    it('10. backs enqueueAsync, processBatchAsync (SKIP LOCKED), DLQ, and replayFromDlqAsync with PostgreSQL integration_transactional_outbox', async () => {
+      const tenantId = `outbox-pg-${Date.now()}`;
+      const adapter = new LivePostgresWriteThroughAdapter();
+      await adapter.persistTenantSnapshotToPostgresAsync({
+        tenantId,
+        vknId: '9990001111',
+        revision: 1,
+        lastMutationProcedure: 'outbox.test.seed',
+        savedAtIso: '2026-11-21T12:00:00.000Z',
+        rooms: [],
+        reservations: [],
+        stays: [],
+        folios: [],
+        posChecks: [],
+        kdsTickets: [],
+        hkTasks: [],
+        spaAppointments: [],
+        devremulkContracts: [],
+        outboxEvents: [{ eventId: 'SEED-DELIVERED', channel: 'GIB_EFATURA', status: 'DELIVERED' }],
+        nightAuditRuns: [],
+      });
+
+      const driver = getSharedPostgresPoolDriver();
+      const pgWorker = new TransactionalOutboxWorker({ driver, defaultMaxAttempts: 2 });
+      const baseNowMs = Date.parse('2026-11-21T12:00:00.000Z');
+      const outboxKey = `PG-OUTBOX-${Date.now()}`;
+
+      await pgWorker.enqueueAsync({
+        outboxId: outboxKey,
+        tenantId,
+        topic: 'GIB_EFATURA',
+        payload: { invoiceNo: 'PAN2026000000099' },
+        maxAttempts: 2,
+        nowMs: baseNowMs,
+      });
+
+      const attempt1 = await pgWorker.processBatchAsync(
+        async () => ({ ok: false, error: 'GIB transient 503' }),
+        { tenantId, nowMs: baseNowMs },
+      );
+      expect(attempt1.retriedIds).toEqual([outboxKey]);
+
+      const attempt2 = await pgWorker.processBatchAsync(
+        async () => ({ ok: false, error: 'GIB timeout' }),
+        { tenantId, nowMs: baseNowMs + 5000 },
+      );
+      expect(attempt2.dlqIds).toEqual([outboxKey]);
+
+      const dlqRows = await pgWorker.getDeadLetterQueueAsync(tenantId);
+      expect(dlqRows.some((r) => r.outboxId === outboxKey)).toBe(true);
+
+      // Simulate restart with a fresh worker sharing the same PostgreSQL pool driver
+      const freshWorker = new TransactionalOutboxWorker({ driver, defaultMaxAttempts: 2 });
+      const replayed = await freshWorker.replayFromDlqAsync(outboxKey, baseNowMs + 6000, tenantId);
+      expect(replayed.status).toBe('PENDING');
+
+      const published = await freshWorker.processBatchAsync(
+        async () => ({ ok: true }),
+        { tenantId, nowMs: baseNowMs + 6000 },
+      );
+      expect(published.publishedIds).toEqual([outboxKey]);
     });
   });
 

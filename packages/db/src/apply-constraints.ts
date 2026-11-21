@@ -242,6 +242,23 @@ $$;`);
         daterange(check_in_date, check_out_date, '[)') WITH &&
     );`);
 
+  // 7b. Statutory & Double-Entry CHECK Constraints (Law 634 KMK Art. 59 & Folio Direction)
+  statements.push(`UPDATE public.timeshare_deed_contract
+    SET period_nights = 15
+    WHERE legal_regime::text IN ('KMK_634_DEED_MIN_15D', 'DEVREMULK_DEEDED_KMK')
+      AND period_nights < 15;`);
+
+  statements.push(`ALTER TABLE public.timeshare_deed_contract
+    DROP CONSTRAINT IF EXISTS chk_kmk_634_min_15_nights,
+    ADD CONSTRAINT chk_kmk_634_min_15_nights CHECK (
+      legal_regime::text NOT IN ('KMK_634_DEED_MIN_15D', 'DEVREMULK_DEEDED_KMK')
+      OR period_nights >= 15
+    );`);
+
+  statements.push(`ALTER TABLE public.folio_ledger_entry
+    DROP CONSTRAINT IF EXISTS chk_folio_entry_direction,
+    ADD CONSTRAINT chk_folio_entry_direction CHECK (entry_direction IN ('D', 'C'));`);
+
   // 8. Row-Level Security: FORCE ROW LEVEL SECURITY with fail-closed tenant predicate (USING + WITH CHECK)
   const rlsTables = CANONICAL_TABLE_REGISTRY.filter((t) => t.hasTenantRls);
   for (const table of rlsTables) {

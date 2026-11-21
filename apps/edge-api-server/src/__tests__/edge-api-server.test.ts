@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  getSharedPostgresPoolDriver,
+  LivePostgresWriteThroughAdapter,
+  toDeterministicUuid,
+} from '@panoptesh/db';
+import {
   DOMAIN_ROUTER_REGISTRY,
   CanonicalDomainRouterKey,
   executeEdgeRpcCall,
@@ -22,6 +27,8 @@ import {
   GODVIEW_WIDGET_CATALOGUE,
   FlightRecorderStateRing,
   captureGodView1mSnapshot,
+  captureGodView1mSnapshotAsync,
+  decompressGodViewWidgetPayloads,
   scrubGodViewTimeMachine,
   executeGodViewEntityAction,
   WAN_PARTITION_AMBER_BADGE,
@@ -669,6 +676,61 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       expect(dofRes.targetTable).toBe('quality_dof_capa_case');
       expect(dofRes.details['departmentNo']).toBe(13);
       expect(dofRes.details['status']).toBe('CAPA_INITIATED');
+    });
+
+    it('compresses widgetPayloadsZstd with Node 22 zstd, roundtrips decompression, and persists to public.audit_trail_events', async () => {
+      const tenantId = `godview-zstd-${Date.now()}`;
+      const adapter = new LivePostgresWriteThroughAdapter();
+      await adapter.persistTenantSnapshotToPostgresAsync({
+        tenantId,
+        vknId: '9990001111',
+        revision: 1,
+        lastMutationProcedure: 'godview.test.seed',
+        savedAtIso: '2026-11-21T12:00:00.000Z',
+        rooms: [],
+        reservations: [],
+        stays: [],
+        folios: [],
+        posChecks: [],
+        kdsTickets: [],
+        hkTasks: [],
+        spaAppointments: [],
+        devremulkContracts: [],
+        outboxEvents: [],
+        nightAuditRuns: [],
+      });
+
+      const driver = getSharedPostgresPoolDriver();
+      const captured = await captureGodView1mSnapshotAsync(
+        {
+          tenantId,
+          snapshotMinute: '2026-11-21T12:01:00.000Z',
+          wanHeartbeatLatencyMs: 42,
+          cdcLsnVersion: 9001n,
+          widgetStates: {
+            W03: { loopTempC: 61.5, compliant: true },
+          },
+        },
+        { ring: flightRing, db: driver },
+      );
+
+      expect(captured.persistedToAuditTrail).toBe(true);
+      expect(captured.auditEventUuid).toBeDefined();
+
+      const rawBytes = Buffer.from(captured.snapshot.widgetPayloadsZstd, 'base64');
+      expect(rawBytes.subarray(0, 4).toString('hex')).toBe('28b52ffd');
+
+      const decoded = decompressGodViewWidgetPayloads(captured.snapshot.widgetPayloadsZstd);
+      expect((decoded['W03'] as Record<string, unknown>)['loopTempC']).toBe(61.5);
+
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const auditRows = await driver.query<{ screen_code: string; action_type: string }>(
+        `SELECT screen_code, action_type FROM public.audit_trail_events
+         WHERE tenant_id = $1::uuid AND action_type = 'GODVIEW_1M_SNAPSHOT'`,
+        [tenantUuid],
+      );
+      expect(auditRows.rows.length).toBe(1);
+      expect(auditRows.rows[0]?.screen_code).toBe('EXEC-01B');
     });
   });
 

@@ -20,7 +20,9 @@ import {
 import {
   executeCanonicalReportView,
   executeCanonicalReportFamily,
+  generateCanonicalReportFamily,
   executeAll32ReportFamilies,
+  hydrateLiveReportDataSource,
   LiveResortReportDataSource,
 } from '../reports/complete-32-report-families-engine.js';
 
@@ -387,6 +389,85 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       expect(defaultPayload.summaryTotals.adr).toBe('5000.00 TRY');
       expect(defaultPayload.summaryTotals.revPar).toBe('4252.87 TRY');
       expect(defaultPayload.summaryTotals.gop).toBe('1240000.00 TRY');
+    });
+
+    it('hydrates LiveResortReportDataSource from PostgreSQL queries and emits dynamic generatedAtIso', async () => {
+      const mockDb = {
+        query: async <T = unknown>(sql: string) => {
+          if (sql.includes('FROM public.physical_unit')) {
+            return { rows: [{ total_units: '120', ooo_units: '5', oos_units: '2' }] as T[] };
+          }
+          if (sql.includes('FROM public.folio_ledger_entry')) {
+            return {
+              rows: [
+                {
+                  net_room_rev: '420000.00',
+                  total_net_rev: '650000.00',
+                  total_debit: '700000.00',
+                  total_credit: '700000.00',
+                },
+              ] as T[],
+            };
+          }
+          if (sql.includes('FROM public.reservation_stay_occupant')) {
+            return { rows: [{ sold_nights: '95', kbs_pending: '3', kbs_submitted: '92' }] as T[] };
+          }
+          if (sql.includes('FROM public.pos_check_header')) {
+            return { rows: [{ open_checks: '4', pos_net_rev: '48500.00' }] as T[] };
+          }
+          if (sql.includes('FROM public.wms_depot_physical_lot')) {
+            return { rows: [{ expiring_lots: '2' }] as T[] };
+          }
+          if (sql.includes('FROM public.spa_appointment_booking')) {
+            return { rows: [{ spa_cnt: '14', spa_rev: '28000.00' }] as T[] };
+          }
+          if (sql.includes('FROM public.timeshare_deed_contract')) {
+            return { rows: [{ active_cnt: '45', cayma_cnt: '1' }] as T[] };
+          }
+          if (sql.includes('FROM public.promissory_senet_note')) {
+            return { rows: [{ overdue_cnt: '3' }] as T[] };
+          }
+          if (sql.includes('FROM public.cmms_engineering_work_order')) {
+            return { rows: [{ open_wo: '7' }] as T[] };
+          }
+          if (sql.includes('FROM public.engineering_legionella_and_energy_log')) {
+            return { rows: [{ elec_kwh: '1850.50', geo_m3: '240.00' }] as T[] };
+          }
+          return {
+            rows: [
+              {
+                guest_bal: '150000.00',
+                city_bal: '85000.00',
+                deposit_bal: '45000.00',
+              },
+            ] as T[],
+          };
+        },
+      };
+
+      const hydrated = await hydrateLiveReportDataSource(
+        mockDb,
+        '00000000-0000-4000-8000-000000000001',
+        '2026-11-21',
+      );
+      expect(hydrated.physicalRoomsCount).toBe(120);
+      expect(hydrated.soldRoomNights).toBe(95);
+      expect(hydrated.netRoomRevenueTry).toBe('420000.00');
+      expect(hydrated.activeDevremulkContractsCount).toBe(45);
+
+      const dynamicReport = generateCanonicalReportFamily('RPT-01', {
+        tenantId: '00000000-0000-4000-8000-000000000001',
+        businessDate: '2026-11-21',
+        liveState: hydrated,
+      });
+      expect(dynamicReport.generatedAtIso).not.toBe('2026-11-12T13:00:00.000Z');
+      expect(dynamicReport.summaryTotals.availableRooms).toBe('115');
+
+      const explicitTs = generateCanonicalReportFamily('RPT-01', {
+        generatedAtIso: '2026-11-21T09:15:00.000Z',
+        liveState: hydrated,
+      });
+      expect(explicitTs.generatedAtIso).toBe('2026-11-21T09:15:00.000Z');
     });
   });
 });

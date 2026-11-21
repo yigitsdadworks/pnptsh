@@ -145,7 +145,7 @@ export const HOSPITALITY_METRIC_CATALOGUE: readonly HospitalityMetricEntry[] = [
     requiredPermissionKey: 'RMS_RATE_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.entry_direction = 'C' AND le.usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS')), 0.00) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS revpar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.unit_id = pu.unit_id AND le.business_date = :business_date
@@ -166,7 +166,7 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'RMS_RATE_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.transaction_group = 'ROOM_REVENUE'), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.entry_direction = 'C' AND le.usali_schedule_code IN ('SCH-01-ROOMS', 'USALI_01_ROOMS')), 0.00) /
     NULLIF(COUNT(DISTINCT rso.stay_id) FILTER (WHERE rso.occupant_status = 'IN_HOUSE'), 0) AS adr_try
 FROM reservation_stay_occupant rso
 LEFT JOIN folio_ledger_entry le ON le.stay_id = rso.stay_id AND le.business_date = :business_date
@@ -187,8 +187,8 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'FIN_REPORT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    (COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) -
-     COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_operating_expense = TRUE), 0.00)) /
+    (COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.entry_direction = 'C' AND le.is_non_fiscal_passthrough = FALSE), 0.00) -
+     COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.entry_direction = 'D' AND (le.usali_schedule_code LIKE 'EXP-%' OR le.logo_gl_account_code LIKE '7%')), 0.00)) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS goppar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.tenant_id = pu.tenant_id AND le.business_date = :business_date
@@ -237,7 +237,7 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
 FROM hk_room_cleaning_task
 WHERE tenant_id = :tenant_id
   AND business_date = :business_date
-  AND task_kind = 'TURNOVER_DEPARTURE_CLEAN'
+  AND task_type = 'TURNOVER_DEPARTURE_CLEAN'
   AND inspected_at IS NOT NULL`,
     chSqlAstTemplate: `SELECT
     avg(turnover_duration_minutes) AS avg_turnover_minutes
@@ -301,7 +301,7 @@ GROUP BY kds_station_code`,
     requiredPermissionKey: 'WMS_AVT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    item_id,
+    sku_id,
     ((actual_consumption_qty - theoretical_recipe_qty) / NULLIF(theoretical_recipe_qty, 0)) * 100.0 AS avt_variance_pct
 FROM wms_stock_movement_ledger
 WHERE tenant_id = :tenant_id AND business_date = :business_date`,
@@ -386,11 +386,11 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'TS_CAYMA_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    (COUNT(DISTINCT contract_id) FILTER (WHERE contract_status = 'RESCINDED_CAYMA')::numeric /
-     NULLIF(COUNT(DISTINCT contract_id), 0)::numeric) * 100.0 AS cayma_rate_pct
+    (COUNT(DISTINCT ts_contract_id) FILTER (WHERE contract_status IN ('RESCINDED_CAYMA', 'CAYMA_RESCINDED'))::numeric /
+     NULLIF(COUNT(DISTINCT ts_contract_id), 0)::numeric) * 100.0 AS cayma_rate_pct
 FROM timeshare_deed_contract
 WHERE tenant_id = :tenant_id
-  AND signing_date >= :start_date AND signing_date <= :end_date`,
+  AND signed_at >= :start_date AND signed_at <= :end_date`,
     chSqlAstTemplate: `SELECT
     (countIf(contract_status = 'RESCINDED_CAYMA') / nullIf(count(), 0)) * 100.0 AS cayma_rate_pct
 FROM fact_godview_state_1m
@@ -427,7 +427,7 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'FIN_REPORT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.is_revenue = TRUE), 0.00) /
+    COALESCE(SUM(le.net_amount_try) FILTER (WHERE le.entry_direction = 'C' AND le.is_non_fiscal_passthrough = FALSE), 0.00) /
     NULLIF(COUNT(DISTINCT pu.unit_id) FILTER (WHERE pu.hk_condition_status <> 'OOO_OUT_OF_ORDER'), 0) AS trevpar_try
 FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.tenant_id = pu.tenant_id AND le.business_date = :business_date
@@ -448,11 +448,11 @@ WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
     requiredPermissionKey: 'FB_BUFFET_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    outlet_id,
-    COUNT(DISTINCT check_id)::numeric / NULLIF(COUNT(DISTINCT table_id), 0)::numeric AS turns_ratio
+    profit_center_id,
+    COUNT(DISTINCT pos_check_id)::numeric / NULLIF(COUNT(DISTINCT table_id), 0)::numeric AS turns_ratio
 FROM pos_check_header
 WHERE tenant_id = :tenant_id AND business_date = :business_date
-GROUP BY outlet_id`,
+GROUP BY profit_center_id`,
     chSqlAstTemplate: `SELECT
     outlet_id,
     countDistinct(check_id) / nullIf(countDistinct(table_id), 0) AS turns_ratio
@@ -513,11 +513,14 @@ GROUP BY cabin_id`,
     requiredPermissionKey: 'SPA_SLOT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    suite_id,
-    AVG(EXTRACT(EPOCH FROM (refill_completed_at - drain_started_at)) / 60.0) AS avg_turnaround_minutes
-FROM spa_cabin_resource
-WHERE tenant_id = :tenant_id AND recorded_date = :recorded_date
-GROUP BY suite_id`,
+    sab.cabin_id,
+    COALESCE(AVG(EXTRACT(EPOCH FROM (upper(grt.refill_window_range::tstzrange) - lower(grt.refill_window_range::tstzrange))) / 60.0), 0.0) AS avg_turnaround_minutes
+FROM geothermal_refill_slot_token grt
+JOIN spa_appointment_booking sab ON sab.spa_booking_id = grt.spa_booking_id
+WHERE grt.tenant_id = :tenant_id
+  AND sab.appointment_start_ts >= :start_time
+  AND sab.appointment_start_ts < :end_time
+GROUP BY sab.cabin_id`,
     chSqlAstTemplate: `SELECT
     suite_id,
     avg(turnaround_minutes) AS avg_turnaround_minutes
@@ -536,7 +539,7 @@ GROUP BY suite_id`,
     requiredPermissionKey: 'HK_INSPECT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COUNT(DISTINCT task_id) AS backlog_units_count
+    COUNT(DISTINCT hk_task_id) AS backlog_units_count
 FROM hk_room_cleaning_task
 WHERE tenant_id = :tenant_id
   AND clean_done_at IS NOT NULL
@@ -558,10 +561,10 @@ WHERE tenant_id = :tenant_id AND hk_waiting_inspection_gt15m = 1`,
     requiredPermissionKey: 'ENG_FAULT_READ',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    COUNT(DISTINCT order_id) AS overdue_orders_count
+    COUNT(DISTINCT wo_id) AS overdue_orders_count
 FROM cmms_engineering_work_order
 WHERE tenant_id = :tenant_id
-  AND order_status IN ('OPEN_REPORTED', 'DISPATCHED_IN_PROGRESS')
+  AND wo_status IN ('OPEN', 'OPEN_REPORTED', 'DISPATCHED_IN_PROGRESS')
   AND target_sla_at < clock_timestamp()`,
     chSqlAstTemplate: `SELECT
     countDistinct(order_id) AS overdue_orders_count
@@ -579,7 +582,10 @@ WHERE tenant_id = :tenant_id AND is_overdue_work_order = 1`,
     requiredPermissionKey: 'FIN_AUDIT_VERIFY',
     activeVersionNo: 1,
     pgSqlAstTemplate: `SELECT
-    ABS(SUM(debit_amount_try) - SUM(credit_amount_try)) AS trial_balance_variance_try
+    ABS(
+      COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0.00) -
+      COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0.00)
+    ) AS trial_balance_variance_try
 FROM folio_ledger_entry
 WHERE tenant_id = :tenant_id AND business_date = :business_date`,
     chSqlAstTemplate: `SELECT

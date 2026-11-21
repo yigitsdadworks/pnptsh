@@ -17,6 +17,7 @@ import {
   toDecimal,
   Money,
   Quantity,
+  resolveStatutoryKonaklamaTaxRate,
 } from '@panoptesh/kernel';
 
 // ============================================================================
@@ -197,14 +198,74 @@ export interface ProgressiveTaxBracket {
   readonly taxRate: Decimal;
 }
 
-// Statutory Turkish Income Tax Brackets for Wage Earners
-export const STATUTORY_PROGRESSIVE_TAX_BRACKETS: readonly ProgressiveTaxBracket[] = [
-  { upperThreshold: toDecimal(110000), taxRate: toDecimal('0.15') },
-  { upperThreshold: toDecimal(230000), taxRate: toDecimal('0.20') },
-  { upperThreshold: toDecimal(870000), taxRate: toDecimal('0.27') },
-  { upperThreshold: toDecimal(3000000), taxRate: toDecimal('0.35') },
-  { upperThreshold: toDecimal('Infinity'), taxRate: toDecimal('0.40') },
-];
+export interface StatutoryPayrollSchedule {
+  readonly taxYear: number;
+  readonly minimumWageGrossTry: Money;
+  readonly sgkCeilingMultiplier: Decimal; // 7.5 (or updated statutory multiplier)
+  readonly brackets: readonly ProgressiveTaxBracket[];
+}
+
+export const DEFAULT_STATUTORY_PAYROLL_TAX_YEAR = 2026;
+
+export const STATUTORY_PAYROLL_SCHEDULES: Readonly<Record<number, StatutoryPayrollSchedule>> = {
+  2024: {
+    taxYear: 2024,
+    minimumWageGrossTry: Money.from('20002.50', 'TRY'),
+    sgkCeilingMultiplier: toDecimal('7.5'),
+    brackets: [
+      { upperThreshold: toDecimal(110000), taxRate: toDecimal('0.15') },
+      { upperThreshold: toDecimal(230000), taxRate: toDecimal('0.20') },
+      { upperThreshold: toDecimal(870000), taxRate: toDecimal('0.27') },
+      { upperThreshold: toDecimal(3000000), taxRate: toDecimal('0.35') },
+      { upperThreshold: toDecimal('Infinity'), taxRate: toDecimal('0.40') },
+    ],
+  },
+  2025: {
+    taxYear: 2025,
+    minimumWageGrossTry: Money.from('26005.50', 'TRY'),
+    sgkCeilingMultiplier: toDecimal('7.5'),
+    brackets: [
+      { upperThreshold: toDecimal(158000), taxRate: toDecimal('0.15') },
+      { upperThreshold: toDecimal(330000), taxRate: toDecimal('0.20') },
+      { upperThreshold: toDecimal(800000), taxRate: toDecimal('0.27') },
+      { upperThreshold: toDecimal(4300000), taxRate: toDecimal('0.35') },
+      { upperThreshold: toDecimal('Infinity'), taxRate: toDecimal('0.40') },
+    ],
+  },
+  2026: {
+    taxYear: 2026,
+    minimumWageGrossTry: Money.from('33030.00', 'TRY'),
+    sgkCeilingMultiplier: toDecimal('7.5'),
+    brackets: [
+      { upperThreshold: toDecimal(190000), taxRate: toDecimal('0.15') },
+      { upperThreshold: toDecimal(400000), taxRate: toDecimal('0.20') },
+      { upperThreshold: toDecimal(1500000), taxRate: toDecimal('0.27') },
+      { upperThreshold: toDecimal(5300000), taxRate: toDecimal('0.35') },
+      { upperThreshold: toDecimal('Infinity'), taxRate: toDecimal('0.40') },
+    ],
+  },
+};
+
+export function resolveStatutoryPayrollSchedule(
+  taxYear?: number,
+  explicitSchedule?: StatutoryPayrollSchedule,
+): StatutoryPayrollSchedule {
+  if (explicitSchedule) {
+    return explicitSchedule;
+  }
+  const resolvedYear = taxYear ?? DEFAULT_STATUTORY_PAYROLL_TAX_YEAR;
+  const schedule = STATUTORY_PAYROLL_SCHEDULES[resolvedYear];
+  if (!schedule) {
+    throw new Error(
+      `Unsupported statutory payroll taxYear ${resolvedYear}; provide explicit payrollSchedule.`,
+    );
+  }
+  return schedule;
+}
+
+// Legacy 2024 export retained for backward compatibility; prefer STATUTORY_PAYROLL_SCHEDULES.
+export const STATUTORY_PROGRESSIVE_TAX_BRACKETS: readonly ProgressiveTaxBracket[] =
+  STATUTORY_PAYROLL_SCHEDULES[2024]!.brackets;
 
 /**
  * Computes progressive income tax for a bracket slice [startBase, endBase].
@@ -256,14 +317,20 @@ export interface TurkishPayrollDenklestirmeInput {
   readonly weeklyActualHours?: readonly number[]; // e.g. [54, 50, 42, 34...]
   readonly totalActualHoursInHorizon?: number; // Total actual hours over the balancing horizon
   readonly previousCumulativeTaxBaseTry?: Money; // Kümülatif Gelir Vergisi Matrahı prior to current month
-  readonly hasZeroOverdueSgkDebt?: boolean; // Law 5510 5-point treasury incentive (15.75% vs 20.75%)
-  readonly minimumWageGrossTry?: Money; // Statutory minimum wage gross (default 20,002.50 TRY)
-  readonly sgkCeilingGrossTry?: Money | undefined; // Law 5510 Art. 82 7.5x SGK ceiling (default 7.5 * minimumWageGrossTry)
+  readonly previousMinimumWageCumulativeTaxBaseTry?: Money; // Prior cumulative tax base of statutory minimum wage earner
+  readonly payrollMonthIndex?: number; // 1..12 fallback to derive priorMinWageCumulBase when previousMinimumWageCumulativeTaxBaseTry omitted
+  readonly hasZeroOverdueSgkDebt?: boolean; // Law 5510 5-point treasury incentive (15.75% vs 20.75%); fail-closed when omitted or false
+  readonly sgkDebtClearanceVerifiedAtIso?: string; // Timestamp of verified zero-overdue SGK debt clearance
+  readonly taxYear?: number; // Effective tax year (2024 | 2025 | 2026)
+  readonly payrollSchedule?: StatutoryPayrollSchedule; // Explicit statutory schedule override (e.g. from DB statutory_tax_rate_schedule)
+  readonly minimumWageGrossTry?: Money; // Statutory minimum wage gross override
+  readonly sgkCeilingGrossTry?: Money | undefined; // Law 5510 Art. 82 SGK ceiling override
   readonly annualCumulativeOvertimeHours?: number; // For statutory 270h annual overtime cap check
 }
 
 export interface TurkishPayrollDenklestirmeResult {
   readonly employeeId: string;
+  readonly taxYear: number;
   // Law 4857 Art. 63 Tourism Denkleştirme
   readonly totalActualHours: Decimal;
   readonly standardRegularHours: Decimal;
@@ -364,13 +431,17 @@ export function computeTurkishPayrollAndDenklestirme(
   const isStatutory270HourCapExceeded = totalAnnualOvertime.greaterThan(270);
 
   // ---------------------------------------------------------------------------
-  // 2. Gross-to-Net Payroll Computation (with Law 5510 Art. 82 7.5x SGK Ceiling)
+  // 2. Gross-to-Net Payroll Computation (effective-dated schedule & Law 5510 SGK ceiling)
   // ---------------------------------------------------------------------------
+  const activeSchedule = resolveStatutoryPayrollSchedule(input.taxYear, input.payrollSchedule);
+  const activeBrackets = activeSchedule.brackets;
+
   // Total Gross Wage = Base Gross + Overtime Pay
   const totalGrossWageTry = input.baseGrossSalaryTry.add(overtimePayTry);
 
-  const minWageGross = input.minimumWageGrossTry ?? Money.from('20002.50', 'TRY');
-  const sgkCeilingTry = input.sgkCeilingGrossTry ?? minWageGross.multiply('7.5');
+  const minWageGross = input.minimumWageGrossTry ?? activeSchedule.minimumWageGrossTry;
+  const sgkCeilingTry =
+    input.sgkCeilingGrossTry ?? minWageGross.multiply(activeSchedule.sgkCeilingMultiplier);
   const sgkBaseTry = totalGrossWageTry.amount.greaterThan(sgkCeilingTry.amount)
     ? sgkCeilingTry
     : totalGrossWageTry;
@@ -391,10 +462,11 @@ export function computeTurkishPayrollAndDenklestirme(
   const startTaxBase = input.previousCumulativeTaxBaseTry ?? Money.zero('TRY');
   const cumulativeTaxBaseTry = startTaxBase.add(currentTaxBaseTry);
 
-  // Progressive Income Tax across statutory brackets
+  // Progressive Income Tax across active statutory schedule brackets
   const grossIncomeTaxDec = computeProgressiveIncomeTaxSlice(
     startTaxBase.amount,
     cumulativeTaxBaseTry.amount,
+    activeBrackets,
   );
   const grossIncomeTaxTry = Money.from(grossIncomeTaxDec, 'TRY');
 
@@ -402,12 +474,20 @@ export function computeTurkishPayrollAndDenklestirme(
   const grossStampTaxDec = totalGrossWageTry.amount.times(toDecimal('0.00759'));
   const grossStampTaxTry = Money.from(grossStampTaxDec, 'TRY');
 
-  // Minimum Wage Tax Exemption (Asgari Ücret Vergi İstisnası)
+  // Minimum Wage Tax Exemption (Asgari Ücret Vergi İstisnası) evaluated cumulatively across active brackets
   const minWageEmployeeSgkDec = minWageGross.amount.times(toDecimal('0.15'));
   const minWageTaxBaseDec = minWageGross.amount.minus(minWageEmployeeSgkDec);
+  const priorMinWageCumulBase =
+    input.previousMinimumWageCumulativeTaxBaseTry?.amount ??
+    (input.payrollMonthIndex != null
+      ? minWageTaxBaseDec.times(Math.max(0, input.payrollMonthIndex - 1))
+      : toDecimal(0));
 
-  // Minimum wage income tax exemption = 15% of minimum wage tax base
-  const maxMinWageIncomeTaxExemption = minWageTaxBaseDec.times(toDecimal('0.15'));
+  const maxMinWageIncomeTaxExemption = computeProgressiveIncomeTaxSlice(
+    priorMinWageCumulBase,
+    priorMinWageCumulBase.plus(minWageTaxBaseDec),
+    activeBrackets,
+  );
   const incomeTaxExemptionDec = Decimal.min(grossIncomeTaxTry.amount, maxMinWageIncomeTaxExemption);
   const incomeTaxExemptionTry = Money.from(incomeTaxExemptionDec, 'TRY');
 
@@ -429,10 +509,14 @@ export function computeTurkishPayrollAndDenklestirme(
   const netSalaryTry = totalGrossWageTry.subtract(totalEmployeeDeductionsTry);
 
   // ---------------------------------------------------------------------------
-  // 3. Employer Costs & Law 5510 5-Point Treasury Incentive (capped at sgkBaseTry)
+  // 3. Employer Costs & Law 5510 5-Point Treasury Incentive (fail-closed)
   // ---------------------------------------------------------------------------
-  // If zero overdue SGK debt, 5-point discount applies: 15.75% vs 20.75%
-  const hasZeroDebt = input.hasZeroOverdueSgkDebt ?? true;
+  // Fail-closed: only apply 5-point discount (15.75%) when zero overdue SGK debt is explicitly confirmed;
+  // omitted or false applies full 20.75% rate.
+  const hasClearanceTimestampValid =
+    input.sgkDebtClearanceVerifiedAtIso === undefined ||
+    input.sgkDebtClearanceVerifiedAtIso.trim().length > 0;
+  const hasZeroDebt = input.hasZeroOverdueSgkDebt === true && hasClearanceTimestampValid;
   const employerSgkRate = hasZeroDebt ? toDecimal('0.1575') : toDecimal('0.2075');
   const hasTreasury5PointIncentiveApplied = hasZeroDebt;
 
@@ -450,6 +534,7 @@ export function computeTurkishPayrollAndDenklestirme(
 
   return {
     employeeId: input.employeeId,
+    taxYear: activeSchedule.taxYear,
     totalActualHours,
     standardRegularHours,
     horizonWeeks,
@@ -683,14 +768,13 @@ export interface KonaklamaVergisiResult {
 
 /**
  * Computes Effective-Dated 6802 Art. 34 Konaklama Vergisi:
- * - Rate is 1% if businessDate <= '2026-12-31' (Presidential Decree 11263); 2% thereafter.
+ * - Rate is 1% strictly for '2026-05-01'..'2026-12-31' (Presidential Decree 11263); 2% outside window.
  */
 export function computeKonaklamaVergisi(input: KonaklamaVergisiInput): KonaklamaVergisiResult {
   const exempt = input.exemptStaysDeductionTry ?? Money.zero('TRY');
   const taxBaseTry = input.grossPackagePriceExclKdvTry.subtract(exempt);
 
-  const isCutoffActive = input.businessDate <= '2026-12-31';
-  const ratePercent = isCutoffActive ? toDecimal('0.01') : toDecimal('0.02');
+  const ratePercent = resolveStatutoryKonaklamaTaxRate(input.businessDate);
 
   const taxDec = taxBaseTry.amount.times(ratePercent);
   const taxAmountTry = Money.from(taxDec, 'TRY');

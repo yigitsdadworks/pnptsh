@@ -24,6 +24,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { Decimal } from 'decimal.js';
 import { getSharedPostgresPoolDriver } from './pg-pool-driver.js';
 
 export interface RuntimeTenantSnapshotEnvelope {
@@ -242,6 +243,49 @@ function sanitizeIsoTimestamptz(raw: unknown, fallback = '2026-11-12T10:00:00.00
   return fallback;
 }
 
+function addDaysToIsoDate(dateIso: string, days: number): string {
+  const baseMs = Date.parse(`${dateIso}T00:00:00.000Z`);
+  if (!Number.isFinite(baseMs)) return '2026-11-16';
+  return new Date(baseMs + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function addMinutesToIsoTimestamp(tsIso: string, minutes: number): string {
+  const baseMs = Date.parse(tsIso);
+  if (!Number.isFinite(baseMs)) return '2026-11-12T11:00:00.000Z';
+  return new Date(baseMs + minutes * 60_000).toISOString();
+}
+
+function decomposeGrossWithStatutoryTaxes(
+  grossStr: string,
+  businessDate: string,
+): {
+  netDec: string;
+  kdvRatePct: string;
+  kdvDec: string;
+  kvRatePct: string;
+  kvDec: string;
+  grossDec: string;
+} {
+  const gross = new Decimal(grossStr);
+  const kdvRate = new Decimal('0.10');
+  const kvRate =
+    businessDate >= '2026-05-01' && businessDate <= '2026-12-31'
+      ? new Decimal('0.01')
+      : new Decimal('0.02');
+  const divisor = new Decimal(1).plus(kdvRate).plus(kvRate);
+  const net = gross.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+  const kdv = net.times(kdvRate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+  const kv = gross.minus(net).minus(kdv).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+  return {
+    netDec: net.toFixed(2),
+    kdvRatePct: kdvRate.times(100).toFixed(2),
+    kdvDec: kdv.toFixed(2),
+    kvRatePct: kvRate.times(100).toFixed(2),
+    kvDec: kv.toFixed(2),
+    grossDec: gross.toFixed(2),
+  };
+}
+
 export class LivePostgresWriteThroughAdapter {
   private readonly host: string;
   private readonly port: string;
@@ -331,7 +375,9 @@ export class LivePostgresWriteThroughAdapter {
         ) {
           this.schemaEnsured = false;
           LivePostgresWriteThroughAdapter.globalSchemaEnsured = false;
-          this.ensureRuntimeWriteThroughSchema();
+          await poolDriver.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
+          this.schemaEnsured = true;
+          LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
           continue;
         }
         throw err;
@@ -380,7 +426,30 @@ export class LivePostgresWriteThroughAdapter {
       return;
     }
 
-    const ddl = `
+    const ddl = this.buildEnsureRuntimeWriteThroughSchemaDdl();
+    this.executePsql(ddl);
+    this.schemaEnsured = true;
+    LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
+  }
+
+  public async ensureRuntimeWriteThroughSchemaAsync(): Promise<void> {
+    if (this.schemaEnsured || LivePostgresWriteThroughAdapter.globalSchemaEnsured) {
+      this.schemaEnsured = true;
+      return;
+    }
+
+    const poolDriver = getSharedPostgresPoolDriver({
+      host: this.host,
+      port: Number(this.port),
+      database: this.database,
+    });
+    await poolDriver.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
+    this.schemaEnsured = true;
+    LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
+  }
+
+  private buildEnsureRuntimeWriteThroughSchemaDdl(): string {
+    return `
       BEGIN;
       SELECT pg_advisory_xact_lock(718293045);
       SET LOCAL client_min_messages TO WARNING;
@@ -716,10 +785,6 @@ export class LivePostgresWriteThroughAdapter {
 
       COMMIT;
     `;
-
-    this.executePsql(ddl);
-    this.schemaEnsured = true;
-    LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
   }
 
   /**
@@ -1109,7 +1174,7 @@ export class LivePostgresWriteThroughAdapter {
       const arrivalDate = sanitizeIsoDate(r['checkInDate'] ?? r['arrivalDate'], '2026-11-12');
       let departureDate = sanitizeIsoDate(r['checkOutDate'] ?? r['departureDate'], '2026-11-15');
       if (departureDate <= arrivalDate) {
-        departureDate = '2026-11-16';
+        departureDate = addDaysToIsoDate(arrivalDate, 3);
       }
       const resStatus = String(r['status'] ?? r['reservationStatus'] ?? 'CONFIRMED')
         .trim()
@@ -1219,31 +1284,55 @@ export class LivePostgresWriteThroughAdapter {
         f['balanceTryString'] ?? f['totalBalanceMoney'] ?? f['balanceTry'],
         '0.00',
       );
-      const entryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:SUMMARY`);
-      ledgerEntryCount++;
+      const split = decomposeGrossWithStatutoryTaxes(balanceDec, businessDate);
+      const debitEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:SUMMARY:D`);
+      const creditEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:SUMMARY:C`);
+      ledgerEntryCount += 2;
 
-      // Note: public.folio_ledger_entry is append-only (UPDATE/DELETE trigger blocks mutations), so use ON CONFLICT DO NOTHING!
+      // Balanced Double-Entry Ledger Legs ('D' Debit Guest Receivable + 'C' Credit Room Revenue & Taxes)
+      // Note: public.folio_ledger_entry is append-only (UPDATE/DELETE trigger blocks mutations), so use ON CONFLICT DO NOTHING.
       lines.push(`
         INSERT INTO public.folio_ledger_entry (
           entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date, entry_direction,
           trx_code, usali_schedule_code, logo_gl_account_code, net_amount_try, kdv_rate_pct,
-          kdv_amount_try, gross_amount_try, fx_currency_code, fx_amount
+          kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try, gross_amount_try,
+          fx_currency_code, fx_amount
         ) VALUES (
-          '${entryUuid}'::uuid,
+          '${debitEntryUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${winUuid}'::uuid,
           '${vknUuid}'::uuid,
           '${businessDate}'::date,
           'D',
+          'GUEST-AR-DEBIT',
+          'SCH-AR-GUEST',
+          '120.01.001',
+          ${split.netDec}::numeric(18,2),
+          ${split.kdvRatePct}::numeric(5,2),
+          ${split.kdvDec}::numeric(18,2),
+          ${split.kvRatePct}::numeric(5,2),
+          ${split.kvDec}::numeric(18,2),
+          ${split.grossDec}::numeric(18,2),
+          'TRY',
+          ${split.grossDec}::numeric(18,2)
+        ), (
+          '${creditEntryUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${winUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${businessDate}'::date,
+          'C',
           'RM-TARIFF',
           'SCH-01-ROOMS',
           '600.01.001',
-          ${balanceDec}::numeric(18,2),
-          10.00,
-          0.00,
-          ${balanceDec}::numeric(18,2),
+          ${split.netDec}::numeric(18,2),
+          ${split.kdvRatePct}::numeric(5,2),
+          ${split.kdvDec}::numeric(18,2),
+          ${split.kvRatePct}::numeric(5,2),
+          ${split.kvDec}::numeric(18,2),
+          ${split.grossDec}::numeric(18,2),
           'TRY',
-          ${balanceDec}::numeric(18,2)
+          ${split.grossDec}::numeric(18,2)
         )
         ON CONFLICT (entry_id) DO NOTHING;
       `);
@@ -1252,24 +1341,47 @@ export class LivePostgresWriteThroughAdapter {
     if (ledgerEntryCount === 0) {
       const fallbackWinUuid =
         folioCodeToWindowUuid.values().next().value ?? defaultFolioWindowUuid;
-      const fallbackEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'FOL-DEFAULT:ENTRY-1');
+      const fallbackDebitUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'FOL-DEFAULT:ENTRY-1:D');
+      const fallbackCreditUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'FOL-DEFAULT:ENTRY-1:C');
+      const zeroSplit = decomposeGrossWithStatutoryTaxes('0.00', businessDate);
       lines.push(`
         INSERT INTO public.folio_ledger_entry (
           entry_id, tenant_id, folio_window_id, seller_vkn_id, business_date, entry_direction,
           trx_code, usali_schedule_code, logo_gl_account_code, net_amount_try, kdv_rate_pct,
-          kdv_amount_try, gross_amount_try, fx_currency_code, fx_amount
+          kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try, gross_amount_try,
+          fx_currency_code, fx_amount
         ) VALUES (
-          '${fallbackEntryUuid}'::uuid,
+          '${fallbackDebitUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${fallbackWinUuid}'::uuid,
           '${vknUuid}'::uuid,
           '${businessDate}'::date,
           'D',
+          'GUEST-AR-DEBIT',
+          'SCH-AR-GUEST',
+          '120.01.001',
+          0.00,
+          ${zeroSplit.kdvRatePct}::numeric(5,2),
+          0.00,
+          ${zeroSplit.kvRatePct}::numeric(5,2),
+          0.00,
+          0.00,
+          'TRY',
+          0.00
+        ), (
+          '${fallbackCreditUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${fallbackWinUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${businessDate}'::date,
+          'C',
           'RM-TARIFF',
           'SCH-01-ROOMS',
           '600.01.001',
           0.00,
-          10.00,
+          ${zeroSplit.kdvRatePct}::numeric(5,2),
+          0.00,
+          ${zeroSplit.kvRatePct}::numeric(5,2),
           0.00,
           0.00,
           'TRY',
@@ -1280,17 +1392,9 @@ export class LivePostgresWriteThroughAdapter {
     }
 
     // 11. public.reservation_stay_occupant
-    // Note: reservation_stay_occupant has GiST exclusion constraint on (tenant_id, unit_id, daterange(arrival_date, departure_date))
-    // where occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT').
-    // First mark prior active occupant rows for this tenant as CHECKED_OUT before upserting current snapshot stays,
-    // and track used unit_id ranges in this batch so we never trigger 23P01 overlap on the same unit.
-    lines.push(`
-      UPDATE public.reservation_stay_occupant
-      SET occupant_status = 'CHECKED_OUT'
-      WHERE tenant_id = '${tenantUuid}'::uuid
-        AND occupant_status NOT IN ('CANCELLED', 'VOIDED', 'NO_SHOW', 'CHECKED_OUT');
-    `);
-    const usedStayUnits = new Set<string>();
+    // True GiST exclusion enforcement: NO mass CHECKED_OUT wipe and NO synthetic duplicate-unit override.
+    // Upserts each stay by deterministic stay_id with real unit_id, arrival_date, departure_date, and occupant_status
+    // so PostgreSQL unit_stay_occupant_excl genuinely rejects overlapping active stays with SQLSTATE 23P01.
     const firstFolioWinUuid =
       folioCodeToWindowUuid.values().next().value ?? defaultFolioWindowUuid;
     const firstResUuid = resCodeToUuid.values().next().value ?? defaultResUuid;
@@ -1302,9 +1406,19 @@ export class LivePostgresWriteThroughAdapter {
       const resCode = String(s['reservationId'] ?? s['reservation_id'] ?? '').trim();
       const linkedResUuid = resCodeToUuid.get(resCode) ?? firstResUuid;
       const stayUnitUuid = resolveUnitUuid(s['unitId'] ?? s['assignedUnitId'] ?? s['roomNumber']);
-      const isDuplicateUnit = usedStayUnits.has(stayUnitUuid);
-      usedStayUnits.add(stayUnitUuid);
-      const occStatus = isDuplicateUnit ? 'CHECKED_OUT' : 'IN_HOUSE';
+      const arrivalDate = sanitizeIsoDate(
+        s['arrivalDate'] ?? s['checkInDate'] ?? s['checkInAt'] ?? s['checkedInAt'],
+        businessDate,
+      );
+      let departureDate = sanitizeIsoDate(
+        s['departureDate'] ?? s['checkOutDate'],
+        addDaysToIsoDate(arrivalDate, 4),
+      );
+      if (departureDate <= arrivalDate) {
+        departureDate = addDaysToIsoDate(arrivalDate, 4);
+      }
+      const occStatus =
+        String(s['occupantStatus'] ?? s['status'] ?? 'IN_HOUSE').trim().slice(0, 24) || 'IN_HOUSE';
 
       lines.push(`
         INSERT INTO public.reservation_stay_occupant (
@@ -1316,17 +1430,22 @@ export class LivePostgresWriteThroughAdapter {
           '${tenantUuid}'::uuid,
           '${vknUuid}'::uuid,
           '${stayUnitUuid}'::uuid,
-          '${businessDate}'::date,
-          '2026-11-16'::date,
+          '${arrivalDate}'::date,
+          '${departureDate}'::date,
           '${linkedResUuid}'::uuid,
           '${defaultGuestProfileUuid}'::uuid,
-          '${businessDate}'::date,
-          '2026-11-16'::date,
+          '${arrivalDate}'::date,
+          '${departureDate}'::date,
           360,
           '${firstFolioWinUuid}'::uuid,
-          '${occStatus}'
+          ${escapeSqlLiteral(occStatus)}
         )
         ON CONFLICT (stay_id) DO UPDATE SET
+          unit_id = EXCLUDED.unit_id,
+          arrival_date = EXCLUDED.arrival_date,
+          departure_date = EXCLUDED.departure_date,
+          sharer_arrival_date = EXCLUDED.sharer_arrival_date,
+          sharer_departure_date = EXCLUDED.sharer_departure_date,
           occupant_status = EXCLUDED.occupant_status;
       `);
     }
@@ -1490,12 +1609,10 @@ export class LivePostgresWriteThroughAdapter {
     }
 
     // 14. public.spa_cabin_resource & public.spa_appointment_booking
+    // True 5D Spa GiST enforcement: NO mass CANCELLED wipe, NO synthetic uniqueCabinCode or synthetic 8+(idx%10) hours.
+    // Upserts each booking with its real cabin_id, therapist_user_id, and [startUtc, endUtc) intervals so
+    // PostgreSQL spa_appointment_cabin_excl and spa_appointment_therapist_excl genuinely enforce non-overlap.
     lines.push(`
-      UPDATE public.spa_appointment_booking
-      SET booking_status = 'CANCELLED'
-      WHERE tenant_id = '${tenantUuid}'::uuid
-        AND booking_status NOT IN ('CANCELLED', 'VOIDED');
-
       INSERT INTO public.spa_cabin_resource (
         cabin_id, tenant_id, seller_vkn_id, cabin_code
       ) VALUES (
@@ -1508,35 +1625,58 @@ export class LivePostgresWriteThroughAdapter {
         aile_banyosu_state = EXCLUDED.aile_banyosu_state;
     `);
 
+    const seenCabinCodes = new Set<string>(['CAB-THERMAL-01']);
     for (let idx = 0; idx < envelope.spaAppointments.length; idx++) {
       const a = (envelope.spaAppointments[idx] ?? {}) as Record<string, unknown>;
       const aptCode = String(a['appointmentId'] ?? a['appointment_id'] ?? a['id'] ?? `SPA-${idx + 1}`).trim();
       const spaBookingUuid = toDeterministicUuid(`spa:${tenantUuid}`, aptCode);
-      // Use unique per-booking therapist & cabin UUIDs or non-overlapping slot timestamps to respect GiST exclusion
-      const therapistUuid = toDeterministicUuid(`therapist:${tenantUuid}`, `${aptCode}:TH`);
-      const cabinCode = String(a['roomId'] ?? a['room_id'] ?? `CAB-${idx + 1}`).trim().slice(0, 24);
-      const uniqueCabinCode = `${cabinCode.slice(0, 18)}-${idx + 1}`.slice(0, 24);
-      const cabinUuid = toDeterministicUuid(`cabin:${tenantUuid}`, uniqueCabinCode);
-      const hourOffset = 8 + (idx % 10);
-      const startIso = `2026-11-12T${String(hourOffset).padStart(2, '0')}:00:00Z`;
-      const endIso = `2026-11-12T${String(hourOffset + 1).padStart(2, '0')}:00:00Z`;
-      const rangeStr = `[${startIso},${endIso})`;
+      const therapistCode = String(
+        a['therapistUserId'] ?? a['therapist_user_id'] ?? a['therapistId'] ?? 'THER-DEFAULT',
+      ).trim();
+      const therapistUuid = toDeterministicUuid(`therapist:${tenantUuid}`, therapistCode);
+      const cabinCode =
+        String(a['cabinId'] ?? a['cabinCode'] ?? a['roomId'] ?? a['room_id'] ?? 'CAB-THERMAL-01')
+          .trim()
+          .slice(0, 24) || 'CAB-THERMAL-01';
+      const cabinUuid = toDeterministicUuid(`cabin:${tenantUuid}`, cabinCode);
+      const startIso = sanitizeIsoTimestamptz(
+        a['startUtc'] ?? a['slotStartIso'] ?? a['appointmentStartTs'] ?? a['appointment_start_ts'],
+        `${businessDate}T10:00:00.000Z`,
+      );
+      let endIso = sanitizeIsoTimestamptz(
+        a['endUtc'] ?? a['slotEndIso'] ?? a['appointmentEndTs'] ?? a['appointment_end_ts'],
+        addMinutesToIsoTimestamp(startIso, 60),
+      );
+      if (Date.parse(endIso) <= Date.parse(startIso)) {
+        endIso = addMinutesToIsoTimestamp(startIso, 60);
+      }
+      const turnaroundEndIso = addMinutesToIsoTimestamp(endIso, 15);
+      const treatmentRange = `[${startIso},${endIso})`;
+      const turnaroundRange = `[${endIso},${turnaroundEndIso})`;
+      const bookingStatus =
+        String(a['bookingStatus'] ?? a['status'] ?? 'BOOKED').trim().slice(0, 24) || 'BOOKED';
+
+      if (!seenCabinCodes.has(cabinCode)) {
+        seenCabinCodes.add(cabinCode);
+        lines.push(`
+          INSERT INTO public.spa_cabin_resource (
+            cabin_id, tenant_id, seller_vkn_id, cabin_code
+          ) VALUES (
+            '${cabinUuid}'::uuid,
+            '${tenantUuid}'::uuid,
+            '${vknUuid}'::uuid,
+            ${escapeSqlLiteral(cabinCode)}
+          )
+          ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
+            aile_banyosu_state = EXCLUDED.aile_banyosu_state;
+        `);
+      }
 
       lines.push(`
-        INSERT INTO public.spa_cabin_resource (
-          cabin_id, tenant_id, seller_vkn_id, cabin_code
-        ) VALUES (
-          '${cabinUuid}'::uuid,
-          '${tenantUuid}'::uuid,
-          '${vknUuid}'::uuid,
-          ${escapeSqlLiteral(uniqueCabinCode)}
-        )
-        ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
-          aile_banyosu_state = EXCLUDED.aile_banyosu_state;
-
         INSERT INTO public.spa_appointment_booking (
           spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, cabin_id,
-          appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range, booking_status
+          appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range,
+          appointment_date, booking_status
         ) VALUES (
           '${spaBookingUuid}'::uuid,
           '${tenantUuid}'::uuid,
@@ -1545,11 +1685,19 @@ export class LivePostgresWriteThroughAdapter {
           '${cabinUuid}'::uuid,
           '${startIso}'::timestamptz,
           '${endIso}'::timestamptz,
-          '${rangeStr}',
-          '${rangeStr}',
-          'BOOKED'
+          '${treatmentRange}',
+          '${turnaroundRange}',
+          '${startIso.slice(0, 10)}'::date,
+          ${escapeSqlLiteral(bookingStatus)}
         )
         ON CONFLICT (spa_booking_id) DO UPDATE SET
+          therapist_user_id = EXCLUDED.therapist_user_id,
+          cabin_id = EXCLUDED.cabin_id,
+          appointment_start_ts = EXCLUDED.appointment_start_ts,
+          appointment_end_ts = EXCLUDED.appointment_end_ts,
+          treatment_range = EXCLUDED.treatment_range,
+          turnaround_clean_range = EXCLUDED.turnaround_clean_range,
+          appointment_date = EXCLUDED.appointment_date,
           booking_status = EXCLUDED.booking_status;
       `);
     }
@@ -1570,6 +1718,10 @@ export class LivePostgresWriteThroughAdapter {
         .trim()
         .slice(0, 32) || 'ACTIVE';
       const priceDec = sanitizeNumericDecimal(c['totalAmountTry'] ?? c['totalContractPrice'], '240000.00');
+      const rawPeriodNights = Number(c['periodNights'] ?? c['period_nights'] ?? 15);
+      const periodNights = Number.isFinite(rawPeriodNights)
+        ? Math.max(15, Math.trunc(rawPeriodNights))
+        : 15;
 
       lines.push(`
         INSERT INTO public.timeshare_deed_contract (
@@ -1584,7 +1736,7 @@ export class LivePostgresWriteThroughAdapter {
           'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
           '${unitUuid}'::uuid,
           ${(idx % 50) + 1},
-          7,
+          ${periodNights},
           '${defaultGuestProfileUuid}'::uuid,
           ${priceDec}::numeric(18,2),
           '2026-11-01T10:00:00Z'::timestamptz,
@@ -1592,6 +1744,7 @@ export class LivePostgresWriteThroughAdapter {
           ${escapeSqlLiteral(contractStatus)}
         )
         ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+          period_nights = GREATEST(15, EXCLUDED.period_nights),
           contract_status = EXCLUDED.contract_status;
       `);
     }
@@ -1603,6 +1756,15 @@ export class LivePostgresWriteThroughAdapter {
         const s = (senetNotesList[idx] ?? {}) as Record<string, unknown>;
         const senetCode = String(s['senetId'] ?? s['noteId'] ?? `SNT-${idx + 1}`).trim();
         const senetUuid = toDeterministicUuid(`senet:${tenantUuid}`, senetCode);
+        const contractCodeRef = String(s['contractId'] ?? '').trim();
+        const linkedContractUuid =
+          (contractCodeRef ? contractCodeToUuid.get(contractCodeRef) : undefined) ??
+          firstContractUuid;
+        const seqNo = Math.max(
+          1,
+          Math.trunc(Number(s['installmentSeqNo'] ?? s['installmentNo'] ?? idx + 1) || idx + 1),
+        );
+        const dueDate = sanitizeIsoDate(s['dueDate'], '2026-12-15');
         const amountDec = sanitizeNumericDecimal(
           s['nominalAmountTryString'] ?? s['noteAmountTry'],
           '10000.00',
@@ -1610,10 +1772,6 @@ export class LivePostgresWriteThroughAdapter {
         const custodyStatus = String(s['status'] ?? 'IN_VAULT').trim().slice(0, 40) || 'IN_VAULT';
 
         lines.push(`
-          DELETE FROM public.promissory_senet_note
-          WHERE tenant_id = '${tenantUuid}'::uuid
-            AND (senet_id = '${senetUuid}'::uuid OR (ts_contract_id = '${firstContractUuid}'::uuid AND installment_seq_no = ${idx + 1}));
-
           INSERT INTO public.promissory_senet_note (
             senet_id, tenant_id, seller_vkn_id, ts_contract_id, installment_seq_no,
             total_installments, note_legal_form, due_date, amount_try, custody_status
@@ -1621,17 +1779,19 @@ export class LivePostgresWriteThroughAdapter {
             '${senetUuid}'::uuid,
             '${tenantUuid}'::uuid,
             '${vknUuid}'::uuid,
-            '${firstContractUuid}'::uuid,
-            ${idx + 1},
+            '${linkedContractUuid}'::uuid,
+            ${seqNo},
             12,
             'NAMA_YAZILI',
-            '2026-12-15'::date,
+            '${dueDate}'::date,
             ${amountDec}::numeric(18,2),
             ${escapeSqlLiteral(custodyStatus)}
           )
           ON CONFLICT (senet_id) DO UPDATE SET
             ts_contract_id = EXCLUDED.ts_contract_id,
             installment_seq_no = EXCLUDED.installment_seq_no,
+            due_date = EXCLUDED.due_date,
+            amount_try = EXCLUDED.amount_try,
             custody_status = EXCLUDED.custody_status;
         `);
       }
@@ -1702,6 +1862,803 @@ export class LivePostgresWriteThroughAdapter {
           guest_ledger_balance = EXCLUDED.guest_ledger_balance;
       `);
     }
+
+    // 18. public.b2b_cari_account & public.b2b_tour_operator_contract
+    const defaultCariUuid = toDeterministicUuid(`cari:${tenantUuid}`, 'CARI-DEFAULT-01');
+    lines.push(`
+      INSERT INTO public.b2b_cari_account (
+        cari_id, tenant_id, account_type, logo_arp_code, vkn_tax_number, legal_title, contract_currency, city_ledger_credit_limit
+      ) VALUES (
+        '${defaultCariUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'TOUR_OPERATOR',
+        'CARI-DEFAULT-01',
+        ${escapeSqlLiteral(vknTaxNumber)},
+        'Anadolu Turizm & Acente A.S.',
+        'EUR',
+        500000.00
+      )
+      ON CONFLICT (tenant_id, logo_arp_code) DO UPDATE SET
+        legal_title = EXCLUDED.legal_title;
+    `);
+
+    const b2bList = Array.isArray(envelope.b2bContracts) && envelope.b2bContracts.length > 0
+      ? envelope.b2bContracts
+      : [{ contractCode: 'TO-CON-DEFAULT', arpCode: 'CARI-DEFAULT-01', currency: 'EUR', status: 'APPROVED' }];
+
+    for (let idx = 0; idx < b2bList.length; idx++) {
+      const b = (b2bList[idx] ?? {}) as Record<string, unknown>;
+      const contractCode = String(b['contractCode'] ?? b['contractId'] ?? `TO-CON-${idx + 1}`).trim().slice(0, 32);
+      const toContractUuid = toDeterministicUuid(`to_contract:${tenantUuid}`, contractCode);
+      const arpCode = String(b['arpCode'] ?? b['cariCode'] ?? 'CARI-DEFAULT-01').trim().slice(0, 32) || 'CARI-DEFAULT-01';
+      const cariUuid = toDeterministicUuid(`cari:${tenantUuid}`, arpCode);
+      const currency = String(b['currency'] ?? 'EUR').trim().slice(0, 3).toUpperCase() || 'EUR';
+      const status = String(b['status'] ?? 'APPROVED').trim().slice(0, 24) || 'APPROVED';
+      if (arpCode !== 'CARI-DEFAULT-01') {
+        lines.push(`
+          INSERT INTO public.b2b_cari_account (
+            cari_id, tenant_id, account_type, logo_arp_code, legal_title, contract_currency
+          ) VALUES (
+            '${cariUuid}'::uuid,
+            '${tenantUuid}'::uuid,
+            'TOUR_OPERATOR',
+            ${escapeSqlLiteral(arpCode)},
+            ${escapeSqlLiteral(`Acente ${arpCode}`)},
+            ${escapeSqlLiteral(currency)}
+          )
+          ON CONFLICT (tenant_id, logo_arp_code) DO UPDATE SET
+            contract_currency = EXCLUDED.contract_currency;
+        `);
+      }
+      lines.push(`
+        INSERT INTO public.b2b_tour_operator_contract (
+          to_contract_id, tenant_id, cari_id, contract_code, season_year,
+          market_nationality_codes, contract_currency, rate_plan_id, contract_status
+        ) VALUES (
+          '${toContractUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${cariUuid}'::uuid,
+          ${escapeSqlLiteral(contractCode)},
+          2026,
+          ARRAY['TR','DE']::char(2)[],
+          ${escapeSqlLiteral(currency)},
+          '${defaultRatePlanUuid}'::uuid,
+          ${escapeSqlLiteral(status)}
+        )
+        ON CONFLICT (tenant_id, contract_code) DO UPDATE SET
+          contract_status = EXCLUDED.contract_status;
+      `);
+    }
+
+    // 19. public.group_block_master, public.mice_function_space & public.banquet_event_order_beo
+    const defaultGroupUuid = toDeterministicUuid(`group:${tenantUuid}`, 'GRP-DEFAULT');
+    const allotmentList = Array.isArray(envelope.crsAllotmentBlocks) && envelope.crsAllotmentBlocks.length > 0
+      ? envelope.crsAllotmentBlocks
+      : [{ groupCode: 'GRP-DEFAULT', groupName: 'Kurumsal Termal Kongre', status: 'DEFINITE' }];
+
+    let firstGroupUuid = defaultGroupUuid;
+    for (let idx = 0; idx < allotmentList.length; idx++) {
+      const g = (allotmentList[idx] ?? {}) as Record<string, unknown>;
+      const groupCode = String(g['groupCode'] ?? g['blockId'] ?? `GRP-${idx + 1}`).trim().slice(0, 24);
+      const groupUuid = toDeterministicUuid(`group:${tenantUuid}`, groupCode);
+      if (idx === 0) firstGroupUuid = groupUuid;
+      const groupName = String(g['groupName'] ?? `Grup ${groupCode}`).trim();
+      const arrDate = sanitizeIsoDate(g['arrivalDate'], businessDate);
+      let depDate = sanitizeIsoDate(g['departureDate'], addDaysToIsoDate(arrDate, 3));
+      if (depDate <= arrDate) depDate = addDaysToIsoDate(arrDate, 3);
+      const blockStatus = String(g['status'] ?? 'DEFINITE').trim().slice(0, 24) || 'DEFINITE';
+
+      lines.push(`
+        INSERT INTO public.group_block_master (
+          group_id, tenant_id, group_code, group_name, organizer_cari_id, arrival_date, departure_date, block_status
+        ) VALUES (
+          '${groupUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          ${escapeSqlLiteral(groupCode)},
+          ${escapeSqlLiteral(groupName)},
+          '${defaultCariUuid}'::uuid,
+          '${arrDate}'::date,
+          '${depDate}'::date,
+          ${escapeSqlLiteral(blockStatus)}
+        )
+        ON CONFLICT (tenant_id, group_code) DO UPDATE SET
+          block_status = EXCLUDED.block_status;
+      `);
+    }
+
+    const defaultSpaceUuid = toDeterministicUuid(`mice_space:${tenantUuid}`, 'HALL-ABANT');
+    lines.push(`
+      INSERT INTO public.mice_function_space (
+        space_id, tenant_id, space_code, space_name_tr, area_sqm, max_banquet_pax, max_theater_pax
+      ) VALUES (
+        '${defaultSpaceUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'HALL-ABANT',
+        'Abant Balo Salonu',
+        650.00,
+        400,
+        600
+      )
+      ON CONFLICT (tenant_id, space_code) DO UPDATE SET
+        space_name_tr = EXCLUDED.space_name_tr;
+    `);
+
+    const beoList = Array.isArray(envelope.banquetBeoOrders) && envelope.banquetBeoOrders.length > 0
+      ? envelope.banquetBeoOrders
+      : [{ beoNumber: 'BEO-DEFAULT-01', expectedPax: 120, guaranteedPax: 100 }];
+
+    for (let idx = 0; idx < beoList.length; idx++) {
+      const beo = (beoList[idx] ?? {}) as Record<string, unknown>;
+      const beoNumber = String(beo['beoNumber'] ?? beo['beoId'] ?? `BEO-${idx + 1}`).trim().slice(0, 24);
+      const beoUuid = toDeterministicUuid(`beo:${tenantUuid}`, beoNumber);
+      const startTs = sanitizeIsoTimestamptz(beo['eventStartTs'], `${businessDate}T09:00:00.000Z`);
+      const endTs = sanitizeIsoTimestamptz(beo['eventEndTs'], `${businessDate}T17:00:00.000Z`);
+      const expectedPax = Math.max(1, Math.trunc(Number(beo['expectedPax'] ?? 120) || 120));
+      const guaranteedPax = Math.max(1, Math.trunc(Number(beo['guaranteedPax'] ?? expectedPax) || expectedPax));
+
+      lines.push(`
+        INSERT INTO public.banquet_event_order_beo (
+          beo_id, tenant_id, beo_number, group_id, space_id, event_start_ts, event_end_ts,
+          setup_buffer_range, expected_pax, guaranteed_pax
+        ) VALUES (
+          '${beoUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          ${escapeSqlLiteral(beoNumber)},
+          '${firstGroupUuid}'::uuid,
+          '${defaultSpaceUuid}'::uuid,
+          '${startTs}'::timestamptz,
+          '${endTs}'::timestamptz,
+          ${escapeSqlLiteral(`[${startTs},${endTs})`)},
+          ${expectedPax},
+          ${guaranteedPax}
+        )
+        ON CONFLICT (tenant_id, beo_number) DO UPDATE SET
+          expected_pax = EXCLUDED.expected_pax,
+          guaranteed_pax = EXCLUDED.guaranteed_pax;
+      `);
+    }
+
+    // 20. public.e_document_invoice & public.city_ledger_ar_settlement
+    const defaultInvoiceUuid = toDeterministicUuid(`edocinvoices:${tenantUuid}`, 'PAN2026000000001');
+    const defaultEttnUuid = toDeterministicUuid(`ettn:${tenantUuid}`, 'PAN2026000000001');
+    const defaultExtRefUuid = toDeterministicUuid(`extref:${tenantUuid}`, 'PAN2026000000001');
+    lines.push(`
+      INSERT INTO public.e_document_invoice (
+        invoice_id, tenant_id, folio_window_id, seller_vkn_id, buyer_cari_id, gib_ettn_uuid,
+        document_type, gib_invoice_number, fiscal_document_ts, business_date, panoptesh_ext_ref_uid
+      ) VALUES (
+        '${defaultInvoiceUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${firstFolioWinUuid}'::uuid,
+        '${vknUuid}'::uuid,
+        '${defaultCariUuid}'::uuid,
+        '${defaultEttnUuid}'::uuid,
+        'E_FATURA',
+        'PAN2026000000001',
+        '${businessDate}T12:00:00.000Z'::timestamptz,
+        '${businessDate}'::date,
+        '${defaultExtRefUuid}'::uuid
+      )
+      ON CONFLICT (tenant_id, gib_invoice_number) DO UPDATE SET
+        logo_sync_status = EXCLUDED.logo_sync_status;
+    `);
+
+    const arList = Array.isArray(envelope.arInvoices) && envelope.arInvoices.length > 0
+      ? envelope.arInvoices
+      : [{ settlementId: 'AR-STL-DEFAULT', amountTry: envelope.totalArBalanceTry ?? '0.00', status: 'OPEN_RECEIVABLE' }];
+
+    for (let idx = 0; idx < arList.length; idx++) {
+      const ar = (arList[idx] ?? {}) as Record<string, unknown>;
+      const stlCode = String(ar['settlementId'] ?? ar['invoiceId'] ?? `AR-STL-${idx + 1}`).trim();
+      const stlUuid = toDeterministicUuid(`ar_stl:${tenantUuid}`, stlCode);
+      const openAmt = sanitizeNumericDecimal(ar['openBalanceTry'] ?? ar['amountTry'], '0.00');
+      const stlStatus = String(ar['status'] ?? 'OPEN_RECEIVABLE').trim().slice(0, 24) || 'OPEN_RECEIVABLE';
+
+      lines.push(`
+        INSERT INTO public.city_ledger_ar_settlement (
+          settlement_id, tenant_id, invoice_id, cari_id, logo_bank_voucher_ref,
+          invoice_fx_rate, payment_fx_rate, settled_fx_amount, realized_kur_farki_try,
+          open_balance_try, settlement_status, invoice_date
+        ) VALUES (
+          '${stlUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${defaultInvoiceUuid}'::uuid,
+          '${defaultCariUuid}'::uuid,
+          ${1000 + idx},
+          1.000000,
+          1.000000,
+          ${openAmt}::numeric(18,2),
+          0.00,
+          ${openAmt}::numeric(18,2),
+          ${escapeSqlLiteral(stlStatus)},
+          '${businessDate}'::date
+        )
+        ON CONFLICT (settlement_id) DO UPDATE SET
+          open_balance_try = EXCLUDED.open_balance_try,
+          settlement_status = EXCLUDED.settlement_status;
+      `);
+    }
+
+    // 21. public.cashier_shift_session
+    const shiftSessionUuid = toDeterministicUuid(`cashier_shift:${tenantUuid}`, businessDate);
+    lines.push(`
+      INSERT INTO public.cashier_shift_session (
+        shift_session_id, tenant_id, cashier_user_id, profit_center_id, business_date,
+        opening_float_try, system_expected_cash, shift_status
+      ) VALUES (
+        '${shiftSessionUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${staffUserUuid}'::uuid,
+        '${profitCenterUuid}'::uuid,
+        '${businessDate}'::date,
+        5000.00,
+        5000.00,
+        'OPEN'
+      )
+      ON CONFLICT (shift_session_id) DO UPDATE SET
+        shift_status = EXCLUDED.shift_status;
+    `);
+
+    // 22. public.wms_depot_location, public.wms_sku_master, public.wms_depot_physical_lot, public.wms_purchase_order
+    const defaultDepotUuid = toDeterministicUuid(`depot:${tenantUuid}`, 'DEPOT-MAIN');
+    const defaultSkuUuid = toDeterministicUuid(`sku:${tenantUuid}`, 'SKU-BEEF-01');
+    lines.push(`
+      INSERT INTO public.wms_depot_location (
+        depot_id, tenant_id, depot_code, depot_name_tr, profit_center_id, temperature_regime
+      ) VALUES (
+        '${defaultDepotUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'DEPOT-MAIN',
+        'Ana Soguk Hava Deposu',
+        '${profitCenterUuid}'::uuid,
+        'CHILLED'
+      )
+      ON CONFLICT (tenant_id, depot_code) DO UPDATE SET
+        depot_name_tr = EXCLUDED.depot_name_tr;
+
+      INSERT INTO public.wms_sku_master (
+        sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
+        moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
+      ) VALUES (
+        '${defaultSkuUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'SKU-BEEF-01',
+        'Dana Kusbasi',
+        'KG',
+        'KG',
+        'GR',
+        450.0000,
+        '150.01.001',
+        '740.01.001'
+      )
+      ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
+        moving_weighted_avg_try = EXCLUDED.moving_weighted_avg_try;
+    `);
+
+    const wmsLotsList = Array.isArray(envelope.wmsStockLots) && envelope.wmsStockLots.length > 0
+      ? envelope.wmsStockLots
+      : [{ lotId: 'LOT-DEFAULT-01', qtyOnHand: '100.0000', unitCost: '450.0000', expiryDate: addDaysToIsoDate(businessDate, 30) }];
+
+    for (let idx = 0; idx < wmsLotsList.length; idx++) {
+      const lot = (wmsLotsList[idx] ?? {}) as Record<string, unknown>;
+      const lotCode = String(lot['lotId'] ?? lot['id'] ?? `LOT-${idx + 1}`).trim();
+      const lotUuid = toDeterministicUuid(`wms_lot:${tenantUuid}`, lotCode);
+      const qtyDec = sanitizeNumericDecimal(lot['qtyOnHand'] ?? lot['quantity'], '100.0000');
+      const costDec = sanitizeNumericDecimal(lot['unitCost'] ?? lot['lotPurchaseUnitCost'], '450.0000');
+      const expDate = sanitizeIsoDate(lot['expiryDate'] ?? lot['sktDate'], addDaysToIsoDate(businessDate, 30));
+
+      lines.push(`
+        INSERT INTO public.wms_depot_physical_lot (
+          lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
+          received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
+        ) VALUES (
+          '${lotUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${defaultDepotUuid}'::uuid,
+          '${defaultSkuUuid}'::uuid,
+          '00000000000000',
+          '${businessDate}'::date,
+          '${expDate}'::date,
+          ${qtyDec}::numeric(18,4),
+          ${costDec}::numeric(18,4)
+        )
+        ON CONFLICT (lot_id) DO UPDATE SET
+          qty_on_hand_stock_uom = EXCLUDED.qty_on_hand_stock_uom;
+      `);
+    }
+
+    const poList = Array.isArray(envelope.procurementPurchaseOrders) && envelope.procurementPurchaseOrders.length > 0
+      ? envelope.procurementPurchaseOrders
+      : [{ poNumber: 'PO-2026-DEFAULT-01', status: 'OPEN_AWAITING_DOCK' }];
+
+    for (let idx = 0; idx < poList.length; idx++) {
+      const po = (poList[idx] ?? {}) as Record<string, unknown>;
+      const poNumber = String(po['poNumber'] ?? po['poId'] ?? `PO-${idx + 1}`).trim().slice(0, 24);
+      const poUuid = toDeterministicUuid(`wms_po:${tenantUuid}`, poNumber);
+      const poStatus = String(po['status'] ?? po['threeWayMatchStatus'] ?? 'OPEN_AWAITING_DOCK').trim().slice(0, 24) || 'OPEN_AWAITING_DOCK';
+      const poJsonB64 = Buffer.from(JSON.stringify([po]), 'utf8').toString('base64');
+
+      lines.push(`
+        INSERT INTO public.wms_purchase_order (
+          po_id, tenant_id, po_number, vendor_cari_id, expected_delivery_date, po_lines_jsonb, po_status
+        ) VALUES (
+          '${poUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          ${escapeSqlLiteral(poNumber)},
+          '${defaultCariUuid}'::uuid,
+          '${addDaysToIsoDate(businessDate, 2)}'::date,
+          convert_from(decode('${poJsonB64}', 'base64'), 'UTF8')::jsonb,
+          ${escapeSqlLiteral(poStatus)}
+        )
+        ON CONFLICT (tenant_id, po_number) DO UPDATE SET
+          po_status = EXCLUDED.po_status;
+      `);
+    }
+
+    // 23. public.cmms_engineering_work_order, public.engineering_legionella_and_energy_log, public.pool_thermal_water_quality_log
+    const cmmsList = Array.isArray(envelope.cmmsWorkOrders) && envelope.cmmsWorkOrders.length > 0
+      ? envelope.cmmsWorkOrders
+      : [{ woId: 'WO-DEFAULT-01', priority: 'MEDIUM', status: 'OPEN' }];
+
+    for (let idx = 0; idx < cmmsList.length; idx++) {
+      const wo = (cmmsList[idx] ?? {}) as Record<string, unknown>;
+      const woCode = String(wo['woId'] ?? wo['orderId'] ?? wo['id'] ?? `WO-${idx + 1}`).trim();
+      const woUuid = toDeterministicUuid(`cmms_wo:${tenantUuid}`, woCode);
+      const unitUuid = resolveUnitUuid(wo['unitId'] ?? wo['roomNumber']);
+      const priority = String(wo['priority'] ?? wo['woPriority'] ?? 'MEDIUM').trim().slice(0, 16) || 'MEDIUM';
+      const holdClass = String(wo['holdClassification'] ?? 'NONE').trim().slice(0, 16) || 'NONE';
+      const woStatus = String(wo['status'] ?? wo['woStatus'] ?? 'OPEN').trim().slice(0, 24) || 'OPEN';
+
+      lines.push(`
+        INSERT INTO public.cmms_engineering_work_order (
+          wo_id, tenant_id, seller_vkn_id, unit_id, wo_priority, hold_classification, assigned_tech_user_id, wo_status
+        ) VALUES (
+          '${woUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${unitUuid}'::uuid,
+          ${escapeSqlLiteral(priority)},
+          ${escapeSqlLiteral(holdClass)},
+          '${staffUserUuid}'::uuid,
+          ${escapeSqlLiteral(woStatus)}
+        )
+        ON CONFLICT (wo_id) DO UPDATE SET
+          wo_status = EXCLUDED.wo_status;
+      `);
+    }
+
+    const engList = Array.isArray(envelope.preventiveMaintenanceLogs) && envelope.preventiveMaintenanceLogs.length > 0
+      ? envelope.preventiveMaintenanceLogs
+      : [{ logId: 'ENG-DEFAULT-01', electricityKwh: 3700.00, geothermalM3: 370.00 }];
+
+    for (let idx = 0; idx < engList.length; idx++) {
+      const eng = (engList[idx] ?? {}) as Record<string, unknown>;
+      const engCode = String(eng['logId'] ?? eng['engLogId'] ?? `ENG-${idx + 1}`).trim();
+      const engUuid = toDeterministicUuid(`eng_log:${tenantUuid}`, engCode);
+      const elecDec = sanitizeNumericDecimal(eng['electricityKwh'], '3700.00');
+      const geoDec = sanitizeNumericDecimal(eng['geothermalM3'] ?? eng['geothermalIntakeM3'], '370.00');
+
+      lines.push(`
+        INSERT INTO public.engineering_legionella_and_energy_log (
+          eng_log_id, tenant_id, seller_vkn_id, business_date, loop_type,
+          boiler_or_source_temp_c, return_loop_temp_c, lab_legionella_cfu_l,
+          electricity_kwh, geothermal_intake_m3, loop_code, recorded_at
+        ) VALUES (
+          '${engUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${businessDate}'::date,
+          'THERMAL_DHW',
+          62.50,
+          55.20,
+          0,
+          ${elecDec}::numeric(14,2),
+          ${geoDec}::numeric(14,2),
+          'LOOP-A',
+          '${businessDate}T08:00:00.000Z'::timestamptz
+        )
+        ON CONFLICT (eng_log_id) DO UPDATE SET
+          electricity_kwh = EXCLUDED.electricity_kwh,
+          geothermal_intake_m3 = EXCLUDED.geothermal_intake_m3;
+      `);
+    }
+
+    const poolLogUuid = toDeterministicUuid(`pool_water:${tenantUuid}`, businessDate);
+    lines.push(`
+      INSERT INTO public.pool_thermal_water_quality_log (
+        water_log_id, tenant_id, seller_vkn_id, basin_code, basin_regime_type,
+        water_temp_celsius, ph_value, free_chlorine_ppm, thermal_flow_m3_per_hr, tested_by_user_id
+      ) VALUES (
+        '${poolLogUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${vknUuid}'::uuid,
+        'POOL-THERMAL-M',
+        'NATURAL_THERMAL_MINERAL',
+        39.50,
+        7.25,
+        1.20,
+        45.00,
+        '${staffUserUuid}'::uuid
+      )
+      ON CONFLICT (water_log_id) DO UPDATE SET
+        water_temp_celsius = EXCLUDED.water_temp_celsius,
+        ph_value = EXCLUDED.ph_value;
+    `);
+
+    // 24. public.hoa_annual_budget_project, public.hoa_aidat_installment_accrual, public.hoa_general_assembly_proxy_vote, public.hoa_assembly_resolution_vote
+    const hoaBudgetUuid = toDeterministicUuid(`hoa_budget:${tenantUuid}`, '2026');
+    lines.push(`
+      INSERT INTO public.hoa_annual_budget_project (
+        budget_project_id, tenant_id, hoa_vkn_id, fiscal_year, equal_share_pool_try,
+        arsa_payi_pool_try, notified_owners_at, objection_window_ends, project_status
+      ) VALUES (
+        '${hoaBudgetUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${vknUuid}'::uuid,
+        2026,
+        1200000.00,
+        600000.00,
+        '2026-01-05'::date,
+        '2026-01-12'::date,
+        'FINALIZED_ACTIVE'
+      )
+      ON CONFLICT (budget_project_id) DO UPDATE SET
+        project_status = EXCLUDED.project_status;
+    `);
+
+    const aidatList = Array.isArray(envelope.aidatAssessments) ? envelope.aidatAssessments : [];
+    const fallbackTsContractUuid =
+      firstContractUuid ?? toDeterministicUuid(`ts_contract:${tenantUuid}`, 'DVR-DEFAULT-01');
+    if (!firstContractUuid) {
+      lines.push(`
+        INSERT INTO public.timeshare_deed_contract (
+          ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+          annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+          signed_at, cooling_off_ends_at, contract_status
+        ) VALUES (
+          '${fallbackTsContractUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          'DVR-DEFAULT-01',
+          'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+          '${resolveUnitUuid(undefined)}'::uuid,
+          1,
+          15,
+          '${defaultGuestProfileUuid}'::uuid,
+          240000.00,
+          '2026-11-01T10:00:00Z'::timestamptz,
+          '2026-11-15T10:00:00Z'::timestamptz,
+          'ACTIVE'
+        )
+        ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+          period_nights = GREATEST(15, EXCLUDED.period_nights);
+      `);
+    }
+
+    const effectiveAidatList = aidatList.length > 0
+      ? aidatList
+      : [{ aidatId: 'AIDAT-DEFAULT-01', principalTry: '3600.00', paidTry: '0.00' }];
+
+    for (let idx = 0; idx < effectiveAidatList.length; idx++) {
+      const a = (effectiveAidatList[idx] ?? {}) as Record<string, unknown>;
+      const aidatCode = String(a['aidatId'] ?? a['id'] ?? `AIDAT-${idx + 1}`).trim();
+      const aidatUuid = toDeterministicUuid(`aidat:${tenantUuid}`, aidatCode);
+      const principalDec = sanitizeNumericDecimal(a['principalTry'] ?? a['amountTry'], '3600.00');
+      const paidDec = sanitizeNumericDecimal(a['paidTry'], '0.00');
+      const dueDate = sanitizeIsoDate(a['dueDate'], businessDate);
+
+      lines.push(`
+        INSERT INTO public.hoa_aidat_installment_accrual (
+          aidat_id, tenant_id, seller_vkn_id, budget_project_id, ts_contract_id, due_date,
+          principal_amount_try, paid_principal_try
+        ) VALUES (
+          '${aidatUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${hoaBudgetUuid}'::uuid,
+          '${fallbackTsContractUuid}'::uuid,
+          '${dueDate}'::date,
+          ${principalDec}::numeric(18,2),
+          ${paidDec}::numeric(18,2)
+        )
+        ON CONFLICT (aidat_id) DO UPDATE SET
+          paid_principal_try = EXCLUDED.paid_principal_try;
+      `);
+    }
+
+    const proxyVoteUuid = toDeterministicUuid(`hoa_proxy:${tenantUuid}`, 'ASSEMBLY-2026');
+    lines.push(`
+      INSERT INTO public.hoa_general_assembly_proxy_vote (
+        assembly_vote_id, tenant_id, assembly_date, owner_profile_id, raw_share_votes, capped_effective_votes
+      ) VALUES (
+        '${proxyVoteUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '2026-03-15'::date,
+        '${defaultGuestProfileUuid}'::uuid,
+        1.0000,
+        1.0000
+      )
+      ON CONFLICT (assembly_vote_id) DO UPDATE SET
+        capped_effective_votes = EXCLUDED.capped_effective_votes;
+    `);
+
+    const ballotsList = Array.isArray(envelope.generalAssemblyBallots) && envelope.generalAssemblyBallots.length > 0
+      ? envelope.generalAssemblyBallots
+      : [{ resolutionNo: 1, title: '2026 Yili Isletme Projesi Onayi', voteChoice: 'FOR', countedVotes: '1.0000' }];
+
+    for (let idx = 0; idx < ballotsList.length; idx++) {
+      const bl = (ballotsList[idx] ?? {}) as Record<string, unknown>;
+      const resNo = Math.max(1, Math.trunc(Number(bl['resolutionNo'] ?? idx + 1) || idx + 1));
+      const ballotUuid = toDeterministicUuid(`hoa_ballot:${tenantUuid}`, `RES-${resNo}`);
+      const title = String(bl['title'] ?? `Karar #${resNo}`).trim();
+      const choice = String(bl['voteChoice'] ?? 'FOR').trim().slice(0, 16) || 'FOR';
+      const votesDec = sanitizeNumericDecimal(bl['countedVotes'], '1.0000');
+
+      lines.push(`
+        INSERT INTO public.hoa_assembly_resolution_vote (
+          ballot_id, tenant_id, assembly_vote_id, resolution_no, resolution_title, vote_choice, counted_votes
+        ) VALUES (
+          '${ballotUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${proxyVoteUuid}'::uuid,
+          ${resNo},
+          ${escapeSqlLiteral(title)},
+          ${escapeSqlLiteral(choice)},
+          ${votesDec}::numeric(10,4)
+        )
+        ON CONFLICT (assembly_vote_id, resolution_no) DO UPDATE SET
+          counted_votes = EXCLUDED.counted_votes;
+      `);
+    }
+
+    // 25. public.health_tourism_exemption_dossier & public.kids_club_custody_session
+    const ftrList = Array.isArray(envelope.ftrDossiers) && envelope.ftrDossiers.length > 0
+      ? envelope.ftrDossiers
+      : [{ dossierId: 'FTR-DEFAULT-01', citizenship: 'DE', passportNo: 'C01X00T47', serviceClass: 'FTR_REHAB' }];
+
+    for (let idx = 0; idx < ftrList.length; idx++) {
+      const ftr = (ftrList[idx] ?? {}) as Record<string, unknown>;
+      const dossierCode = String(ftr['dossierId'] ?? ftr['id'] ?? `FTR-${idx + 1}`).trim();
+      const dossierUuid = toDeterministicUuid(`ftr:${tenantUuid}`, dossierCode);
+      const ftrWinUuid = toDeterministicUuid(`folio_win:${tenantUuid}`, `FTR-W3:${dossierCode}`);
+      const passportNo = String(ftr['passportNo'] ?? 'C01X00T47').trim().slice(0, 32);
+      const citizen = String(ftr['citizenship'] ?? 'DE').trim().slice(0, 2).toUpperCase() || 'DE';
+      const svcClass = String(ftr['serviceClass'] ?? 'FTR_REHAB').trim().slice(0, 24) || 'FTR_REHAB';
+
+      lines.push(`
+        INSERT INTO public.folio_window (
+          folio_window_id, tenant_id, window_number, window_purpose, seller_vkn_id, payer_profile_id, window_status
+        ) VALUES (
+          '${ftrWinUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          ${100 + idx},
+          'W3_MEDICAL_13L',
+          '${vknUuid}'::uuid,
+          '${defaultGuestProfileUuid}'::uuid,
+          'OPEN'
+        )
+        ON CONFLICT (folio_window_id) DO UPDATE SET
+          window_status = EXCLUDED.window_status;
+
+        INSERT INTO public.health_tourism_exemption_dossier (
+          dossier_id, tenant_id, seller_vkn_id, folio_window_id, patient_profile_id, clinic_vkn_id,
+          citizenship_country, holds_tr_ykn_residence, days_in_tr_last_365d, passport_no,
+          foreign_home_address, entry_stamp_scan_uri, licensed_clinic_premise, service_class,
+          physician_approved_by, auditor_approved_by
+        ) VALUES (
+          '${dossierUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${ftrWinUuid}'::uuid,
+          '${defaultGuestProfileUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          ${escapeSqlLiteral(citizen)},
+          FALSE,
+          14,
+          ${escapeSqlLiteral(passportNo)},
+          'Friedrichstrasse 120, Berlin, Germany',
+          's3://panoptesh-vault/entry-stamps/default.pdf',
+          TRUE,
+          ${escapeSqlLiteral(svcClass)},
+          '${staffUserUuid}'::uuid,
+          '${staffUserUuid}'::uuid
+        )
+        ON CONFLICT (folio_window_id) DO UPDATE SET
+          service_class = EXCLUDED.service_class;
+      `);
+    }
+
+    const kidsList = Array.isArray(envelope.recreationKidsClubLogs) && envelope.recreationKidsClubLogs.length > 0
+      ? envelope.recreationKidsClubLogs
+      : [{ sessionId: 'KIDS-DEFAULT-01', ageZone: 'MINI_4_TO_7', custodyState: 'IN_CLUB_CUSTODY' }];
+
+    for (let idx = 0; idx < kidsList.length; idx++) {
+      const k = (kidsList[idx] ?? {}) as Record<string, unknown>;
+      const kidsCode = String(k['sessionId'] ?? k['custodySessionId'] ?? `KIDS-${idx + 1}`).trim();
+      const kidsUuid = toDeterministicUuid(`kids:${tenantUuid}`, kidsCode);
+      const ageZone = String(k['ageZone'] ?? 'MINI_4_TO_7').trim().slice(0, 24) || 'MINI_4_TO_7';
+      const state = String(k['custodyState'] ?? 'IN_CLUB_CUSTODY').trim().slice(0, 24) || 'IN_CLUB_CUSTODY';
+
+      lines.push(`
+        INSERT INTO public.kids_club_custody_session (
+          custody_session_id, tenant_id, child_profile_id, age_zone_code, drop_off_guardian_id, custody_state
+        ) VALUES (
+          '${kidsUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${defaultGuestProfileUuid}'::uuid,
+          ${escapeSqlLiteral(ageZone)},
+          '${defaultGuestProfileUuid}'::uuid,
+          ${escapeSqlLiteral(state)}
+        )
+        ON CONFLICT (custody_session_id) DO UPDATE SET
+          custody_state = EXCLUDED.custody_state;
+      `);
+    }
+
+    // 26. public.hr_employee_operational_card, public.hr_shift_roster_assignment, public.hr_pdks_attendance_punch
+    const defaultEmpUuid = toDeterministicUuid(`hr_emp:${tenantUuid}`, 'EMP-001');
+    lines.push(`
+      INSERT INTO public.hr_employee_operational_card (
+        employee_id, tenant_id, tckn_no, full_name, sgk_ise_giris_bildirge,
+        birth_date, department_no, role_code, mifare_pdks_badge_uid
+      ) VALUES (
+        '${defaultEmpUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '10000000146',
+        'Ahmet Karaca',
+        'SGK-2026-0001',
+        '1990-05-12'::date,
+        1,
+        'FRONT_DESK_AGENT',
+        'MIFARE-EMP-001'
+      )
+      ON CONFLICT (tenant_id, tckn_no) DO UPDATE SET
+        full_name = EXCLUDED.full_name;
+    `);
+
+    const hrList = Array.isArray(envelope.hrShiftsAndPdks) && envelope.hrShiftsAndPdks.length > 0
+      ? envelope.hrShiftsAndPdks
+      : [{ shiftId: 'SHIFT-DEFAULT-01', punchId: 'PUNCH-DEFAULT-01', shiftDate: businessDate }];
+
+    for (let idx = 0; idx < hrList.length; idx++) {
+      const hr = (hrList[idx] ?? {}) as Record<string, unknown>;
+      const shiftCode = String(hr['shiftId'] ?? `SHIFT-${idx + 1}`).trim();
+      const shiftUuid = toDeterministicUuid(`hr_shift:${tenantUuid}`, shiftCode);
+      const punchCode = String(hr['punchId'] ?? `PUNCH-${shiftCode}`).trim();
+      const punchUuid = toDeterministicUuid(`hr_punch:${tenantUuid}`, punchCode);
+      const shiftDate = sanitizeIsoDate(hr['shiftDate'], businessDate);
+
+      lines.push(`
+        INSERT INTO public.hr_shift_roster_assignment (
+          shift_id, tenant_id, employee_id, shift_date, shift_start_ts, shift_end_ts, net_working_hours
+        ) VALUES (
+          '${shiftUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${defaultEmpUuid}'::uuid,
+          '${shiftDate}'::date,
+          '${shiftDate}T08:00:00.000Z'::timestamptz,
+          '${shiftDate}T16:30:00.000Z'::timestamptz,
+          8.00
+        )
+        ON CONFLICT (shift_id) DO UPDATE SET
+          net_working_hours = EXCLUDED.net_working_hours;
+
+        INSERT INTO public.hr_pdks_attendance_punch (
+          punch_id, tenant_id, employee_id, shift_id, clock_in_ts, clock_out_ts, attendance_year
+        ) VALUES (
+          '${punchUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${defaultEmpUuid}'::uuid,
+          '${shiftUuid}'::uuid,
+          '${shiftDate}T07:58:00.000Z'::timestamptz,
+          '${shiftDate}T16:32:00.000Z'::timestamptz,
+          2026
+        )
+        ON CONFLICT (punch_id) DO UPDATE SET
+          clock_out_ts = EXCLUDED.clock_out_ts;
+      `);
+    }
+
+    // 27. public.subject_encryption_keys (ON CONFLICT DO NOTHING so KVKK shredded keys stay NULL)
+    const defaultWrappedDekHex = crypto.randomBytes(60).toString('hex');
+    lines.push(`
+      INSERT INTO public.subject_encryption_keys (
+        profile_id, tenant_id, key_algorithm, encrypted_dek
+      ) VALUES (
+        '${defaultGuestProfileUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'AES-256-GCM',
+        decode('${defaultWrappedDekHex}', 'hex')
+      )
+      ON CONFLICT (profile_id) DO NOTHING;
+    `);
+
+    // 28. public.maker_checker_approval_request
+    const mcList = Array.isArray(envelope.makerCheckerProposals) && envelope.makerCheckerProposals.length > 0
+      ? envelope.makerCheckerProposals
+      : [{ approvalId: 'MC-DEFAULT-01', screenCode: 'PMS-05', actionCode: 'VOID_REBATE', status: 'PENDING' }];
+
+    for (let idx = 0; idx < mcList.length; idx++) {
+      const mc = (mcList[idx] ?? {}) as Record<string, unknown>;
+      const mcCode = String(mc['approvalId'] ?? mc['proposalId'] ?? `MC-${idx + 1}`).trim();
+      const mcUuid = toDeterministicUuid(`mc_approval:${tenantUuid}`, mcCode);
+      const screenCode = String(mc['screenCode'] ?? 'PMS-05').trim().slice(0, 16) || 'PMS-05';
+      const actionCode = String(mc['actionCode'] ?? 'VOID_REBATE').trim().slice(0, 32) || 'VOID_REBATE';
+      const mcStatus = String(mc['status'] ?? 'PENDING').trim().slice(0, 24) || 'PENDING';
+
+      lines.push(`
+        INSERT INTO public.maker_checker_approval_request (
+          approval_id, tenant_id, screen_code, action_code, target_aggregate_type,
+          target_aggregate_id, maker_user_id, maker_reason_code, before_state_jsonb,
+          proposed_after_jsonb, approval_status
+        ) VALUES (
+          '${mcUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          ${escapeSqlLiteral(screenCode)},
+          ${escapeSqlLiteral(actionCode)},
+          'FOLIO_WINDOW',
+          '${firstFolioWinUuid}'::uuid,
+          '${staffUserUuid}'::uuid,
+          'CORRECTION',
+          '{}'::jsonb,
+          '{}'::jsonb,
+          ${escapeSqlLiteral(mcStatus)}
+        )
+        ON CONFLICT (approval_id) DO UPDATE SET
+          approval_status = EXCLUDED.approval_status;
+      `);
+    }
+
+    // 29. public.audit_trail_events & public.internal_domain_events (append-only -> ON CONFLICT DO NOTHING)
+    const revInt = parseInt(String(envelope.revision ?? 1), 10) || 1;
+    const auditEventUuid = toDeterministicUuid(`audit_evt:${tenantUuid}`, `REV-${revInt}`);
+    const domainEventUuid = toDeterministicUuid(`domain_evt:${tenantUuid}`, `REV-${revInt}`);
+    const prevHash = crypto.createHash('sha256').update(`prev:${tenantUuid}:${revInt - 1}`).digest('hex');
+    const currHash = crypto.createHash('sha256').update(`curr:${tenantUuid}:${revInt}:${envelope.lastMutationProcedure}`).digest('hex');
+    const diffJsonB64 = Buffer.from(
+      JSON.stringify({ revision: revInt, procedure: envelope.lastMutationProcedure }),
+      'utf8',
+    ).toString('base64');
+
+    lines.push(`
+      INSERT INTO public.audit_trail_events (
+        event_uuid, tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no,
+        business_date, actor_user_id, department_code, screen_code, action_type,
+        aggregate_type, aggregate_id, public_diff_jsonb, prev_event_sha256, event_sha256
+      ) VALUES (
+        '${auditEventUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${vknUuid}'::uuid,
+        'CLOUD',
+        0,
+        ${revInt},
+        '${businessDate}'::date,
+        '${staffUserUuid}'::uuid,
+        'SYS',
+        'WRITE-THROUGH',
+        'STATE_PERSIST',
+        'TENANT_SNAPSHOT',
+        '${tenantUuid}'::uuid,
+        convert_from(decode('${diffJsonB64}', 'base64'), 'UTF8')::jsonb,
+        '${prevHash}',
+        '${currHash}'
+      )
+      ON CONFLICT DO NOTHING;
+
+      INSERT INTO public.internal_domain_events (
+        event_id, tenant_id, event_name, aggregate_type, aggregate_id, ws_channel_topic, payload_jsonb
+      ) VALUES (
+        '${domainEventUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'TENANT_STATE_SYNCED',
+        'TENANT_SNAPSHOT',
+        '${tenantUuid}'::uuid,
+        'tenant.sync',
+        convert_from(decode('${diffJsonB64}', 'base64'), 'UTF8')::jsonb
+      )
+      ON CONFLICT (event_id) DO NOTHING;
+    `);
 
     // Restore app.current_tenant_id back to the text tenantId for panoptesh_runtime tables
     lines.push(`SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);`);
@@ -2324,7 +3281,7 @@ export class LivePostgresWriteThroughAdapter {
   public async persistTenantSnapshotToPostgresAsync(
     envelope: RuntimeTenantSnapshotEnvelope,
   ): Promise<PersistTenantSnapshotResult> {
-    this.ensureRuntimeWriteThroughSchema();
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const { sql, result } = this.buildPersistTenantSnapshotSql(envelope);
     await this.executeSqlViaPoolAsync(sql);
     return result;

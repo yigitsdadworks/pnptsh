@@ -20,7 +20,32 @@ export interface SqlQueryDriver extends DatabaseQueryClient {
   withTenantTransaction<R>(
     tenantUuid: string,
     fn: (client: DatabaseQueryClient) => Promise<R>,
+    allowedVknIds?: readonly string[],
   ): Promise<R>;
+}
+
+export interface PostgresErrorHttpMapping {
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+}
+
+export function mapPostgresErrorToHttpStatus(err: unknown): PostgresErrorHttpMapping {
+  const pgCode = String((err as { code?: unknown })?.code ?? '');
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  if (pgCode === '23P01' || rawMessage.includes('23P01')) {
+    return { status: 409, code: 'EXCLUSION_OVERLAP_CONFLICT', message: rawMessage };
+  }
+  if (pgCode === '23505' || rawMessage.includes('23505')) {
+    return { status: 409, code: 'UNIQUE_CONSTRAINT_CONFLICT', message: rawMessage };
+  }
+  if (pgCode === '55000' || rawMessage.includes('55000')) {
+    return { status: 409, code: 'APPEND_ONLY_IMMUTABILITY_VIOLATION', message: rawMessage };
+  }
+  if (pgCode === '23514' || rawMessage.includes('23514')) {
+    return { status: 422, code: 'STATUTORY_CHECK_VIOLATION', message: rawMessage };
+  }
+  return { status: 500, code: 'POSTGRES_EXECUTION_ERROR', message: rawMessage };
 }
 
 export interface PostgresPoolDriverOptions {
@@ -48,7 +73,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       ? {
           connectionString,
           max: options.max ?? 20,
-          idleTimeoutMillis: options.idleTimeoutMillis ?? 500,
+          idleTimeoutMillis: options.idleTimeoutMillis ?? 15000,
           allowExitOnIdle: true,
         }
       : {
@@ -58,7 +83,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
           user: options.user ?? process.env['PGUSER'] ?? undefined,
           password: options.password ?? process.env['PGPASSWORD'] ?? undefined,
           max: options.max ?? 20,
-          idleTimeoutMillis: options.idleTimeoutMillis ?? 500,
+          idleTimeoutMillis: options.idleTimeoutMillis ?? 15000,
           allowExitOnIdle: true,
         };
 
@@ -70,6 +95,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     params?: readonly unknown[],
   ): Promise<{ rows: T[]; rowCount: number }> {
     const client = await this.pool.connect();
+    let destroyClient = false;
     try {
       const result = await client.query(
         sql,
@@ -79,16 +105,25 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
         rows: (result.rows ?? []) as T[],
         rowCount: result.rowCount ?? (result.rows?.length ?? 0),
       };
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
+      throw error;
     } finally {
-      client.release(true);
+      client.release(destroyClient || undefined);
     }
   }
 
   public async withTenantTransaction<R>(
     tenantUuid: string,
     fn: (client: DatabaseQueryClient) => Promise<R>,
+    allowedVknIds?: readonly string[],
   ): Promise<R> {
     const client = await this.pool.connect();
+    let destroyClient = false;
     const txClient: DatabaseQueryClient = {
       query: async <T = unknown>(
         sql: string,
@@ -107,6 +142,11 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [
         tenantUuid,
       ]);
+      if (allowedVknIds !== undefined) {
+        await client.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
+          allowedVknIds.join(','),
+        ]);
+      }
       const outcome = await fn(txClient);
       await client.query('COMMIT');
       return outcome;
@@ -114,11 +154,11 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       try {
         await client.query('ROLLBACK');
       } catch {
-        // Ignore rollback failure on dead connection
+        destroyClient = true;
       }
       throw error;
     } finally {
-      client.release(true);
+      client.release(destroyClient || undefined);
     }
   }
 

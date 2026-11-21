@@ -20,6 +20,7 @@ import {
   isValidVkn,
   isValidIban,
   isValidLuhnPan,
+  containsRawPii,
   scrubTextPii,
   scrubCopilotOutputPii,
   canonicalizeJson,
@@ -120,13 +121,39 @@ describe('2. 8-Step Commercial Discount & Tax Waterfall', () => {
     ).toBe(true);
   });
 
-  it('enforces Presidential Decision 11263: 1% KV until 31 Dec 2026', () => {
-    const result = computeEightStepHospitalityWaterfall({
+  it('enforces Presidential Decision 11263: 1% KV strictly for 2026-05-01..2026-12-31 and 2% outside window', () => {
+    const preWindow = computeEightStepHospitalityWaterfall({
+      baseContractRate: Money.from('5000.00', 'TRY'),
+      stayDate: '2026-04-30',
+    });
+    expect(preWindow.step6KvRate.toString()).toBe('0.02');
+    expect(preWindow.step6KonaklamaVergisi.format()).toBe('100.00 TRY');
+
+    const startWindow = computeEightStepHospitalityWaterfall({
+      baseContractRate: Money.from('5000.00', 'TRY'),
+      stayDate: '2026-05-01',
+    });
+    expect(startWindow.step6KvRate.toString()).toBe('0.01');
+    expect(startWindow.step6KonaklamaVergisi.format()).toBe('50.00 TRY');
+
+    const midWindow = computeEightStepHospitalityWaterfall({
       baseContractRate: Money.from('5000.00', 'TRY'),
       stayDate: '2026-08-15',
     });
-    expect(result.step6KvRate.toString()).toBe('0.01');
-    expect(result.step6KonaklamaVergisi.format()).toBe('50.00 TRY');
+    expect(midWindow.step6KvRate.toString()).toBe('0.01');
+    expect(midWindow.step6KonaklamaVergisi.format()).toBe('50.00 TRY');
+
+    const endWindow = computeEightStepHospitalityWaterfall({
+      baseContractRate: Money.from('5000.00', 'TRY'),
+      stayDate: '2026-12-31',
+    });
+    expect(endWindow.step6KvRate.toString()).toBe('0.01');
+
+    const postWindow = computeEightStepHospitalityWaterfall({
+      baseContractRate: Money.from('5000.00', 'TRY'),
+      stayDate: '2027-01-01',
+    });
+    expect(postWindow.step6KvRate.toString()).toBe('0.02');
   });
 
   it('locks historical pre-July 2023 KDV rate (8% instead of 10%) for credit notes and adjustments', () => {
@@ -486,6 +513,42 @@ describe('6. Statutory Turkish & International PII Validators & Scrubber', () =>
     expect(obj.moneyVal.toKurus()).toBe(25000n);
     expect(obj.decVal).toBeInstanceOf(Decimal);
     expect(obj.text).toBe('Room B20');
+  });
+
+  it('guarantees containsRawPii(scrubTextPii(x)) === false across Email, 2-line TD3/TD1 MRZ, Passport, Intl +E.164, IBAN, PAN, TCKN, VKN, Plate, and ICD-10', () => {
+    const samplePayload = {
+      email: 'guest.vip@narven-resort.com',
+      td3Mrz: 'P<TURKAYA<<MEHMET<<<<<<<<<<<<<<<<<<<<<<<<<<<<\nU123456780TUR8501011M3001015<<<<<<<<<<<<<<04',
+      td1Mrz: 'I<TUR1234567890<<<<<<<<<<<<<<<\n8501011M3001015TUR<<<<<<<<<<<8',
+      labeledPassport: 'PASSPORT: TR9876543',
+      intlPhoneUs: '+1-202-555-0143',
+      intlPhoneUk: '+44 20 7946 0958',
+      trPhone: '+90 532 123 45 67',
+      tckn: '10000000146',
+      vkn: '1000000000',
+      iban: 'TR33 0006 1005 1978 6457 8413 26',
+      pan: '4532-0151-1284-3211',
+      plate: '14 AB 1234',
+      icd10: 'ICD-10: M54.5',
+    };
+
+    const scrubbed = scrubCopilotOutputPii(samplePayload);
+    expect(scrubbed.email).toBe('[REDACTED_EMAIL]');
+    expect(scrubbed.td3Mrz).toBe('[REDACTED_PASSPORT_MRZ]');
+    expect(scrubbed.td1Mrz).toBe('[REDACTED_PASSPORT_MRZ]');
+    expect(scrubbed.labeledPassport).toBe('[REDACTED_PASSPORT]');
+    expect(scrubbed.intlPhoneUs).toBe('[REDACTED_PHONE]');
+    expect(scrubbed.intlPhoneUk).toBe('[REDACTED_PHONE]');
+    expect(scrubbed.trPhone).toBe('[REDACTED_PHONE]');
+    expect(containsRawPii(JSON.stringify(scrubbed))).toBe(false);
+    expect(containsRawPii(scrubTextPii(Object.values(samplePayload).join(' | ')))).toBe(false);
+
+    // Surrogate RFC 4122 UUIDs (even when a prefix looks like a plate segment such as 14ab1234) must stay intact
+    const plateLikeUuid = '14ab1234-80db-48b7-aee0-68da40001234';
+    expect(scrubTextPii(`Proposal ${plateLikeUuid} with plate 14 AB 1234`)).toBe(
+      `Proposal ${plateLikeUuid} with plate [REDACTED_PLATE]`,
+    );
+    expect(containsRawPii(plateLikeUuid)).toBe(false);
   });
 });
 
