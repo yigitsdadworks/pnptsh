@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Money, type ActorContext } from '@panoptesh/kernel';
@@ -811,24 +812,99 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
       state.liveOutboxItems.every((item) => item['status'] === 'DISPATCHED_ACK_VERIFIED'),
     ).toBe(true);
 
-    // Verify GET /api/hardware/daemon-status
-    const hwStatusRes = await gateway.handleRequest({
-      method: 'GET',
-      path: '/api/hardware/daemon-status',
-      headers: { 'x-tenant-id': tenantId },
+    // Verify GET /api/hardware/daemon-status (including live socket probing when daemon URLs are configured)
+    const mockDaemonHealthServer = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/healthz') {
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            service: 'mock-hardware-daemon',
+            envelopeEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('{}');
     });
+    await new Promise<void>((resolve) => mockDaemonHealthServer.listen(0, '127.0.0.1', () => resolve()));
+    const daemonAddr = mockDaemonHealthServer.address();
+    const daemonPort = typeof daemonAddr === 'object' && daemonAddr !== null ? daemonAddr.port : 0;
+    const daemonBaseUrl = `http://127.0.0.1:${daemonPort}`;
 
-    expect(hwStatusRes.status).toBe(200);
-    const hwBody = hwStatusRes.body as Record<string, any>;
-    expect(hwBody.ok).toBe(true);
-    expect(hwBody.gmp3TlvReady).toBe(true);
-    expect(hwBody.desfireApduReady).toBe(true);
-    expect(hwBody.apduStepCount).toBe(5);
-    expect(hwBody.pciVaultReady).toBe(true);
-    expect(typeof hwBody.sampleFrameHex).toBe('string');
-    expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
-    expect(typeof hwBody.crc16).toBe('string');
-    expect(hwBody.crc16.length).toBe(4);
+    try {
+      const wiredGateway = new EdgeHttpRpcGateway({
+        autoWriteThroughPostgres: false,
+        hardwareDaemons: {
+          edgeLanHttpUrl: daemonBaseUrl,
+          edgeLanTcpPort: 9100,
+          usbBridgeUrl: daemonBaseUrl,
+          usbBridgeWsUrl: `ws://127.0.0.1:${daemonPort}/ws`,
+          pciVaultUrl: daemonBaseUrl,
+        },
+      });
+      const hwStatusRes = await wiredGateway.handleRequest({
+        method: 'GET',
+        path: '/api/hardware/daemon-status',
+        headers: { 'x-tenant-id': tenantId },
+      });
+
+      expect(hwStatusRes.status).toBe(200);
+      const hwBody = hwStatusRes.body as Record<string, any>;
+      expect(hwBody.ok).toBe(true);
+      expect(hwBody.liveSocketProbed).toBe(true);
+      expect(hwBody.pciVaultEncryption).toBe('AES-256-GCM+AES-256-GCM-KEK');
+      expect(hwBody.gmp3TlvReady).toBe(true);
+      expect(hwBody.desfireApduReady).toBe(true);
+      expect(hwBody.apduStepCount).toBe(5);
+      expect(hwBody.pciVaultReady).toBe(true);
+      expect(hwBody.daemons.edgeLanHardwareService.port).toBe(daemonPort);
+      expect(hwBody.daemons.edgeLanHardwareService.liveReachable).toBe(true);
+      expect(hwBody.daemons.stationUsbBridge.liveReachable).toBe(true);
+      expect(hwBody.daemons.pciTokenizationVault.liveReachable).toBe(true);
+      expect(typeof hwBody.sampleFrameHex).toBe('string');
+      expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
+      expect(typeof hwBody.crc16).toBe('string');
+      expect(hwBody.crc16.length).toBe(4);
+    } finally {
+      await new Promise<void>((resolve) => mockDaemonHealthServer.close(() => resolve()));
+    }
+
+    // Verify 7.1: /api/mock-external/tsa returns real non-empty RFC 3161 CMS DER token
+    const tsaResp = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/mock-external/tsa',
+      headers: { 'content-type': 'application/timestamp-query' },
+      body: Buffer.from('test-log-payload-5651').toString('base64'),
+    });
+    expect(tsaResp.status).toBe(200);
+    expect(tsaResp.pdfBuffer).toBeInstanceOf(Buffer);
+    expect((tsaResp.pdfBuffer as Buffer).length).toBeGreaterThan(100);
+
+    // Verify 7.1 fail-closed in production when external WAN URLs are unconfigured
+    const prevNodeEnv = process.env['NODE_ENV'];
+    process.env['NODE_ENV'] = 'production';
+    try {
+      const prodGateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+      const prodOutboxRes = await prodGateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/dispatch-pending',
+        headers: { 'x-tenant-id': tenantId },
+        body: {},
+      });
+      expect(prodOutboxRes.status).toBe(503);
+      expect((prodOutboxRes.body as Record<string, unknown>)['error']).toBe(
+        'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
+      );
+    } finally {
+      if (prevNodeEnv === undefined) {
+        delete process.env['NODE_ENV'];
+      } else {
+        process.env['NODE_ENV'] = prevNodeEnv;
+      }
+    }
   });
 
   // ===========================================================================

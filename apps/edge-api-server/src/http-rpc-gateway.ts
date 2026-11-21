@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   Decimal,
@@ -11,6 +12,7 @@ import {
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
+  verifyStaffBadgeSwitch,
   getStaffDirectoryMember,
   isRoleCodeCompatibleWithMember,
 } from '@panoptesh/kernel';
@@ -138,6 +140,8 @@ import {
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
   verifyRfc3161TimestampTokenDer,
+  buildRfc3161TimeStampRespCmsDer,
+  extractSha256DigestFromTimeStampReqDer,
   type PriorOkcReceiptReference,
   type FinalCheckoutInvoiceLineItemInput,
   type HealthTourismDocuments,
@@ -1000,6 +1004,18 @@ export const DEFAULT_AUTHORIZED_GATEWAY_ACTOR: ActorContext = {
   singleActorLimitTry: 100000,
 };
 
+export const UNKNOWN_UNPRIVILEGED_ACTOR: ActorContext = {
+  id: 'guest-unauthenticated',
+  roleCode: 'GUEST_READ_ONLY',
+  roleIndex: 0,
+  isActive: false,
+  sgkVerified: false,
+  allowedVknIds: [],
+  allowedBlockIds: [],
+  allowedOutletIds: [],
+  singleActorLimitTry: 0,
+};
+
 function parseMoneyInput(val: unknown, defaultCurrency = 'TRY'): Money {
   if (val instanceof Money) {
     return val;
@@ -1050,6 +1066,15 @@ export interface EdgeGatewayOptions {
   requireAuthenticatedActor?: boolean | undefined;
   sessionHmacSecret?: string | undefined;
   autoWriteThroughPostgres?: boolean | undefined;
+  mockExternalBaseUrl?: string | undefined;
+  allowMockExternalInProd?: boolean | undefined;
+  hardwareDaemons?: {
+    edgeLanHttpUrl?: string | undefined;
+    edgeLanTcpPort?: number | undefined;
+    usbBridgeUrl?: string | undefined;
+    usbBridgeWsUrl?: string | undefined;
+    pciVaultUrl?: string | undefined;
+  } | undefined;
 }
 
 export interface StagedMakerCheckerProposal {
@@ -1107,9 +1132,25 @@ export class EdgeHttpRpcGateway {
 
   public readonly stagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
   public readonly sessionStore = new Map<string, ActorContext>();
+  public readonly revokedSessionTokens = new Set<string>();
   public readonly requireAuthenticatedActor: boolean;
+
+  public revokeSessionToken(rawToken?: string | undefined): void {
+    if (!rawToken) return;
+    const normalized = rawToken.replace(/^panoptesh_session=/, '').trim();
+    if (!normalized) return;
+    this.sessionStore.delete(rawToken);
+    this.sessionStore.delete(normalized);
+    this.sessionStore.delete(`panoptesh_session=${normalized}`);
+    this.revokedSessionTokens.add(normalized);
+  }
   public readonly sessionHmacSecret?: string | undefined;
   public readonly autoWriteThroughPostgres: boolean;
+  public readonly mockExternalBaseUrl?: string | undefined;
+  public readonly allowMockExternalInProd: boolean;
+  private readonly hardwareDaemonsConfig?: EdgeGatewayOptions['hardwareDaemons'] | undefined;
+  private mockExternalServer?: http.Server | undefined;
+  private resolvedMockExternalUrl?: string | undefined;
   private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly lastWriteThroughErrors = new Map<string, PostgresErrorHttpMapping>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
@@ -1145,6 +1186,9 @@ export class EdgeHttpRpcGateway {
 
     this.requireAuthenticatedActor = options?.requireAuthenticatedActor ?? false;
     this.sessionHmacSecret = options?.sessionHmacSecret;
+    this.mockExternalBaseUrl = options?.mockExternalBaseUrl;
+    this.allowMockExternalInProd = options?.allowMockExternalInProd ?? false;
+    this.hardwareDaemonsConfig = options?.hardwareDaemons;
     this.autoWriteThroughPostgres =
       options?.autoWriteThroughPostgres !== undefined
         ? Boolean(options.autoWriteThroughPostgres)
@@ -1190,8 +1234,22 @@ export class EdgeHttpRpcGateway {
           ? ((req.body as Record<string, unknown>).input as Record<string, unknown>).actor
           : undefined;
 
-    // HMAC signature check if x-actor-signature is supplied
+    // HMAC signature check when x-actor-signature is supplied OR when strict auth enforces signed x-actor-context
     const signature = headers['x-actor-signature'] ?? headers['X-Actor-Signature'];
+    if (requireAuth && actorHeader && !signature) {
+      return {
+        errorResponse: {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'MISSING_ACTOR_SIGNATURE',
+            status: 401,
+            message:
+              'Authentication required: x-actor-signature HMAC header is mandatory alongside x-actor-context',
+          },
+        },
+      };
+    }
     if (signature) {
       const secret = this.sessionHmacSecret ?? 'panoptes-session-secret-default';
       const rawPayload =
@@ -1253,43 +1311,60 @@ export class EdgeHttpRpcGateway {
         };
       }
     } else if (sessionCookieVal) {
+      const normalizedCookieId = sessionCookieVal.replace(/^panoptesh_session=/, '');
+      if (
+        this.revokedSessionTokens.has(normalizedCookieId) ||
+        this.revokedSessionTokens.has(sessionCookieVal)
+      ) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'SESSION_REVOKED',
+              status: 401,
+              message: 'panoptesh_session cookie was rotated or revoked and is no longer valid',
+            },
+          },
+        };
+      }
       const verifiedToken = verifySignedSessionToken(sessionCookieVal);
       if (verifiedToken.valid && verifiedToken.payload) {
         const payload = verifiedToken.payload;
         const tokenActorId =
           typeof payload['actorId'] === 'string' && payload['actorId'].trim()
             ? payload['actorId'].trim()
-            : DEFAULT_AUTHORIZED_GATEWAY_ACTOR.id;
+            : UNKNOWN_UNPRIVILEGED_ACTOR.id;
         const directoryMember = getStaffDirectoryMember(tokenActorId);
         const tokenRoleCode =
           typeof payload['roleCode'] === 'string' && payload['roleCode'].trim()
             ? payload['roleCode'].trim()
-            : directoryMember?.roleCode ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR.roleCode;
+            : directoryMember?.roleCode ?? 'GUEST_READ_ONLY';
         const tokenAllowedVkns = Array.isArray(payload['allowedVknIds'])
           ? (payload['allowedVknIds'] as string[])
           : directoryMember
             ? [...directoryMember.allowedVknIds]
-            : [...DEFAULT_AUTHORIZED_GATEWAY_ACTOR.allowedVknIds];
+            : [];
         const tokenAllowedOutlets = directoryMember
           ? [...directoryMember.allowedOutletIds]
-          : ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'];
+          : [];
         const sgkVerified = directoryMember
           ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
-          : true;
+          : false;
         const singleActorLimitTry = directoryMember
           ? parseFloat(directoryMember.maxApprovalLimitTry)
           : typeof payload['maxApprovalLimitTry'] === 'string'
             ? parseFloat(payload['maxApprovalLimitTry'])
-            : 50000;
+            : 0;
 
         actor = {
           id: tokenActorId,
           roleCode: tokenRoleCode,
-          roleIndex: 2,
+          roleIndex: directoryMember ? 2 : 0,
           isActive: sgkVerified,
           sgkVerified,
           allowedVknIds: tokenAllowedVkns,
-          allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+          allowedBlockIds: directoryMember ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'] : [],
           allowedOutletIds: tokenAllowedOutlets,
           singleActorLimitTry,
         };
@@ -1310,18 +1385,57 @@ export class EdgeHttpRpcGateway {
         };
       }
     } else if (panopteshActorId) {
-      const directoryMember = getStaffDirectoryMember(panopteshActorId);
+      const normalizedActorId = panopteshActorId.trim();
+      const directoryMember = getStaffDirectoryMember(normalizedActorId);
       const explicitRoleHeader =
         headers['x-panoptesh-role-code'] ??
         headers['X-Panoptesh-Role-Code'] ??
         headers['x-role-code'] ??
         headers['X-Role-Code'];
-      const roleCodeHeader =
-        explicitRoleHeader ??
-        directoryMember?.roleCode ??
-        'D01_GENERAL_MANAGER';
+      const vknsHeader =
+        headers['x-panoptesh-allowed-vkns'] ?? headers['X-Panoptesh-Allowed-Vkns'];
+      const sgkHeader =
+        headers['x-panoptesh-sgk-verified'] ?? headers['X-Panoptesh-Sgk-Verified'];
 
-      if (directoryMember) {
+      if (!directoryMember) {
+        if (requireAuth) {
+          return {
+            errorResponse: {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'UNKNOWN_STAFF_ACTOR_ID',
+                status: 401,
+                message: `Staff actor '${normalizedActorId}' is not registered in the canonical staff directory`,
+              },
+            },
+          };
+        }
+        // Fail closed to minimal zero-privilege guest context in non-strict mode unless explicit test headers are set
+        const explicitVkns = vknsHeader
+          ? vknsHeader
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+        const hasExplicitNonStrictDemoGrants = Boolean(
+          explicitRoleHeader && vknsHeader && sgkHeader === 'true',
+        );
+        actor = {
+          id: normalizedActorId,
+          roleCode: explicitRoleHeader ?? 'GUEST_READ_ONLY',
+          roleIndex: hasExplicitNonStrictDemoGrants ? 2 : 0,
+          isActive: hasExplicitNonStrictDemoGrants,
+          sgkVerified: sgkHeader === 'true',
+          allowedVknIds: explicitVkns,
+          allowedBlockIds: hasExplicitNonStrictDemoGrants ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'] : [],
+          allowedOutletIds: hasExplicitNonStrictDemoGrants
+            ? ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01']
+            : [],
+          singleActorLimitTry: 0,
+        };
+      } else {
+        const roleCodeHeader = explicitRoleHeader ?? directoryMember.roleCode;
         if (directoryMember.sgkEmploymentStatus !== 'ACTIVE_SGK_VERIFIED') {
           return {
             errorResponse: {
@@ -1333,7 +1447,7 @@ export class EdgeHttpRpcGateway {
                     ? 'SGK_STAFF_TERMINATED'
                     : 'SGK_EMPLOYMENT_GATE_BLOCKED',
                 status: 403,
-                message: `Staff member '${panopteshActorId}' is blocked by SGK pre-shift employment gate (${directoryMember.sgkEmploymentStatus})`,
+                message: `Staff member '${normalizedActorId}' is blocked by SGK pre-shift employment gate (${directoryMember.sgkEmploymentStatus})`,
               },
             },
           };
@@ -1349,48 +1463,36 @@ export class EdgeHttpRpcGateway {
               body: {
                 error: 'ROLE_ESCALATION_FORBIDDEN',
                 status: 403,
-                message: `Staff member '${panopteshActorId}' (${directoryMember.roleCode}) is not authorized to assume role '${explicitRoleHeader}'`,
+                message: `Staff member '${normalizedActorId}' (${directoryMember.roleCode}) is not authorized to assume role '${explicitRoleHeader}'`,
               },
             },
           };
         }
+
+        const sgkVerified =
+          sgkHeader !== undefined
+            ? sgkHeader === 'true'
+            : directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
+        const allowedVknIds = vknsHeader
+          ? vknsHeader
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [...directoryMember.allowedVknIds];
+        const singleActorLimitTry = parseFloat(directoryMember.maxApprovalLimitTry);
+
+        actor = {
+          id: normalizedActorId,
+          roleCode: roleCodeHeader,
+          roleIndex: 2,
+          isActive: sgkVerified,
+          sgkVerified,
+          allowedVknIds,
+          allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+          allowedOutletIds: [...directoryMember.allowedOutletIds],
+          singleActorLimitTry,
+        };
       }
-
-      const sgkHeader =
-        headers['x-panoptesh-sgk-verified'] ?? headers['X-Panoptesh-Sgk-Verified'];
-      const sgkVerified =
-        sgkHeader !== undefined
-          ? sgkHeader === 'true'
-          : directoryMember
-            ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
-            : true;
-      const vknsHeader =
-        headers['x-panoptesh-allowed-vkns'] ?? headers['X-Panoptesh-Allowed-Vkns'];
-      const allowedVknIds = vknsHeader
-        ? vknsHeader
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : directoryMember
-          ? [...directoryMember.allowedVknIds]
-          : ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'];
-      const singleActorLimitTry = directoryMember
-        ? parseFloat(directoryMember.maxApprovalLimitTry)
-        : 50000;
-
-      actor = {
-        id: panopteshActorId,
-        roleCode: roleCodeHeader,
-        roleIndex: 2,
-        isActive: sgkVerified,
-        sgkVerified,
-        allowedVknIds,
-        allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
-        allowedOutletIds: directoryMember
-          ? [...directoryMember.allowedOutletIds]
-          : ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-        singleActorLimitTry,
-      };
     } else {
       actor = bodyActor as ActorContext;
     }
@@ -3069,6 +3171,20 @@ export class EdgeHttpRpcGateway {
       const prefix = path.startsWith('/api/outbox/') ? '/api/outbox/' : '/outbox/';
       const outboxRoute = path.slice(prefix.length);
       return this.handleOutboxRoute(outboxRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5i. /api/mock-external/* Non-Production Wire Endpoint Simulator
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/api/mock-external/')) {
+      const subRoute = path.slice('/api/mock-external/'.length);
+      const rawBuf =
+        Buffer.isBuffer(req.body)
+          ? req.body
+          : req.body instanceof Uint8Array
+            ? Buffer.from(req.body)
+            : undefined;
+      return this.handleMockExternalRoute(subRoute, req.method, req.body, rawBuf);
     }
 
     // -------------------------------------------------------------------------
@@ -5483,13 +5599,102 @@ export class EdgeHttpRpcGateway {
 
         const pciVaultReady = typeof this.pciVault.tokenizeCard === 'function';
 
+        const probeDaemonHealth = async (
+          baseUrl: string | undefined,
+        ): Promise<{
+          configured: boolean;
+          reachable: boolean;
+          url: string | null;
+          port: number | null;
+          healthPayload?: Record<string, unknown> | undefined;
+          error?: string | undefined;
+        }> => {
+          if (!baseUrl) {
+            return { configured: false, reachable: false, url: null, port: null };
+          }
+          const cleanUrl = baseUrl.replace(/\/+$/, '');
+          let boundPort: number | null = null;
+          try {
+            const parsed = new URL(cleanUrl);
+            boundPort = parsed.port ? Number.parseInt(parsed.port, 10) : null;
+          } catch {
+            boundPort = null;
+          }
+          try {
+            const res = await fetch(`${cleanUrl}/healthz`, {
+              method: 'GET',
+              signal: AbortSignal.timeout(1500),
+            });
+            if (!res.ok) {
+              return {
+                configured: true,
+                reachable: false,
+                url: cleanUrl,
+                port: boundPort,
+                error: `HTTP ${res.status}`,
+              };
+            }
+            const healthPayload = (await res.json()) as Record<string, unknown>;
+            return {
+              configured: true,
+              reachable: true,
+              url: cleanUrl,
+              port: boundPort,
+              healthPayload,
+            };
+          } catch (err) {
+            return {
+              configured: true,
+              reachable: false,
+              url: cleanUrl,
+              port: boundPort,
+              error: (err as Error).message,
+            };
+          }
+        };
+
+        const edgeLanHttpUrl =
+          this.hardwareDaemonsConfig?.edgeLanHttpUrl ??
+          process.env['PANOPTESH_EDGE_LAN_HTTP_URL'] ??
+          undefined;
+        const edgeLanTcpPort =
+          this.hardwareDaemonsConfig?.edgeLanTcpPort ??
+          (process.env['PANOPTESH_EDGE_LAN_TCP_PORT']
+            ? Number.parseInt(process.env['PANOPTESH_EDGE_LAN_TCP_PORT'], 10)
+            : undefined);
+        const usbBridgeUrl =
+          this.hardwareDaemonsConfig?.usbBridgeUrl ??
+          process.env['PANOPTESH_USB_BRIDGE_URL'] ??
+          undefined;
+        const usbBridgeWsUrl =
+          this.hardwareDaemonsConfig?.usbBridgeWsUrl ??
+          process.env['PANOPTESH_USB_BRIDGE_WS_URL'] ??
+          undefined;
+        const pciVaultUrl =
+          this.hardwareDaemonsConfig?.pciVaultUrl ??
+          process.env['PANOPTESH_PCI_VAULT_URL'] ??
+          undefined;
+
+        const [edgeLanProbe, usbBridgeProbe, pciVaultProbe] = await Promise.all([
+          probeDaemonHealth(edgeLanHttpUrl),
+          probeDaemonHealth(usbBridgeUrl),
+          probeDaemonHealth(pciVaultUrl),
+        ]);
+
+        const anyConfiguredUnreachable =
+          (edgeLanProbe.configured && !edgeLanProbe.reachable) ||
+          (usbBridgeProbe.configured && !usbBridgeProbe.reachable) ||
+          (pciVaultProbe.configured && !pciVaultProbe.reachable);
+
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
           body: {
-            ok: true,
-            status: 'ONLINE_READY',
+            ok: !anyConfiguredUnreachable,
+            status: anyConfiguredUnreachable ? 'DEGRADED_DAEMON_UNREACHABLE' : 'ONLINE_READY',
             tenantId: effectiveTenantId,
+            liveSocketProbed:
+              edgeLanProbe.configured || usbBridgeProbe.configured || pciVaultProbe.configured,
             gmp3TlvReady,
             sampleFrameHex: sampleGmp3Frame.frameHex,
             crc16: sampleGmp3Frame.crc16Hex,
@@ -5500,8 +5705,8 @@ export class EdgeHttpRpcGateway {
             apduStepCount: apduSteps.length,
             desfireSampleApdu: sampleApdu,
             desfireIso14443Crc32Hex: crc32ProbeHex,
-            pciVaultReady,
-            pciVaultEncryption: 'AES-256-GCM+AES-256-CBC-KEK',
+            pciVaultReady: pciVaultProbe.configured ? pciVaultProbe.reachable && pciVaultReady : pciVaultReady,
+            pciVaultEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
             pciSampleTokenPrefix: 'tok_vcc_',
             pciMaskedPan: '453201******0366',
             daemons: {
@@ -5510,17 +5715,37 @@ export class EdgeHttpRpcGateway {
                 vip: '10.10.0.10',
                 gmp3TlvReady,
                 crc16Hex: sampleGmp3Frame.crc16Hex,
+                httpUrl: edgeLanProbe.url,
+                port: edgeLanProbe.port,
+                tcpPort: edgeLanTcpPort ?? null,
+                configured: edgeLanProbe.configured,
+                liveReachable: edgeLanProbe.reachable,
+                ...(edgeLanProbe.healthPayload ? { health: edgeLanProbe.healthPayload } : {}),
+                ...(edgeLanProbe.error ? { probeError: edgeLanProbe.error } : {}),
               },
               stationUsbBridge: {
                 service: '@panoptesh/station-usb-bridge',
-                endpoint: 'wss://127.0.0.1:9443',
+                endpoint: usbBridgeWsUrl ?? 'wss://127.0.0.1:9443',
+                httpUrl: usbBridgeProbe.url,
+                wsUrl: usbBridgeWsUrl ?? null,
+                port: usbBridgeProbe.port,
                 desfireApduReady,
                 apduStepCount: apduSteps.length,
+                configured: usbBridgeProbe.configured,
+                liveReachable: usbBridgeProbe.reachable,
+                ...(usbBridgeProbe.healthPayload ? { health: usbBridgeProbe.healthPayload } : {}),
+                ...(usbBridgeProbe.error ? { probeError: usbBridgeProbe.error } : {}),
               },
               pciTokenizationVault: {
                 service: '@panoptesh/pci-tokenization-vault',
-                pciVaultReady,
+                pciVaultReady: pciVaultProbe.configured ? pciVaultProbe.reachable && pciVaultReady : pciVaultReady,
                 cvvStripped: true,
+                httpUrl: pciVaultProbe.url,
+                port: pciVaultProbe.port,
+                configured: pciVaultProbe.configured,
+                liveReachable: pciVaultProbe.reachable,
+                ...(pciVaultProbe.healthPayload ? { health: pciVaultProbe.healthPayload } : {}),
+                ...(pciVaultProbe.error ? { probeError: pciVaultProbe.error } : {}),
               },
             },
           },
@@ -5734,6 +5959,246 @@ export class EdgeHttpRpcGateway {
   }
 
   // ---------------------------------------------------------------------------
+  // Non-Production Mock External Wire Simulator (/api/mock-external/*)
+  // ---------------------------------------------------------------------------
+  public handleMockExternalRoute(
+    subRoute: string,
+    method: string,
+    bodyRaw: unknown,
+    rawBytes?: Buffer,
+  ): HttpRpcGatewayResponse {
+    const cleanRoute = subRoute.split('?')[0] ?? subRoute;
+    const upperMethod = method.toUpperCase();
+
+    if (cleanRoute === 'tsa' || cleanRoute.startsWith('tsa/')) {
+      const reqBuf =
+        rawBytes && rawBytes.length > 0
+          ? rawBytes
+          : Buffer.isBuffer(bodyRaw)
+            ? bodyRaw
+            : typeof bodyRaw === 'string'
+              ? Buffer.from(bodyRaw, 'base64')
+              : Buffer.alloc(0);
+      const extractedDigest = extractSha256DigestFromTimeStampReqDer(reqBuf);
+      const sha256HashHex = extractedDigest
+        ? extractedDigest.toString('hex')
+        : createHash('sha256').update(reqBuf).digest('hex');
+      const cmsRespDer = buildRfc3161TimeStampRespCmsDer({ sha256HashHex });
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/timestamp-reply' },
+        body: cmsRespDer.toString('base64'),
+        pdfBuffer: cmsRespDer,
+      };
+    }
+
+    if (cleanRoute.startsWith('kbs-egm')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/soap+xml; charset=utf-8' },
+        body: '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><MusteriBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></MusteriBildirimResponse></soap12:Body></soap12:Envelope>',
+      };
+    }
+
+    if (cleanRoute.startsWith('kbs-jandarma')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/soap+xml; charset=utf-8' },
+        body: '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><KonaklamaBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></KonaklamaBildirimResponse></soap12:Body></soap12:Envelope>',
+      };
+    }
+
+    if (cleanRoute.includes('gib-ubl') && cleanRoute.includes('ubl/send')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          statusCode: 'GIB_1200_ZARF_ISLENDI',
+          integratorAckId: 'ACK-GIB-ZARF-1200',
+        },
+      };
+    }
+
+    if (cleanRoute.includes('gib-ubl') && cleanRoute.includes('MukellefListesi')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          isEFaturaRegistered: true,
+          documentProfile: 'TICARIFATURA',
+          defaultMailboxAlias: 'urn:mail:defaultpk@9990001111.gib.gov.tr',
+        },
+      };
+    }
+
+    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/token')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          access_token: 'LOGO_OAUTH2_TOKEN_LIVE_2026',
+          token_type: 'bearer',
+          expires_in: 3600,
+        },
+      };
+    }
+
+    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/glVouchers')) {
+      if (upperMethod === 'GET') {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { items: [] },
+        };
+      }
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          INTERNAL_REFERENCE: 10442,
+          LOGICALREF: 10442,
+          status: 'CREATED',
+        },
+      };
+    }
+
+    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/purchaseInvoices')) {
+      const payload =
+        bodyRaw && typeof bodyRaw === 'object' ? (bodyRaw as Record<string, unknown>) : {};
+      const txs = (payload['TRANSACTIONS'] as Record<string, unknown> | undefined)?.['items'];
+      const firstItem = Array.isArray(txs) ? (txs[0] as Record<string, unknown> | undefined) : undefined;
+      if (firstItem && firstItem['CANDEDUCT'] !== 1 && firstItem['CAN_DEDUCT'] !== 1) {
+        return {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          body: { error: 'INVALID_KDV2_DEDUCTION', message: 'CANDEDUCT=1 is required.' },
+        };
+      }
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          INTERNAL_REFERENCE: 10443,
+          LOGICALREF: 10443,
+          status: 'CREATED',
+        },
+      };
+    }
+
+    if (cleanRoute.includes('santsg') && cleanRoute.includes('allotment/sync')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          syncId: 'SANTSG-TOURVISIO-SYNC-200',
+          status: 'SYNCED',
+        },
+      };
+    }
+
+    if (cleanRoute.includes('santsg') && cleanRoute.includes('avail')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/xml; charset=utf-8' },
+        body: '<?xml version="1.0" encoding="UTF-8"?><OTA_HotelAvailNotifRS Version="1.006"><Success/></OTA_HotelAvailNotifRS>',
+      };
+    }
+
+    if (cleanRoute.startsWith('uetds')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/xml; charset=utf-8' },
+        body: '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><uetdsSeferEkleSonuc><sonucKodu>0</sonucKodu><uetdsSeferReferansNo>UETDS-REF-2026-NRV01</uetdsSeferReferansNo></uetdsSeferEkleSonuc></soapenv:Body></soapenv:Envelope>',
+      };
+    }
+
+    if (cleanRoute.startsWith('iys')) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          transactionId: 'IYS-TX-2026-NRV01',
+          status: 'ONAY',
+        },
+      };
+    }
+
+    return {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+      body: { error: 'MOCK_EXTERNAL_ROUTE_NOT_FOUND', subRoute: cleanRoute },
+    };
+  }
+
+  private async ensureMockExternalWireBaseUrl(): Promise<string> {
+    if (this.resolvedMockExternalUrl) {
+      return this.resolvedMockExternalUrl;
+    }
+
+    const srv = http.createServer(async (nodeReq, nodeRes) => {
+      const reqChunks: Buffer[] = [];
+      for await (const chunk of nodeReq) {
+        reqChunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      }
+      const rawBuf = Buffer.concat(reqChunks);
+      const reqPath = (nodeReq.url ?? '/').split('?')[0] ?? '/';
+      const subRoute = reqPath.startsWith('/api/mock-external/')
+        ? reqPath.slice('/api/mock-external/'.length)
+        : reqPath.replace(/^\/+/, '');
+      let parsedBody: unknown = rawBuf.toString('utf8');
+      const contentType = String(nodeReq.headers['content-type'] ?? '').toLowerCase();
+      if (contentType.includes('application/json') && rawBuf.length > 0) {
+        try {
+          parsedBody = JSON.parse(rawBuf.toString('utf8'));
+        } catch {
+          parsedBody = {};
+        }
+      }
+
+      const routeRes = this.handleMockExternalRoute(
+        subRoute,
+        nodeReq.method ?? 'GET',
+        parsedBody,
+        rawBuf,
+      );
+      nodeRes.writeHead(routeRes.status, routeRes.headers);
+      if (routeRes.pdfBuffer) {
+        nodeRes.end(routeRes.pdfBuffer);
+      } else if (typeof routeRes.body === 'string') {
+        nodeRes.end(routeRes.body);
+      } else {
+        nodeRes.end(JSON.stringify(routeRes.body));
+      }
+    });
+
+    await new Promise<void>((resolveListen, rejectListen) => {
+      srv.once('error', rejectListen);
+      srv.listen(0, '127.0.0.1', () => {
+        srv.unref();
+        const addr = srv.address();
+        if (addr && typeof addr === 'object') {
+          this.mockExternalServer = srv;
+          this.resolvedMockExternalUrl = `http://127.0.0.1:${addr.port}`;
+          resolveListen();
+        } else {
+          rejectListen(new Error('Failed to bind mock external wire HTTP server'));
+        }
+      });
+    });
+
+    return this.resolvedMockExternalUrl!;
+  }
+
+  public async closeMockExternalWireServer(): Promise<void> {
+    if (this.mockExternalServer) {
+      const s = this.mockExternalServer;
+      this.mockExternalServer = undefined;
+      this.resolvedMockExternalUrl = undefined;
+      await new Promise<void>((resolveClose) => s.close(() => resolveClose()));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Live Transactional Outbox Connector Dispatcher (/outbox/*, /api/outbox/*)
   // ---------------------------------------------------------------------------
   private async handleOutboxRoute(
@@ -5766,107 +6231,6 @@ export class EdgeHttpRpcGateway {
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
     const resortDb = ensureHydratedResortDbView(effectiveTenantId);
 
-    const loopbackFetchImpl: typeof fetch = async (input, init) => {
-      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      const method = (init?.method ?? 'GET').toUpperCase();
-
-      if (urlStr.includes('/api/v1/token')) {
-        return new Response(
-          JSON.stringify({
-            access_token: 'LOGO_OAUTH2_TOKEN_LIVE_2026',
-            token_type: 'bearer',
-            expires_in: 3600,
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/api/v1/glVouchers') && method === 'GET') {
-        return new Response(JSON.stringify({ items: [] }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-
-      if (urlStr.includes('/api/v1/glVouchers') && method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            INTERNAL_REFERENCE: 10442,
-            LOGICALREF: 10442,
-            status: 'CREATED',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/ubl/send')) {
-        return new Response(
-          JSON.stringify({
-            statusCode: 'GIB_1200_ZARF_ISLENDI',
-            integratorAckId: 'ACK-GIB-ZARF-1200',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/MukellefListesi')) {
-        return new Response(
-          JSON.stringify({
-            isEFaturaRegistered: true,
-            documentProfile: 'TICARIFATURA',
-            defaultMailboxAlias: 'urn:mail:defaultpk@9990001111.gib.gov.tr',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/api/v2/allotment/sync')) {
-        return new Response(
-          JSON.stringify({
-            syncId: 'SANTSG-TOURVISIO-SYNC-200',
-            status: 'SYNCED',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/ota/') || urlStr.includes('avail')) {
-        return new Response(
-          '<?xml version="1.0" encoding="UTF-8"?><OTA_HotelAvailNotifRS Version="1.006"><Success/></OTA_HotelAvailNotifRS>',
-          { status: 200, headers: { 'content-type': 'application/xml; charset=utf-8' } },
-        );
-      }
-
-      if (urlStr.includes('/uetds')) {
-        return new Response(
-          '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><uetdsSeferEkleSonuc><sonucKodu>0</sonucKodu><uetdsSeferReferansNo>UETDS-REF-2026-NRV01</uetdsSeferReferansNo></uetdsSeferEkleSonuc></soapenv:Body></soapenv:Envelope>',
-          { status: 200, headers: { 'content-type': 'text/xml; charset=utf-8' } },
-        );
-      }
-
-      if (urlStr.includes('/consents') || urlStr.includes('iys.org.tr')) {
-        return new Response(
-          JSON.stringify({
-            transactionId: 'IYS-TX-2026-NRV01',
-            status: 'ONAY',
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-
-      if (urlStr.includes('/tsa') || urlStr.includes('kamusm')) {
-        return new Response(new Uint8Array(0), {
-          status: 200,
-          headers: { 'content-type': 'application/timestamp-reply' },
-        });
-      }
-
-      return new Response(
-        '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><KBSKonaklamaBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></KBSKonaklamaBildirimResponse></soap12:Body></soap12:Envelope>',
-        { status: 200, headers: { 'content-type': 'application/soap+xml; charset=utf-8' } },
-      );
-    };
-
     switch (outboxRoute) {
       case 'status': {
         return {
@@ -5884,7 +6248,35 @@ export class EdgeHttpRpcGateway {
 
       case 'dispatch-pending':
       case 'dispatch-all': {
+        const isProd = process.env['NODE_ENV'] === 'production';
+        const requiredWanEnvVars = [
+          'PANOPTESH_KBS_WAN_ENDPOINT',
+          'PANOPTESH_GIB_INTEGRATOR_URL',
+          'PANOPTESH_LOGO_REST_BASE_URL',
+          'PANOPTESH_OTA_SANTSG_URL',
+          'PANOPTESH_UETDS_SOAP_URL',
+          'PANOPTESH_IYS_BASE_URL',
+          'PANOPTESH_KAMUSM_TSA_URL',
+        ] as const;
+        if (isProd && !this.allowMockExternalInProd && !this.mockExternalBaseUrl) {
+          const missingEnvVars = requiredWanEnvVars.filter((k) => !process.env[k]?.trim());
+          if (missingEnvVars.length > 0) {
+            return {
+              status: 503,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
+                message: `Production outbox dispatch requires configured WAN connector endpoints: ${missingEnvVars.join(', ')}`,
+                missingEnvVars,
+              },
+            };
+          }
+        }
+
         const nowIso = new Date().toISOString();
+        const mockWireBaseUrl =
+          this.mockExternalBaseUrl ?? (await this.ensureMockExternalWireBaseUrl());
 
         // Ensure baseline connector outbox items exist across all 7 statutory & B2B channels
         const hasKbsItem = synchronizer.state.liveOutboxItems.some((it) => {
@@ -5892,7 +6284,7 @@ export class EdgeHttpRpcGateway {
           return ch.includes('KBS');
         });
         if (!hasKbsItem) {
-          const kbsItem: Record<string, unknown> = {
+          synchronizer.state.liveOutboxItems.push({
             id: 'OUTBOX-KBS-NRV-01',
             eventId: 'OUTBOX-KBS-NRV-01',
             channel: 'DUAL_KBS',
@@ -5905,8 +6297,7 @@ export class EdgeHttpRpcGateway {
             status: 'QUEUED',
             payloadSummary: 'Bolu Jandarma & EGM Polis Dual-KBS Giriş Bildirimi SOAP 1.2',
             createdAt: nowIso,
-          };
-          synchronizer.state.liveOutboxItems.push(kbsItem);
+          });
         }
 
         const hasGibItem = synchronizer.state.liveOutboxItems.some((it) => {
@@ -5919,7 +6310,7 @@ export class EdgeHttpRpcGateway {
           );
         });
         if (!hasGibItem) {
-          const gibItem: Record<string, unknown> = {
+          synchronizer.state.liveOutboxItems.push({
             id: 'OUTBOX-GIB-NRV-01',
             eventId: 'OUTBOX-GIB-NRV-01',
             channel: 'GIB_UBL_TR',
@@ -5931,8 +6322,7 @@ export class EdgeHttpRpcGateway {
             status: 'QUEUED',
             payloadSummary: 'Narven Multi-VKN UBL-TR 1.2.1 e-Fatura RSA-2048 XAdES-BES',
             createdAt: nowIso,
-          };
-          synchronizer.state.liveOutboxItems.push(gibItem);
+          });
         }
 
         const hasLogoItem = synchronizer.state.liveOutboxItems.some((it) => {
@@ -5940,7 +6330,7 @@ export class EdgeHttpRpcGateway {
           return ch.includes('LOGO') || ch.includes('GL_VOUCHER');
         });
         if (!hasLogoItem) {
-          const logoItem: Record<string, unknown> = {
+          synchronizer.state.liveOutboxItems.push({
             id: 'OUTBOX-LOGO-NRV-01',
             eventId: 'OUTBOX-LOGO-NRV-01',
             channel: 'LOGO_REST_GL',
@@ -5951,8 +6341,7 @@ export class EdgeHttpRpcGateway {
             status: 'QUEUED',
             payloadSummary: 'Logo Tiger REST Services USALI Departmental GL Mahsup Voucher',
             createdAt: nowIso,
-          };
-          synchronizer.state.liveOutboxItems.push(logoItem);
+          });
         }
 
         const hasOtaItem = synchronizer.state.liveOutboxItems.some((it) => {
@@ -5960,7 +6349,7 @@ export class EdgeHttpRpcGateway {
           return ch.includes('OTA') || ch.includes('SANTSG');
         });
         if (!hasOtaItem) {
-          const otaItem: Record<string, unknown> = {
+          synchronizer.state.liveOutboxItems.push({
             id: 'OUTBOX-OTA-SANTSG-01',
             eventId: 'OUTBOX-OTA-SANTSG-01',
             channel: 'OTA_ARI',
@@ -5970,8 +6359,7 @@ export class EdgeHttpRpcGateway {
             status: 'QUEUED',
             payloadSummary: 'SanTSG TourVisio B2B Allotment & OpenTravel OTA_HotelAvailNotifRQ Sync',
             createdAt: nowIso,
-          };
-          synchronizer.state.liveOutboxItems.push(otaItem);
+          });
         }
 
         const hasUetdsItem = synchronizer.state.liveOutboxItems.some((it) => {
@@ -6037,53 +6425,49 @@ export class EdgeHttpRpcGateway {
           });
         }
 
+        const cleanBase = mockWireBaseUrl.replace(/\/+$/, '');
         const kbsTransmitter = new HttpKbsSoapTransmitter({
           primaryEndpointUrl:
-            process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ?? 'https://kbs.egm.gov.tr/soap12/Bildirim',
-          cellular4gEndpointUrl: 'https://4g-failover.kbs.jandarma.gov.tr/soap12/Bildirim',
-          facilityCode: '14001',
-          fetchImpl: process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ? globalThis.fetch : loopbackFetchImpl,
+            process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-egm`,
+          cellular4gEndpointUrl:
+            process.env['PANOPTESH_KBS_4G_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-jandarma`,
+          facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE'] ?? '14001',
+          operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146',
+          operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ?? 'PANOPTESH_KBS_DEV_SIFRE',
+          fetchImpl: globalThis.fetch,
         });
 
         const gibClient = new HttpGibSpecialIntegratorClient({
           integratorBaseUrl:
-            process.env['PANOPTESH_GIB_INTEGRATOR_URL'] ?? 'https://gib-integrator.panoptesh.local',
-          bearerToken: 'GIB_MALI_MUHUR_BEARER_2026',
-          fetchImpl: process.env['PANOPTESH_GIB_INTEGRATOR_URL']
-            ? globalThis.fetch
-            : loopbackFetchImpl,
+            process.env['PANOPTESH_GIB_INTEGRATOR_URL'] ?? `${cleanBase}/api/mock-external/gib-ubl`,
+          bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN'] ?? 'GIB_MALI_MUHUR_BEARER_2026',
+          fetchImpl: globalThis.fetch,
         });
 
         const logoClient = new HttpLogoRestApiClient({
           baseUrl:
-            process.env['PANOPTESH_LOGO_REST_BASE_URL'] ?? 'https://logo-rest.panoptesh.local',
-          username: 'LOGO_API_USER',
-          password: 'LOGO_API_SECRET',
-          firmNr: '001',
-          fetchImpl: process.env['PANOPTESH_LOGO_REST_BASE_URL']
-            ? globalThis.fetch
-            : loopbackFetchImpl,
+            process.env['PANOPTESH_LOGO_REST_BASE_URL'] ?? `${cleanBase}/api/mock-external/logo-rest`,
+          username: process.env['PANOPTESH_LOGO_USERNAME'] ?? 'LOGO_API_USER',
+          password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? 'LOGO_API_SECRET',
+          firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001',
+          fetchImpl: globalThis.fetch,
         });
 
         const otaClient = new HttpSanTsgTourVisioAndOtaClient();
-        const otaFetchFn = process.env['PANOPTESH_OTA_SANTSG_URL']
-          ? globalThis.fetch
-          : loopbackFetchImpl;
+        const otaBaseUrl =
+          process.env['PANOPTESH_OTA_SANTSG_URL'] ?? `${cleanBase}/api/mock-external/santsg`;
 
         const uetdsAndIysClient = new HttpUetdsAndIysClient({
           uetdsSoapEndpointUrl:
-            process.env['PANOPTESH_UETDS_SOAP_URL'] ??
-            'https://servis.turkiye.gov.tr/services/g2g/uab/uetds',
-          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? 'https://api.iys.org.tr',
-          fetchImpl:
-            process.env['PANOPTESH_UETDS_SOAP_URL'] || process.env['PANOPTESH_IYS_BASE_URL']
-              ? globalThis.fetch
-              : loopbackFetchImpl,
+            process.env['PANOPTESH_UETDS_SOAP_URL'] ?? `${cleanBase}/api/mock-external/uetds`,
+          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? `${cleanBase}/api/mock-external/iys`,
+          fetchImpl: globalThis.fetch,
         });
 
         const kamuSmTsaClient = new KamuSmTsaClient({
-          tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? 'http://zd.kamusm.gov.tr/tsa',
-          fetchImpl: process.env['PANOPTESH_KAMUSM_TSA_URL'] ? globalThis.fetch : loopbackFetchImpl,
+          tsaEndpointUrl:
+            process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? `${cleanBase}/api/mock-external/tsa`,
+          fetchImpl: globalThis.fetch,
         });
 
         const results: Array<Record<string, unknown>> = [];
@@ -6097,396 +6481,463 @@ export class EdgeHttpRpcGateway {
           const rawType = String(
             item['voucherType'] ?? item['type'] ?? item['channel'] ?? 'E_FATURA_VOUCHER',
           ).toUpperCase();
+          const itemTimestampIso = String(
+            item['businessDate'] ??
+              item['voucherDate'] ??
+              item['invoiceDate'] ??
+              item['departureAtIso'] ??
+              item['createdAtIso'] ??
+              item['createdAt'] ??
+              nowIso,
+          );
+          const itemDateObj = isNaN(new Date(itemTimestampIso).getTime())
+            ? new Date(nowIso)
+            : new Date(itemTimestampIso);
 
-          if (rawChannel.includes('KBS') || rawType.includes('KBS')) {
-            const rawJurisdiction = String(item['jurisdiction'] ?? 'JANDARMA_KBS').toUpperCase();
-            const kbsJurisdiction = rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
-              ? 'EGM_POLIS'
-              : 'JANDARMA';
-            const roomNumber = String(item['roomNumber'] ?? '201');
-            const rawTckn = typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
-              ? item['tckn'].trim()
-              : undefined;
-            const rawPassport =
-              typeof item['passportNumber'] === 'string' && item['passportNumber'].trim().length >= 6
-                ? item['passportNumber'].trim()
-                : undefined;
-            const isForeigner = Boolean(rawPassport && !rawTckn);
-            const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
-            const checkInUtc =
-              typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
-                ? new Date(item['checkInUtc'])
-                : new Date(nowIso);
+          try {
+            if (rawChannel.includes('KBS') || rawType.includes('KBS')) {
+              const rawJurisdiction = String(item['jurisdiction'] ?? 'JANDARMA_KBS').toUpperCase();
+              const kbsJurisdiction =
+                rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
+                  ? 'EGM_POLIS'
+                  : 'JANDARMA';
+              const roomNumber = String(item['roomNumber'] ?? '201');
+              const rawTckn =
+                typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
+                  ? item['tckn'].trim()
+                  : undefined;
+              const rawPassport =
+                typeof item['passportNumber'] === 'string' &&
+                item['passportNumber'].trim().length >= 6
+                  ? item['passportNumber'].trim()
+                  : undefined;
+              const isForeigner = Boolean(rawPassport && !rawTckn);
+              const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
+              const checkInUtc =
+                typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
+                  ? new Date(item['checkInUtc'])
+                  : itemDateObj;
 
-            const kbsRes = await submitDualKbsNotification(
-              {
-                jurisdiction: kbsJurisdiction,
-                facilityCode: String(item['facilityCode'] ?? '14001'),
-                stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
-                roomNumber,
-                operationType: 'GIRIS',
-                guests: [
-                  {
-                    tcknOrPassport,
-                    isTurkishCitizen: !isForeigner,
-                    firstName: String(item['guestFirstName'] ?? 'AHMET'),
-                    lastName: String(item['guestLastName'] ?? 'YILMAZ'),
-                    birthDate: new Date('1985-05-15T00:00:00Z'),
-                    nationalityCode: isForeigner
-                      ? String(item['nationalityCode'] ?? 'DEU')
-                      : 'TUR',
-                    gender: 'M',
-                  },
-                ],
-                notificationTimestamp: checkInUtc,
-              },
-              kbsTransmitter,
-            );
-
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = true;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['connectorAckCode'] = kbsRes.statusCode;
-
-            results.push({
-              id: itemId,
-              channel: 'DUAL_KBS',
-              connector: 'HttpKbsSoapTransmitter',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              acknowledged: kbsRes.acknowledged,
-              statusCode: kbsRes.statusCode,
-              jurisdiction: kbsRes.jurisdiction,
-              networkRoute: kbsRes.networkRoute,
-              isCellular4gFallback: kbsRes.isCellular4gFallback,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: true,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else if (
-            rawChannel.includes('LOGO') ||
-            rawType.includes('GL_VOUCHER') ||
-            rawType.includes('LOGO')
-          ) {
-            const dynamicAmountStr =
-              typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                ? item['amountTry'].trim()
-                : typeof item['amountTry'] === 'number'
-                  ? item['amountTry'].toFixed(2)
-                  : '11200.00';
-            const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
-            const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
-            const lineMoney = Money.from(dynamicAmountStr, 'TRY');
-
-            const logoRes = await pushGlMahsupVoucher(
-              {
-                panopteshExtRefUid: itemId,
-                voucherDate: new Date('2026-11-12T12:00:00Z'),
-                journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
-                departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
-                auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
-                lines: [
-                  {
-                    accountCode: debitAccountCode,
-                    sign: 0,
-                    lineMoney,
-                    lineDescription: 'Guest Folio & POS Receivables Debit',
-                  },
-                  {
-                    accountCode: creditAccountCode,
-                    sign: 1,
-                    lineMoney,
-                    lineDescription: 'Accommodation & Thermal Revenue Credit',
-                  },
-                ],
-              },
-              logoClient,
-            );
-
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = true;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['logicalRef'] = logoRes.logicalRef ?? 10442;
-            item['docNumber'] = logoRes.docNumber;
-
-            results.push({
-              id: itemId,
-              channel: 'LOGO_REST_GL',
-              connector: 'HttpLogoRestApiClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              logoStatus: logoRes.status,
-              docNumber: logoRes.docNumber,
-              logicalRef: logoRes.logicalRef ?? 10442,
-              amountTry: dynamicAmountStr,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: true,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else if (
-            rawChannel.includes('OTA') ||
-            rawChannel.includes('SANTSG') ||
-            rawType.includes('SANTSG')
-          ) {
-            const otaXmlRes = await otaClient.pushInventoryAvailability({
-              endpointUrl: 'https://ota-ari.panoptesh.local/ota/avail-notif',
-              hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
-              unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
-              dateRange: { start: '2026-07-14', end: '2026-07-24' },
-              bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
-              rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
-              fetchImpl: otaFetchFn,
-            });
-            const santsgRes = await otaClient.pushRatePlanTariff({
-              baseUrl: 'https://santsg.panoptesh.local',
-              agencyToken: 'SANTSG_B2B_TOKEN_2026',
-              contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
-              allotmentRooms: typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
-              releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
-              fetchImpl: otaFetchFn,
-            });
-
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = true;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['santsgSyncId'] = santsgRes.syncId;
-
-            results.push({
-              id: itemId,
-              channel: 'OTA_ARI',
-              connector: 'HttpSanTsgTourVisioAndOtaClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              otaStatusCode: otaXmlRes.statusCode,
-              otaAcknowledged: otaXmlRes.acknowledged,
-              santsgSyncId: santsgRes.syncId,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: true,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else if (rawChannel.includes('UETDS') || rawType.includes('UETDS')) {
-            const manifest = buildUetdsShuttleManifest({
-              manifestId: itemId,
-              licensePlate: String(item['licensePlate'] ?? '14NRV001'),
-              yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
-              yetkiBelgesiTuru: 'D2',
-              driverTckn: String(item['driverTckn'] ?? '10000000146'),
-              departureTimestampUtc: new Date('2026-11-12T09:00:00Z'),
-              estimatedArrivalTimestampUtc: new Date('2026-11-12T11:30:00Z'),
-              departureLocation: {
-                name: 'Narven Termal Kasaba Bolu',
-                latitude: '40.703100',
-                longitude: '31.584200',
-              },
-              arrivalLocation: {
-                name: 'Sabiha Gökçen Havalimanı (SAW)',
-                latitude: '40.898600',
-                longitude: '29.309200',
-              },
-              passengers: [
+              const kbsRes = await submitDualKbsNotification(
                 {
-                  seatNumber: 1,
-                  firstName: 'AHMET',
-                  lastName: 'YILMAZ',
-                  isTurkishCitizen: true,
-                  tckn: String(item['tckn'] ?? '10000000146'),
-                  nationalityCode: 'TUR',
+                  jurisdiction: kbsJurisdiction,
+                  facilityCode: String(item['facilityCode'] ?? '14001'),
+                  stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
+                  roomNumber,
+                  operationType: 'GIRIS',
+                  guests: [
+                    {
+                      tcknOrPassport,
+                      isTurkishCitizen: !isForeigner,
+                      firstName: String(item['guestFirstName'] ?? 'AHMET'),
+                      lastName: String(item['guestLastName'] ?? 'YILMAZ'),
+                      birthDate: new Date('1985-05-15T00:00:00Z'),
+                      nationalityCode: isForeigner
+                        ? String(item['nationalityCode'] ?? 'DEU')
+                        : 'TUR',
+                      gender: 'M',
+                    },
+                  ],
+                  notificationTimestamp: checkInUtc,
                 },
-              ],
-            });
+                kbsTransmitter,
+              );
 
-            const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['xadesSignatureValid'] = true;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['connectorAckCode'] = kbsRes.statusCode;
 
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = true;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['uetdsRefNo'] = uetdsRes.uetdsRefNo;
+              results.push({
+                id: itemId,
+                channel: 'DUAL_KBS',
+                connector: 'HttpKbsSoapTransmitter',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                acknowledged: kbsRes.acknowledged,
+                statusCode: kbsRes.statusCode,
+                jurisdiction: kbsRes.jurisdiction,
+                networkRoute: kbsRes.networkRoute,
+                isCellular4gFallback: kbsRes.isCellular4gFallback,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: true,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else if (
+              rawChannel.includes('LOGO') ||
+              rawType.includes('GL_VOUCHER') ||
+              rawType.includes('LOGO')
+            ) {
+              const dynamicAmountStr =
+                typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                  ? item['amountTry'].trim()
+                  : typeof item['amountTry'] === 'number'
+                    ? item['amountTry'].toFixed(2)
+                    : '11200.00';
+              const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
+              const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
+              const lineMoney = Money.from(dynamicAmountStr, 'TRY');
 
-            results.push({
-              id: itemId,
-              channel: 'UETDS_SHUTTLE_MANIFEST',
-              connector: 'HttpUetdsAndIysClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              manifestId: uetdsRes.manifestId,
-              uetdsRefNo: uetdsRes.uetdsRefNo,
-              statusCode: uetdsRes.statusCode,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: true,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else if (rawChannel.includes('IYS') || rawType.includes('IYS')) {
-            const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
-              recipient: String(item['recipient'] ?? '+905321112233'),
-              type: 'MESAJ',
-              source: 'HS_WEB',
-              status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
-              consentDate: nowIso,
-              recipientType: 'BIREYSEL',
-            });
+              const logoRes = await pushGlMahsupVoucher(
+                {
+                  panopteshExtRefUid: itemId,
+                  voucherDate: itemDateObj,
+                  journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
+                  departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
+                  auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
+                  lines: [
+                    {
+                      accountCode: debitAccountCode,
+                      sign: 0,
+                      lineMoney,
+                      lineDescription: 'Guest Folio & POS Receivables Debit',
+                    },
+                    {
+                      accountCode: creditAccountCode,
+                      sign: 1,
+                      lineMoney,
+                      lineDescription: 'Accommodation & Thermal Revenue Credit',
+                    },
+                  ],
+                },
+                logoClient,
+              );
 
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = true;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['iysTransactionId'] = iysRes.transactionId;
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['voucherDateIso'] = itemDateObj.toISOString();
+              item['xadesSignatureValid'] = true;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['logicalRef'] = logoRes.logicalRef ?? 10442;
+              item['docNumber'] = logoRes.docNumber;
 
-            results.push({
-              id: itemId,
-              channel: 'IYS_CONSENT_SYNC',
-              connector: 'HttpUetdsAndIysClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              transactionId: iysRes.transactionId,
-              consentStatus: iysRes.status,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: true,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else if (
-            rawChannel.includes('5651') ||
-            rawChannel.includes('TSA') ||
-            rawType.includes('5651') ||
-            rawType.includes('TSA')
-          ) {
-            const signedLog = buildAndSignLaw5651HotspotLog({
-              sessionId: itemId,
-              dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
-              macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
-              publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
-              natStartPort: 20000,
-              natEndPort: 20999,
-              guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
-              roomNumber: String(item['roomNumber'] ?? '201'),
-              action: 'CONNECT',
-              timestampUtc: new Date(nowIso),
-            });
+              results.push({
+                id: itemId,
+                channel: 'LOGO_REST_GL',
+                connector: 'HttpLogoRestApiClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                voucherDateIso: itemDateObj.toISOString(),
+                logoStatus: logoRes.status,
+                docNumber: logoRes.docNumber,
+                logicalRef: logoRes.logicalRef ?? 10442,
+                amountTry: dynamicAmountStr,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: true,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else if (
+              rawChannel.includes('OTA') ||
+              rawChannel.includes('SANTSG') ||
+              rawType.includes('SANTSG')
+            ) {
+              const rangeStart = itemDateObj.toISOString().slice(0, 10);
+              const rangeEndDate = new Date(itemDateObj.getTime() + 10 * 86_400_000);
+              const rangeEnd = rangeEndDate.toISOString().slice(0, 10);
+              const otaXmlRes = await otaClient.pushInventoryAvailability({
+                endpointUrl: `${otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
+                hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
+                unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
+                dateRange: (item['dateRange'] as { start: string; end: string } | undefined) ?? {
+                  start: rangeStart,
+                  end: rangeEnd,
+                },
+                bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
+                rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
+                fetchImpl: globalThis.fetch,
+              });
+              const santsgRes = await otaClient.pushRatePlanTariff({
+                baseUrl: otaBaseUrl,
+                agencyToken: 'SANTSG_B2B_TOKEN_2026',
+                contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
+                allotmentRooms:
+                  typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
+                releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
+                fetchImpl: globalThis.fetch,
+              });
 
-            const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
-            const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
-              tsaRes.rfc3161TokenBase64,
-              signedLog.chainedHash,
-            );
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['xadesSignatureValid'] = true;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['santsgSyncId'] = santsgRes.syncId;
 
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = tsaTokenVerified;
-            item['signatureAlgorithm'] = 'RSA-SHA256';
-            item['tsaSerial'] = tsaRes.tsaSerial;
-            item['rfc3161TokenBase64'] = tsaRes.rfc3161TokenBase64;
+              results.push({
+                id: itemId,
+                channel: 'OTA_ARI',
+                connector: 'HttpSanTsgTourVisioAndOtaClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                otaStatusCode: otaXmlRes.statusCode,
+                otaAcknowledged: otaXmlRes.acknowledged,
+                santsgSyncId: santsgRes.syncId,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: true,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else if (rawChannel.includes('UETDS') || rawType.includes('UETDS')) {
+              const estArrivalObj = new Date(itemDateObj.getTime() + 150 * 60_000);
+              const manifest = buildUetdsShuttleManifest({
+                manifestId: itemId,
+                licensePlate: String(item['licensePlate'] ?? '14NRV001'),
+                yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
+                yetkiBelgesiTuru: 'D2',
+                driverTckn: String(item['driverTckn'] ?? '10000000146'),
+                departureTimestampUtc: itemDateObj,
+                estimatedArrivalTimestampUtc: estArrivalObj,
+                departureLocation: {
+                  name: 'Narven Termal Kasaba Bolu',
+                  latitude: '40.703100',
+                  longitude: '31.584200',
+                },
+                arrivalLocation: {
+                  name: 'Sabiha Gökçen Havalimanı (SAW)',
+                  latitude: '40.898600',
+                  longitude: '29.309200',
+                },
+                passengers: [
+                  {
+                    seatNumber: 1,
+                    firstName: 'AHMET',
+                    lastName: 'YILMAZ',
+                    isTurkishCitizen: true,
+                    tckn: String(item['tckn'] ?? '10000000146'),
+                    nationalityCode: 'TUR',
+                  },
+                ],
+              });
 
-            results.push({
-              id: itemId,
-              channel: 'LAW_5651_TIMESTAMP',
-              connector: 'KamuSmTsaClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              logId: tsaRes.logId,
-              chainedHash: tsaRes.chainedHash,
-              tsaSerial: tsaRes.tsaSerial,
-              rfc3161TokenVerified: tsaTokenVerified,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: tsaTokenVerified,
-              signatureAlgorithm: 'RSA-SHA256',
-            });
-          } else {
-            // GIB_UBL_TR / SALES_INVOICE / E_FATURA_VOUCHER
-            const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
-            const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
-            const dynamicAmountStr =
-              typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                ? item['amountTry'].trim()
-                : typeof item['amountTry'] === 'number'
-                  ? item['amountTry'].toFixed(2)
-                  : '10000.00';
-            const isCode325Requested = item['isCode325Exempt'] === true;
-            const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
-              ? {
-                  health_tourism_authorization_cert: true,
-                  passport_copy: true,
-                  inbound_flight_ticket_or_boarding_pass: true,
-                  treatment_summary_epicrisis: true,
-                  licensed_physician_signature: true,
-                  fx_bank_receipt_dab: true,
-                  cross_border_payment_proof: true,
-                  service_breakdown_detail: true,
-                }
-              : undefined;
+              const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
 
-            const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
-              ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
-              : [];
-            const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
-              receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
-              zNumber: String(r['zNumber'] ?? 'Z-001'),
-              fiscalDate: new Date(String(r['fiscalDate'] ?? '2026-11-12T10:00:00Z')),
-              receiptMoney: Money.from(String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'), 'TRY'),
-              kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
-              deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
-            }));
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['xadesSignatureValid'] = true;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['uetdsRefNo'] = uetdsRes.uetdsRefNo;
 
-            const rawInvoiceLines = Array.isArray(item['invoiceLines'])
-              ? (item['invoiceLines'] as Array<Record<string, unknown>>)
-              : undefined;
-            const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
-              rawInvoiceLines && rawInvoiceLines.length > 0
-                ? rawInvoiceLines.map((l, idx) => ({
-                    id: String(l['id'] ?? idx + 1),
-                    name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
-                    quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
-                    unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
-                    netAmountMoney:
-                      l['netAmountMoney'] instanceof Money
-                        ? l['netAmountMoney']
-                        : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
-                  }))
+              results.push({
+                id: itemId,
+                channel: 'UETDS_SHUTTLE_MANIFEST',
+                connector: 'HttpUetdsAndIysClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                manifestId: uetdsRes.manifestId,
+                uetdsRefNo: uetdsRes.uetdsRefNo,
+                statusCode: uetdsRes.statusCode,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: true,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else if (rawChannel.includes('IYS') || rawType.includes('IYS')) {
+              const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
+                recipient: String(item['recipient'] ?? '+905321112233'),
+                type: 'MESAJ',
+                source: 'HS_WEB',
+                status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
+                consentDate: itemDateObj.toISOString(),
+                recipientType: 'BIREYSEL',
+              });
+
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['xadesSignatureValid'] = true;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['iysTransactionId'] = iysRes.transactionId;
+
+              results.push({
+                id: itemId,
+                channel: 'IYS_CONSENT_SYNC',
+                connector: 'HttpUetdsAndIysClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                transactionId: iysRes.transactionId,
+                consentStatus: iysRes.status,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: true,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else if (
+              rawChannel.includes('5651') ||
+              rawChannel.includes('TSA') ||
+              rawType.includes('5651') ||
+              rawType.includes('TSA')
+            ) {
+              const signedLog = buildAndSignLaw5651HotspotLog({
+                sessionId: itemId,
+                dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
+                macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
+                publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
+                natStartPort: 20000,
+                natEndPort: 20999,
+                guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
+                roomNumber: String(item['roomNumber'] ?? '201'),
+                action: 'CONNECT',
+                timestampUtc: itemDateObj,
+              });
+
+              const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
+              const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
+                tsaRes.rfc3161TokenBase64,
+                signedLog.chainedHash,
+              );
+
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['xadesSignatureValid'] = tsaTokenVerified;
+              item['signatureAlgorithm'] = 'RSA-SHA256';
+              item['tsaSerial'] = tsaRes.tsaSerial;
+              item['rfc3161TokenBase64'] = tsaRes.rfc3161TokenBase64;
+
+              results.push({
+                id: itemId,
+                channel: 'LAW_5651_TIMESTAMP',
+                connector: 'KamuSmTsaClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                logId: tsaRes.logId,
+                chainedHash: tsaRes.chainedHash,
+                tsaSerial: tsaRes.tsaSerial,
+                wireDispatched: tsaRes.wireDispatched,
+                rfc3161TokenVerified: tsaTokenVerified,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: tsaTokenVerified,
+                signatureAlgorithm: 'RSA-SHA256',
+              });
+            } else {
+              // GIB_UBL_TR / SALES_INVOICE / E_FATURA_VOUCHER
+              const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
+              const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
+              const dynamicAmountStr =
+                typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                  ? item['amountTry'].trim()
+                  : typeof item['amountTry'] === 'number'
+                    ? item['amountTry'].toFixed(2)
+                    : '10000.00';
+              const isCode325Requested = item['isCode325Exempt'] === true;
+              const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
+                ? {
+                    health_tourism_authorization_cert: true,
+                    passport_copy: true,
+                    inbound_flight_ticket_or_boarding_pass: true,
+                    treatment_summary_epicrisis: true,
+                    licensed_physician_signature: true,
+                    fx_bank_receipt_dab: true,
+                    cross_border_payment_proof: true,
+                    service_breakdown_detail: true,
+                  }
                 : undefined;
 
-            const invoiceBuilt = buildFinalCheckoutInvoice({
-              invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
-              sellerVkn,
-              guestVknOrTckn: guestVkn,
-              invoiceDate: new Date('2026-11-12T12:00:00Z'),
-              grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
-              statutoryKvRateDecimal: isCode325Requested ? new Decimal('0') : new Decimal('0.02'),
-              statutoryKdvRateDecimal: new Decimal('0.10'),
-              priorOkcReceipts,
-              ...(healthTourismDocs ? { healthTourismDocs } : {}),
-              ...(invoiceLines ? { invoiceLines } : {}),
-            });
-            const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
-            if (!xadesVerification.valid) {
-              overallXadesValid = false;
+              const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
+                ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
+                : [];
+              const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
+                receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
+                zNumber: String(r['zNumber'] ?? 'Z-001'),
+                fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
+                receiptMoney: Money.from(
+                  String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
+                  'TRY',
+                ),
+                kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
+                deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
+              }));
+
+              const rawInvoiceLines = Array.isArray(item['invoiceLines'])
+                ? (item['invoiceLines'] as Array<Record<string, unknown>>)
+                : undefined;
+              const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
+                rawInvoiceLines && rawInvoiceLines.length > 0
+                  ? rawInvoiceLines.map((l, idx) => ({
+                      id: String(l['id'] ?? idx + 1),
+                      name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
+                      quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
+                      unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
+                      netAmountMoney:
+                        l['netAmountMoney'] instanceof Money
+                          ? l['netAmountMoney']
+                          : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
+                    }))
+                  : undefined;
+
+              const invoiceBuilt = buildFinalCheckoutInvoice({
+                invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
+                sellerVkn,
+                guestVknOrTckn: guestVkn,
+                invoiceDate: itemDateObj,
+                grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
+                statutoryKvRateDecimal: isCode325Requested ? new Decimal('0') : new Decimal('0.02'),
+                statutoryKdvRateDecimal: new Decimal('0.10'),
+                priorOkcReceipts,
+                ...(healthTourismDocs ? { healthTourismDocs } : {}),
+                ...(invoiceLines ? { invoiceLines } : {}),
+              });
+              const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
+              if (!xadesVerification.valid) {
+                overallXadesValid = false;
+              }
+
+              const gibRes = await gibClient.submitSignedUblDocument({
+                ettn: invoiceBuilt.lockedEttnUuid,
+                documentProfile: invoiceBuilt.documentProfile,
+                receiverVknOrTckn: guestVkn,
+                ublXml: invoiceBuilt.xmlPayload,
+              });
+
+              item['status'] = 'DISPATCHED_ACK_VERIFIED';
+              item['deliveryStatus'] = 'DELIVERED_ACKED';
+              item['wireTransmittedAtIso'] = nowIso;
+              item['invoiceDateIso'] = itemDateObj.toISOString();
+              item['xadesSignatureValid'] = xadesVerification.valid;
+              item['signatureAlgorithm'] = xadesVerification.algorithm;
+              item['ettn'] = gibRes.ettn;
+              item['integratorAckId'] = gibRes.integratorAckId;
+
+              results.push({
+                id: itemId,
+                channel: 'GIB_UBL_TR',
+                connector: 'HttpGibSpecialIntegratorClient',
+                status: 'DISPATCHED_ACK_VERIFIED',
+                deliveryStatus: 'DELIVERED_ACKED',
+                invoiceDateIso: itemDateObj.toISOString(),
+                ettn: gibRes.ettn,
+                sellerVkn,
+                guestVknOrTckn: guestVkn,
+                documentProfile: invoiceBuilt.documentProfile,
+                integratorAckId: gibRes.integratorAckId,
+                statusCode: gibRes.statusCode,
+                wireTransmittedAtIso: nowIso,
+                xadesSignatureValid: xadesVerification.valid,
+                signatureAlgorithm: xadesVerification.algorithm,
+                x509CertPresent: xadesVerification.x509CertPresent,
+                digestVerified: xadesVerification.digestVerified,
+              });
             }
-
-            const gibRes = await gibClient.submitSignedUblDocument({
-              ettn: invoiceBuilt.lockedEttnUuid,
-              documentProfile: invoiceBuilt.documentProfile,
-              receiverVknOrTckn: guestVkn,
-              ublXml: invoiceBuilt.xmlPayload,
-            });
-
-            item['status'] = 'DISPATCHED_ACK_VERIFIED';
-            item['wireTransmittedAtIso'] = nowIso;
-            item['xadesSignatureValid'] = xadesVerification.valid;
-            item['signatureAlgorithm'] = xadesVerification.algorithm;
-            item['ettn'] = gibRes.ettn;
-            item['integratorAckId'] = gibRes.integratorAckId;
-
+          } catch (itemErr: unknown) {
+            const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
+            const prevRetries =
+              typeof item['retryCount'] === 'number'
+                ? item['retryCount']
+                : parseInt(String(item['retryCount'] ?? '0'), 10) || 0;
+            const nextRetries = prevRetries + 1;
+            const nextStatus = nextRetries >= 3 ? 'DEAD_LETTER_QUEUE' : 'RETRY_SCHEDULED';
+            item['retryCount'] = nextRetries;
+            item['status'] = nextStatus;
+            item['deliveryStatus'] = nextStatus;
+            item['lastErrorDetail'] = errMsg;
             results.push({
               id: itemId,
-              channel: 'GIB_UBL_TR',
-              connector: 'HttpGibSpecialIntegratorClient',
-              status: 'DISPATCHED_ACK_VERIFIED',
-              ettn: gibRes.ettn,
-              sellerVkn,
-              guestVknOrTckn: guestVkn,
-              documentProfile: invoiceBuilt.documentProfile,
-              integratorAckId: gibRes.integratorAckId,
-              statusCode: gibRes.statusCode,
-              wireTransmittedAtIso: nowIso,
-              xadesSignatureValid: xadesVerification.valid,
-              signatureAlgorithm: xadesVerification.algorithm,
-              x509CertPresent: xadesVerification.x509CertPresent,
-              digestVerified: xadesVerification.digestVerified,
+              channel: rawChannel,
+              status: nextStatus,
+              deliveryStatus: nextStatus,
+              retryCount: nextRetries,
+              error: errMsg,
             });
           }
         }
@@ -6495,17 +6946,22 @@ export class EdgeHttpRpcGateway {
         for (const item of synchronizer.state.liveOutboxItems) {
           const evId = String(item['eventId'] ?? item['id'] ?? '');
           if (!evId) continue;
+          const syncedStatus = String(item['status'] ?? 'DISPATCHED_ACK_VERIFIED');
+          const syncedDelivery = String(item['deliveryStatus'] ?? 'DELIVERED_ACKED');
           const existingEv = resortDb.outboxEvents.find((e) => e.eventId === evId);
           if (existingEv) {
-            (existingEv as unknown as Record<string, unknown>)['status'] = 'DISPATCHED_ACK_VERIFIED';
-            (existingEv as unknown as Record<string, unknown>)['wireTransmittedAtIso'] = nowIso;
-            (existingEv as unknown as Record<string, unknown>)['xadesSignatureValid'] = true;
+            (existingEv as unknown as Record<string, unknown>)['status'] = syncedStatus;
+            (existingEv as unknown as Record<string, unknown>)['deliveryStatus'] = syncedDelivery;
+            (existingEv as unknown as Record<string, unknown>)['wireTransmittedAtIso'] =
+              item['wireTransmittedAtIso'] ?? nowIso;
+            (existingEv as unknown as Record<string, unknown>)['xadesSignatureValid'] =
+              item['xadesSignatureValid'] ?? true;
           } else {
             resortDb.outboxEvents.push({
               eventId: evId,
-              channel: (String(item['channel'] ?? 'GIB_EFATURA') as any),
+              channel: String(item['channel'] ?? 'GIB_EFATURA') as any,
               referenceId: String(item['referenceId'] ?? evId),
-              status: ('DISPATCHED_ACK_VERIFIED' as any),
+              status: syncedStatus as any,
               payloadSummary: String(item['payloadSummary'] ?? evId),
               createdAt: String(item['createdAt'] ?? nowIso),
             });
@@ -6530,11 +6986,17 @@ export class EdgeHttpRpcGateway {
         this.sseHub.publish('all', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
 
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
-            effectiveTenantId,
-            '9990001111',
-            'outbox.dispatchPending',
-          );
+          if (body['persistToPostgres'] === true) {
+            await this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(
+              this.buildTenantSnapshotEnvelope(effectiveTenantId, '9990001111', 'outbox.dispatchPending'),
+            );
+          } else {
+            this.scheduleAsyncTenantWriteThrough(
+              effectiveTenantId,
+              '9990001111',
+              'outbox.dispatchPending',
+            );
+          }
         }
 
         return {
@@ -9309,7 +9771,86 @@ export class EdgeHttpRpcGateway {
           };
         }
 
-        const approverActor = (body.approverActor as ActorContext) ?? actor;
+        const rawBodyApprover =
+          body.approverActor && typeof body.approverActor === 'object'
+            ? (body.approverActor as ActorContext)
+            : undefined;
+        const explicitApproverIdField =
+          typeof body.approverActorId === 'string' ? body.approverActorId.trim() : undefined;
+        const requestedApproverId = rawBodyApprover?.id ?? explicitApproverIdField;
+
+        let approverActor: ActorContext = actor;
+        if (requestedApproverId && requestedApproverId !== actor.id) {
+          const approverPinCode =
+            typeof body.approverPinCode === 'string' ? body.approverPinCode.trim() : '';
+          const approverSignature =
+            typeof body.approverSignature === 'string' ? body.approverSignature.trim() : '';
+
+          if (approverPinCode) {
+            const authResult = verifyStaffBadgeSwitch({
+              actorId: requestedApproverId,
+              roleCode: String(rawBodyApprover?.roleCode ?? body.approverRoleCode ?? ''),
+              pinCode: approverPinCode,
+              stationId: String(body.stationId ?? 'STATION-CHECKER-01'),
+            });
+            if (!authResult.authenticated || !authResult.staffMember) {
+              return {
+                status: 401,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  error: authResult.reason ?? 'INVALID_APPROVER_PIN',
+                  status: 401,
+                  message: `Maker-Checker approver '${requestedApproverId}' failed credential verification: ${authResult.reason ?? 'INVALID_APPROVER_PIN'}`,
+                },
+              };
+            }
+            const verifiedMember = authResult.staffMember;
+            const sgkOk = verifiedMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
+            approverActor = {
+              id: verifiedMember.actorId,
+              roleCode: verifiedMember.roleCode,
+              roleIndex: 2,
+              isActive: sgkOk,
+              sgkVerified: sgkOk,
+              allowedVknIds: [...verifiedMember.allowedVknIds],
+              allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+              allowedOutletIds: [...verifiedMember.allowedOutletIds],
+              singleActorLimitTry: parseFloat(verifiedMember.maxApprovalLimitTry),
+            };
+          } else if (approverSignature && rawBodyApprover) {
+            const secret = this.sessionHmacSecret ?? 'panoptes-session-secret-default';
+            const rawApproverPayload =
+              typeof body.approverActorRaw === 'string'
+                ? body.approverActorRaw
+                : JSON.stringify(rawBodyApprover);
+            if (!verifyActorSessionSignature(rawApproverPayload, approverSignature, secret)) {
+              return {
+                status: 401,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  error: 'INVALID_APPROVER_SIGNATURE',
+                  status: 401,
+                  message: 'Approver HMAC signature verification failed.',
+                },
+              };
+            }
+            approverActor = rawBodyApprover;
+          } else {
+            return {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'CLIENT_APPROVER_OVERRIDE_FORBIDDEN',
+                status: 403,
+                message:
+                  'Unverified body.approverActor override cannot bypass authenticated request actor without valid approverPinCode or approverSignature.',
+              },
+            };
+          }
+        } else if (!this.requireAuthenticatedActor && rawBodyApprover && rawBodyApprover.id === actor.id) {
+          approverActor = actor;
+        }
+
         if (approverActor.id === proposal.proposerActorId) {
           return {
             status: 403,

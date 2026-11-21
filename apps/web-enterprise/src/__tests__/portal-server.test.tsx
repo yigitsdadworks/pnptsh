@@ -22,6 +22,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { h, Fragment, type VNode, type FC, queryByTestId, renderToHtml } from '@panoptesh/ui';
 import { SCREEN_CATALOGUE, REPORT_CATALOGUE } from '@panoptesh/contracts';
+import { EdgeHttpRpcGateway } from '@panoptesh/edge-api-server';
 import {
   resolveDedicatedScreenVNode,
   resolveScreenToRpc,
@@ -873,6 +874,107 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(res.status).toBe(404);
       const data = (await res.json()) as Record<string, unknown>;
       expect(data.error).toBe('NOT_FOUND');
+    });
+
+    it('SPOT 9: requires badge PIN (401 MISSING_BADGE_PIN), rotates & revokes old session cookie on switch, and omits hardcoded PINs in UI runtime', async () => {
+      // 1. Omitting pinCode returns 401 MISSING_BADGE_PIN instead of defaulting to '1234'
+      const missingPinRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+        }),
+      });
+      expect(missingPinRes.status).toBe(401);
+      expect(((await missingPinRes.json()) as Record<string, unknown>).error).toBe(
+        'MISSING_BADGE_PIN',
+      );
+
+      // 2. Session fixation prevention: authenticate as Cashier, then rotate badge to Night Auditor
+      const login1 = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+          pinCode: '1234',
+        }),
+      });
+      expect(login1.status).toBe(200);
+      const cookie1 = (login1.headers.get('set-cookie') ?? '').split(';')[0]!;
+      expect(cookie1).toContain('panoptesh_session=');
+
+      const login2 = await fetch(`${baseUrl}/api/session/switch-badge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie1,
+        },
+        body: JSON.stringify({
+          actorId: 'ACTOR-NIGHT-AUDITOR-01',
+          roleCode: 'NIGHT_AUDITOR',
+          pinCode: '2026',
+        }),
+      });
+      expect(login2.status).toBe(200);
+      const cookie2 = (login2.headers.get('set-cookie') ?? '').split(';')[0]!;
+      expect(cookie2).toContain('panoptesh_session=');
+      expect(cookie2).not.toBe(cookie1);
+
+      // Replaying old rotated session cookie1 must fail with 401
+      const replayRes = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie1,
+        },
+        body: JSON.stringify({ screenCode: 'PMS-01', actionType: 'QUERY', payload: {} }),
+      });
+      expect(replayRes.status).toBe(401);
+
+      // New rotated session cookie2 succeeds
+      const activeRes = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie2,
+        },
+        body: JSON.stringify({ screenCode: 'PMS-01', actionType: 'QUERY', payload: {} }),
+      });
+      expect(activeRes.status).toBe(200);
+
+      // 3. Portal HTML/JS runtime contains zero hardcoded operator PIN defaults
+      const portalHtmlRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+      expect(portalHtmlRes.status).toBe(200);
+      const portalHtml = await portalHtmlRes.text();
+      expect(portalHtml).not.toContain('defaultPin');
+      expect(portalHtml).not.toContain('id="panoptesh-badge-pin-input" data-testid="badge-pin-input" value="1234"');
+
+      // 4. Strict portal gateway proxy never injects ACTOR-GM-PORTAL-01 for unauthenticated or unknown callers
+      const strictGateway = new EdgeHttpRpcGateway({ requireAuthenticatedActor: true });
+      const strictPortal = createPanopteshPortalServer({ gateway: strictGateway });
+      await new Promise<void>((resolve) => strictPortal.listen(0, '127.0.0.1', () => resolve()));
+      const strictPort = (strictPortal.address() as AddressInfo).port;
+      const strictUrl = `http://127.0.0.1:${strictPort}`;
+      try {
+        const unauthScreenRes = await fetch(`${strictUrl}/api/screen-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ screenCode: 'PMS-01', actionType: 'QUERY', payload: {} }),
+        });
+        expect(unauthScreenRes.status).toBe(401);
+
+        const unauthPmsRes = await fetch(`${strictUrl}/api/pms/tape-chart-grid`);
+        expect(unauthPmsRes.status).toBe(401);
+
+        const unknownHeaderRes = await fetch(`${strictUrl}/api/hardware/daemon-status`, {
+          headers: { 'x-panoptesh-actor-id': 'UNKNOWN-SPOOF-GM-99' },
+        });
+        expect(unknownHeaderRes.status).toBe(401);
+      } finally {
+        await new Promise<void>((resolve) => strictPortal.close(() => resolve()));
+      }
     });
   });
 });

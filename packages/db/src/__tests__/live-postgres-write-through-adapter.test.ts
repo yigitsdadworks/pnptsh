@@ -218,6 +218,14 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(loaded?.reservations).toHaveLength(2);
       expect(loaded?.stays).toHaveLength(1);
       expect(loaded?.kdsTickets).toHaveLength(1);
+
+      // Re-persisting an updated snapshot with stays cleared reconciles panoptesh_runtime.relational_stays
+      adapter.persistTenantSnapshotToPostgres({
+        ...createSampleEnvelope(2),
+        stays: [],
+      });
+      const countsAfterShrink = adapter.queryRelationalTableCountsFromPostgres(TEST_TENANT_ID);
+      expect(countsAfterShrink.stays).toBe(0);
     });
 
     it('populates normalized relational tables non-blockingly via persistTenantSnapshotToPostgresAsync and cascades on clear', async () => {
@@ -423,6 +431,19 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       }
       expect(stayOverlapErr).toBeDefined();
       expect(mapPostgresErrorToHttpStatus(stayOverlapErr).status).toBe(409);
+
+      // Synchronous psql path must also preserve PG stderr/SQLSTATE 23P01 -> HTTP 409 (never masked by EPIPE)
+      let syncStayOverlapErr: unknown;
+      try {
+        adapter.persistTenantSnapshotToPostgres({
+          ...overlappingStaysEnvelope,
+          tenantId: `${tenantId}-sync`,
+        });
+      } catch (err) {
+        syncStayOverlapErr = err;
+      }
+      expect(syncStayOverlapErr).toBeDefined();
+      expect(mapPostgresErrorToHttpStatus(syncStayOverlapErr).status).toBe(409);
 
       // Overlapping BOOKED spa appointments on same cabin CAB-A must trigger 23P01 -> HTTP 409
       const overlappingSpaEnvelope: RuntimeTenantSnapshotEnvelope = {

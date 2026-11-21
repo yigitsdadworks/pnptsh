@@ -61,6 +61,7 @@ import {
 } from '@panoptesh/ui';
 import {
   EdgeHttpRpcGateway,
+  type EdgeGatewayOptions,
   DOMAIN_ROUTER_REGISTRY,
   getRouterStateSynchronizer,
   OfflineDowntimePackEngine,
@@ -174,6 +175,18 @@ export const DEFAULT_PORTAL_ACTOR: ActorContext = {
   singleActorLimitTry: parseFloat(
     StaffIamAuthenticator.getStaffDirectoryMember('ACTOR-GM-PORTAL-01')?.maxApprovalLimitTry ?? '1000000.00',
   ),
+};
+
+export const PORTAL_GUEST_READ_ONLY_ACTOR: ActorContext = {
+  id: 'GUEST-UNAUTHENTICATED',
+  roleCode: 'GUEST_READ_ONLY',
+  roleIndex: 0,
+  isActive: false,
+  sgkVerified: false,
+  allowedVknIds: [],
+  allowedBlockIds: [],
+  allowedOutletIds: [],
+  singleActorLimitTry: 0,
 };
 
 // ============================================================================
@@ -2554,10 +2567,12 @@ export function parseActiveSessionFromCookie(
   cookieHeader?: string,
   sessionActors?: ReadonlyMap<string, ActorContext>,
   fallbackActor: ActorContext = DEFAULT_PORTAL_ACTOR,
+  revokedSessionIds?: ReadonlySet<string>,
 ): {
   actor: ActorContext;
   sessionId?: string | undefined;
   sessionSignatureVerified: boolean;
+  invalidOrRevokedSession?: boolean | undefined;
 } {
   void StaffIamAuthenticator;
   const cookies: Record<string, string> = {};
@@ -2581,25 +2596,33 @@ export function parseActiveSessionFromCookie(
   }
 
   const normalizedId = rawSessionToken.replace(/^panoptesh_session=/, '');
+  if (revokedSessionIds?.has(normalizedId) || revokedSessionIds?.has(rawSessionToken)) {
+    return {
+      actor: PORTAL_GUEST_READ_ONLY_ACTOR,
+      sessionId: normalizedId,
+      sessionSignatureVerified: false,
+      invalidOrRevokedSession: true,
+    };
+  }
   const sigVerification = verifySignedSessionToken(normalizedId);
 
   if (sigVerification.valid && sigVerification.payload) {
     const payload = sigVerification.payload;
     const cachedActor =
       sessionActors?.get(normalizedId) ?? sessionActors?.get(rawSessionToken);
-    const resolvedActorId = String(payload['actorId'] ?? cachedActor?.id ?? fallbackActor.id);
+    const resolvedActorId = String(payload['actorId'] ?? cachedActor?.id ?? PORTAL_GUEST_READ_ONLY_ACTOR.id);
     const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(resolvedActorId);
     const sgkVerified = dirMember
       ? dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
-      : (cachedActor?.sgkVerified ?? true);
+      : (cachedActor?.sgkVerified ?? false);
     const singleActorLimitTry = dirMember
       ? parseFloat(dirMember.maxApprovalLimitTry)
       : typeof payload['maxApprovalLimitTry'] === 'string'
         ? parseFloat(payload['maxApprovalLimitTry'])
-        : (cachedActor?.singleActorLimitTry ?? 50000);
+        : (cachedActor?.singleActorLimitTry ?? 0);
     const verifiedActor: ActorContext = {
       id: resolvedActorId,
-      roleCode: String(payload['roleCode'] ?? cachedActor?.roleCode ?? fallbackActor.roleCode),
+      roleCode: String(payload['roleCode'] ?? cachedActor?.roleCode ?? 'GUEST_READ_ONLY'),
       roleIndex: cachedActor?.roleIndex ?? 20,
       isActive: sgkVerified,
       sgkVerified,
@@ -2609,7 +2632,7 @@ export function parseActiveSessionFromCookie(
           ? [...cachedActor.allowedVknIds]
           : dirMember
             ? [...dirMember.allowedVknIds]
-            : [...fallbackActor.allowedVknIds],
+            : [],
       allowedBlockIds: cachedActor?.allowedBlockIds
         ? [...cachedActor.allowedBlockIds]
         : ['BLOCK-A1', 'BLOCK-B2'],
@@ -2617,7 +2640,7 @@ export function parseActiveSessionFromCookie(
         ? [...cachedActor.allowedOutletIds]
         : dirMember
           ? [...dirMember.allowedOutletIds]
-          : ['OUTLET-MAIN-REST'],
+          : [],
       singleActorLimitTry,
     };
     return {
@@ -2645,9 +2668,10 @@ export function parseActiveSessionFromCookie(
   }
 
   return {
-    actor: fallbackActor,
+    actor: PORTAL_GUEST_READ_ONLY_ACTOR,
     sessionId: normalizedId,
     sessionSignatureVerified: false,
+    invalidOrRevokedSession: true,
   };
 }
 
@@ -2705,6 +2729,7 @@ function parseMoneyAmountSafe(rawVal: unknown): Money {
 export interface PanopteshPortalServerOptions {
   readonly gateway?: EdgeHttpRpcGateway;
   readonly defaultActor?: ActorContext;
+  readonly hardwareDaemons?: EdgeGatewayOptions['hardwareDaemons'];
 }
 
 export type PanopteshPortalServer = http.Server & {
@@ -2843,8 +2868,13 @@ self.addEventListener('fetch', (event) => {
 export function createPanopteshPortalServer(
   options: PanopteshPortalServerOptions = {},
 ): PanopteshPortalServer {
-  const gateway = options.gateway ?? new EdgeHttpRpcGateway();
+  const gateway =
+    options.gateway ??
+    new EdgeHttpRpcGateway(
+      options.hardwareDaemons ? { hardwareDaemons: options.hardwareDaemons } : undefined,
+    );
   const sessionActors = new Map<string, ActorContext>();
+  const revokedSessionIds = new Set<string>();
   const defaultActor = options.defaultActor ?? DEFAULT_PORTAL_ACTOR;
   let wsSeqCounter = 1;
 
@@ -3698,17 +3728,33 @@ export function createPanopteshPortalServer(
     actor: ActorContext;
     sessionId?: string | undefined;
     sessionSignatureVerified?: boolean | undefined;
+    isAuthenticatedSession?: boolean | undefined;
+    hasExplicitActor?: boolean | undefined;
+    unknownStaffActor?: boolean | undefined;
+    invalidOrRevokedSession?: boolean | undefined;
   } {
     const cookieResult = parseActiveSessionFromCookie(
       req.headers.cookie,
       sessionActors,
       defaultActor,
+      revokedSessionIds,
     );
+    if (cookieResult.invalidOrRevokedSession) {
+      return {
+        ...cookieResult,
+        isAuthenticatedSession: false,
+        hasExplicitActor: true,
+      };
+    }
     if (
       cookieResult.sessionSignatureVerified ||
       (cookieResult.sessionId && sessionActors.has(cookieResult.sessionId))
     ) {
-      return cookieResult;
+      return {
+        ...cookieResult,
+        isAuthenticatedSession: true,
+        hasExplicitActor: true,
+      };
     }
 
     const authHeader = req.headers.authorization;
@@ -3718,9 +3764,21 @@ export function createPanopteshPortalServer(
         `panoptesh_session=${bearerToken}`,
         sessionActors,
         defaultActor,
+        revokedSessionIds,
       );
+      if (bearerResult.invalidOrRevokedSession) {
+        return {
+          ...bearerResult,
+          isAuthenticatedSession: false,
+          hasExplicitActor: true,
+        };
+      }
       if (bearerResult.sessionSignatureVerified) {
-        return bearerResult;
+        return {
+          ...bearerResult,
+          isAuthenticatedSession: true,
+          hasExplicitActor: true,
+        };
       }
     }
 
@@ -3728,37 +3786,120 @@ export function createPanopteshPortalServer(
       (req.headers['x-actor-id'] as string | undefined) ??
       (req.headers['x-panoptesh-actor-id'] as string | undefined);
     if (typeof headerActorId === 'string' && headerActorId.trim()) {
-      const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(headerActorId.trim());
+      const trimmedActorId = headerActorId.trim();
+      const dirMember = StaffIamAuthenticator.getStaffDirectoryMember(trimmedActorId);
       const requestedRole =
         (req.headers['x-role-code'] as string | undefined) ??
         (req.headers['x-panoptesh-role-code'] as string | undefined);
+
+      if (!dirMember) {
+        // Never escalate unknown x-panoptesh-actor-id / x-actor-id to GENERAL_MANAGER or 5 VKNs!
+        return {
+          actor: {
+            ...PORTAL_GUEST_READ_ONLY_ACTOR,
+            id: trimmedActorId,
+            roleCode: requestedRole ?? 'GUEST_READ_ONLY',
+          },
+          sessionSignatureVerified: false,
+          isAuthenticatedSession: false,
+          hasExplicitActor: true,
+          unknownStaffActor: true,
+        };
+      }
+
       const headerRoleCode =
-        dirMember && requestedRole && !isRoleCodeCompatibleWithMember(dirMember, requestedRole)
+        requestedRole && !isRoleCodeCompatibleWithMember(dirMember, requestedRole)
           ? dirMember.roleCode
-          : (requestedRole ?? dirMember?.roleCode ?? defaultActor.roleCode);
-      const sgkVerified = dirMember
-        ? dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
-        : defaultActor.sgkVerified;
-      const singleActorLimitTry = dirMember
-        ? parseFloat(dirMember.maxApprovalLimitTry)
-        : 50000;
+          : (requestedRole ?? dirMember.roleCode);
+      const sgkVerified = dirMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
+      const singleActorLimitTry = parseFloat(dirMember.maxApprovalLimitTry);
       return {
         actor: {
           ...defaultActor,
-          id: headerActorId.trim(),
+          id: trimmedActorId,
           roleCode: headerRoleCode,
           isActive: sgkVerified,
           sgkVerified,
-          allowedVknIds: dirMember
-            ? [...dirMember.allowedVknIds]
-            : [...defaultActor.allowedVknIds],
+          allowedVknIds: [...dirMember.allowedVknIds],
+          allowedOutletIds: [...dirMember.allowedOutletIds],
           singleActorLimitTry,
         },
         sessionSignatureVerified: false,
+        isAuthenticatedSession: false,
+        hasExplicitActor: true,
       };
     }
 
-    return cookieResult;
+    const hasExplicitContextHeader = Boolean(req.headers['x-actor-context']);
+    return {
+      ...cookieResult,
+      isAuthenticatedSession: false,
+      hasExplicitActor: hasExplicitContextHeader,
+    };
+  }
+
+  function buildPortalGatewayProxyContext(req: IncomingMessage): {
+    reqActor: ActorContext;
+    headers: Record<string, string | undefined>;
+    shouldAttachBodyActor: boolean;
+    errorStatus?: number;
+    errorBody?: Record<string, unknown>;
+  } {
+    const resolved = resolveRequestActor(req);
+    const reqActor = resolved.actor;
+    const requireAuth =
+      gateway.requireAuthenticatedActor ||
+      req.headers['x-require-auth'] === 'true' ||
+      req.headers['X-Require-Auth'] === 'true';
+
+    if (resolved.invalidOrRevokedSession) {
+      return {
+        reqActor,
+        headers: {},
+        shouldAttachBodyActor: false,
+        errorStatus: 401,
+        errorBody: {
+          error: 'INVALID_OR_REVOKED_SESSION',
+          status: 401,
+          message: 'Session cookie is invalid, tampered, or revoked after badge rotation.',
+        },
+      };
+    }
+
+    if (resolved.unknownStaffActor && requireAuth) {
+      return {
+        reqActor,
+        headers: {},
+        shouldAttachBodyActor: false,
+        errorStatus: 401,
+        errorBody: {
+          error: 'UNKNOWN_STAFF_ACTOR_ID',
+          status: 401,
+          message: `Unknown staff actor '${reqActor.id}' rejected.`,
+        },
+      };
+    }
+
+    const incomingHeaders: Record<string, string | undefined> = {
+      ...(req.headers as Record<string, string | undefined>),
+    };
+    const hasCallerSessionOrActor =
+      Boolean(resolved.isAuthenticatedSession) || Boolean(resolved.hasExplicitActor);
+    const callerProvidedActorContext = Boolean(incomingHeaders['x-actor-context']);
+
+    if (hasCallerSessionOrActor && !callerProvidedActorContext) {
+      incomingHeaders['x-panoptesh-actor-id'] = reqActor.id;
+      incomingHeaders['x-panoptesh-role-code'] = reqActor.roleCode;
+      incomingHeaders['x-panoptesh-sgk-verified'] = String(reqActor.sgkVerified);
+      incomingHeaders['x-panoptesh-allowed-vkns'] = (reqActor.allowedVknIds ?? []).join(',');
+    }
+
+    const shouldAttachBodyActor = !requireAuth && !callerProvidedActorContext;
+    return {
+      reqActor,
+      headers: incomingHeaders,
+      shouldAttachBodyActor,
+    };
   }
 
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -4092,7 +4233,20 @@ export function createPanopteshPortalServer(
           (typeof roleCode === 'string' && roleCode.trim()) || 'FRONT_DESK_AGENT';
         const resolvedStationId =
           (typeof stationId === 'string' && stationId.trim()) || 'STATION-FO-TERMINAL-01';
-        const resolvedPinCode = typeof pinCode === 'string' ? pinCode : '1234';
+        const resolvedPinCode = typeof pinCode === 'string' ? pinCode.trim() : '';
+        if (!resolvedPinCode) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              authenticated: false,
+              switched: false,
+              error: 'MISSING_BADGE_PIN',
+              message: 'Operator PIN is required to switch workstation badge session.',
+            }),
+          );
+          return;
+        }
 
         // 1. SGK Pre-Shift Employment Gate
         if (sgkVerified === false) {
@@ -4177,20 +4331,27 @@ export function createPanopteshPortalServer(
 
         const callerCookies = parseCookies(req.headers.cookie);
         const signedTokenFull =
-          authResult.sessionToken ?? `panoptesh_session=sess_${Date.now()}`;
+          authResult.sessionToken ?? `panoptesh_session=sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const signedCookieValue = signedTokenFull.replace(/^panoptesh_session=/, '');
         const tokenVerification = verifySignedSessionToken(signedTokenFull);
         const existingSessionId = callerCookies['panoptesh_session'];
-        const sessionId = signedCookieValue || existingSessionId || `sess_${Date.now()}`;
+        const sessionId = signedCookieValue;
+
+        // Rotate session token: delete and revoke old cookie so session fixation/replay fails
+        if (existingSessionId && existingSessionId !== sessionId) {
+          const oldNormalized = existingSessionId.replace(/^panoptesh_session=/, '');
+          sessionActors.delete(existingSessionId);
+          sessionActors.delete(oldNormalized);
+          sessionActors.delete(`panoptesh_session=${oldNormalized}`);
+          revokedSessionIds.add(oldNormalized);
+          revokedSessionIds.add(existingSessionId);
+          gateway.revokeSessionToken(existingSessionId);
+        }
 
         sessionActors.set(sessionId, activeActor);
         sessionActors.set(signedTokenFull, activeActor);
         gateway.sessionStore.set(sessionId, activeActor);
         gateway.sessionStore.set(signedTokenFull, activeActor);
-        if (existingSessionId) {
-          sessionActors.set(existingSessionId, activeActor);
-          gateway.sessionStore.set(existingSessionId, activeActor);
-        }
         const elapsedMs = parseInt((performance.now() - startMs).toFixed(0), 10);
 
         gateway.sseHub.publish('terminal-session-events', 'TERMINAL_BADGE_SWITCHED', {
@@ -4236,7 +4397,12 @@ export function createPanopteshPortalServer(
         (pathname === '/api/screen-action' || pathname === '/screen-action') &&
         req.method === 'POST'
       ) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const rawScreenCode = (body?.screenCode as string | undefined)?.trim();
         if (!rawScreenCode) {
@@ -4268,11 +4434,12 @@ export function createPanopteshPortalServer(
           method: 'POST',
           path: `/trpc/${router}.${procedure}`,
           headers: {
+            ...proxyCtx.headers,
             'content-type': 'application/json',
             ...(idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {}),
           },
           body: {
-            actor: reqActor,
+            ...(proxyCtx.shouldAttachBodyActor ? { actor: proxyCtx.reqActor } : {}),
             callType: actionType,
             idempotencyKey,
             input: payload,
@@ -4373,7 +4540,12 @@ export function createPanopteshPortalServer(
 
       // 7. API Workflows (/api/workflows/* or /workflows/*)
       if (pathname.startsWith('/api/workflows/') || pathname.startsWith('/workflows/')) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
         const workflowSubpath = pathname.startsWith('/api/workflows/')
           ? pathname.slice('/api/workflows/'.length)
           : pathname.slice('/workflows/'.length);
@@ -4381,13 +4553,16 @@ export function createPanopteshPortalServer(
         const body = await parseRequestBody(req);
         const enrichedBody =
           typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            ? {
+                ...(proxyCtx.shouldAttachBodyActor ? { actor: proxyCtx.reqActor } : {}),
+                ...(body as Record<string, unknown>),
+              }
             : body;
 
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/workflows/${workflowSubpath}`,
-          headers: req.headers as Record<string, string | undefined>,
+          headers: proxyCtx.headers,
           body: enrichedBody,
         });
 
@@ -4401,7 +4576,12 @@ export function createPanopteshPortalServer(
 
       // 8. tRPC RPC Dispatcher (/api/trpc/* or /trpc/*)
       if (pathname.startsWith('/api/trpc/') || pathname.startsWith('/trpc/')) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
         const trpcSubpath = pathname.startsWith('/api/trpc/')
           ? pathname.slice('/api/trpc/'.length)
           : pathname.slice('/trpc/'.length);
@@ -4409,13 +4589,16 @@ export function createPanopteshPortalServer(
         const body = await parseRequestBody(req);
         const enrichedBody =
           typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            ? {
+                ...(proxyCtx.shouldAttachBodyActor ? { actor: proxyCtx.reqActor } : {}),
+                ...(body as Record<string, unknown>),
+              }
             : body;
 
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/trpc/${trpcSubpath}`,
-          headers: req.headers as Record<string, string | undefined>,
+          headers: proxyCtx.headers,
           body: enrichedBody,
         });
 
@@ -4741,7 +4924,13 @@ export function createPanopteshPortalServer(
 
       // 8C. Narven Thermal Town Seeder & 24h Operational Day Simulation (/api/simulation/* or /simulation/*)
       if (pathname.startsWith('/api/simulation/') || pathname.startsWith('/simulation/')) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
         const simSubpath = pathname.startsWith('/api/simulation/')
           ? pathname.slice('/api/simulation/'.length)
           : pathname.slice('/simulation/'.length);
@@ -4750,13 +4939,7 @@ export function createPanopteshPortalServer(
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/simulation/${simSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: {
-            ...(req.headers as Record<string, string | undefined>),
-            'x-panoptesh-actor-id': reqActor.id,
-            'x-panoptesh-role-code': reqActor.roleCode,
-            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
-            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
-          },
+          headers: proxyCtx.headers,
           body,
         });
 
@@ -4787,7 +4970,13 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/api/v1/persistence/') ||
         pathname.startsWith('/persistence/')
       ) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
         const persistSubpath = pathname.startsWith('/api/v1/persistence/')
           ? pathname.slice('/api/v1/persistence/'.length)
           : pathname.startsWith('/api/persistence/')
@@ -4798,13 +4987,7 @@ export function createPanopteshPortalServer(
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/persistence/${persistSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: {
-            ...(req.headers as Record<string, string | undefined>),
-            'x-panoptesh-actor-id': reqActor.id,
-            'x-panoptesh-role-code': reqActor.roleCode,
-            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
-            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
-          },
+          headers: proxyCtx.headers,
           body,
         });
 
@@ -4840,7 +5023,13 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/api/v1/cutover/') ||
         pathname.startsWith('/cutover/')
       ) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
         const isCutoverRoute =
           pathname.startsWith('/api/cutover/') ||
           pathname.startsWith('/api/v1/cutover/') ||
@@ -4857,13 +5046,7 @@ export function createPanopteshPortalServer(
         const gwRes = await gateway.handleRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/v1/${routeDomain}/${subPath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: {
-            ...(req.headers as Record<string, string | undefined>),
-            'x-panoptesh-actor-id': reqActor.id,
-            'x-panoptesh-role-code': reqActor.roleCode,
-            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
-            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
-          },
+          headers: proxyCtx.headers,
           body,
         });
 
@@ -4963,7 +5146,13 @@ export function createPanopteshPortalServer(
         void computeIso14443Crc32;
         void PciTokenizationVault;
 
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
         const outboxSubpath = pathname.startsWith('/api/v1/outbox/')
           ? pathname.slice('/api/v1/outbox/'.length)
           : pathname.startsWith('/api/outbox/')
@@ -4973,19 +5162,16 @@ export function createPanopteshPortalServer(
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
         const enrichedBody =
           typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            ? {
+                ...(proxyCtx.shouldAttachBodyActor ? { actor: reqActor } : {}),
+                ...(body as Record<string, unknown>),
+              }
             : body;
 
         const gwRes = await gateway.handleRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/outbox/${outboxSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: {
-            ...(req.headers as Record<string, string | undefined>),
-            'x-panoptesh-actor-id': reqActor.id,
-            'x-panoptesh-role-code': reqActor.roleCode,
-            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
-            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
-          },
+          headers: proxyCtx.headers,
           body: enrichedBody,
         });
 
@@ -5015,7 +5201,13 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/api/v1/pms/') ||
         pathname.startsWith('/pms/')
       ) {
-        const { actor: reqActor } = resolveRequestActor(req);
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const reqActor = proxyCtx.reqActor;
         const pmsSubpath = pathname.startsWith('/api/v1/pms/')
           ? pathname.slice('/api/v1/pms/'.length)
           : pathname.startsWith('/api/pms/')
@@ -5025,19 +5217,16 @@ export function createPanopteshPortalServer(
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
         const enrichedBody =
           typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
+            ? {
+                ...(proxyCtx.shouldAttachBodyActor ? { actor: reqActor } : {}),
+                ...(body as Record<string, unknown>),
+              }
             : body;
 
         let gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'POST',
           path: `/api/pms/${pmsSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: {
-            ...(req.headers as Record<string, string | undefined>),
-            'x-panoptesh-actor-id': reqActor.id,
-            'x-panoptesh-role-code': reqActor.roleCode,
-            'x-panoptesh-sgk-verified': String(reqActor.sgkVerified),
-            'x-panoptesh-allowed-vkns': (reqActor.allowedVknIds ?? []).join(','),
-          },
+          headers: proxyCtx.headers,
           body: enrichedBody,
         });
 
@@ -5472,21 +5661,31 @@ export function createPanopteshPortalServer(
 
       // 8G. Statutory PDF Invoice / Audit Pack Download & Document Generator (/documents/*, /api/documents/*)
       if (pathname.startsWith('/documents/') || pathname.startsWith('/api/documents/')) {
+        const proxyCtx = buildPortalGatewayProxyContext(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
         const docSubpath = pathname.startsWith('/api/documents/')
           ? pathname.slice('/api/documents/'.length)
           : pathname.slice('/documents/'.length);
 
-        const { actor: reqActor } = resolveRequestActor(req);
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
         const enrichedBody =
           typeof body === 'object' && body !== null
-            ? { actor: reqActor, ...(body as Record<string, unknown>) }
-            : { actor: reqActor };
+            ? {
+                ...(proxyCtx.shouldAttachBodyActor ? { actor: proxyCtx.reqActor } : {}),
+                ...(body as Record<string, unknown>),
+              }
+            : proxyCtx.shouldAttachBodyActor
+              ? { actor: proxyCtx.reqActor }
+              : undefined;
 
         const gwRes = await gateway.handleRpcRequest({
           method: (req.method as 'GET' | 'POST') ?? 'GET',
           path: `/documents/${docSubpath}${parsedUrl.search ? parsedUrl.search : ''}`,
-          headers: req.headers as Record<string, string | undefined>,
+          headers: proxyCtx.headers,
           body: enrichedBody,
         });
 

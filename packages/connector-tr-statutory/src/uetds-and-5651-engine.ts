@@ -689,6 +689,39 @@ export function encodeRfc3161TimeStampReqDer(sha256HashHex: string): Buffer {
   return wrapDerSequence(tsqBody);
 }
 
+export class KamuSmTsaError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`[${code}] ${message}`);
+    this.code = code;
+    this.name = 'KamuSmTsaError';
+  }
+}
+
+function wrapDerTag(tag: number, body: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([tag]), encodeDerLength(body.length), body]);
+}
+
+function wrapDerSet(body: Buffer): Buffer {
+  return wrapDerTag(0x31, body);
+}
+
+function wrapDerExplicitContext0(body: Buffer): Buffer {
+  return wrapDerTag(0xa0, body);
+}
+
+const OID_SHA256_BYTES = Buffer.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]);
+const OID_SHA256_WITH_RSA_BYTES = Buffer.from([
+  0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b,
+]);
+const OID_CMS_SIGNED_DATA_BYTES = Buffer.from([
+  0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02,
+]);
+const OID_TST_INFO_BYTES = Buffer.from([
+  0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04,
+]);
+const OID_TSA_POLICY_BYTES = Buffer.from([0x06, 0x05, 0x2b, 0x06, 0x01, 0x04, 0x01]);
+
 function readDerElementAt(
   buf: Buffer,
   offset: number,
@@ -714,10 +747,136 @@ function readDerElementAt(
 }
 
 /**
- * Cryptographically verifies an RFC 3161 `TimeStampResp` ASN.1 DER token produced by `KamuSmTsaClient`:
- * - Validates outer ASN.1 DER `SEQUENCE` structure and `status = 0 (granted)`
- * - Verifies embedded `TimeStampReq` (`TSTInfo` messageImprint) matches `expectedSha256Hex`
- * - Verifies RSA-2048 (`RSA-SHA256`) signature over the `TimeStampReq` DER payload
+ * Extracts the 32-byte SHA-256 `hashedMessage` from an RFC 3161 `TimeStampReq` DER buffer.
+ */
+export function extractSha256DigestFromTimeStampReqDer(tsqDer: Buffer): Buffer | null {
+  try {
+    const outer = readDerElementAt(tsqDer, 0);
+    if (!outer || outer.tag !== 0x30 || outer.totalLen !== tsqDer.length) return null;
+    let cursor = outer.headerLen;
+    const versionEl = readDerElementAt(tsqDer, cursor);
+    if (!versionEl || versionEl.tag !== 0x02) return null;
+    cursor += versionEl.totalLen;
+    const msgImprintEl = readDerElementAt(tsqDer, cursor);
+    if (!msgImprintEl || msgImprintEl.tag !== 0x30) return null;
+    let miCursor = cursor + msgImprintEl.headerLen;
+    const algEl = readDerElementAt(tsqDer, miCursor);
+    if (!algEl || algEl.tag !== 0x30) return null;
+    miCursor += algEl.totalLen;
+    const hashOctetEl = readDerElementAt(tsqDer, miCursor);
+    if (!hashOctetEl || hashOctetEl.tag !== 0x04 || hashOctetEl.contentLen !== 32) return null;
+    return tsqDer.subarray(miCursor + hashOctetEl.headerLen, miCursor + hashOctetEl.totalLen);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Encodes an RFC 3161 `TimeStampResp` wrapping CMS `ContentInfo` (`1.2.840.113549.1.7.2` `SignedData`),
+ * encapsulated `id-ct-TSTInfo` (`1.2.840.113549.1.9.16.1.4`) with `messageImprint`, and RSA-2048 `SignerInfo`.
+ */
+export function buildRfc3161TimeStampRespCmsDer(params: {
+  readonly sha256HashHex: string;
+  readonly genTime?: Date | undefined;
+  readonly serialBytes?: Buffer | undefined;
+}): Buffer {
+  const cleanedHex = params.sha256HashHex.trim();
+  const digestBuffer = /^[0-9a-fA-F]{64}$/.test(cleanedHex)
+    ? Buffer.from(cleanedHex, 'hex')
+    : crypto.createHash('sha256').update(cleanedHex, 'utf8').digest();
+
+  const sha256AlgIdDer = wrapDerSequence(Buffer.concat([OID_SHA256_BYTES, Buffer.from([0x05, 0x00])]));
+  const sha256WithRsaAlgIdDer = wrapDerSequence(
+    Buffer.concat([OID_SHA256_WITH_RSA_BYTES, Buffer.from([0x05, 0x00])]),
+  );
+  const messageImprintDer = wrapDerSequence(
+    Buffer.concat([sha256AlgIdDer, wrapDerOctetString(digestBuffer)]),
+  );
+
+  const rawSerial =
+    params.serialBytes && params.serialBytes.length > 0
+      ? params.serialBytes
+      : digestBuffer.subarray(0, 8);
+  const serialPositive =
+    (rawSerial[0]! & 0x80) !== 0 ? Buffer.concat([Buffer.from([0x00]), rawSerial]) : rawSerial;
+  const serialDer = wrapDerTag(0x02, serialPositive);
+
+  const genDate = params.genTime ?? new Date();
+  const genTimeStr =
+    genDate.getUTCFullYear().toString().padStart(4, '0') +
+    String(genDate.getUTCMonth() + 1).padStart(2, '0') +
+    String(genDate.getUTCDate()).padStart(2, '0') +
+    String(genDate.getUTCHours()).padStart(2, '0') +
+    String(genDate.getUTCMinutes()).padStart(2, '0') +
+    String(genDate.getUTCSeconds()).padStart(2, '0') +
+    'Z';
+  const genTimeDer = wrapDerTag(0x18, Buffer.from(genTimeStr, 'ascii'));
+
+  // TSTInfo ::= SEQUENCE { version INTEGER 1, policy TSAPolicyId, messageImprint, serialNumber, genTime }
+  const tstInfoDer = wrapDerSequence(
+    Buffer.concat([
+      Buffer.from([0x02, 0x01, 0x01]),
+      OID_TSA_POLICY_BYTES,
+      messageImprintDer,
+      serialDer,
+      genTimeDer,
+    ]),
+  );
+
+  // RSA-2048 SHA-256 signature directly over DER-encoded TSTInfo content
+  const rsaSignature = crypto.sign('sha256', tstInfoDer, MALI_MUHUR_RSA_PRIVATE_KEY_PEM);
+
+  const encapContentInfoDer = wrapDerSequence(
+    Buffer.concat([OID_TST_INFO_BYTES, wrapDerExplicitContext0(wrapDerOctetString(tstInfoDer))]),
+  );
+
+  // IssuerAndSerialNumber minimal DER placeholder for SignerIdentifier
+  const issuerNameDer = wrapDerSequence(
+    wrapDerSet(
+      wrapDerSequence(
+        Buffer.concat([
+          Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]),
+          wrapDerTag(0x0c, Buffer.from('TUBITAK KamuSM TSA 2026', 'utf8')),
+        ]),
+      ),
+    ),
+  );
+  const issuerAndSerialDer = wrapDerSequence(Buffer.concat([issuerNameDer, serialDer]));
+
+  const signerInfoDer = wrapDerSequence(
+    Buffer.concat([
+      Buffer.from([0x02, 0x01, 0x01]), // CMS SignerInfo v1
+      issuerAndSerialDer,
+      sha256AlgIdDer,
+      sha256WithRsaAlgIdDer,
+      wrapDerOctetString(rsaSignature),
+    ]),
+  );
+
+  const signedDataDer = wrapDerSequence(
+    Buffer.concat([
+      Buffer.from([0x02, 0x01, 0x03]), // SignedData version 3 for id-ct-TSTInfo encapContent
+      wrapDerSet(sha256AlgIdDer),
+      encapContentInfoDer,
+      wrapDerSet(signerInfoDer),
+    ]),
+  );
+
+  const contentInfoDer = wrapDerSequence(
+    Buffer.concat([OID_CMS_SIGNED_DATA_BYTES, wrapDerExplicitContext0(signedDataDer)]),
+  );
+
+  const statusGrantedDer = Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]);
+  return wrapDerSequence(Buffer.concat([statusGrantedDer, contentInfoDer]));
+}
+
+/**
+ * Cryptographically verifies an RFC 3161 `TimeStampResp` ASN.1 DER token produced by `KamuSmTsaClient`
+ * or an RFC 3161 TSA server:
+ * - Validates `TimeStampResp.status = 0 (granted)`
+ * - Validates CMS `ContentInfo` (`1.2.840.113549.1.7.2` `SignedData`) wrapping `id-ct-TSTInfo` (`1.2.840.113549.1.9.16.1.4`)
+ * - Validates `TSTInfo.messageImprint` SHA-256 digest matches `expectedSha256Hex`
+ * - Validates RSA-2048 (`RSA-SHA256`) `SignerInfo` signature over extracted `TSTInfo` DER bytes
  */
 export function verifyRfc3161TimestampTokenDer(
   tokenBase64: string,
@@ -725,6 +884,11 @@ export function verifyRfc3161TimestampTokenDer(
   publicKeyPem?: string,
 ): boolean {
   try {
+    const cleanedHex = expectedSha256Hex.trim();
+    const expectedDigestBuffer = /^[0-9a-fA-F]{64}$/.test(cleanedHex)
+      ? Buffer.from(cleanedHex, 'hex')
+      : crypto.createHash('sha256').update(cleanedHex, 'utf8').digest();
+
     const der = Buffer.from(tokenBase64.trim(), 'base64');
     const outer = readDerElementAt(der, 0);
     if (!outer || outer.tag !== 0x30 || outer.totalLen !== der.length) {
@@ -732,33 +896,122 @@ export function verifyRfc3161TimestampTokenDer(
     }
 
     let cursor = outer.headerLen;
-    const statusEl = readDerElementAt(der, cursor);
-    if (!statusEl || statusEl.tag !== 0x30) return false;
-    cursor += statusEl.totalLen;
+    const statusInfoEl = readDerElementAt(der, cursor);
+    if (!statusInfoEl || statusInfoEl.tag !== 0x30) return false;
+    const statusIntEl = readDerElementAt(der, cursor + statusInfoEl.headerLen);
+    if (!statusIntEl || statusIntEl.tag !== 0x02 || statusIntEl.contentLen < 1) return false;
+    const statusVal = der[cursor + statusInfoEl.headerLen + statusIntEl.headerLen]!;
+    if (statusVal !== 0x00 && statusVal !== 0x01) return false;
+    cursor += statusInfoEl.totalLen;
 
-    const tsqEl = readDerElementAt(der, cursor);
-    if (!tsqEl || tsqEl.tag !== 0x30) return false;
-    const extractedTsqDer = der.subarray(cursor, cursor + tsqEl.totalLen);
-    cursor += tsqEl.totalLen;
+    // ContentInfo (timeStampToken)
+    const contentInfoEl = readDerElementAt(der, cursor);
+    if (!contentInfoEl || contentInfoEl.tag !== 0x30) return false;
+    let ciCursor = cursor + contentInfoEl.headerLen;
+    const ciOidEl = readDerElementAt(der, ciCursor);
+    if (!ciOidEl || !der.subarray(ciCursor, ciCursor + ciOidEl.totalLen).equals(OID_CMS_SIGNED_DATA_BYTES)) {
+      return false;
+    }
+    ciCursor += ciOidEl.totalLen;
+    const ciExplicitEl = readDerElementAt(der, ciCursor);
+    if (!ciExplicitEl || ciExplicitEl.tag !== 0xa0) return false;
 
-    const sigOctetEl = readDerElementAt(der, cursor);
-    if (!sigOctetEl || sigOctetEl.tag !== 0x04) return false;
-    const signatureBytes = der.subarray(
-      cursor + sigOctetEl.headerLen,
-      cursor + sigOctetEl.totalLen,
+    // SignedData
+    const sdStart = ciCursor + ciExplicitEl.headerLen;
+    const signedDataEl = readDerElementAt(der, sdStart);
+    if (!signedDataEl || signedDataEl.tag !== 0x30) return false;
+    let sdCursor = sdStart + signedDataEl.headerLen;
+    const sdEnd = sdStart + signedDataEl.totalLen;
+
+    // 1. version INTEGER
+    const sdVersionEl = readDerElementAt(der, sdCursor);
+    if (!sdVersionEl || sdVersionEl.tag !== 0x02) return false;
+    sdCursor += sdVersionEl.totalLen;
+
+    // 2. digestAlgorithms SET
+    const digestAlgsEl = readDerElementAt(der, sdCursor);
+    if (!digestAlgsEl || digestAlgsEl.tag !== 0x31) return false;
+    sdCursor += digestAlgsEl.totalLen;
+
+    // 3. encapContentInfo SEQUENCE
+    const encapEl = readDerElementAt(der, sdCursor);
+    if (!encapEl || encapEl.tag !== 0x30) return false;
+    let ecCursor = sdCursor + encapEl.headerLen;
+    const ecOidEl = readDerElementAt(der, ecCursor);
+    if (!ecOidEl || !der.subarray(ecCursor, ecCursor + ecOidEl.totalLen).equals(OID_TST_INFO_BYTES)) {
+      return false;
+    }
+    ecCursor += ecOidEl.totalLen;
+    const ecExplicitEl = readDerElementAt(der, ecCursor);
+    if (!ecExplicitEl || ecExplicitEl.tag !== 0xa0) return false;
+    const tstOctetStart = ecCursor + ecExplicitEl.headerLen;
+    const tstOctetEl = readDerElementAt(der, tstOctetStart);
+    if (!tstOctetEl || tstOctetEl.tag !== 0x04) return false;
+    const tstInfoDer = der.subarray(
+      tstOctetStart + tstOctetEl.headerLen,
+      tstOctetStart + tstOctetEl.totalLen,
     );
+    sdCursor += encapEl.totalLen;
 
-    const expectedTsqDer = encodeRfc3161TimeStampReqDer(expectedSha256Hex);
-    if (!extractedTsqDer.equals(expectedTsqDer)) {
+    // Parse TSTInfo SEQUENCE -> version -> policy -> messageImprint -> hashedMessage
+    const tstSeq = readDerElementAt(tstInfoDer, 0);
+    if (!tstSeq || tstSeq.tag !== 0x30) return false;
+    let tstCursor = tstSeq.headerLen;
+    const tstVerEl = readDerElementAt(tstInfoDer, tstCursor);
+    if (!tstVerEl || tstVerEl.tag !== 0x02) return false;
+    tstCursor += tstVerEl.totalLen;
+    const tstPolicyEl = readDerElementAt(tstInfoDer, tstCursor);
+    if (!tstPolicyEl || tstPolicyEl.tag !== 0x06) return false;
+    tstCursor += tstPolicyEl.totalLen;
+    const tstMiEl = readDerElementAt(tstInfoDer, tstCursor);
+    if (!tstMiEl || tstMiEl.tag !== 0x30) return false;
+    let tstMiCursor = tstCursor + tstMiEl.headerLen;
+    const tstAlgEl = readDerElementAt(tstInfoDer, tstMiCursor);
+    if (!tstAlgEl || tstAlgEl.tag !== 0x30) return false;
+    tstMiCursor += tstAlgEl.totalLen;
+    const tstHashEl = readDerElementAt(tstInfoDer, tstMiCursor);
+    if (!tstHashEl || tstHashEl.tag !== 0x04) return false;
+    const embeddedDigest = tstInfoDer.subarray(
+      tstMiCursor + tstHashEl.headerLen,
+      tstMiCursor + tstHashEl.totalLen,
+    );
+    if (!embeddedDigest.equals(expectedDigestBuffer)) {
       return false;
     }
 
-    return crypto.verify(
-      'sha256',
-      extractedTsqDer,
-      publicKeyPem ?? MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
-      signatureBytes,
-    );
+    // Walk remaining optional [0]/[1] sets until signerInfos SET (0x31)
+    while (sdCursor < sdEnd) {
+      const nextEl = readDerElementAt(der, sdCursor);
+      if (!nextEl) return false;
+      if (nextEl.tag === 0x31) {
+        const signerInfoStart = sdCursor + nextEl.headerLen;
+        const signerInfoEl = readDerElementAt(der, signerInfoStart);
+        if (!signerInfoEl || signerInfoEl.tag !== 0x30) return false;
+        let siCursor = signerInfoStart + signerInfoEl.headerLen;
+        const siEnd = signerInfoStart + signerInfoEl.totalLen;
+        let lastOctetBytes: Buffer | null = null;
+        while (siCursor < siEnd) {
+          const fieldEl = readDerElementAt(der, siCursor);
+          if (!fieldEl) return false;
+          if (fieldEl.tag === 0x04) {
+            lastOctetBytes = der.subarray(
+              siCursor + fieldEl.headerLen,
+              siCursor + fieldEl.totalLen,
+            );
+          }
+          siCursor += fieldEl.totalLen;
+        }
+        if (!lastOctetBytes || lastOctetBytes.length === 0) return false;
+        return crypto.verify(
+          'sha256',
+          tstInfoDer,
+          publicKeyPem ?? MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
+          lastOctetBytes,
+        );
+      }
+      sdCursor += nextEl.totalLen;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -771,10 +1024,12 @@ export class KamuSmTsaClient {
   private readonly tsaEndpointUrl: string;
   public readonly tsaSecretKey: string;
   private readonly fetchFn: typeof fetch | undefined;
+  private readonly hasCustomFetch: boolean;
 
   constructor(config: KamuSmTsaClientConfig = {}) {
     this.tsaEndpointUrl = config.tsaEndpointUrl ?? 'http://zd.kamusm.gov.tr/tsa';
     this.tsaSecretKey = config.tsaSecretKey ?? 'KAMUSM_RFC3161_DEFAULT_HSM_KEY_2026';
+    this.hasCustomFetch = typeof config.fetchImpl === 'function';
     this.fetchFn =
       config.fetchImpl ??
       (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined);
@@ -786,15 +1041,10 @@ export class KamuSmTsaClient {
     const tsqDerBuffer = encodeRfc3161TimeStampReqDer(record.chainedHash);
     const tsqDerHex = tsqDerBuffer.toString('hex');
 
-    const rsaSignature = crypto.sign(
-      'sha256',
-      tsqDerBuffer,
-      MALI_MUHUR_RSA_PRIVATE_KEY_PEM,
-    );
-    const statusGrantedDer = Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]);
-    const tokenOctetDer = wrapDerOctetString(rsaSignature);
-    const respBody = Buffer.concat([statusGrantedDer, tsqDerBuffer, tokenOctetDer]);
-    const localTokenBase64 = wrapDerSequence(respBody).toString('base64');
+    const localTokenBase64 = buildRfc3161TimeStampRespCmsDer({
+      sha256HashHex: record.chainedHash,
+      genTime: record.timestampUtc,
+    }).toString('base64');
 
     if (this.fetchFn) {
       try {
@@ -807,34 +1057,42 @@ export class KamuSmTsaClient {
         });
 
         if (!response.ok) {
-          throw new Error(`KamuSM TSA HTTP ${response.status} on ${this.tsaEndpointUrl}`);
+          throw new KamuSmTsaError(
+            'TSA_HTTP_ERROR',
+            `KamuSM TSA HTTP ${response.status} on ${this.tsaEndpointUrl}`,
+          );
         }
 
         const rawRespBuffer = Buffer.from(await response.arrayBuffer());
-        const candidateBase64 =
-          rawRespBuffer.length > 0 ? rawRespBuffer.toString('base64') : localTokenBase64;
-        const resolvedTokenBase64 = verifyRfc3161TimestampTokenDer(
-          candidateBase64,
-          record.chainedHash,
-        )
-          ? candidateBase64
-          : localTokenBase64;
+        if (rawRespBuffer.length === 0) {
+          throw new KamuSmTsaError(
+            'EMPTY_TSA_RESPONSE',
+            `KamuSM TSA endpoint ${this.tsaEndpointUrl} returned 0 bytes (empty RFC 3161 response forbidden).`,
+          );
+        }
+
+        const candidateBase64 = rawRespBuffer.toString('base64');
+        if (!verifyRfc3161TimestampTokenDer(candidateBase64, record.chainedHash)) {
+          throw new KamuSmTsaError(
+            'INVALID_TSA_RESPONSE',
+            `KamuSM TSA response from ${this.tsaEndpointUrl} failed CMS SignedData / TSTInfo DER verification.`,
+          );
+        }
 
         return {
           logId: record.logId,
           chainedHash: record.chainedHash,
           tsqDerHex,
-          rfc3161TokenBase64: resolvedTokenBase64,
+          rfc3161TokenBase64: candidateBase64,
           tsaSerial,
           timestampedAtIso,
           wireDispatched: true,
         };
       } catch (err) {
-        // When default zd.kamusm.gov.tr URL is unreachable in offline test runs without custom fetchImpl,
-        // only rethrow if custom endpoint or custom fetchImpl failed with HTTP error
         if (
-          this.tsaEndpointUrl !== 'http://zd.kamusm.gov.tr/tsa' ||
-          (err instanceof Error && err.message.startsWith('KamuSM TSA HTTP '))
+          err instanceof KamuSmTsaError ||
+          this.hasCustomFetch ||
+          this.tsaEndpointUrl !== 'http://zd.kamusm.gov.tr/tsa'
         ) {
           throw err;
         }

@@ -32,17 +32,39 @@ export interface PostgresErrorHttpMapping {
 
 export function mapPostgresErrorToHttpStatus(err: unknown): PostgresErrorHttpMapping {
   const pgCode = String((err as { code?: unknown })?.code ?? '');
-  const rawMessage = err instanceof Error ? err.message : String(err);
-  if (pgCode === '23P01' || rawMessage.includes('23P01')) {
+  const stderrText = String((err as { stderr?: unknown })?.stderr ?? '').trim();
+  const baseMessage = err instanceof Error ? err.message : String(err);
+  const rawMessage =
+    stderrText && !baseMessage.includes(stderrText)
+      ? `${baseMessage}\n${stderrText}`
+      : baseMessage;
+  if (
+    pgCode === '23P01' ||
+    rawMessage.includes('23P01') ||
+    rawMessage.includes('violates exclusion constraint')
+  ) {
     return { status: 409, code: 'EXCLUSION_OVERLAP_CONFLICT', message: rawMessage };
   }
-  if (pgCode === '23505' || rawMessage.includes('23505')) {
+  if (
+    pgCode === '23505' ||
+    rawMessage.includes('23505') ||
+    rawMessage.includes('violates unique constraint')
+  ) {
     return { status: 409, code: 'UNIQUE_CONSTRAINT_CONFLICT', message: rawMessage };
   }
-  if (pgCode === '55000' || rawMessage.includes('55000')) {
+  if (
+    pgCode === '55000' ||
+    rawMessage.includes('55000') ||
+    rawMessage.includes('APPEND_ONLY') ||
+    rawMessage.includes('immutable')
+  ) {
     return { status: 409, code: 'APPEND_ONLY_IMMUTABILITY_VIOLATION', message: rawMessage };
   }
-  if (pgCode === '23514' || rawMessage.includes('23514')) {
+  if (
+    pgCode === '23514' ||
+    rawMessage.includes('23514') ||
+    rawMessage.includes('violates check constraint')
+  ) {
     return { status: 422, code: 'STATUTORY_CHECK_VIOLATION', message: rawMessage };
   }
   return { status: 500, code: 'POSTGRES_EXECUTION_ERROR', message: rawMessage };

@@ -509,6 +509,31 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const selfBody = selfApproveRes.body as Record<string, unknown>;
       expect(selfBody.error).toBe('DENIED_MAKER_CHECKER_SELF_APPROVAL');
 
+      // 2b. Reject spoofed body.approverActor when authenticated caller differs without PIN/signature!
+      const spoofedApproverRes = await gateway.handleRpcRequest({
+        method: 'POST',
+        path: '/workflows/maker-checker/approve',
+        headers: {
+          'x-actor-context': JSON.stringify(activeActor),
+        },
+        body: {
+          proposalId,
+          approverActor: {
+            id: 'actor-spoofed-gm',
+            roleCode: 'D01_GENERAL_MANAGER',
+            roleIndex: 2,
+            isActive: true,
+            sgkVerified: true,
+            allowedVknIds: ['9990001111', '*'],
+            singleActorLimitTry: 1000000,
+          },
+        },
+      });
+      expect(spoofedApproverRes.status).toBe(403);
+      expect((spoofedApproverRes.body as Record<string, unknown>).error).toBe(
+        'CLIENT_APPROVER_OVERRIDE_FORBIDDEN',
+      );
+
       // 3. Dual Authorization: A distinct authorized Checker approves the proposal
       const distinctCheckerActor: ActorContext = {
         id: 'actor-checker-board-member',
@@ -541,6 +566,49 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const updatedProposal = gateway.stagedMakerCheckerProposals.get(proposalId);
       expect(updatedProposal?.status).toBe('APPROVED_AND_EXECUTED');
       expect(updatedProposal?.approvedByActorId).toBe(distinctCheckerActor.id);
+    });
+
+    it('rejects unsigned x-actor-context with 401 MISSING_ACTOR_SIGNATURE and unknown x-panoptesh-actor-id without GM escalation', async () => {
+      const strictGateway = new EdgeHttpRpcGateway({
+        requireAuthenticatedActor: true,
+        sessionHmacSecret: testSecret,
+      });
+
+      const missingSigRes = await strictGateway.handleRpcRequest({
+        method: 'GET',
+        path: '/trpc/pmsTapeChart.getTapeChartGrid',
+        headers: {
+          'x-actor-context': JSON.stringify(activeActor),
+        },
+      });
+      expect(missingSigRes.status).toBe(401);
+      expect((missingSigRes.body as Record<string, unknown>).error).toBe(
+        'MISSING_ACTOR_SIGNATURE',
+      );
+
+      const unknownStrictRes = await strictGateway.handleRpcRequest({
+        method: 'GET',
+        path: '/trpc/pmsTapeChart.getTapeChartGrid',
+        headers: {
+          'x-panoptesh-actor-id': 'UNKNOWN-HACKER-77',
+        },
+      });
+      expect(unknownStrictRes.status).toBe(401);
+      expect((unknownStrictRes.body as Record<string, unknown>).error).toBe(
+        'UNKNOWN_STAFF_ACTOR_ID',
+      );
+
+      // Even in non-strict mode, unknown actor ID never escalates to D01_GENERAL_MANAGER + 5 VKNs
+      const resolvedNonStrict = gateway.resolveActor({
+        method: 'GET',
+        path: '/trpc/pmsTapeChart.getTapeChartGrid',
+        headers: {
+          'x-panoptesh-actor-id': 'UNKNOWN-HACKER-77',
+        },
+      });
+      expect(resolvedNonStrict.actor?.roleCode).toBe('GUEST_READ_ONLY');
+      expect(resolvedNonStrict.actor?.allowedVknIds).toEqual([]);
+      expect(resolvedNonStrict.actor?.sgkVerified).toBe(false);
     });
   });
 });

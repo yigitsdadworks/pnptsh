@@ -465,7 +465,7 @@ export function pushForeignOtaKdv2ReverseCharge(
           TOTAL: baseMoney.amount.toFixed(2),
           VAT_RATE: Number.parseInt(kdv2Rate.times(100).toFixed(0), 10),
           VAT_AMOUNT: kdv2Money.amount.toFixed(2),
-          CAN_DEDUCT: 1,
+          CANDEDUCT: 1,
           DEDUCTION_PART1: 1, // Full 10/10 withholding
           DEDUCTION_PART2: 1,
           DESCRIPTION: 'Foreign OTA Intermediation Commission - KDV-2 Tevkifat',

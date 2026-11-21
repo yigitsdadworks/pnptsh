@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Money } from '@panoptesh/kernel';
 import {
   importElektraMasterCrosswalk,
   filterSlaCorridorRecords,
   runShadowReplayParityDiff,
   OvernightBetaCutoverRunbookExecutor,
+  runElektraCutoverCli,
   LegacyElektraRoom,
   LegacyElektraTourOperatorContract,
   LegacyElektraTimeshareLedger,
@@ -308,6 +312,101 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       expect(result.overallStatus).toBe('ABORTED_ROLLBACK');
       expect(result.goNoGoEvaluation.decision).toBe('NO_GO_ABORT');
       expect(result.goNoGoEvaluation.checkpoint3KaleJoinCardPass).toBe(false);
+    });
+
+    it('loads external crosswalk and daily trial balance JSON when --input=<path> is provided to runElektraCutoverCli', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'elektra-cutover-'));
+      const jsonPath = path.join(tmpDir, 'cutover-input.json');
+      try {
+        const makeDay = (businessDate: string, diffTry = '0.00') => ({
+          businessDate,
+          legacyRoomRevenue: '250000.00',
+          panopteshRoomRevenue: diffTry === '0.00' ? '250000.00' : '250010.00',
+          legacyChildPricing: '10000.00',
+          panopteshChildPricing: '10000.00',
+          legacyKdv: '26000.00',
+          panopteshKdv: '26000.00',
+          legacyKv: '5200.00',
+          panopteshKv: '5200.00',
+          legacyLogoGlDebit: '291200.00',
+          panopteshLogoGlDebit: '291200.00',
+          legacyLogoGlCredit: '291200.00',
+          panopteshLogoGlCredit: '291200.00',
+        });
+
+        const payload = {
+          crosswalk: {
+            rooms: [
+              {
+                roomId: 'ext-room-101',
+                roomNumber: '101',
+                categoryCode: 'THERMAL_SUITE',
+                buildingBlock: 'BLOCK_A',
+                isLockOffChild: false,
+                doorLockHardwareAddr: 'A-101',
+                currentKeySeqCounter: 2,
+              },
+            ],
+            contracts: [
+              {
+                contractId: 'ext-c-1',
+                agencyCode: 'SAN_TSG',
+                agencyName: 'SAN Tourism',
+                currency: 'EUR',
+                marketSegment: 'INBOUND_TOUR_OP',
+                contractedDailyRate: '180.00',
+                earlyBirdDiscountPct: 0.1,
+                paymentTermsDays: 30,
+                validFrom: '2026-01-01',
+                validUntil: '2026-12-31',
+              },
+            ],
+            timeshares: [],
+            logoAccounts: [
+              {
+                elektraAccountCode: '120.SANTSG',
+                logoGlCode: '120.02.010',
+                logoCariArpCode: '120.02.SN010',
+                accountDescription: 'SAN TSG Cari',
+              },
+            ],
+          },
+          dailyComparisons: [
+            makeDay('2026-11-10'),
+            makeDay('2026-11-11'),
+            makeDay('2026-11-12'),
+            makeDay('2026-11-13'),
+            makeDay('2026-11-14'),
+            makeDay('2026-11-15'),
+            makeDay('2026-11-16'),
+          ],
+          openingBalanceTry: '2038400.00',
+        };
+        fs.writeFileSync(jsonPath, JSON.stringify(payload), 'utf8');
+
+        const okRun = runElektraCutoverCli([`--input=${jsonPath}`]);
+        expect(okRun.exitCode).toBe(0);
+        expect(okRun.summary['inputSource']).toBe(jsonPath);
+        expect(okRun.summary['decision']).toBe('GO');
+        expect(okRun.summary['daysReplayed']).toBe(7);
+        expect(okRun.summary['totalUnexplainedVariance']).toBe('0.00 TRY');
+
+        // Also test variance abort from external file
+        const badPath = path.join(tmpDir, 'cutover-bad.json');
+        fs.writeFileSync(
+          badPath,
+          JSON.stringify({
+            ...payload,
+            dailyComparisons: [...payload.dailyComparisons.slice(0, 6), makeDay('2026-11-16', '10.00')],
+          }),
+          'utf8',
+        );
+        const failRun = runElektraCutoverCli(['--input', badPath]);
+        expect(failRun.exitCode).toBe(1);
+        expect(failRun.summary['decision']).toBe('NO_GO_ABORT');
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     });
   });
 });

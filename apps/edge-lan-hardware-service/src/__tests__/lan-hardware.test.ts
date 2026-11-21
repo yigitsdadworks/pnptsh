@@ -516,6 +516,23 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
         expect(spoolJson.escPosHex).toContain('1d5600'); // GS V 0 cut command
         expect(spoolJson.spooledJobCount).toBe(1);
 
+        // Also test EscPosPrinterRouter.routeTicket(..., { spoolToTcpPort }) direct TCP spooling
+        const routedTcpRes = daemon.escPosRouter.routeTicket(
+          {
+            ticketId: 'TCK_TCP_9100',
+            orderNumber: 'K902',
+            tableOrRoom: 'Oda B-205',
+            serverName: 'Ayşe Şen',
+            category: 'HOT_KITCHEN',
+            items: [{ name: 'Adana Kebap', qty: 1 }],
+            timestampUtc: new Date().toISOString(),
+          },
+          { spoolToTcpPort: true },
+        );
+        expect(routedTcpRes.spooledToTcp).toBe(true);
+        expect(routedTcpRes.targetPort).toBe(daemon.tcpPort);
+        await routedTcpRes.tcpSpoolPromise;
+
         // Also test raw TCP socket client directly against daemon.tcpPort
         await new Promise<void>((resolve, reject) => {
           const client = net.createConnection({ host: '127.0.0.1', port: daemon.tcpPort }, () => {
@@ -534,9 +551,10 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
         // Wait briefly for server socket 'end' handler
         await new Promise((r) => setTimeout(r, 25));
         const jobs = daemon.getSpooledJobs();
-        expect(jobs.length).toBe(2);
-        expect(jobs[1]?.decodedPc857Text).toContain('Çay & Şeker');
-        expect(jobs[1]?.hasCutCommand).toBe(true);
+        expect(jobs.length).toBe(3);
+        expect(jobs[1]?.decodedPc857Text).toContain('ORDER #K902');
+        expect(jobs[2]?.decodedPc857Text).toContain('Çay & Şeker');
+        expect(jobs[2]?.hasCutCommand).toBe(true);
       } finally {
         await daemon.stop();
       }

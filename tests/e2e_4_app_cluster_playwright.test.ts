@@ -100,6 +100,9 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
 
   beforeAll(async () => {
     resetAllLiveRouterState();
+    const pgBootstrap = new LivePostgresWriteThroughAdapter();
+    pgBootstrap.clearTenantRuntimeStateInPostgres('default-tenant');
+    pgBootstrap.clearTenantRuntimeStateInPostgres('TENANT_NARVEN_01');
 
     // 1. Resolve centralized Chromium executable
     resolvedChromiumPath = resolveCentralChromiumExecutable();

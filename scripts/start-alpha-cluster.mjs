@@ -183,7 +183,37 @@ export async function startPanopteshAlphaCluster(options = {}) {
     viteLoader,
   } = await loadClusterServerFactories();
 
-  const portalServer = createPanopteshPortalServer();
+  // Boot hardware and PCI daemons FIRST so their live bound ports/URLs can be wired into the portal gateway
+  const startHardwareDaemons = options.startHardwareDaemons !== false;
+  const [edgeLanHandle, usbBridgeHandle, pciVaultHandle] = startHardwareDaemons
+    ? await Promise.all([
+        startEdgeLanHardwareDaemon({
+          host,
+          httpPort: options.edgeLanHttpPort ?? 0,
+          tcpPrinterPort: options.edgeLanTcpPort ?? 0,
+        }),
+        startStationUsbBridgeDaemon({
+          host,
+          port: options.usbBridgePort ?? 0,
+        }),
+        startPciTokenizationVaultDaemon({
+          host,
+          port: options.pciVaultPort ?? 0,
+        }),
+      ])
+    : [null, null, null];
+
+  const daemonUrlConfig = {
+    edgeLanHttpUrl: edgeLanHandle?.httpUrl ?? undefined,
+    edgeLanTcpPort: edgeLanHandle?.tcpPort ?? undefined,
+    usbBridgeUrl: usbBridgeHandle?.url ?? undefined,
+    usbBridgeWsUrl: usbBridgeHandle?.wsUrl ?? undefined,
+    pciVaultUrl: pciVaultHandle?.url ?? undefined,
+  };
+
+  const portalServer = createPanopteshPortalServer({
+    hardwareDaemons: daemonUrlConfig,
+  });
   const portalPort = await listenServer(portalServer, targetPorts.portal, host);
   const portalBridgeUrl = `http://${host}:${portalPort}`;
 
@@ -328,25 +358,6 @@ export async function startPanopteshAlphaCluster(options = {}) {
       rciDeedDeposit: await guestDeedRes.json(),
     };
   }
-
-  const startHardwareDaemons = options.startHardwareDaemons !== false;
-  const [edgeLanHandle, usbBridgeHandle, pciVaultHandle] = startHardwareDaemons
-    ? await Promise.all([
-        startEdgeLanHardwareDaemon({
-          host,
-          httpPort: options.edgeLanHttpPort ?? 0,
-          tcpPrinterPort: options.edgeLanTcpPort ?? 0,
-        }),
-        startStationUsbBridgeDaemon({
-          host,
-          port: options.usbBridgePort ?? 0,
-        }),
-        startPciTokenizationVaultDaemon({
-          host,
-          port: options.pciVaultPort ?? 0,
-        }),
-      ])
-    : [null, null, null];
 
   const hardwareDaemons = {
     statusEndpoint: `${urls.portal}/api/hardware/daemon-status`,

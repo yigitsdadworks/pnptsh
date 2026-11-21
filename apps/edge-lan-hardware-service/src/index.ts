@@ -683,11 +683,22 @@ export interface PrinterDevice {
 export interface RoutePrintResult {
   printed: boolean;
   targetPrinterId: string;
+  targetIp: string;
+  targetPort: number;
   isFailover: boolean;
   originalPrinterId: string;
   escPosBuffer: Buffer;
   rerouteBannerAppended: boolean;
+  spooledToTcp: boolean;
+  tcpSpoolPromise?: Promise<void> | undefined;
   timestampUtc: string;
+}
+
+export interface EscPosRouteOptions {
+  /** If true, spools to targetPrinter.port; if a positive integer, spools to that TCP port. */
+  spoolToTcpPort?: boolean | number | undefined;
+  /** Override destination IP/host when spooling over TCP. Defaults to targetPrinter.ip. */
+  targetHost?: string | undefined;
 }
 
 export class EscPosPrinterRouter {
@@ -707,7 +718,7 @@ export class EscPosPrinterRouter {
     if (p) p.status = status;
   }
 
-  routeTicket(ticket: EscPosTicket): RoutePrintResult {
+  routeTicket(ticket: EscPosTicket, options?: EscPosRouteOptions): RoutePrintResult {
     const primaryId = this.categoryPrimaryPrinter.get(ticket.category);
     if (!primaryId) {
       throw new Error(`No primary printer registered for category: ${ticket.category}`);
@@ -781,15 +792,57 @@ export class EscPosPrinterRouter {
 
     const fullBuffer = Buffer.concat(bufferParts);
 
+    const requestedPort =
+      typeof options?.spoolToTcpPort === 'number'
+        ? options.spoolToTcpPort
+        : options?.spoolToTcpPort === true
+          ? targetPrinter.port
+          : undefined;
+    const spoolHost = options?.targetHost ?? targetPrinter.ip;
+
+    let tcpSpoolPromise: Promise<void> | undefined;
+    let spooledToTcp = false;
+    if (requestedPort !== undefined && requestedPort > 0) {
+      spooledToTcp = true;
+      tcpSpoolPromise = new Promise<void>((resolve, reject) => {
+        const client = net.createConnection({ host: spoolHost, port: requestedPort }, () => {
+          client.end(fullBuffer);
+        });
+        client.on('close', () => resolve());
+        client.on('error', reject);
+      });
+    }
+
     return {
       printed: true,
       targetPrinterId: targetPrinter.printerId,
+      targetIp: spoolHost,
+      targetPort: requestedPort ?? targetPrinter.port,
       isFailover,
       originalPrinterId: primaryId,
       escPosBuffer: fullBuffer,
       rerouteBannerAppended: isFailover,
+      spooledToTcp,
+      ...(tcpSpoolPromise ? { tcpSpoolPromise } : {}),
       timestampUtc: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Routes a ticket with failover evaluation and awaits direct TCP socket transmission (:9100).
+   */
+  async routeAndSpoolTicket(
+    ticket: EscPosTicket,
+    options?: EscPosRouteOptions,
+  ): Promise<RoutePrintResult> {
+    const routed = this.routeTicket(ticket, {
+      ...options,
+      spoolToTcpPort: options?.spoolToTcpPort ?? true,
+    });
+    if (routed.tcpSpoolPromise) {
+      await routed.tcpSpoolPromise;
+    }
+    return routed;
   }
 }
 

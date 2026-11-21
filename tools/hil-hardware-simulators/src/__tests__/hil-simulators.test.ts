@@ -191,6 +191,30 @@ describe('Tools: Hardware-in-the-Loop (HIL) Digital-Twin Simulators', () => {
       });
       expect(validKdv2Res.status).toBe(201);
       expect(validKdv2Res.success).toBe(true);
+
+      // Legacy CAN_DEDUCT spelling also accepted for backwards compatibility
+      const compatKdv2Res = server.postPurchaseInvoice({
+        TYPE: 4,
+        NUMBER: 'ALF2026000000003',
+        DATE: '2026-11-30',
+        DOC_NUMBER: 'f12akdv2202611expedia000000003',
+        ARP_CODE: '320.09.EXPEDIA_INC',
+        AUXIL_CODE: 'OTA_KDV2',
+        NOTES1: 'Expedia Commission & KDV-2',
+        TRANSACTIONS: {
+          items: [
+            {
+              MASTER_CODE: 'SRV_OTA_COMM',
+              CAN_DEDUCT: 1,
+              DEDUCTION_PART1: 1,
+              DEDUCTION_PART2: 1,
+              DEDUCTION_GL_CODE: '360.02.020',
+            },
+          ],
+        },
+      });
+      expect(compatKdv2Res.status).toBe(201);
+      expect(compatKdv2Res.success).toBe(true);
     });
 
     it('emits simulated 102 bank wire webhooks and queries by cursor', () => {

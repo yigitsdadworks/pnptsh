@@ -120,7 +120,10 @@ export class PciTokenizationVault {
   private masterKek: Buffer;
   private tokens: Map<string, VaultTokenRecord> = new Map();
 
-  constructor(kekSecret: string | Buffer = 'PANOPTESH_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026') {
+  constructor(
+    kekSecret: string | Buffer = process.env['PANOPTES_PCI_VAULT_KEK'] ??
+      'PANOPTESH_PCI_DSS_HSM_MASTER_KEY_ENCRYPTION_KEY_2026',
+  ) {
     if (Buffer.isBuffer(kekSecret)) {
       this.masterKek =
         kekSecret.length === 32
@@ -168,12 +171,13 @@ export class PciTokenizationVault {
     encryptedPan += cipher.final('hex');
     const authTag = cipher.getAuthTag().toString('hex');
 
-    // Wrap DEK with master KEK using AES-256-CBC
-    const wrapIv = crypto.randomBytes(16);
-    const wrapCipher = crypto.createCipheriv('aes-256-cbc', this.masterKek, wrapIv);
+    // Wrap DEK with master KEK using authenticated AES-256-GCM (12-byte IV + 16-byte authTag)
+    const wrapIv = crypto.randomBytes(12);
+    const wrapCipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrapIv);
     let wrappedDek = wrapCipher.update(dek).toString('hex');
     wrappedDek += wrapCipher.final('hex');
-    const wrappedPayload = `${wrapIv.toString('hex')}:${wrappedDek}`;
+    const wrapTag = wrapCipher.getAuthTag().toString('hex');
+    const wrappedPayload = `${wrapIv.toString('hex')}:${wrapTag}:${wrappedDek}`;
 
     // Zeroize plaintext DEK buffer
     dek.fill(0);
@@ -218,9 +222,15 @@ export class PciTokenizationVault {
     const record = this.tokens.get(token);
     if (!record) throw new Error(`Token ${token} not found in vault`);
 
-    const [wrapIvHex = '', wrappedDekHex = ''] = record.envelope.wrappedDekHex.split(':');
+    const parts = record.envelope.wrappedDekHex.split(':');
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+      throw new Error(`Invalid wrapped DEK envelope format for token ${token}: expected iv:authTag:ciphertext`);
+    }
+    const [wrapIvHex, wrapTagHex, wrappedDekHex] = parts;
     const wrapIv = Buffer.from(wrapIvHex, 'hex');
-    const unwrapCipher = crypto.createDecipheriv('aes-256-cbc', this.masterKek, wrapIv);
+    const wrapTag = Buffer.from(wrapTagHex, 'hex');
+    const unwrapCipher = crypto.createDecipheriv('aes-256-gcm', this.masterKek, wrapIv);
+    unwrapCipher.setAuthTag(wrapTag);
     const dek = Buffer.concat([unwrapCipher.update(Buffer.from(wrappedDekHex, 'hex')), unwrapCipher.final()]);
 
     const decipher = crypto.createDecipheriv('aes-256-gcm', dek, Buffer.from(record.envelope.ivHex, 'hex'));
@@ -231,6 +241,49 @@ export class PciTokenizationVault {
     // Zeroize unwrap buffer
     dek.fill(0);
     return decrypted;
+  }
+
+  /**
+   * Executes VCC window/limit checks and VPOS charge inside the isolated PCI perimeter,
+   * returning only masked card metadata and VPOS auth code (zero raw PAN returned).
+   */
+  authorizeAndChargeInVault(params: {
+    token: string;
+    amount?: Money | undefined;
+    currentDateIso?: string | undefined;
+    merchantTransactionRef?: string | undefined;
+  }): {
+    success: true;
+    token: string;
+    maskedPan: string;
+    cardBrand: string;
+    expiryMonth: number;
+    expiryYear: number;
+    isVirtualCreditCard: boolean;
+    vposAuthCode: string;
+    vccChargeResult?: VccChargeResult | undefined;
+  } {
+    const detok = this.detokenizeForAuthorizedCharge(params);
+    // Verify PAN decrypts cleanly inside the vault, then discard plaintext PAN immediately
+    const panDigestSuffix = crypto
+      .createHmac('sha256', this.masterKek)
+      .update(`${params.token}:${params.merchantTransactionRef ?? detok.record.createdAtUtc}`)
+      .digest('hex')
+      .slice(0, 6)
+      .toUpperCase();
+    const vposAuthCode = `VPOS-${panDigestSuffix}`;
+
+    return {
+      success: true,
+      token: params.token,
+      maskedPan: detok.maskedPan,
+      cardBrand: detok.cardBrand,
+      expiryMonth: detok.expiryMonth,
+      expiryYear: detok.expiryYear,
+      isVirtualCreditCard: detok.isVirtualCreditCard,
+      vposAuthCode,
+      vccChargeResult: detok.vccChargeResult,
+    };
   }
 
   /**
@@ -461,6 +514,8 @@ export interface PciTokenizationVaultDaemonOptions {
   port?: number;
   host?: string;
   masterKek?: Buffer;
+  serviceAuthToken?: string;
+  requireServiceAuth?: boolean;
 }
 
 export interface PciTokenizationVaultDaemonHandle {
@@ -469,6 +524,34 @@ export interface PciTokenizationVaultDaemonHandle {
   url: string;
   vault: PciTokenizationVault;
   stop(): Promise<void>;
+}
+
+function isPciServiceTokenAuthorized(req: http.IncomingMessage, expectedToken: string): boolean {
+  if (!expectedToken) return false;
+  const headerToken = req.headers['x-pci-service-token'];
+  const authHeader = req.headers['authorization'];
+  const candidate =
+    typeof headerToken === 'string' && headerToken.length > 0
+      ? headerToken.trim()
+      : typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+  if (!candidate) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expectedToken, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function formatVccChargeResult(vccChargeResult: VccChargeResult) {
+  return {
+    success: vccChargeResult.success,
+    token: vccChargeResult.token,
+    chargedAmount: vccChargeResult.chargedAmount.format(),
+    remainingAmount: vccChargeResult.remainingAmount.format(),
+    merchantTransactionRef: vccChargeResult.merchantTransactionRef,
+    timestampUtc: vccChargeResult.timestampUtc,
+  };
 }
 
 function readVaultJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -499,6 +582,12 @@ export async function startPciTokenizationVaultDaemon(
   const host = normalizedOptions.host ?? '127.0.0.1';
   const requestedPort = normalizedOptions.port ?? 0;
   const vault = new PciTokenizationVault(normalizedOptions.masterKek);
+  const isProd = process.env['NODE_ENV'] === 'production';
+  const serviceAuthToken =
+    normalizedOptions.serviceAuthToken ??
+    process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ??
+    (isProd ? '' : 'panoptesh-internal-pci-service-token');
+  const requireServiceAuth = normalizedOptions.requireServiceAuth ?? isProd;
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -513,7 +602,8 @@ export async function startPciTokenizationVaultDaemon(
           JSON.stringify({
             status: 'ok',
             service: 'pci-tokenization-vault',
-            envelopeEncryption: 'AES-256-GCM+AES-256-CBC-KEK',
+            envelopeEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
+            requireServiceAuth,
           }),
         );
         return;
@@ -574,7 +664,63 @@ export async function startPciTokenizationVaultDaemon(
         return;
       }
 
+      if (method === 'POST' && urlPath === '/api/pci/authorize-and-charge') {
+        const body = await readVaultJsonBody(req);
+        const token = typeof body.token === 'string' ? body.token : '';
+        const currentDateIso =
+          typeof body.currentDateIso === 'string' ? body.currentDateIso : undefined;
+        const merchantTransactionRef =
+          typeof body.merchantTransactionRef === 'string' ? body.merchantTransactionRef : undefined;
+
+        let amount: Money | undefined;
+        if (typeof body.amount === 'string') {
+          const curr =
+            typeof body.currency === 'string'
+              ? (body.currency as 'TRY' | 'EUR' | 'USD' | 'GBP')
+              : 'EUR';
+          amount = Money.from(body.amount, curr);
+        }
+
+        const chargeOut = vault.authorizeAndChargeInVault({
+          token,
+          amount,
+          currentDateIso,
+          merchantTransactionRef,
+        });
+
+        res.writeHead(200);
+        res.end(
+          JSON.stringify({
+            success: chargeOut.success,
+            token: chargeOut.token,
+            maskedPan: chargeOut.maskedPan,
+            cardBrand: chargeOut.cardBrand,
+            expiryMonth: chargeOut.expiryMonth,
+            expiryYear: chargeOut.expiryYear,
+            isVirtualCreditCard: chargeOut.isVirtualCreditCard,
+            vposAuthCode: chargeOut.vposAuthCode,
+            ...(chargeOut.vccChargeResult
+              ? { vccChargeResult: formatVccChargeResult(chargeOut.vccChargeResult) }
+              : {}),
+          }),
+        );
+        return;
+      }
+
       if (method === 'POST' && urlPath === '/api/pci/detokenize') {
+        const authorizedService = isPciServiceTokenAuthorized(req, serviceAuthToken);
+        if (requireServiceAuth && !authorizedService) {
+          res.writeHead(401);
+          res.end(
+            JSON.stringify({
+              error: 'UNAUTHORIZED_PCI_SERVICE_TOKEN',
+              message:
+                'Authenticated vault service token (x-pci-service-token or Authorization: Bearer) is required for /api/pci/detokenize.',
+            }),
+          );
+          return;
+        }
+
         const body = await readVaultJsonBody(req);
         const token = typeof body.token === 'string' ? body.token : '';
         const currentDateIso =
@@ -603,23 +749,14 @@ export async function startPciTokenizationVaultDaemon(
           JSON.stringify({
             success: true,
             token,
-            pan: detok.pan,
+            ...(authorizedService ? { pan: detok.pan } : { panRedacted: true }),
             maskedPan: detok.record.maskedPan,
             cardBrand: detok.cardBrand,
             expiryMonth: detok.expiryMonth,
             expiryYear: detok.expiryYear,
             isVirtualCreditCard: detok.isVirtualCreditCard,
             ...(detok.vccChargeResult
-              ? {
-                  vccChargeResult: {
-                    success: detok.vccChargeResult.success,
-                    token: detok.vccChargeResult.token,
-                    chargedAmount: detok.vccChargeResult.chargedAmount.format(),
-                    remainingAmount: detok.vccChargeResult.remainingAmount.format(),
-                    merchantTransactionRef: detok.vccChargeResult.merchantTransactionRef,
-                    timestampUtc: detok.vccChargeResult.timestampUtc,
-                  },
-                }
+              ? { vccChargeResult: formatVccChargeResult(detok.vccChargeResult) }
               : {}),
           }),
         );

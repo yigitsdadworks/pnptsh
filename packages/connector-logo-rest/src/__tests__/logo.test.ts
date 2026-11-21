@@ -7,6 +7,7 @@ import {
   pushGlMahsupVoucher,
   pushSalesInvoiceWithKonaklamaTax,
   pushForeignOtaKdv2ReverseCharge,
+  pushForeignOtaKdv2ReverseChargeAsync,
   pullInboundBankWireAndEftPosBatch,
   sanitizeLogoAuxilCode,
   normalizePanopteshDocNumber,
@@ -223,8 +224,51 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
       expect(item['DEDUCTION_GL_CODE']).toBe('360.02.020'); // KDV-2 Withholding liability
       expect(item['VAT_RATE']).toBe(20);
       expect(item['VAT_AMOUNT']).toBe('400.00');
+      expect(item['CANDEDUCT']).toBe(1);
+      expect(item['CAN_DEDUCT']).toBeUndefined();
       expect(item['DEDUCTION_PART1']).toBe(1);
       expect(item['DEDUCTION_PART2']).toBe(1); // 10/10 withholding
+    });
+
+    it('dispatches pushForeignOtaKdv2ReverseChargeAsync with CANDEDUCT=1 over HTTP wire', async () => {
+      let postedPurchaseItem: Record<string, unknown> | undefined;
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/token')) {
+          return new Response(JSON.stringify({ access_token: 'LOGO_KDV2_TOKEN' }), { status: 200 });
+        }
+        if ((init?.method ?? 'GET') === 'GET' && url.includes('/api/v1/glVouchers')) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        if ((init?.method ?? 'GET') === 'POST' && url.endsWith('/api/v1/purchaseInvoices')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            TRANSACTIONS?: { items?: Record<string, unknown>[] };
+          };
+          postedPurchaseItem = body.TRANSACTIONS?.items?.[0];
+          expect(postedPurchaseItem?.['CANDEDUCT']).toBe(1);
+          return new Response(JSON.stringify({ INTERNAL_REFERENCE: 667788 }), { status: 201 });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const logoClient = new HttpLogoRestApiClient({
+        baseUrl: 'https://logo.narven.local',
+        fetchImpl: mockFetch,
+      });
+
+      const res = await pushForeignOtaKdv2ReverseChargeAsync(
+        {
+          commissionReference: 'BKG-COMM-2026-11-HTTP',
+          invoiceDate: new Date('2026-11-18'),
+          otaPartner: 'BOOKING_COM',
+          commissionBaseMoney: Money.from('1500.00', 'EUR'),
+        },
+        logoClient,
+      );
+
+      expect(res.status).toBe('ACK_CREATED');
+      expect(res.logicalRef).toBe(667788);
+      expect(postedPurchaseItem?.['CANDEDUCT']).toBe(1);
     });
 
     it('enforces exact integer tax rates and ensures zero .toNumber() occurrences in connector-logo-rest/src/index.ts', () => {

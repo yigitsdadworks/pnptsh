@@ -122,10 +122,17 @@ export interface KbsWanTransmitter {
   transmitCellular4g(xmlPayload: string): Promise<{ acknowledged: boolean; statusCode: string }>;
 }
 
+export const EGM_KBS_ENDPOINT_URL = 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/BildirimServis.asmx';
+export const JANDARMA_KBS_ENDPOINT_URL =
+  'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaServis.asmx';
+
 export interface HttpKbsSoapTransmitterConfig {
-  readonly primaryEndpointUrl: string;
+  readonly primaryEndpointUrl?: string | undefined;
   readonly cellular4gEndpointUrl?: string | undefined;
   readonly facilityCode: string;
+  readonly operatorTckn?: string | undefined;
+  readonly operatorPassword?: string | undefined;
+  readonly jurisdiction?: KbsJurisdiction | undefined;
   readonly soapAction?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }
@@ -137,28 +144,93 @@ export class HttpKbsSoapTransmitter implements KbsWanTransmitter {
   private readonly primaryEndpointUrl: string;
   private readonly cellular4gEndpointUrl: string;
   private readonly facilityCode: string;
-  private readonly soapAction: string;
+  private readonly operatorTckn: string;
+  private readonly operatorPassword: string;
+  private readonly defaultJurisdiction: KbsJurisdiction;
+  private readonly soapActionOverride?: string | undefined;
   private readonly fetchFn: typeof fetch;
 
   constructor(config: HttpKbsSoapTransmitterConfig) {
-    this.primaryEndpointUrl = config.primaryEndpointUrl;
-    this.cellular4gEndpointUrl = config.cellular4gEndpointUrl ?? config.primaryEndpointUrl;
+    this.defaultJurisdiction =
+      config.jurisdiction ??
+      (config.primaryEndpointUrl?.toLowerCase().includes('jandarma') ||
+      config.primaryEndpointUrl?.toLowerCase().includes('jbs.')
+        ? 'JANDARMA'
+        : 'EGM_POLIS');
+    const fallbackEndpoint =
+      this.defaultJurisdiction === 'JANDARMA' ? JANDARMA_KBS_ENDPOINT_URL : EGM_KBS_ENDPOINT_URL;
+    this.primaryEndpointUrl = config.primaryEndpointUrl ?? fallbackEndpoint;
+    this.cellular4gEndpointUrl = config.cellular4gEndpointUrl ?? this.primaryEndpointUrl;
     this.facilityCode = config.facilityCode;
-    this.soapAction = config.soapAction ?? 'http://kbs.egm.gov.tr/KBSKonaklamaBildirim';
+    this.operatorTckn =
+      config.operatorTckn ?? process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146';
+    this.operatorPassword =
+      config.operatorPassword ??
+      process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ??
+      'PANOPTESH_KBS_DEV_SIFRE';
+    this.soapActionOverride = config.soapAction;
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }
 
-  public buildSoap12Envelope(xmlPayload: string): string {
+  private resolveAuthoritySpec(
+    xmlPayload: string,
+    jurisdictionOverride?: KbsJurisdiction,
+  ): {
+    jurisdiction: KbsJurisdiction;
+    xmlNamespace: string;
+    operationName: 'MusteriBildirim' | 'KonaklamaBildirim';
+    soapAction: string;
+  } {
+    const inferredJurisdiction: KbsJurisdiction =
+      jurisdictionOverride ??
+      (xmlPayload.includes('JANDARMA_GENEL_KOMUTANLIGI')
+        ? 'JANDARMA'
+        : xmlPayload.includes('EMNIYET_GENEL_MUDURLUGU')
+          ? 'EGM_POLIS'
+          : this.defaultJurisdiction);
+
+    if (inferredJurisdiction === 'JANDARMA') {
+      return {
+        jurisdiction: 'JANDARMA',
+        xmlNamespace: 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis',
+        operationName: 'KonaklamaBildirim',
+        soapAction:
+          this.soapActionOverride ?? 'https://jbs.jandarma.gov.tr/JBS_Tesis_Servis/KonaklamaBildirim',
+      };
+    }
+
+    return {
+      jurisdiction: 'EGM_POLIS',
+      xmlNamespace: 'https://kbs.egm.gov.tr/KBS_Tesis_Servis',
+      operationName: 'MusteriBildirim',
+      soapAction:
+        this.soapActionOverride ?? 'https://kbs.egm.gov.tr/KBS_Tesis_Servis/MusteriBildirim',
+    };
+  }
+
+  public buildSoap12Envelope(xmlPayload: string, jurisdictionOverride?: KbsJurisdiction): string {
     const strippedXml = xmlPayload.replace(/<\?xml[^?]*\?>\s*/i, '');
+    const spec = this.resolveAuthoritySpec(xmlPayload, jurisdictionOverride);
+    const esc = (s: string): string =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
     return `<?xml version="1.0" encoding="UTF-8"?>
-<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:kbs="http://kbs.egm.gov.tr/schema/v2">
+<soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:kbs="${spec.xmlNamespace}">
   <soap12:Header>
     <kbs:FacilityAuthHeader>
-      <kbs:TesisKodu>${this.facilityCode}</kbs:TesisKodu>
+      <kbs:KullaniciTCKN>${esc(this.operatorTckn)}</kbs:KullaniciTCKN>
+      <kbs:TesisKodu>${esc(this.facilityCode)}</kbs:TesisKodu>
+      <kbs:Sifre>${esc(this.operatorPassword)}</kbs:Sifre>
     </kbs:FacilityAuthHeader>
   </soap12:Header>
   <soap12:Body>
+    <kbs:${spec.operationName}>
 ${strippedXml}
+    </kbs:${spec.operationName}>
   </soap12:Body>
 </soap12:Envelope>`;
   }
@@ -168,13 +240,15 @@ ${strippedXml}
     xmlPayload: string,
     routeTag: 'PRIMARY' | '4G',
   ): Promise<{ acknowledged: boolean; statusCode: string }> {
-    const soapEnvelope = this.buildSoap12Envelope(xmlPayload);
+    const spec = this.resolveAuthoritySpec(xmlPayload);
+    const soapEnvelope = this.buildSoap12Envelope(xmlPayload, spec.jurisdiction);
     const response = await this.fetchFn(endpointUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/soap+xml; charset=utf-8',
         'X-KBS-Facility-Code': this.facilityCode,
-        SOAPAction: this.soapAction,
+        'X-KBS-Jurisdiction': spec.jurisdiction,
+        SOAPAction: spec.soapAction,
       },
       body: soapEnvelope,
     });
@@ -636,7 +710,10 @@ export function extractPublicKeyFromX509CertBase64(certBase64: string): crypto.K
   }
 }
 
-function buildMaliMuhurRsa2048AndX509Material(): {
+const DEV_STATIC_MALI_MUHUR_PKCS8_DER_B64 =
+  'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCo7kjVmlata0BcQbMwqQiIVKD5oP4pTf9/qeDWfZHK2SHJwcILmDmFsJUc3hl9TstCP94vqAmM/ly2WJEpIbQcDkB621THUuSRF9x1bTUiWFSMnezjQ92dNRKZqg1yoI6hJavkyrZ0fGXRUM2uTikFxwgBnpDO7+cZHFnk9JFHh3dc1TMgZnp+6fWMCx3drzRP9IS+rStXRDvZf2GJWPgLar76MPa60GXqt/hily2gCl2JGnwOpfFXs5rKJeVhEJnbD1JQJrSg01UGnry3LYOdmZyH+5NLwU92O+0u1fa9DCmsGKL24kl3GL6/vDxvSw62EOSn/kVIOMWWu+j8vPJHAgMBAAECggEAFO3csTYbagXhJezv3eX7TCSsAvFqu8RRlMf/tqM9BlQrZvst5tDXw5PyjW6I2ukBrrYJ+X6InGLBKshDR8TIszcizvXQhZdkAQPjSNscW6J06yz/tdJpKPpz0PzsCJkSwq1PpBtnSnxFAw9PRDqjw3b6q3SxPSokyAwmqQKR4zoV4gayX5H75xNs2wevVNEzTG/drdxbpREtj01h+2JijK81yHXirc1YexkjuNuv2aRAHwsXbMwfDBGz6vJjfDlrc6QYRS7988HcdIRkdGT6JgRFxIy0+CJ3MxPP/sq6TNTeO65klj9847Orb3SgH5E+eLaj0u7Y4fb2A9NXlP9IZQKBgQDsJKtdt3xKiPG/FUdpVZyDEKoeCsp38mWOf8EleUIppxET1gq84RRvw2OYJEMGxNhwDJRJFMyuZ163dNXJKFBZkBsMw5isAu4OjJfRoA1ZmfUwKcP2VMJUS3rLIjtVfv3ot7I2iI5kI08vEELuAe0NER40x2ipLU90LT/sgSm3kwKBgQC3IsS5IrhLIw/AV4CNf59K3j0z3uffEGi9IaeejRcTiHFdFfCvbqEbC1wLDVXhGoifzi1+QUrBUSI0nEJlslBtiPhnn4brabyYnReVEfD2u4GfPujica1zx6yO2kbSoXoo6YjMKhi2I1tc63S3ZaWTe7RaWjvaOScVg3wJVfsi/QKBgQC7L74fhckilDd9TvLSjqiIRHd1ZPxl5GGYebCzcdF+jw48eRj97DV0+p9CBMyU2wjumSoaXEB7pzkvl4+36xr2RAMNNScagyANrGjUJFkww5fWW+UYqMt6YnKt/y6lcQr4pFTCYbDttAeauPs1C5XLG9yj3cYbBO3Mm+nmIeTdvQKBgHO1xBY1mbvfq1Qb9V1yBXOId6MOc/K8q3DUktPa0XnF+9qUwj4V6DTuOHnDMz/HRAu0eYoMNu9uE+6pzEn1IFwU7t6KLPURGdhTaVMGwvkiAARd+0cYDD/bKWwY/iaXYFf5NjXJY1Oxg0hyfIxj7PoCbzGnUanP8qHlMbm0WbkBAoGAGcxO1ZfJMLddRlHctWlrLXe8DODpbHyVYDf/AqQbvV81j86JVMPO6QdryIUbN+z85NESrBOMAY2CZ+zhpVO1MJW/S1+PiRRF3Jqzj+u7+xOjF6JgZ5uHi8CRc7KES4kuw17ahF9Ldq3opvg5189vc2+RdT1P9okToMXX1td6/MI=';
+
+export function buildMaliMuhurRsa2048AndX509Material(): {
   readonly privateKeyPem: string;
   readonly publicKeyPem: string;
   readonly x509CertBase64: string;
@@ -654,13 +731,18 @@ function buildMaliMuhurRsa2048AndX509Material(): {
         ? envPubPem
         : crypto.createPublicKey(envPrivPem).export({ type: 'spki', format: 'pem' }).toString();
   } else {
-    const generated = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    if (process.env['NODE_ENV'] === 'production') {
+      throw new Error(
+        'FATAL: PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM must be configured in NODE_ENV=production',
+      );
+    }
+    const devPrivKeyObj = crypto.createPrivateKey({
+      key: Buffer.from(DEV_STATIC_MALI_MUHUR_PKCS8_DER_B64, 'base64'),
+      format: 'der',
+      type: 'pkcs8',
     });
-    privateKey = generated.privateKey;
-    publicKey = generated.publicKey;
+    privateKey = devPrivKeyObj.export({ type: 'pkcs8', format: 'pem' }).toString();
+    publicKey = crypto.createPublicKey(devPrivKeyObj).export({ type: 'spki', format: 'pem' }).toString();
   }
 
   const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });

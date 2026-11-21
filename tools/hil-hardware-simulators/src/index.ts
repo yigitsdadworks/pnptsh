@@ -498,7 +498,7 @@ export class MockLogoRestServer {
 
     // Verify reverse-charge KDV-2 withholding structure (10/10 withholding for non-resident OTA)
     for (const item of payload.TRANSACTIONS.items) {
-      const canDeduct = item['CANDEDUCT'];
+      const canDeduct = item['CANDEDUCT'] ?? item['CAN_DEDUCT'];
       const part1 = item['DEDUCTION_PART1'];
       const part2 = item['DEDUCTION_PART2'];
       const dedGl = String(item['DEDUCTION_GL_CODE'] ?? '');

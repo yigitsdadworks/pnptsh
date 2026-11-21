@@ -332,20 +332,30 @@ export class LivePostgresWriteThroughAdapter {
           },
         ).trim();
       } catch (err) {
-        lastError = err;
-        const msg = String((err as { stderr?: string; message?: string })?.stderr ?? (err as Error)?.message ?? '');
-        if (
-          attempt < 2 &&
-          (msg.includes('does not exist') ||
-            msg.includes('deadlock') ||
-            msg.includes('tuple concurrently updated') ||
-            msg.includes('EPIPE'))
-        ) {
+        const execErr = err as { stderr?: string | Buffer; message?: string; status?: number };
+        const stderrText = String(execErr?.stderr ?? '').trim();
+        const errMessage = String(execErr?.message ?? '');
+        const msg = stderrText || errMessage;
+        const enrichedError =
+          stderrText.length > 0 && errMessage.includes('EPIPE')
+            ? Object.assign(new Error(stderrText), {
+                stderr: stderrText,
+                status: execErr?.status,
+                cause: err,
+              })
+            : err;
+        lastError = enrichedError;
+        const isTransient =
+          msg.includes('does not exist') ||
+          msg.includes('deadlock') ||
+          msg.includes('tuple concurrently updated') ||
+          (msg.includes('EPIPE') && !stderrText.includes('ERROR:'));
+        if (attempt < 2 && isTransient) {
           this.schemaEnsured = false;
           LivePostgresWriteThroughAdapter.globalSchemaEnsured = false;
           continue;
         }
-        throw err;
+        throw enrichedError;
       }
     }
     throw lastError;
@@ -1752,6 +1762,7 @@ export class LivePostgresWriteThroughAdapter {
     const senetNotesList = Array.isArray(envelope.senetNotes) ? envelope.senetNotes : [];
     const firstContractUuid = contractCodeToUuid.values().next().value;
     if (firstContractUuid && senetNotesList.length > 0) {
+      const usedSeqByContract = new Map<string, Set<number>>();
       for (let idx = 0; idx < Math.min(senetNotesList.length, 12); idx++) {
         const s = (senetNotesList[idx] ?? {}) as Record<string, unknown>;
         const senetCode = String(s['senetId'] ?? s['noteId'] ?? `SNT-${idx + 1}`).trim();
@@ -1760,10 +1771,27 @@ export class LivePostgresWriteThroughAdapter {
         const linkedContractUuid =
           (contractCodeRef ? contractCodeToUuid.get(contractCodeRef) : undefined) ??
           firstContractUuid;
-        const seqNo = Math.max(
+        let seqNo = Math.max(
           1,
-          Math.trunc(Number(s['installmentSeqNo'] ?? s['installmentNo'] ?? idx + 1) || idx + 1),
+          Math.trunc(
+            Number(
+              s['installmentSeqNo'] ??
+                s['installmentNo'] ??
+                s['sequenceNumber'] ??
+                idx + 1,
+            ) || idx + 1,
+          ),
         );
+        let usedSet = usedSeqByContract.get(linkedContractUuid);
+        if (!usedSet) {
+          usedSet = new Set<number>();
+          usedSeqByContract.set(linkedContractUuid, usedSet);
+        }
+        while (usedSet.has(seqNo)) {
+          seqNo += 1;
+        }
+        usedSet.add(seqNo);
+
         const dueDate = sanitizeIsoDate(s['dueDate'], '2026-12-15');
         const amountDec = sanitizeNumericDecimal(
           s['nominalAmountTryString'] ?? s['noteAmountTry'],
@@ -1772,6 +1800,11 @@ export class LivePostgresWriteThroughAdapter {
         const custodyStatus = String(s['status'] ?? 'IN_VAULT').trim().slice(0, 40) || 'IN_VAULT';
 
         lines.push(`
+          DELETE FROM public.promissory_senet_note
+          WHERE ts_contract_id = '${linkedContractUuid}'::uuid
+            AND installment_seq_no = ${seqNo}
+            AND senet_id <> '${senetUuid}'::uuid;
+
           INSERT INTO public.promissory_senet_note (
             senet_id, tenant_id, seller_vkn_id, ts_contract_id, installment_seq_no,
             total_installments, note_legal_form, due_date, amount_try, custody_status
@@ -3240,6 +3273,93 @@ export class LivePostgresWriteThroughAdapter {
         channel = EXCLUDED.channel,
         status = EXCLUDED.status,
         row_json = EXCLUDED.row_json;
+
+      -- Reconcile removed items per tenant so panoptesh_runtime.relational_* mirrors snapshot_json without stale cross-run zombies
+      ${[
+        {
+          table: 'relational_units',
+          pk: 'unit_id',
+          arrayKey: 'rooms',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'unitId', ''), NULLIF(r->>'unit_id', ''), NULLIF(r->>'roomNumber', ''), NULLIF(r->>'unitNumber', ''), 'UNIT-' || idx::text)",
+        },
+        {
+          table: 'relational_reservations',
+          pk: 'reservation_id',
+          arrayKey: 'reservations',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'reservationId', ''), NULLIF(r->>'reservation_id', ''), NULLIF(r->>'id', ''), 'RES-' || idx::text)",
+        },
+        {
+          table: 'relational_stays',
+          pk: 'stay_id',
+          arrayKey: 'stays',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'stayId', ''), NULLIF(r->>'stay_id', ''), NULLIF(r->>'id', ''), 'STAY-' || idx::text)",
+        },
+        {
+          table: 'relational_folios',
+          pk: 'folio_id',
+          arrayKey: 'folios',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'folioId', ''), NULLIF(r->>'folio_id', ''), NULLIF(r->>'id', ''), 'FOL-' || idx::text)",
+        },
+        {
+          table: 'relational_pos_checks',
+          pk: 'check_id',
+          arrayKey: 'posChecks',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'checkId', ''), NULLIF(r->>'pos_check_id', ''), NULLIF(r->>'id', ''), 'CHK-' || idx::text)",
+        },
+        {
+          table: 'relational_kds_tickets',
+          pk: 'ticket_id',
+          arrayKey: 'kdsTickets',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'ticketId', ''), NULLIF(r->>'ticket_id', ''), NULLIF(r->>'id', ''), 'KDS-' || idx::text)",
+        },
+        {
+          table: 'relational_hk_tasks',
+          pk: 'task_id',
+          arrayKey: 'hkTasks',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'taskId', ''), NULLIF(r->>'hk_task_id', ''), NULLIF(r->>'id', ''), 'HK-' || idx::text)",
+        },
+        {
+          table: 'relational_spa_appointments',
+          pk: 'appointment_id',
+          arrayKey: 'spaAppointments',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'appointmentId', ''), NULLIF(r->>'appointment_id', ''), NULLIF(r->>'id', ''), 'SPA-' || idx::text)",
+        },
+        {
+          table: 'relational_devremulk_contracts',
+          pk: 'contract_id',
+          arrayKey: 'devremulkContracts',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'contractId', ''), NULLIF(r->>'contract_id', ''), NULLIF(r->>'id', ''), 'DEV-' || idx::text)",
+        },
+        {
+          table: 'relational_outbox_events',
+          pk: 'event_id',
+          arrayKey: 'outboxEvents',
+          keyExpr:
+            "COALESCE(NULLIF(r->>'eventId', ''), NULLIF(r->>'id', ''), NULLIF(r->>'outbox_id', ''), 'EV-' || idx::text)",
+        },
+      ]
+        .map(
+          ({ table, pk, arrayKey, keyExpr }) => `
+      DELETE FROM panoptesh_runtime.${table} t
+      WHERE t.tenant_id = '${safeTenantId}'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM panoptesh_runtime.tenant_state_snapshots s,
+          LATERAL jsonb_array_elements(COALESCE(s.snapshot_json->'${arrayKey}', '[]'::jsonb)) WITH ORDINALITY AS elem(r, idx)
+          WHERE s.tenant_id = '${safeTenantId}'
+            AND t.${pk} = ${keyExpr}
+        );`,
+        )
+        .join('\n')}
 
       -- Upsert canonical public.* relational tables
       ${canonicalPublicUpsertSql}

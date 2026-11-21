@@ -9,7 +9,7 @@
  *    and constant-time tamper verification (`verifySignedSessionToken`).
  */
 
-import { pbkdf2Sync, scryptSync, createHmac, timingSafeEqual } from 'node:crypto';
+import { pbkdf2Sync, scryptSync, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 
 export type SgkEmploymentStatus = 'ACTIVE_SGK_VERIFIED' | 'SUSPENDED' | 'TERMINATED';
 
@@ -66,17 +66,22 @@ const PBKDF2_ITERATIONS = 10000;
 const PBKDF2_KEYLEN_BYTES = 32;
 const PBKDF2_DIGEST = 'sha256';
 
-const SESSION_HMAC_MASTER_SEED =
-  process.env['PANOPTESH_SESSION_HMAC_SECRET'] ||
-  (process.env['NODE_ENV'] !== 'production'
-    ? 'panoptesh-narven-campus-iam-hmac-v1-master-seed'
-    : '');
 const SESSION_HMAC_SALT = 'panoptesh-narven-session-kdf-salt-v1';
-const DERIVED_SESSION_HMAC_KEY: Buffer = scryptSync(
-  SESSION_HMAC_MASTER_SEED,
-  SESSION_HMAC_SALT,
-  32,
-);
+
+export function resolveDerivedSessionHmacKey(): Buffer {
+  const configuredSecret = process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+  if (configuredSecret && configuredSecret.trim().length > 0) {
+    return scryptSync(configuredSecret, SESSION_HMAC_SALT, 32);
+  }
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error(
+      'PANOPTESH_SESSION_HMAC_SECRET must be configured in production mode before starting staff authentication',
+    );
+  }
+  return scryptSync('panoptesh-narven-campus-iam-hmac-v1-master-seed', SESSION_HMAC_SALT, 32);
+}
+
+const DERIVED_SESSION_HMAC_KEY: Buffer = resolveDerivedSessionHmacKey();
 
 const REVOKED_OR_BAD_PINS: ReadonlySet<string> = new Set([
   'INVALID_PIN',
@@ -495,7 +500,11 @@ export function getStaffDirectoryMember(actorId: string): StaffDirectoryMember |
  * Computes HMAC-SHA256 hex signature over a base64url-encoded session token payload.
  */
 export function signSessionPayloadHmacHex(payloadBase64Url: string): string {
-  return createHmac('sha256', DERIVED_SESSION_HMAC_KEY)
+  const key =
+    process.env['NODE_ENV'] === 'production'
+      ? resolveDerivedSessionHmacKey()
+      : DERIVED_SESSION_HMAC_KEY;
+  return createHmac('sha256', key)
     .update(payloadBase64Url, 'utf8')
     .digest('hex');
 }
@@ -782,6 +791,7 @@ export function verifyStaffBadgeSwitch(
     allowedVknIds: resolvedStaffMember.allowedVknIds,
     stationId,
     maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,
+    jti: randomUUID(),
     issuedAtIso,
     expiresAtIso,
     authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',

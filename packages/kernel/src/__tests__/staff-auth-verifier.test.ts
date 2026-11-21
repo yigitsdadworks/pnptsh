@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   CANONICAL_STAFF_DIRECTORY,
   StaffIamAuthenticator,
@@ -10,6 +10,7 @@ import {
   verifyStaffBadgeSwitch,
   verifySignedSessionToken,
   isRoleCodeCompatibleWithMember,
+  resolveDerivedSessionHmacKey,
 } from '../policy/staff-auth-verifier.js';
 
 describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Session Verifier', () => {
@@ -317,5 +318,25 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     // Plus the 2 terminated/suspended canonical records (total 23)
     expect(getStaffDirectoryMember('ACTOR-TERMINATED-STAFF-99')?.sgkEmploymentStatus).toBe('TERMINATED');
     expect(getStaffDirectoryMember('ACTOR-SUSPENDED-STAFF-98')?.sgkEmploymentStatus).toBe('SUSPENDED');
+  });
+
+  it('throws fatal error in production when PANOPTESH_SESSION_HMAC_SECRET is missing instead of using empty fallback', async () => {
+    const prevNodeEnv = process.env['NODE_ENV'];
+    const prevSecret = process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+    process.env['NODE_ENV'] = 'production';
+    delete process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+    try {
+      expect(() => resolveDerivedSessionHmacKey()).toThrow(/PANOPTESH_SESSION_HMAC_SECRET/);
+      vi.resetModules();
+      await expect(() => import('../policy/staff-auth-verifier.js')).rejects.toThrow(
+        /PANOPTESH_SESSION_HMAC_SECRET/,
+      );
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env['NODE_ENV'];
+      else process.env['NODE_ENV'] = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+      else process.env['PANOPTESH_SESSION_HMAC_SECRET'] = prevSecret;
+      vi.resetModules();
+    }
   });
 });

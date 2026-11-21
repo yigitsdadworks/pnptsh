@@ -28,7 +28,12 @@ import {
   createLaw5651HotspotSessionLog,
   HttpUetdsAndIysClient,
   KamuSmTsaClient,
+  KamuSmTsaError,
   encodeRfc3161TimeStampReqDer,
+  extractSha256DigestFromTimeStampReqDer,
+  buildRfc3161TimeStampRespCmsDer,
+  verifyRfc3161TimestampTokenDer,
+  buildMaliMuhurRsa2048AndX509Material,
 } from '../index.js';
 
 describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
@@ -595,7 +600,7 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
     });
 
     it('dispatches U-ETDS SOAP manifests, İYS consents, and KamuSM RFC 3161 Law 5651 timestamps over fetchImpl', async () => {
-      const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('uetds')) {
           return new Response('<soapenv:Envelope><uetdsSeferReferansNo>UETDS-2026-7788</uetdsSeferReferansNo></soapenv:Envelope>', {
@@ -607,7 +612,22 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
             status: 200,
           });
         }
-        return new Response('RFC3161_SIGNED_TOKEN_BYTES', { status: 200 });
+        const rawTsq =
+          init?.body instanceof Uint8Array
+            ? Buffer.from(init.body)
+            : typeof init?.body === 'string'
+              ? Buffer.from(init.body, 'binary')
+              : Buffer.alloc(0);
+        const extractedDigest = extractSha256DigestFromTimeStampReqDer(rawTsq);
+        const respCmsDer = buildRfc3161TimeStampRespCmsDer({
+          sha256HashHex: extractedDigest
+            ? extractedDigest.toString('hex')
+            : 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        });
+        return new Response(new Uint8Array(respCmsDer), {
+          status: 200,
+          headers: { 'content-type': 'application/timestamp-reply' },
+        });
       }) as unknown as typeof fetch;
 
       const uetdsIysClient = new HttpUetdsAndIysClient({
@@ -729,6 +749,91 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       expect(derHex).toContain('0609608648016503040201'); // SHA-256 OID 2.16.840.1.101.3.4.2.1
       expect(derHex).toContain(`0420${sampleHashHex}`); // OCTET STRING 32-byte digest
       expect(derHex.endsWith('0101ff')).toBe(true); // certReq BOOLEAN TRUE
+    });
+
+    it('7.2 & 7.3 builds verifiable CMS SignedData/TSTInfo RFC 3161 tokens, forbids 0-byte silent TSA fallback, separates EGM vs Jandarma SOAP headers with credentials, and enforces prod Mali Muhur guard', async () => {
+      const log5651 = createLaw5651HotspotSessionLog({
+        dhcpIp: '192.168.10.45',
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        publicWanIp: '212.156.10.20',
+        natStartPort: 10000,
+        natEndPort: 10500,
+        guestIdentityReference: '100*****146',
+        roomNumber: 'Villa-12',
+      });
+
+      const cmsRespDer = buildRfc3161TimeStampRespCmsDer({
+        sha256HashHex: log5651.chainedHash,
+        genTime: log5651.timestampUtc,
+      });
+      const cmsHex = cmsRespDer.toString('hex');
+      // Verify CMS SignedData OID 1.2.840.113549.1.7.2 & id-ct-TSTInfo OID 1.2.840.113549.1.9.16.1.4
+      expect(cmsHex).toContain('06092a864886f70d010702');
+      expect(cmsHex).toContain('060b2a864886f70d0109100104');
+      const tokenB64 = cmsRespDer.toString('base64');
+      expect(verifyRfc3161TimestampTokenDer(tokenB64, log5651.chainedHash)).toBe(true);
+      expect(verifyRfc3161TimestampTokenDer(tokenB64, '0'.repeat(64))).toBe(false);
+
+      // 0-byte response MUST throw KamuSmTsaError (never silent wireDispatched: true fallback)
+      const emptyTsaClient = new KamuSmTsaClient({
+        tsaEndpointUrl: 'http://127.0.0.1:19999/tsa',
+        fetchImpl: vi.fn(async () => new Response(new Uint8Array(0), { status: 200 })) as unknown as typeof fetch,
+      });
+      await expect(emptyTsaClient.timestampLaw5651Log(log5651)).rejects.toThrow(KamuSmTsaError);
+
+      // Invalid bytes MUST throw KamuSmTsaError
+      const badTsaClient = new KamuSmTsaClient({
+        tsaEndpointUrl: 'http://127.0.0.1:19999/tsa',
+        fetchImpl: vi.fn(async () => new Response('NOT_DER', { status: 200 })) as unknown as typeof fetch,
+      });
+      await expect(badTsaClient.timestampLaw5651Log(log5651)).rejects.toThrow(KamuSmTsaError);
+
+      // EGM vs Jandarma SOAP envelope separation with operator TCKN & password
+      const egmTx = new HttpKbsSoapTransmitter({
+        facilityCode: '14001',
+        operatorTckn: '22222222220',
+        operatorPassword: 'EGM_SECRET_PASSWORD',
+        jurisdiction: 'EGM_POLIS',
+      });
+      const egmEnvelope = egmTx.buildSoap12Envelope('<KBSKonaklamaBildirim kbsAuthority="EMNIYET_GENEL_MUDURLUGU"/>');
+      expect(egmEnvelope).toContain('<kbs:KullaniciTCKN>22222222220</kbs:KullaniciTCKN>');
+      expect(egmEnvelope).toContain('<kbs:TesisKodu>14001</kbs:TesisKodu>');
+      expect(egmEnvelope).toContain('<kbs:Sifre>EGM_SECRET_PASSWORD</kbs:Sifre>');
+      expect(egmEnvelope).toContain('https://kbs.egm.gov.tr/KBS_Tesis_Servis');
+      expect(egmEnvelope).toContain('<kbs:MusteriBildirim>');
+
+      const jandarmaTx = new HttpKbsSoapTransmitter({
+        facilityCode: '14002',
+        operatorTckn: '33333333330',
+        operatorPassword: 'JBS_SECRET_PASSWORD',
+        jurisdiction: 'JANDARMA',
+      });
+      const jbsEnvelope = jandarmaTx.buildSoap12Envelope('<KBSKonaklamaBildirim kbsAuthority="JANDARMA_GENEL_KOMUTANLIGI"/>');
+      expect(jbsEnvelope).toContain('<kbs:KullaniciTCKN>33333333330</kbs:KullaniciTCKN>');
+      expect(jbsEnvelope).toContain('<kbs:TesisKodu>14002</kbs:TesisKodu>');
+      expect(jbsEnvelope).toContain('<kbs:Sifre>JBS_SECRET_PASSWORD</kbs:Sifre>');
+      expect(jbsEnvelope).toContain('https://jbs.jandarma.gov.tr/JBS_Tesis_Servis');
+      expect(jbsEnvelope).toContain('<kbs:KonaklamaBildirim>');
+
+      // Deterministic dev Mali Mühür keypair in non-prod & fatal guard in NODE_ENV=production
+      const devMatA = buildMaliMuhurRsa2048AndX509Material();
+      const devMatB = buildMaliMuhurRsa2048AndX509Material();
+      expect(devMatA.privateKeyPem).toBe(devMatB.privateKeyPem);
+      expect(devMatA.publicKeyPem).toBe(devMatB.publicKeyPem);
+
+      const prevEnv = process.env['NODE_ENV'];
+      const prevKey = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+      process.env['NODE_ENV'] = 'production';
+      delete process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+      try {
+        expect(() => buildMaliMuhurRsa2048AndX509Material()).toThrow(
+          'PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM',
+        );
+      } finally {
+        if (prevEnv === undefined) delete process.env['NODE_ENV'];
+        else process.env['NODE_ENV'] = prevEnv;
+        if (prevKey !== undefined) process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = prevKey;
+      }
     });
   });
 });

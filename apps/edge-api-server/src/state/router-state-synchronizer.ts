@@ -1493,6 +1493,20 @@ export class StatefulRouterSynchronizer {
             res['reservationStatus'] = 'CHECKED_IN';
           }
 
+          // Resolve target physical unit up front so checkedInStays and resortDb.stays share a single canonical stay
+          let targetDbUnit = resortDb.physicalUnits.get(roomNumber);
+          if (!targetDbUnit) {
+            for (const u of resortDb.physicalUnits.values()) {
+              if (u.unitNumber === roomNumber || u.unitNumber === roomNumber.replace('ROOM-', '') || u.unitId === roomNumber) {
+                targetDbUnit = u;
+                break;
+              }
+            }
+          }
+          if (!targetDbUnit) {
+            targetDbUnit = resortDb.physicalUnits.get('UNIT-STD-101');
+          }
+
           // Flip unit on pmsTapeChart to OCCUPIED
           const unit = this.state.units.get(roomNumber) ?? this.state.units.get('UNIT-STD-101');
           if (unit) {
@@ -1500,14 +1514,30 @@ export class StatefulRouterSynchronizer {
             unit.assignedReservationId = resId;
           }
 
-          // Create stay
+          const dbStayId = `STAY-${resId}`;
+          const resolvedUnitId = targetDbUnit?.unitId ?? unit?.unitId ?? 'UNIT-STD-101';
+          const checkedInAtIso = new Date().toISOString();
           const stayRecord = {
-            stayId: `STY-${resId}`,
+            stayId: dbStayId,
             reservationId: resId,
+            unitId: resolvedUnitId,
             roomNumber,
-            checkedInAt: new Date().toISOString(),
+            guestName,
+            checkedInAt: checkedInAtIso,
+            kbsStatus: 'DISPATCHED_EGM',
+            occupancyStatus: 'OCCUPIED',
           };
-          this.state.checkedInStays.push(stayRecord);
+          const existingStayIdx = this.state.checkedInStays.findIndex(
+            (s) => s['stayId'] === dbStayId,
+          );
+          if (existingStayIdx >= 0) {
+            this.state.checkedInStays[existingStayIdx] = {
+              ...this.state.checkedInStays[existingStayIdx],
+              ...stayRecord,
+            };
+          } else {
+            this.state.checkedInStays.push(stayRecord);
+          }
 
           // Remove or mark in arrivals
           const arrIdx = this.state.arrivals.findIndex((a) => a['reservationId'] === resId);
@@ -1554,22 +1584,10 @@ export class StatefulRouterSynchronizer {
           });
 
           // Synchronize into resortDb
-          let targetDbUnit = resortDb.physicalUnits.get(roomNumber);
-          if (!targetDbUnit) {
-            for (const u of resortDb.physicalUnits.values()) {
-              if (u.unitNumber === roomNumber || u.unitNumber === roomNumber.replace('ROOM-', '') || u.unitId === roomNumber) {
-                targetDbUnit = u;
-                break;
-              }
-            }
-          }
-          if (!targetDbUnit) {
-            targetDbUnit = resortDb.physicalUnits.get('UNIT-STD-101');
-          }
           if (targetDbUnit) {
             targetDbUnit.foOccupancyStatus = 'OCCUPIED';
             targetDbUnit.assignedReservationId = resId;
-            targetDbUnit.activeStayId = `STAY-${resId}`;
+            targetDbUnit.activeStayId = dbStayId;
             targetDbUnit.currentGuestName = guestName;
           }
 
@@ -1595,13 +1613,12 @@ export class StatefulRouterSynchronizer {
             if (targetDbUnit) dbRes.assignedUnitId = targetDbUnit.unitId;
           }
 
-          const dbStayId = `STAY-${resId}`;
           resortDb.stays.set(dbStayId, {
             stayId: dbStayId,
             reservationId: resId,
-            unitId: targetDbUnit?.unitId ?? 'UNIT-STD-101',
+            unitId: resolvedUnitId,
             guestName,
-            checkInAt: new Date().toISOString(),
+            checkInAt: checkedInAtIso,
             kbsStatus: 'DISPATCHED_EGM',
             folioId: `FOLIO-${resId}-W1`,
             wristbandUid: `WB-${resId}`,

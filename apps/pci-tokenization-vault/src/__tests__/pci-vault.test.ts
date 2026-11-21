@@ -67,9 +67,16 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
       // Ensure CVV is not present in record
       expect((record as any).cvv).toBeUndefined();
 
-      // Verify envelope encryption and internal decryption
+      // Verify AES-256-GCM wrapped DEK envelope format (iv:authTag:ciphertext) and internal decryption
+      expect(record.envelope.wrappedDekHex.split(':')).toHaveLength(3);
       const decrypted = vault.decryptPan(record.token);
       expect(decrypted).toBe('4532015000000007');
+
+      // Verify AES-256-GCM authTag detects tampering on wrapped DEK
+      const parts = record.envelope.wrappedDekHex.split(':');
+      const corruptedTag = (parts[1]!.startsWith('00') ? 'ff' : '00') + parts[1]!.slice(2);
+      record.envelope.wrappedDekHex = `${parts[0]}:${corruptedTag}:${parts[2]}`;
+      expect(() => vault.decryptPan(record.token)).toThrow();
     });
 
     it('tokenizes OTA Virtual Credit Card (VCC) with tok_vcc_ prefix', () => {
@@ -229,22 +236,66 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
         expect(tokJson.cardBrand).toBe('VISA');
         expect(tokJson.cvvStripped).toBe(true);
 
-        // 2. Detokenize card over HTTP for authorized charge
-        const detokRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
+        // 2. Unauthenticated HTTP /api/pci/detokenize must NEVER expose raw PAN
+        const unauthDetokRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             token: tokJson.token,
           }),
         });
-        expect(detokRes.status).toBe(200);
-        const detokJson = (await detokRes.json()) as {
+        expect(unauthDetokRes.status).toBe(200);
+        const unauthDetokJson = (await unauthDetokRes.json()) as {
+          success: boolean;
+          pan?: string;
+          panRedacted?: boolean;
+          maskedPan: string;
+        };
+        expect(unauthDetokJson.success).toBe(true);
+        expect(unauthDetokJson.pan).toBeUndefined();
+        expect(unauthDetokJson.panRedacted).toBe(true);
+        expect(unauthDetokJson.maskedPan).toBe('453201******0007');
+
+        // 2b. Authenticated vault service caller receives raw PAN on /api/pci/detokenize
+        const authDetokRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-pci-service-token': 'panoptesh-internal-pci-service-token',
+          },
+          body: JSON.stringify({
+            token: tokJson.token,
+          }),
+        });
+        expect(authDetokRes.status).toBe(200);
+        const authDetokJson = (await authDetokRes.json()) as {
           success: boolean;
           pan: string;
           maskedPan: string;
         };
-        expect(detokJson.success).toBe(true);
-        expect(detokJson.pan).toBe('4532015000000007');
+        expect(authDetokJson.success).toBe(true);
+        expect(authDetokJson.pan).toBe('4532015000000007');
+
+        // 2c. POST /api/pci/authorize-and-charge executes inside the vault with zero raw PAN in response
+        const chargeRes = await fetch(`${daemon.url}/api/pci/authorize-and-charge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: tokJson.token,
+            merchantTransactionRef: 'VPOS-REF-81',
+          }),
+        });
+        expect(chargeRes.status).toBe(200);
+        const chargeJson = (await chargeRes.json()) as {
+          success: boolean;
+          pan?: string;
+          maskedPan: string;
+          vposAuthCode: string;
+        };
+        expect(chargeJson.success).toBe(true);
+        expect(chargeJson.pan).toBeUndefined();
+        expect(chargeJson.maskedPan).toBe('453201******0007');
+        expect(chargeJson.vposAuthCode).toMatch(/^VPOS-[0-9A-F]{6}$/);
 
         // 3. Purge expired tokens over HTTP
         const purgeRes = await fetch(`${daemon.url}/api/pci/purge-expired`, {
@@ -263,6 +314,63 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
         expect(purgeJson.success).toBe(true);
         expect(purgeJson.purgedCount).toBe(1);
         expect(purgeJson.purgedTokens).toContain(tokJson.token);
+      } finally {
+        await daemon.stop();
+      }
+    });
+
+    it('rejects unauthenticated /api/pci/detokenize with HTTP 401 when requireServiceAuth is enabled', async () => {
+      const daemon = await startPciTokenizationVaultDaemon({
+        requireServiceAuth: true,
+        serviceAuthToken: 'strict-vault-secret-999',
+      });
+      try {
+        const tokRes = await fetch(`${daemon.url}/api/pci/tokenize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pan: '5421 1900 0000 8820',
+            expiryMonth: 12,
+            expiryYear: 2026,
+            cvv: '999',
+            isVirtualCreditCard: true,
+            channelCode: 'BOOKING_COM_DIRECT',
+            channelReservationId: 'BKG-VCC-STRICT-01',
+            vccActivationDate: '2026-11-10',
+            vccExpirationDate: '2026-12-30',
+            vccMaxChargeableAmount: '1000.00',
+            vccCurrency: 'EUR',
+          }),
+        });
+        expect(tokRes.status).toBe(200);
+        const tokJson = (await tokRes.json()) as { token: string };
+
+        const deniedRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tokJson.token }),
+        });
+        expect(deniedRes.status).toBe(401);
+
+        // /api/pci/authorize-and-charge still succeeds without returning plaintext PAN
+        const vccChargeRes = await fetch(`${daemon.url}/api/pci/authorize-and-charge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: tokJson.token,
+            amount: '400.00',
+            currency: 'EUR',
+            currentDateIso: '2026-11-15',
+            merchantTransactionRef: 'VPOS-VCC-400',
+          }),
+        });
+        expect(vccChargeRes.status).toBe(200);
+        const vccChargeJson = (await vccChargeRes.json()) as Record<string, unknown>;
+        expect(vccChargeJson['pan']).toBeUndefined();
+        expect(vccChargeJson['vposAuthCode']).toBeTruthy();
+        expect((vccChargeJson['vccChargeResult'] as Record<string, unknown>)['chargedAmount']).toBe(
+          '400.00 EUR',
+        );
       } finally {
         await daemon.stop();
       }
