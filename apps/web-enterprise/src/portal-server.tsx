@@ -501,26 +501,26 @@ export function resolveScreenToRpc(
     const screenDef = SCREEN_CATALOGUE.find((s) => s.code === normId);
     if (screenDef) {
       const deptMap: Record<number, CanonicalDomainRouterKey> = {
-        1: 'step7IntelligenceAndGodView',
-        2: 'pmsTapeChart',
+        1: 'execGovernanceMakerChecker',
+        2: 'rmsRateGrid',
         3: 'reservationCrs',
-        4: 'frontDeskCheckIn',
-        5: 'folioBilling',
-        6: 'nightAudit',
-        7: 'rmsRateGrid',
-        8: 'b2bTourOperator',
-        9: 'cityLedgerAr',
-        10: 'posTouchTerminal',
-        11: 'kitchenCourseKds',
-        12: 'hkEffortCredit',
-        13: 'hkEffortCredit',
-        14: 'cmmsAndLegionella',
-        15: 'securityGateAnprMuster',
-        16: 'spaFiveDGrid',
-        17: 'ftrClinic13l',
-        18: 'turnstileAndKidsClub',
-        19: 'devremulkContractCayma',
-        20: 'hrDenklestirmeAndSgk',
+        4: 'b2bTourOperator',
+        5: 'pmsTapeChart',
+        6: 'queueRoom',
+        7: 'hkEffortCredit',
+        8: 'cmmsAndLegionella',
+        9: 'posTouchTerminal',
+        10: 'kitchenCourseKds',
+        11: 'spaFiveDGrid',
+        12: 'ftrClinic13l',
+        13: 'turnstileAndKidsClub',
+        14: 'wmsFefoAndButchery',
+        15: 'devremulkContractCayma',
+        16: 'cityLedgerAr',
+        17: 'hrDenklestirmeAndSgk',
+        18: 'wristbandWallet',
+        19: 'securityGateAnprMuster',
+        20: 'step7IntelligenceAndGodView',
       };
       router = deptMap[screenDef.departmentNo] ?? 'pmsTapeChart';
     } else {
@@ -5094,7 +5094,8 @@ export function createPanopteshPortalServer(
           });
           const endDateExclusive = shiftIso(startDateParam, daysCount);
           const endDate = shiftIso(startDateParam, daysCount - 1);
-          const seedBookings: Array<{
+          const resortDb = gateway.stateSync.getResortDb(tenantId);
+          type TapeBookingEntry = {
             unitCode: string;
             resId: string;
             guestName: string;
@@ -5103,63 +5104,99 @@ export function createPanopteshPortalServer(
             statusClass: string;
             barLabel: string;
             metaLabel: string;
-          }> = [
-            {
-              unitCode: '101',
-              resId: 'RES-NRV-EARLY-101',
-              guestName: 'Kaan Demir',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-15',
-              statusClass: 'status-checked-in',
-              barLabel: 'Kaan Demir · RES-NRV-EARLY-101',
-              metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-            },
-            {
-              unitCode: '101',
-              resId: 'RES-NRV-ARRIVAL-01',
-              guestName: 'Prof. Dr. İrem Çelik',
-              checkInDate: '2026-07-15',
-              checkOutDate: '2026-07-19',
-              statusClass: 'status-checked-in',
-              barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
-              metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-            },
-            {
-              unitCode: '102',
-              resId: 'RES-1002',
-              guestName: 'Dr. Selin Kaya',
-              checkInDate: '2026-07-16',
-              checkOutDate: '2026-07-20',
-              statusClass: 'status-confirmed',
-              barLabel: 'Dr. Selin Kaya · RES-1002',
-              metaLabel: '1A · Cure HB · 3,600 TRY',
-            },
-          ];
-          for (const [resId, liveRes] of synchronizer.state.liveReservations.entries()) {
-            const rec = liveRes as Record<string, unknown>;
-            const unitNo = String(rec['unitNumber'] ?? rec['roomNumber'] ?? rec['unitId'] ?? '').replace(/^UNIT-[A-Z0-9]+-/, '');
-            if (!unitNo) continue;
-            const ci = String(rec['checkInDate'] ?? '2026-07-15');
-            const co = String(rec['checkOutDate'] ?? '2026-07-19');
-            const gName = String(rec['guestName'] ?? 'Registered Guest');
-            const existingIdx = seedBookings.findIndex((b) => b.resId === resId);
-            const entry = {
+          };
+          const liveBookingMap = new Map<string, TapeBookingEntry>();
+          const pushLiveRec = (resId: string, rec: Record<string, unknown>) => {
+            const rawUnit = String(
+              rec['unitNumber'] ?? rec['roomNumber'] ?? rec['assignedUnitId'] ?? rec['unitId'] ?? '',
+            ).trim();
+            const unitNo = rawUnit.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM-/i, '');
+            if (!unitNo) return;
+            const ci = String(rec['checkInDate'] ?? rec['arrivalDate'] ?? startDateParam);
+            const co = String(rec['checkOutDate'] ?? rec['departureDate'] ?? shiftIso(ci, 3));
+            const gName = String(rec['guestName'] ?? rec['guestFullName'] ?? 'Registered Guest');
+            const st = String(rec['status'] ?? 'CONFIRMED').toUpperCase();
+            const statusClass =
+              st === 'CHECKED_IN' ? 'status-checked-in' : 'status-confirmed';
+            const rateStr = String(
+              rec['agreedNightlyRateTryString'] ?? rec['rateTry'] ?? rec['nightlyRateTry'] ?? '',
+            ).trim();
+            liveBookingMap.set(resId, {
               unitCode: unitNo,
               resId,
               guestName: gName,
               checkInDate: ci,
               checkOutDate: co,
-              statusClass: 'status-confirmed',
+              statusClass,
               barLabel: `${gName} · ${resId}`,
-              metaLabel: '2A · Confirmed · 4,850 TRY',
-            };
-            if (existingIdx >= 0) {
-              seedBookings[existingIdx] = entry;
-            } else {
-              seedBookings.push(entry);
+              metaLabel: rateStr ? `2A · ${st} · ${rateStr} TRY` : `2A · ${st}`,
+            });
+          };
+          if (resortDb?.reservations instanceof Map) {
+            for (const [resId, dbRes] of resortDb.reservations.entries()) {
+              pushLiveRec(resId, dbRes as unknown as Record<string, unknown>);
             }
           }
-          const unitCodes = ['101', '102', '103', '201', '202', '301', '302', '401'];
+          for (const [resId, liveRes] of synchronizer.state.liveReservations.entries()) {
+            pushLiveRec(resId, liveRes as Record<string, unknown>);
+          }
+          const bookingsSource: TapeBookingEntry[] =
+            liveBookingMap.size > 0
+              ? Array.from(liveBookingMap.values())
+              : [
+                  {
+                    unitCode: '101',
+                    resId: 'RES-NRV-EARLY-101',
+                    guestName: 'Kaan Demir',
+                    checkInDate: '2026-07-14',
+                    checkOutDate: '2026-07-15',
+                    statusClass: 'status-checked-in',
+                    barLabel: 'Kaan Demir · RES-NRV-EARLY-101',
+                    metaLabel: '2A · Thermal FB+ · 4,850 TRY',
+                  },
+                  {
+                    unitCode: '101',
+                    resId: 'RES-NRV-ARRIVAL-01',
+                    guestName: 'Prof. Dr. İrem Çelik',
+                    checkInDate: '2026-07-15',
+                    checkOutDate: '2026-07-19',
+                    statusClass: 'status-checked-in',
+                    barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
+                    metaLabel: '2A · Thermal FB+ · 4,850 TRY',
+                  },
+                  {
+                    unitCode: '102',
+                    resId: 'RES-1002',
+                    guestName: 'Dr. Selin Kaya',
+                    checkInDate: '2026-07-16',
+                    checkOutDate: '2026-07-20',
+                    statusClass: 'status-confirmed',
+                    barLabel: 'Dr. Selin Kaya · RES-1002',
+                    metaLabel: '1A · Cure HB · 3,600 TRY',
+                  },
+                ];
+          const unitSet = new Set<string>();
+          if (resortDb?.units instanceof Map) {
+            for (const u of resortDb.units.values()) {
+              const code = String(u.unitNumber ?? u.unitId ?? '')
+                .replace(/^UNIT-[A-Z0-9]+-/i, '')
+                .replace(/^ROOM-/i, '');
+              if (code) unitSet.add(code);
+            }
+          }
+          for (const u of synchronizer.state.units.values()) {
+            const code = String(u.unitNumber ?? u.unitId ?? '')
+              .replace(/^UNIT-[A-Z0-9]+-/i, '')
+              .replace(/^ROOM-/i, '');
+            if (code) unitSet.add(code);
+          }
+          for (const b of bookingsSource) {
+            unitSet.add(b.unitCode);
+          }
+          const unitCodes =
+            unitSet.size > 0
+              ? Array.from(unitSet).sort()
+              : ['101', '102', '103', '201', '202', '301', '302', '401'];
           const sellableUnits = unitCodes.filter((uc) => {
             const liveU =
               synchronizer.state.units.get(uc) ??
@@ -5175,14 +5212,14 @@ export function createPanopteshPortalServer(
           const totalSellable = Math.max(1, sellableUnits.length);
           for (const col of dateColumns) {
             const occupiedOnDay = sellableUnits.filter((uc) =>
-              seedBookings.some(
+              bookingsSource.some(
                 (b) => b.unitCode === uc && b.checkInDate <= col.date && b.checkOutDate > col.date,
               ),
             ).length;
             col.occPct = `${Math.min(100, Math.round((occupiedOnDay / totalSellable) * 100))}%`;
           }
           const rows = unitCodes.map((unitCode) => {
-            const matching = seedBookings
+            const matching = bookingsSource
               .filter(
                 (b) =>
                   b.unitCode === unitCode &&

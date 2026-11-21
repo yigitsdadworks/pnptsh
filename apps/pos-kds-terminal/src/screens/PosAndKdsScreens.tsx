@@ -57,6 +57,29 @@ export interface LivePosVoidCompEntry {
   readonly recordedAtIso: string;
 }
 
+export interface LivePosFefoLot {
+  readonly lotId: string;
+  readonly skuCode: string;
+  readonly ingredientName: string;
+  readonly unit: string;
+  quantityOnHand: string;
+  readonly expiryDateIso: string;
+  readonly receivedDateIso: string;
+  readonly unitCostTry: string;
+}
+
+export interface LivePosBomDepletionRecord {
+  readonly depletionId: string;
+  readonly checkId: string;
+  readonly itemName: string;
+  readonly skuCode: string;
+  readonly lotId: string;
+  readonly depletedQty: string;
+  readonly unit: string;
+  readonly movingWeightedAverageCostTry: string;
+  readonly recordedAtIso: string;
+}
+
 export interface LivePosCheck {
   checkId: string;
   tableCode: string;
@@ -70,6 +93,15 @@ export interface LivePosCheck {
   splitMode?: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM' | 'NONE';
   subChecks?: LivePosSubCheck[];
   voidCompEntries?: LivePosVoidCompEntry[];
+  lastSettlement?: {
+    settlementMode: 'ONLINE_GMP3' | 'OFFLINE_ESCROW_FALLBACK';
+    totalTaxableGrossTry: string;
+    totalKdvTry: string;
+    tipLiabilityTry: string;
+    grandTotalPaidTry: string;
+    fiscalReceiptNumber?: string;
+    settledAtUtc: string;
+  };
 }
 
 export interface LiveKdsTicketItem {
@@ -98,6 +130,8 @@ export interface LivePosKdsStore {
   checks?: LivePosCheck[];
   kdsTickets: LiveKdsTicket[];
   tickets?: LiveKdsTicket[];
+  fefoLots?: LivePosFefoLot[];
+  bomDepletions?: LivePosBomDepletionRecord[];
   lastSplitResult?: {
     checkId: string;
     splitMode: 'EQUAL_N_WAYS' | 'BY_SEAT' | 'BY_ITEM';
@@ -442,12 +476,67 @@ function createInitialPosKdsStore(): LivePosKdsStore {
     },
   ];
 
+  const fefoLots: LivePosFefoLot[] = [
+    {
+      lotId: 'LOT-DAIRY-401',
+      skuCode: 'SKU-BOLU-MANDA-SUTU',
+      ingredientName: 'Bolu Manda Sütü & Kaymak',
+      unit: 'KG',
+      quantityOnHand: '45.000',
+      expiryDateIso: '2026-11-28T00:00:00Z',
+      receivedDateIso: '2026-11-10T08:00:00Z',
+      unitCostTry: '32.00',
+    },
+    {
+      lotId: 'LOT-LAMB-503',
+      skuCode: 'SKU-MENGEN-KUZU-INCIK',
+      ingredientName: 'Bolu Mengen Kuzu İncik',
+      unit: 'KG',
+      quantityOnHand: '60.000',
+      expiryDateIso: '2026-11-26T00:00:00Z',
+      receivedDateIso: '2026-11-11T08:00:00Z',
+      unitCostTry: '390.00',
+    },
+    {
+      lotId: 'LOT-BEEF-501',
+      skuCode: 'SKU-DANA-KIYMA',
+      ingredientName: 'Dana Döş Kıyma',
+      unit: 'KG',
+      quantityOnHand: '50.000',
+      expiryDateIso: '2026-11-25T00:00:00Z',
+      receivedDateIso: '2026-11-12T08:00:00Z',
+      unitCostTry: '340.00',
+    },
+    {
+      lotId: 'LOT-TROUT-504',
+      skuCode: 'SKU-ABANT-ALABALIK',
+      ingredientName: 'Abant Alabalık',
+      unit: 'KG',
+      quantityOnHand: '35.000',
+      expiryDateIso: '2026-11-24T00:00:00Z',
+      receivedDateIso: '2026-11-12T07:00:00Z',
+      unitCostTry: '240.00',
+    },
+    {
+      lotId: 'LOT-GENERAL-506',
+      skuCode: 'SKU-GENEL-MUTFAK-SARF',
+      ingredientName: 'Genel Mutfak & İçecek Sarf Stoğu',
+      unit: 'UNIT',
+      quantityOnHand: '500.000',
+      expiryDateIso: '2027-06-30T00:00:00Z',
+      receivedDateIso: '2026-11-01T08:00:00Z',
+      unitCostTry: '28.00',
+    },
+  ];
+
   return {
     revision: 1,
     openChecks,
     checks: openChecks,
     kdsTickets,
     tickets: kdsTickets,
+    fefoLots,
+    bomDepletions: [],
   };
 }
 
@@ -918,8 +1007,8 @@ export const TouchPosTerminalScreen: FC<TouchPosTerminalScreenProps> = ({
                 <input
                   type="password"
                   data-testid="pos-manager-pin-input"
-                  value="1234"
-                  placeholder="Manager PIN"
+                  value=""
+                  placeholder="Enter supervisor PIN"
                   class="px-2 py-1 rounded border text-xs font-mono text-slate-100 w-24"
                   style="background: #0A1628; border-color: #213B5E;"
                 />

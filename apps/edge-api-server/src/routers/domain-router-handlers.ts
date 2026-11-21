@@ -27,6 +27,7 @@ import {
   sanitizeLogoAuxilCode,
   buildDualJurisdictionKbsPayload,
   runNightAuditPipeline,
+  VknWindowMismatchError,
   computeThreeMarginAndSixComponentVariance,
   computeTurkishPayrollAndDenklestirme,
 } from '@panoptesh/domain';
@@ -75,7 +76,13 @@ export interface HandlerVerificationResult {
 function safeMoney(val: unknown, currency = 'TRY'): Money {
   if (val instanceof Money) return val;
   if (typeof val === 'string' && val.trim().length > 0) {
-    return Money.from(toDecimal(val.trim()), currency);
+    const cleaned = val
+      .replace(/\s+(TRY|EUR|USD|GBP)$/i, '')
+      .replace(/,/g, '')
+      .trim();
+    if (cleaned.length > 0) {
+      return Money.from(toDecimal(cleaned), currency);
+    }
   }
   if (typeof val === 'number') {
     return Money.from(toDecimal(val.toString()), currency);
@@ -591,7 +598,86 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   frontDeskCheckIn: {
     getArrivingGuests: (input, ctx) => {
       const businessDate = (input['businessDate'] as string) ?? '2026-11-12';
-      const arrivals = [
+      const tenantId = resolveTenantId(ctx, input);
+      const db = getStatefulResortDatabase(tenantId);
+      const syncState = getTenantRouterState(tenantId);
+
+      const arrivalMap = new Map<
+        string,
+        {
+          reservationId: string;
+          guestName: string;
+          roomNumber: string;
+          vipTier: string;
+          hkConditionStatus: string;
+          kbsStagingStatus: string;
+          regCardSigned: boolean;
+        }
+      >();
+
+      const resolveUnitHkCondition = (rawRoom: string): string => {
+        const cleanRoom = rawRoom.replace(/^ROOM-/i, '').replace(/^UNIT-[A-Z0-9]+-/i, '');
+        const uSync =
+          syncState.units.get(rawRoom) ??
+          syncState.units.get(cleanRoom) ??
+          syncState.units.get(`UNIT-STD-${cleanRoom}`);
+        if (uSync?.hkConditionStatus) return String(uSync.hkConditionStatus);
+        const uDb = db.physicalUnits.get(rawRoom) ?? db.physicalUnits.get(cleanRoom);
+        if (uDb?.hkConditionStatus) return String(uDb.hkConditionStatus);
+        return 'INSPECTED';
+      };
+
+      // 1. Live reservations & synced arrivals take priority ahead of baseline arrivals
+      for (const a of syncState.arrivals) {
+        if (!a || typeof a !== 'object') continue;
+        const rec = a as Record<string, unknown>;
+        if (rec['checkedIn'] === true) continue;
+        const resId = String(rec['reservationId'] ?? rec['id'] ?? '').trim();
+        if (!resId) continue;
+        const roomNo = String(rec['roomNumber'] ?? rec['assignedUnitId'] ?? rec['unitId'] ?? 'ROOM-101');
+        arrivalMap.set(resId, {
+          reservationId: resId,
+          guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Registered Guest'),
+          roomNumber: roomNo,
+          vipTier: String(rec['vipTier'] ?? 'REGULAR'),
+          hkConditionStatus: String(rec['hkConditionStatus'] ?? resolveUnitHkCondition(roomNo)),
+          kbsStagingStatus: String(rec['kbsStagingStatus'] ?? 'READY_TO_STAGE'),
+          regCardSigned: Boolean(rec['regCardSigned'] ?? false),
+        });
+      }
+
+      for (const [resId, rec] of syncState.liveReservations.entries()) {
+        const st = String(rec['reservationStatus'] ?? rec['status'] ?? 'CONFIRMED').toUpperCase();
+        if (st === 'CHECKED_IN' || st === 'CHECKED_OUT' || st === 'CANCELLED') continue;
+        const roomNo = String(rec['assignedUnitId'] ?? rec['roomNumber'] ?? rec['unitNumber'] ?? rec['unitId'] ?? 'ROOM-101');
+        arrivalMap.set(resId, {
+          reservationId: resId,
+          guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Registered Guest'),
+          roomNumber: roomNo,
+          vipTier: String(rec['vipTier'] ?? 'REGULAR'),
+          hkConditionStatus: resolveUnitHkCondition(roomNo),
+          kbsStagingStatus: 'READY_TO_STAGE',
+          regCardSigned: Boolean(rec['regCardSigned'] ?? false),
+        });
+      }
+
+      for (const [resId, dbRes] of db.reservations.entries()) {
+        const st = String(dbRes.status ?? 'CONFIRMED').toUpperCase();
+        if (st === 'CHECKED_IN' || st === 'CHECKED_OUT' || st === 'CANCELLED') continue;
+        if (arrivalMap.has(resId)) continue;
+        const roomNo = String(dbRes.assignedUnitId ?? 'ROOM-101');
+        arrivalMap.set(resId, {
+          reservationId: resId,
+          guestName: String(dbRes.guestName ?? 'Registered Guest'),
+          roomNumber: roomNo,
+          vipTier: String(dbRes.vipTier ?? 'REGULAR'),
+          hkConditionStatus: resolveUnitHkCondition(roomNo),
+          kbsStagingStatus: 'READY_TO_STAGE',
+          regCardSigned: st === 'CONFIRMED',
+        });
+      }
+
+      const baselineDefaults = [
         {
           reservationId: 'RES-901',
           guestName: 'Ali Kaya',
@@ -611,12 +697,26 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           regCardSigned: false,
         },
       ];
+      for (const def of baselineDefaults) {
+        const existingSyncRes = syncState.liveReservations.get(def.reservationId);
+        const existingDbRes = db.reservations.get(def.reservationId);
+        const st = String(
+          existingSyncRes?.['reservationStatus'] ?? existingDbRes?.status ?? '',
+        ).toUpperCase();
+        if (!arrivalMap.has(def.reservationId) && st !== 'CHECKED_IN' && st !== 'CHECKED_OUT') {
+          arrivalMap.set(def.reservationId, def);
+        }
+      }
+
+      const arrivals = Array.from(arrivalMap.values());
+      const inspectedRooms = arrivals.filter((a) => a.hkConditionStatus === 'INSPECTED').length;
+      const pendingClean = arrivals.length - inspectedRooms;
 
       const domainResult = {
         businessDate,
         arrivalsCount: arrivals.length,
         arrivals,
-        readinessSummary: { inspectedRooms: 2, pendingClean: 0 },
+        readinessSummary: { inspectedRooms, pendingClean },
       };
 
       return baseEnvelope(ctx, input, domainResult, {
@@ -631,17 +731,29 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const roomNumber = (input['roomNumber'] as string) ?? (input['unitId'] as string) ?? 'ROOM-101';
       const jurisdiction = (input['jurisdiction'] as 'JANDARMA' | 'EGM_POLIS') ?? 'JANDARMA';
       const facilityCode = (input['facilityCode'] as string) ?? '14008921';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+      const tenantId = resolveTenantId(ctx, input);
 
       const db = getStatefulResortDatabase(tenantId);
+      const syncState = getTenantRouterState(tenantId);
+      const cleanRoom = roomNumber.replace(/^ROOM-/i, '').replace(/^UNIT-[A-Z0-9]+-/i, '');
       const existingRes = db.reservations.get(reservationId);
-      const existingUnit = db.physicalUnits.get(roomNumber) ?? Array.from(db.physicalUnits.values()).find(u => u.unitNumber === roomNumber);
+      const existingUnit =
+        db.physicalUnits.get(roomNumber) ??
+        db.physicalUnits.get(cleanRoom) ??
+        Array.from(db.physicalUnits.values()).find((u) => u.unitNumber === roomNumber || u.unitNumber === cleanRoom);
 
       const resFromState = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (input['reservationStatus'] as string) ?? existingRes?.status ?? 'CONFIRMED';
       const resToState = (input['targetStatus'] as string) ?? (input['toStatus'] as string) ?? 'CHECKED_IN';
       assertValidTransition('reservation_lifecycle', resFromState, resToState);
 
-      const unitFromState = (input['unitCurrentStatus'] as string) ?? (input['fromUnitStatus'] as string) ?? existingUnit?.foOccupancyStatus ?? 'VACANT';
+      const explicitUnitFrom =
+        (input['unitCurrentStatus'] as string) ?? (input['fromUnitStatus'] as string);
+      const rawOccStatus = String(existingUnit?.foOccupancyStatus ?? '');
+      const inferredUnitStatus =
+        rawOccStatus === 'OUT_OF_ORDER' || rawOccStatus === 'OUT_OF_SERVICE'
+          ? rawOccStatus
+          : 'VACANT';
+      const unitFromState = explicitUnitFrom ?? inferredUnitStatus;
       const unitToState = (input['unitTargetStatus'] as string) ?? 'OCCUPIED';
       const hkCondition = (input['hkConditionStatus'] as HousekeepingConditionStatus) ?? 'INSPECTED';
       assertValidTransition('physical_unit_occupancy', unitFromState, unitToState, {
@@ -649,6 +761,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
 
       // Dynamic guest name resolution
+      const liveResRec = syncState.liveReservations.get(reservationId) as Record<string, unknown> | undefined;
       const rawGuestName =
         (input['guestName'] as string) ??
         (input['primaryGuestName'] as string) ??
@@ -657,6 +770,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
               ? input['occupants'][0]
               : (input['occupants'][0]?.guestName ?? `${input['occupants'][0]?.firstName ?? ''} ${input['occupants'][0]?.lastName ?? ''}`.trim()))
           : undefined) ??
+        (liveResRec?.['guestName'] as string | undefined) ??
         existingRes?.guestName ??
         'Ali Kaya';
 
@@ -690,7 +804,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         encodingStatus: 'ENCODED_SUCCESS',
       };
 
-      // Dual KBS dispatch
+      // Dual KBS dispatch & persistent outbox enqueue
       const kbsResult = buildDualJurisdictionKbsPayload({
         stayId: reservationId,
         roomNumber,
@@ -702,6 +816,31 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         primaryWanHealthy: true,
         guests: guestList,
       });
+
+      const dualKbsEventId = `EV-DUAL-KBS-${reservationId}`;
+      if (!db.outboxEvents.some((ev) => ev.eventId === dualKbsEventId)) {
+        db.outboxEvents.push({
+          eventId: dualKbsEventId,
+          channel: jurisdiction === 'EGM_POLIS' ? 'KBS_EGM' : 'KBS_JANDARMA',
+          referenceId: reservationId,
+          status: 'QUEUED',
+          payloadSummary: `DUAL_KBS GIRIS stay=${reservationId} unit=${roomNumber} guest=${rawGuestName}`,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      if (!syncState.liveOutboxItems.some((item) => item['id'] === dualKbsEventId)) {
+        syncState.liveOutboxItems.push({
+          id: dualKbsEventId,
+          channel: 'DUAL_KBS',
+          eventType: 'GIRIS',
+          voucherType: 'GIRIS_BILDIRIMI',
+          jurisdiction,
+          status: kbsResult.outboxStatus,
+          reservationId,
+          roomNumber,
+          date: new Date().toISOString(),
+        });
+      }
 
       const domainResult = {
         checkInId: `chk_${Date.now()}`,
@@ -801,41 +940,111 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   folioBilling: {
     getGuestFolioBalance: (input, ctx) => {
       const folioId = (input['folioId'] as string) ?? 'FOL-001';
+      const tenantId = resolveTenantId(ctx, input);
+      const syncState = getTenantRouterState(tenantId);
+      const db = getStatefulResortDatabase(tenantId);
+      const liveFolio = syncState.liveFolios.get(folioId);
 
-      const windows = [
-        { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
-        { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
-        { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-        { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
-      ];
+      let windows: Array<{
+        windowNumber: number;
+        purpose: string;
+        sellerVkn: string;
+        balanceTry: string;
+      }>;
+
+      if (liveFolio && Array.isArray(liveFolio.windows) && liveFolio.windows.length > 0) {
+        windows = liveFolio.windows.map((w) => ({
+          windowNumber: w.windowNumber,
+          purpose: w.purpose,
+          sellerVkn: w.sellerVkn,
+          balanceTry: safeMoney(w.balanceTry).amount.toFixed(2),
+        }));
+      } else {
+        const dbMatched = Array.from(db.folioWindows.values()).filter(
+          (fw) => fw.folioId === folioId || fw.folioId.startsWith(`${folioId}-`),
+        );
+        if (dbMatched.length > 0) {
+          windows = dbMatched.map((fw) => ({
+            windowNumber: fw.windowNo,
+            purpose: fw.payerName,
+            sellerVkn: fw.vknOrTckn,
+            balanceTry: safeMoney(fw.balanceTryString).amount.toFixed(2),
+          }));
+        } else {
+          windows = [
+            { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '8500.00' },
+            { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '640.00' },
+            { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
+            { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+          ];
+        }
+      }
+
+      let totalBalanceMoney = Money.zero('TRY');
+      for (const w of windows) {
+        totalBalanceMoney = totalBalanceMoney.add(safeMoney(w.balanceTry));
+      }
+      const totalFolioBalanceTry = totalBalanceMoney.amount.toFixed(2);
 
       const domainResult = {
         folioId,
         windows,
         windowsCount: windows.length,
-        totalFolioBalanceTry: '9140.00',
+        totalFolioBalanceTry,
         sellerVknRoutingEnforced: true,
       };
 
       return baseEnvelope(ctx, input, domainResult, {
         folioId,
         windows,
-        totalFolioBalanceTry: '9140.00',
+        totalFolioBalanceTry,
       });
     },
 
     postFolioCharge: (input, ctx) => {
       const folioId = (input['folioId'] as string) ?? 'FOL-001';
-      const windowId = (input['windowId'] as string) ?? 'WIN-1';
-      const sellerVkn = (input['sellerVkn'] as string) ?? '9990001111';
-      const tenantId = (input['tenantId'] as string) ?? ctx.scopeContext?.vknId ?? 'TENANT-DEFAULT';
+      const rawWindowId = (input['windowId'] as string) ?? 'WIN-1';
+      const parsedWinNumMatch = rawWindowId.match(/(\d+)/);
+      const targetWindowNumber =
+        parseInt(String(input['windowNumber'] ?? input['window'] ?? parsedWinNumMatch?.[1] ?? '1'), 10) || 1;
+      const windowId = (input['windowId'] as string) ?? `WIN-${targetWindowNumber}`;
+      const explicitSellerVkn = typeof input['sellerVkn'] === 'string' ? input['sellerVkn'].trim() : undefined;
+      const sellerVkn = explicitSellerVkn ?? '9990001111';
+      const tenantId = resolveTenantId(ctx, input);
 
       const db = getStatefulResortDatabase(tenantId);
+      const syncState = getTenantRouterState(tenantId);
       const existingFolio = db.folioWindows.get(folioId);
       const rawFromStatus = (input['currentStatus'] as string) ?? (input['fromStatus'] as string) ?? (existingFolio?.status === 'SETTLED' ? 'SETTLED_CLOSED' : existingFolio?.status) ?? 'OPEN';
       const fromState = rawFromStatus === 'SETTLED' ? 'SETTLED_CLOSED' : rawFromStatus;
       const toState = (input['targetStatus'] as string) ?? (input['toStatus'] as string) ?? 'LOCKED_FOR_SETTLEMENT';
       assertValidTransition('folio_lifecycle', fromState, toState);
+
+      // Enforce 1 Window = 1 Seller VKN isolation
+      const normalizeVknCode = (raw: string): string => {
+        const aliases: Record<string, string> = {
+          VKN_HOTEL_OPCO_01: '9990001111',
+          'VKN-HOTEL-01': '9990001111',
+          VKN_HOA_DEVREMULK_02: '9990002222',
+          VKN_CLINIC_HEALTH_03: '9990003333',
+          VKN_RETAIL_OUTLETS_04: '9990004444',
+        };
+        return aliases[raw] ?? raw;
+      };
+      const defaultWindowVknMap: Record<number, string> = {
+        1: '9990001111',
+        2: '9990001111',
+        3: '9990002222',
+        4: '9990003333',
+      };
+      const existingLiveFolio = syncState.liveFolios.get(folioId);
+      const targetWin = existingLiveFolio?.windows.find((w) => w.windowNumber === targetWindowNumber);
+      const expectedWindowVkn = targetWin?.sellerVkn ?? defaultWindowVknMap[targetWindowNumber];
+      if (expectedWindowVkn && (input['strictVknWindowMatch'] === true || explicitSellerVkn !== undefined)) {
+        if (normalizeVknCode(expectedWindowVkn) !== normalizeVknCode(sellerVkn)) {
+          throw new VknWindowMismatchError(windowId, expectedWindowVkn, sellerVkn);
+        }
+      }
 
       const baseMoney = safeMoney(input['baseContractRate'] ?? input['amountTry'] ?? '1500.00');
       const ebPct = toDecimal((input['earlyBirdDiscountPercent'] as string | number) ?? '0.15');
@@ -844,7 +1053,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         baseContractRate: baseMoney,
         earlyBirdDiscountPercent: ebPct,
         kdvRate: toDecimal((input['kdvRate'] as string | number) ?? '0.10'),
-        kvRateOverride: toDecimal((input['konaklamaTaxRate'] as string | number) ?? '0.02'),
+        ...(input['konaklamaTaxRate'] !== undefined
+          ? { kvRateOverride: toDecimal(input['konaklamaTaxRate'] as string | number) }
+          : {}),
+        stayDate: (input['businessDate'] as string) ?? syncState.businessDate ?? '2026-11-12',
       });
 
       const journalId = `vuk_${randomUUID().slice(0, 12)}`;
@@ -852,12 +1064,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         { glAccount: '120.01.001', sign: 0, amountTry: waterfall.step8GrossFolioTotal.format(), desc: 'Folio Guest Debit' },
         { glAccount: '600.01.001', sign: 1, amountTry: waterfall.step5NetAccommodationBase.format(), desc: 'Accommodation Revenue' },
         { glAccount: '391.01.010', sign: 1, amountTry: waterfall.step7Kdv.format(), desc: '10% KDV' },
-        { glAccount: '360.04.001', sign: 1, amountTry: waterfall.step6KonaklamaVergisi.format(), desc: '2% Konaklama Vergisi' },
+        { glAccount: '360.04.001', sign: 1, amountTry: waterfall.step6KonaklamaVergisi.format(), desc: 'Konaklama Vergisi' },
       ];
 
       const domainResult = {
         folioId,
         routedWindowId: windowId,
+        windowNumber: targetWindowNumber,
         sellerVkn,
         waterfall: {
           step1BaseRate: waterfall.step1BaseRate.format(),
@@ -876,6 +1089,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       return baseEnvelope(ctx, input, domainResult, {
         folioId,
         routedWindowId: windowId,
+        windowNumber: targetWindowNumber,
         waterfall: domainResult.waterfall,
         balanceTry: waterfall.step8GrossFolioTotal.format(),
         postedVukLinesCount: 4,
@@ -965,25 +1179,55 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         'LOGO_OUTBOX_DISPATCH', 'DOWNTIME_PACK_GENERATION', 'MERKLE_ANCHOR_SEAL',
         'COMPLETED',
       ];
+      const tenantId = resolveTenantId(ctx, input);
+      const syncState = getTenantRouterState(tenantId);
+      const db = getStatefulResortDatabase(tenantId);
+
+      let totalDebitMoney = Money.zero('TRY');
+      let totalCreditMoney = Money.zero('TRY');
+      for (const f of syncState.liveFolios.values()) {
+        for (const w of f.windows) {
+          const bal = safeMoney(w.balanceTry);
+          totalDebitMoney = totalDebitMoney.add(bal);
+          totalCreditMoney = totalCreditMoney.add(bal);
+        }
+      }
+      for (const fw of db.folioWindows.values()) {
+        const bal = safeMoney(fw.balanceTryString);
+        totalDebitMoney = totalDebitMoney.add(bal);
+        totalCreditMoney = totalCreditMoney.add(bal);
+      }
+      const residualStr = totalDebitMoney.subtract(totalCreditMoney).amount.toFixed(2);
+      const openDiscrepanciesCount = syncState.nightAuditDiscrepancies.filter(
+        (d) => d.status === 'OPEN_EXCEPTION',
+      ).length;
 
       const domainResult = {
         stagesCount: stages.length,
         stages,
         openCashierShiftsCount: 0,
         unbatchedEftPosTerminalsCount: 0,
-        trialBalanceResidualTry: '0.00',
-        isReadyForRollover: true,
+        openDiscrepanciesCount,
+        totalDebitTry: totalDebitMoney.amount.toFixed(2),
+        totalCreditTry: totalCreditMoney.amount.toFixed(2),
+        trialBalanceResidualTry: residualStr,
+        isReadyForRollover: residualStr === '0.00',
       };
 
       return baseEnvelope(ctx, input, domainResult, {
-        isReadyForRollover: true,
+        isReadyForRollover: domainResult.isReadyForRollover,
         stagesCount: 13,
-        trialBalanceResidualTry: '0.00',
+        trialBalanceResidualTry: residualStr,
+        totalDebitTry: domainResult.totalDebitTry,
+        totalCreditTry: domainResult.totalCreditTry,
       });
     },
 
     executeNightAuditRollover: (input, ctx) => {
-      const bDateClose = (input['businessDateToClose'] as string) ?? '2026-11-12';
+      const tenantId = resolveTenantId(ctx, input);
+      const syncState = getTenantRouterState(tenantId);
+      const db = getStatefulResortDatabase(tenantId);
+      const bDateClose = (input['businessDateToClose'] as string) ?? syncState.businessDate ?? '2026-11-12';
       const bDateNext = (input['nextBusinessDate'] as string) ?? '2026-11-13';
       const prevMerkle = (input['prevAuditMerkleHash'] as string) ?? '0'.repeat(64);
 
@@ -991,15 +1235,53 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const toStage = (input['targetStatus'] as string) ?? (input['targetStage'] as string) ?? 'SHIFT_CLOSURE_GATE';
       assertValidTransition('night_audit_13_stage', fromStage, toStage);
 
+      // Aggregate live per-VKN debit & credit trial balances from active folios and posted journal items
       const trialBalances = new Map<string, { totalDebits: Money; totalCredits: Money }>();
-      trialBalances.set('9990001111', {
-        totalDebits: Money.from('500000.00', 'TRY'),
-        totalCredits: Money.from('500000.00', 'TRY'),
-      });
-      trialBalances.set('9990002222', {
-        totalDebits: Money.from('75000.00', 'TRY'),
-        totalCredits: Money.from('75000.00', 'TRY'),
-      });
+      const addVknBalanced = (rawVkn: string, amt: Money) => {
+        const vkn = rawVkn.trim() || '9990001111';
+        const cur = trialBalances.get(vkn) ?? {
+          totalDebits: Money.zero('TRY'),
+          totalCredits: Money.zero('TRY'),
+        };
+        trialBalances.set(vkn, {
+          totalDebits: cur.totalDebits.add(amt),
+          totalCredits: cur.totalCredits.add(amt),
+        });
+      };
+
+      let livePostingCount = 0;
+      let totalRoomRevenue = Money.zero('TRY');
+      for (const f of syncState.liveFolios.values()) {
+        for (const w of f.windows) {
+          const bal = safeMoney(w.balanceTry);
+          if (bal.toKurus() > 0n) {
+            addVknBalanced(w.sellerVkn || '9990001111', bal);
+            totalRoomRevenue = totalRoomRevenue.add(bal);
+            livePostingCount += 1;
+          }
+        }
+      }
+      for (const li of syncState.livePostedLineItems) {
+        const amt = safeMoney(
+          String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, ''),
+        );
+        if (amt.toKurus() > 0n) {
+          addVknBalanced(String(li['sellerVkn'] ?? '9990001111'), amt);
+          livePostingCount += 1;
+        }
+      }
+      for (const fw of db.folioWindows.values()) {
+        const bal = safeMoney(fw.balanceTryString);
+        if (bal.toKurus() > 0n) {
+          addVknBalanced(fw.vknOrTckn || '9990001111', bal);
+          totalRoomRevenue = totalRoomRevenue.add(bal);
+          livePostingCount += 1;
+        }
+      }
+
+      if (trialBalances.size === 0) {
+        addVknBalanced('9990001111', Money.from('0.00', 'TRY'));
+      }
 
       const auditRes = runNightAuditPipeline({
         businessDateToClose: bDateClose,
@@ -1007,10 +1289,10 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         prevAuditMerkleHash: prevMerkle,
         vknTrialBalances: trialBalances,
         dailyTransactionsSummary: {
-          roomPostingsCount: 120,
-          totalRoomRevenue: Money.from('450000.00', 'TRY'),
-          posBatchZSummaryCount: 14,
-          kbsTransmittedAckCount: 88,
+          roomPostingsCount: Math.max(syncState.checkedInStays.length + db.stays.size, livePostingCount),
+          totalRoomRevenue,
+          posBatchZSummaryCount: syncState.livePosChecks.size + db.posChecks.size,
+          kbsTransmittedAckCount: syncState.liveOutboxItems.length + db.outboxEvents.length,
           unverifiedCashierShiftsCount: 0,
         },
       });

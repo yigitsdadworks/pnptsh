@@ -2538,7 +2538,12 @@ export class StatefulRouterSynchronizer {
           procedure === 'postFolioChargeWithWaterfall'
         ) {
           const folioId = (input['folioId'] as string) ?? 'FOL-001';
-          const windowNumber = parseInt(String(input['windowNumber'] ?? 1), 10) || 1;
+          const rawWinVal = input['windowNumber'] ?? input['window'] ?? input['windowId'] ?? 1;
+          const parsedWinNum =
+            typeof rawWinVal === 'number'
+              ? rawWinVal
+              : parseInt(String(rawWinVal).replace(/^WIN-/i, ''), 10);
+          const windowNumber = parsedWinNum >= 1 && parsedWinNum <= 4 ? parsedWinNum : 1;
           let chargeMoney = parseMoneySafe(input['chargeMoney'] ?? input['amountTry']);
           if (chargeMoney.isZero() && dResult['waterfall']) {
             const wf = dResult['waterfall'] as Record<string, unknown>;
@@ -2553,10 +2558,10 @@ export class StatefulRouterSynchronizer {
             folio = {
               folioId,
               windows: [
-                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00' },
-                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00' },
-                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00' },
-                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00' },
+                { windowNumber: 1, purpose: 'W1_ACCOMMODATION_AGENCY', sellerVkn: '9990001111', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 2, purpose: 'W2_GUEST_EXTRAS', sellerVkn: '9990001111', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 3, purpose: 'W3_MEDICAL_CLINIC_13L', sellerVkn: '9990002222', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
+                { windowNumber: 4, purpose: 'W4_HOA_UTILITY', sellerVkn: '9990003333', balanceTry: '0.00', status: 'OPEN', lineItems: [] },
               ],
               totalBalanceMoney: Money.zero('TRY'),
               lineItems: [],
@@ -2566,13 +2571,31 @@ export class StatefulRouterSynchronizer {
 
           const targetWindow = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0]!;
           const winOldMoney = parseMoneySafe(targetWindow.balanceTry);
-          targetWindow.balanceTry = winOldMoney.add(chargeMoney).format();
-          folio.totalBalanceMoney = folio.totalBalanceMoney.add(chargeMoney);
+          const newWinMoney = winOldMoney.add(chargeMoney);
+          targetWindow.balanceTry = newWinMoney.amount.toFixed(2);
+          targetWindow.status = newWinMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
+          if (Array.isArray(targetWindow.lineItems)) {
+            targetWindow.lineItems.push({
+              entryId: `LINE-${Date.now()}`,
+              date: this.state.businessDate,
+              code: String(input['departmentCode'] ?? 'CHG'),
+              description: String(input['description'] ?? 'Posted Folio Charge'),
+              amountTry: chargeMoney.amount.toFixed(2),
+              lineType: 'CHARGE',
+            });
+          }
+          let recomputedFolioTotal = Money.zero('TRY');
+          for (const w of folio.windows) {
+            recomputedFolioTotal = recomputedFolioTotal.add(parseMoneySafe(w.balanceTry));
+          }
+          folio.totalBalanceMoney = recomputedFolioTotal;
 
           const lineItem = {
             lineItemId: `LINE-${Date.now()}`,
             folioId,
             windowNumber: targetWindow.windowNumber,
+            sellerVkn: targetWindow.sellerVkn,
+            amountTry: chargeMoney.amount.toFixed(2),
             chargeTry: chargeMoney.format(),
             description: input['description'] ?? 'Posted Folio Charge',
             postedAt: new Date().toISOString(),
@@ -2595,7 +2618,7 @@ export class StatefulRouterSynchronizer {
               folioId,
               windowNo: windowNumber,
               stayId: `STAY-${folioId}`,
-              vknOrTckn: '9990001111',
+              vknOrTckn: targetWindow.sellerVkn,
               payerName: 'Guest Folio',
               balanceTryString: '0.00',
               lineItems: [],
@@ -2614,8 +2637,18 @@ export class StatefulRouterSynchronizer {
             grossTryString: chargeMoney.toJSON().amount,
           });
 
+          const winCopy = folio.windows.map((w) => ({
+            ...w,
+            ...(w.lineItems ? { lineItems: w.lineItems.map((li) => ({ ...li })) } : {}),
+          }));
+          dResult['windowNumber'] = targetWindow.windowNumber;
+          dResult['windows'] = winCopy;
+          dResult['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
           dResult['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
           dResult['livePostedLineItems'] = [...this.state.livePostedLineItems];
+          baseResponse['windowNumber'] = targetWindow.windowNumber;
+          baseResponse['windows'] = winCopy;
+          baseResponse['totalFolioBalanceTry'] = folio.totalBalanceMoney.format();
           baseResponse['liveFolioBalanceTry'] = folio.totalBalanceMoney.format();
           baseResponse['livePostedLineItems'] = [...this.state.livePostedLineItems];
         }
@@ -4021,11 +4054,27 @@ export class StatefulRouterSynchronizer {
       // 3. frontDeskCheckIn
       case 'frontDeskCheckIn': {
         if (procedure === 'getArrivingGuests') {
-          const arrCopy = [...this.state.arrivals];
+          const handlerArrivals = Array.isArray(dResult['arrivals'])
+            ? (dResult['arrivals'] as Array<Record<string, unknown>>)
+            : [];
+          const mergedMap = new Map<string, Record<string, unknown>>();
+          for (const a of handlerArrivals) {
+            const rId = String(a['reservationId'] ?? '');
+            if (rId) mergedMap.set(rId, { ...a });
+          }
+          for (const a of this.state.arrivals) {
+            const rId = String(a['reservationId'] ?? '');
+            if (rId && !mergedMap.has(rId)) {
+              mergedMap.set(rId, { ...a });
+            }
+          }
+          const arrCopy = Array.from(mergedMap.values());
           const staysCopy = [...this.state.checkedInStays];
           dResult['arrivals'] = arrCopy;
+          dResult['arrivalsCount'] = arrCopy.length;
           dResult['checkedInStays'] = staysCopy;
           baseResponse['arrivals'] = arrCopy;
+          baseResponse['arrivalsCount'] = arrCopy.length;
           baseResponse['checkedInStays'] = staysCopy;
         }
         break;

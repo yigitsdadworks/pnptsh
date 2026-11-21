@@ -1149,5 +1149,12 @@ describe('Enterprise UI Components Suite', () => {
       await new Promise((r) => setTimeout(r, 15));
       expect(fetchCalls.some((c) => c.url === '/api/pms/group-rooming-import')).toBe(true);
     });
+
+    it('5.2 SPOT 5 client script sets data-last-action-status=FAILED and error toast when /api/screen-action rejects', () => {
+      const script = getHospitalityInteractiveClientScript();
+      expect(script).toContain("genericBtn.setAttribute('data-last-action-status', 'FAILED')");
+      expect(script).toContain("Action Failed', label + ' rejected: ' + String(errText), 'error')");
+      expect(script).not.toContain("Command Dispatched', label + ' executed.', 'info'");
+    });
   });
 });

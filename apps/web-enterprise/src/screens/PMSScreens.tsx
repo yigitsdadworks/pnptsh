@@ -8,7 +8,7 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
-import { Money, toDecimal, computeEightStepHospitalityWaterfall } from '@panoptesh/kernel';
+import { Decimal, Money, toDecimal, computeEightStepHospitalityWaterfall, computeMerkleRoot } from '@panoptesh/kernel';
 import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
@@ -23,6 +23,34 @@ function normalizeUnitCodeHelper(rawUnit?: string): string {
   return trimmed
     .replace(/^UNIT-(?:STD|PAR|CH)-/i, '')
     .replace(/^ROOM-/i, '');
+}
+
+function formatDecimalTryDisplay(dec: Decimal): string {
+  const fixed = dec.toFixed(2);
+  const parts = fixed.split('.');
+  const intPart = (parts[0] ?? '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${intPart}.${parts[1] ?? '00'}`;
+}
+
+function buildDynamicStayDateColumns(
+  startIso: string,
+  days = 10,
+): Array<{ date: string; label: string; occPct: string }> {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? startIso : '2026-07-14';
+  const baseMs = Date.parse(`${safeStart}T00:00:00Z`);
+  return Array.from({ length: days }, (_, idx) => {
+    const dt = new Date(baseMs + idx * 86_400_000);
+    const yyyy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    return {
+      date: `${yyyy}-${mm}-${dd}`,
+      label: `${months[dt.getUTCMonth()] ?? 'Jul'} ${dd} ${weekdays[dt.getUTCDay()] ?? 'Tue'}`,
+      occPct: '0%',
+    };
+  });
 }
 
 function safeMoneyFromStr(val: unknown, currency = 'TRY'): Money {
@@ -375,19 +403,13 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     { parent: '201', child: '202', isBlocked: true, desc: 'Block A2: Parent 201 Occupied (Child 202 Blocked)' },
   ];
 
-  // 10 Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
-  const stayDateColumns = [
-    { date: '2026-07-14', label: 'Jul 14 Tue', occPct: '88%' },
-    { date: '2026-07-15', label: 'Jul 15 Wed', occPct: '92%' },
-    { date: '2026-07-16', label: 'Jul 16 Thu', occPct: '96%' },
-    { date: '2026-07-17', label: 'Jul 17 Fri', occPct: '98%' },
-    { date: '2026-07-18', label: 'Jul 18 Sat', occPct: '99%' },
-    { date: '2026-07-19', label: 'Jul 19 Sun', occPct: '94%' },
-    { date: '2026-07-20', label: 'Jul 20 Mon', occPct: '89%' },
-    { date: '2026-07-21', label: 'Jul 21 Tue', occPct: '91%' },
-    { date: '2026-07-22', label: 'Jul 22 Wed', occPct: '93%' },
-    { date: '2026-07-23', label: 'Jul 23 Thu', occPct: '95%' },
-  ];
+  // Dynamic Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
+  const rawHorizonStart =
+    (typeof liveStateObj['horizonStartDate'] === 'string' && liveStateObj['horizonStartDate']) ||
+    (typeof liveRouterDataObj['horizonStartDate'] === 'string' &&
+      liveRouterDataObj['horizonStartDate']) ||
+    '2026-07-14';
+  const stayDateColumns = buildDynamicStayDateColumns(rawHorizonStart, 10);
 
   // Canonical + live timeline rows for the 2D Blokaj Matrix (supports multiple non-overlapping bookings per room row)
   const horizonStartIso = stayDateColumns[0]?.date ?? '2026-07-14';
@@ -836,6 +858,64 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
   const dueInCount = rooms.filter((r) => r.foStatus === 'DUE_IN').length;
   const inspectedReadyCount = rooms.filter((r) => r.foStatus === 'VACANT' && r.hkCondition === 'INSPECTED').length;
 
+  // Dynamically compute live ADR, RevPAR, and sample 8-step tax quote from active bookings & live tariffs
+  let tariffTotalDec = new Decimal('0.00');
+  let tariffSampleCount = 0;
+  const occupiedOrReservedUnits = new Set<string>();
+  for (const row of sellableTimelineRows) {
+    for (const b of row.bookings) {
+      if (b.resId.startsWith('DAG-LOCK-')) continue;
+      occupiedOrReservedUnits.add(row.unitCode);
+      const liveRec = mergedLiveReservations.get(b.resId);
+      const rawRate =
+        liveRec?.['agreedNightlyRateTryString'] ??
+        liveRec?.['rateTry'] ??
+        liveRec?.['nightlyRateTry'] ??
+        liveRec?.['totalAmountTry'];
+      const candidateMoney =
+        rawRate !== undefined
+          ? safeMoneyFromStr(rawRate, 'TRY')
+          : safeMoneyFromStr(b.metaLabel.split('·').pop(), 'TRY');
+      if (candidateMoney.amount.greaterThan(0)) {
+        tariffTotalDec = tariffTotalDec.plus(candidateMoney.amount);
+        tariffSampleCount += 1;
+      }
+    }
+  }
+  const liveAdrDec =
+    tariffSampleCount > 0
+      ? tariffTotalDec
+          .dividedBy(new Decimal(tariffSampleCount))
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+      : new Decimal('0.00');
+  const effectiveSoldCount = Math.max(occupiedCount, occupiedOrReservedUnits.size);
+  const liveRevParDec =
+    liveAdrDec.greaterThan(0)
+      ? liveAdrDec
+          .times(new Decimal(effectiveSoldCount))
+          .dividedBy(new Decimal(totalSellableUnits))
+          .toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN)
+      : new Decimal('0.00');
+  const liveSampleQuote = computeEightStepHospitalityWaterfall({
+    baseContractRate: Money.from(
+      liveAdrDec.greaterThan(0) ? liveAdrDec : new Decimal('4850.00'),
+      'TRY',
+    ),
+    kdvRate: toDecimal('0.10'),
+    stayDate: stayDateColumns[0]?.date ?? '2026-07-14',
+  });
+  const liveKvPctLabel = liveSampleQuote.step5NetAccommodationBase.amount.greaterThan(0)
+    ? liveSampleQuote.step6KonaklamaVergisi.amount
+        .dividedBy(liveSampleQuote.step5NetAccommodationBase.amount)
+        .times(100)
+        .toDecimalPlaces(0)
+        .toString()
+    : '1';
+  const horizonRangeLabel =
+    stayDateColumns.length > 0
+      ? `Today (${stayDateColumns[0]!.label.slice(0, 6)} – ${stayDateColumns[stayDateColumns.length - 1]!.label.slice(0, 6)})`
+      : 'Today';
+
   return (
     <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen">
         <header className="tape-chart-header">
@@ -864,7 +944,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
               data-action="tape-pan-today"
               data-testid="tape-horizon-range-label"
             >
-              Today (Jul 14 – Jul 23)
+              {horizonRangeLabel}
             </button>
             <button
               type="button"
@@ -914,7 +994,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
                 Lock-Off DAG Free: {inspectedReadyCount} Ready Units
               </span>
               <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                8-Step Tax Quote: 4,850.00 TRY Matrah + 2% KV + 10% KDV = 5,432.00 TRY
+                8-Step Tax Quote: {formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} TRY Matrah + {liveKvPctLabel}% KV + 10% KDV = {formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY
               </span>
               <span className="font-mono text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
                 Child Cohort (0–215m): Active
@@ -968,11 +1048,11 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         <section className="tape-timeline-section" data-testid="pms-01-blokaj-timeline-grid">
           <div className="tape-kpi-filter-toolbar">
             <div className="tape-kpi-strip">
-              <span className="kpi-pill">Total Units: <strong>{rooms.length}</strong> (512 Campus Cap)</span>
+              <span className="kpi-pill">Total Units: <strong>{rooms.length}</strong> (Sellable: {totalSellableUnits})</span>
               <span className="kpi-pill tone-blue">Occupied In-House: <strong>{occupiedCount}</strong></span>
               <span className="kpi-pill tone-amber">Due-In Arrivals: <strong>{dueInCount}</strong></span>
               <span className="kpi-pill tone-green">Inspected Ready: <strong>{inspectedReadyCount}</strong></span>
-              <span className="kpi-pill tone-slate">ADR: <strong>4,850.00 TRY</strong> | RevPAR: <strong>4,462.00 TRY</strong></span>
+              <span className="kpi-pill tone-slate">ADR: <strong>{formatDecimalTryDisplay(liveAdrDec)} TRY</strong> | RevPAR: <strong>{formatDecimalTryDisplay(liveRevParDec)} TRY</strong></span>
             </div>
             <div className="tape-block-filters">
               <button type="button" className="filter-pill active" data-action="filter-campus-block" data-block="ALL">All Campus Blocks</button>
@@ -1273,23 +1353,6 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     // Edge server fallback
   }
 
-  const pnr = props.pnr ?? 'PNR-2026-88190';
-  const stayId = props.stayId ?? 'stay_9941_narven';
-  const guestName = props.guestName ?? 'YILMAZ / AHMET';
-  const documentMasked = props.documentNumberMasked ?? 'TR****82';
-  const nationality = props.nationality ?? 'TUR';
-  const birthDateIso = props.birthDateIso ?? '1988-04-12';
-  const childCohort = props.childCohort ?? 'ADULT';
-  const completedMonths = props.completedMonths ?? 456;
-  const assignedRoom = props.assignedRoomNumber ?? '204';
-  const block = props.buildingBlock ?? 'Block A2';
-  const foStatus = props.foStatus ?? 'VACANT';
-  const hkCondition = props.hkCondition ?? 'INSPECTED';
-  const isQueueHeld = props.isQueueRoomHeld ?? false;
-  const kbsStatus = props.kbsStatus ?? 'STAGED_READY_FOR_TRANSMISSION';
-  const wristbandUid = props.wristbandUid ?? '04:A2:3F:8B:90:E1';
-  const escrowLimit = props.escrowLimitTry ?? '250.00';
-
   const formatSharersHelper = (val: unknown): string | undefined => {
     if (!val) return undefined;
     if (typeof val === 'string') return val.trim() || undefined;
@@ -1452,6 +1515,36 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     [...liveReservationsList]
       .reverse()
       .find((it) => it.isProfileMutated === true) ?? liveReservationsList[0];
+
+  const pnr = props.pnr ?? latestProfileMutatedItem?.id ?? 'PNR-2026-88190';
+  const stayId = props.stayId ?? (latestProfileMutatedItem ? `STAY-${latestProfileMutatedItem.id}` : 'stay_9941_narven');
+  const guestName = props.guestName ?? latestProfileMutatedItem?.guestName ?? 'YILMAZ / AHMET';
+  const documentMasked = props.documentNumberMasked ?? latestProfileMutatedItem?.tcknOrPassport ?? 'TR****82';
+  const nationality = props.nationality ?? 'TUR';
+  const birthDateIso = props.birthDateIso ?? '1988-04-12';
+  const childCohort = props.childCohort ?? 'ADULT';
+  const completedMonths = props.completedMonths ?? 456;
+  const assignedRoom = props.assignedRoomNumber ?? latestProfileMutatedItem?.unitId ?? '204';
+  const block = props.buildingBlock ?? 'Block A2';
+  const foStatus = props.foStatus ?? 'VACANT';
+  const hkCondition = props.hkCondition ?? 'INSPECTED';
+  const isQueueHeld = props.isQueueRoomHeld ?? false;
+  const kbsStatus = props.kbsStatus ?? 'STAGED_READY_FOR_TRANSMISSION';
+  const wristbandUid = props.wristbandUid ?? '04:A2:3F:8B:90:E1';
+  const escrowLimit = props.escrowLimitTry ?? '250.00';
+
+  const conciergeLogsRaw =
+    liveStateObj['liveConciergeValetLogs'] ??
+    liveStateObj['conciergeValetLogs'] ??
+    liveRouterDataObj['conciergeValetLogs'] ??
+    synchronizer?.state?.liveLuggageTags;
+  const firstBellboyEntry =
+    Array.isArray(conciergeLogsRaw) && conciergeLogsRaw.length > 0
+      ? (conciergeLogsRaw[0] as Record<string, unknown>)
+      : undefined;
+  const bellboyTagDisplay = firstBellboyEntry
+    ? `PMS-08 Bellboy Custody Tag: #${String(firstBellboyEntry['tagNumber'] ?? firstBellboyEntry['tagId'] ?? firstBellboyEntry['id'] ?? 'BB-2026-9041')} (${String(firstBellboyEntry['luggageCount'] ?? firstBellboyEntry['piecesCount'] ?? 3)} Luggage Items · ${String(firstBellboyEntry['status'] ?? 'Staged in Vault')})`
+    : 'PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)';
 
   const activeVipTier = latestProfileMutatedItem?.vipTier ?? 'VIP_1 · PLATINUM THERMAL';
   const activeSharersText =
@@ -1713,7 +1806,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
             {/* PMS-08 Bellboy Custody Tag Badge */}
             <div data-testid="bellboy-tag-badge" className="bellboy-badge">
               <span className="bell-icon font-mono font-bold">[TAG] </span>
-              <span>PMS-08 Bellboy Custody Tag: #BB-2026-9041 (3 Luggage Items Staged in Vault)</span>
+              <span>{bellboyTagDisplay}</span>
             </div>
 
             {/* Offline Wristband Escrow */}
@@ -2842,7 +2935,12 @@ export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
     stageTitle: '12. Merkle Root Hash Ledger Anchor Seal',
     description: 'Computes SHA-256 Merkle root across all daily transactions and anchors seal.',
     status: 'COMPLETED',
-    proofNote: 'Root hash: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    proofNote: `Root hash: ${computeMerkleRoot([
+      'STAGE:PREFLIGHT_CHECK',
+      'STAGE:TRIAL_BALANCE_PROOF:0.00',
+      'STAGE:BUSINESS_DATE_ROLLOVER',
+      'STAGE:KBS_NIGHT_RECON',
+    ])}`,
   },
   {
     stageNumber: 13,
@@ -2871,8 +2969,33 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
   const imbalance = props.trialBalanceImbalance ?? '0.00';
-  const stages = props.stages ?? CANONICAL_NIGHT_AUDIT_STAGES;
+  const baseStages = props.stages ?? CANONICAL_NIGHT_AUDIT_STAGES;
   const isRunning = props.isRunning ?? false;
+
+  const merkleLeaves: string[] = [
+    `BIZDATE:${businessDate}:REV:${liveRevision}`,
+    ...baseStages
+      .filter((st) => st.stageKey !== 'MERKLE_ANCHOR_SEAL' && st.stageKey !== 'COMPLETED')
+      .map((st) => `${st.stageKey}:${st.status}:${st.proofNote}`),
+  ];
+  if (synchronizer?.state?.liveFolios instanceof Map) {
+    for (const [fId, f] of synchronizer.state.liveFolios.entries()) {
+      const bal = typeof f.totalBalanceMoney?.format === 'function' ? f.totalBalanceMoney.format() : String(f.totalBalanceMoney ?? '0.00');
+      merkleLeaves.push(`FOLIO:${fId}:${bal}`);
+    }
+  }
+  const computedMerkleSeal = computeMerkleRoot(merkleLeaves);
+  const stages = props.stages
+    ? baseStages.map((s) =>
+        s.stageKey === 'MERKLE_ANCHOR_SEAL' && s.proofNote.includes('e3b0c44298fc')
+          ? { ...s, proofNote: `Root hash: ${computedMerkleSeal}` }
+          : s,
+      )
+    : baseStages.map((s) =>
+        s.stageKey === 'MERKLE_ANCHOR_SEAL'
+          ? { ...s, proofNote: `Root hash: ${computedMerkleSeal}` }
+          : s,
+      );
 
   // Build Live In-House Stays Nightly Room & Package Posting Preview rows
   const inHouseNightlyPreviewRows: Array<{

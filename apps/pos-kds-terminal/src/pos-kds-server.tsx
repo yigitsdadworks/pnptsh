@@ -13,7 +13,17 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { Money, Decimal, toDecimal, allocateKurusWaterfall } from '@panoptesh/kernel';
+import {
+  Money,
+  Decimal,
+  Quantity,
+  toDecimal,
+  allocateKurusWaterfall,
+  StaffIamAuthenticator,
+  verifySignedSessionToken,
+} from '@panoptesh/kernel';
+import { executeFefoLotPick, type InventoryLot } from '@panoptesh/domain';
+import { LivePostgresWriteThroughAdapter } from '@panoptesh/db';
 import {
   h,
   Fragment,
@@ -31,6 +41,7 @@ import {
   type LivePosCheckItem,
   type LivePosSubCheck,
   type LivePosVoidCompEntry,
+  type LivePosBomDepletionRecord,
   type LiveKdsTicket,
   type LiveKdsTicketItem,
   type PosCheckStatus,
@@ -38,8 +49,12 @@ import {
 import {
   TouchPosTerminalController,
   type PosPluItem,
+  type PosOrderLine,
   type PosCustomerContext,
   type PosOutletContext,
+  type PosTenderType,
+  type SplitTenderItem,
+  type SignedOfflineEscrowPayload,
 } from './index.js';
 
 void Fragment;
@@ -77,7 +92,45 @@ export function encodeTurkishWinAnsiPdfText(text: string): string {
   return out;
 }
 
-const VALID_POS_MANAGER_PINS = new Set(['1234', '4829', '2026']);
+const POS_SUPERVISOR_ROLES = new Set([
+  'GENERAL_MANAGER',
+  'FB_OUTLET_CAPTAIN',
+  'FINANCIAL_CONTROLLER',
+  'NIGHT_AUDITOR',
+  'FRONT_DESK_CASHIER',
+  'FNB_CASHIER',
+]);
+
+function verifyPosSupervisorPin(
+  candidatePin: string,
+  managerActorId?: string,
+): { authorized: boolean; verifiedActorId?: string } {
+  const trimmedPin = candidatePin.trim();
+  if (!trimmedPin) {
+    return { authorized: false };
+  }
+  if (managerActorId) {
+    const member = StaffIamAuthenticator.getStaffDirectoryMember(managerActorId.trim());
+    if (
+      member &&
+      member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
+      StaffIamAuthenticator.verifyPinHashConstantTime(trimmedPin, member.pinSalt, member.pinHashHex)
+    ) {
+      return { authorized: true, verifiedActorId: member.actorId };
+    }
+    return { authorized: false };
+  }
+  for (const member of StaffIamAuthenticator.CANONICAL_STAFF_DIRECTORY) {
+    if (
+      member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
+      POS_SUPERVISOR_ROLES.has(member.roleCode) &&
+      StaffIamAuthenticator.verifyPinHashConstantTime(trimmedPin, member.pinSalt, member.pinHashHex)
+    ) {
+      return { authorized: true, verifiedActorId: member.actorId };
+    }
+  }
+  return { authorized: false };
+}
 
 export function buildFiscalAdisyonPdfBuffer(params: {
   checkId: string;
@@ -166,7 +219,43 @@ export interface CrossAppMutationPayload {
 export interface PosKdsServerOptions {
   tenantId?: string;
   portalBridgeUrl?: string | undefined;
+  requireAuth?: boolean | undefined;
+  escrowHmacSecret?: string | undefined;
+  pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
+  enablePostgresWriteThrough?: boolean | undefined;
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
+}
+
+function resolvePosBomRecipeIngredients(
+  itemName: string,
+): Array<{ skuCode: string; unit: string; qtyPerPortion: string }> {
+  const normalized = itemName.toLowerCase();
+  if (normalized.includes('pide')) {
+    return [{ skuCode: 'SKU-DANA-KIYMA', unit: 'KG', qtyPerPortion: '0.180' }];
+  }
+  if (normalized.includes('kuzu') || normalized.includes('incik') || normalized.includes('kapama')) {
+    return [{ skuCode: 'SKU-MENGEN-KUZU-INCIK', unit: 'KG', qtyPerPortion: '0.420' }];
+  }
+  if (normalized.includes('alabal') || normalized.includes('balik')) {
+    return [{ skuCode: 'SKU-ABANT-ALABALIK', unit: 'KG', qtyPerPortion: '0.350' }];
+  }
+  if (normalized.includes('kaday') || normalized.includes('sut') || normalized.includes('süt')) {
+    return [{ skuCode: 'SKU-BOLU-MANDA-SUTU', unit: 'KG', qtyPerPortion: '0.150' }];
+  }
+  return [{ skuCode: 'SKU-GENEL-MUTFAK-SARF', unit: 'UNIT', qtyPerPortion: '1.000' }];
+}
+
+function parseCleanMoneyAmount(raw: unknown, fallback = '0.00'): Money {
+  if (raw && typeof raw === 'object' && 'amount' in (raw as Record<string, unknown>)) {
+    const cleanedObj = String((raw as Record<string, unknown>)['amount'] ?? fallback)
+      .replace(/[^0-9.-]/g, '')
+      .trim();
+    return Money.from(cleanedObj || fallback, 'TRY');
+  }
+  const cleaned = String(raw ?? fallback)
+    .replace(/[^0-9.-]/g, '')
+    .trim();
+  return Money.from(cleaned || fallback, 'TRY');
 }
 
 const SW_SCRIPT = `
@@ -617,7 +706,7 @@ function renderPosDocumentHtml(
           var seatSelect = document.querySelector('[data-testid="pos-seat-select"]');
 
           var opVal = (opSelect && opSelect.value) || 'MANAGER_VOID';
-          var pinVal = (pinInput && pinInput.value) || '1234';
+          var pinVal = pinInput ? pinInput.value : '';
           var reasonVal = (reasonInput && reasonInput.value) || 'VIP_COMP_OR_KITCHEN_REFIRE';
           var seatVal = (seatSelect && seatSelect.value) ? parseInt(String(seatSelect.value), 10) : 1;
 
@@ -661,6 +750,12 @@ function renderPosDocumentHtml(
                   'success'
                 );
               }
+            } else if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+              window.PanopteshUI.toast(
+                'Supervisor Authorization Failed',
+                (data && (data.message || data.error)) || 'Invalid supervisor PIN',
+                'error'
+              );
             }
           })
           .catch(function() {});
@@ -677,6 +772,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
   const tenantId = options?.tenantId ?? 'default';
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
+  const touchPosController = new TouchPosTerminalController(
+    'POS-TERM-01',
+    options?.escrowHmacSecret ?? 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
+  );
+  const pgWriteThrough =
+    options?.pgAdapter ??
+    (options?.enablePostgresWriteThrough === true ||
+    (process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] === 'true' && Boolean(process.env['DATABASE_URL']))
+      ? new LivePostgresWriteThroughAdapter()
+      : undefined);
 
   async function emitCrossAppBridgeEvent(
     eventType: string,
@@ -712,6 +817,34 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      // Auth Enforcement when requireAuth is active (cookie/header panoptesh_session)
+      const enforcePosAuth =
+        options?.requireAuth === true ||
+        req.headers['x-require-auth'] === 'true' ||
+        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
+      if (enforcePosAuth && pathname.startsWith('/api/')) {
+        const rawCookie = String(req.headers['cookie'] ?? '');
+        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+        const sessionCandidate =
+          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+          (typeof req.headers['authorization'] === 'string'
+            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+            : '') ||
+          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+        const authRes = verifySignedSessionToken(sessionCandidate);
+        if (!authRes.valid) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNAUTHORIZED',
+              reason: authRes.reason ?? 'MISSING_OR_INVALID_SESSION_TOKEN',
+            }),
+          );
+          return;
+        }
+      }
 
       // 0a. Runtime Bridge Configuration API
       if (pathname === '/api/bridge/configure' && method === 'POST') {
@@ -1103,7 +1236,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
-      // 6. POS Settle Check API
+      // 6. POS Settle Check API (Wired to TouchPosTerminalController + BOM FEFO Depletion + PG Write-Through)
       if (pathname === '/api/pos/settle-check' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLivePosKdsStore(tenantId);
@@ -1115,36 +1248,355 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const wristbandId = String(body['wristbandId'] || 'WB-MIFARE-304');
         const roomNumber = String(body['roomNumber'] || '304');
         const folioId = String(body['folioId'] || 'FOL-104');
+        const waiterEmployeeId = String(body['waiterEmployeeId'] || body['actorId'] || 'EMP_POS_01');
+
+        const existingIdx = store.openChecks.findIndex((c) => c.checkId === checkId);
+        const existingChk = existingIdx >= 0 ? store.openChecks[existingIdx]! : undefined;
+        const sellerVkn = String(body['sellerVkn'] || existingChk?.sellerVkn || 'VKN_HOTEL_OPCO_01');
+        const outletCode = String(body['outletCode'] || existingChk?.outletCode || 'OUTLET_FNB_BAR_01');
+        const tableCode = String(body['tableCode'] || existingChk?.tableCode || 'Table 14 (Terrace)');
 
         const newStatus: PosCheckStatus =
           settlementType === 'SETTLED_OKC_FISCAL' ||
           settlementType.toUpperCase().includes('OKC') ||
-          settlementType.toUpperCase().includes('FISCAL')
+          settlementType.toUpperCase().includes('FISCAL') ||
+          settlementType.toUpperCase().includes('WRISTBAND') ||
+          settlementType.toUpperCase().includes('CASH') ||
+          settlementType.toUpperCase().includes('CARD')
             ? 'SETTLED_OKC_FISCAL'
             : 'SETTLED_ROOM_CHARGE';
 
-        let chk = store.openChecks.find((c) => c.checkId === checkId);
-        if (!chk) {
+        const candidateItems: readonly LivePosCheckItem[] =
+          existingChk && existingChk.items.length > 0
+            ? existingChk.items
+            : Array.isArray(body['items'])
+              ? (body['items'] as LivePosCheckItem[])
+              : [];
+
+        const orderLines: PosOrderLine[] = [];
+        if (candidateItems.length > 0) {
+          for (let idx = 0; idx < candidateItems.length; idx++) {
+            const it = candidateItems[idx]!;
+            const qty = Math.max(1, Number(it.quantity || 1));
+            const lineGross = it.grossTry
+              ? parseCleanMoneyAmount(it.grossTry, '0.00')
+              : parseCleanMoneyAmount(it.unitPriceTry, '250.00').multiply(qty);
+            const unitPrice = parseCleanMoneyAmount(
+              it.unitPriceTry || lineGross.amount.dividedBy(qty).toFixed(2),
+              '250.00',
+            );
+            const kdvPercent: 1 | 10 | 20 =
+              it.kdvPercent === 1 ? 1 : it.kdvPercent === 20 ? 20 : 10;
+            const rateDec = new Decimal(kdvPercent).dividedBy(100);
+            const baseDec = lineGross.amount.dividedBy(new Decimal(1).plus(rateDec));
+            const lineKdv = Money.from(lineGross.amount.minus(baseDec), 'TRY');
+            const isAlc = kdvPercent === 20 || it.name.toLowerCase().includes('rak');
+            const taxCat: PosPluItem['taxCategory'] =
+              kdvPercent === 1
+                ? 'STAPLE_RETAIL_1'
+                : isAlc
+                  ? 'ALCOHOLIC_BEVERAGE_20'
+                  : 'FOOD_NON_ALCOHOLIC_10';
+            orderLines.push({
+              lineId: it.lineId || `LINE-STL-${idx + 1}`,
+              plu: {
+                pluId: it.code || `PLU-STL-${idx + 1}`,
+                code: it.code || `PLU-${100 + idx}`,
+                name: it.name,
+                unitPrice,
+                taxCategory: taxCat,
+                kdvPercent,
+                isAlcoholic: isAlc,
+                sellerVkn,
+                departmentCode: isAlc ? 3 : 2,
+              },
+              quantity: qty,
+              lineGross,
+              lineKdv,
+            });
+          }
+        } else {
+          const fallbackGross = parseCleanMoneyAmount(
+            body['settledTryFormatted'] || body['amountTry'] || existingChk?.totalTryFormatted || '350.00',
+            '350.00',
+          );
+          const kdvDec = fallbackGross.amount.minus(fallbackGross.amount.dividedBy('1.10'));
+          orderLines.push({
+            lineId: `LINE-STL-${checkId}`,
+            plu: {
+              pluId: `PLU-${checkId}`,
+              code: 'PLU-STL-01',
+              name: String(body['itemName'] || `Adisyon ${checkId}`),
+              unitPrice: fallbackGross,
+              taxCategory: 'FOOD_NON_ALCOHOLIC_10',
+              kdvPercent: 10,
+              isAlcoholic: false,
+              sellerVkn,
+              departmentCode: 2,
+            },
+            quantity: 1,
+            lineGross: fallbackGross,
+            lineKdv: Money.from(kdvDec, 'TRY'),
+          });
+        }
+
+        const tipLiabilityAmount =
+          body['tipLiabilityTry'] !== undefined ||
+          body['tipTry'] !== undefined ||
+          body['tipLiabilityAmount'] !== undefined
+            ? parseCleanMoneyAmount(
+                body['tipLiabilityTry'] ?? body['tipTry'] ?? body['tipLiabilityAmount'],
+                '0.00',
+              )
+            : Money.zero('TRY');
+
+        let sumLinesGross = Money.zero('TRY');
+        for (const l of orderLines) {
+          sumLinesGross = sumLinesGross.add(l.lineGross);
+        }
+        const computedGrandTotal = sumLinesGross.add(tipLiabilityAmount);
+
+        const resolvePosTenderType = (rawType: string): PosTenderType => {
+          const up = rawType.toUpperCase();
+          if (up.includes('WRISTBAND')) return 'WRISTBAND';
+          if (up.includes('CASH')) return 'CASH';
+          if (up.includes('OKC') || up.includes('FISCAL') || up.includes('CARD') || up.includes('CREDIT')) {
+            return 'CREDIT_CARD';
+          }
+          return 'ROOM_CHARGE';
+        };
+
+        let splitTenders: SplitTenderItem[];
+        if (Array.isArray(body['tenders']) && body['tenders'].length > 0) {
+          splitTenders = (body['tenders'] as Array<Record<string, unknown>>).map((t) => ({
+            tenderType: resolvePosTenderType(String(t['tenderType'] || 'CASH')),
+            amount: parseCleanMoneyAmount(t['amountTry'] ?? t['amount'], '0.00'),
+          }));
+        } else {
+          const singleAmount =
+            body['tenderAmountTry'] !== undefined
+              ? parseCleanMoneyAmount(body['tenderAmountTry'], '0.00')
+              : computedGrandTotal;
+          splitTenders = [
+            {
+              tenderType: resolvePosTenderType(tenderType),
+              amount: singleAmount,
+            },
+          ];
+        }
+
+        const isNetworkOnline =
+          body['isNetworkOnline'] !== false &&
+          body['isNetworkOnline'] !== 'false' &&
+          body['isOffline'] !== true &&
+          body['isOffline'] !== 'true';
+        const offlineEscrowPayload =
+          body['offlineEscrowPayload'] && typeof body['offlineEscrowPayload'] === 'object'
+            ? (body['offlineEscrowPayload'] as SignedOfflineEscrowPayload)
+            : undefined;
+
+        if (!isNetworkOnline && offlineEscrowPayload) {
+          const declaredCapKurus = toDecimal(String(offlineEscrowPayload.offlinePocketCapKurus || '0'));
+          if (declaredCapKurus.greaterThan('25000')) {
+            res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'EXCEEDS_STATUTORY_250_TRY_ESCROW_CAP',
+                message: 'Offline floor escrow pocket cap cannot exceed 250.00 TRY (25000 kuruş).',
+              }),
+            );
+            return;
+          }
+        }
+
+        const rawCustomer =
+          body['customer'] && typeof body['customer'] === 'object'
+            ? (body['customer'] as Record<string, unknown>)
+            : undefined;
+        const explicitAssignedVkn =
+          typeof body['assignedSellerVkn'] === 'string'
+            ? body['assignedSellerVkn']
+            : typeof rawCustomer?.['assignedSellerVkn'] === 'string'
+              ? String(rawCustomer['assignedSellerVkn'])
+              : !rawCustomer
+                ? sellerVkn
+                : undefined;
+
+        const customerCtx: PosCustomerContext = {
+          customerType: 'HOTEL_GUEST',
+          stayId: String(rawCustomer?.['stayId'] || body['stayId'] || folioId || 'stay_default'),
+          roomNumber,
+          wristbandUid: wristbandId,
+          assignedFolioWindowId:
+            rawCustomer?.['assignedFolioWindowId'] !== undefined
+              ? Number(rawCustomer['assignedFolioWindowId'])
+              : body['folioWindowId'] !== undefined
+                ? Number(body['folioWindowId'])
+                : 1,
+          ...(explicitAssignedVkn ? { assignedSellerVkn: explicitAssignedVkn } : {}),
+        };
+
+        const outletCtx: PosOutletContext = {
+          outletId: outletCode,
+          outletName: outletCode,
+          sellerVkn,
+          sellerTitle: 'Narven Otelcilik A.Ş.',
+          isTapdkAlcoholLicensed: true,
+          isProhibitedAlcoholZone: false,
+        };
+
+        let settlementResult;
+        try {
+          settlementResult = await touchPosController.settleCheck({
+            checkId,
+            waiterEmployeeId,
+            outlet: outletCtx,
+            customer: customerCtx,
+            lines: orderLines,
+            ...(tipLiabilityAmount.amount.greaterThan(0) ? { tipLiabilityAmount } : {}),
+            tenders: splitTenders,
+            isNetworkOnline,
+            ...(offlineEscrowPayload ? { offlineEscrowPayload } : {}),
+          });
+        } catch (settleErr: unknown) {
+          const msg = settleErr instanceof Error ? settleErr.message : String(settleErr);
+          const isTenderMismatch = msg.includes('Tender balance error');
+          const statusCode = isTenderMismatch ? 400 : 422;
+          const errorCode = isTenderMismatch
+            ? 'TENDER_BALANCE_ERROR'
+            : msg.includes('EXCEEDS_OFFLINE_ESCROW_CAP')
+              ? 'EXCEEDS_OFFLINE_ESCROW_CAP'
+              : msg.includes('Offline Escrow') || msg.includes('Offline terminal') || msg.includes('offline escrow')
+                ? 'OFFLINE_ESCROW_REJECTED'
+                : msg.includes('1 WINDOW = 1 SELLER VKN')
+                  ? 'VKN_WINDOW_MISMATCH'
+                  : 'POS_SETTLEMENT_REJECTED';
+          res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: errorCode, message: msg }));
+          return;
+        }
+
+        // Apply settlement state to live POS store
+        const settledTryFormatted = settlementResult.grandTotalPaid.format();
+        let chk: LivePosCheck;
+        const settlementSummary = {
+          settlementMode: settlementResult.settlementMode,
+          totalTaxableGrossTry: settlementResult.totalTaxableGross.amount.toFixed(2),
+          totalKdvTry: settlementResult.totalKdv.amount.toFixed(2),
+          tipLiabilityTry: settlementResult.tipLiability.amount.toFixed(2),
+          grandTotalPaidTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+          ...(settlementResult.fiscalReceipt?.fiscalSlipUid
+            ? { fiscalReceiptNumber: String(settlementResult.fiscalReceipt.fiscalSlipUid).slice(0, 32) }
+            : {}),
+          settledAtUtc: settlementResult.settledAtUtc,
+        };
+
+        if (!existingChk) {
           chk = {
             checkId,
-            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
-            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
-            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+            tableCode,
+            outletCode,
+            sellerVkn,
             covers: 2,
             status: newStatus,
-            totalTryFormatted: String(body['settledTryFormatted'] || '350.00 TRY'),
-            items: [],
+            totalTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+            totalTryFormatted: body['settledTryFormatted'] ? String(body['settledTryFormatted']) : settledTryFormatted,
+            items: [...candidateItems],
+            lastSettlement: settlementSummary,
           };
           store.openChecks.push(chk);
         } else {
-          chk.status = newStatus;
+          existingChk.status = newStatus;
+          existingChk.totalTry = settlementResult.grandTotalPaid.amount.toFixed(2);
+          existingChk.totalTryFormatted = body['settledTryFormatted']
+            ? String(body['settledTryFormatted'])
+            : settledTryFormatted;
+          existingChk.lastSettlement = settlementSummary;
+          chk = existingChk;
         }
 
-        const settledTryFormatted = String(
-          body['settledTryFormatted'] || chk.totalTryFormatted || '350.00 TRY',
-        );
+        // Recipe BOM FEFO Ingredient Depletion
+        if (!store.fefoLots) store.fefoLots = [];
+        if (!store.bomDepletions) store.bomDepletions = [];
+        const bomDepleted: LivePosBomDepletionRecord[] = [];
+        const itemsForBom = chk.items.length > 0
+          ? chk.items
+          : [{ lineId: `L-${checkId}`, name: String(body['itemName'] || `Adisyon ${checkId}`), quantity: 1, unitPriceTry: '350.00', grossTry: settledTryFormatted, kdvPercent: 10 }];
+
+        for (const item of itemsForBom) {
+          const specs = resolvePosBomRecipeIngredients(item.name);
+          for (const spec of specs) {
+            const totalQtyDec = toDecimal(spec.qtyPerPortion).times(Math.max(1, item.quantity || 1));
+            const requestedQty = Quantity.from(totalQtyDec, spec.unit);
+            const matchingStoreLots = store.fefoLots.filter((lot) => lot.skuCode === spec.skuCode);
+            if (matchingStoreLots.length === 0) continue;
+
+            const domainLots: InventoryLot[] = matchingStoreLots.map((lot) => ({
+              lotId: lot.lotId,
+              skuCode: lot.skuCode,
+              quantityOnHand: Quantity.from(toDecimal(lot.quantityOnHand), lot.unit),
+              expiryDate: new Date(lot.expiryDateIso),
+              receivedDate: new Date(lot.receivedDateIso),
+              unitCostPrice: Money.from(lot.unitCostTry, 'TRY'),
+            }));
+
+            const pickResult = executeFefoLotPick(requestedQty, domainLots);
+            for (const picked of pickResult.pickedLots) {
+              const targetLot = store.fefoLots.find((l) => l.lotId === picked.lotId);
+              if (targetLot) {
+                const remainingDec = Decimal.max(
+                  0,
+                  toDecimal(targetLot.quantityOnHand).minus(picked.quantityPicked.amount),
+                );
+                targetLot.quantityOnHand = remainingDec.toFixed(3);
+              }
+              const depletionRec: LivePosBomDepletionRecord = {
+                depletionId: `BOM-${checkId}-${picked.lotId}-${store.bomDepletions.length + 1}`,
+                checkId: chk.checkId,
+                itemName: item.name,
+                skuCode: spec.skuCode,
+                lotId: picked.lotId,
+                depletedQty: picked.quantityPicked.amount.toFixed(3),
+                unit: picked.quantityPicked.unit.toUpperCase(),
+                movingWeightedAverageCostTry: pickResult.movingWeightedAverageCost.amount.toFixed(2),
+                recordedAtIso: settlementResult.settledAtUtc,
+              };
+              store.bomDepletions.push(depletionRec);
+              bomDepleted.push(depletionRec);
+            }
+          }
+        }
 
         store.revision += 1;
+
+        if (pgWriteThrough) {
+          try {
+            await pgWriteThrough.persistTenantSnapshotToPostgresAsync({
+              tenantId,
+              vknId: sellerVkn,
+              revision: store.revision,
+              lastMutationProcedure: 'posTouchTerminal.settlePosCheck',
+              savedAtIso: settlementResult.settledAtUtc,
+              rooms: [],
+              reservations: [],
+              stays: [],
+              folios: [],
+              posChecks: store.openChecks,
+              kdsTickets: store.kdsTickets,
+              hkTasks: [],
+              spaAppointments: [],
+              devremulkContracts: [],
+              outboxEvents: [],
+              nightAuditRuns: [],
+              wmsStockLots: store.fefoLots,
+            });
+          } catch (pgErr: unknown) {
+            if (options?.pgAdapter || options?.enablePostgresWriteThrough === true) {
+              throw pgErr;
+            }
+          }
+        }
 
         await emitCrossAppBridgeEvent('POS_CHECK_SETTLED', {
           checkId: chk.checkId,
@@ -1152,11 +1604,22 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           wristbandId,
           roomNumber,
           folioId,
-          settledTryFormatted,
+          settledTryFormatted: chk.totalTryFormatted,
+          settlementMode: settlementResult.settlementMode,
+          tipLiabilityTry: settlementResult.tipLiability.amount.toFixed(2),
+          bomDepletedCount: bomDepleted.length,
         });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, check: chk, revision: store.revision }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            check: chk,
+            settlement: settlementSummary,
+            bomDepleted,
+            revision: store.revision,
+          }),
+        );
         return;
       }
 
@@ -1278,7 +1741,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       if (pathname === '/api/pos/void-or-comp-item' && method === 'POST') {
         const body = await parseRequestBody(req);
         const managerPin = String(body['managerPin'] ?? '').trim();
-        if (!VALID_POS_MANAGER_PINS.has(managerPin)) {
+        const managerActorId =
+          typeof body['managerActorId'] === 'string' ? body['managerActorId'] : undefined;
+        const pinCheck = verifyPosSupervisorPin(managerPin, managerActorId);
+        if (!pinCheck.authorized) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'INVALID_MANAGER_PIN' }));
           return;

@@ -127,7 +127,7 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Commit Front Office / Folio / Audit RPC ({screenCode})
             </button>
 
@@ -227,7 +227,7 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Dispatch Guest Relations / Valet Action ({screenCode})
             </button>
 
@@ -331,7 +331,7 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Transition Room HK Stage &amp; Ripple Queue ({screenCode})
             </button>
 
@@ -427,7 +427,7 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute CMMS / Legionella / Sub-Meter RPC ({screenCode})
             </button>
 
@@ -1242,7 +1242,7 @@ export function renderLiveDept05To08OperationalSection(
                         data-room-id={row.unitId}
                         data-reservation-id={row.reservationId}
                         data-testid={`dept05-open-room-btn-${row.unitId}`}
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                        className="btn btn-secondary px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                       >
                         Open Room / Check-In
                       </button>
@@ -1252,7 +1252,7 @@ export function renderLiveDept05To08OperationalSection(
                         data-folio-id={row.folioId}
                         data-room-id={row.unitId}
                         data-testid={`dept05-folio-split-btn-${row.unitId}`}
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                        className="btn btn-secondary px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                       >
                         Post / Split Charge
                       </button>
@@ -1262,7 +1262,7 @@ export function renderLiveDept05To08OperationalSection(
                         data-folio-id={row.folioId}
                         data-reservation-id={row.reservationId}
                         data-testid={`dept05-download-pdf-btn-${row.unitId}`}
-                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                        className="btn btn-secondary px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                       >
                         Download Folio PDF
                       </button>
@@ -1427,7 +1427,7 @@ export function renderLiveDept05To08OperationalSection(
                       data-guest-name={row.guestName}
                       data-room-id={row.roomNumber}
                       data-testid={`dept06-profile-btn-${row.reservationId}`}
-                      className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                      className="btn btn-secondary px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                     >
                       Update Guest Trace / Profile
                     </button>
@@ -1655,7 +1655,7 @@ export function renderLiveDept05To08OperationalSection(
                       data-task-id={row.taskId}
                       data-unit-id={row.unitId}
                       data-testid={`dept07-inspect-btn-${row.taskId}`}
-                      className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                      className="btn btn-secondary px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                     >
                       Mark Room Inspected (Queue Ready)
                     </button>
@@ -1802,7 +1802,7 @@ export function renderLiveDept05To08OperationalSection(
                     data-work-order-id={row.workOrderId}
                     data-unit-id={row.unitOrPoolId}
                     data-testid={`dept08-dispatch-btn-${row.workOrderId}`}
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
+                    className="btn btn-secondary px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-medium text-[11px]"
                   >
                     Dispatch Engineer / Clear Interlock
                   </button>
@@ -1945,7 +1945,7 @@ export const Pms03OutExpressCheckOutScreen: FC = () => {
                 <button
                   type="button"
                   className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium"
-                >
+                 data-action="dept-action-1-click-checkout-and-e-ar-iv">
                   1-Click Checkout &amp; e-Arşiv
                 </button>
               </td>
@@ -1966,8 +1966,8 @@ export const Pms03OutExpressCheckOutScreen: FC = () => {
               <td className="py-2 text-right">
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-                >
+                  className="btn btn-secondary px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+                 data-action="dept-action-settle-and-release">
                   Settle &amp; Release
                 </button>
               </td>
@@ -2038,7 +2038,7 @@ export const Pms04WristbandCashlessDrawer: FC = () => {
         <button
           type="button"
           className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium"
-        >
+         data-action="dept-action-encode-and-bind-wrist-tag">
           Encode &amp; Bind Wrist-Tag
         </button>
       </div>
@@ -2377,7 +2377,7 @@ export const Pms10IaIncomeAuditScreen: FC = () => {
         <button
           type="button"
           className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium"
-        >
+         data-action="dept-action-sign-and-export-to-logo-mikro-erp-journal">
           Sign &amp; Export to Logo/Mikro ERP Journal
         </button>
       </div>
@@ -2482,7 +2482,7 @@ export const Pms17BatchAgencyScreen: FC = () => {
                 <button
                   type="button"
                   className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium"
-                >
+                 data-action="dept-action-generate-batch-e-fatura">
                   Generate Batch e-Fatura
                 </button>
               </td>
@@ -2497,7 +2497,7 @@ export const Pms17BatchAgencyScreen: FC = () => {
                 <button
                   type="button"
                   className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium"
-                >
+                 data-action="dept-action-generate-batch-e-fatura">
                   Generate Batch e-Fatura
                 </button>
               </td>
@@ -2603,8 +2603,8 @@ export const Pms09GoldenProfileScreen: FC = () => {
               <div className="font-bold text-amber-300 mt-0.5">Ahmet Yilmaz #9914 (No TCKN)</div>
               <button
                 type="button"
-                className="mt-2 w-full py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-              >
+                className="btn btn-secondary mt-2 w-full py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+               data-action="dept-action-merge-into-golden-record">
                 Merge into Golden Record
               </button>
             </div>

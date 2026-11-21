@@ -221,6 +221,43 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         expect(typeof rpcQuery.procedure).toBe('string');
         expect(rpcQuery.procedure.length).toBeGreaterThan(0);
       }
+
+      // Verify SPOT 5.3 deptMap 1..20 alignment on catalogued screens falling through to deptMap
+      const deptExpectedFallback: Record<number, string> = {
+        1: 'execGovernanceMakerChecker',
+        2: 'rmsRateGrid',
+        3: 'reservationCrs',
+        4: 'b2bTourOperator',
+        5: 'pmsTapeChart',
+        7: 'hkEffortCredit',
+        8: 'cmmsAndLegionella',
+        9: 'posTouchTerminal',
+        10: 'kitchenCourseKds',
+        11: 'spaFiveDGrid',
+        12: 'ftrClinic13l',
+        13: 'turnstileAndKidsClub',
+        14: 'wmsFefoAndButchery',
+        15: 'devremulkContractCayma',
+        16: 'cityLedgerAr',
+        17: 'hrDenklestirmeAndSgk',
+        18: 'wristbandWallet',
+        19: 'securityGateAnprMuster',
+        20: 'step7IntelligenceAndGodView',
+      };
+      for (const [deptStr, expectedRouter] of Object.entries(deptExpectedFallback)) {
+        const deptNo = Number(deptStr);
+        const unswitched = SCREEN_CATALOGUE.find(
+          (s) =>
+            s.departmentNo === deptNo &&
+            s.code.length > 5 && // e.g. variant/extended codes that fall through switch to deptMap
+            !/^(PMS-0[1-8]|PMS-1[0-2]|FIN-0[1-9]|FIN-10|EXEC-01[AB]|EXEC-0[235]|EXEC-04[ABC]|EXEC-06[AB]|EXEC-0[789]|EXEC-10|TS-0[1-9]|TS-1[0-2]|FNB-0[1-9]|FNB-10|APP-0[1-4]|WMS-0[1-6]|SPA-0[1-6]|MED-0[1-4]|GX-0[1-4]|REC-0[1-6]|KSK-0[1-4]|OPS-0[1-9]|OPS-10|ENG-0[1-7]|SEC-0[1-5]|HR-0[1-5]|CRS-0[12]|B2B-0[12]|MICE-0[1-3]|RMS-0[1-3]|FO-01)$/.test(
+              s.code,
+            ),
+        );
+        if (unswitched) {
+          expect(resolveScreenToRpc(unswitched.code, 'MUTATION').router).toBe(expectedRouter);
+        }
+      }
     });
   });
 

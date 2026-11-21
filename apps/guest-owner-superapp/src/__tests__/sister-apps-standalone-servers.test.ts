@@ -23,8 +23,10 @@ import { resolve } from 'node:path';
 import {
   createGuestOwnerSuperAppServer,
   resetLiveGuestOwnerSuperAppStore,
+  mintGuestOrOwnerSubjectToken,
   type GuestOwnerSuperAppServer,
 } from '../index.js';
+import { mintSignedSessionToken } from '@panoptesh/kernel';
 
 describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperApp Server', () => {
   let server: GuestOwnerSuperAppServer;
@@ -496,5 +498,180 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(serverContent).not.toContain('.toNumber()');
     expect(screensContent).not.toContain('.toNumber()');
     expect(indexContent).not.toContain('.toNumber()');
+  });
+
+  // ==========================================================================
+  // 4. SPOT 6 Hardening — Auth, Subject Scoping, Anti-Spoofing, Overlap & Stopaj
+  // ==========================================================================
+
+  it('13. SPOT 6.1 enforces requireAuth, subject scoping on live-state, and prevents assembly ballot spoofing', async () => {
+    resetLiveGuestOwnerSuperAppStore('spot6-auth-tenant');
+    const bridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
+    const authServer = createGuestOwnerSuperAppServer({
+      tenantId: 'spot6-auth-tenant',
+      requireAuth: true,
+      onCrossAppMutation: (ev) => {
+        bridgeEvents.push({ eventType: ev.eventType, payload: ev.payload });
+      },
+    });
+    await new Promise<void>((resolvePromise) => authServer.listen(0, '127.0.0.1', () => resolvePromise()));
+    const port = (authServer.address() as AddressInfo).port;
+    const authUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // Unauthenticated request denied with 401
+      const unauth = await fetch(`${authUrl}/api/superapp/live-state`);
+      expect(unauth.status).toBe(401);
+
+      // Owner-scoped signed subject token only returns OWNER-AYDIN-01 deeds & redacts other guests' BLE keys
+      const ownerToken = mintGuestOrOwnerSubjectToken('owner', 'OWNER-AYDIN-01');
+      const scopedRes = await fetch(`${authUrl}/api/superapp/live-state`, {
+        headers: { 'x-owner-deed-token': ownerToken },
+      });
+      expect(scopedRes.status).toBe(200);
+      const scopedJson = (await scopedRes.json()) as {
+        ownerTapuDeeds: Array<{ ownerId: string }>;
+        aidatMahsupStatements: Array<{ ownerId: string }>;
+        mobileCheckIns: Array<{ bleKeyTokenId: string }>;
+      };
+      expect(scopedJson.ownerTapuDeeds.every((d) => d.ownerId === 'OWNER-AYDIN-01')).toBe(true);
+      expect(scopedJson.aidatMahsupStatements.every((s) => s.ownerId === 'OWNER-AYDIN-01')).toBe(
+        true,
+      );
+      expect(
+        scopedJson.mobileCheckIns.every((c) => c.bleKeyTokenId === 'REDACTED_OTHER_GUEST_KEY'),
+      ).toBe(true);
+
+      // Client-supplied spoofed effectiveVotesCounted / status must never override server KMK Art. 31 calculation
+      const staffCookie = mintSignedSessionToken({
+        actorId: 'ACTOR-GM-PORTAL-01',
+        roleCode: 'GENERAL_MANAGER',
+        allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+        stationId: 'SUPERAPP-PORTAL',
+        issuedAtIso: new Date().toISOString(),
+        expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+        authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+      });
+      const spoofRes = await fetch(`${authUrl}/api/superapp/assembly-vote`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          cookie: staffCookie,
+        },
+        body: JSON.stringify({
+          resolutionId: 'AGENDA-SPOOF-CHECK',
+          voterOwnerId: 'BOARD-DIRECTOR-SPOOF',
+          vote: 'KABUL',
+          agendaType: 'BOARD_DISCHARGE_IBRA',
+          isBoardMember: true,
+          arsaShare: '0.20',
+          effectiveVotesCounted: 999,
+          status: 'COUNTED',
+        }),
+      });
+      expect(spoofRes.status).toBe(200);
+      const spoofJson = (await spoofRes.json()) as {
+        ballot: { EffectiveVotesCount: number; boardIbraExcluded: boolean };
+      };
+      expect(spoofJson.ballot.boardIbraExcluded).toBe(true);
+      expect(spoofJson.ballot.EffectiveVotesCount).toBe(0);
+      const voteEvent = bridgeEvents.find((e) => e.eventType === 'SUPERAPP_ASSEMBLY_VOTE');
+      expect(voteEvent?.payload['effectiveVotesCounted']).toBe(0);
+      expect(voteEvent?.payload['status']).toBe('EXCLUDED_CONFLICT_OF_INTEREST');
+    } finally {
+      await new Promise<void>((resolvePromise, reject) =>
+        authServer.close((err) => (err ? reject(err) : resolvePromise())),
+      );
+    }
+  });
+
+  it('14. SPOT 6.4 enforces 5D slot time-range + 25m turnaround overlap, deterministic ETTN e-Arşiv express-checkout, and separates Operator Fee vs 20% Stopaj', async () => {
+    // 1. Time-range overlap on book-thermal-bath: 10:00 - 11:30 blocks 10:30 - 12:00 and turnaround buffer 11:35 - 12:30
+    const b1 = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bathSuiteId: 'SLOT-OVERLAP-CHECK',
+        slotWindow: '10:00 - 11:30',
+        priceTry: '1200.00',
+      }),
+    });
+    expect(b1.status).toBe(200);
+
+    const bOverlap = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bathSuiteId: 'SLOT-OVERLAP-CHECK',
+        slotWindow: '10:30 - 12:00',
+        priceTry: '1200.00',
+      }),
+    });
+    expect(bOverlap.status).toBe(409);
+    const bOverlapJson = (await bOverlap.json()) as { ok: boolean; error: string };
+    expect(bOverlapJson.error).toBe('SLOT_ALREADY_BOOKED_GIST_EXCLUSION');
+
+    const bTurnaroundOverlap = await fetch(
+      `${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bathSuiteId: 'SLOT-OVERLAP-CHECK',
+          slotWindow: '11:35 - 12:30',
+          priceTry: '1200.00',
+        }),
+      },
+    );
+    expect(bTurnaroundOverlap.status).toBe(409);
+
+    const bClear = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bathSuiteId: 'SLOT-OVERLAP-CHECK',
+        slotWindow: '12:00 - 13:30',
+        priceTry: '1200.00',
+      }),
+    });
+    expect(bClear.status).toBe(200);
+
+    // 2. Express checkout validates payment, queues outbox, and issues deterministic UUID ETTN + dynamic eArchiveDocNo
+    const badPay = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentMethod: 'UNSUPPORTED_CRYPTO' }),
+    });
+    expect(badPay.status).toBe(400);
+
+    const okCheckout = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folioId: 'FOLIO-TEST-640',
+        reservationId: 'RES-TEST-640',
+        paymentMethod: 'SAVED_VCC_TOKEN',
+      }),
+    });
+    expect(okCheckout.status).toBe(200);
+    const coJson = (await okCheckout.json()) as {
+      ok: boolean;
+      ettnUuid: string;
+      eArchiveDocNo: string;
+      outboxQueued: boolean;
+    };
+    expect(coJson.ettnUuid).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(coJson.eArchiveDocNo).not.toBe('GIB2026000491');
+    expect(coJson.eArchiveDocNo).toMatch(/^GIB\d{4}[0-9A-F]{8}$/);
+    expect(coJson.outboxQueued).toBe(true);
+
+    // 3. Owner Portal renders distinct 30% Operator Management Share and 20% GVK Art. 94 Stopaj (Code 041)
+    const ownerHtml = await (await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`)).text();
+    expect(ownerHtml).toContain('-30% Operator Management Share:');
+    expect(ownerHtml).toContain('-30000.00 TRY');
+    expect(ownerHtml).toContain('-20% GVK Art. 94 Stopaj (Code 041):');
+    expect(ownerHtml).toContain('-14000.00 TRY');
   });
 });

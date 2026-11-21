@@ -99,7 +99,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               Execute Dept 01 Governance RPC ({screenCode})
             </button>
           </div>
@@ -226,7 +226,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               Publish RMS Rate &amp; Hurdle Update ({screenCode})
             </button>
           </div>
@@ -365,7 +365,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               Create Guaranteed CRS Reservation &amp; Lock Inventory ({screenCode})
             </button>
           </div>
@@ -465,7 +465,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             data-screen-code={screenCode}
             data-testid={`submit-action-${screenCode}`}
             className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-          >
+           data-action="submit-rpc-action">
             Commit B2B Allotment / MICE BEO Action ({screenCode})
           </button>
         </div>
@@ -901,7 +901,7 @@ export const Exec01AMorningFlashScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-recalculate-flow-through">
               Recalculate Flow-Through
             </button>
           </div>
@@ -977,10 +977,10 @@ export const Exec01AMorningFlashScreen: FC = () => {
       </div>
 
       <div className="flex items-center justify-end gap-3 pt-2">
-        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+        <button type="button" className="btn btn-secondary px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200" data-pdf-url="/documents/pdf-download?type=MORNING_FLASH" data-action="download-pdf-invoice">
           Download PDF Morning Flash
         </button>
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium">
+        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary rounded text-slate-100 font-medium" data-action="dept-action-trigger-whatsapp-broadcast-gm-board">
           Trigger WhatsApp Broadcast (GM & Board)
         </button>
       </div>
@@ -1077,10 +1077,10 @@ export const Exec03MakerCheckerScreen: FC = () => {
                   <span className="text-emerald-400">"0.00 TRY (Comp HVAC)"</span>
                 </td>
                 <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
                     2FA Approve
                   </button>
-                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded">
+                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
                     Reject
                   </button>
                 </td>
@@ -1096,10 +1096,10 @@ export const Exec03MakerCheckerScreen: FC = () => {
                   <span className="text-emerald-400">Quoted: "2800.00 TRY"</span>
                 </td>
                 <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
                     2FA Approve
                   </button>
-                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded">
+                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
                     Reject
                   </button>
                 </td>
@@ -1115,10 +1115,10 @@ export const Exec03MakerCheckerScreen: FC = () => {
                   <span className="text-emerald-400">Thermal Villa 901</span>
                 </td>
                 <td className="py-3 px-3 text-right space-x-2">
-                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+                  <button type="button" className="px-2.5 py-1 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-2fa-approve">
                     2FA Approve
                   </button>
-                  <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded">
+                  <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-reject">
                     Reject
                   </button>
                 </td>
@@ -1174,7 +1174,7 @@ export const Exec03MakerCheckerScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-verify-dual-signatory-proof">
               Verify Dual-Signatory Proof
             </button>
           </div>
@@ -1418,7 +1418,7 @@ export const Exec05AuditTrailScreen: FC = () => {
           <span className="text-emerald-400 font-bold">16-Shard Merkle Chain Status: VERIFIED</span>
           <span className="text-slate-400 font-mono">Root: 7a82b9e4...f139</span>
         </div>
-        <button type="button" className="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+        <button type="button" className="btn btn-secondary px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200" data-action="dept-action-verify-cryptographic-proof">
           Verify Cryptographic Proof
         </button>
       </div>
@@ -1512,10 +1512,10 @@ export const Exec06AIntegrationHubScreen: FC = () => {
       </div>
 
       <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+        <button type="button" className="btn btn-secondary px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200" data-action="dept-action-replay-failed-payloads">
           Replay Failed Payloads
         </button>
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-force-immediate-g-b-outbox-flush">
           Force Immediate GİB Outbox Flush
         </button>
       </div>
@@ -1573,7 +1573,7 @@ export const Exec06BPeripheralMonitorDrawer: FC = () => {
       </div>
 
       <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200">
+        <button type="button" className="btn btn-secondary px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200" data-action="dept-action-ping-all-peripheral-adapters">
           Ping All Peripheral Adapters
         </button>
       </div>
@@ -1807,7 +1807,7 @@ export const Exec11KvkkPrivacyConsoleScreen: FC = () => {
               <td className="py-2 font-mono">18 Days Remaining</td>
               <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-amber-300">LEGAL REVIEW</span></td>
               <td className="py-2 text-right">
-                <button type="button" className="px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded">
+                <button type="button" className="btn btn-secondary px-2.5 py-1 text-xs bg-rose-800 hover:btn btn-primary text-slate-100 rounded" data-action="dept-action-execute-crypto-shred">
                   Execute Crypto-Shred
                 </button>
               </td>
@@ -1865,7 +1865,7 @@ export const Exec12ChainTemplateStudioScreen: FC = () => {
       </div>
 
       <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-push-master-templates-to-all-chain-properties">
           Push Master Templates to All Chain Properties
         </button>
       </div>
@@ -2052,7 +2052,7 @@ export const Ops00ShiftLogbookScreen: FC = () => {
       </div>
 
       <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-acknowledge-shift-handover-digital-signature">
           Acknowledge Shift Handover (Digital Signature)
         </button>
       </div>
@@ -2149,7 +2149,7 @@ export const Pms01CfgTopologyBuilderScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-recompute-topology-dag">
               Recompute Topology DAG
             </button>
           </div>
@@ -2186,7 +2186,7 @@ export const Pms01CfgTopologyBuilderScreen: FC = () => {
       </div>
 
       <div className="flex justify-end gap-3">
-        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+        <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-validate-lock-off-dag-topology">
           Validate Lock-Off DAG Topology
         </button>
       </div>
@@ -2305,7 +2305,7 @@ export const Pms12RateMatrixScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-apply-matrix-mutation">
               Apply Matrix Mutation
             </button>
           </div>
@@ -2536,7 +2536,7 @@ export const Pms12GrpDisplacementDrawer: FC = () => {
           </div>
         </div>
         <div className="flex justify-end pt-2">
-          <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+          <button type="button" className="px-3 py-1.5 text-xs btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-approve-group-hurdle-quote">
             Approve Group Hurdle Quote
           </button>
         </div>
@@ -2704,7 +2704,7 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
             <input type="text" value="2 Adults, 1 Child (48m)" className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200" readOnly />
           </div>
           <div className="flex items-end">
-            <button type="button" className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium">
+            <button type="button" className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium" data-action="dept-action-search-live-inventory">
               Search Live Inventory
             </button>
           </div>
@@ -2769,7 +2769,7 @@ export const Pms02UnifiedQuoteScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-compute-contiguous-child-rate">
               Compute Contiguous Child Rate
             </button>
           </div>
@@ -2833,7 +2833,7 @@ export const Pms15CallCenterConsoleScreen: FC = () => {
               <p className="text-xs text-slate-300">Caller: Zeynep Arslan (VIP Gold • 4 Previous Stays in Bodrum)</p>
             </div>
           </div>
-          <button type="button" className="px-3 py-1 btn btn-primary hover:btn btn-primary text-slate-100 rounded text-xs font-semibold">
+          <button type="button" className="px-3 py-1 btn btn-primary hover:btn btn-primary text-slate-100 rounded text-xs font-semibold" data-action="dept-action-answer-and-pop-booking-profile">
             Answer &amp; Pop Booking Profile
           </button>
         </div>
@@ -2843,7 +2843,7 @@ export const Pms15CallCenterConsoleScreen: FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <input type="text" value="8500.00 TRY" className="bg-slate-800 border border-slate-700 rounded p-1.5 font-mono text-slate-200" readOnly />
             <input type="text" value="+905329841234 (WhatsApp / SMS)" className="bg-slate-800 border border-slate-700 rounded p-1.5 text-slate-200" readOnly />
-            <button type="button" className="btn btn-primary hover:btn btn-primary text-slate-100 rounded py-1.5 font-medium">
+            <button type="button" className="btn btn-primary hover:btn btn-primary text-slate-100 rounded py-1.5 font-medium" data-action="dept-action-dispatch-3d-secure-payment-link">
               Dispatch 3D-Secure Payment Link
             </button>
           </div>
@@ -2892,7 +2892,7 @@ export const Pms14InbVoucherQueueScreen: FC = () => {
               <td className="py-2 font-mono">14200.00 TRY</td>
               <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-300">MATCH_EXACT</span></td>
               <td className="py-2 text-right">
-                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded">Commit</button>
+                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded" data-action="dept-action-commit">Commit</button>
               </td>
             </tr>
             <tr>
@@ -2903,7 +2903,7 @@ export const Pms14InbVoucherQueueScreen: FC = () => {
               <td className="py-2 font-mono text-slate-300">13500.00 TRY</td>
               <td className="py-2"><span className="px-2 py-0.5 rounded bg-slate-900 text-rose-300">RATE_MISMATCH</span></td>
               <td className="py-2 text-right">
-                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded">Flag TO</button>
+                <button type="button" className="px-2 py-0.5 btn btn-primary text-slate-100 rounded" data-action="dept-action-flag-to">Flag TO</button>
               </td>
             </tr>
           </tbody>
@@ -3023,7 +3023,7 @@ export const Pms02WlWaitlistDrawer: FC = () => {
             <span className="font-bold text-slate-200">Prof. Ahmet Yılmaz (VIP Tier 1)</span>
             <p className="text-[11px] text-slate-400">Requested: 2026-11-20 (3N) • Thermal Villa</p>
           </div>
-          <button type="button" className="px-2.5 py-1 btn btn-primary text-slate-100 rounded text-xs font-semibold">
+          <button type="button" className="px-2.5 py-1 btn btn-primary text-slate-100 rounded text-xs font-semibold" data-action="dept-action-auto-match-available-room">
             Auto-Match Available Room
           </button>
         </div>
@@ -3134,7 +3134,7 @@ export const Sls01B2bCrmPipelineScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-audit-g-b-vkn-and-credit">
               Audit GİB VKN &amp; Credit
             </button>
           </div>
@@ -3251,7 +3251,7 @@ export const Pms14BAllotmentMonitorDrawer: FC = () => {
               <td className="py-2 font-mono text-slate-400">8 Rooms</td>
               <td className="py-2 font-mono">T-14 Days</td>
               <td className="py-2 text-right">
-                <button type="button" className="px-2 py-0.5 bg-slate-800 border border-slate-700 text-slate-200 rounded text-[11px]">Stop-Sale</button>
+                <button type="button" className="btn btn-secondary px-2 py-0.5 bg-slate-800 border border-slate-700 text-slate-200 rounded text-[11px]" data-action="dept-action-stop-sale">Stop-Sale</button>
               </td>
             </tr>
           </tbody>
@@ -3495,7 +3495,7 @@ export const Pms13BBanquetOrderScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary hover:btn btn-primary text-slate-100 rounded font-medium text-xs"
-            >
+             data-action="dept-action-broadcast-redline-kitchen-diffs">
               Broadcast Redline Kitchen Diffs
             </button>
           </div>
@@ -3939,7 +3939,7 @@ export function renderLiveDept01To04OperationalSection(
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Download Executive Audit PDF
             </button>
@@ -3983,7 +3983,7 @@ export function renderLiveDept01To04OperationalSection(
                       type="button"
                       data-action="download-pdf-invoice"
                       data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Download Executive Audit PDF
                     </button>
@@ -4057,7 +4057,7 @@ export function renderLiveDept01To04OperationalSection(
             <button
               type="button"
               data-action="toggle-cta-ctd-restriction"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Toggle CTA/CTD Restriction
             </button>
@@ -4105,7 +4105,7 @@ export function renderLiveDept01To04OperationalSection(
                       type="button"
                       data-action="toggle-cta-ctd-restriction"
                       data-unit-code={rm.unitCode}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Toggle CTA/CTD Restriction
                     </button>
@@ -4137,7 +4137,7 @@ export function renderLiveDept01To04OperationalSection(
                     <button
                       type="button"
                       data-action="toggle-cta-ctd-restriction"
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Toggle CTA/CTD Restriction
                     </button>
@@ -4200,7 +4200,7 @@ export function renderLiveDept01To04OperationalSection(
             <button
               type="button"
               data-action="open-room-modal"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Open Room Modal
             </button>
@@ -4246,7 +4246,7 @@ export function renderLiveDept01To04OperationalSection(
                       type="button"
                       data-action="open-room-modal"
                       data-unit-code={res.roomAssignment}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Open Room Modal
                     </button>
@@ -4356,7 +4356,7 @@ export function renderLiveDept01To04OperationalSection(
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=B2B_PROFORMA_INVOICE"
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
           >
             Download Proforma Audit PDF
           </button>

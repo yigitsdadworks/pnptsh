@@ -12,6 +12,7 @@
  */
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { Money } from '@panoptesh/kernel';
 
 void Fragment;
 export type GuestSuperAppNode = VNode;
@@ -61,6 +62,7 @@ export interface DevremulkAidatLedger {
 export interface DevremulkRentalPayoutSummary {
   readonly grossIncomeTry: string;
   readonly operatorFeeTry: string;
+  readonly stopajWithholdingTry?: string;
   readonly netPayoutTry: string;
   readonly settlementStatus: 'SETTLED' | 'PENDING_AUDIT';
 }
@@ -149,8 +151,9 @@ export const DEFAULT_AIDAT_LEDGER: DevremulkAidatLedger = {
 };
 
 export const DEFAULT_RENTAL_PAYOUT: DevremulkRentalPayoutSummary = {
-  grossIncomeTry: '70000.00',
-  operatorFeeTry: '14000.00',
+  grossIncomeTry: '100000.00',
+  operatorFeeTry: '30000.00',
+  stopajWithholdingTry: '14000.00',
   netPayoutTry: '31000.00',
   settlementStatus: 'SETTLED',
 };
@@ -228,6 +231,18 @@ export interface LiveThermalBathBookingRecord {
   readonly bookedAtIso: string;
 }
 
+export interface LiveSuperAppOutboxEvent {
+  readonly outboxId: string;
+  readonly eventType: string;
+  readonly folioId: string;
+  readonly reservationId: string;
+  readonly ettnUuid: string;
+  readonly eArchiveDocNo: string;
+  readonly settledAmountTry: string;
+  readonly status: 'QUEUED_FOR_GIB_EARSHIV';
+  readonly createdAtIso: string;
+}
+
 export interface LiveGuestOwnerSuperAppStore {
   readonly tenantId: string;
   revision: number;
@@ -236,6 +251,7 @@ export interface LiveGuestOwnerSuperAppStore {
   aidatMahsupStatements: LiveAidatMahsupStatementRecord[];
   assemblyBallots: LiveAssemblyBallotRecord[];
   bathBookings: LiveThermalBathBookingRecord[];
+  outboxEvents?: LiveSuperAppOutboxEvent[];
   folioBalanceTry: string;
   folioItems: GuestFolioChargeItem[];
   reservationStatus: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
@@ -312,6 +328,7 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
       },
     ],
     bathBookings: [],
+    outboxEvents: [],
     folioBalanceTry: '4050.00',
     folioItems: DEFAULT_FOLIO_CHARGES.map((item) => ({ ...item })),
     reservationStatus: 'CHECKED_IN_BLE_ISSUED',
@@ -324,6 +341,7 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
       store.aidatMahsupStatements = [...fresh.aidatMahsupStatements];
       store.assemblyBallots = [...fresh.assemblyBallots];
       store.bathBookings = [...fresh.bathBookings];
+      store.outboxEvents = [];
       store.folioBalanceTry = fresh.folioBalanceTry;
       store.folioItems = fresh.folioItems.map((item) => ({ ...item }));
       store.reservationStatus = fresh.reservationStatus;
@@ -428,6 +446,17 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry ?? store.folioBalanceTry ?? '4050.00';
   const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
   const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'BLE-KALE-402-SEED-9A1F';
+  const latestMahsup = store.aidatMahsupStatements[store.aidatMahsupStatements.length - 1];
+  const effectiveStopajWithholdingTry =
+    rentalPayout.stopajWithholdingTry ??
+    latestMahsup?.stopajWithholding20PctTry ??
+    Money.from(rentalPayout.grossIncomeTry, 'TRY')
+      .subtract(Money.from(rentalPayout.operatorFeeTry, 'TRY'))
+      .multiply('0.20')
+      .amount.toFixed(2);
+  const effectiveOwnerGrossShareTry = Money.from(rentalPayout.grossIncomeTry, 'TRY')
+    .subtract(Money.from(rentalPayout.operatorFeeTry, 'TRY'))
+    .amount.toFixed(2);
 
   const heroTitleText = isGeneralAssemblyView
     ? `General Assembly Proxy Ballot — ${guestName}`
@@ -1182,17 +1211,22 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     <span class="val font-mono">{rentalPayout.grossIncomeTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
-                    <span class="label">2. -20% GVK Art. 94 Stopaj (Code 041):</span>
+                    <span class="label">2. -30% Operator Management Share:</span>
                     {' '}
                     <span class="val font-mono text-warning">-{rentalPayout.operatorFeeTry} TRY</span>
                   </div>
                   <div class="telemetry-row">
-                    <span class="label">3. VUK Art. 234 Gider Pusulası:</span>
+                    <span class="label">3. -20% GVK Art. 94 Stopaj (Code 041):</span>
+                    {' '}
+                    <span class="val font-mono text-warning">-{effectiveStopajWithholdingTry} TRY</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="label">4. VUK Art. 234 Gider Pusulası:</span>
                     {' '}
                     <span class="val font-mono">Statutory Electronic Voucher Issued</span>
                   </div>
                   <div class="telemetry-row">
-                    <span class="label">4. Net Payout to Co-Owner:</span>
+                    <span class="label">5. Net Payout to Co-Owner:</span>
                     {' '}
                     <span
                       class="val font-mono font-bold text-success"
@@ -1206,7 +1240,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                     <button
                       type="button"
                       data-action="superapp-aidat-mahsup"
-                      data-gross={rentalPayout.grossIncomeTry}
+                      data-gross={effectiveOwnerGrossShareTry}
                       data-aidat={aidatLedger.annualDuesDueTry}
                       class="btn btn-owner-action"
                     >

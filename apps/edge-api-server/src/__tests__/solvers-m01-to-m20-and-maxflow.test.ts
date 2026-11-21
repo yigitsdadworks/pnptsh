@@ -420,5 +420,26 @@ describe('REM-09 Plan 07: Multi-Night Bipartite Max-Flow LockOffDagSolver & All 
       expect(result.all20ModelsReport?.totalModelsExecuted).toBe(20);
       expect(result.all20ModelsReport?.allModelsPassed).toBe(true);
     });
+
+    it('computes M14 Weibull CIP remaining hours via -Math.log(0.35) and aligns M01..M20 catalogue 1:1', () => {
+      const m14Out = solveM14GeothermalHeatExchangerWeibullHazard({
+        heatExchangerId: 'HEX-SPOT5-TEST',
+        operatingHoursSinceLastCip: 500,
+        actualHeatTransferCoeffU: 2400,
+        designHeatTransferCoeffU: 2600,
+        weibullScaleLambdaHours: 2000,
+        weibullShapeK: 2.0,
+      });
+      expect(m14Out.cipAcidWashUrgent).toBe(false);
+      // t_0.35 = 2000 * sqrt(-ln(0.35)) ≈ 2049h; remaining = 2049 - 500 = 1549h
+      expect(m14Out.recommendedCipScheduledWithinHours).toBe(1549);
+
+      const m01Def = MODEL_REGISTRY_M01_TO_M20.find((m) => m.modelId === 'M01');
+      const m14Def = MODEL_REGISTRY_M01_TO_M20.find((m) => m.modelId === 'M14');
+      const m19Def = MODEL_REGISTRY_M01_TO_M20.find((m) => m.modelId === 'M19');
+      expect(m01Def?.name).toContain('Demand Quantile Forecast');
+      expect(m14Def?.name).toContain('Heat-Exchanger Weibull Reliability');
+      expect(m19Def?.name).toContain('Benford');
+    });
   });
 });

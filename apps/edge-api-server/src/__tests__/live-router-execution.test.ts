@@ -48,7 +48,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     procedure: string,
     callType: 'QUERY' | 'MUTATION',
     input: Record<string, unknown> = {},
-    permissionKey = 'FIN_AUDIT_VERIFY',
+    permissionKey: string | undefined = 'FIN_AUDIT_VERIFY',
   ): Promise<Record<string, unknown>> {
     const req: EdgeRpcRequest = {
       router,
@@ -58,7 +58,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
         ? { idempotencyKey: `idem_w55_${router}_${procedure}_${Date.now()}_${Math.random()}` }
         : {}),
       actor: testActor,
-      permissionKey,
+      ...(permissionKey ? { permissionKey } : {}),
       scopeContext: { vknId: '9990001111' },
       input: { ...input, tenantId },
     };
@@ -829,5 +829,127 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
     expect(typeof hwBody.crc16).toBe('string');
     expect(hwBody.crc16.length).toBe(4);
+  });
+
+  // ===========================================================================
+  // 11. SPOT 4 Hardening: Dynamic Front-Desk Arrivals, Split-Folio VKN Guard & Night Audit
+  // ===========================================================================
+  it('11. Dynamically resolves arriving guests, enforces 1 Window = 1 Seller VKN & live folio balances, and aggregates live Night Audit VKN trial balances', async () => {
+    // 11a. Create live reservation -> frontDeskCheckIn.getArrivingGuests returns it ahead of defaults
+    const bookingRes = await callRpc('reservationCrs', 'createReservationBooking', 'MUTATION', {
+      tenantId,
+      guestName: 'Zeynep Acar',
+      arrivalDate: '2026-11-12',
+      departureDate: '2026-11-15',
+      adultCount: 2,
+      baseContractRate: '6400.00',
+      categoryCode: 'STD_ROOM_A',
+    }, '');
+    const resId = bookingRes['reservationId'] as string;
+    expect(resId).toBeTruthy();
+
+    const arrivalsRes = await callRpc('frontDeskCheckIn', 'getArrivingGuests', 'QUERY', {
+      tenantId,
+      businessDate: '2026-11-12',
+    }, '');
+    const arrivals = arrivalsRes['arrivals'] as Array<Record<string, unknown>>;
+    expect(arrivals.some((a) => a['reservationId'] === resId && a['guestName'] === 'Zeynep Acar')).toBe(true);
+
+    // Check in Zeynep Acar -> enqueues DUAL_KBS GIRIS outbox event
+    const checkInOut = await callRpc('frontDeskCheckIn', 'executeFrontDeskCheckIn', 'MUTATION', {
+      tenantId,
+      reservationId: resId,
+      roomNumber: 'ROOM-101',
+      guestName: 'Zeynep Acar',
+      jurisdiction: 'EGM_POLIS',
+    }, '');
+    expect(checkInOut['occupancyStatus']).toBe('OCCUPIED');
+    const state = getTenantRouterState(tenantId);
+    expect(
+      state.liveOutboxItems.some((item) => item['channel'] === 'DUAL_KBS' && item['reservationId'] === resId),
+    ).toBe(true);
+
+    // 11b. Folio WIN-2 live charge accumulation & strict 1 Window = 1 Seller VKN check
+    const postRes = await callRpc('folioBilling', 'postFolioCharge', 'MUTATION', {
+      tenantId,
+      folioId: 'FOL-LIVE-99',
+      windowId: 'WIN-2',
+      sellerVkn: '9990001111',
+      baseContractRate: '2000.00',
+      earlyBirdDiscountPercent: '0.00',
+      konaklamaTaxRate: '0.02',
+      kdvRate: '0.10',
+    }, '');
+    expect(postRes['windowNumber']).toBe(2);
+
+    const balRes = await callRpc('folioBilling', 'getGuestFolioBalance', 'QUERY', {
+      tenantId,
+      folioId: 'FOL-LIVE-99',
+    }, '');
+    const windows = balRes['windows'] as Array<Record<string, unknown>>;
+    const win2 = windows.find((w) => w['windowNumber'] === 2);
+    expect(win2?.['balanceTry']).toBe('2240.00');
+    expect(balRes['totalFolioBalanceTry']).toBe('2240.00 TRY');
+
+    // Cross-VKN posting into Window 1 must fail closed via VknWindowMismatchError
+    await expect(
+      executeEdgeRpcCall(
+        {
+          router: 'folioBilling',
+          procedure: 'postFolioCharge',
+          callType: 'MUTATION',
+          idempotencyKey: `idem_vkn_mismatch_${Date.now()}`,
+          actor: testActor,
+          permissionKey: 'FO_FOLIO_POST',
+          scopeContext: { tenantId, vknId: '9990001111' } as any,
+          input: {
+            tenantId,
+            folioId: 'FOL-LIVE-99',
+            windowId: 'WIN-1',
+            sellerVkn: '9990002222',
+            strictVknWindowMatch: true,
+            baseContractRate: '500.00',
+          },
+        },
+        { idempotencyStore, auditLedger },
+      ),
+    ).rejects.toThrow(/Folio Window WIN-1 is strictly bound to Seller VKN 9990001111/i);
+
+    // 11c. Night Audit aggregates real live VKN trial balances instead of hardcoded 500000.00
+    const auditReady = await callRpc(
+      'nightAudit',
+      'getNightAuditReadiness',
+      'QUERY',
+      { tenantId },
+      'FIN_AUDIT_VERIFY',
+    );
+    expect(auditReady['trialBalanceResidualTry']).toBe('0.00');
+    expect(Number(auditReady['totalDebitTry'])).toBeGreaterThanOrEqual(2240);
+    expect(auditReady['totalDebitTry']).toBe(auditReady['totalCreditTry']);
+
+    const auditRun = await callRpc(
+      'nightAudit',
+      'executeNightAuditRollover',
+      'MUTATION',
+      { tenantId, businessDateToClose: '2026-11-12', nextBusinessDate: '2026-11-13' },
+      'FIN_AUDIT_VERIFY',
+    );
+    expect(auditRun['trialBalanceProofStatus']).toBe('BALANCED_ZERO_RESIDUAL');
+    expect(String(auditRun['finalMerkleAnchorHash'] ?? '')).not.toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    );
+
+    // 11d. SPOT 5.4 /reports/:code dynamically reflects live tenant revenue instead of static 1850000/3100000
+    const rptRes = await gateway.handleRequest({
+      method: 'GET',
+      path: '/reports/RPT-01?viewIndex=0',
+      headers: { 'x-tenant-id': tenantId },
+    });
+    expect(rptRes.status).toBe(200);
+    const rptBody = rptRes.body as Record<string, any>;
+    expect(rptBody.ok).toBe(true);
+    const rptJson = JSON.stringify(rptBody.report);
+    expect(rptJson).not.toContain('1850000.00');
+    expect(rptJson).not.toContain('3100000.00');
   });
 });

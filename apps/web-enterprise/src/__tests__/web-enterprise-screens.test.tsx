@@ -730,6 +730,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       expect(getTextContent(rateVariancePanel)).toContain('4,500.00 TRY');
       expect(getTextContent(rateVariancePanel)).toContain('-700.00 TRY');
       expect(getTextContent(rateVariancePanel)).toContain('APPROVED_CORP_OVERRIDE');
+
+      // 5. Stage 12 Merkle seal must NEVER display the empty-string SHA-256 constant
+      expect(html).not.toContain('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
     });
   });
 

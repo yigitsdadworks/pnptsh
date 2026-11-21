@@ -29,7 +29,9 @@
  */
 
 import type { AddressInfo } from 'node:net';
+import { createHash, createHmac } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { mintSignedSessionToken } from '@panoptesh/kernel';
 import {
   createPosKdsTerminalServer,
   resetLivePosKdsStore,
@@ -547,6 +549,339 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(valetHtml).toContain('VALET-101');
       expect(valetHtml).toContain('DELIVERED');
       expect(valetHtml).toContain('MOH COMPLIANT');
+    });
+  });
+
+  describe('SPOT 6 Hardening — Sister Apps (:4101 POS/KDS & :4102 Staff Mobile PWA)', () => {
+    it('6.1 removes pre-filled PIN 1234 in TouchPosTerminalScreen DOM, validates supervisor PIN via StaffIamAuthenticator, and enforces requireAuth on :4101 & :4102', async () => {
+      const posHtml = await (await fetch(`${posBaseUrl}/pos`)).text();
+      expect(posHtml).toContain('data-testid="pos-manager-pin-input"');
+      expect(posHtml).not.toMatch(/data-testid="pos-manager-pin-input"[^>]*value="1234"/);
+
+      // Invalid PIN rejected (401)
+      const badVoidRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-101',
+          itemName: 'Kıymalı Narven Pidesi',
+          deductedTry: '50.00',
+          managerPin: '9999',
+        }),
+      });
+      expect(badVoidRes.status).toBe(401);
+
+      // Authenticated supervisor PIN accepted via PBKDF2-SHA256 directory
+      const goodVoidRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkId: 'CHK-101',
+          itemName: 'Kıymalı Narven Pidesi',
+          deductedTry: '50.00',
+          managerPin: '1234',
+        }),
+      });
+      expect(goodVoidRes.status).toBe(200);
+
+      // Auth-enforced POS server (:4101)
+      const authPosServer = createPosKdsTerminalServer({
+        tenantId: 'auth-tenant',
+        requireAuth: true,
+      });
+      await new Promise<void>((resolve) => authPosServer.listen(0, '127.0.0.1', () => resolve()));
+      const authPosPort = (authPosServer.address() as AddressInfo).port;
+      try {
+        const unauthRes = await fetch(`http://127.0.0.1:${authPosPort}/api/pos/live-state`);
+        expect(unauthRes.status).toBe(401);
+
+        const sessionCookie = mintSignedSessionToken({
+          actorId: 'ACTOR-POS-CAPTAIN-01',
+          roleCode: 'FB_OUTLET_CAPTAIN',
+          allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+          stationId: 'POS-TERM-01',
+          issuedAtIso: new Date().toISOString(),
+          expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+        });
+        const authedRes = await fetch(`http://127.0.0.1:${authPosPort}/api/pos/live-state`, {
+          headers: { cookie: sessionCookie },
+        });
+        expect(authedRes.status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          authPosServer.close((err) => (err ? reject(err) : resolve())),
+        );
+      }
+
+      // Auth-enforced Staff PWA server (:4102)
+      const authStaffServer = createStaffMobilePwaServer({
+        tenantId: 'auth-tenant',
+        requireAuth: true,
+      });
+      await new Promise<void>((resolve) => authStaffServer.listen(0, '127.0.0.1', () => resolve()));
+      const authStaffPort = (authStaffServer.address() as AddressInfo).port;
+      try {
+        const unauthStaff = await fetch(`http://127.0.0.1:${authStaffPort}/api/staff/live-state`);
+        expect(unauthStaff.status).toBe(401);
+
+        const sessionCookie = mintSignedSessionToken({
+          actorId: 'ACTOR-GM-PORTAL-01',
+          roleCode: 'GENERAL_MANAGER',
+          allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+          stationId: 'STAFF-PWA-01',
+          issuedAtIso: new Date().toISOString(),
+          expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+        });
+        const authedStaff = await fetch(`http://127.0.0.1:${authStaffPort}/api/staff/live-state`, {
+          headers: { authorization: `Bearer ${sessionCookie}` },
+        });
+        expect(authedStaff.status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          authStaffServer.close((err) => (err ? reject(err) : resolve())),
+        );
+      }
+    });
+
+    it('6.2 wires POST /api/pos/settle-check via TouchPosTerminalController (TIP_LIABILITY separation, 250 TRY offline escrow cap, and BOM FEFO depletion)', async () => {
+      resetLivePosKdsStore('settle-tenant');
+      const settleServer = createPosKdsTerminalServer({ tenantId: 'settle-tenant' });
+      await new Promise<void>((resolve) => settleServer.listen(0, '127.0.0.1', () => resolve()));
+      const port = (settleServer.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+
+      try {
+        // 1. Open check with 1x Pide (250 TRY) and 1x Kuzu Incik (580 TRY) -> 830.00 TRY
+        await fetch(`${base}/api/pos/open-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-620-TEST',
+            items: [
+              {
+                lineId: 'L-PIDE',
+                name: 'Kıymalı Narven Pidesi',
+                quantity: 1,
+                unitPriceTry: '250.00',
+                grossTry: '250.00 TRY',
+                kdvPercent: 10,
+              },
+              {
+                lineId: 'L-KUZU',
+                name: 'Bolu Mengen Kuzu İncik',
+                quantity: 1,
+                unitPriceTry: '580.00',
+                grossTry: '580.00 TRY',
+                kdvPercent: 10,
+              },
+            ],
+          }),
+        });
+
+        // 2. Tender mismatch (800 vs 830) must return 400 TENDER_BALANCE_ERROR
+        const mismatchRes = await fetch(`${base}/api/pos/settle-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-620-TEST',
+            tenders: [{ tenderType: 'CASH', amountTry: '800.00' }],
+          }),
+        });
+        expect(mismatchRes.status).toBe(400);
+
+        // 3. Split tender + non-taxable TIP_LIABILITY (830 + 70 tip = 900 TRY) depletes BOM FEFO lots
+        const okRes = await fetch(`${base}/api/pos/settle-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-620-TEST',
+            settlementType: 'SETTLED_OKC_FISCAL',
+            tipLiabilityTry: '70.00',
+            tenders: [
+              { tenderType: 'CASH', amountTry: '400.00' },
+              { tenderType: 'CREDIT_CARD', amountTry: '500.00' },
+            ],
+          }),
+        });
+        expect(okRes.status).toBe(200);
+        const okJson = (await okRes.json()) as {
+          ok: boolean;
+          settlement: {
+            totalTaxableGrossTry: string;
+            tipLiabilityTry: string;
+            grandTotalPaidTry: string;
+            settlementMode: string;
+          };
+          bomDepleted: Array<{ skuCode: string; lotId: string; depletedQty: string }>;
+        };
+        expect(okJson.settlement.totalTaxableGrossTry).toBe('830.00');
+        expect(okJson.settlement.tipLiabilityTry).toBe('70.00');
+        expect(okJson.settlement.grandTotalPaidTry).toBe('900.00');
+        expect(okJson.settlement.settlementMode).toBe('ONLINE_GMP3');
+        expect(okJson.bomDepleted.length).toBeGreaterThanOrEqual(2);
+        expect(okJson.bomDepleted.some((d) => d.skuCode === 'SKU-DANA-KIYMA')).toBe(true);
+        expect(okJson.bomDepleted.some((d) => d.skuCode === 'SKU-MENGEN-KUZU-INCIK')).toBe(true);
+
+        // 4. Offline wristband check > 250 TRY fails closed (422 EXCEEDS_OFFLINE_ESCROW_CAP)
+        await fetch(`${base}/api/pos/open-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-OFFLINE-OVER',
+            items: [
+              {
+                lineId: 'L-1',
+                name: 'Kıymalı Narven Pidesi',
+                quantity: 2,
+                unitPriceTry: '200.00',
+                grossTry: '400.00 TRY',
+                kdvPercent: 10,
+              },
+            ],
+          }),
+        });
+        const masterKey = createHash('sha256')
+          .update('PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026')
+          .digest();
+        const expiresAtIso = new Date(Date.now() + 3600_000).toISOString();
+        const nonce = 'nonce-620';
+        const sigData = `WB-304|stay_304|25000|TRY|${nonce}|${expiresAtIso}`;
+        const sigHex = createHmac('sha256', masterKey).update(sigData).digest('hex');
+
+        const overCapRes = await fetch(`${base}/api/pos/settle-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-OFFLINE-OVER',
+            tenderType: 'WRISTBAND',
+            isNetworkOnline: false,
+            offlineEscrowPayload: {
+              wristbandUid: 'WB-304',
+              stayId: 'stay_304',
+              offlinePocketCapKurus: '25000',
+              currency: 'TRY',
+              nonce,
+              expiresAtIso,
+              signatureHex: sigHex,
+            },
+          }),
+        });
+        expect(overCapRes.status).toBe(422);
+        const overCapJson = (await overCapRes.json()) as { ok: boolean; error: string };
+        expect(overCapJson.ok).toBe(false);
+        expect(overCapJson.error).toBe('EXCEEDS_OFFLINE_ESCROW_CAP');
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          settleServer.close((err) => (err ? reject(err) : resolve())),
+        );
+      }
+    });
+
+    it('6.3 executes real mutations on /api/staff/offline-outbox-sync and creates P1 Legionella CMMS work order when hot-water loop < 50.0°C', async () => {
+      resetLiveStaffMobileStore('spot63-tenant');
+      const s = createStaffMobilePwaServer({ tenantId: 'spot63-tenant' });
+      await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', () => resolve()));
+      const port = (s.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+
+      try {
+        // 1. Offline outbox replay mutates store.roomTurnovers and store.minibarPostings
+        const syncRes = await fetch(`${base}/api/staff/offline-outbox-sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            isOffline: true,
+            drainOutbox: true,
+            mutations: [
+              {
+                id: 'MUT-HK-701',
+                idempotencyKey: 'IDEM-HK-701',
+                actorId: 'HK-MAID-22',
+                actorRole: 'MAID',
+                mutationType: 'HK_ROOM_STATUS',
+                payload: {
+                  roomNumber: 'Room 305 (Thermal Suite)',
+                  newCondition: 'INSPECTED',
+                },
+              },
+              {
+                id: 'MUT-MB-702',
+                idempotencyKey: 'IDEM-MB-702',
+                actorId: 'HK-MAID-22',
+                actorRole: 'MAID',
+                mutationType: 'MINIBAR_CHARGE',
+                payload: {
+                  postingId: 'MB-OFFLINE-702',
+                  roomNumber: 'Room 305 (Thermal Suite)',
+                  itemCode: 'MB-SODA',
+                  amountTry: '45.00',
+                },
+              },
+            ],
+          }),
+        });
+        expect(syncRes.status).toBe(200);
+        const syncJson = (await syncRes.json()) as {
+          ok: boolean;
+          syncReport: { syncedCount: number; failedCount: number };
+        };
+        expect(syncJson.ok).toBe(true);
+        expect(syncJson.syncReport.syncedCount).toBe(2);
+        expect(syncJson.syncReport.failedCount).toBe(0);
+
+        const stateAfterSync = (await (await fetch(`${base}/api/staff/live-state`)).json()) as {
+          roomTurnovers: Array<{ roomNumber: string; hkCondition: string }>;
+          minibarPostings: Array<{ postingId: string; amountTryFormatted: string }>;
+        };
+        expect(
+          stateAfterSync.roomTurnovers.find((r) => r.roomNumber === 'Room 305 (Thermal Suite)')
+            ?.hkCondition,
+        ).toBe('INSPECTED');
+        expect(
+          stateAfterSync.minibarPostings.some((m) => m.postingId === 'MB-OFFLINE-702'),
+        ).toBe(true);
+
+        // 2. Geothermal hot water loop < 50.0°C creates emergency P1 Legionella CMMS work order
+        const legRes = await fetch(`${base}/api/staff/pool-telemetry`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            loopId: 'LOOP-DHW-NORTH-01',
+            poolName: 'North Villa Geothermal Hot Water Return',
+            freeChlorinePpm: '1.60',
+            phLevel: '7.40',
+            tempCelsius: '47.5',
+          }),
+        });
+        expect(legRes.status).toBe(200);
+        const legJson = (await legRes.json()) as {
+          ok: boolean;
+          compliant: boolean;
+          legionellaChecked: boolean;
+          legionellaCompliant: boolean;
+          cmmsWorkOrder?: { workOrderId: string; description: string; defectCategory: string };
+        };
+        expect(legJson.ok).toBe(true);
+        expect(legJson.legionellaChecked).toBe(true);
+        expect(legJson.legionellaCompliant).toBe(false);
+        expect(legJson.compliant).toBe(false);
+        expect(legJson.cmmsWorkOrder?.description).toContain('LEGIONELLA_THERMAL_SHOCK');
+
+        const stateAfterLeg = (await (await fetch(`${base}/api/staff/live-state`)).json()) as {
+          cmmsWorkOrders: Array<{ workOrderId: string; description: string }>;
+        };
+        expect(
+          stateAfterLeg.cmmsWorkOrders.some((w) =>
+            w.description.includes('LEGIONELLA_THERMAL_SHOCK_70C'),
+          ),
+        ).toBe(true);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          s.close((err) => (err ? reject(err) : resolve())),
+        );
+      }
     });
   });
 });

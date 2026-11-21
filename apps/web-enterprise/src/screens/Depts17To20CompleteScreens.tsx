@@ -97,7 +97,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute HR / SGK / Denkleştirme RPC ({screenCode})
             </button>
           </div>
@@ -231,7 +231,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Dispatch Guest SuperApp / Kiosk RPC ({screenCode})
             </button>
           </div>
@@ -365,7 +365,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute Campus Security / ANPR / Muster RPC ({screenCode})
             </button>
           </div>
@@ -486,7 +486,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
             data-screen-code={screenCode}
             data-testid={`submit-action-${screenCode}`}
             className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-          >
+           data-action="submit-rpc-action">
             ⚡ Commit Direct IBE / 3D-Secure Booking RPC ({screenCode})
           </button>
         </div>
@@ -1509,7 +1509,7 @@ export function renderLiveDept17To20OperationalSection(
               data-action="export-report-snapshot"
               data-report-code={normCode}
               data-testid={`rpt-export-snapshot-${normCode}`}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Export Report Snapshot
             </button>
@@ -1840,7 +1840,7 @@ export function renderLiveDept17To20OperationalSection(
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"
               data-testid={`dept18-gider-pusulasi-pdf-btn-${normCode}`}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Download Gider Pusulası (Code 041) PDF
             </button>
@@ -1889,7 +1889,7 @@ export function renderLiveDept17To20OperationalSection(
                       data-action="download-pdf-invoice"
                       data-pdf-url="/documents/pdf-download?type=GIDER_PUSULASI_041"
                       data-testid={`dept18-pdf-btn-${row.rowId}`}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Download Gider Pusulası (Code 041) PDF
                     </button>
@@ -2004,7 +2004,7 @@ export function renderLiveDept17To20OperationalSection(
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url={`/documents/pdf-download?type=EMERGENCY_MUSTER_ROLL&id=${normCode}`}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
+              className="btn btn-secondary px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Download Muster Roll PDF
             </button>
@@ -2250,13 +2250,13 @@ export const Hr03APayrollPuantajAndLogoExportScreen: FC = () => {
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <button className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100">
+          <button type="button" className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-export-to-logo-bordro-plus-xml">
             Export to Logo Bordro Plus (XML)
           </button>
-          <button className="px-3 py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-slate-600 text-slate-200">
+          <button type="button" className="btn btn-secondary px-3 py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-action="dept-action-mikro-v16-json-bridge">
             Mikro V16 JSON Bridge
           </button>
-          <button className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100">
+          <button type="button" className="px-3 py-1.5 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-lock-november-puantaj">
             Lock November Puantaj
           </button>
         </div>
@@ -2494,7 +2494,7 @@ export const Hr09SeasonalRecruitmentAndAtsScreen: FC = () => {
       <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-200">Active Candidates & Pre-Day-1 Document Checklist</h3>
-          <button className="px-3 py-1 text-xs font-semibold rounded btn btn-primary text-slate-100">
+          <button type="button" className="px-3 py-1 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-dispatch-sgk-e-giri-batch">
             Dispatch SGK İşe Giriş Batch
           </button>
         </div>
@@ -2520,7 +2520,7 @@ export const Hr09SeasonalRecruitmentAndAtsScreen: FC = () => {
               <td className="py-2 text-emerald-400">✓ VALID</td>
               <td className="py-2 text-emerald-400">✓ Gümüş Bröve</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">SGK_TRANSMITTED</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 rounded bg-slate-700 text-[11px] text-slate-200">View Dossier</button></td>
+              <td className="py-2"><button type="button" className="btn btn-secondary px-2 py-0.5 rounded bg-slate-700 text-[11px] text-slate-200" data-action="dept-action-view-dossier">View Dossier</button></td>
             </tr>
             <tr>
               <td className="py-2 font-semibold text-slate-200">Eren Demirtaş</td>
@@ -2530,7 +2530,7 @@ export const Hr09SeasonalRecruitmentAndAtsScreen: FC = () => {
               <td className="py-2 text-emerald-400">✓ VALID</td>
               <td className="py-2 text-amber-300">Pending MEB Exam</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 font-bold">STAGE_SGK_GATE</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 rounded bg-slate-700 text-[11px] text-slate-200">View Dossier</button></td>
+              <td className="py-2"><button type="button" className="btn btn-secondary px-2 py-0.5 rounded bg-slate-700 text-[11px] text-slate-200" data-action="dept-action-view-dossier">View Dossier</button></td>
             </tr>
           </tbody>
         </table>
@@ -2930,7 +2930,7 @@ export const Hr07TipPoolAndCommissionStudioScreen: FC = () => {
       <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-200">Departmental Incentive & Commission Rollup</h3>
-          <button className="px-3 py-1 text-xs font-semibold rounded btn btn-primary text-slate-100">
+          <button type="button" className="px-3 py-1 text-xs font-semibold rounded btn btn-primary text-slate-100" data-action="dept-action-dispatch-tronc-to-payroll-bridge-hr-03a">
             Dispatch Tronc to Payroll Bridge (HR-03A)
           </button>
         </div>
@@ -3319,10 +3319,10 @@ export const App08ExpressCheckOutAndConciergeDrawer: FC = () => {
             <div className="text-slate-400">Settled via Garanti 3D Secure (1-Click Express Token)</div>
             <div className="text-emerald-400 font-semibold">e-Arşiv PDF dispatched to irem.celik@univ.edu.tr</div>
             <div className="pt-2 flex gap-2">
-              <button className="px-3 py-1 btn btn-primary text-slate-100 rounded text-[11px] font-semibold">
+              <button type="button" className="px-3 py-1 btn btn-primary text-slate-100 rounded text-[11px] font-semibold" data-pdf-url="/documents/pdf-download?type=UBL_EFATURA" data-action="download-pdf-invoice">
                 Download e-Fatura PDF
               </button>
-              <button className="px-3 py-1 bg-slate-700 text-slate-200 rounded text-[11px]">
+              <button type="button" className="btn btn-secondary px-3 py-1 bg-slate-700 text-slate-200 rounded text-[11px]" data-action="dept-action-view-room-inspection">
                 View Room Inspection
               </button>
             </div>
@@ -4591,7 +4591,7 @@ export const Mkt04HotspotLaw5651AndUpsellScreen: FC = () => {
               <div className="font-semibold text-amber-300">"Sultan Aile Banyosu Özel Seansı"</div>
               <div className="text-slate-400">90 Dakika Termal Keyfi + Meyve Tabağı İkramı</div>
               <div className="text-emerald-400 font-bold font-mono">1,200.00 TRY / Seans</div>
-              <button className="mt-1 px-3 py-1 btn btn-primary text-slate-100 rounded text-[11px] font-semibold">
+              <button type="button" className="mt-1 px-3 py-1 btn btn-primary text-slate-100 rounded text-[11px] font-semibold" data-action="dept-action-reserve-directly-via-app-03">
                 Reserve Directly via APP-03
               </button>
             </div>

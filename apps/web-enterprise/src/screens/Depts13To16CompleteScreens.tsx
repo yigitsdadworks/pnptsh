@@ -115,7 +115,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute Recreation / Kids Club Custody RPC ({screenCode})
             </button>
           </div>
@@ -224,7 +224,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Commit WMS FEFO / Blind Receiving Match ({screenCode})
             </button>
           </div>
@@ -345,7 +345,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute Devremülk / Senet / HOA Statutory RPC ({screenCode})
             </button>
           </div>
@@ -472,7 +472,7 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
             data-screen-code={screenCode}
             data-testid={`submit-action-${screenCode}`}
             className="px-3 py-1.5 btn btn-primary text-slate-100 rounded font-medium text-xs shadow transition-colors"
-          >
+           data-action="submit-rpc-action">
             ⚡ Commit Multi-VKN Finance / Logo / GİB RPC ({screenCode})
           </button>
         </div>
@@ -1484,7 +1484,7 @@ export function renderLiveDept13To16OperationalSection(
             <button
               type="button"
               data-action="confirm-blind-receiving"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
             >
               Confirm Blind Dock Receiving
             </button>
@@ -1528,7 +1528,7 @@ export function renderLiveDept13To16OperationalSection(
                       type="button"
                       data-action="confirm-blind-receiving"
                       data-lot-id={row.lotOrPoId}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Confirm Blind Dock Receiving
                     </button>
@@ -1643,7 +1643,7 @@ export function renderLiveDept13To16OperationalSection(
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
             >
               Download Notary / Cayma Pack PDF
             </button>
@@ -1688,7 +1688,7 @@ export function renderLiveDept13To16OperationalSection(
                       data-action="download-pdf-invoice"
                       data-pdf-url="/documents/pdf-download?type=CAYMA_FORM"
                       data-contract-id={row.contractId}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Download Notary / Cayma Pack PDF
                     </button>
@@ -1814,7 +1814,7 @@ export function renderLiveDept13To16OperationalSection(
             type="button"
             data-action="gib-void-doc"
             data-doc-id={finRows[0]?.docOrFolioId ?? 'GIB-ETTN-2026-001'}
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
           >
             Void Document
           </button>
@@ -1822,7 +1822,7 @@ export function renderLiveDept13To16OperationalSection(
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
           >
             Download UBL-TR Invoice PDF
           </button>
@@ -1868,7 +1868,7 @@ export function renderLiveDept13To16OperationalSection(
                     type="button"
                     data-action="gib-void-doc"
                     data-doc-id={row.docOrFolioId}
-                    className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                    className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                   >
                     Void Document
                   </button>
@@ -1877,7 +1877,7 @@ export function renderLiveDept13To16OperationalSection(
                     data-action="download-pdf-invoice"
                     data-pdf-url="/documents/pdf-download?type=UBL_EFATURA"
                     data-doc-id={row.docOrFolioId}
-                    className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                    className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                   >
                     Download UBL-TR Invoice PDF
                   </button>
@@ -2014,13 +2014,13 @@ export const Gx03AdventureParkScreen: FC = () => {
               <button
                 type="button"
                 className="px-2 py-1 btn btn-primary rounded text-slate-100 font-semibold"
-              >
+               data-action="dept-action-sign-on-tablet">
                 Sign on Tablet
               </button>
               <button
                 type="button"
-                className="px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-              >
+                className="btn btn-secondary px-2 py-1 bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+               data-action="dept-action-verify-id">
                 Verify ID
               </button>
             </div>
@@ -2043,7 +2043,7 @@ export const Gx03AdventureParkScreen: FC = () => {
               <button
                 type="button"
                 className="px-2 py-1 btn btn-primary rounded text-slate-100 font-semibold"
-              >
+               data-action="dept-action-sign-on-tablet">
                 Sign on Tablet
               </button>
             </div>
@@ -2160,7 +2160,7 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
           <button
             type="button"
             className="px-3 py-1.5 text-xs btn btn-primary rounded text-slate-100 font-semibold"
-          >
+           data-action="dept-action-generate-new-bracket">
             Generate New Bracket
           </button>
         </div>
@@ -2174,8 +2174,8 @@ export const Gx05EntertainmentScheduleScreen: FC = () => {
           </div>
           <button
             type="button"
-            className="px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200 font-semibold"
-          >
+            className="btn btn-secondary px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200 font-semibold"
+           data-action="dept-action-manage-trail-checkpoints">
             Manage Trail Checkpoints
           </button>
         </div>
@@ -2256,7 +2256,7 @@ export const Gx06CabanaSunbedMapScreen: FC = () => {
             <button
               type="button"
               className="mt-1 px-2 py-0.5 btn btn-primary rounded text-slate-100 font-semibold"
-            >
+             data-action="dept-action-book-now">
               Book Now
             </button>
           </div>
@@ -2273,7 +2273,7 @@ export const Gx06CabanaSunbedMapScreen: FC = () => {
             <button
               type="button"
               className="mt-1 px-2 py-0.5 btn btn-primary rounded text-slate-100 font-semibold"
-            >
+             data-action="dept-action-book-now">
               Book Now
             </button>
           </div>
@@ -2441,8 +2441,8 @@ export const Gx09EquipmentRentalScreen: FC = () => {
               <td className="py-2 text-right">
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-                >
+                  className="btn btn-secondary px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+                 data-action="dept-action-check-in-return">
                   Check In Return
                 </button>
               </td>
@@ -2457,8 +2457,8 @@ export const Gx09EquipmentRentalScreen: FC = () => {
               <td className="py-2 text-right">
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
-                >
+                  className="btn btn-secondary px-2.5 py-1 text-xs bg-slate-700 hover:bg-slate-600 rounded text-slate-200"
+                 data-action="dept-action-check-in-return">
                   Check In Return
                 </button>
               </td>
@@ -2503,7 +2503,7 @@ export const Gx15SportsCourtDrawer: FC = () => {
           <button
             type="button"
             className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 text-xs font-semibold"
-          >
+           data-action="dept-action-quick-reserve">
             Quick Reserve
           </button>
         </div>
@@ -2737,7 +2737,7 @@ export const Wms01BPurchaseOrderStudioScreen: FC = () => {
             <button
               type="button"
               className="px-3 py-2 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-1-click-issue-po-to-supplier">
               1-Click Issue PO to Supplier
             </button>
           </div>
@@ -2939,13 +2939,13 @@ export const Wms03ThreeWayMatchScreen: FC = () => {
           <button
             type="button"
             className="px-3 py-1.5 btn btn-primary rounded text-slate-100 text-xs font-bold"
-          >
+           data-action="dept-action-export-ap-voucher-to-logo-mikro">
             Export AP Voucher to Logo / Mikro
           </button>
           <button
             type="button"
-            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-slate-200 text-xs"
-          >
+            className="btn btn-secondary px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-slate-200 text-xs"
+           data-action="dept-action-claim-discrepancy-e-ade">
             Claim Discrepancy (e-İade)
           </button>
         </div>
@@ -3142,7 +3142,7 @@ export const Wms09BReturnToVendorDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-sign-and-dispatch-to-g-b">
               Sign &amp; Dispatch to GİB
             </button>
           </div>
@@ -3280,7 +3280,7 @@ export const Wms12MobileStockTakeDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-sync-handheld-count">
               Sync Handheld Count
             </button>
           </div>
@@ -3332,7 +3332,7 @@ export const Wms13DailyMarketListDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-close-and-post-avans-al-m">
               Close &amp; Post Avans Alım
             </button>
           </div>
@@ -3478,7 +3478,7 @@ export const Ts13OpcLeadTourDeskDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-print-gift-voucher">
               Print Gift Voucher
             </button>
           </div>
@@ -3556,7 +3556,7 @@ export const Ts02SalesTourReceptionScreen: FC = () => {
                 <button
                   type="button"
                   className="px-2.5 py-1 btn btn-primary rounded text-slate-100 font-bold"
-                >
+                 data-action="dept-action-call-t-o-closer">
                   CALL T.O. CLOSER
                 </button>
               </td>
@@ -3659,7 +3659,7 @@ export const Ts03StatutoryContractScreen: FC = () => {
             <button
               type="button"
               className="w-full py-2 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-issue-statutory-contract-and-initialize-14-day-l">
               Issue Statutory Contract &amp; Initialize 14-Day Lock
             </button>
           </div>
@@ -3888,7 +3888,7 @@ export const Ts06OwnerAnnualUsageScreen: FC = () => {
             <button
               type="button"
               className="mt-2 px-3 py-1.5 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-issue-guest-certificate-and-lock-pms-reservation">
               Issue Guest Certificate &amp; Lock PMS Reservation
             </button>
           </div>
@@ -3941,7 +3941,7 @@ export const Ts07ClubPointsExchangeDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-deposit-week-into-rci">
               Deposit Week into RCI
             </button>
           </div>
@@ -4817,7 +4817,7 @@ export const Fin03TaxTourismLevySummaryDrawer: FC = () => {
             <button
               type="button"
               className="mt-2 px-2 py-1 btn btn-primary rounded text-slate-100 font-bold"
-            >
+             data-action="dept-action-export-tax-return-to-logo">
               Export Tax Return to Logo
             </button>
           </div>

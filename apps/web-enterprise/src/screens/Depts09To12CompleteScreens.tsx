@@ -108,7 +108,7 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Settle Adisyon Check &amp; Fire KDS / Folio ({screenCode})
             </button>
 
@@ -220,7 +220,7 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Execute Kitchen KDS / Butchery Yield RPC ({screenCode})
             </button>
 
@@ -321,7 +321,7 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Commit 5D Spa / Aile Banyosu Turnaround RPC ({screenCode})
             </button>
 
@@ -432,7 +432,7 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
               data-screen-code={screenCode}
               data-testid={`submit-action-${screenCode}`}
               className="px-3 py-1.5 btn btn-primary hover:btn btn-primary rounded text-slate-100 font-semibold text-xs transition-colors"
-            >
+             data-action="submit-rpc-action">
               ⚡ Validate FTR Prescription &amp; KDVK 13/l Gate ({screenCode})
             </button>
 
@@ -1337,7 +1337,7 @@ export function renderLiveDept09To12OperationalSection(
               type="button"
               data-action="download-pdf-invoice"
               data-pdf-url="/documents/pdf-download?type=E_ADISYON"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
             >
               Download Adisyon PDF
             </button>
@@ -1384,7 +1384,7 @@ export function renderLiveDept09To12OperationalSection(
                       data-action="download-pdf-invoice"
                       data-pdf-url="/documents/pdf-download?type=E_ADISYON"
                       data-check-id={row.checkId}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Download Adisyon PDF
                     </button>
@@ -1662,7 +1662,7 @@ export function renderLiveDept09To12OperationalSection(
             <button
               type="button"
               data-action="complete-spa-turnaround"
-              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+              className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
             >
               Complete 25m Hydro-Sanitization Turnaround
             </button>
@@ -1707,7 +1707,7 @@ export function renderLiveDept09To12OperationalSection(
                       type="button"
                       data-action="complete-spa-turnaround"
                       data-slot-id={row.slotId}
-                      className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                      className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Complete 25m Hydro-Sanitization Turnaround
                     </button>
@@ -1834,7 +1834,7 @@ export function renderLiveDept09To12OperationalSection(
             type="button"
             data-action="download-pdf-invoice"
             data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
+            className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded font-semibold text-[11px]"
           >
             Download FTR Clinical Dossier PDF
           </button>
@@ -1894,7 +1894,7 @@ export function renderLiveDept09To12OperationalSection(
                     data-action="download-pdf-invoice"
                     data-pdf-url="/documents/pdf-download?type=FTR_CLINICAL_DOSSIER"
                     data-dossier-id={row.dossierId}
-                    className="px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
+                    className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                   >
                     Download FTR Clinical Dossier PDF
                   </button>
@@ -2032,7 +2032,7 @@ export const Fnb10HostReservationScreen: FC = () => {
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">SEATED</span></td>
               <td className="py-2">Klaus Weber (2104)</td>
               <td className="py-2 font-mono text-amber-300">42 min</td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">View Check</button></td>
+              <td className="py-2"><button type="button" className="btn btn-secondary px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-action="dept-action-view-check">View Check</button></td>
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">Table 02</td>
@@ -2041,7 +2041,7 @@ export const Fnb10HostReservationScreen: FC = () => {
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-100 font-bold">RESERVED (19:30)</span></td>
               <td className="py-2">Dr. Ahmet Tanır (VIP-1)</td>
               <td className="py-2 font-mono text-slate-400">Due in 15 min</td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200">Seat Guest</button></td>
+              <td className="py-2"><button type="button" className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200" data-action="dept-action-seat-guest">Seat Guest</button></td>
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">Table 05</td>
@@ -2050,7 +2050,7 @@ export const Fnb10HostReservationScreen: FC = () => {
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 font-bold">CLEARING / BUSSING</span></td>
               <td className="py-2">Departed (Folio #8841)</td>
               <td className="py-2 font-mono text-slate-400">5 min cleaning</td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200">Mark Ready</button></td>
+              <td className="py-2"><button type="button" className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200" data-action="dept-action-mark-ready">Mark Ready</button></td>
             </tr>
           </tbody>
         </table>
@@ -2102,7 +2102,7 @@ export const Fnb03RetailAndWaiterPadScreen: FC = () => {
             <div className="text-xs text-slate-400">Item: Afyon Manda Sucuğu (Fermente)</div>
             <div className="text-lg font-bold text-slate-100 mt-1">327.60 TRY</div>
           </div>
-          <button className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100">
+          <button type="button" className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100" data-action="dept-action-add-scanned-item-to-folio-basket">
             Add Scanned Item to Folio Basket
           </button>
         </div>
@@ -2119,10 +2119,10 @@ export const Fnb03RetailAndWaiterPadScreen: FC = () => {
           <div className="space-y-2">
             <span className="text-xs text-slate-400">Course & Firing Control</span>
             <div className="flex gap-2">
-              <button className="flex-1 py-1.5 bg-amber-800 hover:btn btn-primary text-amber-200 text-xs rounded font-semibold">
+              <button type="button" className="btn btn-secondary flex-1 py-1.5 bg-amber-800 hover:btn btn-primary text-amber-200 text-xs rounded font-semibold" data-action="dept-action-hold-course-1">
                 Hold Course 1
               </button>
-              <button className="flex-1 py-1.5 bg-emerald-800 hover:btn btn-primary text-emerald-200 text-xs rounded font-semibold">
+              <button type="button" className="btn btn-secondary flex-1 py-1.5 bg-emerald-800 hover:btn btn-primary text-emerald-200 text-xs rounded font-semibold" data-action="dept-action-fire-course-2">
                 Fire Course 2
               </button>
             </div>
@@ -2153,10 +2153,10 @@ export const Fnb03RetailAndWaiterPadScreen: FC = () => {
             </div>
           </div>
           <div className="space-y-2">
-            <button className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100">
+            <button type="button" className="w-full py-2 btn btn-primary font-semibold rounded text-xs text-slate-100" data-action="dept-action-wristband-nfc-room-charge-room-1204">
               Wristband NFC Room Charge (Room 1204)
             </button>
-            <button className="w-full py-2 bg-slate-700 hover:bg-slate-600 font-semibold rounded text-xs text-slate-300">
+            <button type="button" className="btn btn-secondary w-full py-2 bg-slate-700 hover:bg-slate-600 font-semibold rounded text-xs text-slate-300" data-action="dept-action-print-kc-fiscal-slip">
               Print ÖKC Fiscal Slip
             </button>
           </div>
@@ -2268,7 +2268,7 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
               <td className="py-2 font-mono text-slate-300">18 min / 30 min</td>
               <td className="py-2">Runner Emre</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">OUT FOR DELIVERY</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200">Mark Delivered</button></td>
+              <td className="py-2"><button type="button" className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-200" data-action="dept-action-mark-delivered">Mark Delivered</button></td>
             </tr>
             <tr>
               <td className="py-2 font-mono font-bold text-slate-200">#IRD-402</td>
@@ -2277,7 +2277,7 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
               <td className="py-2 font-mono text-amber-300">24 min / 35 min</td>
               <td className="py-2">Buggy B-02 (Dispatcher Can)</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-100 font-bold">EN ROUTE TO VILLA</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">Track GPS</button></td>
+              <td className="py-2"><button type="button" className="btn btn-secondary px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-action="dept-action-track-gps">Track GPS</button></td>
             </tr>
           </tbody>
         </table>
@@ -2296,7 +2296,7 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
                 <div className="font-bold text-slate-200">Room 412 (Corridor 4-East)</div>
                 <div className="text-slate-400 text-[11px]">Requested 12 min ago via SuperApp</div>
               </div>
-              <button className="px-2.5 py-1 rounded btn btn-primary hover:btn btn-primary text-slate-100 font-semibold">
+              <button type="button" className="px-2.5 py-1 rounded btn btn-primary hover:btn btn-primary text-slate-100 font-semibold" data-action="dept-action-scan-tray-qr">
                 Scan Tray QR
               </button>
             </div>
@@ -2305,7 +2305,7 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
                 <div className="font-bold text-slate-200">Forest Villa V-02 (Veranda)</div>
                 <div className="text-slate-400 text-[11px]">Requested 5 min ago via SuperApp</div>
               </div>
-              <button className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold">
+              <button type="button" className="btn btn-secondary px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold" data-action="dept-action-dispatch-buggy">
                 Dispatch Buggy
               </button>
             </div>
@@ -2320,7 +2320,7 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
           <div className="p-3 bg-slate-950 rounded border border-slate-700 font-mono text-xs text-emerald-400">
             LAST SCANNED: TRAY-QR-401-RM1402 (CLEARED 11:15 TRT BY RUNNER EMRE)
           </div>
-          <button className="w-full py-2 btn btn-primary rounded text-xs font-semibold text-slate-100">
+          <button type="button" className="w-full py-2 btn btn-primary rounded text-xs font-semibold text-slate-100" data-action="dept-action-open-optical-scanner-camera">
             Open Optical Scanner Camera
           </button>
         </div>
@@ -2763,7 +2763,7 @@ export const Wms10KitchenPrepPlannerScreen: FC = () => {
           <h3 className="text-sm font-semibold text-slate-200">
             Automated Warehouse Pull Requisitions by Kitchen Station
           </h3>
-          <button className="px-3 py-1 btn btn-primary rounded text-xs font-semibold text-slate-100">
+          <button type="button" className="px-3 py-1 btn btn-primary rounded text-xs font-semibold text-slate-100" data-action="dept-action-dispatch-pull-requisitions-to-main-warehouse">
             Dispatch Pull Requisitions to Main Warehouse
           </button>
         </div>
@@ -2857,7 +2857,7 @@ export const Fnb05BuffetAllergyMonitorScreen: FC = () => {
           <div className="p-2.5 bg-slate-900/80 rounded border border-slate-700 flex flex-col justify-between">
             <span className="text-slate-400">Sous-Chef Sign-off:</span>
             <div className="font-bold text-emerald-300 mt-0.5">APPROVED: İBRAHİM KAYA (11:22 TRT)</div>
-            <button className="mt-1 py-1 px-2 bg-slate-700 hover:btn btn-primary rounded text-[11px] font-semibold text-slate-100">
+            <button type="button" className="btn btn-secondary mt-1 py-1 px-2 bg-slate-700 hover:btn btn-primary rounded text-[11px] font-semibold text-slate-100" data-action="dept-action-print-purple-isolation-pass-ticket">
               Print Purple Isolation Pass Ticket
             </button>
           </div>
@@ -2892,7 +2892,7 @@ export const Fnb05BuffetAllergyMonitorScreen: FC = () => {
             <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
               <div className="bg-amber-500 h-full w-[18%]" />
             </div>
-            <button className="w-full py-1.5 btn btn-primary rounded text-slate-900 font-bold text-xs">
+            <button type="button" className="w-full py-1.5 btn btn-primary rounded text-slate-900 font-bold text-xs" data-action="dept-action-1-tap-request-kitchen-refill-gn-1-1">
               1-Tap Request Kitchen Refill (GN 1/1)
             </button>
           </div>
@@ -3010,7 +3010,7 @@ export const Wms05RecipeBomMenuEngScreen: FC = () => {
             </div>
             <div className="text-slate-400 text-[11px]">Destinations: Steakhouse (30L), Room Service (20L)</div>
           </div>
-          <button className="w-full py-2 btn btn-primary rounded text-xs font-semibold text-slate-100">
+          <button type="button" className="w-full py-2 btn btn-primary rounded text-xs font-semibold text-slate-100" data-action="dept-action-dispatch-batch-to-outlets">
             Dispatch Batch to Outlets
           </button>
         </div>
@@ -3337,7 +3337,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div>Session: 10:00 - 11:30 | Remaining: 24 min</div>
             <div className="font-mono text-emerald-400">Natural Spring Basin Temp: 41.2°C</div>
           </div>
-          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+          <button type="button" className="btn btn-secondary w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold" data-action="dept-action-session-details-extension">
             Session Details & Extension
           </button>
         </div>
@@ -3353,7 +3353,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div className="text-amber-300 font-semibold">UV / Ozone Automated Sanitization Active</div>
             <div className="font-mono text-slate-400">Drain ETA: 8 min remaining</div>
           </div>
-          <button className="w-full py-1.5 btn btn-primary hover:btn btn-primary rounded text-xs text-slate-100 font-semibold">
+          <button type="button" className="w-full py-1.5 btn btn-primary hover:btn btn-primary rounded text-xs text-slate-100 font-semibold" data-action="dept-action-advance-state-refill-spring">
             Advance State: Refill Spring
           </button>
         </div>
@@ -3369,7 +3369,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div>Automated Level Sensor: 8 min to full</div>
             <div className="font-mono text-slate-300">Next Guest: Room 1308 (12:00)</div>
           </div>
-          <button className="w-full py-1.5 btn btn-primary hover:btn btn-primary rounded text-xs text-slate-100 font-semibold">
+          <button type="button" className="w-full py-1.5 btn btn-primary hover:btn btn-primary rounded text-xs text-slate-100 font-semibold" data-action="dept-action-mark-ready-for-inspection">
             Mark Ready for Inspection
           </button>
         </div>
@@ -3385,7 +3385,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div>Water Temp: 41.5°C | Ozone Certified</div>
             <div className="text-emerald-400 font-semibold">Available for Walk-In / Booking</div>
           </div>
-          <button className="w-full py-1.5 btn btn-primary rounded text-xs text-slate-100 font-semibold">
+          <button type="button" className="w-full py-1.5 btn btn-primary rounded text-xs text-slate-100 font-semibold" data-action="dept-action-assign-walk-in-guest-kbs-check">
             Assign Walk-In Guest (KBS Check)
           </button>
         </div>
@@ -3401,7 +3401,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div>KBS Identity Verified: TCKK Optical Scan</div>
             <div className="text-slate-400">Rate: 1850.00 TRY / 90 min</div>
           </div>
-          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+          <button type="button" className="btn btn-secondary w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold" data-action="dept-action-view-reservation-folio">
             View Reservation Folio
           </button>
         </div>
@@ -3417,7 +3417,7 @@ export const Spa05FamilyBathTurnaroundScreen: FC = () => {
             <div>Work Order: WO-CMMS-9941</div>
             <div className="text-slate-400">Estimated Return: 15:00 TRT</div>
           </div>
-          <button className="w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold">
+          <button type="button" className="btn btn-secondary w-full py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-xs text-slate-200 font-semibold" data-action="dept-action-view-cmms-work-order">
             View CMMS Work Order
           </button>
         </div>
@@ -3458,7 +3458,7 @@ export const Spa06RetailTurnstileControllerScreen: FC = () => {
             </div>
             <div className="flex justify-between items-center pt-2 border-t border-slate-800">
               <span className="font-mono text-emerald-400 font-bold">Total: 730.00 TRY</span>
-              <button className="px-3 py-1 btn btn-primary rounded text-slate-100 font-semibold">
+              <button type="button" className="px-3 py-1 btn btn-primary rounded text-slate-100 font-semibold" data-action="dept-action-charge-to-room-folio">
                 Charge to Room Folio
               </button>
             </div>
@@ -3664,7 +3664,7 @@ export const Spa09WellnessPackageRedemptionDrawer: FC = () => {
             </div>
             <div className="flex justify-between text-slate-400 text-[11px]">
               <span>12 of 14 sessions completed</span>
-              <button className="text-slate-300 hover:underline font-semibold">Book Remaining Slots</button>
+              <button type="button" className="btn btn-secondary text-slate-300 hover:underline font-semibold" data-action="dept-action-book-remaining-slots">Book Remaining Slots</button>
             </div>
           </div>
 
@@ -3789,7 +3789,7 @@ export const Spa11MembershipCabanaDayPassDrawer: FC = () => {
         <p className="text-xs text-slate-400">
           Encode temporary Day-Pass MIFARE RFID wristband with turnstile and locker access until 22:00 TRT.
         </p>
-        <button className="py-2 px-4 btn btn-primary rounded text-xs font-semibold text-slate-100">
+        <button type="button" className="py-2 px-4 btn btn-primary rounded text-xs font-semibold text-slate-100" data-action="dept-action-encode-day-pass-wristband-open-turnstile">
           Encode Day-Pass Wristband & Open Turnstile
         </button>
       </div>
@@ -4047,7 +4047,7 @@ export const Spa03PhysioHydroExecutionScreen: FC = () => {
               <td className="py-2 font-mono text-emerald-400">BP 122/80 | HR 72</td>
               <td className="py-2 font-mono">Session 9 of 14</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-emerald-300 font-bold">READY</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-100 font-semibold">Sign & Bill</button></td>
+              <td className="py-2"><button type="button" className="px-2 py-0.5 text-[11px] rounded btn btn-primary hover:btn btn-primary text-slate-100 font-semibold" data-action="dept-action-sign-bill">Sign & Bill</button></td>
             </tr>
             <tr>
               <td className="py-2 font-bold text-slate-200">Svetlana Ivanova (2304)</td>
@@ -4056,7 +4056,7 @@ export const Spa03PhysioHydroExecutionScreen: FC = () => {
               <td className="py-2 font-mono text-emerald-400">BP 118/76 | HR 68</td>
               <td className="py-2 font-mono">Session 4 of 10</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-100 font-bold">IN PROGRESS</span></td>
-              <td className="py-2"><button className="px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200">Record Post-BP</button></td>
+              <td className="py-2"><button type="button" className="btn btn-secondary px-2 py-0.5 text-[11px] rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-action="dept-action-record-post-bp">Record Post-BP</button></td>
             </tr>
           </tbody>
         </table>
@@ -4162,7 +4162,7 @@ export const Spa04HealthTourismKdvDrawer: FC = () => {
             </tr>
           </tbody>
         </table>
-        <button className="w-full py-2 btn btn-primary rounded font-semibold text-xs text-slate-100">
+        <button type="button" className="w-full py-2 btn btn-primary rounded font-semibold text-xs text-slate-100" data-action="dept-action-approve-code-325-e-fatura-lock-dispatch-to-g-b-p">
           Approve Code 325 e-Fatura Lock & Dispatch to GİB Portal
         </button>
       </div>

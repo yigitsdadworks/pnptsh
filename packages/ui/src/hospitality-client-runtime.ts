@@ -2879,9 +2879,10 @@ export function getHospitalityInteractiveClientScript(
       }).then(function(res) {
         var rData = (res && res.data) || {};
         var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
+        var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
         if (balanceBadge) {
-          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
           balanceBadge.style.background = '#142F2B';
           balanceBadge.style.color = '#76D1AE';
         }
@@ -2890,7 +2891,7 @@ export function getHospitalityInteractiveClientScript(
           totalValueEl.textContent = remBal + ' TRY';
         }
         checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
-        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #GIB2026000491).', 'success');
+        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
       });
       return;
     }
@@ -3548,12 +3549,16 @@ export function getHospitalityInteractiveClientScript(
         actionType: 'MUTATION',
         payload: harvestedPayload
       }).then(function(res) {
-        if (res.ok) {
+        if (res.ok && !(res.data && res.data.ok === false)) {
           genericBtn.setAttribute('data-last-action-status', 'COMMITTED');
           toast(screenCode + ' Action Executed', label + ' completed via Edge RPC.', 'success');
           refreshLiveStateInDom();
         } else {
-          toast(screenCode + ' Command Dispatched', label + ' executed.', 'info');
+          var errText =
+            (res.data && (res.data.message || res.data.error)) ||
+            ('HTTP ' + (res.status || 500));
+          genericBtn.setAttribute('data-last-action-status', 'FAILED');
+          toast(screenCode + ' Action Failed', label + ' rejected: ' + String(errText), 'error');
         }
       });
     }

@@ -12,7 +12,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   h,
   renderToHtml,
@@ -21,7 +21,7 @@ import {
   renderHospitalityClientScriptTag,
   type VNode,
 } from '@panoptesh/ui';
-import { Decimal, Money, RationalShare } from '@panoptesh/kernel';
+import { Decimal, Money, RationalShare, verifySignedSessionToken } from '@panoptesh/kernel';
 import { compileStructuredPdf14Binary } from '@panoptesh/domain';
 import { DevremulkOwnerPortalController } from './index.js';
 import {
@@ -48,7 +48,44 @@ export interface CrossAppMutationPayload {
 export interface GuestOwnerSuperAppServerOptions {
   readonly tenantId?: string | undefined;
   readonly portalBridgeUrl?: string | undefined;
+  readonly requireAuth?: boolean | undefined;
   readonly onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
+}
+
+const SUPERAPP_SUBJECT_TOKEN_SECRET =
+  process.env['PANOPTESH_SESSION_HMAC_SECRET'] ??
+  createHash('sha256').update('PANOPTESH_NARVEN_SUPERAPP_SUBJECT_2026').digest('hex');
+
+export function mintGuestOrOwnerSubjectToken(subjectType: 'guest' | 'owner', subjectId: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify({ subjectType, subjectId }), 'utf8').toString('base64url');
+  const sigHex = createHmac('sha256', SUPERAPP_SUBJECT_TOKEN_SECRET).update(payloadB64).digest('hex');
+  return `${payloadB64}.${sigHex}`;
+}
+
+function verifyGuestOrOwnerSubjectToken(
+  token: string,
+  expectedType: 'guest' | 'owner',
+): { valid: boolean; subjectId?: string } {
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return { valid: false };
+  const [payloadB64, sigHex] = parts;
+  if (!payloadB64 || !sigHex || !/^[0-9a-f]{64}$/i.test(sigHex)) return { valid: false };
+  const expectedSigHex = createHmac('sha256', SUPERAPP_SUBJECT_TOKEN_SECRET).update(payloadB64).digest('hex');
+  try {
+    if (!timingSafeEqual(Buffer.from(sigHex, 'hex'), Buffer.from(expectedSigHex, 'hex'))) {
+      return { valid: false };
+    }
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      subjectType?: string;
+      subjectId?: string;
+    };
+    if (parsed.subjectType !== expectedType || !parsed.subjectId) {
+      return { valid: false };
+    }
+    return { valid: true, subjectId: parsed.subjectId };
+  } catch {
+    return { valid: false };
+  }
 }
 
 export type GuestOwnerSuperAppServer = http.Server;
@@ -679,9 +716,10 @@ ${getHospitalityClientStyles()}
       }).then(function(res) {
         var rData = (res && res.data) || {};
         var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
+        var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
         if (balanceBadge) {
-          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+          balanceBadge.textContent = 'Balance: ' + remBal + ' TRY (PAID — e-Arşiv #' + docNo + ')';
           balanceBadge.style.background = '#142F2B';
           balanceBadge.style.color = '#76D1AE';
         }
@@ -690,7 +728,7 @@ ${getHospitalityClientStyles()}
           totalValueEl.textContent = remBal + ' TRY';
         }
         checkoutBtn.textContent = 'Express Checkout & e-Arşiv Confirmed (' + remBal + ' TRY)';
-        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #GIB2026000491).', 'success');
+        toast('Express Checkout Completed — e-Arşiv Invoice Ready', 'Folio balance settled (Balance: ' + remBal + ' TRY — e-Arşiv #' + docNo + ').', 'success');
       });
       return;
     }
@@ -800,10 +838,15 @@ ${getHospitalityClientStyles()}
                     (result.data.data && result.data.data.remainingFolioBalanceTry) ||
                     result.data.remainingFolioBalanceTry ||
                     '0.00';
+                  var docNo =
+                    (result.data.data && result.data.data.eArchiveDocNo) ||
+                    result.data.eArchiveDocNo ||
+                    (result.data.checkout && result.data.checkout.eArchiveDocNo) ||
+                    'GIB-EARSHIV';
                   var balanceBadge = document.querySelector('[data-testid="folio-balance-badge"]');
                   if (balanceBadge) {
                     balanceBadge.textContent =
-                      'Balance: ' + remainingFolioBalanceTry + ' TRY (PAID — e-Arşiv #GIB2026000491)';
+                      'Balance: ' + remainingFolioBalanceTry + ' TRY (PAID — e-Arşiv #' + docNo + ')';
                     balanceBadge.style.background = '#142F2B';
                     balanceBadge.style.color = '#76D1AE';
                   }
@@ -818,7 +861,9 @@ ${getHospitalityClientStyles()}
                       'Express Checkout Completed — e-Arşiv Invoice Ready',
                       'Folio balance settled (Balance: ' +
                         remainingFolioBalanceTry +
-                        ' TRY — e-Arşiv #GIB2026000491).',
+                        ' TRY — e-Arşiv #' +
+                        docNo +
+                        ').',
                       'success'
                     );
                   }
@@ -895,6 +940,55 @@ function computeTurnaroundWindow25m(slotWindow: string): string {
   const endHh = String(rawHours % 24).padStart(2, '0');
   const endMm = String(remMinutes).padStart(2, '0');
   return `${endPart} - ${endHh}:${endMm}`;
+}
+
+function parseSlotWindowMinutes(
+  slotWindow: string,
+  turnaroundMinutes = 25,
+): { startMinutes: number; endMinutes: number; endWithTurnaroundMinutes: number } | null {
+  const parts = slotWindow.split(/[-–]/).map((s) => s.trim());
+  const startMatch = (parts[0] ?? '').match(/^(\d{1,2}):(\d{2})$/);
+  const endMatch = (parts[1] ?? '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!startMatch || !endMatch) {
+    return null;
+  }
+  const startMinutes = parseInt(startMatch[1]!, 10) * 60 + parseInt(startMatch[2]!, 10);
+  let endMinutes = parseInt(endMatch[1]!, 10) * 60 + parseInt(endMatch[2]!, 10);
+  if (endMinutes <= startMinutes) {
+    endMinutes += 24 * 60;
+  }
+  return {
+    startMinutes,
+    endMinutes,
+    endWithTurnaroundMinutes: endMinutes + turnaroundMinutes,
+  };
+}
+
+function doThermalSlotsOverlapWithTurnaround(
+  slotA: string,
+  slotB: string,
+  turnaroundMinutes = 25,
+): boolean {
+  const parsedA = parseSlotWindowMinutes(slotA, turnaroundMinutes);
+  const parsedB = parseSlotWindowMinutes(slotB, turnaroundMinutes);
+  if (!parsedA || !parsedB) {
+    return slotA.trim() === slotB.trim();
+  }
+  return (
+    parsedA.startMinutes < parsedB.endWithTurnaroundMinutes &&
+    parsedB.startMinutes < parsedA.endWithTurnaroundMinutes
+  );
+}
+
+function buildDeterministicUuidEttn(seed: string): string {
+  const hex = createHash('sha256').update(seed).digest('hex');
+  const p1 = hex.slice(0, 8);
+  const p2 = hex.slice(8, 12);
+  const p3 = '4' + hex.slice(13, 16);
+  const variantNibble = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const p4 = variantNibble + hex.slice(17, 20);
+  const p5 = hex.slice(20, 32);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
 }
 
 export function buildSuperAppStatementPdf14(
@@ -1079,6 +1173,47 @@ export function createGuestOwnerSuperAppServer(
       const tenantId = parsedUrl.searchParams.get('tenantId') || (req.headers['x-tenant-id'] as string) || defaultTenantId;
       const store = getLiveGuestOwnerSuperAppStore(tenantId);
 
+      // Auth & subject token verification
+      const rawCookie = String(req.headers['cookie'] ?? '');
+      const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+      const sessionCandidate =
+        (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+        (typeof req.headers['authorization'] === 'string'
+          ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+          : '') ||
+        (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+      const staffAuth = sessionCandidate ? verifySignedSessionToken(sessionCandidate) : { valid: false };
+
+      const rawGuestToken =
+        typeof req.headers['x-guest-stay-token'] === 'string' ? req.headers['x-guest-stay-token'] : '';
+      const guestTokenCheck = rawGuestToken
+        ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest')
+        : { valid: false };
+
+      const rawOwnerToken =
+        typeof req.headers['x-owner-deed-token'] === 'string' ? req.headers['x-owner-deed-token'] : '';
+      const ownerTokenCheck = rawOwnerToken
+        ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner')
+        : { valid: false };
+
+      const enforceSuperAppAuth =
+        options?.requireAuth === true ||
+        req.headers['x-require-auth'] === 'true' ||
+        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
+      if (enforceSuperAppAuth && pathname.startsWith('/api/')) {
+        if (!staffAuth.valid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNAUTHORIZED',
+              message: 'Valid panoptesh_session, x-guest-stay-token, or x-owner-deed-token required.',
+            }),
+          );
+          return;
+        }
+      }
+
       // 1a. Runtime Bridge Configuration API
       if (pathname === '/api/bridge/configure' && req.method === 'POST') {
         const body = await parseRequestBody(req);
@@ -1125,20 +1260,55 @@ export function createGuestOwnerSuperAppServer(
 
       // 4. Live State JSON Telemetry (GET /api/superapp/live-state)
       if (pathname === '/api/superapp/live-state' && req.method === 'GET') {
+        const scopedGuestId =
+          guestTokenCheck.subjectId ||
+          parsedUrl.searchParams.get('guestId') ||
+          (typeof req.headers['x-guest-id'] === 'string' ? req.headers['x-guest-id'] : '') ||
+          undefined;
+        const scopedOwnerId =
+          ownerTokenCheck.subjectId ||
+          parsedUrl.searchParams.get('ownerId') ||
+          (typeof req.headers['x-owner-id'] === 'string' ? req.headers['x-owner-id'] : '') ||
+          undefined;
+        const isSubjectScoped = Boolean(scopedGuestId || scopedOwnerId);
+
+        const mobileCheckIns = isSubjectScoped
+          ? store.mobileCheckIns
+              .filter(
+                (ci) =>
+                  Boolean(scopedGuestId) &&
+                  (ci.reservationId === scopedGuestId || ci.guestName === scopedGuestId),
+              )
+              .map((ci) => ({ ...ci }))
+          : store.mobileCheckIns;
+
+        const ownerTapuDeeds = isSubjectScoped
+          ? store.ownerTapuDeeds.filter((d) => Boolean(scopedOwnerId) && d.ownerId === scopedOwnerId)
+          : store.ownerTapuDeeds;
+
+        const aidatMahsupStatements = isSubjectScoped
+          ? store.aidatMahsupStatements.filter(
+              (s) => Boolean(scopedOwnerId) && s.ownerId === scopedOwnerId,
+            )
+          : store.aidatMahsupStatements;
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
             ok: true,
             tenantId: store.tenantId,
             revision: store.revision,
-            mobileCheckIns: store.mobileCheckIns,
-            ownerTapuDeeds: store.ownerTapuDeeds,
-            aidatMahsupStatements: store.aidatMahsupStatements,
+            mobileCheckIns,
+            ownerTapuDeeds,
+            aidatMahsupStatements,
             assemblyBallots: store.assemblyBallots,
             bathBookings: store.bathBookings,
             folioBalanceTry: store.folioBalanceTry,
             folioItems: store.folioItems,
             reservationStatus: store.reservationStatus,
+            ...(isSubjectScoped
+              ? { scopedSubject: { guestId: scopedGuestId ?? null, ownerId: scopedOwnerId ?? null } }
+              : {}),
           }),
         );
         return;
@@ -1483,22 +1653,16 @@ export function createGuestOwnerSuperAppServer(
           'SUPERAPP_ASSEMBLY_VOTE',
           {
             ballotId: ballotRecord.ballotId,
-            voterName: String(body.voterName || voterOwnerId),
-            resolutionType: String(body.resolutionType || agendaType),
-            rawSharesOwned:
-              body.rawSharesOwned !== undefined ? body.rawSharesOwned : arsaShare.toString(),
-            effectiveVotesCounted:
-              body.effectiveVotesCounted !== undefined
-                ? body.effectiveVotesCounted
-                : EffectiveVotesCount,
-            status: String(
-              body.status ||
-                (boardIbraExcluded
-                  ? 'EXCLUDED_CONFLICT_OF_INTEREST'
-                  : cappedAtOneThird
-                    ? 'CAPPED_AT_ONE_THIRD'
-                    : 'COUNTED'),
-            ),
+            voterName: voterOwnerId,
+            resolutionType: agendaType,
+            rawSharesOwned: arsaShare.toString(),
+            effectiveVotesCounted: EffectiveVotesCount,
+            status: boardIbraExcluded
+              ? 'EXCLUDED_CONFLICT_OF_INTEREST'
+              : cappedAtOneThird
+                ? 'CAPPED_AT_ONE_THIRD'
+                : 'COUNTED',
+            tallyMotionPassed: tally.isMotionPassed,
           },
           tenantId,
         );
@@ -1547,12 +1711,13 @@ export function createGuestOwnerSuperAppServer(
             ? body.guestsCount
             : parseInt(String(body.guestsCount ?? '4'), 10) || 4;
 
-        // 1. GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check
+        // 1. GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check ([start, end + 25))
         const existingOverlap = store.bathBookings.find(
           (b) =>
             b.bathSuiteId === bathSuiteId &&
-            b.slotWindow === slotWindow &&
-            (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' || b.turnaroundStatus === 'CONFIRMED'),
+            (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' ||
+              b.turnaroundStatus === 'CONFIRMED') &&
+            doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
         );
         if (existingOverlap) {
           res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1562,6 +1727,8 @@ export function createGuestOwnerSuperAppServer(
               error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
               bathSuiteId,
               slotWindow,
+              conflictingSlotWindow: existingOverlap.slotWindow,
+              turnaroundMinutes: 25,
             }),
           );
           return;
@@ -1569,8 +1736,8 @@ export function createGuestOwnerSuperAppServer(
 
         // 2. Concurrent Geothermal Header Refill Capacity check (maxConcurrentHeaderRefills: 4)
         const maxConcurrentHeaderRefills = store.maxConcurrentHeaderRefills ?? 4;
-        const concurrentHeaderRefillsInSlot = store.bathBookings.filter(
-          (b) => b.slotWindow === slotWindow,
+        const concurrentHeaderRefillsInSlot = store.bathBookings.filter((b) =>
+          doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
         ).length;
         if (concurrentHeaderRefillsInSlot >= maxConcurrentHeaderRefills) {
           res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1707,13 +1874,13 @@ export function createGuestOwnerSuperAppServer(
             ? body.guestsCount
             : parseInt(String(body.guestsCount ?? '4'), 10) || 4;
 
-        // 1. 5D GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check
+        // 1. 5D GiST Zero-Overlap & 25m Hydro-Sanitization Turnaround check ([start, end + 25))
         const existingOverlap = store.bathBookings.find(
           (b) =>
             b.bathSuiteId === bathSuiteId &&
-            b.slotWindow === slotWindow &&
             (b.turnaroundStatus === 'HYDRO_SANITIZATION_25M_TURNAROUND' ||
-              b.turnaroundStatus === 'CONFIRMED'),
+              b.turnaroundStatus === 'CONFIRMED') &&
+            doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
         );
         if (existingOverlap) {
           res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1723,6 +1890,8 @@ export function createGuestOwnerSuperAppServer(
               error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
               bathSuiteId,
               slotWindow,
+              conflictingSlotWindow: existingOverlap.slotWindow,
+              turnaroundMinutes: 25,
             }),
           );
           return;
@@ -1730,8 +1899,8 @@ export function createGuestOwnerSuperAppServer(
 
         // 2. Concurrent Geothermal Header Refill Capacity check (maxConcurrentHeaderRefills: 4)
         const maxConcurrentHeaderRefills = store.maxConcurrentHeaderRefills ?? 4;
-        const concurrentHeaderRefillsInSlot = store.bathBookings.filter(
-          (b) => b.slotWindow === slotWindow,
+        const concurrentHeaderRefillsInSlot = store.bathBookings.filter((b) =>
+          doThermalSlotsOverlapWithTurnaround(b.slotWindow, slotWindow, 25),
         ).length;
         if (concurrentHeaderRefillsInSlot >= maxConcurrentHeaderRefills) {
           res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1803,7 +1972,7 @@ export function createGuestOwnerSuperAppServer(
             guestsCount,
             turnaroundMinutes: 25,
             turnaroundWindow,
-            sanitationTurnaroundBufferMin: 45,
+            sanitationTurnaroundBufferMin: 25,
             hydroSanitizationRequired: true,
             geothermalHeaderValidated: true,
             folioWindow: 2,
@@ -1860,19 +2029,74 @@ export function createGuestOwnerSuperAppServer(
             store.mobileCheckIns[store.mobileCheckIns.length - 1]?.guestName ||
             'Prof. Dr. İrem Çelik',
         );
-        const rawPaymentMethod = String(body.paymentMethod || 'SAVED_VCC_TOKEN');
-        const paymentMethod: 'SAVED_VCC_TOKEN' | 'APPLE_GOOGLE_PAY' | '3DS_CREDIT_CARD' =
-          rawPaymentMethod === 'APPLE_GOOGLE_PAY' || rawPaymentMethod === '3DS_CREDIT_CARD'
-            ? rawPaymentMethod
-            : 'SAVED_VCC_TOKEN';
+        const rawPaymentMethod = String(body.paymentMethod || 'SAVED_VCC_TOKEN').toUpperCase();
+        const allowedPaymentMethods = new Set([
+          'SAVED_VCC_TOKEN',
+          'APPLE_GOOGLE_PAY',
+          '3DS_CREDIT_CARD',
+        ]);
+        if (!allowedPaymentMethods.has(rawPaymentMethod) || body.settlementStatus === 'FAILED') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PAYMENT_SETTLEMENT_VALIDATION_FAILED',
+              paymentMethod: rawPaymentMethod,
+            }),
+          );
+          return;
+        }
+        const paymentMethod = rawPaymentMethod as
+          | 'SAVED_VCC_TOKEN'
+          | 'APPLE_GOOGLE_PAY'
+          | '3DS_CREDIT_CARD';
+        if (
+          typeof body.paymentToken === 'string' &&
+          (!body.paymentToken.trim() || body.paymentToken.trim().toUpperCase() === 'INVALID')
+        ) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_PAYMENT_TOKEN',
+            }),
+          );
+          return;
+        }
+
         const requestEArsivInvoice =
           body.requestEArsivInvoice === undefined
             ? true
             : Boolean(body.requestEArsivInvoice);
-        const eArchiveDocNo = String(body.eArchiveDocNo || 'GIB2026000491');
 
         const settledMoney = Money.from(store.folioBalanceTry, 'TRY');
+        if (body.expectedAmountTry !== undefined) {
+          const expectedMoney = Money.from(String(body.expectedAmountTry), 'TRY');
+          if (!settledMoney.equals(expectedMoney)) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SETTLEMENT_AMOUNT_MISMATCH',
+                expectedAmountTry: expectedMoney.amount.toFixed(2),
+                folioBalanceTry: settledMoney.amount.toFixed(2),
+              }),
+            );
+            return;
+          }
+        }
         const settledAmountTry = settledMoney.amount.toFixed(2);
+        const ettnUuid =
+          typeof body.existingEttnUuid === 'string' && body.existingEttnUuid.trim()
+            ? body.existingEttnUuid.trim().toLowerCase()
+            : buildDeterministicUuidEttn(
+                `${tenantId}:${folioId}:${reservationId}:${settledAmountTry}`,
+              );
+        const eArchiveDocNo =
+          typeof body.eArchiveDocNo === 'string' && body.eArchiveDocNo.trim()
+            ? body.eArchiveDocNo.trim()
+            : `GIB${new Date().getUTCFullYear()}${ettnUuid.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
         store.folioBalanceTry = '0.00';
 
         const settlementDescription = `1-Click Express Checkout Settlement (${paymentMethod})`;
@@ -1884,7 +2108,7 @@ export function createGuestOwnerSuperAppServer(
           netAmountTry: settlementAmountTry,
           amountTry: settlementAmountTry,
           category: 'Settlement',
-          taxNote: `e-Arşiv #${eArchiveDocNo} Staged`,
+          taxNote: `e-Arşiv #${eArchiveDocNo} (ETTN ${ettnUuid.slice(0, 8)}) Staged`,
         };
         store.folioItems.push(settlementLineItem);
 
@@ -1897,6 +2121,23 @@ export function createGuestOwnerSuperAppServer(
           checkInMatch.checkOutTimeIso = new Date().toISOString();
         }
 
+        if (!store.outboxEvents) {
+          store.outboxEvents = [];
+        }
+        const nowIso = new Date().toISOString();
+        const outboxEventId = `OUTBOX-EARSHIV-${store.outboxEvents.length + 1}-${ettnUuid.slice(0, 8).toUpperCase()}`;
+        store.outboxEvents.push({
+          outboxId: outboxEventId,
+          eventType: 'GIB_EARSHIV_EXPRESS_CHECKOUT_INVOICE',
+          folioId,
+          reservationId,
+          ettnUuid,
+          eArchiveDocNo,
+          settledAmountTry,
+          status: 'QUEUED_FOR_GIB_EARSHIV',
+          createdAtIso: nowIso,
+        });
+
         store.revision += 1;
 
         await emitCrossAppBridgeEvent(
@@ -1908,7 +2149,10 @@ export function createGuestOwnerSuperAppServer(
             guestName,
             paymentMethod,
             requestEArsivInvoice,
+            ettnUuid,
             eArchiveDocNo,
+            outboxEventId,
+            outboxQueued: true,
             settledAmountTry,
             remainingFolioBalanceTry: '0.00',
             eArsivStaged: true,
@@ -1926,6 +2170,10 @@ export function createGuestOwnerSuperAppServer(
               roomNumber,
               guestName,
               paymentMethod,
+              ettnUuid,
+              eArchiveDocNo,
+              outboxEventId,
+              outboxQueued: true,
               settledAmountTry,
               remainingFolioBalanceTry: '0.00',
               eArsivStaged: true,
@@ -1935,6 +2183,10 @@ export function createGuestOwnerSuperAppServer(
             roomNumber,
             guestName,
             paymentMethod,
+            ettnUuid,
+            eArchiveDocNo,
+            outboxEventId,
+            outboxQueued: true,
             settledAmountTry,
             remainingFolioBalanceTry: '0.00',
             eArsivStaged: true,
@@ -1945,13 +2197,16 @@ export function createGuestOwnerSuperAppServer(
               roomNumber,
               guestName,
               paymentMethod,
+              ettnUuid,
               eArchiveDocNo,
+              outboxEventId,
+              outboxQueued: true,
               settledAmountTry,
               remainingBalanceTry: '0.00',
               remainingFolioBalanceTry: '0.00',
               eArsivStaged: true,
               status: 'CHECKED_OUT_EXPRESS',
-              checkedOutAtIso: new Date().toISOString(),
+              checkedOutAtIso: nowIso,
             },
             revision: store.revision,
           }),

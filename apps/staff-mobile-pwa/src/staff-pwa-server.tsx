@@ -14,7 +14,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { Decimal } from '@panoptesh/kernel';
+import { Decimal, verifySignedSessionToken } from '@panoptesh/kernel';
 import {
   h,
   Fragment,
@@ -42,7 +42,9 @@ import {
 } from './screens/StaffMobileScreens.js';
 import {
   OfflinePwaMutationOutbox,
+  CmmsAndLegionellaFieldController,
   type PwaActorRole,
+  type PwaMutation,
   type PwaMutationType,
   type PwaMutationInput,
 } from './index.js';
@@ -63,6 +65,7 @@ export interface CrossAppMutationPayload {
 export interface StaffPwaServerOptions {
   tenantId?: string;
   portalBridgeUrl?: string | undefined;
+  requireAuth?: boolean | undefined;
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
 }
 
@@ -575,6 +578,131 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
   const pwaOutbox = new OfflinePwaMutationOutbox(true);
+  const cmmsController = new CmmsAndLegionellaFieldController();
+
+  function evaluateAndRecordPoolOrLoopTelemetry(
+    body: Record<string, unknown>,
+    store: ReturnType<typeof getLiveStaffMobileStore>,
+    actorStaffId = 'TECH-POOL-01',
+  ): {
+    reading: LivePoolReading;
+    poolName: string;
+    freeChlorineMgL: string;
+    compliant: boolean;
+    backwashInterlockTriggered: boolean;
+    legionellaChecked: boolean;
+    legionellaCompliant: boolean;
+    legionellaWorkOrder?: LiveCmmsWorkOrder;
+  } {
+    const readingId = String(
+      body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`,
+    );
+    const poolId = String(body['poolId'] || body['loopId'] || 'POOL-THERMAL-MAIN');
+    const poolName = String(
+      body['poolName'] ||
+        body['location'] ||
+        (poolId === 'POOL-THERMAL-MAIN' ? 'Main Thermal Mineral Pool' : poolId),
+    );
+    const freeChlorinePpm = String(
+      body['freeChlorinePpm'] ?? body['freeChlorineMgL'] ?? body['chlorine'] ?? '1.50',
+    );
+    const freeChlorineMgL = String(body['freeChlorineMgL'] ?? freeChlorinePpm);
+    const phLevel = String(body['phLevel'] ?? body['ph'] ?? '7.40');
+    const tempCelsius = String(body['tempCelsius'] ?? body['temp'] ?? '38.5');
+    const hotWaterTempCandidate =
+      body['hotWaterReturnTempCelsius'] ??
+      body['geothermalTempCelsius'] ??
+      body['returnTempCelsius'] ??
+      body['hotWaterTempCelsius'];
+
+    // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
+    const phDec = new Decimal(String(phLevel).replace(/[^0-9.-]/g, '').trim() || '7.40');
+    const clDec = new Decimal(String(freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '1.50');
+    const tempDec = new Decimal(String(tempCelsius).replace(/[^0-9.-]/g, '').trim() || '38.5');
+
+    const mohChemistryCompliant =
+      phDec.greaterThanOrEqualTo(new Decimal('6.5')) &&
+      phDec.lessThanOrEqualTo(new Decimal('7.8')) &&
+      clDec.greaterThanOrEqualTo(new Decimal('1.0')) &&
+      clDec.lessThanOrEqualTo(new Decimal('3.0'));
+
+    // Legionella thermal-shock interlock evaluates geothermal / hot-water recirculation loops (< 50.0°C)
+    const isHotWaterLoop = Boolean(
+      hotWaterTempCandidate !== undefined ||
+        body['loopId'] ||
+        body['legionellaCheck'] === true ||
+        body['loopType'] === 'HOT_WATER_RETURN' ||
+        /LOOP|DHW|HOT|BOILER|GEOTHERMAL|MANIFOLD|RISER|RETURN/i.test(poolId) ||
+        (tempDec.greaterThan('42.0') && tempDec.lessThan('65.0')),
+    );
+
+    let legionellaCompliant = true;
+    let legionellaWorkOrder: LiveCmmsWorkOrder | undefined;
+    if (isHotWaterLoop) {
+      const legionellaTempDec =
+        hotWaterTempCandidate !== undefined
+          ? new Decimal(String(hotWaterTempCandidate).replace(/[^0-9.-]/g, '').trim() || tempDec.toFixed(1))
+          : tempDec;
+      const loopLog = cmmsController.logWaterTemperature({
+        loopId: String(body['loopId'] || poolId),
+        location: poolName,
+        temperatureCelsius: legionellaTempDec,
+        loggedByStaffId: String(body['loggedByStaffId'] || actorStaffId),
+      });
+      legionellaCompliant = loopLog.reading.isSafeLegionellaThreshold;
+      if (loopLog.triggeredEmergencyWorkOrder) {
+        const triggered = loopLog.triggeredEmergencyWorkOrder;
+        if (!Array.isArray(store.cmmsWorkOrders)) {
+          store.cmmsWorkOrders = [];
+        }
+        legionellaWorkOrder = {
+          workOrderId: triggered.workOrderId,
+          unitId: triggered.loopId,
+          roomNumber: `${triggered.loopId} (${triggered.location})`,
+          defectCategory: 'PLUMBING_THERMAL',
+          severity: 'URGENT',
+          description: `P1 LEGIONELLA_THERMAL_SHOCK_70C (${triggered.type}): ${triggered.alertReason}`,
+          reportedByStaffId: String(body['loggedByStaffId'] || actorStaffId),
+          status: 'DISPATCHED_TO_CMMS',
+          createdAtIso: triggered.createdAt,
+        };
+        store.cmmsWorkOrders.push(legionellaWorkOrder);
+      }
+    }
+
+    const compliant = mohChemistryCompliant && legionellaCompliant;
+    const backwashInterlockTriggered =
+      body['backwashInterlockTriggered'] !== undefined
+        ? Boolean(body['backwashInterlockTriggered'])
+        : !compliant;
+
+    const reading: LivePoolReading = {
+      readingId,
+      poolId,
+      freeChlorinePpm,
+      phLevel,
+      tempCelsius,
+      compliant,
+    };
+
+    const existingIdx = store.poolReadings.findIndex((p) => p.poolId === poolId);
+    if (existingIdx >= 0) {
+      store.poolReadings[existingIdx] = reading;
+    } else {
+      store.poolReadings.push(reading);
+    }
+
+    return {
+      reading,
+      poolName,
+      freeChlorineMgL,
+      compliant,
+      backwashInterlockTriggered,
+      legionellaChecked: isHotWaterLoop,
+      legionellaCompliant,
+      ...(legionellaWorkOrder ? { legionellaWorkOrder } : {}),
+    };
+  }
 
   async function emitCrossAppBridgeEvent(
     eventType: string,
@@ -610,6 +738,33 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      const enforceStaffAuth =
+        options?.requireAuth === true ||
+        req.headers['x-require-auth'] === 'true' ||
+        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
+      if (enforceStaffAuth && pathname.startsWith('/api/')) {
+        const rawCookie = String(req.headers['cookie'] ?? '');
+        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+        const sessionCandidate =
+          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+          (typeof req.headers['authorization'] === 'string'
+            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+            : '') ||
+          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+        const authRes = verifySignedSessionToken(sessionCandidate);
+        if (!authRes.valid) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNAUTHORIZED',
+              reason: authRes.reason ?? 'MISSING_OR_INVALID_SESSION_TOKEN',
+            }),
+          );
+          return;
+        }
+      }
 
       // 0a. Runtime Bridge Configuration API
       if (pathname === '/api/bridge/configure' && method === 'POST') {
@@ -719,7 +874,212 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           pwaOutbox.setOnline(true);
         }
 
-        const syncReport = pwaOutbox.syncOutbox();
+        const queuedBridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
+        const applyOutboxMutationToStore = (
+          mutation: PwaMutation,
+        ): { success: boolean; message?: string } => {
+          const p = mutation.payload ?? {};
+          const mType = String(mutation.mutationType || '').toUpperCase();
+          const nowIso = new Date().toISOString();
+
+          if (mType === 'HK_STAGE_TRANSITION' || mType === 'HK_ROOM_STATUS') {
+            const roomNumber = String(
+              p['roomNumber'] || p['unitId'] || p['room'] || 'Room 304 (Deluxe Thermal)',
+            );
+            const rawCond = String(
+              p['newCondition'] || p['hkCondition'] || p['stage'] || 'INSPECTED',
+            ).toUpperCase();
+            const mappedCond: StaffHkCondition =
+              rawCond === 'INSPECTED_PASSED' || rawCond === 'INSPECTED'
+                ? 'INSPECTED'
+                : rawCond === 'CLEAN_DONE' || rawCond === 'CLEAN'
+                  ? 'CLEAN'
+                  : rawCond === 'STRIP_DONE' ||
+                      rawCond === 'CLEAN_STARTED' ||
+                      rawCond === 'CLEANING_IN_PROGRESS'
+                    ? 'CLEANING_IN_PROGRESS'
+                    : 'DIRTY';
+
+            if (mappedCond === 'INSPECTED' && Array.isArray(store.cmmsWorkOrders)) {
+              const blockingWo = store.cmmsWorkOrders.find(
+                (wo) =>
+                  wo.status !== 'VERIFIED_CLOSED' &&
+                  (wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT') &&
+                  (wo.roomNumber === roomNumber || wo.unitId === roomNumber),
+              );
+              if (blockingWo && p['forceInspectorOverride'] !== true) {
+                return {
+                  success: false,
+                  message: `CMMS_HK_RECLEAN_INTERLOCK_ACTIVE: ${blockingWo.workOrderId}`,
+                };
+              }
+            }
+
+            const existingRoomIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
+            if (existingRoomIdx >= 0) {
+              store.roomTurnovers[existingRoomIdx] = {
+                ...store.roomTurnovers[existingRoomIdx]!,
+                hkCondition: mappedCond,
+                assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+              };
+            } else {
+              store.roomTurnovers.push({
+                roomNumber,
+                blockCode: String(p['blockCode'] || 'BLOCK-B2'),
+                hkCondition: mappedCond,
+                assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+                linenKitScanned: p['linenKitScanned'] !== false,
+              });
+            }
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_HK_ROOM_STATUS_CHANGED',
+              payload: {
+                roomNumber,
+                newCondition: mappedCond,
+                reconstructed: mutation.isReconstructed,
+                mutationId: mutation.id,
+              },
+            });
+            return { success: true };
+          }
+
+          if (mType === 'MINIBAR_CONSUMPTION' || mType === 'MINIBAR_CHARGE') {
+            const rawAmt = String(
+              p['amountTryFormatted'] || p['totalTryFormatted'] || p['amountTry'] || '45.00',
+            );
+            const posting: LiveMinibarPosting = {
+              postingId: String(p['postingId'] || `MB-SYNC-${mutation.id}`),
+              roomNumber: String(p['roomNumber'] || p['room'] || 'Room 304 (Deluxe Thermal)'),
+              itemCode: String(p['itemCode'] || p['sku'] || 'MB-WATER'),
+              amountTryFormatted: rawAmt.toUpperCase().includes('TRY') ? rawAmt : `${rawAmt} TRY`,
+            };
+            store.minibarPostings.push(posting);
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_MINIBAR_POSTED',
+              payload: { ...posting, reconstructed: mutation.isReconstructed },
+            });
+            return { success: true };
+          }
+
+          if (mType === 'WATER_TEMPERATURE_LOG' || mType === 'POOL_TELEMETRY') {
+            const evalRes = evaluateAndRecordPoolOrLoopTelemetry(
+              p,
+              store,
+              mutation.actorId || 'TECH-POOL-01',
+            );
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_POOL_TELEMETRY_RECORDED',
+              payload: {
+                poolId: evalRes.reading.poolId,
+                poolName: evalRes.poolName,
+                freeChlorineMgL: evalRes.freeChlorineMgL,
+                phLevel: evalRes.reading.phLevel,
+                tempCelsius: evalRes.reading.tempCelsius,
+                backwashInterlockTriggered: evalRes.backwashInterlockTriggered,
+                legionellaCompliant: evalRes.legionellaCompliant,
+                ...(evalRes.legionellaWorkOrder
+                  ? { legionellaWorkOrderId: evalRes.legionellaWorkOrder.workOrderId }
+                  : {}),
+              },
+            });
+            if (evalRes.legionellaWorkOrder) {
+              queuedBridgeEvents.push({
+                eventType: 'STAFF_CMMS_WORK_ORDER_CREATED',
+                payload: { ...evalRes.legionellaWorkOrder },
+              });
+            }
+            return { success: true };
+          }
+
+          if (
+            mType === 'CMMS_WORK_ORDER_STATUS' ||
+            mType === 'CMMS_DEFECT' ||
+            mType === 'DEMIRBAS_DISCREPANCY'
+          ) {
+            if (!Array.isArray(store.cmmsWorkOrders)) {
+              store.cmmsWorkOrders = [];
+            }
+            const woId = String(p['workOrderId'] || `WO-SYNC-${mutation.id}`);
+            const existingWoIdx = store.cmmsWorkOrders.findIndex((w) => w.workOrderId === woId);
+            const rawSev = String(p['severity'] || 'URGENT').toUpperCase();
+            const sev: StaffCmmsSeverity =
+              rawSev === 'ROUTINE' || rawSev === 'OOO_BLOCKING' ? rawSev : 'URGENT';
+            const rawCat = String(p['defectCategory'] || 'HVAC_GEOTHERMAL').toUpperCase();
+            const cat: StaffCmmsDefectCategory =
+              rawCat === 'PLUMBING_THERMAL' ||
+              rawCat === 'KALE_LOCK_BATTERY' ||
+              rawCat === 'FURNITURE_DEMIRBAS'
+                ? rawCat
+                : 'HVAC_GEOTHERMAL';
+            const wo: LiveCmmsWorkOrder = {
+              workOrderId: woId,
+              unitId: String(p['unitId'] || p['roomNumber'] || 'UNIT-304'),
+              roomNumber: String(p['roomNumber'] || p['unitId'] || 'Room 304 (Deluxe Thermal)'),
+              defectCategory: cat,
+              severity: sev,
+              description: String(p['description'] || `${mType} synced from staff PWA`),
+              reportedByStaffId: mutation.actorId || 'HK-MAID-12',
+              status:
+                p['status'] === 'IN_PROGRESS' || p['status'] === 'VERIFIED_CLOSED'
+                  ? (p['status'] as LiveCmmsWorkOrder['status'])
+                  : 'DISPATCHED_TO_CMMS',
+              createdAtIso: nowIso,
+            };
+            if (existingWoIdx >= 0) {
+              store.cmmsWorkOrders[existingWoIdx] = wo;
+            } else {
+              store.cmmsWorkOrders.push(wo);
+            }
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_CMMS_WORK_ORDER_CREATED',
+              payload: { ...wo },
+            });
+            return { success: true };
+          }
+
+          if (mType === 'BELL_LUGGAGE_STAGE' || mType === 'BUGGY_DISPATCH') {
+            const tId = String(p['ticketId'] || `VALET-${mutation.id}`);
+            const rawValet = String(p['status'] || 'RETRIEVING').toUpperCase();
+            const vStatus: StaffValetStatus =
+              rawValet === 'PARKED' || rawValet === 'REQUESTED' || rawValet === 'DELIVERED'
+                ? rawValet
+                : 'RETRIEVING';
+            const ticket: LiveValetTicket = {
+              ticketId: tId,
+              plateNumber: String(p['plateNumber'] || '34 VR 8812'),
+              status: vStatus,
+            };
+            const existingTIdx = store.valetTickets.findIndex((t) => t.ticketId === tId);
+            if (existingTIdx >= 0) {
+              store.valetTickets[existingTIdx] = ticket;
+            } else {
+              store.valetTickets.push(ticket);
+            }
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_VALET_DISPATCHED',
+              payload: { ...ticket },
+            });
+            return { success: true };
+          }
+
+          if (mType === 'MUSTER_CHECK_IN') {
+            queuedBridgeEvents.push({
+              eventType: 'STAFF_EMERGENCY_MUSTER_CHECK_IN',
+              payload: { ...p, actorId: mutation.actorId },
+            });
+            return { success: true };
+          }
+
+          return {
+            success: false,
+            message: `UNSUPPORTED_OFFLINE_MUTATION_TYPE: ${mType}`,
+          };
+        };
+
+        const syncReport = pwaOutbox.syncOutbox(applyOutboxMutationToStore);
+        for (const ev of queuedBridgeEvents) {
+          await emitCrossAppBridgeEvent(ev.eventType, ev.payload);
+        }
         store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
         store.revision += 1;
 
@@ -950,67 +1310,57 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
-      // 6. Pool Plant Telemetry Logging API (Ministry of Health checks)
+      // 6. Pool Plant Telemetry Logging API (Ministry of Health + Legionella < 50.0°C Interlock)
       if (pathname === '/api/staff/pool-telemetry' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
-        const readingId = String(
-          body['readingId'] || `POOL-READ-${Date.now().toString(36).toUpperCase()}`,
+        const evalRes = evaluateAndRecordPoolOrLoopTelemetry(
+          body,
+          store,
+          String(body['loggedByStaffId'] || 'TECH-POOL-01'),
         );
-        const poolId = String(body['poolId'] || 'POOL-THERMAL-MAIN');
-        const poolName = String(
-          body['poolName'] ||
-            (poolId === 'POOL-THERMAL-MAIN' ? 'Main Thermal Mineral Pool' : poolId),
-        );
-        const freeChlorinePpm = String(
-          body['freeChlorinePpm'] ?? body['freeChlorineMgL'] ?? body['chlorine'] ?? '1.50',
-        );
-        const freeChlorineMgL = String(body['freeChlorineMgL'] ?? freeChlorinePpm);
-        const phLevel = String(body['phLevel'] ?? body['ph'] ?? '7.40');
-        const tempCelsius = String(body['tempCelsius'] ?? body['temp'] ?? '38.5');
-
-        // Ministry of Health compliance check: pH 6.5..7.8, Free Cl 1.0..3.0
-        const phDec = new Decimal(phLevel);
-        const clDec = new Decimal(freeChlorinePpm);
-        const compliant =
-          phDec.greaterThanOrEqualTo(new Decimal('6.5')) &&
-          phDec.lessThanOrEqualTo(new Decimal('7.8')) &&
-          clDec.greaterThanOrEqualTo(new Decimal('1.0')) &&
-          clDec.lessThanOrEqualTo(new Decimal('3.0'));
-        const backwashInterlockTriggered =
-          body['backwashInterlockTriggered'] !== undefined
-            ? Boolean(body['backwashInterlockTriggered'])
-            : !compliant;
-
-        const reading: LivePoolReading = {
-          readingId,
-          poolId,
-          freeChlorinePpm,
-          phLevel,
-          tempCelsius,
-          compliant,
-        };
-
-        const existingIdx = store.poolReadings.findIndex((p) => p.poolId === poolId);
-        if (existingIdx >= 0) {
-          store.poolReadings[existingIdx] = reading;
-        } else {
-          store.poolReadings.push(reading);
-        }
 
         store.revision += 1;
 
         await emitCrossAppBridgeEvent('STAFF_POOL_TELEMETRY_RECORDED', {
-          poolId: reading.poolId,
-          poolName,
-          freeChlorineMgL,
-          phLevel: reading.phLevel,
-          tempCelsius: reading.tempCelsius,
-          backwashInterlockTriggered,
+          poolId: evalRes.reading.poolId,
+          poolName: evalRes.poolName,
+          freeChlorineMgL: evalRes.freeChlorineMgL,
+          phLevel: evalRes.reading.phLevel,
+          tempCelsius: evalRes.reading.tempCelsius,
+          backwashInterlockTriggered: evalRes.backwashInterlockTriggered,
+          legionellaChecked: evalRes.legionellaChecked,
+          legionellaCompliant: evalRes.legionellaCompliant,
+          ...(evalRes.legionellaWorkOrder
+            ? { legionellaWorkOrderId: evalRes.legionellaWorkOrder.workOrderId }
+            : {}),
         });
 
+        if (evalRes.legionellaWorkOrder) {
+          await emitCrossAppBridgeEvent('STAFF_CMMS_WORK_ORDER_CREATED', {
+            ...evalRes.legionellaWorkOrder,
+            priority: 'P1',
+            triggerType: 'LEGIONELLA_THERMAL_SHOCK_70C',
+          });
+        }
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, reading, compliant, revision: store.revision }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            reading: evalRes.reading,
+            compliant: evalRes.compliant,
+            legionellaChecked: evalRes.legionellaChecked,
+            legionellaCompliant: evalRes.legionellaCompliant,
+            ...(evalRes.legionellaWorkOrder
+              ? {
+                  legionellaWorkOrder: evalRes.legionellaWorkOrder,
+                  cmmsWorkOrder: evalRes.legionellaWorkOrder,
+                }
+              : {}),
+            revision: store.revision,
+          }),
+        );
         return;
       }
 
