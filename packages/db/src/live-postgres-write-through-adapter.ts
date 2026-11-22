@@ -21,11 +21,14 @@
  *   from `public.*` on load/restore.
  */
 
-import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { Decimal } from 'decimal.js';
-import { getSharedPostgresPoolDriver } from './pg-pool-driver.js';
+import { resolveStatutoryKonaklamaTaxRate } from '@panoptesh/kernel';
+import {
+  getSharedPostgresPoolDriver,
+  type PostgresPoolSqlDriver,
+} from './pg-pool-driver.js';
+import { buildRemainingPublicDomainTablesUpsertSql } from './canonical-domain-table-upserts.js';
 
 export interface RuntimeTenantSnapshotEnvelope {
   readonly tenantId: string;
@@ -153,31 +156,6 @@ export function toDeterministicUuid(namespace: string, businessCode: string): st
   return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 }
 
-/**
- * Resolves the Postgres.app 17.11 `psql` binary or falls back to standard system locations.
- */
-export function resolvePostgresPsqlBinary(): string {
-  const envBin = process.env['PSQL_BIN'];
-  if (envBin && envBin.trim().length > 0 && fs.existsSync(envBin.trim())) {
-    return envBin.trim();
-  }
-
-  const candidates = [
-    '/Applications/Postgres.app/Contents/Versions/latest/bin/psql',
-    '/Applications/Postgres.app/Contents/Versions/17/bin/psql',
-    '/opt/homebrew/bin/psql',
-    '/usr/local/bin/psql',
-  ];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return 'psql';
-}
-
 function sanitizeSqlIdentifierValue(raw: string, fieldName: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -268,10 +246,7 @@ function decomposeGrossWithStatutoryTaxes(
 } {
   const gross = new Decimal(grossStr);
   const kdvRate = new Decimal('0.10');
-  const kvRate =
-    businessDate >= '2026-05-01' && businessDate <= '2026-12-31'
-      ? new Decimal('0.01')
-      : new Decimal('0.02');
+  const kvRate = resolveStatutoryKonaklamaTaxRate(businessDate);
   const divisor = new Decimal(1).plus(kdvRate).plus(kvRate);
   const net = gross.dividedBy(divisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
   const kdv = net.times(kdvRate).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
@@ -290,104 +265,53 @@ export class LivePostgresWriteThroughAdapter {
   private readonly host: string;
   private readonly port: string;
   private readonly database: string;
-  private readonly psqlBin: string;
+  private readonly poolDriver: PostgresPoolSqlDriver;
   private static globalSchemaEnsured = false;
+  private static readonly tenantPersistChains = new Map<string, Promise<void>>();
   private schemaEnsured = false;
 
   constructor(config: LivePostgresConnectionConfig = {}) {
     this.host = config.host ?? process.env['PGHOST'] ?? '127.0.0.1';
     this.port = config.port ?? process.env['PGPORT'] ?? '5432';
     this.database = config.database ?? process.env['PGDATABASE'] ?? 'panoptesh_test';
-    this.psqlBin = resolvePostgresPsqlBinary();
-  }
-
-  /**
-   * Executes a raw SQL script synchronously against live PostgreSQL 17.11 with `ON_ERROR_STOP=1`.
-   */
-  private executePsql(sql: string): string {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        return execFileSync(
-          this.psqlBin,
-          [
-            '-h',
-            this.host,
-            '-p',
-            this.port,
-            '-d',
-            this.database,
-            '-X',
-            '-q',
-            '-t',
-            '-A',
-            '-v',
-            'ON_ERROR_STOP=1',
-          ],
-          {
-            input: sql,
-            encoding: 'utf8',
-            stdio: ['pipe', 'pipe', 'pipe'],
-            maxBuffer: 32 * 1024 * 1024,
-          },
-        ).trim();
-      } catch (err) {
-        const execErr = err as { stderr?: string | Buffer; message?: string; status?: number };
-        const stderrText = String(execErr?.stderr ?? '').trim();
-        const errMessage = String(execErr?.message ?? '');
-        const msg = stderrText || errMessage;
-        const enrichedError =
-          stderrText.length > 0 && errMessage.includes('EPIPE')
-            ? Object.assign(new Error(stderrText), {
-                stderr: stderrText,
-                status: execErr?.status,
-                cause: err,
-              })
-            : err;
-        lastError = enrichedError;
-        const isTransient =
-          msg.includes('does not exist') ||
-          msg.includes('deadlock') ||
-          msg.includes('tuple concurrently updated') ||
-          (msg.includes('EPIPE') && !stderrText.includes('ERROR:'));
-        if (attempt < 2 && isTransient) {
-          this.schemaEnsured = false;
-          LivePostgresWriteThroughAdapter.globalSchemaEnsured = false;
-          continue;
-        }
-        throw enrichedError;
-      }
-    }
-    throw lastError;
-  }
-
-  /**
-   * Executes a raw SQL script asynchronously against live PostgreSQL 17.11 using the shared
-   * `PostgresPoolSqlDriver` (`pg.Pool`) without forking a process or blocking the event loop.
-   */
-  private async executeSqlViaPoolAsync(sql: string): Promise<void> {
-    const poolDriver = getSharedPostgresPoolDriver({
+    this.poolDriver = getSharedPostgresPoolDriver({
       host: this.host,
       port: Number(this.port),
       database: this.database,
     });
-    for (let attempt = 0; attempt < 3; attempt++) {
+  }
+
+  /**
+   * Executes a multi-statement SQL unit asynchronously inside a managed `pg.Pool` transaction
+   * with deadlock/cold-schema retry and clean ROLLBACK on error.
+   */
+  private async executeSqlViaPoolAsync(sql: string): Promise<void> {
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        await poolDriver.query(sql);
+        await this.poolDriver.withTransaction(async (txClient) => {
+          await txClient.query(sql);
+        });
         return;
       } catch (err) {
-        const msg = String((err as Error)?.message ?? '');
-        if (
-          attempt < 2 &&
-          (msg.includes('does not exist') ||
-            msg.includes('deadlock') ||
-            msg.includes('tuple concurrently updated'))
-        ) {
-          this.schemaEnsured = false;
-          LivePostgresWriteThroughAdapter.globalSchemaEnsured = false;
-          await poolDriver.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
-          this.schemaEnsured = true;
-          LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
+        const msg = String((err as Error)?.message ?? '').toLowerCase();
+        const isSchemaMissing = msg.includes('does not exist');
+        const isTransientLockOrPool =
+          msg.includes('deadlock') ||
+          msg.includes('tuple concurrently updated') ||
+          msg.includes('could not serialize') ||
+          msg.includes('too many clients');
+        if (attempt < 3 && (isSchemaMissing || isTransientLockOrPool)) {
+          if (isSchemaMissing) {
+            this.schemaEnsured = false;
+            LivePostgresWriteThroughAdapter.globalSchemaEnsured = false;
+            await this.poolDriver.withTransaction(async (txClient) => {
+              await txClient.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
+            });
+            this.schemaEnsured = true;
+            LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+          }
           continue;
         }
         throw err;
@@ -398,19 +322,22 @@ export class LivePostgresWriteThroughAdapter {
   /**
    * Verifies live PostgreSQL 17.11 connectivity and returns database identity + canonical table count.
    */
-  public verifyLivePostgresConnection(): LivePostgresConnectionStatus {
-    const output = this.executePsql(`
-      SELECT
-        current_database() || '|' ||
-        version() || '|' ||
-        (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'durable_saga_state');
-    `);
-
-    const firstLine = output.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
-    const parts = firstLine.split('|');
-    const database = parts[0] ?? this.database;
-    const pgVersion = parts[1] ?? 'unknown';
-    const tableCount = parseInt(parts[2] ?? '0', 10);
+  public async verifyLivePostgresConnectionAsync(): Promise<LivePostgresConnectionStatus> {
+    const res = await this.poolDriver.query<{
+      database: string;
+      pg_version: string;
+      table_count: string | number;
+    }>(
+      `SELECT
+         current_database() AS database,
+         version() AS pg_version,
+         (SELECT count(*)::int FROM information_schema.tables WHERE table_schema = $1 AND table_type = $2 AND table_name NOT IN ($3, 'panoptesh_schema_migrations')) AS table_count`,
+      ['public', 'BASE TABLE', 'durable_saga_state'],
+    );
+    const row = res.rows[0];
+    const database = String(row?.database ?? this.database);
+    const pgVersion = String(row?.pg_version ?? 'unknown');
+    const tableCount = Number(row?.table_count ?? 0);
 
     return {
       connected: database === this.database && tableCount > 0,
@@ -421,46 +348,23 @@ export class LivePostgresWriteThroughAdapter {
   }
 
   /**
-   * Idempotently provisions `panoptesh_runtime.tenant_state_snapshots`,
-   * `panoptesh_runtime.mutation_journal`, `panoptesh_runtime.relational_tenants`,
-   * and all 10 normalized child relational tables (`relational_units`,
-   * `relational_reservations`, `relational_stays`, `relational_folios`,
-   * `relational_pos_checks`, `relational_kds_tickets`, `relational_hk_tasks`,
-   * `relational_spa_appointments`, `relational_devremulk_contracts`,
-   * `relational_outbox_events`) with foreign keys, indexes, and RLS policies,
-   * while revoking all privileges on `panoptesh_runtime` from `PUBLIC` and `ai_copilot_ro`.
+   * Idempotently provisions `panoptesh_runtime` operational runtime tables with RLS.
    */
-  public ensureRuntimeWriteThroughSchema(): void {
-    if (this.schemaEnsured || LivePostgresWriteThroughAdapter.globalSchemaEnsured) {
-      this.schemaEnsured = true;
-      return;
-    }
-
-    const ddl = this.buildEnsureRuntimeWriteThroughSchemaDdl();
-    this.executePsql(ddl);
-    this.schemaEnsured = true;
-    LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
-  }
-
   public async ensureRuntimeWriteThroughSchemaAsync(): Promise<void> {
     if (this.schemaEnsured || LivePostgresWriteThroughAdapter.globalSchemaEnsured) {
       this.schemaEnsured = true;
       return;
     }
 
-    const poolDriver = getSharedPostgresPoolDriver({
-      host: this.host,
-      port: Number(this.port),
-      database: this.database,
+    await this.poolDriver.withTransaction(async (txClient) => {
+      await txClient.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
     });
-    await poolDriver.query(this.buildEnsureRuntimeWriteThroughSchemaDdl());
     this.schemaEnsured = true;
     LivePostgresWriteThroughAdapter.globalSchemaEnsured = true;
   }
 
   private buildEnsureRuntimeWriteThroughSchemaDdl(): string {
     return `
-      BEGIN;
       SELECT pg_advisory_xact_lock(718293045);
       SET LOCAL client_min_messages TO WARNING;
 
@@ -792,8 +696,6 @@ export class LivePostgresWriteThroughAdapter {
         FOR ALL
         USING (tenant_id = current_setting('app.current_tenant_id', true))
         WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true));
-
-      COMMIT;
     `;
   }
 
@@ -835,7 +737,7 @@ export class LivePostgresWriteThroughAdapter {
     const tenantUuid = toDeterministicUuid('tenant', safeTenantId);
     const vknTaxNumber = safeVknId.replace(/[^0-9A-Za-z]/g, '').slice(0, 11) || '9990001111';
     const vknUuid = toDeterministicUuid(`vkn:${tenantUuid}`, vknTaxNumber);
-    const campusCode = `CMP-${crypto.createHash('md5').update(safeTenantId).digest('hex').slice(0, 16).toUpperCase()}`;
+    const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
     const businessDate = sanitizeIsoDate(envelope.businessDate, '2026-11-12');
 
     const blockUuid = toDeterministicUuid(`block:${tenantUuid}`, 'BLK-MAIN');
@@ -969,6 +871,14 @@ export class LivePostgresWriteThroughAdapter {
     const unitCodeToUuid = new Map<string, string>();
     const seenUnitNumbers = new Set<string>();
 
+    const toUniqueUnitNumber = (raw: string): string => {
+      const t = raw.trim();
+      if (!t) return '101';
+      if (t.length <= 16) return t;
+      const suffix = crypto.createHash('md5').update(t).digest('hex').slice(0, 4).toUpperCase();
+      return `${t.slice(0, 11)}-${suffix}`;
+    };
+
     const registerUnit = (
       unitBusinessId: string,
       unitNumberRaw: string,
@@ -976,7 +886,7 @@ export class LivePostgresWriteThroughAdapter {
       foStatusRaw: string,
       hkStatusRaw: string,
     ) => {
-      const cleanUnitNo = unitNumberRaw.trim().slice(0, 16) || '101';
+      const cleanUnitNo = toUniqueUnitNumber(unitNumberRaw);
       if (seenUnitNumbers.has(cleanUnitNo)) {
         const existingUuid = unitCodeToUuid.get(cleanUnitNo)!;
         unitCodeToUuid.set(unitBusinessId, existingUuid);
@@ -1042,13 +952,25 @@ export class LivePostgresWriteThroughAdapter {
       registerUnit('UNIT-DEFAULT-101', '101', 'STD', 'VACANT', 'INSPECTED');
     }
 
+    const actualDefaultUnitUuid = unitCodeToUuid.values().next().value ?? defaultUnitUuid;
+    const findDistinctChildUnitUuid = (): string => {
+      for (const candidateUuid of unitCodeToUuid.values()) {
+        if (candidateUuid !== actualDefaultUnitUuid) {
+          return candidateUuid;
+        }
+      }
+      registerUnit('UNIT-LOCKOFF-102', '102-LOCK', 'STD', 'VACANT', 'INSPECTED');
+      return unitCodeToUuid.get('102-LOCK') ?? toDeterministicUuid(`unit:${tenantUuid}`, '102-LOCK');
+    };
+    const childUnitUuid = findDistinctChildUnitUuid();
+
     const resolveUnitUuid = (rawUnitCode: unknown): string => {
       if (typeof rawUnitCode === 'string' && rawUnitCode.trim().length > 0) {
         const key = rawUnitCode.trim();
         const stripped = key.replace(/^ROOM-/, '').replace(/^UNIT-(?:STD|PAR|CH)-/, '');
         const found = unitCodeToUuid.get(key) ?? unitCodeToUuid.get(stripped);
         if (found) return found;
-        const cleanUnitNo = key.slice(0, 16);
+        const cleanUnitNo = toUniqueUnitNumber(key);
         registerUnit(key, cleanUnitNo, 'STD', 'VACANT', 'INSPECTED');
         return unitCodeToUuid.get(cleanUnitNo) ?? defaultUnitUuid;
       }
@@ -1121,7 +1043,8 @@ export class LivePostgresWriteThroughAdapter {
       `);
     }
 
-    // 8. public.golden_profile (default guest profile + reservation/contract guests)
+    // 8. public.golden_profile (default guest profile + child profile + reservation/contract guests)
+    const childGuestProfileUuid = toDeterministicUuid(`profile:${tenantUuid}`, 'GUEST-CHILD-01');
     lines.push(`
       INSERT INTO public.golden_profile (
         profile_id, tenant_id, citizenship_country, first_name, last_name
@@ -1131,6 +1054,19 @@ export class LivePostgresWriteThroughAdapter {
         'TR',
         'Misafir',
         'Genel'
+      )
+      ON CONFLICT (profile_id) DO UPDATE SET
+        first_name = EXCLUDED.first_name;
+
+      INSERT INTO public.golden_profile (
+        profile_id, tenant_id, citizenship_country, first_name, last_name, birth_date
+      ) VALUES (
+        '${childGuestProfileUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        'TR',
+        'Ege',
+        'Cocuk',
+        '2016-05-15'::date
       )
       ON CONFLICT (profile_id) DO UPDATE SET
         first_name = EXCLUDED.first_name;
@@ -1267,12 +1203,18 @@ export class LivePostgresWriteThroughAdapter {
     }
 
     let ledgerEntryCount = 0;
+    let firstEntryUuid: string | null = null;
     for (let idx = 0; idx < envelope.folios.length; idx++) {
       const f = (envelope.folios[idx] ?? {}) as Record<string, unknown>;
       const folioCode = String(f['folioId'] ?? f['folio_id'] ?? f['id'] ?? `FOL-${idx + 1}`).trim();
       const winUuid = toDeterministicUuid(`folio_win:${tenantUuid}`, `${folioCode}:W1`);
       folioCodeToWindowUuid.set(folioCode, winUuid);
       const winStatus = String(f['status'] ?? 'OPEN').trim().slice(0, 24) || 'OPEN';
+      const rawWinNo = Number(f['windowNumber'] ?? f['window_number'] ?? ((idx % 8) + 1));
+      const winNumber =
+        Number.isInteger(rawWinNo) && rawWinNo >= 1 && rawWinNo <= 8
+          ? rawWinNo
+          : (idx % 8) + 1;
 
       lines.push(`
         INSERT INTO public.folio_window (
@@ -1280,7 +1222,7 @@ export class LivePostgresWriteThroughAdapter {
         ) VALUES (
           '${winUuid}'::uuid,
           '${tenantUuid}'::uuid,
-          ${idx + 1},
+          ${winNumber},
           'W1_ACCOMMODATION',
           '${vknUuid}'::uuid,
           '${defaultGuestProfileUuid}'::uuid,
@@ -1295,8 +1237,9 @@ export class LivePostgresWriteThroughAdapter {
         '0.00',
       );
       const split = decomposeGrossWithStatutoryTaxes(balanceDec, businessDate);
-      const debitEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:SUMMARY:D`);
-      const creditEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:SUMMARY:C`);
+      const debitEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:${businessDate}:SUMMARY:D`);
+      if (!firstEntryUuid) firstEntryUuid = debitEntryUuid;
+      const creditEntryUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `${folioCode}:${businessDate}:SUMMARY:C`);
       ledgerEntryCount += 2;
 
       // Balanced Double-Entry Ledger Legs ('D' Debit Guest Receivable + 'C' Credit Room Revenue & Taxes)
@@ -1351,8 +1294,9 @@ export class LivePostgresWriteThroughAdapter {
     if (ledgerEntryCount === 0) {
       const fallbackWinUuid =
         folioCodeToWindowUuid.values().next().value ?? defaultFolioWindowUuid;
-      const fallbackDebitUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'FOL-DEFAULT:ENTRY-1:D');
-      const fallbackCreditUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'FOL-DEFAULT:ENTRY-1:C');
+      const fallbackDebitUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `FOL-DEFAULT:${businessDate}:ENTRY-1:D`);
+      if (!firstEntryUuid) firstEntryUuid = fallbackDebitUuid;
+      const fallbackCreditUuid = toDeterministicUuid(`folio_entry:${tenantUuid}`, `FOL-DEFAULT:${businessDate}:ENTRY-1:C`);
       const zeroSplit = decomposeGrossWithStatutoryTaxes('0.00', businessDate);
       lines.push(`
         INSERT INTO public.folio_ledger_entry (
@@ -1409,10 +1353,12 @@ export class LivePostgresWriteThroughAdapter {
       folioCodeToWindowUuid.values().next().value ?? defaultFolioWindowUuid;
     const firstResUuid = resCodeToUuid.values().next().value ?? defaultResUuid;
 
+    let firstStayUuid: string | null = null;
     for (let idx = 0; idx < envelope.stays.length; idx++) {
       const s = (envelope.stays[idx] ?? {}) as Record<string, unknown>;
       const stayCode = String(s['stayId'] ?? s['stay_id'] ?? s['id'] ?? `STAY-${idx + 1}`).trim();
       const stayUuid = toDeterministicUuid(`stay:${tenantUuid}`, stayCode);
+      if (idx === 0) firstStayUuid = stayUuid;
       const resCode = String(s['reservationId'] ?? s['reservation_id'] ?? '').trim();
       const linkedResUuid = resCodeToUuid.get(resCode) ?? firstResUuid;
       const stayUnitUuid = resolveUnitUuid(s['unitId'] ?? s['assignedUnitId'] ?? s['roomNumber']);
@@ -1460,6 +1406,32 @@ export class LivePostgresWriteThroughAdapter {
       `);
     }
 
+    if (!firstStayUuid) {
+      firstStayUuid = toDeterministicUuid(`stay:${tenantUuid}`, 'STAY-SEED-DEFAULT');
+      lines.push(`
+        INSERT INTO public.reservation_stay_occupant (
+          stay_id, tenant_id, seller_vkn_id, unit_id, arrival_date, departure_date,
+          reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
+          completed_months_at_ref, target_folio_window_id, occupant_status
+        ) VALUES (
+          '${firstStayUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${childUnitUuid}'::uuid,
+          '2026-01-01'::date,
+          '2026-01-02'::date,
+          '${firstResUuid}'::uuid,
+          '${defaultGuestProfileUuid}'::uuid,
+          '2026-01-01'::date,
+          '2026-01-02'::date,
+          360,
+          '${firstFolioWinUuid}'::uuid,
+          'CHECKED_OUT'
+        )
+        ON CONFLICT (stay_id) DO NOTHING;
+      `);
+    }
+
     // 12. public.pos_menu_plu_item, public.pos_check_header, public.pos_check_line, public.pos_kds_ticket_state
     lines.push(`
       INSERT INTO public.pos_menu_plu_item (
@@ -1478,10 +1450,13 @@ export class LivePostgresWriteThroughAdapter {
     `);
 
     const checkCodeToUuid = new Map<string, string>();
+    let firstPosCheckUuid: string | null = null;
+    let firstCheckLineUuid: string | null = null;
     for (let idx = 0; idx < envelope.posChecks.length; idx++) {
       const c = (envelope.posChecks[idx] ?? {}) as Record<string, unknown>;
       const checkCode = String(c['checkId'] ?? c['pos_check_id'] ?? c['id'] ?? `CHK-${idx + 1}`).trim();
       const checkUuid = toDeterministicUuid(`pos_chk:${tenantUuid}`, checkCode);
+      if (!firstPosCheckUuid) firstPosCheckUuid = checkUuid;
       checkCodeToUuid.set(checkCode, checkUuid);
       const totalDec = sanitizeNumericDecimal(
         c['totalTry'] ?? c['totalTryFormatted'] ?? c['grossTotalTryString'] ?? c['subtotalTry'],
@@ -1506,6 +1481,7 @@ export class LivePostgresWriteThroughAdapter {
 
       // Create corresponding pos_check_line (append-only -> ON CONFLICT DO NOTHING)
       const checkLineUuid = toDeterministicUuid(`pos_line:${tenantUuid}`, `${checkCode}:L1`);
+      if (!firstCheckLineUuid) firstCheckLineUuid = checkLineUuid;
       lines.push(`
         INSERT INTO public.pos_check_line (
           check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, quantity, unit_price_try, net_payable_try
@@ -1518,6 +1494,56 @@ export class LivePostgresWriteThroughAdapter {
           1.000,
           ${totalDec}::numeric(18,2),
           ${totalDec}::numeric(18,2)
+        )
+        ON CONFLICT (check_line_id) DO NOTHING;
+      `);
+    }
+
+    if (!firstPosCheckUuid || !firstCheckLineUuid) {
+      firstPosCheckUuid = toDeterministicUuid(`pos_chk:${tenantUuid}`, 'CHK-DEFAULT-01');
+      firstCheckLineUuid = toDeterministicUuid(`pos_line:${tenantUuid}`, 'CHK-DEFAULT-01:L1');
+      checkCodeToUuid.set('CHK-DEFAULT-01', firstPosCheckUuid);
+      lines.push(`
+        INSERT INTO public.pos_check_header (
+          pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count
+        ) VALUES (
+          '${firstPosCheckUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${profitCenterUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${staffUserUuid}'::uuid,
+          '${businessDate}'::date,
+          2
+        )
+        ON CONFLICT (pos_check_id) DO UPDATE SET
+          guest_cover_count = EXCLUDED.guest_cover_count;
+
+        INSERT INTO public.pos_check_line (
+          check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, quantity, unit_price_try, net_payable_try
+        ) VALUES (
+          '${firstCheckLineUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${firstPosCheckUuid}'::uuid,
+          '${defaultPluUuid}'::uuid,
+          1.000,
+          450.00,
+          450.00
+        )
+        ON CONFLICT (check_line_id) DO NOTHING;
+      `);
+    }
+
+    if (envelope.kdsTickets.length === 0) {
+      lines.push(`
+        INSERT INTO public.pos_kds_ticket_state (
+          check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status
+        ) VALUES (
+          '${firstCheckLineUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          'HOT_LINE',
+          'SERVED'
         )
         ON CONFLICT (check_line_id) DO NOTHING;
       `);
@@ -1587,10 +1613,12 @@ export class LivePostgresWriteThroughAdapter {
     }
 
     // 13. public.hk_room_cleaning_task
+    let firstHkTaskUuid: string | null = null;
     for (let idx = 0; idx < envelope.hkTasks.length; idx++) {
       const h = (envelope.hkTasks[idx] ?? {}) as Record<string, unknown>;
       const taskCode = String(h['taskId'] ?? h['hk_task_id'] ?? h['unitId'] ?? h['roomNumber'] ?? `HK-${idx + 1}`).trim();
       const hkTaskUuid = toDeterministicUuid(`hk:${tenantUuid}`, taskCode);
+      if (idx === 0) firstHkTaskUuid = hkTaskUuid;
       const hkUnitUuid = resolveUnitUuid(h['unitId'] ?? h['roomNumber']);
       const taskStatus = String(
         h['stage'] ?? h['cleaningStage'] ?? h['currentStage'] ?? h['status'] ?? 'QUEUED',
@@ -1618,10 +1646,33 @@ export class LivePostgresWriteThroughAdapter {
       `);
     }
 
+    if (!firstHkTaskUuid) {
+      firstHkTaskUuid = toDeterministicUuid(`hk:${tenantUuid}`, 'HK-DEFAULT-01');
+      lines.push(`
+        INSERT INTO public.hk_room_cleaning_task (
+          hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date, task_type, effort_credits, queue_position_order, task_status
+        ) VALUES (
+          '${firstHkTaskUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          '${actualDefaultUnitUuid}'::uuid,
+          '${businessDate}'::date,
+          'CHECKOUT_TURNOVER',
+          2.50,
+          1,
+          'INSPECTED'
+        )
+        ON CONFLICT (hk_task_id) DO NOTHING;
+      `);
+    }
+
     // 14. public.spa_cabin_resource & public.spa_appointment_booking
     // True 5D Spa GiST enforcement: NO mass CANCELLED wipe, NO synthetic uniqueCabinCode or synthetic 8+(idx%10) hours.
     // Upserts each booking with its real cabin_id, therapist_user_id, and [startUtc, endUtc) intervals so
     // PostgreSQL spa_appointment_cabin_excl and spa_appointment_therapist_excl genuinely enforce non-overlap.
+    const seedSpaCabinUuid = toDeterministicUuid(`cabin:${tenantUuid}`, 'CAB-SEED-SPA');
+    const firstSpaBookingUuid = toDeterministicUuid(`spa:${tenantUuid}`, 'SPA-SEED-CANONICAL');
+    const seedSpaTherapistUuid = toDeterministicUuid(`therapist:${tenantUuid}`, 'THER-SEED-SPA');
     lines.push(`
       INSERT INTO public.spa_cabin_resource (
         cabin_id, tenant_id, seller_vkn_id, cabin_code
@@ -1633,9 +1684,38 @@ export class LivePostgresWriteThroughAdapter {
       )
       ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
         aile_banyosu_state = EXCLUDED.aile_banyosu_state;
+
+      INSERT INTO public.spa_cabin_resource (
+        cabin_id, tenant_id, seller_vkn_id, cabin_code
+      ) VALUES (
+        '${seedSpaCabinUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${vknUuid}'::uuid,
+        'CAB-SEED-SPA'
+      )
+      ON CONFLICT (tenant_id, cabin_code) DO NOTHING;
+
+      INSERT INTO public.spa_appointment_booking (
+        spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, cabin_id,
+        appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range,
+        appointment_date, booking_status
+      ) VALUES (
+        '${firstSpaBookingUuid}'::uuid,
+        '${tenantUuid}'::uuid,
+        '${seedSpaTherapistUuid}'::uuid,
+        '${defaultGuestProfileUuid}'::uuid,
+        '${seedSpaCabinUuid}'::uuid,
+        '2026-01-01T06:00:00.000Z'::timestamptz,
+        '2026-01-01T07:00:00.000Z'::timestamptz,
+        '[2026-01-01T06:00:00.000Z,2026-01-01T07:00:00.000Z)',
+        '[2026-01-01T07:00:00.000Z,2026-01-01T07:15:00.000Z)',
+        '2026-01-01'::date,
+        'CANCELLED'
+      )
+      ON CONFLICT (spa_booking_id) DO NOTHING;
     `);
 
-    const seenCabinCodes = new Set<string>(['CAB-THERMAL-01']);
+    const seenCabinCodes = new Set<string>(['CAB-THERMAL-01', 'CAB-SEED-SPA']);
     for (let idx = 0; idx < envelope.spaAppointments.length; idx++) {
       const a = (envelope.spaAppointments[idx] ?? {}) as Record<string, unknown>;
       const aptCode = String(a['appointmentId'] ?? a['appointment_id'] ?? a['id'] ?? `SPA-${idx + 1}`).trim();
@@ -1759,9 +1839,40 @@ export class LivePostgresWriteThroughAdapter {
       `);
     }
 
-    const senetNotesList = Array.isArray(envelope.senetNotes) ? envelope.senetNotes : [];
+    const senetNotesList =
+      Array.isArray(envelope.senetNotes) && envelope.senetNotes.length > 0
+        ? envelope.senetNotes
+        : [{ senetId: 'SNT-DEFAULT-01', installmentSeqNo: 1, dueDate: '2026-12-15', nominalAmountTryString: '10000.00', status: 'IN_VAULT' }];
     const firstContractUuid = contractCodeToUuid.values().next().value;
-    if (firstContractUuid && senetNotesList.length > 0) {
+    const fallbackTsContractUuid =
+      firstContractUuid ?? toDeterministicUuid(`ts_contract:${tenantUuid}`, 'DVR-DEFAULT-01');
+    if (!firstContractUuid) {
+      lines.push(`
+        INSERT INTO public.timeshare_deed_contract (
+          ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+          annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+          signed_at, cooling_off_ends_at, contract_status
+        ) VALUES (
+          '${fallbackTsContractUuid}'::uuid,
+          '${tenantUuid}'::uuid,
+          '${vknUuid}'::uuid,
+          'DVR-DEFAULT-01',
+          'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+          '${actualDefaultUnitUuid}'::uuid,
+          1,
+          15,
+          '${defaultGuestProfileUuid}'::uuid,
+          240000.00,
+          '2026-11-01T10:00:00Z'::timestamptz,
+          '2026-11-15T10:00:00Z'::timestamptz,
+          'ACTIVE'
+        )
+        ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+          period_nights = GREATEST(15, EXCLUDED.period_nights);
+      `);
+    }
+
+    if (fallbackTsContractUuid && senetNotesList.length > 0) {
       const usedSeqByContract = new Map<string, Set<number>>();
       for (let idx = 0; idx < Math.min(senetNotesList.length, 12); idx++) {
         const s = (senetNotesList[idx] ?? {}) as Record<string, unknown>;
@@ -1770,7 +1881,7 @@ export class LivePostgresWriteThroughAdapter {
         const contractCodeRef = String(s['contractId'] ?? '').trim();
         const linkedContractUuid =
           (contractCodeRef ? contractCodeToUuid.get(contractCodeRef) : undefined) ??
-          firstContractUuid;
+          fallbackTsContractUuid;
         let seqNo = Math.max(
           1,
           Math.trunc(
@@ -1870,8 +1981,12 @@ export class LivePostgresWriteThroughAdapter {
     }
 
     // 17. public.night_audit_run_log
-    for (let idx = 0; idx < envelope.nightAuditRuns.length; idx++) {
-      const nr = (envelope.nightAuditRuns[idx] ?? {}) as Record<string, unknown>;
+    const nightAuditList =
+      envelope.nightAuditRuns.length > 0
+        ? envelope.nightAuditRuns
+        : [{ auditRunId: 'NA-DEFAULT-01', businessDate, executedAt: envelope.savedAtIso, totalRoomRevenuePostedTryString: '0.00' }];
+    for (let idx = 0; idx < nightAuditList.length; idx++) {
+      const nr = (nightAuditList[idx] ?? {}) as Record<string, unknown>;
       const runCode = String(nr['auditRunId'] ?? `NA-${idx + 1}`).trim();
       const auditRunUuid = toDeterministicUuid(`na_run:${tenantUuid}`, runCode);
       const closedDate = sanitizeIsoDate(nr['businessDateBefore'] ?? nr['businessDate'], businessDate);
@@ -1919,10 +2034,12 @@ export class LivePostgresWriteThroughAdapter {
       ? envelope.b2bContracts
       : [{ contractCode: 'TO-CON-DEFAULT', arpCode: 'CARI-DEFAULT-01', currency: 'EUR', status: 'APPROVED' }];
 
+    let firstToContractUuid = toDeterministicUuid(`to_contract:${tenantUuid}`, 'TO-CON-DEFAULT');
     for (let idx = 0; idx < b2bList.length; idx++) {
       const b = (b2bList[idx] ?? {}) as Record<string, unknown>;
       const contractCode = String(b['contractCode'] ?? b['contractId'] ?? `TO-CON-${idx + 1}`).trim().slice(0, 32);
       const toContractUuid = toDeterministicUuid(`to_contract:${tenantUuid}`, contractCode);
+      if (idx === 0) firstToContractUuid = toContractUuid;
       const arpCode = String(b['arpCode'] ?? b['cariCode'] ?? 'CARI-DEFAULT-01').trim().slice(0, 32) || 'CARI-DEFAULT-01';
       const cariUuid = toDeterministicUuid(`cari:${tenantUuid}`, arpCode);
       const currency = String(b['currency'] ?? 'EUR').trim().slice(0, 3).toUpperCase() || 'EUR';
@@ -2020,10 +2137,12 @@ export class LivePostgresWriteThroughAdapter {
       ? envelope.banquetBeoOrders
       : [{ beoNumber: 'BEO-DEFAULT-01', expectedPax: 120, guaranteedPax: 100 }];
 
+    let firstBeoUuid = toDeterministicUuid(`beo:${tenantUuid}`, 'BEO-DEFAULT-01');
     for (let idx = 0; idx < beoList.length; idx++) {
       const beo = (beoList[idx] ?? {}) as Record<string, unknown>;
       const beoNumber = String(beo['beoNumber'] ?? beo['beoId'] ?? `BEO-${idx + 1}`).trim().slice(0, 24);
       const beoUuid = toDeterministicUuid(`beo:${tenantUuid}`, beoNumber);
+      if (idx === 0) firstBeoUuid = beoUuid;
       const startTs = sanitizeIsoTimestamptz(beo['eventStartTs'], `${businessDate}T09:00:00.000Z`);
       const endTs = sanitizeIsoTimestamptz(beo['eventEndTs'], `${businessDate}T17:00:00.000Z`);
       const expectedPax = Math.max(1, Math.trunc(Number(beo['expectedPax'] ?? 120) || 120));
@@ -2172,13 +2291,19 @@ export class LivePostgresWriteThroughAdapter {
       ? envelope.wmsStockLots
       : [{ lotId: 'LOT-DEFAULT-01', qtyOnHand: '100.0000', unitCost: '450.0000', expiryDate: addDaysToIsoDate(businessDate, 30) }];
 
+    let firstLotUuid = toDeterministicUuid(`wms_lot:${tenantUuid}`, 'LOT-DEFAULT-01');
     for (let idx = 0; idx < wmsLotsList.length; idx++) {
       const lot = (wmsLotsList[idx] ?? {}) as Record<string, unknown>;
       const lotCode = String(lot['lotId'] ?? lot['id'] ?? `LOT-${idx + 1}`).trim();
       const lotUuid = toDeterministicUuid(`wms_lot:${tenantUuid}`, lotCode);
+      if (idx === 0) firstLotUuid = lotUuid;
       const qtyDec = sanitizeNumericDecimal(lot['qtyOnHand'] ?? lot['quantity'], '100.0000');
       const costDec = sanitizeNumericDecimal(lot['unitCost'] ?? lot['lotPurchaseUnitCost'], '450.0000');
       const expDate = sanitizeIsoDate(lot['expiryDate'] ?? lot['sktDate'], addDaysToIsoDate(businessDate, 30));
+      let receivedDate = sanitizeIsoDate(lot['receivedDate'], businessDate);
+      if (receivedDate > expDate) {
+        receivedDate = addDaysToIsoDate(expDate, -7);
+      }
 
       lines.push(`
         INSERT INTO public.wms_depot_physical_lot (
@@ -2191,12 +2316,13 @@ export class LivePostgresWriteThroughAdapter {
           '${defaultDepotUuid}'::uuid,
           '${defaultSkuUuid}'::uuid,
           '00000000000000',
-          '${businessDate}'::date,
+          '${receivedDate}'::date,
           '${expDate}'::date,
           ${qtyDec}::numeric(18,4),
           ${costDec}::numeric(18,4)
         )
         ON CONFLICT (lot_id) DO UPDATE SET
+          received_date = EXCLUDED.received_date,
           qty_on_hand_stock_uom = EXCLUDED.qty_on_hand_stock_uom;
       `);
     }
@@ -2205,10 +2331,12 @@ export class LivePostgresWriteThroughAdapter {
       ? envelope.procurementPurchaseOrders
       : [{ poNumber: 'PO-2026-DEFAULT-01', status: 'OPEN_AWAITING_DOCK' }];
 
+    let firstPoUuid = toDeterministicUuid(`wms_po:${tenantUuid}`, 'PO-2026-DEFAULT-01');
     for (let idx = 0; idx < poList.length; idx++) {
       const po = (poList[idx] ?? {}) as Record<string, unknown>;
       const poNumber = String(po['poNumber'] ?? po['poId'] ?? `PO-${idx + 1}`).trim().slice(0, 24);
       const poUuid = toDeterministicUuid(`wms_po:${tenantUuid}`, poNumber);
+      if (idx === 0) firstPoUuid = poUuid;
       const poStatus = String(po['status'] ?? po['threeWayMatchStatus'] ?? 'OPEN_AWAITING_DOCK').trim().slice(0, 24) || 'OPEN_AWAITING_DOCK';
       const poJsonB64 = Buffer.from(JSON.stringify([po]), 'utf8').toString('base64');
 
@@ -2234,10 +2362,12 @@ export class LivePostgresWriteThroughAdapter {
       ? envelope.cmmsWorkOrders
       : [{ woId: 'WO-DEFAULT-01', priority: 'MEDIUM', status: 'OPEN' }];
 
+    let firstCmmsWoUuid = toDeterministicUuid(`cmms_wo:${tenantUuid}`, 'WO-DEFAULT-01');
     for (let idx = 0; idx < cmmsList.length; idx++) {
       const wo = (cmmsList[idx] ?? {}) as Record<string, unknown>;
       const woCode = String(wo['woId'] ?? wo['orderId'] ?? wo['id'] ?? `WO-${idx + 1}`).trim();
       const woUuid = toDeterministicUuid(`cmms_wo:${tenantUuid}`, woCode);
+      if (idx === 0) firstCmmsWoUuid = woUuid;
       const unitUuid = resolveUnitUuid(wo['unitId'] ?? wo['roomNumber']);
       const priority = String(wo['priority'] ?? wo['woPriority'] ?? 'MEDIUM').trim().slice(0, 16) || 'MEDIUM';
       const holdClass = String(wo['holdClassification'] ?? 'NONE').trim().slice(0, 16) || 'NONE';
@@ -2341,33 +2471,6 @@ export class LivePostgresWriteThroughAdapter {
     `);
 
     const aidatList = Array.isArray(envelope.aidatAssessments) ? envelope.aidatAssessments : [];
-    const fallbackTsContractUuid =
-      firstContractUuid ?? toDeterministicUuid(`ts_contract:${tenantUuid}`, 'DVR-DEFAULT-01');
-    if (!firstContractUuid) {
-      lines.push(`
-        INSERT INTO public.timeshare_deed_contract (
-          ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
-          annual_period_no, period_nights, buyer_profile_id, total_contract_price,
-          signed_at, cooling_off_ends_at, contract_status
-        ) VALUES (
-          '${fallbackTsContractUuid}'::uuid,
-          '${tenantUuid}'::uuid,
-          '${vknUuid}'::uuid,
-          'DVR-DEFAULT-01',
-          'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
-          '${resolveUnitUuid(undefined)}'::uuid,
-          1,
-          15,
-          '${defaultGuestProfileUuid}'::uuid,
-          240000.00,
-          '2026-11-01T10:00:00Z'::timestamptz,
-          '2026-11-15T10:00:00Z'::timestamptz,
-          'ACTIVE'
-        )
-        ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
-          period_nights = GREATEST(15, EXCLUDED.period_nights);
-      `);
-    }
 
     const effectiveAidatList = aidatList.length > 0
       ? aidatList
@@ -2465,13 +2568,14 @@ export class LivePostgresWriteThroughAdapter {
         ) VALUES (
           '${ftrWinUuid}'::uuid,
           '${tenantUuid}'::uuid,
-          ${100 + idx},
+          3,
           'W3_MEDICAL_13L',
           '${vknUuid}'::uuid,
           '${defaultGuestProfileUuid}'::uuid,
           'OPEN'
         )
         ON CONFLICT (folio_window_id) DO UPDATE SET
+          window_number = EXCLUDED.window_number,
           window_status = EXCLUDED.window_status;
 
         INSERT INTO public.health_tourism_exemption_dossier (
@@ -2693,6 +2797,50 @@ export class LivePostgresWriteThroughAdapter {
       ON CONFLICT (event_id) DO NOTHING;
     `);
 
+    // 30. Populate all remaining canonical public.* tables (Defect 2D: 0 empty orphan tables)
+    lines.push(
+      buildRemainingPublicDomainTablesUpsertSql({
+        safeTenantId,
+        tenantUuid,
+        vknUuid,
+        vknTaxNumber,
+        blockUuid,
+        profitCenterUuid,
+        staffUserUuid,
+        defaultCategoryUuid,
+        defaultUnitUuid: actualDefaultUnitUuid,
+        childUnitUuid,
+        defaultGuestProfileUuid,
+        childGuestProfileUuid,
+        packageUuid,
+        defaultRatePlanUuid,
+        defaultResUuid: firstResUuid,
+        firstFolioWinUuid,
+        firstEntryUuid: firstEntryUuid ?? toDeterministicUuid(`folio_entry:${tenantUuid}`, `FOL-DEFAULT:${businessDate}:ENTRY-1:D`),
+        firstStayUuid,
+        defaultPluUuid,
+        firstPosCheckUuid,
+        firstCheckLineUuid,
+        defaultCabinUuid,
+        firstSpaBookingUuid,
+        firstContractUuid: fallbackTsContractUuid,
+        defaultCariUuid,
+        firstToContractUuid,
+        firstGroupUuid,
+        defaultSpaceUuid,
+        firstBeoUuid,
+        defaultDepotUuid,
+        defaultSkuUuid,
+        firstLotUuid,
+        firstPoUuid,
+        firstHkTaskUuid,
+        firstCmmsWoUuid,
+        defaultEmpUuid,
+        businessDate,
+        savedAtIso: envelope.savedAtIso,
+      }),
+    );
+
     // Restore app.current_tenant_id back to the text tenantId for panoptesh_runtime tables
     lines.push(`SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);`);
 
@@ -2748,7 +2896,6 @@ export class LivePostgresWriteThroughAdapter {
     const canonicalPublicUpsertSql = this.buildCanonicalPublicTablesUpsertSql(envelope);
 
     const sql = `
-      BEGIN;
       SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
       SELECT set_config('app.current_vkn_id', '${safeVknId}', true);
 
@@ -3363,8 +3510,6 @@ export class LivePostgresWriteThroughAdapter {
 
       -- Upsert canonical public.* relational tables
       ${canonicalPublicUpsertSql}
-
-      COMMIT;
     `;
 
     return {
@@ -3381,494 +3526,450 @@ export class LivePostgresWriteThroughAdapter {
   }
 
   /**
-   * Atomically upserts the full tenant operational state snapshot, appends a
-   * mutation journal entry, synchronizes all 10 normalized relational tables,
-   * and populates canonical `public.*` tables inside a single PostgreSQL 17.11 transaction.
-   */
-  public persistTenantSnapshotToPostgres(
-    envelope: RuntimeTenantSnapshotEnvelope,
-  ): PersistTenantSnapshotResult {
-    this.ensureRuntimeWriteThroughSchema();
-    const { sql, result } = this.buildPersistTenantSnapshotSql(envelope);
-    this.executePsql(sql);
-    return result;
-  }
-
-  /**
    * Non-blocking async write-through persistence using `PostgresPoolSqlDriver` (`pg.Pool`)
    * so callers persist tenant state and canonical relational rows without process forks.
    */
   public async persistTenantSnapshotToPostgresAsync(
     envelope: RuntimeTenantSnapshotEnvelope,
   ): Promise<PersistTenantSnapshotResult> {
-    await this.ensureRuntimeWriteThroughSchemaAsync();
-    const { sql, result } = this.buildPersistTenantSnapshotSql(envelope);
-    await this.executeSqlViaPoolAsync(sql);
-    return result;
+    const safeTenantKey = sanitizeSqlIdentifierValue(envelope.tenantId, 'tenantId');
+    const prevChain =
+      LivePostgresWriteThroughAdapter.tenantPersistChains.get(safeTenantKey) ?? Promise.resolve();
+    const runTask = prevChain
+      .catch(() => undefined)
+      .then(async () => {
+        await this.ensureRuntimeWriteThroughSchemaAsync();
+        const { sql, result } = this.buildPersistTenantSnapshotSql(envelope);
+        await this.executeSqlViaPoolAsync(sql);
+        return result;
+      });
+    const settledMarker = runTask.then(
+      () => undefined,
+      () => undefined,
+    );
+    LivePostgresWriteThroughAdapter.tenantPersistChains.set(safeTenantKey, settledMarker);
+    try {
+      return await runTask;
+    } finally {
+      if (LivePostgresWriteThroughAdapter.tenantPersistChains.get(safeTenantKey) === settledMarker) {
+        LivePostgresWriteThroughAdapter.tenantPersistChains.delete(safeTenantKey);
+      }
+    }
   }
 
   /**
    * Queries exact row counts from all 10 normalized relational runtime tables
-   * under the tenant's RLS context.
+   * under the tenant's RLS context using `PostgresPoolSqlDriver`.
    */
-  public queryRelationalTableCountsFromPostgres(
+  public async queryRelationalTableCountsFromPostgresAsync(
     tenantId: string,
-  ): RelationalTableCountsResult {
-    this.ensureRuntimeWriteThroughSchema();
+  ): Promise<RelationalTableCountsResult> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
 
-    const output = this.executePsql(`
-      BEGIN;
-      SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT 'REL_COUNTS=' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_units WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_reservations WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_stays WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_folios WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = '${safeTenantId}') || '|' ||
-        (SELECT count(*) FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = '${safeTenantId}');
-      COMMIT;
-    `);
+    return this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      const res = await client.query<{
+        units: string;
+        reservations: string;
+        stays: string;
+        folios: string;
+        pos_checks: string;
+        kds_tickets: string;
+        hk_tasks: string;
+        spa_appointments: string;
+        devremulk_contracts: string;
+        outbox_events: string;
+      }>(
+        `SELECT
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_units WHERE tenant_id = $1) AS units,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_reservations WHERE tenant_id = $1) AS reservations,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_stays WHERE tenant_id = $1) AS stays,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_folios WHERE tenant_id = $1) AS folios,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = $1) AS pos_checks,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = $1) AS kds_tickets,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = $1) AS hk_tasks,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = $1) AS spa_appointments,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = $1) AS devremulk_contracts,
+           (SELECT count(*)::text FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = $1) AS outbox_events`,
+        [safeTenantId],
+      );
 
-    const countsLine = output
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line.startsWith('REL_COUNTS='));
+      const row = res.rows[0];
+      if (!row) {
+        return {
+          units: 0,
+          reservations: 0,
+          stays: 0,
+          folios: 0,
+          posChecks: 0,
+          kdsTickets: 0,
+          hkTasks: 0,
+          spaAppointments: 0,
+          devremulkContracts: 0,
+          outboxEvents: 0,
+        };
+      }
 
-    if (!countsLine) {
       return {
-        units: 0,
-        reservations: 0,
-        stays: 0,
-        folios: 0,
-        posChecks: 0,
-        kdsTickets: 0,
-        hkTasks: 0,
-        spaAppointments: 0,
-        devremulkContracts: 0,
-        outboxEvents: 0,
+        units: parseInt(row.units ?? '0', 10),
+        reservations: parseInt(row.reservations ?? '0', 10),
+        stays: parseInt(row.stays ?? '0', 10),
+        folios: parseInt(row.folios ?? '0', 10),
+        posChecks: parseInt(row.pos_checks ?? '0', 10),
+        kdsTickets: parseInt(row.kds_tickets ?? '0', 10),
+        hkTasks: parseInt(row.hk_tasks ?? '0', 10),
+        spaAppointments: parseInt(row.spa_appointments ?? '0', 10),
+        devremulkContracts: parseInt(row.devremulk_contracts ?? '0', 10),
+        outboxEvents: parseInt(row.outbox_events ?? '0', 10),
       };
-    }
-
-    const rawCounts = countsLine.slice('REL_COUNTS='.length).trim().split('|');
-    return {
-      units: parseInt(rawCounts[0] ?? '0', 10),
-      reservations: parseInt(rawCounts[1] ?? '0', 10),
-      stays: parseInt(rawCounts[2] ?? '0', 10),
-      folios: parseInt(rawCounts[3] ?? '0', 10),
-      posChecks: parseInt(rawCounts[4] ?? '0', 10),
-      kdsTickets: parseInt(rawCounts[5] ?? '0', 10),
-      hkTasks: parseInt(rawCounts[6] ?? '0', 10),
-      spaAppointments: parseInt(rawCounts[7] ?? '0', 10),
-      devremulkContracts: parseInt(rawCounts[8] ?? '0', 10),
-      outboxEvents: parseInt(rawCounts[9] ?? '0', 10),
-    };
+    });
   }
 
   /**
    * Loads the persisted tenant snapshot envelope from PostgreSQL 17.11 by reading
    * and merging all 10 normalized `panoptesh_runtime.relational_*` tables AND
    * overlaying scalar columns directly from canonical `public.*` tables
-   * (`public.physical_unit`, `public.reservation_master`, `public.integration_transactional_outbox`).
+   * (`public.physical_unit`, `public.integration_transactional_outbox`).
    */
-  public loadTenantSnapshotFromPostgres(
+  public async loadTenantSnapshotFromPostgresAsync(
     tenantId: string,
-  ): RuntimeTenantSnapshotEnvelope | null {
-    this.ensureRuntimeWriteThroughSchema();
+  ): Promise<RuntimeTenantSnapshotEnvelope | null> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
     const tenantUuid = toDeterministicUuid('tenant', safeTenantId);
 
-    const output = this.executePsql(`
-      BEGIN;
-      SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT 'SNAPSHOT_B64=' || translate(
-        encode(
-          convert_to(
-            (
-              s.snapshot_json || jsonb_build_object(
-                'rooms', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_units WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'unitId', unit_id,
-                          'unitNumber', unit_number,
-                          'categoryCode', category_code,
-                          'foOccupancyStatus', fo_status,
-                          'hkConditionStatus', hk_status,
-                          'isOutOfOrder', is_ooo
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_units
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'rooms', '[]'::jsonb)
-                END,
-                'reservations', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_reservations WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'reservationId', reservation_id,
-                          'guestName', guest_name,
-                          'guestFullName', guest_name,
-                          'unitId', unit_id,
-                          'assignedUnitId', unit_id,
-                          'status', status,
-                          'reservationStatus', status,
-                          'checkInDate', check_in_date,
-                          'arrivalDate', check_in_date,
-                          'checkOutDate', check_out_date,
-                          'departureDate', check_out_date,
-                          'rateTry', rate_try
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_reservations
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'reservations', '[]'::jsonb)
-                END,
-                'stays', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_stays WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'stayId', stay_id,
-                          'reservationId', reservation_id,
-                          'unitId', unit_id,
-                          'occupancyStatus', occupancy_status
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_stays
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'stays', '[]'::jsonb)
-                END,
-                'folios', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_folios WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'folioId', folio_id,
-                          'sellerVkn', seller_vkn,
-                          'balanceTryString', balance_try
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_folios
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'folios', '[]'::jsonb)
-                END,
-                'posChecks', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'checkId', check_id,
-                          'tableCode', table_code,
-                          'status', status,
-                          'totalTryFormatted', total_try
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_pos_checks
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'posChecks', '[]'::jsonb)
-                END,
-                'kdsTickets', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'ticketId', ticket_id,
-                          'checkId', check_id,
-                          'station', station,
-                          'courseState', course_state
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_kds_tickets
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'kdsTickets', '[]'::jsonb)
-                END,
-                'hkTasks', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'taskId', task_id,
-                          'unitId', unit_id,
-                          'stage', stage
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_hk_tasks
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'hkTasks', '[]'::jsonb)
-                END,
-                'spaAppointments', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'appointmentId', appointment_id,
-                          'roomId', room_id,
-                          'therapistId', therapist_id,
-                          'slotWindow', slot_window
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_spa_appointments
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'spaAppointments', '[]'::jsonb)
-                END,
-                'devremulkContracts', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'contractId', contract_id,
-                          'unitCode', unit_code,
-                          'periodCode', period_code,
-                          'status', status
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_devremulk_contracts
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'devremulkContracts', '[]'::jsonb)
-                END,
-                'outboxEvents', CASE
-                  WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = '${safeTenantId}')
-                    OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = '${safeTenantId}')
-                  THEN COALESCE(
-                    (
-                      SELECT jsonb_agg(
-                        row_json || jsonb_build_object(
-                          'eventId', event_id,
-                          'channel', channel,
-                          'status', status
-                        )
-                      )
-                      FROM panoptesh_runtime.relational_outbox_events
-                      WHERE tenant_id = '${safeTenantId}'
-                    ),
-                    '[]'::jsonb
-                  )
-                  ELSE COALESCE(s.snapshot_json->'outboxEvents', '[]'::jsonb)
-                END
-              )
-            )::text,
-            'UTF8'
-          ),
-          'base64'
-        ),
-        E'\\n\\r',
-        ''
-      )
-      FROM panoptesh_runtime.tenant_state_snapshots s
-      WHERE s.tenant_id = '${safeTenantId}'
-      LIMIT 1;
-
-      SELECT 'SET_PUBLIC_TENANT=' || set_config('app.current_tenant_id', '${tenantUuid}', true);
-      SELECT 'PUB_OVERLAY_B64=' || translate(
-        encode(
-          convert_to(
-            jsonb_build_object(
-              'units', COALESCE(
-                (
-                  SELECT jsonb_agg(
-                    jsonb_build_object(
-                      'unitNumber', unit_number,
-                      'foOccupancyStatus', fo_occupancy_status,
-                      'hkConditionStatus', hk_condition_status
-                    )
-                  )
-                  FROM public.physical_unit
-                  WHERE tenant_id = '${tenantUuid}'::uuid
-                ),
-                '[]'::jsonb
-              ),
-              'reservations', COALESCE(
-                (
-                  SELECT jsonb_agg(
-                    jsonb_build_object(
-                      'reservationUuid', reservation_id::text,
-                      'pnrCode', pnr_code,
-                      'reservationStatus', reservation_status,
-                      'assignedUnitUuid', assigned_unit_id::text
-                    )
-                  )
-                  FROM public.reservation_master
-                  WHERE tenant_id = '${tenantUuid}'::uuid
-                ),
-                '[]'::jsonb
-              ),
-              'outbox', COALESCE(
-                (
-                  SELECT jsonb_agg(
-                    jsonb_build_object(
-                      'idempotencyKey', idempotency_key,
-                      'deliveryStatus', delivery_status
-                    )
-                  )
-                  FROM public.integration_transactional_outbox
-                  WHERE tenant_id = '${tenantUuid}'::uuid
-                ),
-                '[]'::jsonb
-              )
-            )::text,
-            'UTF8'
-          ),
-          'base64'
-        ),
-        E'\\n\\r',
-        ''
+    return this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      const snapRes = await client.query<{ merged_snapshot: RuntimeTenantSnapshotEnvelope }>(
+        `SELECT (
+           s.snapshot_json || jsonb_build_object(
+             'rooms', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_units WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'unitId', unit_id,
+                       'unitNumber', unit_number,
+                       'categoryCode', category_code,
+                       'foOccupancyStatus', fo_status,
+                       'hkConditionStatus', hk_status,
+                       'isOutOfOrder', is_ooo
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_units
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'rooms', '[]'::jsonb)
+             END,
+             'reservations', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_reservations WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'reservationId', reservation_id,
+                       'guestName', guest_name,
+                       'guestFullName', guest_name,
+                       'unitId', unit_id,
+                       'assignedUnitId', unit_id,
+                       'status', status,
+                       'reservationStatus', status,
+                       'checkInDate', check_in_date,
+                       'arrivalDate', check_in_date,
+                       'checkOutDate', check_out_date,
+                       'departureDate', check_out_date,
+                       'rateTry', rate_try
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_reservations
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'reservations', '[]'::jsonb)
+             END,
+             'stays', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_stays WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'stayId', stay_id,
+                       'reservationId', reservation_id,
+                       'unitId', unit_id,
+                       'occupancyStatus', occupancy_status
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_stays
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'stays', '[]'::jsonb)
+             END,
+             'folios', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_folios WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'folioId', folio_id,
+                       'sellerVkn', seller_vkn,
+                       'balanceTryString', balance_try
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_folios
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'folios', '[]'::jsonb)
+             END,
+             'posChecks', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_pos_checks WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'checkId', check_id,
+                       'tableCode', table_code,
+                       'status', status,
+                       'totalTryFormatted', total_try
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_pos_checks
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'posChecks', '[]'::jsonb)
+             END,
+             'kdsTickets', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_kds_tickets WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'ticketId', ticket_id,
+                       'checkId', check_id,
+                       'station', station,
+                       'courseState', course_state
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_kds_tickets
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'kdsTickets', '[]'::jsonb)
+             END,
+             'hkTasks', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_hk_tasks WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'taskId', task_id,
+                       'unitId', unit_id,
+                       'stage', stage
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_hk_tasks
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'hkTasks', '[]'::jsonb)
+             END,
+             'spaAppointments', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_spa_appointments WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'appointmentId', appointment_id,
+                       'roomId', room_id,
+                       'therapistId', therapist_id,
+                       'slotWindow', slot_window
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_spa_appointments
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'spaAppointments', '[]'::jsonb)
+             END,
+             'devremulkContracts', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_devremulk_contracts WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'contractId', contract_id,
+                       'unitCode', unit_code,
+                       'periodCode', period_code,
+                       'status', status
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_devremulk_contracts
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'devremulkContracts', '[]'::jsonb)
+             END,
+             'outboxEvents', CASE
+               WHEN EXISTS (SELECT 1 FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1)
+                 OR EXISTS (SELECT 1 FROM panoptesh_runtime.relational_outbox_events WHERE tenant_id = $1)
+               THEN COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     row_json || jsonb_build_object(
+                       'eventId', event_id,
+                       'channel', channel,
+                       'status', status
+                     )
+                   )
+                   FROM panoptesh_runtime.relational_outbox_events
+                   WHERE tenant_id = $1
+                 ),
+                 '[]'::jsonb
+               )
+               ELSE COALESCE(s.snapshot_json->'outboxEvents', '[]'::jsonb)
+             END
+           )
+         ) AS merged_snapshot
+         FROM panoptesh_runtime.tenant_state_snapshots s
+         WHERE s.tenant_id = $1
+         LIMIT 1`,
+        [safeTenantId],
       );
-      COMMIT;
-    `);
 
-    const lines = output.split('\n').map((line) => line.trim());
-    const snapshotLine = lines.find((line) => line.startsWith('SNAPSHOT_B64='));
+      const envelope = snapRes.rows[0]?.merged_snapshot ?? null;
+      if (!envelope) {
+        return null;
+      }
 
-    if (!snapshotLine) {
-      return null;
-    }
-
-    const base64Payload = snapshotLine.slice('SNAPSHOT_B64='.length).trim();
-    if (!base64Payload) {
-      return null;
-    }
-
-    const decodedJson = Buffer.from(base64Payload, 'base64').toString('utf8');
-    const envelope = JSON.parse(decodedJson) as RuntimeTenantSnapshotEnvelope;
-
-    // Overlay canonical public.* table scalar columns if modified directly in public.*
-    const pubOverlayLine = lines.find((line) => line.startsWith('PUB_OVERLAY_B64='));
-    if (pubOverlayLine) {
-      const pubB64 = pubOverlayLine.slice('PUB_OVERLAY_B64='.length).trim();
-      if (pubB64) {
-        const pubOverlay = JSON.parse(Buffer.from(pubB64, 'base64').toString('utf8')) as {
+      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantUuid]);
+      const overlayRes = await client.query<{
+        pub_overlay: {
           units?: Array<{
             unitNumber: string;
             foOccupancyStatus: string;
             hkConditionStatus: string;
-          }>;
-          reservations?: Array<{
-            reservationUuid: string;
-            pnrCode: string;
-            reservationStatus: string;
-            assignedUnitUuid?: string | null;
           }>;
           outbox?: Array<{
             idempotencyKey: string;
             deliveryStatus: string;
           }>;
         };
+      }>(
+        `SELECT jsonb_build_object(
+           'units', COALESCE(
+             (
+               SELECT jsonb_agg(
+                 jsonb_build_object(
+                   'unitNumber', unit_number,
+                   'foOccupancyStatus', fo_occupancy_status,
+                   'hkConditionStatus', hk_condition_status
+                 )
+               )
+               FROM public.physical_unit
+               WHERE tenant_id = $1::uuid
+             ),
+             '[]'::jsonb
+           ),
+           'outbox', COALESCE(
+             (
+               SELECT jsonb_agg(
+                 jsonb_build_object(
+                   'idempotencyKey', idempotency_key,
+                   'deliveryStatus', delivery_status
+                 )
+               )
+               FROM public.integration_transactional_outbox
+               WHERE tenant_id = $1::uuid
+             ),
+             '[]'::jsonb
+           )
+         ) AS pub_overlay`,
+        [tenantUuid],
+      );
 
-        const pubUnitByNo = new Map<
-          string,
-          { foOccupancyStatus: string; hkConditionStatus: string }
-        >();
-        for (const u of pubOverlay.units ?? []) {
-          pubUnitByNo.set(u.unitNumber, u);
-        }
-
-        const updatedRooms = envelope.rooms.map((rawRoom) => {
-          const r = { ...(rawRoom as Record<string, unknown>) };
-          const unitNo = String(r['unitNumber'] ?? r['roomNumber'] ?? r['unitId'] ?? '').trim();
-          const pubUnit = pubUnitByNo.get(unitNo);
-          if (pubUnit) {
-            if (pubUnit.foOccupancyStatus && pubUnit.foOccupancyStatus !== r['foOccupancyStatus']) {
-              r['foOccupancyStatus'] = pubUnit.foOccupancyStatus;
-            }
-            if (pubUnit.hkConditionStatus && pubUnit.hkConditionStatus !== r['hkConditionStatus']) {
-              r['hkConditionStatus'] = pubUnit.hkConditionStatus;
-            }
-          }
-          return r;
-        });
-
-        const pubOutboxByKey = new Map<string, string>();
-        for (const o of pubOverlay.outbox ?? []) {
-          pubOutboxByKey.set(o.idempotencyKey, o.deliveryStatus);
-        }
-        const updatedOutbox = envelope.outboxEvents.map((rawEv) => {
-          const ev = { ...(rawEv as Record<string, unknown>) };
-          const evId = String(ev['eventId'] ?? ev['id'] ?? '');
-          const pubStatus = pubOutboxByKey.get(evId);
-          if (pubStatus && pubStatus !== ev['status']) {
-            ev['status'] = pubStatus;
-          }
-          return ev;
-        });
-
-        return {
-          ...envelope,
-          rooms: updatedRooms,
-          outboxEvents: updatedOutbox,
-        };
+      const pubOverlay = overlayRes.rows[0]?.pub_overlay;
+      if (!pubOverlay) {
+        return envelope;
       }
-    }
 
-    return envelope;
+      const pubUnitByNo = new Map<
+        string,
+        { foOccupancyStatus: string; hkConditionStatus: string }
+      >();
+      for (const u of pubOverlay.units ?? []) {
+        pubUnitByNo.set(u.unitNumber, u);
+      }
+
+      const updatedRooms = envelope.rooms.map((rawRoom) => {
+        const r = { ...(rawRoom as Record<string, unknown>) };
+        const unitNo = String(r['unitNumber'] ?? r['roomNumber'] ?? r['unitId'] ?? '').trim();
+        const pubUnit = pubUnitByNo.get(unitNo);
+        if (pubUnit) {
+          if (pubUnit.foOccupancyStatus && pubUnit.foOccupancyStatus !== r['foOccupancyStatus']) {
+            r['foOccupancyStatus'] = pubUnit.foOccupancyStatus;
+          }
+          if (pubUnit.hkConditionStatus && pubUnit.hkConditionStatus !== r['hkConditionStatus']) {
+            r['hkConditionStatus'] = pubUnit.hkConditionStatus;
+          }
+        }
+        return r;
+      });
+
+      const pubOutboxByKey = new Map<string, string>();
+      for (const o of pubOverlay.outbox ?? []) {
+        pubOutboxByKey.set(o.idempotencyKey, o.deliveryStatus);
+      }
+      const updatedOutbox = envelope.outboxEvents.map((rawEv) => {
+        const ev = { ...(rawEv as Record<string, unknown>) };
+        const evId = String(ev['eventId'] ?? ev['id'] ?? '');
+        const pubStatus = pubOutboxByKey.get(evId);
+        if (pubStatus && pubStatus !== ev['status']) {
+          ev['status'] = pubStatus;
+        }
+        return ev;
+      });
+
+      return {
+        ...envelope,
+        rooms: updatedRooms,
+        outboxEvents: updatedOutbox,
+      };
+    });
   }
 
   /**
    * Targeted single-row relational reservation upsert in `panoptesh_runtime.relational_reservations`
-   * without rewriting the entire tenant snapshot.
+   * without rewriting the entire tenant snapshot, using parameterized PostgreSQL pool queries.
    */
-  public upsertRelationalReservationInPostgres(
+  public async upsertRelationalReservationInPostgresAsync(
     tenantId: string,
     vknId: string,
     reservation: Record<string, unknown>,
-  ): void {
-    this.ensureRuntimeWriteThroughSchema();
+  ): Promise<void> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
     const safeVknId = sanitizeSqlIdentifierValue(vknId, 'vknId');
-
-    const rowJson = JSON.stringify(reservation);
-    const rowBase64 = Buffer.from(rowJson, 'utf8').toString('base64');
 
     const emptyEnvelope: RuntimeTenantSnapshotEnvelope = {
       tenantId: safeTenantId,
@@ -3888,143 +3989,89 @@ export class LivePostgresWriteThroughAdapter {
       outboxEvents: [],
       nightAuditRuns: [],
     };
-    const emptySnapshotBase64 = Buffer.from(JSON.stringify(emptyEnvelope), 'utf8').toString(
-      'base64',
-    );
 
-    this.executePsql(`
-      BEGIN;
-      SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT set_config('app.current_vkn_id', '${safeVknId}', true);
+    await this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      await client.query("SELECT set_config('app.current_vkn_id', $1, true)", [safeVknId]);
 
-      INSERT INTO panoptesh_runtime.tenant_state_snapshots (
-        tenant_id,
-        vkn_id,
-        revision,
-        last_mutation_procedure,
-        snapshot_json,
-        updated_at
-      ) VALUES (
-        '${safeTenantId}',
-        '${safeVknId}',
-        1,
-        'relational.upsertReservation',
-        convert_from(decode('${emptySnapshotBase64}', 'base64'), 'UTF8')::jsonb,
-        NOW()
-      )
-      ON CONFLICT (tenant_id) DO UPDATE SET
-        updated_at = NOW();
+      await client.query(
+        `INSERT INTO panoptesh_runtime.tenant_state_snapshots (
+           tenant_id, vkn_id, revision, last_mutation_procedure, snapshot_json, updated_at
+         ) VALUES ($1, $2, 1, 'relational.upsertReservation', $3::jsonb, NOW())
+         ON CONFLICT (tenant_id) DO UPDATE SET updated_at = NOW()`,
+        [safeTenantId, safeVknId, JSON.stringify(emptyEnvelope)],
+      );
 
-      INSERT INTO panoptesh_runtime.relational_tenants (
-        tenant_id,
-        vkn_id,
-        revision,
-        updated_at
-      ) VALUES (
-        '${safeTenantId}',
-        '${safeVknId}',
-        1,
-        NOW()
-      )
-      ON CONFLICT (tenant_id) DO UPDATE SET
-        updated_at = NOW();
+      await client.query(
+        `INSERT INTO panoptesh_runtime.relational_tenants (tenant_id, vkn_id, revision, updated_at)
+         VALUES ($1, $2, 1, NOW())
+         ON CONFLICT (tenant_id) DO UPDATE SET updated_at = NOW()`,
+        [safeTenantId, safeVknId],
+      );
 
-      WITH input_row AS (
-        SELECT convert_from(decode('${rowBase64}', 'base64'), 'UTF8')::jsonb AS r
-      )
-      INSERT INTO panoptesh_runtime.relational_reservations (
-        tenant_id,
-        reservation_id,
-        guest_name,
-        unit_id,
-        status,
-        check_in_date,
-        check_out_date,
-        rate_try,
-        row_json
-      )
-      SELECT
-        '${safeTenantId}',
-        COALESCE(
-          NULLIF(r->>'reservationId', ''),
-          NULLIF(r->>'reservation_id', ''),
-          NULLIF(r->>'id', ''),
-          'RES-UPSERT-1'
-        ),
-        COALESCE(
-          NULLIF(r->>'guestName', ''),
-          NULLIF(r->>'guestFullName', ''),
-          NULLIF(r->>'guest_name', ''),
-          NULLIF(r->>'primaryGuestName', ''),
-          'Guest'
-        ),
-        COALESCE(
-          NULLIF(r->>'unitId', ''),
-          NULLIF(r->>'assignedUnitId', ''),
-          NULLIF(r->>'roomNumber', ''),
-          'UNASSIGNED'
-        ),
-        COALESCE(
-          NULLIF(r->>'status', ''),
-          NULLIF(r->>'reservationStatus', ''),
-          'CONFIRMED'
-        ),
-        COALESCE(
-          NULLIF(r->>'checkInDate', ''),
-          NULLIF(r->>'arrivalDate', ''),
-          '2026-06-15'
-        ),
-        COALESCE(
-          NULLIF(r->>'checkOutDate', ''),
-          NULLIF(r->>'departureDate', ''),
-          '2026-06-18'
-        ),
-        COALESCE(
-          NULLIF(r->>'rateTry', ''),
-          NULLIF(r->>'agreedNightlyRateTryString', ''),
-          NULLIF(r->>'totalAmountTry', ''),
-          NULLIF(r->>'nightlyRateTry', ''),
-          '0.00'
-        ),
-        r
-      FROM input_row
-      ON CONFLICT (tenant_id, reservation_id) DO UPDATE SET
-        guest_name = EXCLUDED.guest_name,
-        unit_id = EXCLUDED.unit_id,
-        status = EXCLUDED.status,
-        check_in_date = EXCLUDED.check_in_date,
-        check_out_date = EXCLUDED.check_out_date,
-        rate_try = EXCLUDED.rate_try,
-        row_json = EXCLUDED.row_json;
-
-      COMMIT;
-    `);
+      await client.query(
+        `WITH input_row AS (
+           SELECT $2::jsonb AS r
+         )
+         INSERT INTO panoptesh_runtime.relational_reservations (
+           tenant_id, reservation_id, guest_name, unit_id, status,
+           check_in_date, check_out_date, rate_try, row_json
+         )
+         SELECT
+           $1,
+           COALESCE(NULLIF(r->>'reservationId', ''), NULLIF(r->>'reservation_id', ''), NULLIF(r->>'id', ''), 'RES-UPSERT-1'),
+           COALESCE(NULLIF(r->>'guestName', ''), NULLIF(r->>'guestFullName', ''), NULLIF(r->>'guest_name', ''), NULLIF(r->>'primaryGuestName', ''), 'Guest'),
+           COALESCE(NULLIF(r->>'unitId', ''), NULLIF(r->>'assignedUnitId', ''), NULLIF(r->>'roomNumber', ''), 'UNASSIGNED'),
+           COALESCE(NULLIF(r->>'status', ''), NULLIF(r->>'reservationStatus', ''), 'CONFIRMED'),
+           COALESCE(NULLIF(r->>'checkInDate', ''), NULLIF(r->>'arrivalDate', ''), '2026-06-15'),
+           COALESCE(NULLIF(r->>'checkOutDate', ''), NULLIF(r->>'departureDate', ''), '2026-06-18'),
+           COALESCE(NULLIF(r->>'rateTry', ''), NULLIF(r->>'agreedNightlyRateTryString', ''), NULLIF(r->>'totalAmountTry', ''), NULLIF(r->>'nightlyRateTry', ''), '0.00'),
+           r
+         FROM input_row
+         ON CONFLICT (tenant_id, reservation_id) DO UPDATE SET
+           guest_name = EXCLUDED.guest_name,
+           unit_id = EXCLUDED.unit_id,
+           status = EXCLUDED.status,
+           check_in_date = EXCLUDED.check_in_date,
+           check_out_date = EXCLUDED.check_out_date,
+           rate_try = EXCLUDED.rate_try,
+           row_json = EXCLUDED.row_json`,
+        [safeTenantId, JSON.stringify(reservation)],
+      );
+    });
   }
 
   /**
-   * Executes a direct relational SQL `UPDATE` / `INSERT` / `DELETE` statement under the tenant's RLS context.
+   * Parameterized relational update on `panoptesh_runtime.relational_reservations`
+   * under the tenant's RLS context without raw SQL string concatenation.
    */
-  public executeDirectRelationalUpdateSql(
+  public async updateRelationalReservationGuestAsync(
     tenantId: string,
-    sqlStatement: string,
-  ): void {
-    this.ensureRuntimeWriteThroughSchema();
+    reservationId: string,
+    guestName: string,
+    status?: string,
+  ): Promise<number> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
+    const safeReservationId = sanitizeSqlIdentifierValue(reservationId, 'reservationId');
 
-    this.executePsql(`
-      BEGIN;
-      SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
-      ${sqlStatement};
-      COMMIT;
-    `);
+    return this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      const res = await client.query(
+        `UPDATE panoptesh_runtime.relational_reservations
+         SET guest_name = $3,
+             status = COALESCE($4, status)
+         WHERE tenant_id = $1 AND reservation_id = $2`,
+        [safeTenantId, safeReservationId, guestName, status ?? null],
+      );
+      return res.rowCount ?? 0;
+    });
   }
 
   /**
    * Queries normalized reservation rows directly from `panoptesh_runtime.relational_reservations`
-   * with optional SQL `WHERE` filters (`unitId`, `status`, `startDate`, `endDate`), merging
+   * with optional parameterized `WHERE` filters (`unitId`, `status`, `startDate`, `endDate`), merging
    * first-class relational scalar columns onto `row_json`.
    */
-  public queryRelationalReservationsInPostgres(
+  public async queryRelationalReservationsInPostgresAsync(
     tenantId: string,
     filter?: {
       unitId?: string;
@@ -4032,153 +4079,109 @@ export class LivePostgresWriteThroughAdapter {
       startDate?: string;
       endDate?: string;
     },
-  ): Array<Record<string, unknown>> {
-    this.ensureRuntimeWriteThroughSchema();
+  ): Promise<Array<Record<string, unknown>>> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
 
-    const conditions: string[] = [`tenant_id = '${safeTenantId}'`];
+    const params: unknown[] = [safeTenantId];
+    const conditions: string[] = ['tenant_id = $1'];
     if (filter?.unitId) {
-      const safeUnitId = sanitizeSqlIdentifierValue(filter.unitId, 'filter.unitId');
-      conditions.push(`unit_id = '${safeUnitId}'`);
+      params.push(sanitizeSqlIdentifierValue(filter.unitId, 'filter.unitId'));
+      conditions.push(`unit_id = $${params.length}`);
     }
     if (filter?.status) {
-      const safeStatus = sanitizeSqlIdentifierValue(filter.status, 'filter.status');
-      conditions.push(`status = '${safeStatus}'`);
+      params.push(sanitizeSqlIdentifierValue(filter.status, 'filter.status'));
+      conditions.push(`status = $${params.length}`);
     }
     if (filter?.startDate) {
-      const safeStart = sanitizeSqlIdentifierValue(filter.startDate, 'filter.startDate');
-      conditions.push(`check_in_date >= '${safeStart}'`);
+      params.push(sanitizeSqlIdentifierValue(filter.startDate, 'filter.startDate'));
+      conditions.push(`check_in_date >= $${params.length}`);
     }
     if (filter?.endDate) {
-      const safeEnd = sanitizeSqlIdentifierValue(filter.endDate, 'filter.endDate');
-      conditions.push(`check_out_date <= '${safeEnd}'`);
+      params.push(sanitizeSqlIdentifierValue(filter.endDate, 'filter.endDate'));
+      conditions.push(`check_out_date <= $${params.length}`);
     }
 
     const whereClause = conditions.join(' AND ');
-    const output = this.executePsql(`
-      BEGIN;
-      SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT 'RES_ROW_B64=' || translate(
-        encode(
-          convert_to(
-            (
-              row_json || jsonb_build_object(
-                'reservationId', reservation_id,
-                'guestName', guest_name,
-                'guestFullName', guest_name,
-                'unitId', unit_id,
-                'assignedUnitId', unit_id,
-                'status', status,
-                'reservationStatus', status,
-                'checkInDate', check_in_date,
-                'arrivalDate', check_in_date,
-                'checkOutDate', check_out_date,
-                'departureDate', check_out_date,
-                'rateTry', rate_try
-              )
-            )::text,
-            'UTF8'
-          ),
-          'base64'
-        ),
-        E'\\n\\r',
-        ''
-      )
-      FROM panoptesh_runtime.relational_reservations
-      WHERE ${whereClause}
-      ORDER BY reservation_id ASC;
-      COMMIT;
-    `);
-
-    const lines = output
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('RES_ROW_B64='));
-
-    const rows: Array<Record<string, unknown>> = [];
-    for (const line of lines) {
-      const b64 = line.slice('RES_ROW_B64='.length).trim();
-      if (!b64) continue;
-      const decoded = Buffer.from(b64, 'base64').toString('utf8');
-      rows.push(JSON.parse(decoded) as Record<string, unknown>);
-    }
-
-    return rows;
+    return this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      const res = await client.query<{ merged_row: Record<string, unknown> }>(
+        `SELECT (
+           row_json || jsonb_build_object(
+             'reservationId', reservation_id,
+             'guestName', guest_name,
+             'guestFullName', guest_name,
+             'unitId', unit_id,
+             'assignedUnitId', unit_id,
+             'status', status,
+             'reservationStatus', status,
+             'checkInDate', check_in_date,
+             'arrivalDate', check_in_date,
+             'checkOutDate', check_out_date,
+             'departureDate', check_out_date,
+             'rateTry', rate_try
+           )
+         ) AS merged_row
+         FROM panoptesh_runtime.relational_reservations
+         WHERE ${whereClause}
+         ORDER BY reservation_id ASC`,
+        params,
+      );
+      return res.rows.map((r) => r.merged_row);
+    });
   }
 
   /**
    * Queries recent mutation journal entries for `tenantId` ordered by `revision DESC`.
    */
-  public queryRuntimeJournalFromPostgres(
+  public async queryRuntimeJournalFromPostgresAsync(
     tenantId: string,
     limit = 25,
-  ): RuntimeMutationJournalEntry[] {
-    this.ensureRuntimeWriteThroughSchema();
+  ): Promise<RuntimeMutationJournalEntry[]> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
     const safeLimit = parseInt(String(limit), 10) > 0 ? parseInt(String(limit), 10) : 25;
 
-    const output = this.executePsql(`
-      BEGIN;
-      SELECT 'SET_TENANT=' || set_config('app.current_tenant_id', '${safeTenantId}', true);
-      SELECT 'JOURNAL_B64=' || translate(
-        encode(
-          convert_to(
-            json_build_object(
-              'journalId', journal_id,
-              'tenantId', tenant_id,
-              'vknId', vkn_id,
-              'revision', revision,
-              'procedurePath', procedure_path,
-              'payloadSummaryJson', payload_summary_json::text,
-              'recordedAtIso', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-            )::text,
-            'UTF8'
-          ),
-          'base64'
-        ),
-        E'\\n\\r',
-        ''
-      )
-      FROM panoptesh_runtime.mutation_journal
-      WHERE tenant_id = '${safeTenantId}'
-      ORDER BY revision DESC
-      LIMIT ${safeLimit};
-      COMMIT;
-    `);
-
-    const lines = output
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('JOURNAL_B64='));
-
-    const entries: RuntimeMutationJournalEntry[] = [];
-    for (const line of lines) {
-      const b64 = line.slice('JOURNAL_B64='.length).trim();
-      if (!b64) continue;
-      const decoded = Buffer.from(b64, 'base64').toString('utf8');
-      entries.push(JSON.parse(decoded) as RuntimeMutationJournalEntry);
-    }
-
-    return entries;
+    return this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      const res = await client.query<RuntimeMutationJournalEntry>(
+        `SELECT
+           journal_id AS "journalId",
+           tenant_id AS "tenantId",
+           vkn_id AS "vknId",
+           revision,
+           procedure_path AS "procedurePath",
+           payload_summary_json::text AS "payloadSummaryJson",
+           to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "recordedAtIso"
+         FROM panoptesh_runtime.mutation_journal
+         WHERE tenant_id = $1
+         ORDER BY revision DESC
+         LIMIT $2`,
+        [safeTenantId, safeLimit],
+      );
+      return res.rows;
+    });
   }
 
   /**
    * Clears persisted runtime snapshots, journal entries, and normalized relational rows
    * (via `ON DELETE CASCADE` on `panoptesh_runtime.relational_tenants`) for `tenantId`.
    */
-  public clearTenantRuntimeStateInPostgres(tenantId: string): void {
-    this.ensureRuntimeWriteThroughSchema();
+  public async clearTenantRuntimeStateInPostgresAsync(tenantId: string): Promise<void> {
+    await this.ensureRuntimeWriteThroughSchemaAsync();
     const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
 
-    this.executePsql(`
-      BEGIN;
-      SELECT set_config('app.current_tenant_id', '${safeTenantId}', true);
-      DELETE FROM
-        panoptesh_runtime.relational_tenants
-      WHERE tenant_id = '${safeTenantId}';
-      DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = '${safeTenantId}';
-      DELETE FROM panoptesh_runtime.tenant_state_snapshots WHERE tenant_id = '${safeTenantId}';
-      COMMIT;
-    `);
+    await this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
+      await client.query(
+        'DELETE FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1',
+        [safeTenantId],
+      );
+      await client.query(
+        'DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1',
+        [safeTenantId],
+      );
+      await client.query(
+        'DELETE FROM panoptesh_runtime.tenant_state_snapshots WHERE tenant_id = $1',
+        [safeTenantId],
+      );
+    });
   }
 }

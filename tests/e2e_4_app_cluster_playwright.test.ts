@@ -101,8 +101,8 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
   beforeAll(async () => {
     resetAllLiveRouterState();
     const pgBootstrap = new LivePostgresWriteThroughAdapter();
-    pgBootstrap.clearTenantRuntimeStateInPostgres('default-tenant');
-    pgBootstrap.clearTenantRuntimeStateInPostgres('TENANT_NARVEN_01');
+    await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('default-tenant');
+    await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('TENANT_NARVEN_01');
 
     // 1. Resolve centralized Chromium executable
     resolvedChromiumPath = resolveCentralChromiumExecutable();
@@ -1210,7 +1210,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(flushRes.body.persisted).toBe(true);
 
     const pgAdapter = new LivePostgresWriteThroughAdapter();
-    const relationalCounts = pgAdapter.queryRelationalTableCountsFromPostgres('default-tenant');
+    const relationalCounts = await pgAdapter.queryRelationalTableCountsFromPostgresAsync('default-tenant');
 
     expect(relationalCounts.units).toBeGreaterThan(0);
     expect(relationalCounts.reservations).toBeGreaterThan(0);
@@ -1289,16 +1289,18 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     if (livePostgresEnabled) {
       const pgAdapter = new LivePostgresWriteThroughAdapter();
 
-      pgAdapter.executeDirectRelationalUpdateSql(
+      await pgAdapter.updateRelationalReservationGuestAsync(
         'default-tenant',
-        "UPDATE panoptesh_runtime.relational_reservations SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)' WHERE tenant_id = 'default-tenant' AND reservation_id = 'RES-NRV-ARRIVAL-01'",
+        'RES-NRV-ARRIVAL-01',
+        'Prof. Dr. İrem Çelik (Relational SQL Verified)',
       );
-      pgAdapter.executeDirectRelationalUpdateSql(
+      await pgAdapter.updateRelationalReservationGuestAsync(
         'TENANT_NARVEN_01',
-        "UPDATE panoptesh_runtime.relational_reservations SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)' WHERE tenant_id = 'TENANT_NARVEN_01' AND reservation_id = 'RES-NRV-ARRIVAL-01'",
+        'RES-NRV-ARRIVAL-01',
+        'Prof. Dr. İrem Çelik (Relational SQL Verified)',
       );
 
-      const snapDefault = pgAdapter.loadTenantSnapshotFromPostgres('default-tenant');
+      const snapDefault = await pgAdapter.loadTenantSnapshotFromPostgresAsync('default-tenant');
       const snapResDefault = snapDefault?.reservations.find(
         (r) => (r as Record<string, unknown>)['reservationId'] === 'RES-NRV-ARRIVAL-01',
       ) as Record<string, unknown> | undefined;
@@ -1306,7 +1308,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
         'Prof. Dr. İrem Çelik (Relational SQL Verified)',
       );
 
-      const snapNarven = pgAdapter.loadTenantSnapshotFromPostgres('TENANT_NARVEN_01');
+      const snapNarven = await pgAdapter.loadTenantSnapshotFromPostgresAsync('TENANT_NARVEN_01');
       const snapResNarven = snapNarven?.reservations.find(
         (r) => (r as Record<string, unknown>)['reservationId'] === 'RES-NRV-ARRIVAL-01',
       ) as Record<string, unknown> | undefined;

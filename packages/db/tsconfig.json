@@ -4,10 +4,10 @@
     "outDir": "./dist",
     "rootDir": "./src",
     "paths": {
-      "@panoptesh/kernel": ["../kernel/src/index.ts"],
-      "@panoptesh/kernel/*": ["../kernel/src/*"],
-      "@panoptesh/contracts": ["../contracts/src/index.ts"],
-      "@panoptesh/contracts/*": ["../contracts/src/*"]
+      "@panoptesh/kernel": ["../kernel/dist/index.d.ts"],
+      "@panoptesh/kernel/*": ["../kernel/dist/*"],
+      "@panoptesh/contracts": ["../contracts/dist/index.d.ts"],
+      "@panoptesh/contracts/*": ["../contracts/dist/*"]
     }
   },
   "include": ["src/**/*"],

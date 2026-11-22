@@ -1,4 +1,4 @@
-import { Decimal, Money } from '@panoptesh/kernel';
+import { Decimal, Money, resolveStatutoryKonaklamaTaxRate } from '@panoptesh/kernel';
 
 // =============================================================================
 // Types and Constants for Logo Tiger / Netsis / Bordro Plus REST API Connector
@@ -323,7 +323,7 @@ export function pushSalesInvoiceWithKonaklamaTax(
 ): PushSalesInvoiceResult {
   const docNumber = normalizePanopteshDocNumber(input.invoiceId);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode);
-  const kvRate = input.statutoryKvRateDecimal ?? new Decimal('0.02');
+  const kvRate = input.statutoryKvRateDecimal ?? resolveStatutoryKonaklamaTaxRate(input.invoiceDate);
   const kdvRate = input.statutoryKdvRateDecimal ?? new Decimal('0.10');
 
   // Exact kuruş computation:

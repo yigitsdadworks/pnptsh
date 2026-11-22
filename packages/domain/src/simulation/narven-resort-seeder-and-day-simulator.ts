@@ -121,8 +121,10 @@ export class Complete32ReportFamiliesEngine {
     return views;
   }
 
-  static verifyAll(): VerificationReportFamiliesResult {
-    return verifyAll32ReportFamiliesAnd142Views();
+  static verifyAll(
+    hydratedSnapshot: LiveResortReportDataSource,
+  ): VerificationReportFamiliesResult {
+    return verifyAll32ReportFamiliesAnd142Views(hydratedSnapshot);
   }
 
   executeReportFamily(
@@ -144,8 +146,10 @@ export class Complete32ReportFamiliesEngine {
     return Complete32ReportFamiliesEngine.executeAll142Views(filter);
   }
 
-  verifyAll(): VerificationReportFamiliesResult {
-    return Complete32ReportFamiliesEngine.verifyAll();
+  verifyAll(
+    hydratedSnapshot: LiveResortReportDataSource,
+  ): VerificationReportFamiliesResult {
+    return Complete32ReportFamiliesEngine.verifyAll(hydratedSnapshot);
   }
 }
 
@@ -1340,8 +1344,7 @@ export class Narven24HourOperationalSimulator {
       {
         earlyBirdDiscountPercent: new Decimal('0.15'),
         campaignDiscountPercent: new Decimal('0.10'),
-        kvRateOverride: new Decimal('0.02'), // Statutory 2% Konaklama Vergisi on net base
-        kdvRate: new Decimal('0.10'), // Statutory 10% KDV on net base (excluding 2% KV)
+        kdvRate: new Decimal('0.10'), // Statutory 10% KDV on net base (excluding statutory KV)
       },
     );
 
@@ -1353,7 +1356,6 @@ export class Narven24HourOperationalSimulator {
         (c) => c.supplementMoney,
       ),
       stayDate: businessDateBeforeRoll,
-      kvRateOverride: new Decimal('0.02'),
       kdvRate: new Decimal('0.10'),
     });
 
@@ -1368,7 +1370,7 @@ export class Narven24HourOperationalSimulator {
       phaseCode: 'PHASE_2_LOCKOFF_AND_WATERFALL',
       title: 'Lock-Off Parent/Child Split & 8-Step Turkish Hospitality Tax Waterfall',
       status: 'COMPLETED',
-      summary: `Locked parent suite 101 (${parentRoom101BlockReason}) when child 102 is occupied; computed 8-step waterfall (Net: ${waterfall.step5NetAccommodationBase.format()}, 2% KV: ${waterfall.step6KonaklamaVergisi.format()}, 10% KDV: ${waterfall.step7Kdv.format()}, Gross: ${waterfall.step8GrossFolioTotal.format()}).`,
+      summary: `Locked parent suite 101 (${parentRoom101BlockReason}) when child 102 is occupied; computed 8-step waterfall (Net: ${waterfall.step5NetAccommodationBase.format()}, ${waterfall.step6KvRate.times(100).toFixed(0)}% KV: ${waterfall.step6KonaklamaVergisi.format()}, 10% KDV: ${waterfall.step7Kdv.format()}, Gross: ${waterfall.step8GrossFolioTotal.format()}).`,
       metrics: {
         isParentRoom101Locked,
         parentRoom101BlockReason,
@@ -1651,7 +1653,6 @@ export class Narven24HourOperationalSimulator {
         baseContractRate: Money.from(occUnit.baseNightlyRateTry, 'TRY'),
         earlyBirdDiscountPercent: new Decimal('0.10'),
         stayDate: businessDateBeforeRoll,
-        kvRateOverride: new Decimal('0.02'),
         kdvRate: new Decimal('0.10'),
       });
       const netMinor = unitWaterfall.step5NetAccommodationBase.toKurus();
@@ -1795,6 +1796,14 @@ export class Narven24HourOperationalSimulator {
       undistributedOperatingExpensesTry: undistributedExpensesMoney,
       totalFolioDebitTry: totalDebitMoney,
       totalFolioCreditTry: totalCreditMoney,
+      budgetOccupancyPct: '75.00%',
+      budgetAdrTry: '4500.00',
+      budgetTotalRevenueTry: totalNetRevenueMoney,
+      budgetGopTry: departmentalProfitMoney.subtract(undistributedExpensesMoney),
+      stlyOccupancyPct: '70.00%',
+      stlyAdrTry: '4200.00',
+      stlyTotalRevenueTry: totalNetRevenueMoney,
+      stlyGopTry: departmentalProfitMoney.subtract(undistributedExpensesMoney),
       kbsPendingCount: 0,
       kbsSubmittedCount: kbsNotificationsStaged.length,
       openPosChecksCount: 0,
@@ -1809,6 +1818,32 @@ export class Narven24HourOperationalSimulator {
       electricityKwh: 1480,
       waterLiters: 32500,
       geothermalMwh: 9.4,
+      historicalDailyRows: [
+        {
+          dateIso: businessDateBeforeRoll,
+          availableRooms: dataset.seededUnitCount - 2,
+          soldRooms: occupiedRoomsPostedCount,
+          netRoomRevenueTry: netRoomRevenueMoney.amount.toFixed(2),
+          totalNetRevenueTry: totalNetRevenueMoney.amount.toFixed(2),
+        },
+      ],
+      forecastHorizonRows: [
+        {
+          horizonWindow: '+1..+30 Days (Short Term)',
+          forecastAvailableRooms: (dataset.seededUnitCount - 2) * 30,
+          otbRooms: occupiedRoomsPostedCount * 20,
+          expectedRevenueTry: netRoomRevenueMoney.multiply(20).amount.toFixed(2),
+        },
+      ],
+      segmentMixRows: [
+        {
+          segmentName: 'DIRECT_WEB',
+          channelCategory: 'DIRECT',
+          soldRoomNights: occupiedRoomsPostedCount,
+          netRevenueTry: netRoomRevenueMoney.amount.toFixed(2),
+        },
+      ],
+      auditTrailRows: [],
     };
 
     const reportFilter: ReportExecutionFilterInput = {

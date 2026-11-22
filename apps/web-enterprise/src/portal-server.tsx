@@ -3387,10 +3387,17 @@ export function createPanopteshPortalServer(
           checkInObj['guestName'] ?? payload['guestName'] ?? 'Prof. Dr. İrem Çelik',
         );
         const unitNumber = String(
-          checkInObj['unitNumber'] ?? payload['unitNumber'] ?? 'Thermal Suite 402',
+          checkInObj['unitNumber'] ??
+            payload['unitNumber'] ??
+            checkInObj['roomNumber'] ??
+            payload['roomNumber'] ??
+            'Thermal Suite 402',
         );
         const bleKeyTokenId = String(
-          checkInObj['bleKeyTokenId'] ?? payload['bleKeyTokenId'] ?? `BLE-KALE-${reservationId}`,
+          checkInObj['bleKeyTokenId'] ??
+            payload['bleKeyTokenId'] ??
+            payload['bleKeyToken'] ??
+            `BLE-KALE-${reservationId}`,
         );
 
         const existingRes = resortDb.reservations.get(reservationId);

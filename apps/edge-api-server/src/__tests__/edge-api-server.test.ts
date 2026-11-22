@@ -30,7 +30,10 @@ import {
   captureGodView1mSnapshotAsync,
   decompressGodViewWidgetPayloads,
   scrubGodViewTimeMachine,
+  recordSnapshotToPostgresAsync,
+  replayMinuteFromPostgresAsync,
   executeGodViewEntityAction,
+  executeGodViewEntityActionAsync,
   WAN_PARTITION_AMBER_BADGE,
 } from '../godview/godview-flight-recorder.js';
 import { ActorContext } from '@panoptesh/kernel';
@@ -731,6 +734,92 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       );
       expect(auditRows.rows.length).toBe(1);
       expect(auditRows.rows[0]?.screen_code).toBe('EXEC-01B');
+
+      // Defect 3D: fact_godview_state_1m, mv_godview_property_15m_rollup, replayMinuteFromPostgresAsync & action persistence
+      const replayRes = await replayMinuteFromPostgresAsync(driver, '2026-11-21T12:01:00.000Z', {
+        tenantId,
+      });
+      expect(replayRes.found).toBe(true);
+      expect((replayRes.widgets?.['W03'] as Record<string, unknown>)?.['loopTempC']).toBe(61.5);
+
+      const rollupRows = await driver.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM panoptesh_runtime.mv_godview_property_15m_rollup WHERE tenant_id = $1`,
+        [tenantId],
+      );
+      expect(Number(rollupRows.rows[0]?.cnt ?? '0')).toBeGreaterThanOrEqual(1);
+
+      // Verify ReplacingMergeTree LSN ordering in PostgreSQL directly
+      await recordSnapshotToPostgresAsync(driver, {
+        ...captured.snapshot,
+        cdcLsnVersion: 9999n,
+        wanPartitionActive: 1,
+      });
+      const updatedReplay = await replayMinuteFromPostgresAsync(
+        driver,
+        '2026-11-21T12:01:00.000Z',
+        { tenantId },
+      );
+      expect(updatedReplay.wanPartitionActive).toBe(true);
+
+      const mentionPg = await executeGodViewEntityActionAsync(
+        {
+          actionType: 'COLLABORATION_MENTION',
+          payload: {
+            entityType: 'ROOM',
+            entityId: '101',
+            authorActorId: 'sys_operator',
+            targetActorId: 'hk_sup',
+            comment: '@HK Verify linen supply on 101',
+            frozenGodviewTs: '2026-11-21T12:01:00.000Z',
+          },
+        },
+        { driver, tenantId },
+      );
+      expect(mentionPg.persistedToPostgres).toBe(true);
+
+      const woPg = await executeGodViewEntityActionAsync(
+        {
+          actionType: 'WORK_ORDER_DISPATCH',
+          payload: {
+            entityType: 'ROOM',
+            entityId: '101',
+            roomNumber: '101',
+            faultCode: 'VALVE_DRIFT',
+            priority: 'P1_EMERGENCY',
+            dispatchedBy: 'sys_operator',
+          },
+        },
+        { driver, tenantId },
+      );
+      expect(woPg.persistedToPostgres).toBe(true);
+
+      const dofPg = await executeGodViewEntityActionAsync(
+        {
+          actionType: 'FORMAL_DOF_CAPA',
+          payload: {
+            entityType: 'RISER',
+            entityId: 'RISER-A1',
+            departmentNo: 13,
+            rootCauseCategory: 'THERMAL_DELTA_P',
+            initialFindings: 'Delta-P drift observed during peak soak',
+            initiatorActorId: 'sys_operator',
+          },
+        },
+        { driver, tenantId },
+      );
+      expect(dofPg.persistedToPostgres).toBe(true);
+
+      const actionDbCounts = await driver.withTenantTransaction(tenantUuid, async (client) =>
+        client.query<{ tbl: string; cnt: string }>(
+          `SELECT 'entity_collaboration_mention' AS tbl, COUNT(*)::text AS cnt FROM public.entity_collaboration_mention WHERE tenant_id = $1::uuid AND comment_id = $2::uuid
+           UNION ALL SELECT 'cmms_engineering_work_order', COUNT(*)::text FROM public.cmms_engineering_work_order WHERE tenant_id = $1::uuid AND wo_id = $3::uuid
+           UNION ALL SELECT 'quality_dof_capa_case', COUNT(*)::text FROM public.quality_dof_capa_case WHERE tenant_id = $1::uuid AND dof_id = $4::uuid`,
+          [tenantUuid, mentionPg.persistedRecordUuid, woPg.persistedRecordUuid, dofPg.persistedRecordUuid],
+        ),
+      );
+      for (const r of actionDbCounts.rows) {
+        expect(Number(r.cnt), `Expected 1 persisted PG row in ${r.tbl}`).toBe(1);
+      }
     });
   });
 

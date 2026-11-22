@@ -634,7 +634,9 @@ export type OutboxTopic =
   | 'JANDARMA_KBS'
   | 'LOGO_ERP'
   | 'OTA_ARI'
-  | 'UETDS_SHUTTLE';
+  | 'UETDS_SHUTTLE'
+  | 'IYS_CONSENT'
+  | 'LAW_5651_TSA';
 
 export type TransactionalOutboxStatus =
   | 'PENDING'
@@ -656,12 +658,12 @@ export interface OutboxEnvelope {
 }
 
 export interface EnqueueOutboxInput {
-  outboxId?: string;
+  outboxId?: string | undefined;
   tenantId: string;
   topic: OutboxTopic;
   payload: Record<string, unknown>;
-  maxAttempts?: number;
-  nowMs?: number;
+  maxAttempts?: number | undefined;
+  nowMs?: number | undefined;
 }
 
 export interface ProcessBatchResult {
@@ -726,11 +728,31 @@ export class TransactionalOutboxWorker {
     if (!this.driver) return;
     const tenantUuid = toOutboxUuid('tenant', env.tenantId);
     const outboxUuid = toOutboxUuid(`outbox:${tenantUuid}`, env.outboxId);
+    const vknTax = (this.defaultSellerVknId ?? '9990001111').replace(/[^0-9A-Za-z]/g, '').slice(0, 11) || '9990001111';
     const sellerVknUuid = this.defaultSellerVknId
-      ? toOutboxUuid(`vkn:${tenantUuid}`, this.defaultSellerVknId)
+      ? toOutboxUuid(`vkn:${tenantUuid}`, vknTax)
       : null;
+    const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
 
     await this.driver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO public.resort_tenant_campus (
+           tenant_id, campus_code, campus_name, current_business_date, default_currency
+         ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, 'TRY')
+         ON CONFLICT DO NOTHING`,
+        [tenantUuid, campusCode, `Panoptes Campus (${env.tenantId})`],
+      );
+
+      if (sellerVknUuid) {
+        await client.query(
+          `INSERT INTO public.legal_entity_vkn (
+             vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr
+           ) VALUES ($1::uuid, $2::uuid, $3, 'Narven Otelcilik A.S.', 'Bolu Vergi Dairesi', 'HOTEL_OPERATOR', 1, 1)
+           ON CONFLICT DO NOTHING`,
+          [sellerVknUuid, tenantUuid, vknTax],
+        );
+      }
+
       await client.query(
         `INSERT INTO public.integration_transactional_outbox (
            outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -764,13 +786,7 @@ export class TransactionalOutboxWorker {
   /**
    * Enqueues a new integration event into the transactional outbox table.
    */
-  public enqueue(
-    envelope: Omit<OutboxEnvelope, 'status' | 'attemptCount' | 'nextAttemptAtMs'> & {
-      maxAttempts?: number;
-      nowMs?: number;
-      outboxId?: string;
-    },
-  ): OutboxEnvelope {
+  public enqueue(envelope: EnqueueOutboxInput): OutboxEnvelope {
     const outboxId = envelope.outboxId ?? crypto.randomUUID();
     const now = envelope.nowMs ?? Date.now();
 
@@ -794,13 +810,7 @@ export class TransactionalOutboxWorker {
     return storedEnvelope;
   }
 
-  public async enqueueAsync(
-    envelope: Omit<OutboxEnvelope, 'status' | 'attemptCount' | 'nextAttemptAtMs'> & {
-      maxAttempts?: number;
-      nowMs?: number;
-      outboxId?: string;
-    },
-  ): Promise<OutboxEnvelope> {
+  public async enqueueAsync(envelope: EnqueueOutboxInput): Promise<OutboxEnvelope> {
     const stored = this.enqueue(envelope);
     await this.flushPendingDbWrites();
     return stored;

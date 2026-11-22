@@ -213,22 +213,27 @@ describe('packages/ui (High-Density Hospitality UI View-Models & Command Jumper)
         kdvPercent: 10,
       });
 
-      const totals = folioVm.computeWindowTotals(1);
+      // Verify 8-step waterfall breakdown using statutory date-resolved Konaklama Vergisi:
+      // On 2026-11-12 (Presidential Decree 11263: 2026-05-01..2026-12-31), KV is 1% on 6000 = 60.00 TRY
+      const totals = folioVm.computeWindowTotals(1, '2026-11-12');
 
       expect(totals.windowId).toBe(1);
       expect(totals.sellerVkn).toBe('VKN_HOTEL_OPCO_01');
       expect(totals.itemCount).toBe(2);
       expect(totals.grossTotal.amount.toString()).toBe('6000');
 
-      // Verify 8-step waterfall breakdown
       expect(totals.waterfallResult.step1BaseRate.amount.toString()).toBe('6000');
       expect(totals.waterfallResult.step5NetAccommodationBase.amount.toString()).toBe('6000');
-      // 2% Konaklama Vergisi on 6000 = 120.00 TRY
-      expect(totals.waterfallResult.step6KonaklamaVergisi.amount.toString()).toBe('120');
+      expect(totals.waterfallResult.step6KonaklamaVergisi.amount.toString()).toBe('60');
       // 10% KDV on 6000 = 600.00 TRY
       expect(totals.waterfallResult.step7Kdv.amount.toString()).toBe('600');
-      // Step 8: Gross Total = 6000 + 120 + 600 = 6720.00 TRY
-      expect(totals.waterfallResult.step8GrossFolioTotal.amount.toString()).toBe('6720');
+      // Step 8: Gross Total = 6000 + 60 + 600 = 6660.00 TRY
+      expect(totals.waterfallResult.step8GrossFolioTotal.amount.toString()).toBe('6660');
+
+      // Outside Presidential Decree 11263 window (2027-01-15), statutory KV reverts to 2% = 120.00 TRY
+      const totals2027 = folioVm.computeWindowTotals(1, '2027-01-15');
+      expect(totals2027.waterfallResult.step6KonaklamaVergisi.amount.toString()).toBe('120');
+      expect(totals2027.waterfallResult.step8GrossFolioTotal.amount.toString()).toBe('6720');
 
       // Test zero-residual lump discount allocation across charges
       const discountShares = folioVm.allocateLumpDiscountAcrossCharges(

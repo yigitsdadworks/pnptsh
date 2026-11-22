@@ -12,6 +12,10 @@
 import pg from 'pg';
 import type { DatabaseQueryClient } from './read-replica.js';
 
+export interface TenantTransactionOptions {
+  readonly isolationLevel?: 'REPEATABLE READ READ ONLY' | 'READ COMMITTED' | undefined;
+}
+
 export interface SqlQueryDriver extends DatabaseQueryClient {
   query<T = unknown>(
     sql: string,
@@ -21,6 +25,7 @@ export interface SqlQueryDriver extends DatabaseQueryClient {
     tenantUuid: string,
     fn: (client: DatabaseQueryClient) => Promise<R>,
     allowedVknIds?: readonly string[],
+    options?: TenantTransactionOptions,
   ): Promise<R>;
 }
 
@@ -91,10 +96,11 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
       process.env['DATABASE_URL'] ??
       undefined;
 
+    const defaultPoolMax = Number(process.env['PANOPTESH_PG_POOL_MAX'] ?? 6);
     const poolConfig: pg.PoolConfig = connectionString
       ? {
           connectionString,
-          max: options.max ?? 20,
+          max: options.max ?? defaultPoolMax,
           idleTimeoutMillis: options.idleTimeoutMillis ?? 15000,
           allowExitOnIdle: true,
         }
@@ -104,7 +110,7 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
           database: options.database ?? process.env['PGDATABASE'] ?? 'panoptesh_test',
           user: options.user ?? process.env['PGUSER'] ?? undefined,
           password: options.password ?? process.env['PGPASSWORD'] ?? undefined,
-          max: options.max ?? 20,
+          max: options.max ?? defaultPoolMax,
           idleTimeoutMillis: options.idleTimeoutMillis ?? 15000,
           allowExitOnIdle: true,
         };
@@ -139,10 +145,9 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     }
   }
 
-  public async withTenantTransaction<R>(
-    tenantUuid: string,
+  public async withTransaction<R>(
     fn: (client: DatabaseQueryClient) => Promise<R>,
-    allowedVknIds?: readonly string[],
+    options?: TenantTransactionOptions,
   ): Promise<R> {
     const client = await this.pool.connect();
     let destroyClient = false;
@@ -160,15 +165,11 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     };
 
     try {
-      await client.query('BEGIN');
-      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [
-        tenantUuid,
-      ]);
-      if (allowedVknIds !== undefined) {
-        await client.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
-          allowedVknIds.join(','),
-        ]);
-      }
+      const beginSql =
+        options?.isolationLevel === 'REPEATABLE READ READ ONLY'
+          ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+          : 'BEGIN';
+      await client.query(beginSql);
       const outcome = await fn(txClient);
       await client.query('COMMIT');
       return outcome;
@@ -182,6 +183,25 @@ export class PostgresPoolSqlDriver implements SqlQueryDriver, DatabaseQueryClien
     } finally {
       client.release(destroyClient || undefined);
     }
+  }
+
+  public async withTenantTransaction<R>(
+    tenantUuid: string,
+    fn: (client: DatabaseQueryClient) => Promise<R>,
+    allowedVknIds?: readonly string[],
+    options?: TenantTransactionOptions,
+  ): Promise<R> {
+    return this.withTransaction(async (txClient) => {
+      await txClient.query("SELECT set_config('app.current_tenant_id', $1, true)", [
+        tenantUuid,
+      ]);
+      if (allowedVknIds !== undefined) {
+        await txClient.query("SELECT set_config('app.allowed_vkn_ids', $1, true)", [
+          allowedVknIds.join(','),
+        ]);
+      }
+      return fn(txClient);
+    }, options);
   }
 
   public async close(): Promise<void> {

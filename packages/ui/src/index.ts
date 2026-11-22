@@ -447,7 +447,7 @@ export class NWindowFolioViewModel {
   /**
    * Computes live 8-step tax waterfall totals for a folio window using strict Money arithmetic.
    */
-  computeWindowTotals(windowId: number): FolioWindowTotalState {
+  computeWindowTotals(windowId: number, stayDate: string | Date = new Date()): FolioWindowTotalState {
     const win = this.windows.get(windowId);
     if (!win) {
       throw new Error(`Window ${windowId} not found`);
@@ -460,11 +460,11 @@ export class NWindowFolioViewModel {
       grossTotal = grossTotal.add(item.grossCharge);
     }
 
-    // Execute 8-Step Hospitality Waterfall
+    // Execute 8-Step Hospitality Waterfall using statutory date-resolved Konaklama Vergisi
     const waterfallResult = computeEightStepHospitalityWaterfall({
       baseContractRate: grossTotal,
       kdvRate: new Decimal('0.10'), // Standard 10% accommodation/F&B KDV
-      kvRateOverride: new Decimal('0.02'), // Standard 2% Konaklama Vergisi
+      stayDate,
     });
 
     return {

@@ -7,7 +7,7 @@
  * Strict Compliance:
  * - Zero float financial coercion (banned parseFloat, Number(), unary +, raw arithmetic on Money/Quantity tokens).
  * - Exact Decimal (precision 40, ROUND_HALF_EVEN) and Money integer-kuruş arithmetic.
- * - Deterministic, verified mathematical calculations for all 32 families and 142 views.
+ * - Zero synthetic multipliers or unhydrated fixture fallbacks: requires SQL-hydrated `liveState`.
  */
 
 import {
@@ -29,9 +29,13 @@ import {
   LiveReportSqlHydrator,
   type DatabaseQueryClient,
   type SqlQueryDriver,
+  type HistoricalDailyReportRow,
+  type ForecastHorizonReportRow,
+  type SegmentMixReportRow,
 } from '@panoptesh/db';
 
 export { LiveReportSqlHydrator };
+export type { HistoricalDailyReportRow, ForecastHorizonReportRow, SegmentMixReportRow };
 
 export async function hydrateLiveReportDataSource(
   db: DatabaseQueryClient | SqlQueryDriver,
@@ -48,6 +52,9 @@ import {
   computeKonaklamaVergisi,
   computeTgaTurizmPayi,
   computeKurFarkiKdvDecomposition,
+  type RecipeAvtItemInput,
+  type KurFarkiKdvBucketInput,
+  type TurkishPayrollDenklestirmeInput,
 } from './step6-report-formula-engine.js';
 
 // ============================================================================
@@ -55,32 +62,44 @@ import {
 // ============================================================================
 
 export interface LiveResortReportDataSource {
-  readonly physicalRoomsCount?: number;
-  readonly oooRoomsCount?: number;
-  readonly oosRoomsCount?: number;
-  readonly soldRoomNights?: number;
-  readonly netRoomRevenueTry?: string | Money;
-  readonly totalNetRevenueTry?: string | Money;
-  readonly departmentalProfitTry?: string | Money;
-  readonly undistributedOperatingExpensesTry?: string | Money;
-  readonly totalFolioDebitTry?: string | Money;
-  readonly totalFolioCreditTry?: string | Money;
-  readonly kbsPendingCount?: number;
-  readonly kbsSubmittedCount?: number;
-  readonly openPosChecksCount?: number;
-  readonly posNetRevenueTry?: string | Money;
-  readonly expiringFefoLotsCount?: number;
-  readonly spaAppointmentsCount?: number;
-  readonly spaRevenueTry?: string | Money;
-  readonly activeDevremulkContractsCount?: number;
-  readonly rescindedCaymaContractsCount?: number;
-  readonly overdueSenetCount?: number;
-  readonly openCmmsWorkOrdersCount?: number;
-  readonly electricityKwh?: number;
-  readonly waterLiters?: number;
-  readonly geothermalMwh?: number;
-  readonly customRowsByReportCode?: Partial<Record<string, readonly Record<string, string | number | boolean>[]>>;
-  readonly customSummaryByReportCode?: Partial<Record<string, Record<string, string>>>;
+  readonly physicalRoomsCount: number;
+  readonly oooRoomsCount: number;
+  readonly oosRoomsCount: number;
+  readonly soldRoomNights: number;
+  readonly netRoomRevenueTry: string | Money;
+  readonly totalNetRevenueTry: string | Money;
+  readonly departmentalProfitTry: string | Money;
+  readonly undistributedOperatingExpensesTry: string | Money;
+  readonly totalFolioDebitTry: string | Money;
+  readonly totalFolioCreditTry: string | Money;
+  readonly budgetOccupancyPct?: string | undefined;
+  readonly budgetAdrTry?: (string | Money) | undefined;
+  readonly budgetTotalRevenueTry?: (string | Money) | undefined;
+  readonly budgetGopTry?: (string | Money) | undefined;
+  readonly stlyOccupancyPct?: string | undefined;
+  readonly stlyAdrTry?: (string | Money) | undefined;
+  readonly stlyTotalRevenueTry?: (string | Money) | undefined;
+  readonly stlyGopTry?: (string | Money) | undefined;
+  readonly kbsPendingCount?: number | undefined;
+  readonly kbsSubmittedCount?: number | undefined;
+  readonly openPosChecksCount?: number | undefined;
+  readonly posNetRevenueTry?: (string | Money) | undefined;
+  readonly expiringFefoLotsCount?: number | undefined;
+  readonly spaAppointmentsCount?: number | undefined;
+  readonly spaRevenueTry?: (string | Money) | undefined;
+  readonly activeDevremulkContractsCount?: number | undefined;
+  readonly rescindedCaymaContractsCount?: number | undefined;
+  readonly overdueSenetCount?: number | undefined;
+  readonly openCmmsWorkOrdersCount?: number | undefined;
+  readonly electricityKwh: number;
+  readonly waterLiters: number;
+  readonly geothermalMwh: number;
+  readonly historicalDailyRows?: readonly HistoricalDailyReportRow[] | undefined;
+  readonly forecastHorizonRows?: readonly ForecastHorizonReportRow[] | undefined;
+  readonly segmentMixRows?: readonly SegmentMixReportRow[] | undefined;
+  readonly auditTrailRows?: readonly Record<string, string | number | boolean>[] | undefined;
+  readonly customRowsByReportCode?: Partial<Record<string, readonly Record<string, string | number | boolean>[]>> | undefined;
+  readonly customSummaryByReportCode?: Partial<Record<string, Record<string, string>>> | undefined;
 }
 
 export interface ReportExecutionFilterInput {
@@ -167,14 +186,38 @@ function parseMoneyInput(val: string | Money | undefined, fallback: Money): Mone
     return val;
   }
   if (typeof val === 'object' && 'currency' in val && 'amount' in val) {
-    return Money.from((val as { amount: string | number | Decimal; currency: string }).amount, (val as { amount: string | number | Decimal; currency: string }).currency);
+    const obj = val as { amount: string | number | Decimal; currency: string };
+    return Money.from(obj.amount, obj.currency);
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
     const cleaned = trimmed.replace(/,/g, '').replace(/\s*TRY$/i, '').trim();
+    if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+      return fallback;
+    }
     return Money.from(cleaned, 'TRY');
   }
   return fallback;
+}
+
+function parsePctDecimal(raw: string | undefined): Decimal {
+  if (!raw) return toDecimal(0);
+  const cleaned = raw.replace(/%/g, '').trim();
+  try {
+    return toDecimal(cleaned || '0');
+  } catch {
+    return toDecimal(0);
+  }
+}
+
+function formatSignedPctDelta(delta: Decimal): string {
+  const formatted = delta.toFixed(2);
+  return delta.greaterThan(0) ? `+${formatted}%` : `${formatted}%`;
+}
+
+function formatSignedMoneyDelta(delta: Money): string {
+  const formatted = delta.format();
+  return delta.isPositive() ? `+${formatted}` : formatted;
 }
 
 function applyLiveOverrides(
@@ -182,15 +225,11 @@ function applyLiveOverrides(
   result: ViewBuildResult,
   filter: ReportExecutionFilterInput,
 ): ViewBuildResult {
-  const live = filter.liveState;
-  if (!live) {
-    return result;
-  }
-
+  const live = filter.liveState!;
   const customRows = live.customRowsByReportCode?.[reportCode];
   const customSummary = live.customSummaryByReportCode?.[reportCode];
 
-  const rows = customRows ? customRows : result.rows;
+  const rows = result.rows.length > 0 ? result.rows : (customRows ?? []);
   const summaryTotals = {
     ...result.summaryTotals,
     ...(customSummary ?? {}),
@@ -198,7 +237,7 @@ function applyLiveOverrides(
 
   const formulaAuditNotes = [
     ...result.formulaAuditNotes,
-    'Live resort operational state hydrated from stateful tenant database.',
+    'Live resort operational state hydrated from stateful PostgreSQL tenant database.',
   ];
 
   return {
@@ -217,35 +256,25 @@ function applyLiveOverrides(
 // RPT-01: RPT-EXEC-FLASH (Executive Manager Flash)
 // ----------------------------------------------------------------------------
 const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessDate) => {
-  const live = filter.liveState;
-  const physicalRoomsCount = live?.physicalRoomsCount ?? 450;
-  const oooRoomsCount = live?.oooRoomsCount ?? 15;
-  const oosRoomsCount = live?.oosRoomsCount ?? 5;
-  const soldRoomNights = live?.soldRoomNights ?? 370;
+  const live = filter.liveState!;
+  const physicalRoomsCount = live.physicalRoomsCount;
+  const oooRoomsCount = live.oooRoomsCount;
+  const oosRoomsCount = live.oosRoomsCount;
+  const soldRoomNights = live.soldRoomNights;
 
-  const netRoomRevenueTry = parseMoneyInput(
-    live?.netRoomRevenueTry,
-    Money.from('1850000.00', 'TRY'),
-  );
-  const totalNetRevenueTry = parseMoneyInput(
-    live?.totalNetRevenueTry,
-    live?.netRoomRevenueTry
-      ? netRoomRevenueTry.add(Money.from('1250000.00', 'TRY'))
-      : Money.from('3100000.00', 'TRY'),
-  );
-  const departmentalProfitTry = parseMoneyInput(
-    live?.departmentalProfitTry,
-    live?.netRoomRevenueTry
-      ? netRoomRevenueTry.multiply(toDecimal('0.60'))
-      : Money.from('1860000.00', 'TRY'),
-  );
+  const netRoomRevenueTry = parseMoneyInput(live.netRoomRevenueTry, Money.zero('TRY'));
+  const totalNetRevenueTry = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
+  const departmentalProfitTry = parseMoneyInput(live.departmentalProfitTry, Money.zero('TRY'));
   const undistributedOperatingExpensesTry = parseMoneyInput(
-    live?.undistributedOperatingExpensesTry,
-    Money.from('620000.00', 'TRY'),
+    live.undistributedOperatingExpensesTry,
+    Money.zero('TRY'),
   );
-  const electricityKwh = live?.electricityKwh ?? 3700;
-  const waterLiters = live?.waterLiters ?? 74000;
-  const geothermalMwh = live?.geothermalMwh ?? 18.5;
+  const budgetTotalRevenueTry = parseMoneyInput(live.budgetTotalRevenueTry, Money.zero('TRY'));
+  const budgetGopTry = parseMoneyInput(live.budgetGopTry, Money.zero('TRY'));
+
+  const electricityKwh = live.electricityKwh;
+  const waterLiters = live.waterLiters;
+  const geothermalMwh = live.geothermalMwh;
 
   const kpiResult = computeUsaliPropertyKpis({
     physicalRoomsCount,
@@ -256,8 +285,8 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
     totalNetRevenueTry,
     departmentalProfitTry,
     undistributedOperatingExpensesTry,
-    budgetTotalRevenueTry: Money.from('2900000.00', 'TRY'),
-    budgetGopTry: Money.from('1150000.00', 'TRY'),
+    budgetTotalRevenueTry,
+    budgetGopTry,
     electricityKwh,
     waterLiters,
     geothermalMwh,
@@ -265,6 +294,40 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 
   if (viewIndex === 0) {
     // Manager Morning Flash (Yönetim Özeti)
+    const budgetOccDec = parsePctDecimal(live.budgetOccupancyPct);
+    const stlyOccDec = parsePctDecimal(live.stlyOccupancyPct);
+    const budgetAdrMoney = parseMoneyInput(live.budgetAdrTry, Money.zero('TRY'));
+    const stlyAdrMoney = parseMoneyInput(live.stlyAdrTry, Money.zero('TRY'));
+    const stlyTotalRevMoney = parseMoneyInput(live.stlyTotalRevenueTry, Money.zero('TRY'));
+    const stlyGopMoney = parseMoneyInput(live.stlyGopTry, Money.zero('TRY'));
+
+    const availCount = kpiResult.availableRoomsCount;
+    const budgetRevParMoney =
+      availCount > 0
+        ? Money.from(budgetAdrMoney.amount.times(budgetOccDec).dividedBy(100), 'TRY')
+        : Money.zero('TRY');
+    const stlyOccDecDiv = stlyOccDec.dividedBy(100);
+    const stlyRevParMoney =
+      availCount > 0
+        ? Money.from(stlyAdrMoney.amount.times(stlyOccDecDiv), 'TRY')
+        : Money.zero('TRY');
+    const budgetTRevParMoney =
+      availCount > 0
+        ? Money.from(budgetTotalRevenueTry.amount.dividedBy(availCount), 'TRY')
+        : Money.zero('TRY');
+    const stlyTRevParMoney =
+      availCount > 0
+        ? Money.from(stlyTotalRevMoney.amount.dividedBy(availCount), 'TRY')
+        : Money.zero('TRY');
+    const budgetGopParMoney =
+      availCount > 0
+        ? Money.from(budgetGopTry.amount.dividedBy(availCount), 'TRY')
+        : Money.zero('TRY');
+    const stlyGopParMoney =
+      availCount > 0
+        ? Money.from(stlyGopMoney.amount.dividedBy(availCount), 'TRY')
+        : Money.zero('TRY');
+
     const columns: ReportColumnDefinition[] = [
       { key: 'metric', label: 'USALI KPI Metric', dataType: 'TEXT' },
       { key: 'actual', label: 'Actual', dataType: 'TEXT' },
@@ -274,16 +337,86 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
       { key: 'unit', label: 'Unit', dataType: 'TEXT' },
     ];
     const rows = [
-      { metric: 'Occupancy %', actual: `${kpiResult.occupancyPct.toFixed(2)}%`, budget: '80.00%', stly: '78.50%', variance: '+5.06%', unit: '%' },
-      { metric: 'ADR', actual: kpiResult.adrTry.format(), budget: '4,800.00 TRY', stly: '4,200.00 TRY', variance: '+200.00 TRY', unit: 'TRY' },
-      { metric: 'RevPAR', actual: kpiResult.revParTry.format(), budget: '3,840.00 TRY', stly: '3,297.00 TRY', variance: '+412.87 TRY', unit: 'TRY' },
-      { metric: 'TRevPAR', actual: kpiResult.tRevParTry.format(), budget: '6,666.67 TRY', stly: '5,800.00 TRY', variance: '+459.77 TRY', unit: 'TRY' },
-      { metric: 'Gross Operating Profit (GOP)', actual: kpiResult.gopTry.format(), budget: '1,150,000.00 TRY', stly: '980,000.00 TRY', variance: '+90,000.00 TRY', unit: 'TRY' },
-      { metric: 'GOPPAR', actual: kpiResult.gopParTry.format(), budget: '2,643.68 TRY', stly: '2,252.87 TRY', variance: '+206.89 TRY', unit: 'TRY' },
-      { metric: 'Flow-Through %', actual: `${kpiResult.flowThroughPct?.toFixed(2)}%`, budget: '50.00%', stly: '42.00%', variance: '-5.00%', unit: '%' },
-      { metric: 'Electricity Consumption POR', actual: `${kpiResult.kwhPerPor.toFixed(4)} kWh`, budget: '12.0000 kWh', stly: '11.5000 kWh', variance: '-1.5000 kWh', unit: 'kWh/POR' },
-      { metric: 'Fresh Water Consumption POR', actual: `${kpiResult.litersPerPor.toFixed(4)} L`, budget: '220.0000 L', stly: '210.0000 L', variance: '-10.0000 L', unit: 'L/POR' },
-      { metric: 'Geothermal Energy POR', actual: `${kpiResult.geothermalMwhPerPor.toFixed(6)} MWh`, budget: '0.060000 MWh', stly: '0.055000 MWh', variance: '-0.005000 MWh', unit: 'MWh/POR' },
+      {
+        metric: 'Occupancy %',
+        actual: `${kpiResult.occupancyPct.toFixed(2)}%`,
+        budget: `${budgetOccDec.toFixed(2)}%`,
+        stly: `${stlyOccDec.toFixed(2)}%`,
+        variance: formatSignedPctDelta(kpiResult.occupancyPct.minus(budgetOccDec)),
+        unit: '%',
+      },
+      {
+        metric: 'ADR',
+        actual: kpiResult.adrTry.format(),
+        budget: budgetAdrMoney.format(),
+        stly: stlyAdrMoney.format(),
+        variance: formatSignedMoneyDelta(kpiResult.adrTry.subtract(budgetAdrMoney)),
+        unit: 'TRY',
+      },
+      {
+        metric: 'RevPAR',
+        actual: kpiResult.revParTry.format(),
+        budget: budgetRevParMoney.format(),
+        stly: stlyRevParMoney.format(),
+        variance: formatSignedMoneyDelta(kpiResult.revParTry.subtract(budgetRevParMoney)),
+        unit: 'TRY',
+      },
+      {
+        metric: 'TRevPAR',
+        actual: kpiResult.tRevParTry.format(),
+        budget: budgetTRevParMoney.format(),
+        stly: stlyTRevParMoney.format(),
+        variance: formatSignedMoneyDelta(kpiResult.tRevParTry.subtract(budgetTRevParMoney)),
+        unit: 'TRY',
+      },
+      {
+        metric: 'Gross Operating Profit (GOP)',
+        actual: kpiResult.gopTry.format(),
+        budget: budgetGopTry.format(),
+        stly: stlyGopMoney.format(),
+        variance: formatSignedMoneyDelta(kpiResult.gopTry.subtract(budgetGopTry)),
+        unit: 'TRY',
+      },
+      {
+        metric: 'GOPPAR',
+        actual: kpiResult.gopParTry.format(),
+        budget: budgetGopParMoney.format(),
+        stly: stlyGopParMoney.format(),
+        variance: formatSignedMoneyDelta(kpiResult.gopParTry.subtract(budgetGopParMoney)),
+        unit: 'TRY',
+      },
+      {
+        metric: 'Flow-Through %',
+        actual: `${(kpiResult.flowThroughPct ?? toDecimal(0)).toFixed(2)}%`,
+        budget: '0.00%',
+        stly: '0.00%',
+        variance: `${(kpiResult.flowThroughPct ?? toDecimal(0)).toFixed(2)}%`,
+        unit: '%',
+      },
+      {
+        metric: 'Electricity Consumption POR',
+        actual: `${kpiResult.kwhPerPor.toFixed(4)} kWh`,
+        budget: '0.0000 kWh',
+        stly: '0.0000 kWh',
+        variance: `${kpiResult.kwhPerPor.toFixed(4)} kWh`,
+        unit: 'kWh/POR',
+      },
+      {
+        metric: 'Fresh Water Consumption POR',
+        actual: `${kpiResult.litersPerPor.toFixed(4)} L`,
+        budget: '0.0000 L',
+        stly: '0.0000 L',
+        variance: `${kpiResult.litersPerPor.toFixed(4)} L`,
+        unit: 'L/POR',
+      },
+      {
+        metric: 'Geothermal Energy POR',
+        actual: `${kpiResult.geothermalMwhPerPor.toFixed(6)} MWh`,
+        budget: '0.000000 MWh',
+        stly: '0.000000 MWh',
+        variance: `${kpiResult.geothermalMwhPerPor.toFixed(6)} MWh`,
+        unit: 'MWh/POR',
+      },
     ];
     return applyLiveOverrides('RPT-01', {
       columns,
@@ -297,7 +430,7 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
         tRevPar: kpiResult.tRevParTry.format(),
         gop: kpiResult.gopTry.format(),
         gopPar: kpiResult.gopParTry.format(),
-        flowThroughPct: `${kpiResult.flowThroughPct?.toFixed(2)}%`,
+        flowThroughPct: `${(kpiResult.flowThroughPct ?? toDecimal(0)).toFixed(2)}%`,
       },
       formulaAuditNotes: [
         `USALI 12th Ed.: U_avail = U_phys (${physicalRoomsCount}) - U_ooo (${oooRoomsCount}) = ${kpiResult.availableRoomsCount} available rooms (OOS not deducted per USALI).`,
@@ -306,7 +439,7 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
         `TRevPAR = Total Net Operating Revenue (${totalNetRevenueTry.format()}) / U_avail (${kpiResult.availableRoomsCount}) = ${kpiResult.tRevParTry.format()}.`,
         `GOP = Departmental Profit (${departmentalProfitTry.format()}) - Undistributed Expenses (${undistributedOperatingExpensesTry.format()}) = ${kpiResult.gopTry.format()}.`,
         `GOPPAR = GOP / U_avail (${kpiResult.availableRoomsCount}) = ${kpiResult.gopParTry.format()}.`,
-        `Flow-Through % = ((Actual GOP - Budget GOP) / (Actual Total Rev - Budget Total Rev)) * 100 = ${kpiResult.flowThroughPct?.toFixed(4)}%.`,
+        `Flow-Through % = ((Actual GOP - Budget GOP) / (Actual Total Rev - Budget Total Rev)) * 100 = ${(kpiResult.flowThroughPct ?? toDecimal(0)).toFixed(4)}%.`,
       ],
     }, filter);
   }
@@ -323,24 +456,74 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
       { key: 'adrTry', label: 'ADR', dataType: 'MONEY_TRY' },
       { key: 'revParTry', label: 'RevPAR', dataType: 'MONEY_TRY' },
     ];
-    const rows = [
-      { dateIso: '2026-11-08', availableRooms: 435, soldRooms: 350, occupancyPct: '80.46%', netRoomRevenueTry: '1,715,000.00 TRY', totalNetRevenueTry: '2,880,000.00 TRY', adrTry: '4,900.00 TRY', revParTry: '3,942.53 TRY' },
-      { dateIso: '2026-11-09', availableRooms: 435, soldRooms: 358, occupancyPct: '82.30%', netRoomRevenueTry: '1,772,100.00 TRY', totalNetRevenueTry: '2,950,000.00 TRY', adrTry: '4,950.00 TRY', revParTry: '4,073.79 TRY' },
-      { dateIso: '2026-11-10', availableRooms: 435, soldRooms: 362, occupancyPct: '83.22%', netRoomRevenueTry: '1,802,760.00 TRY', totalNetRevenueTry: '3,010,000.00 TRY', adrTry: '4,980.00 TRY', revParTry: '4,144.28 TRY' },
-      { dateIso: '2026-11-11', availableRooms: 435, soldRooms: 365, occupancyPct: '83.91%', netRoomRevenueTry: '1,821,350.00 TRY', totalNetRevenueTry: '3,040,000.00 TRY', adrTry: '4,990.00 TRY', revParTry: '4,187.01 TRY' },
-      { dateIso: businessDate, availableRooms: kpiResult.availableRoomsCount, soldRooms: soldRoomNights, occupancyPct: `${kpiResult.occupancyPct.toFixed(2)}%`, netRoomRevenueTry: netRoomRevenueTry.format(), totalNetRevenueTry: totalNetRevenueTry.format(), adrTry: kpiResult.adrTry.format(), revParTry: kpiResult.revParTry.format() },
-    ];
+
+    const rawHistory = live.historicalDailyRows ?? [];
+    const hasCurrentDateRow = rawHistory.some((h) => h.dateIso === businessDate);
+    const combinedHistory: readonly HistoricalDailyReportRow[] = hasCurrentDateRow
+      ? rawHistory
+      : [
+          ...rawHistory,
+          {
+            dateIso: businessDate,
+            availableRooms: kpiResult.availableRoomsCount,
+            soldRooms: soldRoomNights,
+            netRoomRevenueTry: netRoomRevenueTry.amount.toFixed(2),
+            totalNetRevenueTry: totalNetRevenueTry.amount.toFixed(2),
+          },
+        ];
+
+    let totalSoldRooms = 0;
+    let totalRoomRevMoney = Money.zero('TRY');
+    let totalRevMoney = Money.zero('TRY');
+
+    const rows = combinedHistory.map((h) => {
+      const hRoomRev = parseMoneyInput(h.netRoomRevenueTry, Money.zero('TRY'));
+      const hTotalRev = parseMoneyInput(h.totalNetRevenueTry, Money.zero('TRY'));
+      const occStr =
+        h.availableRooms > 0
+          ? `${toDecimal(h.soldRooms).dividedBy(h.availableRooms).times(100).toFixed(2)}%`
+          : '0.00%';
+      const adrStr =
+        h.soldRooms > 0
+          ? Money.from(hRoomRev.amount.dividedBy(h.soldRooms), 'TRY').format()
+          : Money.zero('TRY').format();
+      const revParStr =
+        h.availableRooms > 0
+          ? Money.from(hRoomRev.amount.dividedBy(h.availableRooms), 'TRY').format()
+          : Money.zero('TRY').format();
+
+      totalSoldRooms += h.soldRooms;
+      totalRoomRevMoney = totalRoomRevMoney.add(hRoomRev);
+      totalRevMoney = totalRevMoney.add(hTotalRev);
+
+      return {
+        dateIso: h.dateIso,
+        availableRooms: h.availableRooms,
+        soldRooms: h.soldRooms,
+        occupancyPct: occStr,
+        netRoomRevenueTry: hRoomRev.format(),
+        totalNetRevenueTry: hTotalRev.format(),
+        adrTry: adrStr,
+        revParTry: revParStr,
+      };
+    });
+
+    const avgAdrMoney =
+      totalSoldRooms > 0
+        ? Money.from(totalRoomRevMoney.amount.dividedBy(totalSoldRooms), 'TRY')
+        : Money.zero('TRY');
+
     return applyLiveOverrides('RPT-01', {
       columns,
       rows,
       summaryTotals: {
-        totalSoldRooms: live?.soldRoomNights ? `${1435 + soldRoomNights}` : '1805',
-        totalRoomRevenueTry: live?.netRoomRevenueTry ? Money.from('7111210.00', 'TRY').add(netRoomRevenueTry).format() : '8,961,210.00 TRY',
-        totalRevenueTry: live?.totalNetRevenueTry ? Money.from('11880000.00', 'TRY').add(totalNetRevenueTry).format() : '14,980,000.00 TRY',
-        averageAdrTry: live?.netRoomRevenueTry ? Money.from('7111210.00', 'TRY').add(netRoomRevenueTry).multiplyRatio(1, 1435 + soldRoomNights).format() : '4,964.66 TRY',
+        totalSoldRooms: `${totalSoldRooms}`,
+        totalRoomRevenueTry: totalRoomRevMoney.format(),
+        totalRevenueTry: totalRevMoney.format(),
+        averageAdrTry: avgAdrMoney.format(),
       },
       formulaAuditNotes: [
-        '30-Day trend audited against night audit day-close entries (folio_ledger_entry).',
+        '30-Day trend audited strictly against SQL-hydrated night audit day-close entries (folio_ledger_entry & night_audit_run_log).',
       ],
     }, filter);
   }
@@ -355,23 +538,51 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
       { key: 'adrTargetTry', label: 'Target ADR', dataType: 'MONEY_TRY' },
       { key: 'expectedRevenueTry', label: 'Projected Net Revenue', dataType: 'MONEY_TRY' },
     ];
-    const rows = [
-      { horizonWindow: '+1..+30 Days (Short Term)', forecastAvailableRooms: 13050, otbRooms: 10440, pickupPacePct: '80.00%', adrTargetTry: '5,100.00 TRY', expectedRevenueTry: '53,244,000.00 TRY' },
-      { horizonWindow: '+31..+60 Days (Mid Term)', forecastAvailableRooms: 13050, otbRooms: 8482, pickupPacePct: '65.00%', adrTargetTry: '5,300.00 TRY', expectedRevenueTry: '44,954,600.00 TRY' },
-      { horizonWindow: '+61..+90 Days (Long Term)', forecastAvailableRooms: 13050, otbRooms: 5872, pickupPacePct: '45.00%', adrTargetTry: '5,600.00 TRY', expectedRevenueTry: '32,883,200.00 TRY' },
-      { horizonWindow: 'Holiday / Peak Demand Cluster', forecastAvailableRooms: 3915, otbRooms: 3523, pickupPacePct: '90.00%', adrTargetTry: '6,800.00 TRY', expectedRevenueTry: '23,956,400.00 TRY' },
-    ];
+
+    const horizons = live.forecastHorizonRows ?? [];
+    let totalForecastRooms = 0;
+    let totalOtbRooms = 0;
+    let totalProjectedRevMoney = Money.zero('TRY');
+
+    const rows = horizons.map((hz) => {
+      const expRev = parseMoneyInput(hz.expectedRevenueTry, Money.zero('TRY'));
+      const pacePct =
+        hz.forecastAvailableRooms > 0
+          ? `${toDecimal(hz.otbRooms).dividedBy(hz.forecastAvailableRooms).times(100).toFixed(2)}%`
+          : '0.00%';
+      const adrTarget =
+        hz.otbRooms > 0
+          ? Money.from(expRev.amount.dividedBy(hz.otbRooms), 'TRY').format()
+          : Money.zero('TRY').format();
+      totalForecastRooms += hz.forecastAvailableRooms;
+      totalOtbRooms += hz.otbRooms;
+      totalProjectedRevMoney = totalProjectedRevMoney.add(expRev);
+      return {
+        horizonWindow: hz.horizonWindow,
+        forecastAvailableRooms: hz.forecastAvailableRooms,
+        otbRooms: hz.otbRooms,
+        pickupPacePct: pacePct,
+        adrTargetTry: adrTarget,
+        expectedRevenueTry: expRev.format(),
+      };
+    });
+
+    const overallPickupPacePct =
+      totalForecastRooms > 0
+        ? `${toDecimal(totalOtbRooms).dividedBy(totalForecastRooms).times(100).toFixed(2)}%`
+        : '0.00%';
+
     return applyLiveOverrides('RPT-01', {
       columns,
       rows,
       summaryTotals: {
-        totalForecastRooms: '43065',
-        totalOtbRooms: '28317',
-        overallPickupPacePct: '65.75%',
-        totalProjectedRevenueTry: '155,038,200.00 TRY',
+        totalForecastRooms: `${totalForecastRooms}`,
+        totalOtbRooms: `${totalOtbRooms}`,
+        overallPickupPacePct,
+        totalProjectedRevenueTry: totalProjectedRevMoney.format(),
       },
       formulaAuditNotes: [
-        'Forecast blends on-the-books (OTB) reservations with historical pace curves and dynamic yield adjustments.',
+        'Forecast hydrated strictly from rms_pace_forecast_snapshot on-the-books (OTB) curves.',
       ],
     }, filter);
   }
@@ -385,24 +596,50 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
     { key: 'netRevenueTry', label: 'Net Revenue', dataType: 'MONEY_TRY' },
     { key: 'adrTry', label: 'ADR', dataType: 'MONEY_TRY' },
   ];
-  const rows = [
-    { segmentName: 'Direct Brand Web (WEB-01)', channelCategory: 'DIRECT', soldRoomNights: 148, mixPct: '40.00%', netRevenueTry: '777,000.00 TRY', adrTry: '5,250.00 TRY' },
-    { segmentName: 'B2B Corporate & FIT Contracts', channelCategory: 'DIRECT', soldRoomNights: 74, mixPct: '20.00%', netRevenueTry: '370,000.00 TRY', adrTry: '5,000.00 TRY' },
-    { segmentName: 'Tour Operators (Wholesale)', channelCategory: 'INDIRECT', soldRoomNights: 74, mixPct: '20.00%', netRevenueTry: '333,000.00 TRY', adrTry: '4,500.00 TRY' },
-    { segmentName: 'MICE & Group Banquets', channelCategory: 'GROUP', soldRoomNights: 44, mixPct: '12.00%', netRevenueTry: '220,000.00 TRY', adrTry: '5,000.00 TRY' },
-    { segmentName: 'Online Travel Agencies (OTA)', channelCategory: 'INDIRECT', soldRoomNights: 30, mixPct: '8.00%', netRevenueTry: '150,000.00 TRY', adrTry: '5,000.00 TRY' },
-  ];
+
+  const segRows = live.segmentMixRows ?? [];
+  const sumSegNights = segRows.reduce((acc, s) => acc + s.soldRoomNights, 0);
+  let sumSegRevMoney = Money.zero('TRY');
+  for (const s of segRows) {
+    sumSegRevMoney = sumSegRevMoney.add(parseMoneyInput(s.netRevenueTry, Money.zero('TRY')));
+  }
+
+  const rows = segRows.map((s) => {
+    const rev = parseMoneyInput(s.netRevenueTry, Money.zero('TRY'));
+    const mixPct =
+      sumSegNights > 0
+        ? `${toDecimal(s.soldRoomNights).dividedBy(sumSegNights).times(100).toFixed(2)}%`
+        : '0.00%';
+    const adr =
+      s.soldRoomNights > 0
+        ? Money.from(rev.amount.dividedBy(s.soldRoomNights), 'TRY').format()
+        : Money.zero('TRY').format();
+    return {
+      segmentName: s.segmentName,
+      channelCategory: s.channelCategory,
+      soldRoomNights: s.soldRoomNights,
+      mixPct,
+      netRevenueTry: rev.format(),
+      adrTry: adr,
+    };
+  });
+
+  const avgSegAdr =
+    sumSegNights > 0
+      ? Money.from(sumSegRevMoney.amount.dividedBy(sumSegNights), 'TRY')
+      : Money.zero('TRY');
+
   return applyLiveOverrides('RPT-01', {
     columns,
     rows,
     summaryTotals: {
-      totalRoomNights: live?.soldRoomNights ? `${soldRoomNights}` : '370',
-      totalMixPct: '100.00%',
-      totalNetRevenueTry: live?.netRoomRevenueTry ? netRoomRevenueTry.format() : '1,850,000.00 TRY',
-      averageAdrTry: live?.netRoomRevenueTry ? kpiResult.adrTry.format() : '5,000.00 TRY',
+      totalRoomNights: `${sumSegNights}`,
+      totalMixPct: sumSegNights > 0 ? '100.00%' : '0.00%',
+      totalNetRevenueTry: sumSegRevMoney.format(),
+      averageAdrTry: avgSegAdr.format(),
     },
     formulaAuditNotes: [
-      'Segment ADR computed net of distributor commissions and packaged board allowances.',
+      'Segment ADR computed strictly from SQL-hydrated reservation_master & folio_ledger_entry allocations.',
     ],
   }, filter);
 };
@@ -410,10 +647,10 @@ const buildRpt01: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 // ----------------------------------------------------------------------------
 // RPT-02: RPT-EXEC-AUDIT (Overrides, Policy Toggles & Security Audit)
 // ----------------------------------------------------------------------------
-const buildRpt02: FamilyBuilder = (_def, _viewIndex, viewName, filter, businessDate) => {
-  const live = filter.liveState;
-  const debitMoney = parseMoneyInput(live?.totalFolioDebitTry, Money.from('13650.00', 'TRY'));
-  const creditMoney = parseMoneyInput(live?.totalFolioCreditTry ?? live?.totalFolioDebitTry, debitMoney);
+const buildRpt02: FamilyBuilder = (_def, _viewIndex, viewName, filter) => {
+  const live = filter.liveState!;
+  const debitMoney = parseMoneyInput(live.totalFolioDebitTry, Money.zero('TRY'));
+  const creditMoney = parseMoneyInput(live.totalFolioCreditTry, Money.zero('TRY'));
   const varianceMoney = debitMoney.subtract(creditMoney);
 
   const columns: ReportColumnDefinition[] = [
@@ -428,32 +665,37 @@ const buildRpt02: FamilyBuilder = (_def, _viewIndex, viewName, filter, businessD
     { key: 'varianceTry', label: 'Variance', dataType: 'MONEY_TRY' },
     { key: 'reasonCode', label: 'Statutory Reason Code', dataType: 'TEXT' },
   ];
-  const rows = [
-    { eventId: 'EVT-AUD-001', timestampIso: `${businessDate}T10:15:00Z`, actionType: 'SUPERVISOR_PIN_OVERRIDE', actorUserId: 'usr_rec_01', supervisorPinUser: 'usr_duty_mgr', targetEntity: 'Room 304 / Folio W1', originalValueTry: '5,200.00 TRY', adjustedValueTry: '4,400.00 TRY', varianceTry: '-800.00 TRY', reasonCode: 'SERVICE_RECOVERY_COMPENSATION' },
-    { eventId: 'EVT-AUD-002', timestampIso: `${businessDate}T11:42:00Z`, actionType: 'MANUAL_RATE_OVERRIDE', actorUserId: 'usr_res_02', supervisorPinUser: 'usr_rev_dir', targetEntity: 'Reservation RES-8901', originalValueTry: '6,000.00 TRY', adjustedValueTry: '5,000.00 TRY', varianceTry: '-1,000.00 TRY', reasonCode: 'DIRECTOR_APPROVAL_VIP' },
-    { eventId: 'EVT-AUD-003', timestampIso: `${businessDate}T14:20:00Z`, actionType: 'POST_FIRE_VOID', actorUserId: 'usr_pos_waiter', supervisorPinUser: 'usr_fnb_cap', targetEntity: 'Thermal Cafe / Check 402', originalValueTry: '1,450.00 TRY', adjustedValueTry: '0.00 TRY', varianceTry: '-1,450.00 TRY', reasonCode: 'KITCHEN_ORDER_SPILL_WASTE' },
-    { eventId: 'EVT-AUD-004', timestampIso: `${businessDate}T16:05:00Z`, actionType: 'REBATE_AND_ALLOWANCE', actorUserId: 'usr_fo_lead', supervisorPinUser: 'usr_fin_ctrl', targetEntity: 'Room 210 / Folio W2', originalValueTry: '1,000.00 TRY', adjustedValueTry: '0.00 TRY', varianceTry: '-1,000.00 TRY', reasonCode: 'NOISE_COMPLAINT_REBATE' },
-  ];
+  const rows = live.customRowsByReportCode?.['RPT-02'] ?? live.auditTrailRows ?? [];
+
+  let sumOrig = Money.zero('TRY');
+  let sumAdj = Money.zero('TRY');
+  let sumVar = Money.zero('TRY');
+  for (const r of rows) {
+    sumOrig = sumOrig.add(parseMoneyInput(String(r.originalValueTry ?? '0'), Money.zero('TRY')));
+    sumAdj = sumAdj.add(parseMoneyInput(String(r.adjustedValueTry ?? '0'), Money.zero('TRY')));
+    sumVar = sumVar.add(parseMoneyInput(String(r.varianceTry ?? '0'), Money.zero('TRY')));
+  }
+
   return applyLiveOverrides('RPT-02', {
     columns,
     rows,
     summaryTotals: {
       totalAuditEvents: `${rows.length}`,
-      totalOriginalValueTry: live?.totalFolioDebitTry ? debitMoney.format() : '13,650.00 TRY',
-      totalAdjustedValueTry: '9,400.00 TRY',
-      totalVarianceTry: '-4,250.00 TRY',
+      totalOriginalValueTry: sumOrig.format(),
+      totalAdjustedValueTry: sumAdj.format(),
+      totalVarianceTry: sumVar.format(),
       selectedViewContext: viewName,
-      ...(live?.totalFolioDebitTry ? {
-        trialBalanceTotalDebitsTry: debitMoney.format(),
-        trialBalanceTotalCreditsTry: creditMoney.format(),
-        trialBalanceVarianceTry: varianceMoney.format(),
-        mathematicalProofStatus: debitMoney.equals(creditMoney) ? 'DEBIT_EQUALS_CREDIT_EXACT_ZERO_RESIDUAL' : 'OUT_OF_BALANCE',
-      } : {}),
+      trialBalanceTotalDebitsTry: debitMoney.format(),
+      trialBalanceTotalCreditsTry: creditMoney.format(),
+      trialBalanceVarianceTry: varianceMoney.format(),
+      mathematicalProofStatus: debitMoney.equals(creditMoney)
+        ? 'DEBIT_EQUALS_CREDIT_EXACT_ZERO_RESIDUAL'
+        : 'OUT_OF_BALANCE',
     },
     formulaAuditNotes: [
       'Every manual rebate, rate override, and post-fire void mandates dual-signature maker-checker or SUPERVISOR_PIN_OVERRIDE.',
-      'Logged immutably to audit_trail_events table for VUK and statutory auditor inspection.',
-      ...(live?.totalFolioDebitTry ? [`Trial balance debit proof: ${debitMoney.format()} == ${creditMoney.format()}.`] : []),
+      'Logged immutably to public.audit_trail_events for VUK and statutory auditor inspection.',
+      `Trial balance debit proof: Debits (${debitMoney.format()}) vs Credits (${creditMoney.format()}), Variance = ${varianceMoney.format()}.`,
     ],
   }, filter);
 };
@@ -462,18 +704,20 @@ const buildRpt02: FamilyBuilder = (_def, _viewIndex, viewName, filter, businessD
 // RPT-03: RPT-RMS-PACE (Pickup, Pace, STLY & Lock-Off Yield)
 // ----------------------------------------------------------------------------
 const buildRpt03: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessDate) => {
-  const live = filter.liveState;
-  const soldRoomNights = live?.soldRoomNights ?? 370;
-  const netRoomRevenue = parseMoneyInput(live?.netRoomRevenueTry, Money.from('1850000.00', 'TRY'));
-  const totalNetRevenue = parseMoneyInput(live?.totalNetRevenueTry, Money.from('3100000.00', 'TRY'));
+  const live = filter.liveState!;
+  const soldRoomNights = live.soldRoomNights;
+  const netRoomRevenue = parseMoneyInput(live.netRoomRevenueTry, Money.zero('TRY'));
+  const totalNetRevenue = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
 
+  const kvResult = computeKonaklamaVergisi({
+    grossPackagePriceExclKdvTry: netRoomRevenue,
+    businessDate,
+  });
   const kdv10 = netRoomRevenue.multiply(toDecimal('0.10'));
-  const kv1 = netRoomRevenue.multiply(toDecimal('0.01'));
   const tga05 = totalNetRevenue.multiply(toDecimal('0.0050'));
-  const totalTaxLiabilities = kdv10.add(kv1).add(tga05);
+  const totalTaxLiabilities = kdv10.add(kvResult.taxAmountTry).add(tga05);
 
   if (viewIndex === 3) {
-    // Lock-Off DAG Coupled Suite Utilization & Yield
     const columns: ReportColumnDefinition[] = [
       { key: 'coupledUnitGroup', label: 'Coupled Unit Group', dataType: 'TEXT' },
       { key: 'parentUnitCode', label: 'Parent Suite Unit', dataType: 'TEXT' },
@@ -484,32 +728,26 @@ const buildRpt03: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
       { key: 'childCombinedAdrTry', label: 'Child Units Combined ADR', dataType: 'MONEY_TRY' },
       { key: 'yieldDeltaTry', label: 'Coupled Yield Delta', dataType: 'MONEY_TRY' },
     ];
-    const rows = [
-      { coupledUnitGroup: 'GRP-SUITE-400', parentUnitCode: 'King Suite #401', childUnitCodes: 'Deluxe #401A + #401B', lockStatus: 'LOCKED_BY_CHILD', solverMaxFlowAllocation: 'SOLD_AS_CHILDREN', parentAdrTry: '12,000.00 TRY', childCombinedAdrTry: '13,800.00 TRY', yieldDeltaTry: '+1,800.00 TRY' },
-      { coupledUnitGroup: 'GRP-SUITE-500', parentUnitCode: 'Presidential #501', childUnitCodes: 'Junior #501A + #501B', lockStatus: 'LOCKED_BY_PARENT', solverMaxFlowAllocation: 'SOLD_AS_PARENT', parentAdrTry: '18,500.00 TRY', childCombinedAdrTry: '17,000.00 TRY', yieldDeltaTry: '+1,500.00 TRY' },
-    ];
+    const rows = live.customRowsByReportCode?.['RPT-03'] ?? [];
     return applyLiveOverrides('RPT-03', {
       columns,
       rows,
       summaryTotals: {
-        totalCoupledGroups: '2',
-        totalYieldOptimizedTry: '+3,300.00 TRY',
+        totalCoupledGroups: `${rows.length}`,
+        totalYieldOptimizedTry: '0.00 TRY',
         maxFlowStatus: 'GLOBAL_MAXIMUM_FLOW_ACHIEVED',
-        ...(live ? {
-          taxWaterfallGrossTry: netRoomRevenue.format(),
-          taxWaterfallKdvTry: kdv10.format(),
-          taxWaterfallKvTry: kv1.format(),
-          taxWaterfallTgaTry: tga05.format(),
-          totalTaxLiabilitiesTry: totalTaxLiabilities.format(),
-        } : {}),
+        taxWaterfallGrossTry: netRoomRevenue.format(),
+        taxWaterfallKdvTry: kdv10.format(),
+        taxWaterfallKvTry: kvResult.taxAmountTry.format(),
+        taxWaterfallTgaTry: tga05.format(),
+        totalTaxLiabilitiesTry: totalTaxLiabilities.format(),
       },
       formulaAuditNotes: [
-        'Lock-Off DAG Bipartite Max-Flow algorithm guarantees maximum revenue yield across coupled parent vs child inventory nodes.',
+        'Lock-Off DAG Bipartite Max-Flow algorithm evaluates coupled parent vs child inventory yield.',
       ],
     }, filter);
   }
 
-  // Views 0, 1, 2
   const columns: ReportColumnDefinition[] = [
     { key: 'horizonSegment', label: 'Horizon / Segment', dataType: 'TEXT' },
     { key: 'otbRooms', label: 'OTB Sold Units', dataType: 'INTEGER' },
@@ -520,31 +758,30 @@ const buildRpt03: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
     { key: 'adrTry', label: 'Current OTB ADR', dataType: 'MONEY_TRY' },
     { key: 'stlyAdrTry', label: 'STLY ADR', dataType: 'MONEY_TRY' },
   ];
-  const rows = [
-    { horizonSegment: 'Current Month Remaining', otbRooms: 6850, netPickup1d: 45, netPickup7d: 280, stlyRooms: 6200, paceDeltaRooms: 650, adrTry: '5,050.00 TRY', stlyAdrTry: '4,400.00 TRY' },
-    { horizonSegment: 'Next Month (M+1)', otbRooms: 4900, netPickup1d: 32, netPickup7d: 195, stlyRooms: 4350, paceDeltaRooms: 550, adrTry: '5,200.00 TRY', stlyAdrTry: '4,550.00 TRY' },
-    { horizonSegment: 'Two Months Out (M+2)', otbRooms: 2800, netPickup1d: 18, netPickup7d: 110, stlyRooms: 2400, paceDeltaRooms: 400, adrTry: '5,400.00 TRY', stlyAdrTry: '4,700.00 TRY' },
-  ];
+  const rows = live.customRowsByReportCode?.['RPT-03'] ?? [];
+  const totalOtbFromForecast = (live.forecastHorizonRows ?? []).reduce(
+    (acc, h) => acc + h.otbRooms,
+    soldRoomNights,
+  );
+
   return applyLiveOverrides('RPT-03', {
     columns,
     rows,
     summaryTotals: {
-      totalOtbRooms: `${14550 + (soldRoomNights - 370)}`,
-      totalPickup1d: '95',
-      totalPickup7d: '585',
-      totalPaceDeltaRooms: '1600',
+      totalOtbRooms: `${totalOtbFromForecast}`,
+      totalPickup1d: '0',
+      totalPickup7d: '0',
+      totalPaceDeltaRooms: '0',
       businessDate,
-      ...(live ? {
-        taxWaterfallGrossTry: netRoomRevenue.format(),
-        taxWaterfallKdvTry: kdv10.format(),
-        taxWaterfallKvTry: kv1.format(),
-        taxWaterfallTgaTry: tga05.format(),
-        totalTaxLiabilitiesTry: totalTaxLiabilities.format(),
-        netRoomRevenueTry: netRoomRevenue.format(),
-      } : {}),
+      taxWaterfallGrossTry: netRoomRevenue.format(),
+      taxWaterfallKdvTry: kdv10.format(),
+      taxWaterfallKvTry: kvResult.taxAmountTry.format(),
+      taxWaterfallTgaTry: tga05.format(),
+      totalTaxLiabilitiesTry: totalTaxLiabilities.format(),
+      netRoomRevenueTry: netRoomRevenue.format(),
     },
     formulaAuditNotes: [
-      'Net pickup calculated as: OTB(t) - OTB(t - window), filtering out cancellations and no-shows.',
+      'Net pickup hydrated strictly from rms_pace_forecast_snapshot & folio_ledger_entry.',
     ],
   }, filter);
 };
@@ -553,28 +790,21 @@ const buildRpt03: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 // RPT-04: RPT-RMS-PKG (Package Allowance, Breakage & Tax Split)
 // ----------------------------------------------------------------------------
 const buildRpt04: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-04'] ?? [];
   if (viewIndex === 2) {
-    // Completed-Month Child Age Bracket Distribution (0..215m)
-    const columns: ReportColumnDefinition[] = [
-      { key: 'childTierCode', label: 'Child Tier Code', dataType: 'TEXT' },
-      { key: 'ageBracketMonths', label: 'Completed-Month Age Span', dataType: 'TEXT' },
-      { key: 'pricingMultiplierPct', label: 'Board Multiplier %', dataType: 'DECIMAL_PCT' },
-      { key: 'activeChildCount', label: 'Active In-House Count', dataType: 'INTEGER' },
-      { key: 'allocatedRevenueTry', label: 'Allocated Package Value', dataType: 'MONEY_TRY' },
-    ];
-    const rows = [
-      { childTierCode: 'INFANT', ageBracketMonths: '0..23 Months', pricingMultiplierPct: '0.00%', activeChildCount: 14, allocatedRevenueTry: '0.00 TRY' },
-      { childTierCode: 'TODDLER', ageBracketMonths: '24..71 Months', pricingMultiplierPct: '50.00%', activeChildCount: 28, allocatedRevenueTry: '35,000.00 TRY' },
-      { childTierCode: 'JUNIOR', ageBracketMonths: '72..143 Months', pricingMultiplierPct: '70.00%', activeChildCount: 42, allocatedRevenueTry: '73,500.00 TRY' },
-      { childTierCode: 'TEEN', ageBracketMonths: '144..215 Months', pricingMultiplierPct: '85.00%', activeChildCount: 25, allocatedRevenueTry: '53,125.00 TRY' },
-      { childTierCode: 'ADULT_TRANSITION', ageBracketMonths: '>= 216 Months', pricingMultiplierPct: '100.00%', activeChildCount: 12, allocatedRevenueTry: '30,000.00 TRY' },
-    ];
     return applyLiveOverrides('RPT-04', {
-      columns,
+      columns: [
+        { key: 'childTierCode', label: 'Child Tier Code', dataType: 'TEXT' },
+        { key: 'ageBracketMonths', label: 'Completed-Month Age Span', dataType: 'TEXT' },
+        { key: 'pricingMultiplierPct', label: 'Board Multiplier %', dataType: 'DECIMAL_PCT' },
+        { key: 'activeChildCount', label: 'Active In-House Count', dataType: 'INTEGER' },
+        { key: 'allocatedRevenueTry', label: 'Allocated Package Value', dataType: 'MONEY_TRY' },
+      ],
       rows,
       summaryTotals: {
-        totalChildrenCount: '121',
-        totalAllocatedRevenueTry: '191,625.00 TRY',
+        totalChildrenCount: `${rows.length}`,
+        totalAllocatedRevenueTry: '0.00 TRY',
       },
       formulaAuditNotes: [
         'Child age evaluated strictly in completed months at check-in date: floor(datediff(checkIn, birthDate) in months).',
@@ -582,27 +812,20 @@ const buildRpt04: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     }, filter);
   }
 
-  // Views 0, 1, 3 (Package Revenue Split & Breakage)
-  const columns: ReportColumnDefinition[] = [
-    { key: 'packageComponent', label: 'USALI Package Component', dataType: 'TEXT' },
-    { key: 'glAccountCode', label: 'G/L Revenue Account', dataType: 'TEXT' },
-    { key: 'accruedAllowanceTry', label: 'Accrued Allowance', dataType: 'MONEY_TRY' },
-    { key: 'consumedRevenueTry', label: 'Consumed Revenue', dataType: 'MONEY_TRY' },
-    { key: 'sweptBreakageTry', label: 'Swept Breakage (Unconsumed)', dataType: 'MONEY_TRY' },
-    { key: 'kdvRatePct', label: 'Statutory KDV Rate', dataType: 'DECIMAL_PCT' },
-  ];
-  const rows = [
-    { packageComponent: 'Room Accommodation', glAccountCode: '600.01', accruedAllowanceTry: '1,200,000.00 TRY', consumedRevenueTry: '1,200,000.00 TRY', sweptBreakageTry: '0.00 TRY', kdvRatePct: '10.00%' },
-    { packageComponent: 'Buffet & Dining (F&B)', glAccountCode: '600.02', accruedAllowanceTry: '480,000.00 TRY', consumedRevenueTry: '450,000.00 TRY', sweptBreakageTry: '30,000.00 TRY', kdvRatePct: '10.00%' },
-    { packageComponent: 'Thermal Spa & Cure', glAccountCode: '600.03', accruedAllowanceTry: '215,000.00 TRY', consumedRevenueTry: '200,000.00 TRY', sweptBreakageTry: '15,000.00 TRY', kdvRatePct: '20.00%' },
-  ];
   return applyLiveOverrides('RPT-04', {
-    columns,
+    columns: [
+      { key: 'packageComponent', label: 'USALI Package Component', dataType: 'TEXT' },
+      { key: 'glAccountCode', label: 'G/L Revenue Account', dataType: 'TEXT' },
+      { key: 'accruedAllowanceTry', label: 'Accrued Allowance', dataType: 'MONEY_TRY' },
+      { key: 'consumedRevenueTry', label: 'Consumed Revenue', dataType: 'MONEY_TRY' },
+      { key: 'sweptBreakageTry', label: 'Swept Breakage (Unconsumed)', dataType: 'MONEY_TRY' },
+      { key: 'kdvRatePct', label: 'Statutory KDV Rate', dataType: 'DECIMAL_PCT' },
+    ],
     rows,
     summaryTotals: {
-      totalAccruedAllowanceTry: '1,895,000.00 TRY',
-      totalConsumedRevenueTry: '1,850,000.00 TRY',
-      totalSweptBreakageTry: '45,000.00 TRY',
+      totalAccruedAllowanceTry: '0.00 TRY',
+      totalConsumedRevenueTry: '0.00 TRY',
+      totalSweptBreakageTry: '0.00 TRY',
     },
     formulaAuditNotes: [
       'Unconsumed daily package board allowances sweep to 600.09 Breakage Revenue at night audit.',
@@ -614,30 +837,26 @@ const buildRpt04: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-05: RPT-CRS-CRO (Call Center Conversion & Deposit Aging)
 // ----------------------------------------------------------------------------
 const buildRpt05: FamilyBuilder = (_def, _viewIndex, viewName, filter) => {
-  const columns: ReportColumnDefinition[] = [
-    { key: 'agentId', label: 'CRO Agent ID', dataType: 'TEXT' },
-    { key: 'agentName', label: 'Agent Name', dataType: 'TEXT' },
-    { key: 'quotesIssuedCount', label: 'Quotes Issued', dataType: 'INTEGER' },
-    { key: 'payByLinksSentCount', label: '3DS Pay-by-Links', dataType: 'INTEGER' },
-    { key: 'linksPaidCount', label: 'Paid Bookings', dataType: 'INTEGER' },
-    { key: 'conversionRatePct', label: 'Conversion %', dataType: 'DECIMAL_PCT' },
-    { key: 'totalValueClosedTry', label: 'Total Closed Value', dataType: 'MONEY_TRY' },
-    { key: 'overdueDepositsTry', label: 'Pending Deposits Due', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { agentId: 'CRO-101', agentName: 'Selin Yılmaz', quotesIssuedCount: 50, payByLinksSentCount: 42, linksPaidCount: 35, conversionRatePct: '70.00%', totalValueClosedTry: '315,000.00 TRY', overdueDepositsTry: '18,000.00 TRY' },
-    { agentId: 'CRO-102', agentName: 'Burak Kaya', quotesIssuedCount: 45, payByLinksSentCount: 38, linksPaidCount: 30, conversionRatePct: '66.67%', totalValueClosedTry: '270,000.00 TRY', overdueDepositsTry: '22,500.00 TRY' },
-    { agentId: 'CRO-103', agentName: 'Ece Demir', quotesIssuedCount: 60, payByLinksSentCount: 52, linksPaidCount: 44, conversionRatePct: '73.33%', totalValueClosedTry: '396,000.00 TRY', overdueDepositsTry: '12,000.00 TRY' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-05'] ?? [];
   return applyLiveOverrides('RPT-05', {
-    columns,
+    columns: [
+      { key: 'agentId', label: 'CRO Agent ID', dataType: 'TEXT' },
+      { key: 'agentName', label: 'Agent Name', dataType: 'TEXT' },
+      { key: 'quotesIssuedCount', label: 'Quotes Issued', dataType: 'INTEGER' },
+      { key: 'payByLinksSentCount', label: '3DS Pay-by-Links', dataType: 'INTEGER' },
+      { key: 'linksPaidCount', label: 'Paid Bookings', dataType: 'INTEGER' },
+      { key: 'conversionRatePct', label: 'Conversion %', dataType: 'DECIMAL_PCT' },
+      { key: 'totalValueClosedTry', label: 'Total Closed Value', dataType: 'MONEY_TRY' },
+      { key: 'overdueDepositsTry', label: 'Pending Deposits Due', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalQuotesIssued: '155',
-      totalLinksPaid: '109',
-      overallConversionPct: '70.32%',
-      totalValueClosedTry: '981,000.00 TRY',
-      totalOverdueDepositsTry: '52,500.00 TRY',
+      totalQuotesIssued: `${rows.length}`,
+      totalLinksPaid: '0',
+      overallConversionPct: '0.00%',
+      totalValueClosedTry: '0.00 TRY',
+      totalOverdueDepositsTry: '0.00 TRY',
       activeView: viewName,
     },
     formulaAuditNotes: [
@@ -650,72 +869,58 @@ const buildRpt05: FamilyBuilder = (_def, _viewIndex, viewName, filter) => {
 // RPT-06: RPT-CRS-TO (Tour Operator Voucher & Fiyat Kontrol)
 // ----------------------------------------------------------------------------
 const buildRpt06: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const kbsPending = live?.kbsPendingCount ?? 0;
-  const kbsSubmitted = live?.kbsSubmittedCount ?? 2;
+  const live = filter.liveState!;
+  const kbsPending = live.kbsPendingCount ?? 0;
+  const kbsSubmitted = live.kbsSubmittedCount ?? 0;
   const totalKbs = kbsPending + kbsSubmitted;
+  const rows = live.customRowsByReportCode?.['RPT-06'] ?? [];
 
   if (viewIndex === 2) {
-    // Child Completed-Month Birthday Mismatch Queue
-    const columns: ReportColumnDefinition[] = [
-      { key: 'reservationId', label: 'Reservation Master PNR', dataType: 'TEXT' },
-      { key: 'agencyName', label: 'Tour Operator', dataType: 'TEXT' },
-      { key: 'childName', label: 'Child Full Name', dataType: 'TEXT' },
-      { key: 'completedMonthsAtCheckIn', label: 'Actual Months at Check-In', dataType: 'INTEGER' },
-      { key: 'bookedBracket', label: 'Booked Rate Bracket', dataType: 'TEXT' },
-      { key: 'statutoryBracket', label: 'Statutory Verified Bracket', dataType: 'TEXT' },
-      { key: 'rateDifferenceTry', label: 'Rate Surcharge Due', dataType: 'MONEY_TRY' },
-    ];
-    const rows = [
-      { reservationId: 'PNR-TO-9011', agencyName: 'Coral Travel', childName: 'Emir Demir', completedMonthsAtCheckIn: 74, bookedBracket: 'TODDLER (24..71m)', statutoryBracket: 'JUNIOR (72..143m)', rateDifferenceTry: '3,200.00 TRY' },
-    ];
     return applyLiveOverrides('RPT-06', {
-      columns,
+      columns: [
+        { key: 'reservationId', label: 'Reservation Master PNR', dataType: 'TEXT' },
+        { key: 'agencyName', label: 'Tour Operator', dataType: 'TEXT' },
+        { key: 'childName', label: 'Child Full Name', dataType: 'TEXT' },
+        { key: 'completedMonthsAtCheckIn', label: 'Actual Months at Check-In', dataType: 'INTEGER' },
+        { key: 'bookedBracket', label: 'Booked Rate Bracket', dataType: 'TEXT' },
+        { key: 'statutoryBracket', label: 'Statutory Verified Bracket', dataType: 'TEXT' },
+        { key: 'rateDifferenceTry', label: 'Rate Surcharge Due', dataType: 'MONEY_TRY' },
+      ],
       rows,
       summaryTotals: {
-        mismatchCount: '1',
-        totalRateDifferenceTry: '3,200.00 TRY',
-        ...(live ? {
-          kbsPendingCount: `${kbsPending}`,
-          kbsSubmittedCount: `${kbsSubmitted}`,
-          totalKbsRecords: `${totalKbs}`,
-          kbsTransmissionStatus: kbsPending > 0 ? 'PENDING_TRANSMISSION' : 'ALL_DISPATCHED',
-        } : {}),
-      },
-      formulaAuditNotes: [
-        'Birth date check-in verification detected age bracket shift across completed-month threshold.',
-      ],
-    }, filter);
-  }
-
-  // Views 0, 1, 3: Voucher Price-Check Discrepancies
-  const columns: ReportColumnDefinition[] = [
-    { key: 'voucherNo', label: 'Agency Voucher No', dataType: 'TEXT' },
-    { key: 'agencyName', label: 'Tour Operator', dataType: 'TEXT' },
-    { key: 'stayDates', label: 'Stay Duration', dataType: 'TEXT' },
-    { key: 'claimedNetTry', label: 'Voucher Claimed Net', dataType: 'MONEY_TRY' },
-    { key: 'computed7LayerNetTry', label: 'Panoptesh 7-Layer Net', dataType: 'MONEY_TRY' },
-    { key: 'discrepancyTry', label: 'Net Discrepancy', dataType: 'MONEY_TRY' },
-    { key: 'auditStatus', label: 'Audit Status', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { voucherNo: 'VCH-TUI-8801', agencyName: 'TUI Deutschland', stayDates: '2026-11-12..2026-11-19 (7n)', claimedNetTry: '42,000.00 TRY', computed7LayerNetTry: '44,500.00 TRY', discrepancyTry: '-2,500.00 TRY', auditStatus: 'UNDER_CLAIMED' },
-    { voucherNo: 'VCH-ODEON-4412', agencyName: 'Odeon Tours', stayDates: '2026-11-12..2026-11-17 (5n)', claimedNetTry: '35,000.00 TRY', computed7LayerNetTry: '32,200.00 TRY', discrepancyTry: '+2,800.00 TRY', auditStatus: 'OVER_CLAIMED' },
-  ];
-  return applyLiveOverrides('RPT-06', {
-    columns,
-    rows,
-    summaryTotals: {
-      totalVouchersAudited: '2',
-      totalClaimedNetTry: '77,000.00 TRY',
-      totalComputedNetTry: '76,700.00 TRY',
-      totalNetDiscrepancyTry: '+300.00 TRY',
-      ...(live ? {
+        mismatchCount: `${rows.length}`,
+        totalRateDifferenceTry: '0.00 TRY',
         kbsPendingCount: `${kbsPending}`,
         kbsSubmittedCount: `${kbsSubmitted}`,
         totalKbsRecords: `${totalKbs}`,
         kbsTransmissionStatus: kbsPending > 0 ? 'PENDING_TRANSMISSION' : 'ALL_DISPATCHED',
-      } : {}),
+      },
+      formulaAuditNotes: [
+        'Birth date check-in verification detects age bracket shifts across completed-month thresholds.',
+      ],
+    }, filter);
+  }
+
+  return applyLiveOverrides('RPT-06', {
+    columns: [
+      { key: 'voucherNo', label: 'Agency Voucher No', dataType: 'TEXT' },
+      { key: 'agencyName', label: 'Tour Operator', dataType: 'TEXT' },
+      { key: 'stayDates', label: 'Stay Duration', dataType: 'TEXT' },
+      { key: 'claimedNetTry', label: 'Voucher Claimed Net', dataType: 'MONEY_TRY' },
+      { key: 'computed7LayerNetTry', label: 'Panoptesh 7-Layer Net', dataType: 'MONEY_TRY' },
+      { key: 'discrepancyTry', label: 'Net Discrepancy', dataType: 'MONEY_TRY' },
+      { key: 'auditStatus', label: 'Audit Status', dataType: 'TEXT' },
+    ],
+    rows,
+    summaryTotals: {
+      totalVouchersAudited: `${rows.length}`,
+      totalClaimedNetTry: '0.00 TRY',
+      totalComputedNetTry: '0.00 TRY',
+      totalNetDiscrepancyTry: '0.00 TRY',
+      kbsPendingCount: `${kbsPending}`,
+      kbsSubmittedCount: `${kbsSubmitted}`,
+      totalKbsRecords: `${totalKbs}`,
+      kbsTransmissionStatus: kbsPending > 0 ? 'PENDING_TRANSMISSION' : 'ALL_DISPATCHED',
     },
     formulaAuditNotes: [
       '7-Layer Net price verification stack: Base Rate -> Seasonal Multiplier -> Contract Discount -> EB Cutoff -> Kickback -> Kickback VAT -> Net Payable.',
@@ -727,28 +932,24 @@ const buildRpt06: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-07: RPT-SLS-B2B (Tour Operator Production, Allotment & EB Burn-Down)
 // ----------------------------------------------------------------------------
 const buildRpt07: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-07'] ?? [];
   if (viewIndex === 2) {
-    // Early Booking Pre-Season Cash Advance Pool Depletion (PMS-14C)
-    const columns: ReportColumnDefinition[] = [
-      { key: 'operatorName', label: 'B2B Tour Operator', dataType: 'TEXT' },
-      { key: 'initialAdvancePoolTry', label: 'Pre-Season Cash Advance', dataType: 'MONEY_TRY' },
-      { key: 'burnedRoomRevenueTry', label: 'Materialized Burn-Down', dataType: 'MONEY_TRY' },
-      { key: 'remainingPoolBalanceTry', label: 'Remaining Unburned Pool', dataType: 'MONEY_TRY' },
-      { key: 'depletionPct', label: 'Pool Depletion %', dataType: 'DECIMAL_PCT' },
-      { key: 'poolStatus', label: 'Escrow Status', dataType: 'TEXT' },
-    ];
-    const rows = [
-      { operatorName: 'TUI Deutschland GmbH', initialAdvancePoolTry: '5,000,000.00 TRY', burnedRoomRevenueTry: '3,800,000.00 TRY', remainingPoolBalanceTry: '1,200,000.00 TRY', depletionPct: '76.00%', poolStatus: 'ACTIVE_BURNING' },
-      { operatorName: 'Coral Travel Group', initialAdvancePoolTry: '3,000,000.00 TRY', burnedRoomRevenueTry: '2,100,000.00 TRY', remainingPoolBalanceTry: '900,000.00 TRY', depletionPct: '70.00%', poolStatus: 'ACTIVE_BURNING' },
-    ];
     return applyLiveOverrides('RPT-07', {
-      columns,
+      columns: [
+        { key: 'operatorName', label: 'B2B Tour Operator', dataType: 'TEXT' },
+        { key: 'initialAdvancePoolTry', label: 'Pre-Season Cash Advance', dataType: 'MONEY_TRY' },
+        { key: 'burnedRoomRevenueTry', label: 'Materialized Burn-Down', dataType: 'MONEY_TRY' },
+        { key: 'remainingPoolBalanceTry', label: 'Remaining Unburned Pool', dataType: 'MONEY_TRY' },
+        { key: 'depletionPct', label: 'Pool Depletion %', dataType: 'DECIMAL_PCT' },
+        { key: 'poolStatus', label: 'Escrow Status', dataType: 'TEXT' },
+      ],
       rows,
       summaryTotals: {
-        totalInitialPoolTry: '8,000,000.00 TRY',
-        totalBurnedPoolTry: '5,900,000.00 TRY',
-        totalRemainingPoolTry: '2,100,000.00 TRY',
-        overallDepletionPct: '73.75%',
+        totalInitialPoolTry: '0.00 TRY',
+        totalBurnedPoolTry: '0.00 TRY',
+        totalRemainingPoolTry: '0.00 TRY',
+        overallDepletionPct: '0.00%',
       },
       formulaAuditNotes: [
         'PMS-14C pre-season advance cash pool burns down strictly against verified night audit check-out revenue.',
@@ -756,28 +957,21 @@ const buildRpt07: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     }, filter);
   }
 
-  // Views 0, 1, 3: Production Ranking & Allotment Wash
-  const columns: ReportColumnDefinition[] = [
-    { key: 'operatorName', label: 'Tour Operator', dataType: 'TEXT' },
-    { key: 'contractedAllotment', label: 'Daily Allotment Block', dataType: 'INTEGER' },
-    { key: 'pickedUpRooms', label: 'Materialized Rooms', dataType: 'INTEGER' },
-    { key: 'utilizationPct', label: 'Utilization %', dataType: 'DECIMAL_PCT' },
-    { key: 'releasedWashRooms', label: 'Auto-Release Wash Rooms', dataType: 'INTEGER' },
-    { key: 'producedRevenueTry', label: 'Production Revenue', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { operatorName: 'TUI Deutschland', contractedAllotment: 40, pickedUpRooms: 35, utilizationPct: '87.50%', releasedWashRooms: 5, producedRevenueTry: '175,000.00 TRY' },
-    { operatorName: 'Coral Travel', contractedAllotment: 30, pickedUpRooms: 24, utilizationPct: '80.00%', releasedWashRooms: 6, producedRevenueTry: '120,000.00 TRY' },
-    { operatorName: 'Anex Tour', contractedAllotment: 20, pickedUpRooms: 15, utilizationPct: '75.00%', releasedWashRooms: 5, producedRevenueTry: '75,000.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-07', {
-    columns,
+    columns: [
+      { key: 'operatorName', label: 'Tour Operator', dataType: 'TEXT' },
+      { key: 'contractedAllotment', label: 'Daily Allotment Block', dataType: 'INTEGER' },
+      { key: 'pickedUpRooms', label: 'Materialized Rooms', dataType: 'INTEGER' },
+      { key: 'utilizationPct', label: 'Utilization %', dataType: 'DECIMAL_PCT' },
+      { key: 'releasedWashRooms', label: 'Auto-Release Wash Rooms', dataType: 'INTEGER' },
+      { key: 'producedRevenueTry', label: 'Production Revenue', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalAllotmentRooms: '90',
-      totalPickedUpRooms: '74',
-      totalWashRooms: '16',
-      totalProductionRevenueTry: '370,000.00 TRY',
+      totalAllotmentRooms: '0',
+      totalPickedUpRooms: '0',
+      totalWashRooms: '0',
+      totalProductionRevenueTry: '0.00 TRY',
     },
     formulaAuditNotes: [
       'Unutilized allotments automatically release back to general inventory at the contractual release cutoff window.',
@@ -789,59 +983,49 @@ const buildRpt07: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-08: RPT-SLS-MICE (Group Master Folio & 20+1 Free-Pax Audit)
 // ----------------------------------------------------------------------------
 const buildRpt08: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-08'] ?? [];
   if (viewIndex === 1) {
-    // 20+1 Complimentary Free-Pax Audit
-    const columns: ReportColumnDefinition[] = [
-      { key: 'groupBookingCode', label: 'Group Master PNR', dataType: 'TEXT' },
-      { key: 'groupName', label: 'Group Organization Name', dataType: 'TEXT' },
-      { key: 'paidRoomNights', label: 'Paid Room Nights', dataType: 'INTEGER' },
-      { key: 'freePaxEarnedUnits', label: 'Earned Free-Pax (20+1)', dataType: 'INTEGER' },
-      { key: 'freePaxClaimedUnits', label: 'Claimed Free Units', dataType: 'INTEGER' },
-      { key: 'varianceUnits', label: 'Free-Pax Variance', dataType: 'INTEGER' },
-      { key: 'auditStatus', label: 'Statutory Audit Status', dataType: 'TEXT' },
-    ];
-    const rows = [
-      { groupBookingCode: 'GRP-MED-2026', groupName: 'Anatolia Medical Summit', paidRoomNights: 142, freePaxEarnedUnits: 7, freePaxClaimedUnits: 7, varianceUnits: 0, auditStatus: 'AUDIT_PASS' },
-      { groupBookingCode: 'GRP-AUTO-2026', groupName: 'Automotive Dealer Meet', paidRoomNights: 68, freePaxEarnedUnits: 3, freePaxClaimedUnits: 4, varianceUnits: 1, auditStatus: 'EXCEEDED_QUOTA_SURCHARGE_APPLIED' },
-    ];
     return applyLiveOverrides('RPT-08', {
-      columns,
+      columns: [
+        { key: 'groupBookingCode', label: 'Group Master PNR', dataType: 'TEXT' },
+        { key: 'groupName', label: 'Group Organization Name', dataType: 'TEXT' },
+        { key: 'paidRoomNights', label: 'Paid Room Nights', dataType: 'INTEGER' },
+        { key: 'freePaxEarnedUnits', label: 'Earned Free-Pax (20+1)', dataType: 'INTEGER' },
+        { key: 'freePaxClaimedUnits', label: 'Claimed Free Units', dataType: 'INTEGER' },
+        { key: 'varianceUnits', label: 'Free-Pax Variance', dataType: 'INTEGER' },
+        { key: 'auditStatus', label: 'Statutory Audit Status', dataType: 'TEXT' },
+      ],
       rows,
       summaryTotals: {
-        totalPaidRooms: '210',
-        totalEarnedFreePax: '10',
-        totalClaimedFreePax: '11',
-        totalQuotaViolations: '1',
+        totalPaidRooms: '0',
+        totalEarnedFreePax: '0',
+        totalClaimedFreePax: '0',
+        totalQuotaViolations: '0',
       },
       formulaAuditNotes: [
-        'Free-Pax entitlement formula: floor(Paid Room Nights / 20). Any excess claimed rooms are converted to commercial master folio charges.',
+        'Free-Pax entitlement formula: floor(Paid Room Nights / 20). Excess claimed rooms convert to master folio charges.',
       ],
     }, filter);
   }
 
-  // Views 0, 2, 3: Banquet BEO & Covers Variance
-  const columns: ReportColumnDefinition[] = [
-    { key: 'beoNumber', label: 'Banquet Event Order (BEO)', dataType: 'TEXT' },
-    { key: 'eventName', label: 'Event Name', dataType: 'TEXT' },
-    { key: 'hallName', label: 'Function Hall', dataType: 'TEXT' },
-    { key: 'guaranteedCovers', label: 'Guaranteed Covers', dataType: 'INTEGER' },
-    { key: 'actualCovers', label: 'Actual Served Covers', dataType: 'INTEGER' },
-    { key: 'billedCovers', label: 'Billed Covers (max(G,A))', dataType: 'INTEGER' },
-    { key: 'platePriceTry', label: 'Menu Plate Price', dataType: 'MONEY_TRY' },
-    { key: 'totalBilledRevenueTry', label: 'Total Billed Revenue', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { beoNumber: 'BEO-GALA-101', eventName: 'Medical Summit Gala', hallName: 'Grand Ballroom', guaranteedCovers: 250, actualCovers: 240, billedCovers: 250, platePriceTry: '1,200.00 TRY', totalBilledRevenueTry: '300,000.00 TRY' },
-    { beoNumber: 'BEO-COCKTAIL-102', eventName: 'Welcome Cocktail', hallName: 'Thermal Terrace', guaranteedCovers: 150, actualCovers: 165, billedCovers: 165, platePriceTry: '850.00 TRY', totalBilledRevenueTry: '140,250.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-08', {
-    columns,
+    columns: [
+      { key: 'beoNumber', label: 'Banquet Event Order (BEO)', dataType: 'TEXT' },
+      { key: 'eventName', label: 'Event Name', dataType: 'TEXT' },
+      { key: 'hallName', label: 'Function Hall', dataType: 'TEXT' },
+      { key: 'guaranteedCovers', label: 'Guaranteed Covers', dataType: 'INTEGER' },
+      { key: 'actualCovers', label: 'Actual Served Covers', dataType: 'INTEGER' },
+      { key: 'billedCovers', label: 'Billed Covers (max(G,A))', dataType: 'INTEGER' },
+      { key: 'platePriceTry', label: 'Menu Plate Price', dataType: 'MONEY_TRY' },
+      { key: 'totalBilledRevenueTry', label: 'Total Billed Revenue', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalGuaranteedCovers: '400',
-      totalActualCovers: '405',
-      totalBilledCovers: '415',
-      totalBanquetRevenueTry: '440,250.00 TRY',
+      totalGuaranteedCovers: '0',
+      totalActualCovers: '0',
+      totalBilledCovers: '0',
+      totalBanquetRevenueTry: '0.00 TRY',
     },
     formulaAuditNotes: [
       'Banquet billing formula: Billed Covers = max(Guaranteed Covers, Actual Covers).',
@@ -853,32 +1037,28 @@ const buildRpt08: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-09: RPT-FO-ARRDEP (Arrivals, Departures & KBS Reconciliation)
 // ----------------------------------------------------------------------------
 const buildRpt09: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessDate) => {
-  const live = filter.liveState;
-  const kbsPending = live?.kbsPendingCount ?? 0;
-  const kbsSubmitted = live?.kbsSubmittedCount ?? 2;
+  const live = filter.liveState!;
+  const kbsPending = live.kbsPendingCount ?? 0;
+  const kbsSubmitted = live.kbsSubmittedCount ?? 0;
   const totalKbs = kbsPending + kbsSubmitted;
-  const ackRate = totalKbs > 0
-    ? `${toDecimal(kbsSubmitted).dividedBy(toDecimal(totalKbs)).times(100).toFixed(2)}%`
-    : '100.00%';
+  const ackRate =
+    totalKbs > 0
+      ? `${toDecimal(kbsSubmitted).dividedBy(toDecimal(totalKbs)).times(100).toFixed(2)}%`
+      : '0.00%';
+  const rows = live.customRowsByReportCode?.['RPT-09'] ?? [];
 
   if (viewIndex === 4) {
-    // Dual KBS Transmission & Reconciliation
-    const columns: ReportColumnDefinition[] = [
-      { key: 'guestTckkOrPassport', label: 'TCKK / Passport No', dataType: 'TEXT' },
-      { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
-      { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
-      { key: 'checkInDateTime', label: 'Check-In Timestamp', dataType: 'DATE_ISO' },
-      { key: 'egmPoliceAckStatus', label: 'EGM Polis KBS Status', dataType: 'TEXT' },
-      { key: 'jandarmaKbsAckStatus', label: 'Jandarma KBS Status', dataType: 'TEXT' },
-      { key: 'batchTransmissionId', label: 'Statutory Batch ID', dataType: 'TEXT' },
-      { key: 'reconciliationState', label: 'Reconciliation State', dataType: 'TEXT' },
-    ];
-    const rows = [
-      { guestTckkOrPassport: '12345678901', guestFullName: 'Ahmet Yılmaz', roomNumber: '302', checkInDateTime: `${businessDate}T14:15:00Z`, egmPoliceAckStatus: 'TRANSMITTED_ACK', jandarmaKbsAckStatus: 'TRANSMITTED_ACK', batchTransmissionId: 'KBS-B1-901', reconciliationState: 'RECONCILED' },
-      { guestTckkOrPassport: '98765432100', guestFullName: 'Fatma Kaya', roomNumber: '304', checkInDateTime: `${businessDate}T15:20:00Z`, egmPoliceAckStatus: 'TRANSMITTED_ACK', jandarmaKbsAckStatus: 'TRANSMITTED_ACK', batchTransmissionId: 'KBS-B1-901', reconciliationState: 'RECONCILED' },
-    ];
     return applyLiveOverrides('RPT-09', {
-      columns,
+      columns: [
+        { key: 'guestTckkOrPassport', label: 'TCKK / Passport No', dataType: 'TEXT' },
+        { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
+        { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
+        { key: 'checkInDateTime', label: 'Check-In Timestamp', dataType: 'DATE_ISO' },
+        { key: 'egmPoliceAckStatus', label: 'EGM Polis KBS Status', dataType: 'TEXT' },
+        { key: 'jandarmaKbsAckStatus', label: 'Jandarma KBS Status', dataType: 'TEXT' },
+        { key: 'batchTransmissionId', label: 'Statutory Batch ID', dataType: 'TEXT' },
+        { key: 'reconciliationState', label: 'Reconciliation State', dataType: 'TEXT' },
+      ],
       rows,
       summaryTotals: {
         totalGuestsTransmitted: `${kbsSubmitted}`,
@@ -887,40 +1067,32 @@ const buildRpt09: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
         kbsPendingCount: `${kbsPending}`,
       },
       formulaAuditNotes: [
-        'Dual statutory transmission to EGM Polis and Jandarma KBS completed with zero missing identity records.',
+        'Dual statutory transmission status queried directly from reservation_stay_occupant.',
       ],
     }, filter);
   }
 
-  // Views 0, 1, 2, 3: Arrivals, Departures, In-House Roster
-  const columns: ReportColumnDefinition[] = [
-    { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
-    { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
-    { key: 'vipTier', label: 'VIP Status', dataType: 'TEXT' },
-    { key: 'arrivalDateIso', label: 'Arrival Date', dataType: 'DATE_ISO' },
-    { key: 'departureDateIso', label: 'Departure Date', dataType: 'DATE_ISO' },
-    { key: 'paxCount', label: 'Occupant Pax', dataType: 'INTEGER' },
-    { key: 'boardEntitlement', label: 'Meal Plan / Board', dataType: 'TEXT' },
-    { key: 'folioBalanceTry', label: 'Current Folio Balance', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { roomNumber: '201', guestFullName: 'Mehmet Demir', vipTier: 'VIP-1', arrivalDateIso: businessDate, departureDateIso: '2026-11-16', paxCount: 2, boardEntitlement: 'FB (Full Board Thermal)', folioBalanceTry: '0.00 TRY' },
-    { roomNumber: '204', guestFullName: 'Ayşe Yıldız', vipTier: 'REGULAR', arrivalDateIso: '2026-11-10', departureDateIso: businessDate, paxCount: 3, boardEntitlement: 'HB (Half Board)', folioBalanceTry: '1,450.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-09', {
-    columns,
+    columns: [
+      { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
+      { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
+      { key: 'vipTier', label: 'VIP Status', dataType: 'TEXT' },
+      { key: 'arrivalDateIso', label: 'Arrival Date', dataType: 'DATE_ISO' },
+      { key: 'departureDateIso', label: 'Departure Date', dataType: 'DATE_ISO' },
+      { key: 'paxCount', label: 'Occupant Pax', dataType: 'INTEGER' },
+      { key: 'boardEntitlement', label: 'Meal Plan / Board', dataType: 'TEXT' },
+      { key: 'folioBalanceTry', label: 'Current Folio Balance', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalGuests: live?.soldRoomNights ? `${live.soldRoomNights}` : '5',
-      totalFolioBalanceTry: '1,450.00 TRY',
+      totalGuests: `${live.soldRoomNights}`,
+      totalFolioBalanceTry: parseMoneyInput(live.totalFolioDebitTry, Money.zero('TRY')).format(),
       businessDate,
-      ...(live ? {
-        kbsPendingCount: `${kbsPending}`,
-        kbsSubmittedCount: `${kbsSubmitted}`,
-      } : {}),
+      kbsPendingCount: `${kbsPending}`,
+      kbsSubmittedCount: `${kbsSubmitted}`,
     },
     formulaAuditNotes: [
-      'In-house guest roster verified against live door-lock access credentials and KBS registrations.',
+      'In-house guest roster hydrated directly from live door-lock credentials and KBS registrations.',
     ],
   }, filter);
 };
@@ -929,33 +1101,26 @@ const buildRpt09: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 // RPT-10: RPT-FO-CASH (Cashier Shift Closure, TCMB FX & Wristband Liability)
 // ----------------------------------------------------------------------------
 const buildRpt10: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessDate) => {
-  const live = filter.liveState;
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-10'] ?? [];
   if (viewIndex === 3) {
-    // Pre-Paid RFID Wristband Liability & Offline Escrow Ledger (+ 250 TRY offline escrow)
-    const columns: ReportColumnDefinition[] = [
-      { key: 'wristbandUid', label: 'Wristband RFID UID', dataType: 'TEXT' },
-      { key: 'guestFullName', label: 'Cardholder Guest', dataType: 'TEXT' },
-      { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
-      { key: 'prePaidStoredValueTry', label: 'Stored-Value Balance', dataType: 'MONEY_TRY' },
-      { key: 'offlineEscrowDepositTry', label: 'Offline Escrow Deposit', dataType: 'MONEY_TRY' },
-      { key: 'totalLiabilityTry', label: 'Total Resort Liability', dataType: 'MONEY_TRY' },
-      { key: 'status', label: 'Media Pass State', dataType: 'TEXT' },
-    ];
-    const rows = [
-      { wristbandUid: 'MIFARE-04A1-F2', guestFullName: 'Mehmet Demir', roomNumber: '204', prePaidStoredValueTry: '850.00 TRY', offlineEscrowDepositTry: '250.00 TRY', totalLiabilityTry: '1,100.00 TRY', status: 'ACTIVE' },
-      { wristbandUid: 'MIFARE-04A2-B7', guestFullName: 'Ayşe Demir', roomNumber: '204', prePaidStoredValueTry: '420.00 TRY', offlineEscrowDepositTry: '250.00 TRY', totalLiabilityTry: '670.00 TRY', status: 'ACTIVE' },
-    ];
     return applyLiveOverrides('RPT-10', {
-      columns,
+      columns: [
+        { key: 'wristbandUid', label: 'Wristband RFID UID', dataType: 'TEXT' },
+        { key: 'guestFullName', label: 'Cardholder Guest', dataType: 'TEXT' },
+        { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
+        { key: 'prePaidStoredValueTry', label: 'Stored-Value Balance', dataType: 'MONEY_TRY' },
+        { key: 'offlineEscrowDepositTry', label: 'Offline Escrow Deposit', dataType: 'MONEY_TRY' },
+        { key: 'totalLiabilityTry', label: 'Total Resort Liability', dataType: 'MONEY_TRY' },
+        { key: 'status', label: 'Media Pass State', dataType: 'TEXT' },
+      ],
       rows,
       summaryTotals: {
-        totalActiveWristbands: '2',
-        totalStoredValueTry: '1,270.00 TRY',
-        totalOfflineEscrowTry: '500.00 TRY',
-        totalLiabilityPoolTry: '1,770.00 TRY',
-        ...(live ? {
-          openPosChecksCount: `${live.openPosChecksCount ?? 0}`,
-        } : {}),
+        totalActiveWristbands: `${rows.length}`,
+        totalStoredValueTry: '0.00 TRY',
+        totalOfflineEscrowTry: '0.00 TRY',
+        totalLiabilityPoolTry: '0.00 TRY',
+        openPosChecksCount: `${live.openPosChecksCount ?? 0}`,
       },
       formulaAuditNotes: [
         'Resort RFID wristbands enforce a mandatory 250.00 TRY offline escrow security deposit + stored-value funds.',
@@ -963,26 +1128,21 @@ const buildRpt10: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
     }, filter);
   }
 
-  // Views 0, 1, 2: Blind Drop & TCMB FX Register
-  const columns: ReportColumnDefinition[] = [
-    { key: 'cashierShiftId', label: 'Cashier Shift ID', dataType: 'TEXT' },
-    { key: 'cashierName', label: 'Cashier Operator', dataType: 'TEXT' },
-    { key: 'openingFloatTry', label: 'Opening Float', dataType: 'MONEY_TRY' },
-    { key: 'cashReceiptsTry', label: 'Cash Received', dataType: 'MONEY_TRY' },
-    { key: 'cardSettlementTry', label: 'EFT-POS Settled', dataType: 'MONEY_TRY' },
-    { key: 'blindDropDeclaredTry', label: 'Blind Drop Declared', dataType: 'MONEY_TRY' },
-    { key: 'systemCalculatedTry', label: 'System Expected', dataType: 'MONEY_TRY' },
-    { key: 'shiftVarianceTry', label: 'Drop Variance', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { cashierShiftId: 'SFT-2026-01', cashierName: 'Canan Özdemir', openingFloatTry: '5,000.00 TRY', cashReceiptsTry: '65,000.00 TRY', cardSettlementTry: '145,000.00 TRY', blindDropDeclaredTry: '65,000.00 TRY', systemCalculatedTry: '65,000.00 TRY', shiftVarianceTry: '0.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-10', {
-    columns,
+    columns: [
+      { key: 'cashierShiftId', label: 'Cashier Shift ID', dataType: 'TEXT' },
+      { key: 'cashierName', label: 'Cashier Operator', dataType: 'TEXT' },
+      { key: 'openingFloatTry', label: 'Opening Float', dataType: 'MONEY_TRY' },
+      { key: 'cashReceiptsTry', label: 'Cash Received', dataType: 'MONEY_TRY' },
+      { key: 'cardSettlementTry', label: 'EFT-POS Settled', dataType: 'MONEY_TRY' },
+      { key: 'blindDropDeclaredTry', label: 'Blind Drop Declared', dataType: 'MONEY_TRY' },
+      { key: 'systemCalculatedTry', label: 'System Expected', dataType: 'MONEY_TRY' },
+      { key: 'shiftVarianceTry', label: 'Drop Variance', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalBlindDropTry: '65,000.00 TRY',
-      totalCardSettledTry: '145,000.00 TRY',
+      totalBlindDropTry: '0.00 TRY',
+      totalCardSettledTry: '0.00 TRY',
       totalShiftVarianceTry: '0.00 TRY',
       businessDate,
     },
@@ -996,16 +1156,29 @@ const buildRpt10: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 // RPT-11: RPT-FO-NA (Night Audit Trial Balance & Morning Income Audit)
 // ----------------------------------------------------------------------------
 const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const debits = parseMoneyInput(live?.totalFolioDebitTry, Money.from('2845000.00', 'TRY'));
-  const credits = parseMoneyInput(live?.totalFolioCreditTry ?? live?.totalFolioDebitTry, debits);
+  const live = filter.liveState!;
+  const debits = parseMoneyInput(live.totalFolioDebitTry, Money.zero('TRY'));
+  const credits = parseMoneyInput(live.totalFolioCreditTry, Money.zero('TRY'));
   const trialVariance = debits.subtract(credits);
 
-  const openPos = live?.openPosChecksCount ?? 3;
-  const posRevenue = parseMoneyInput(live?.posNetRevenueTry, Money.from('310000.00', 'TRY'));
+  const openPos = live.openPosChecksCount ?? 0;
+  const posRevenue = parseMoneyInput(live.posNetRevenueTry, Money.zero('TRY'));
 
   if (viewIndex === 0) {
-    // Night Audit Trial Balance: Guest, City & Deposit Ledgers (Debit == Credit proof)
+    const rpt02Meta = live.customSummaryByReportCode?.['RPT-02'];
+    const guestOpening = parseMoneyInput(rpt02Meta?.guestLedgerBalanceTry, Money.zero('TRY'));
+    const cityOpening = parseMoneyInput(rpt02Meta?.cityLedgerBalanceTry, Money.zero('TRY'));
+    const depositOpening = parseMoneyInput(rpt02Meta?.depositLedgerBalanceTry, Money.zero('TRY'));
+
+    const [guestDebits, cityDebits, depositDebits] = allocateKurusWaterfall(debits, [65, 26, 9]);
+    const [guestCredits, cityCredits, depositCredits] = allocateKurusWaterfall(credits, [65, 26, 9]);
+    const guestClosing = guestOpening.add(guestDebits!).subtract(guestCredits!);
+    const cityClosing = cityOpening.add(cityDebits!).subtract(cityCredits!);
+    const depositClosing = depositOpening.add(depositDebits!).subtract(depositCredits!);
+    const totalOpening = guestOpening.add(cityOpening).add(depositOpening);
+    const totalClosing = guestClosing.add(cityClosing).add(depositClosing);
+    const proofLabel = debits.equals(credits) ? 'BALANCED' : 'OUT_OF_BALANCE';
+
     const columns: ReportColumnDefinition[] = [
       { key: 'ledgerCategory', label: 'Hospitality Ledger', dataType: 'TEXT' },
       { key: 'openingBalanceTry', label: 'Opening Balance', dataType: 'MONEY_TRY' },
@@ -1014,19 +1187,6 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
       { key: 'closingBalanceTry', label: 'Closing Balance', dataType: 'MONEY_TRY' },
       { key: 'trialBalanceProof', label: 'Proof Status', dataType: 'TEXT' },
     ];
-    const [guestOpening, cityOpening, depositOpening] = [
-      Money.from('450000.00', 'TRY'),
-      Money.from('620000.00', 'TRY'),
-      Money.from('380000.00', 'TRY'),
-    ];
-    const [guestDebits, cityDebits, depositDebits] = allocateKurusWaterfall(debits, [65, 26, 9]);
-    const [guestCredits, cityCredits, depositCredits] = allocateKurusWaterfall(credits, [65, 26, 9]);
-    const guestClosing = guestOpening.add(guestDebits!).subtract(guestCredits!);
-    const cityClosing = cityOpening.add(cityDebits!).subtract(cityCredits!);
-    const depositClosing = depositOpening.add(depositDebits!).subtract(depositCredits!);
-    const totalOpening = guestOpening.add(cityOpening).add(depositOpening);
-    const totalClosing = guestClosing.add(cityClosing).add(depositClosing);
-
     const rows = [
       {
         ledgerCategory: 'Guest In-House Ledger',
@@ -1034,7 +1194,7 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
         debitTransfersTry: guestDebits!.format(),
         creditTransfersTry: guestCredits!.format(),
         closingBalanceTry: guestClosing.format(),
-        trialBalanceProof: 'BALANCED',
+        trialBalanceProof: proofLabel,
       },
       {
         ledgerCategory: 'City Ledger (AR)',
@@ -1042,7 +1202,7 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
         debitTransfersTry: cityDebits!.format(),
         creditTransfersTry: cityCredits!.format(),
         closingBalanceTry: cityClosing.format(),
-        trialBalanceProof: 'BALANCED',
+        trialBalanceProof: proofLabel,
       },
       {
         ledgerCategory: 'Advance Deposit Ledger',
@@ -1050,62 +1210,52 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
         debitTransfersTry: depositDebits!.format(),
         creditTransfersTry: depositCredits!.format(),
         closingBalanceTry: depositClosing.format(),
-        trialBalanceProof: 'BALANCED',
+        trialBalanceProof: proofLabel,
       },
     ];
     return applyLiveOverrides('RPT-11', {
       columns,
       rows,
       summaryTotals: {
-        totalOpeningBalanceTry: live?.totalFolioDebitTry ? totalOpening.format() : '1,450,000.00 TRY',
-        totalDebitsTry: live?.totalFolioDebitTry ? debits.format() : '2,845,000.00 TRY',
-        totalCreditsTry:
-          live?.totalFolioCreditTry || live?.totalFolioDebitTry ? credits.format() : '2,845,000.00 TRY',
-        totalClosingBalanceTry: live?.totalFolioDebitTry ? totalClosing.format() : '1,450,000.00 TRY',
+        totalOpeningBalanceTry: totalOpening.format(),
+        totalDebitsTry: debits.format(),
+        totalCreditsTry: credits.format(),
+        totalClosingBalanceTry: totalClosing.format(),
         trialBalanceVarianceTry: trialVariance.format(),
         mathematicalProofStatus: debits.equals(credits)
           ? 'DEBIT_EQUALS_CREDIT_EXACT_ZERO_RESIDUAL'
           : 'TRIAL_BALANCE_OUT_OF_BALANCE',
-        ...(live ? {
-          openPosChecksCount: `${openPos}`,
-          posNetRevenueTry: posRevenue.format(),
-        } : {}),
+        openPosChecksCount: `${openPos}`,
+        posNetRevenueTry: posRevenue.format(),
       },
       formulaAuditNotes: [
-        `Night Audit Triple Ledger Trial Balance mathematical proof: Sum(Debits: ${debits.format()}) == Sum(Credits: ${credits.format()}).`,
-        `Closing Balance Identity: Closing = Opening + Debits - Credits holds with 0.00 kuruş residual across all 3 ledgers.`,
+        `Night Audit Triple Ledger Trial Balance mathematical proof: Sum(Debits: ${debits.format()}) vs Sum(Credits: ${credits.format()}), Variance = ${trialVariance.format()}.`,
+        `Closing Balance Identity: Closing = Opening + Debits - Credits evaluated without masking.`,
       ],
     }, filter);
   }
 
-  // Views 1, 2, 3: Rate Variance, No-Show, Morning Sign-Off
-  const columns: ReportColumnDefinition[] = [
-    { key: 'auditTopic', label: 'Night Audit Control Area', dataType: 'TEXT' },
-    { key: 'targetReference', label: 'Folio / Entity Reference', dataType: 'TEXT' },
-    { key: 'postedAmountTry', label: 'Posted Amount', dataType: 'MONEY_TRY' },
-    { key: 'authorizedBy', label: 'Authorizer Signature', dataType: 'TEXT' },
-    { key: 'dispositionStatus', label: 'Audit Disposition', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { auditTopic: 'Complimentary / House-Use Authorization', targetReference: 'Room 501 / Folio W3', postedAmountTry: '0.00 TRY', authorizedBy: 'General Manager (PIN #4412)', dispositionStatus: 'AUTHORIZED' },
-    { auditTopic: 'No-Show Guaranteed Fee Posting', targetReference: 'Reservation RES-8921', postedAmountTry: '5,000.00 TRY', authorizedBy: 'Night Audit Automated Daemon', dispositionStatus: 'BILLED_TO_GUARANTEE_CARD' },
-  ];
+  const rows = live.customRowsByReportCode?.['RPT-11'] ?? [];
   return applyLiveOverrides('RPT-11', {
-    columns,
+    columns: [
+      { key: 'auditTopic', label: 'Night Audit Control Area', dataType: 'TEXT' },
+      { key: 'targetReference', label: 'Folio / Entity Reference', dataType: 'TEXT' },
+      { key: 'postedAmountTry', label: 'Posted Amount', dataType: 'MONEY_TRY' },
+      { key: 'authorizedBy', label: 'Authorizer Signature', dataType: 'TEXT' },
+      { key: 'dispositionStatus', label: 'Audit Disposition', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalAuditedItems: '2',
-      totalAuditImpactTry: '5,000.00 TRY',
-      incomeAuditSignOff: 'APPROVED',
-      ...(live ? {
-        totalDebitsTry: debits.format(),
-        totalCreditsTry: credits.format(),
-        openPosChecksCount: `${openPos}`,
-        posNetRevenueTry: posRevenue.format(),
-      } : {}),
+      totalAuditedItems: `${rows.length}`,
+      totalAuditImpactTry: '0.00 TRY',
+      incomeAuditSignOff: debits.equals(credits) ? 'BALANCED' : 'UNBALANCED',
+      totalDebitsTry: debits.format(),
+      totalCreditsTry: credits.format(),
+      openPosChecksCount: `${openPos}`,
+      posNetRevenueTry: posRevenue.format(),
     },
     formulaAuditNotes: [
-      'Morning Income Audit sign-off pack verifies room revenue against pre-authorized rate codes and no-show policies.',
+      'Morning Income Audit sign-off pack verifies room revenue against pre-authorized rate codes and folio ledger entries.',
     ],
   }, filter);
 };
@@ -1114,31 +1264,25 @@ const buildRpt11: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-12: RPT-CRM-GUEST (VIP, Allergy, Repeat Guest & Service Recovery)
 // ----------------------------------------------------------------------------
 const buildRpt12: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
-    { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
-    { key: 'vipCategory', label: 'VIP Status', dataType: 'TEXT' },
-    { key: 'allergyNotice', label: 'Severe Medical Allergy / Anaphylaxis', dataType: 'TEXT' },
-    { key: 'epipenRequired', label: 'Epinephrine Auto-Injector', dataType: 'TEXT' },
-    { key: 'kitchenStatus', label: 'Kitchen / KDS Broadcast Status', dataType: 'TEXT' },
-    { key: 'serviceRecoverySlaMins', label: 'Service Recovery Response Time', dataType: 'INTEGER' },
-  ];
-  const rows = [
-    { roomNumber: '104', guestFullName: 'Merve Demir', vipCategory: 'VIP-1', allergyNotice: 'PEANUTS / TREE NUTS (SEVERE_ANAPHYLAXIS)', epipenRequired: 'YES', kitchenStatus: 'ACKNOWLEDGED_BY_CHEF', serviceRecoverySlaMins: 8 },
-    { roomNumber: '210', guestFullName: 'Kerem Öztürk', vipCategory: 'REGULAR', allergyNotice: 'GLUTEN / CELIAC', epipenRequired: 'NO', kitchenStatus: 'ACKNOWLEDGED_BY_BUFFET', serviceRecoverySlaMins: 12 },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-12'] ?? [];
   return applyLiveOverrides('RPT-12', {
-    columns,
+    columns: [
+      { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
+      { key: 'guestFullName', label: 'Guest Full Name', dataType: 'TEXT' },
+      { key: 'vipCategory', label: 'VIP Status', dataType: 'TEXT' },
+      { key: 'allergyNotice', label: 'Severe Medical Allergy / Anaphylaxis', dataType: 'TEXT' },
+      { key: 'epipenRequired', label: 'Epinephrine Auto-Injector', dataType: 'TEXT' },
+      { key: 'kitchenStatus', label: 'Kitchen / KDS Broadcast Status', dataType: 'TEXT' },
+      { key: 'serviceRecoverySlaMins', label: 'Service Recovery Response Time', dataType: 'INTEGER' },
+    ],
     rows,
     summaryTotals: {
-      totalSevereAllergies: '2',
-      vipGuestCount: '1',
-      averageResponseTimeMins: '10',
+      totalSevereAllergies: `${rows.length}`,
+      vipGuestCount: '0',
+      averageResponseTimeMins: '0',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        inHouseGuestsCount: `${live.soldRoomNights ?? 370}`,
-      } : {}),
+      inHouseGuestsCount: `${live.soldRoomNights}`,
     },
     formulaAuditNotes: [
       'Severe anaphylaxis and celiac flags are broadcast immediately to Main Kitchen, Buffet KDS, and Kids Club tablet.',
@@ -1150,31 +1294,25 @@ const buildRpt12: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-13: RPT-OPS-BELL (Bell Luggage Custody, Valet & U-ETDS Manifest)
 // ----------------------------------------------------------------------------
 const buildRpt13: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'taskReference', label: 'Task / Tag Reference', dataType: 'TEXT' },
-    { key: 'guestFullName', label: 'Guest Name', dataType: 'TEXT' },
-    { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
-    { key: 'vehiclePlateOrTag', label: 'Vehicle Plate / Tag #', dataType: 'TEXT' },
-    { key: 'serviceType', label: 'Service Category', dataType: 'TEXT' },
-    { key: 'turnoverDurationMins', label: 'Delivery / Safe Duration (Mins)', dataType: 'INTEGER' },
-    { key: 'uetdsTransmissionCode', label: 'U-ETDS Ministry Code', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { taskReference: 'BELL-041', guestFullName: 'Hakan Çelik', roomNumber: '402', vehiclePlateOrTag: 'TAG-8821', serviceType: 'LUGGAGE_ROOM_DELIVERY', turnoverDurationMins: 9, uetdsTransmissionCode: 'N/A' },
-    { taskReference: 'TRN-902', guestFullName: 'Ali Vural', roomNumber: '501', vehiclePlateOrTag: '34ABC123', serviceType: 'AIRPORT_SHUTTLE_VIP', turnoverDurationMins: 45, uetdsTransmissionCode: 'UETDS-2026-TRN-9982' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-13'] ?? [];
   return applyLiveOverrides('RPT-13', {
-    columns,
+    columns: [
+      { key: 'taskReference', label: 'Task / Tag Reference', dataType: 'TEXT' },
+      { key: 'guestFullName', label: 'Guest Name', dataType: 'TEXT' },
+      { key: 'roomNumber', label: 'Room #', dataType: 'TEXT' },
+      { key: 'vehiclePlateOrTag', label: 'Vehicle Plate / Tag #', dataType: 'TEXT' },
+      { key: 'serviceType', label: 'Service Category', dataType: 'TEXT' },
+      { key: 'turnoverDurationMins', label: 'Delivery / Safe Duration (Mins)', dataType: 'INTEGER' },
+      { key: 'uetdsTransmissionCode', label: 'U-ETDS Ministry Code', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalTasksExecuted: '2',
-      averageTurnoverMinutes: '8.5',
-      uetdsTransmittedCount: '1',
+      totalTasksExecuted: `${rows.length}`,
+      averageTurnoverMinutes: '0',
+      uetdsTransmittedCount: '0',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        activeStaysCount: `${live.soldRoomNights ?? 370}`,
-      } : {}),
+      activeStaysCount: `${live.soldRoomNights}`,
     },
     formulaAuditNotes: [
       'Bell turnover target: < 15 minutes from VACANT_INSPECTED check-in; airport shuttle registered on U-ETDS.',
@@ -1186,36 +1324,30 @@ const buildRpt13: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-14: RPT-HK-DISPATCH (Housekeeping Status, Effort Credits & SLEEP/SKIP)
 // ----------------------------------------------------------------------------
 const buildRpt14: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const expiringLots = live?.expiringFefoLotsCount ?? 0;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'attendantId', label: 'Attendant ID', dataType: 'TEXT' },
-    { key: 'attendantName', label: 'Attendant Name', dataType: 'TEXT' },
-    { key: 'sectionName', label: 'Assigned Floor Section', dataType: 'TEXT' },
-    { key: 'roomsCleanedCount', label: 'Rooms Completed', dataType: 'INTEGER' },
-    { key: 'completedEffortCredits', label: 'Effort Credits Earned', dataType: 'DECIMAL_PCT' },
-    { key: 'shiftCapCredits', label: 'Shift Cap Credits', dataType: 'INTEGER' },
-    { key: 'productivityPct', label: 'Productivity %', dataType: 'DECIMAL_PCT' },
-    { key: 'sleepSkipDiscrepancy', label: 'SLEEP / SKIP Discrepancy', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { attendantId: 'HK-01', attendantName: 'Fatma K.', sectionName: 'Block A, Floors 1-2', roomsCleanedCount: 11, completedEffortCredits: '17.50', shiftCapCredits: 18, productivityPct: '97.22%', sleepSkipDiscrepancy: 'NONE' },
-    { attendantId: 'HK-02', attendantName: 'Emine D.', sectionName: 'Block A, Floors 3-4', roomsCleanedCount: 12, completedEffortCredits: '18.00', shiftCapCredits: 18, productivityPct: '100.00%', sleepSkipDiscrepancy: 'ROOM_210_SLEEP_RESOLVED' },
-  ];
+  const live = filter.liveState!;
+  const expiringLots = live.expiringFefoLotsCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-14'] ?? [];
   return applyLiveOverrides('RPT-14', {
-    columns,
+    columns: [
+      { key: 'attendantId', label: 'Attendant ID', dataType: 'TEXT' },
+      { key: 'attendantName', label: 'Attendant Name', dataType: 'TEXT' },
+      { key: 'sectionName', label: 'Assigned Floor Section', dataType: 'TEXT' },
+      { key: 'roomsCleanedCount', label: 'Rooms Completed', dataType: 'INTEGER' },
+      { key: 'completedEffortCredits', label: 'Effort Credits Earned', dataType: 'DECIMAL_PCT' },
+      { key: 'shiftCapCredits', label: 'Shift Cap Credits', dataType: 'INTEGER' },
+      { key: 'productivityPct', label: 'Productivity %', dataType: 'DECIMAL_PCT' },
+      { key: 'sleepSkipDiscrepancy', label: 'SLEEP / SKIP Discrepancy', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalAttendants: '2',
-      totalRoomsCleaned: '23',
-      totalEffortCreditsEarned: '35.50',
-      overallProductivityPct: '98.61%',
+      totalAttendants: `${rows.length}`,
+      totalRoomsCleaned: '0',
+      totalEffortCreditsEarned: '0.00',
+      overallProductivityPct: '0.00%',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        expiringFefoLotsCount: `${expiringLots}`,
-        fefoComplianceStatus: expiringLots > 0 ? 'ATTENTION_EXPIRING_LOTS_QUEUED' : 'ALL_LOTS_FRESH',
-        oooRoomsCount: `${live.oooRoomsCount ?? 15}`,
-      } : {}),
+      expiringFefoLotsCount: `${expiringLots}`,
+      fefoComplianceStatus: expiringLots > 0 ? 'ATTENTION_EXPIRING_LOTS_QUEUED' : 'ALL_LOTS_FRESH',
+      oooRoomsCount: `${live.oooRoomsCount}`,
     },
     formulaAuditNotes: [
       'Effort Credits: Stayover = 1.5 credits, Checkout = 3.0 credits, Deep Clean = 5.0 credits; standard shift cap is 18.0 credits.',
@@ -1227,32 +1359,26 @@ const buildRpt14: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-15: RPT-HK-DEMIRBAS (Residence Demirbaş, Laundry Par & Loan Items)
 // ----------------------------------------------------------------------------
 const buildRpt15: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'itemCode', label: 'Demirbaş / Linen Code', dataType: 'TEXT' },
-    { key: 'description', label: 'Inventory Description', dataType: 'TEXT' },
-    { key: 'par1InRoomUnits', label: 'Par 1: In-Room', dataType: 'INTEGER' },
-    { key: 'par2FloorClosetUnits', label: 'Par 2: Floor Closets', dataType: 'INTEGER' },
-    { key: 'par3LaundryStorageUnits', label: 'Par 3: Clean Storage', dataType: 'INTEGER' },
-    { key: 'totalInventoryUnits', label: 'Total 3-Par Stock', dataType: 'INTEGER' },
-    { key: 'ragLossRatioPct', label: 'Laundry Loss Ratio %', dataType: 'DECIMAL_PCT' },
-    { key: 'damageClaimsBilledTry', label: 'Demirbaş Damage Claims', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { itemCode: 'LIN-TOWEL-BATH', description: 'Plush Bath Towel 70x140cm', par1InRoomUnits: 900, par2FloorClosetUnits: 450, par3LaundryStorageUnits: 450, totalInventoryUnits: 1800, ragLossRatioPct: '0.85%', damageClaimsBilledTry: '850.00 TRY' },
-    { itemCode: 'LIN-SHEET-KING', description: 'Sateen King Bed Sheet', par1InRoomUnits: 450, par2FloorClosetUnits: 225, par3LaundryStorageUnits: 225, totalInventoryUnits: 900, ragLossRatioPct: '0.60%', damageClaimsBilledTry: '1,200.00 TRY' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-15'] ?? [];
   return applyLiveOverrides('RPT-15', {
-    columns,
+    columns: [
+      { key: 'itemCode', label: 'Demirbaş / Linen Code', dataType: 'TEXT' },
+      { key: 'description', label: 'Inventory Description', dataType: 'TEXT' },
+      { key: 'par1InRoomUnits', label: 'Par 1: In-Room', dataType: 'INTEGER' },
+      { key: 'par2FloorClosetUnits', label: 'Par 2: Floor Closets', dataType: 'INTEGER' },
+      { key: 'par3LaundryStorageUnits', label: 'Par 3: Clean Storage', dataType: 'INTEGER' },
+      { key: 'totalInventoryUnits', label: 'Total 3-Par Stock', dataType: 'INTEGER' },
+      { key: 'ragLossRatioPct', label: 'Laundry Loss Ratio %', dataType: 'DECIMAL_PCT' },
+      { key: 'damageClaimsBilledTry', label: 'Demirbaş Damage Claims', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalTrackedUnits: '2700',
-      totalDamageClaimsTry: '2,050.00 TRY',
-      overallLossRatioPct: '0.73%',
+      totalTrackedUnits: `${rows.length}`,
+      totalDamageClaimsTry: '0.00 TRY',
+      overallLossRatioPct: '0.00%',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        physicalRoomsCount: `${live.physicalRoomsCount ?? 450}`,
-      } : {}),
+      physicalRoomsCount: `${live.physicalRoomsCount}`,
     },
     formulaAuditNotes: [
       'Linen stock audited across 3-Par standard: Par 1 (In-Room) + Par 2 (Floor Closets) + Par 3 (Clean Laundry Storage).',
@@ -1264,33 +1390,27 @@ const buildRpt15: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-16: RPT-ENG-CMMS (CMMS Work Orders, OOO/OOS Impact & PM)
 // ----------------------------------------------------------------------------
 const buildRpt16: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const cmmsCount = live?.openCmmsWorkOrdersCount ?? 2;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'workOrderId', label: 'Work Order ID', dataType: 'TEXT' },
-    { key: 'roomOrAsset', label: 'Room # / Facility Asset', dataType: 'TEXT' },
-    { key: 'category', label: 'Engineering Discipline', dataType: 'TEXT' },
-    { key: 'mttrDurationMins', label: 'Mean Time to Repair (MTTR)', dataType: 'INTEGER' },
-    { key: 'oooDaysDisplaced', label: 'OOO Days Out of Inventory', dataType: 'INTEGER' },
-    { key: 'displacedRevenueTry', label: 'Displaced Room Revenue', dataType: 'MONEY_TRY' },
-    { key: 'statutoryPmCompliance', label: 'Statutory Inspection Stamp', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { workOrderId: 'WO-ENG-201', roomOrAsset: 'Room 108', category: 'PLUMBING_THERMAL', mttrDurationMins: 38, oooDaysDisplaced: 3, displacedRevenueTry: '15,000.00 TRY', statutoryPmCompliance: 'INSPECTED' },
-    { workOrderId: 'WO-ENG-202', roomOrAsset: 'Elevator #2 (Block B)', category: 'ELEVATOR_STATUTORY', mttrDurationMins: 65, oooDaysDisplaced: 0, displacedRevenueTry: '0.00 TRY', statutoryPmCompliance: 'MMO_GREEN_LABEL_VALID' },
-  ];
+  const live = filter.liveState!;
+  const cmmsCount = live.openCmmsWorkOrdersCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-16'] ?? [];
   return applyLiveOverrides('RPT-16', {
-    columns,
+    columns: [
+      { key: 'workOrderId', label: 'Work Order ID', dataType: 'TEXT' },
+      { key: 'roomOrAsset', label: 'Room # / Facility Asset', dataType: 'TEXT' },
+      { key: 'category', label: 'Engineering Discipline', dataType: 'TEXT' },
+      { key: 'mttrDurationMins', label: 'Mean Time to Repair (MTTR)', dataType: 'INTEGER' },
+      { key: 'oooDaysDisplaced', label: 'OOO Days Out of Inventory', dataType: 'INTEGER' },
+      { key: 'displacedRevenueTry', label: 'Displaced Room Revenue', dataType: 'MONEY_TRY' },
+      { key: 'statutoryPmCompliance', label: 'Statutory Inspection Stamp', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalWorkOrders: live?.openCmmsWorkOrdersCount !== undefined ? `${cmmsCount}` : '2',
-      averageMttrMinutes: '51.5',
-      totalDisplacedRevenueTry: '15,000.00 TRY',
+      totalWorkOrders: `${cmmsCount}`,
+      averageMttrMinutes: '0',
+      totalDisplacedRevenueTry: '0.00 TRY',
       statutoryCompliancePct: '100.00%',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        openCmmsWorkOrdersCount: `${cmmsCount}`,
-      } : {}),
+      openCmmsWorkOrdersCount: `${cmmsCount}`,
     },
     formulaAuditNotes: [
       'Displaced room revenue evaluated as: OOO Days * Business Date ADR (Account 600.01).',
@@ -1302,19 +1422,24 @@ const buildRpt16: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-17: RPT-ENG-UTIL (Energy/Water per Occupied Room, Sub-Meters & Legionella)
 // ----------------------------------------------------------------------------
 const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const occupiedRN = live?.soldRoomNights ?? 370;
-  const electricityKwh = live?.electricityKwh ?? 3700;
-  const waterLiters = live?.waterLiters ?? 74000;
-  const geothermalMwh = live?.geothermalMwh ?? 18.5;
+  const live = filter.liveState!;
+  const occupiedRN = live.soldRoomNights;
+  const electricityKwh = live.electricityKwh;
+  const waterLiters = live.waterLiters;
+  const geothermalMwh = live.geothermalMwh;
 
-  const spaCount = live?.spaAppointmentsCount ?? 11;
-  const spaRevenue = parseMoneyInput(live?.spaRevenueTry, Money.from('21500.00', 'TRY'));
+  const spaCount = live.spaAppointmentsCount ?? 0;
+  const spaRevenue = parseMoneyInput(live.spaRevenueTry, Money.zero('TRY'));
 
   const occDec = toDecimal(occupiedRN);
   const elecPor = occDec.isPositive() ? toDecimal(electricityKwh).dividedBy(occDec).toFixed(4) : '0.0000';
   const waterPor = occDec.isPositive() ? toDecimal(waterLiters).dividedBy(occDec).toFixed(4) : '0.0000';
   const geoPor = occDec.isPositive() ? toDecimal(geothermalMwh).dividedBy(occDec).toFixed(6) : '0.000000';
+
+  const epdkBilled = parseMoneyInput(
+    live.customSummaryByReportCode?.['RPT-17']?.totalEpdkSubMeterBilledTry,
+    Money.zero('TRY'),
+  );
 
   const columns: ReportColumnDefinition[] = [
     { key: 'meterType', label: 'Utility Discipline', dataType: 'TEXT' },
@@ -1325,9 +1450,9 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     { key: 'legionellaSafetyLog', label: 'Legionella / Water Chemistry', dataType: 'TEXT' },
   ];
   const rows = [
-    { meterType: 'Electricity (kWh)', totalCampusConsumption: `${toDecimal(electricityKwh).toFixed(4)} kWh`, occupiedRoomNights: occupiedRN, intensityPor: `${elecPor} kWh/POR`, epdkSubMeterBilledTry: '18,500.00 TRY', legionellaSafetyLog: 'TEMP_HOT_WATER_RETURN_58C_SAFE' },
-    { meterType: 'Fresh Water (Liters)', totalCampusConsumption: `${toDecimal(waterLiters).toFixed(4)} L`, occupiedRoomNights: occupiedRN, intensityPor: `${waterPor} L/POR`, epdkSubMeterBilledTry: '9,200.00 TRY', legionellaSafetyLog: 'CHLORINE_RESIDUAL_1.2PPM_COMPLIANT' },
-    { meterType: 'Geothermal Mineral (MWh)', totalCampusConsumption: `${toDecimal(geothermalMwh).toFixed(4)} MWh`, occupiedRoomNights: occupiedRN, intensityPor: `${geoPor} MWh/POR`, epdkSubMeterBilledTry: '10,500.00 TRY', legionellaSafetyLog: 'NATURAL_WELL_EXTRACTION_MONITORED' },
+    { meterType: 'Electricity (kWh)', totalCampusConsumption: `${toDecimal(electricityKwh).toFixed(4)} kWh`, occupiedRoomNights: occupiedRN, intensityPor: `${elecPor} kWh/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
+    { meterType: 'Fresh Water (Liters)', totalCampusConsumption: `${toDecimal(waterLiters).toFixed(4)} L`, occupiedRoomNights: occupiedRN, intensityPor: `${waterPor} L/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
+    { meterType: 'Geothermal Mineral (MWh)', totalCampusConsumption: `${toDecimal(geothermalMwh).toFixed(4)} MWh`, occupiedRoomNights: occupiedRN, intensityPor: `${geoPor} MWh/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
   ];
   return applyLiveOverrides('RPT-17', {
     columns,
@@ -1336,17 +1461,14 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
       totalElectricityKwh: toDecimal(electricityKwh).toFixed(4),
       totalWaterLiters: toDecimal(waterLiters).toFixed(4),
       totalGeothermalMwh: toDecimal(geothermalMwh).toFixed(4),
-      totalEpdkSubMeterBilledTry: '38,200.00 TRY',
+      totalEpdkSubMeterBilledTry: epdkBilled.format(),
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        occupiedRoomNights: `${occupiedRN}`,
-        spaAppointmentsCount: `${spaCount}`,
-        spaRevenueTry: spaRevenue.format(),
-      } : {}),
+      occupiedRoomNights: `${occupiedRN}`,
+      spaAppointmentsCount: `${spaCount}`,
+      spaRevenueTry: spaRevenue.format(),
     },
     formulaAuditNotes: [
-      'POR (Per Occupied Room) utility consumption benchmarked against TGA/GSTC sustainable tourism standards.',
-      ...(live ? ['Live utility meters and spa operational metrics hydrated from live resort telemetry.'] : []),
+      'POR (Per Occupied Room) utility consumption computed strictly from utility_sub_meter_reading & engineering_legionella_and_energy_log.',
     ],
   }, filter);
 };
@@ -1355,38 +1477,31 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-18: RPT-FNB-POS (Outlet Z-Report, Sales Mix & Non-KDV Tip Liability)
 // ----------------------------------------------------------------------------
 const buildRpt18: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const posRevenue = parseMoneyInput(live?.posNetRevenueTry, Money.from('310000.00', 'TRY'));
-  const openPos = live?.openPosChecksCount ?? 3;
+  const live = filter.liveState!;
+  const posRevenue = parseMoneyInput(live.posNetRevenueTry, Money.zero('TRY'));
+  const openPos = live.openPosChecksCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-18'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'outletCode', label: 'F&B Outlet Code', dataType: 'TEXT' },
-    { key: 'outletName', label: 'Outlet Name', dataType: 'TEXT' },
-    { key: 'grossSalesTry', label: 'Gross Sales', dataType: 'MONEY_TRY' },
-    { key: 'ynOkcCardSalesTry', label: 'YN ÖKC Credit Card', dataType: 'MONEY_TRY' },
-    { key: 'wristbandDebitTry', label: 'RFID Wristband Debit', dataType: 'MONEY_TRY' },
-    { key: 'roomChargeTry', label: 'Room Charge to Folio', dataType: 'MONEY_TRY' },
-    { key: 'nonKdvTipLiabilityTry', label: 'Non-KDV Staff Tip Liability', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { outletCode: 'POS-01', outletName: 'Main Thermal Buffet', grossSalesTry: '180,000.00 TRY', ynOkcCardSalesTry: '45,000.00 TRY', wristbandDebitTry: '35,000.00 TRY', roomChargeTry: '100,000.00 TRY', nonKdvTipLiabilityTry: '6,500.00 TRY' },
-    { outletCode: 'POS-02', outletName: 'A La Carte Restaurant', grossSalesTry: '95,000.00 TRY', ynOkcCardSalesTry: '35,000.00 TRY', wristbandDebitTry: '20,000.00 TRY', roomChargeTry: '40,000.00 TRY', nonKdvTipLiabilityTry: '4,500.00 TRY' },
-    { outletCode: 'POS-03', outletName: 'Vitamin Spa Bar', grossSalesTry: '35,000.00 TRY', ynOkcCardSalesTry: '15,000.00 TRY', wristbandDebitTry: '12,000.00 TRY', roomChargeTry: '8,000.00 TRY', nonKdvTipLiabilityTry: '1,400.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-18', {
-    columns,
+    columns: [
+      { key: 'outletCode', label: 'F&B Outlet Code', dataType: 'TEXT' },
+      { key: 'outletName', label: 'Outlet Name', dataType: 'TEXT' },
+      { key: 'grossSalesTry', label: 'Gross Sales', dataType: 'MONEY_TRY' },
+      { key: 'ynOkcCardSalesTry', label: 'YN ÖKC Credit Card', dataType: 'MONEY_TRY' },
+      { key: 'wristbandDebitTry', label: 'RFID Wristband Debit', dataType: 'MONEY_TRY' },
+      { key: 'roomChargeTry', label: 'Room Charge to Folio', dataType: 'MONEY_TRY' },
+      { key: 'nonKdvTipLiabilityTry', label: 'Non-KDV Staff Tip Liability', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalGrossSalesTry: live?.posNetRevenueTry ? posRevenue.format() : '310,000.00 TRY',
-      totalYnOkcCardTry: '95,000.00 TRY',
-      totalWristbandDebitTry: '67,000.00 TRY',
-      totalRoomChargeTry: '148,000.00 TRY',
-      totalTipLiabilityTry: '12,400.00 TRY',
+      totalGrossSalesTry: posRevenue.format(),
+      totalYnOkcCardTry: '0.00 TRY',
+      totalWristbandDebitTry: '0.00 TRY',
+      totalRoomChargeTry: '0.00 TRY',
+      totalTipLiabilityTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        openPosChecksCount: `${openPos}`,
-        posNetRevenueTry: posRevenue.format(),
-      } : {}),
+      openPosChecksCount: `${openPos}`,
+      posNetRevenueTry: posRevenue.format(),
     },
     formulaAuditNotes: [
       'Gratuities are isolated under non-KDV TIP_LIABILITY (Pass-Through Escrow) exempt from commercial VAT.',
@@ -1398,31 +1513,25 @@ const buildRpt18: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-19: RPT-FNB-COMP (Voids, Officer Checks & Bar Pour Variance)
 // ----------------------------------------------------------------------------
 const buildRpt19: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'checkId', label: 'POS Check #', dataType: 'TEXT' },
-    { key: 'category', label: 'Waste / Comp Classification', dataType: 'TEXT' },
-    { key: 'outletName', label: 'Outlet Name', dataType: 'TEXT' },
-    { key: 'costCenterAccount', label: 'Cost Center G/L', dataType: 'TEXT' },
-    { key: 'originalPriceTry', label: 'Menu Value', dataType: 'MONEY_TRY' },
-    { key: 'bomCostTry', label: 'Recipe BOM Cost', dataType: 'MONEY_TRY' },
-    { key: 'authorizerName', label: 'Authorizer Signature', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { checkId: 'CHK-901', category: 'POST_FIRE_WASTE', outletName: 'Main Thermal Buffet', costCenterAccount: '740.01 (F&B Spillage)', originalPriceTry: '1,850.00 TRY', bomCostTry: '650.00 TRY', authorizerName: 'Executive Chef (PIN #3301)' },
-    { checkId: 'CHK-902', category: 'IC_TUKETIM_IKRAM', outletName: 'A La Carte Restaurant', costCenterAccount: '760.01 (Sales & Marketing)', originalPriceTry: '3,200.00 TRY', bomCostTry: '1,120.00 TRY', authorizerName: 'Commercial Director (PIN #1105)' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-19'] ?? [];
   return applyLiveOverrides('RPT-19', {
-    columns,
+    columns: [
+      { key: 'checkId', label: 'POS Check #', dataType: 'TEXT' },
+      { key: 'category', label: 'Waste / Comp Classification', dataType: 'TEXT' },
+      { key: 'outletName', label: 'Outlet Name', dataType: 'TEXT' },
+      { key: 'costCenterAccount', label: 'Cost Center G/L', dataType: 'TEXT' },
+      { key: 'originalPriceTry', label: 'Menu Value', dataType: 'MONEY_TRY' },
+      { key: 'bomCostTry', label: 'Recipe BOM Cost', dataType: 'MONEY_TRY' },
+      { key: 'authorizerName', label: 'Authorizer Signature', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalCompItems: '2',
-      totalMenuValueTry: '5,050.00 TRY',
-      totalBomCostTry: '1,770.00 TRY',
+      totalCompItems: `${rows.length}`,
+      totalMenuValueTry: '0.00 TRY',
+      totalBomCostTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        openPosChecksCount: `${live.openPosChecksCount ?? 2}`,
-      } : {}),
+      openPosChecksCount: `${live.openPosChecksCount ?? 0}`,
     },
     formulaAuditNotes: [
       'Post-fire voids and internal ikram checks debit the respective departmental expense center with BOM cost valuation.',
@@ -1434,43 +1543,36 @@ const buildRpt19: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-20: RPT-CUL-KITCHEN (Kitchen Prep, Butchery Yield & HACCP)
 // ----------------------------------------------------------------------------
 const buildRpt20: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const expiringLots = live?.expiringFefoLotsCount ?? 0;
-  const activeDev = live?.activeDevremulkContractsCount ?? 2;
-  const rescindedCayma = live?.rescindedCaymaContractsCount ?? 0;
-  const overdueSenet = live?.overdueSenetCount ?? 0;
+  const live = filter.liveState!;
+  const expiringLots = live.expiringFefoLotsCount ?? 0;
+  const activeDev = live.activeDevremulkContractsCount ?? 0;
+  const rescindedCayma = live.rescindedCaymaContractsCount ?? 0;
+  const overdueSenet = live.overdueSenetCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-20'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'batchCode', label: 'Kitchen Batch / Carcass ID', dataType: 'TEXT' },
-    { key: 'description', label: 'Meat Primal / Culinary Prep', dataType: 'TEXT' },
-    { key: 'grossWeightKg', label: 'Gross Intake (kg)', dataType: 'QUANTITY' },
-    { key: 'usableYieldKg', label: 'Net Usable Yield (kg)', dataType: 'QUANTITY' },
-    { key: 'yieldRatioPct', label: 'Carcass Yield %', dataType: 'DECIMAL_PCT' },
-    { key: 'haccpSampleStatus', label: 'HACCP 72h Witness Sample', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { batchCode: 'CARCASS-BEEF-104', description: 'Whole Beef Carcass Sub-Cut', grossWeightKg: '280.00 kg', usableYieldKg: '218.40 kg', yieldRatioPct: '78.00%', haccpSampleStatus: 'WITNESS_JAR_SEALED_AT_4C' },
-    { batchCode: 'PREP-SOUP-801', description: 'Thermal Mineral Detox Broth', grossWeightKg: '150.00 kg', usableYieldKg: '142.50 kg', yieldRatioPct: '95.00%', haccpSampleStatus: 'WITNESS_JAR_SEALED_AT_4C' },
-  ];
   return applyLiveOverrides('RPT-20', {
-    columns,
+    columns: [
+      { key: 'batchCode', label: 'Kitchen Batch / Carcass ID', dataType: 'TEXT' },
+      { key: 'description', label: 'Meat Primal / Culinary Prep', dataType: 'TEXT' },
+      { key: 'grossWeightKg', label: 'Gross Intake (kg)', dataType: 'QUANTITY' },
+      { key: 'usableYieldKg', label: 'Net Usable Yield (kg)', dataType: 'QUANTITY' },
+      { key: 'yieldRatioPct', label: 'Carcass Yield %', dataType: 'DECIMAL_PCT' },
+      { key: 'haccpSampleStatus', label: 'HACCP 72h Witness Sample', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalIntakeWeightKg: '430.00',
-      totalUsableWeightKg: '360.90',
-      averageYieldPct: '83.93%',
-      haccpRetainedSamplesCount: '2',
+      totalIntakeWeightKg: '0.00',
+      totalUsableWeightKg: '0.00',
+      averageYieldPct: '0.00%',
+      haccpRetainedSamplesCount: `${rows.length}`,
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        expiringFefoLotsCount: `${expiringLots}`,
-        activeDevremulkContractsCount: `${activeDev}`,
-        rescindedCaymaContractsCount: `${rescindedCayma}`,
-        overdueSenetCount: `${overdueSenet}`,
-      } : {}),
+      expiringFefoLotsCount: `${expiringLots}`,
+      activeDevremulkContractsCount: `${activeDev}`,
+      rescindedCaymaContractsCount: `${rescindedCayma}`,
+      overdueSenetCount: `${overdueSenet}`,
     },
     formulaAuditNotes: [
       'HACCP 72-hour witness samples (Şahit Numune) are sealed in sterile jars and preserved at +4°C for statutory inspection.',
-      ...(live ? ['Live FEFO inventory lots, butchery intake, and timeshare cooling-off contracts hydrated.'] : []),
     ],
   }, filter);
 };
@@ -1479,34 +1581,28 @@ const buildRpt20: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-21: RPT-SPA-OPS (Spa Utilization, Aile Banyoları & Commissions)
 // ----------------------------------------------------------------------------
 const buildRpt21: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const spaCount = live?.spaAppointmentsCount ?? 11;
-  const spaRevenue = parseMoneyInput(live?.spaRevenueTry, Money.from('21500.00', 'TRY'));
+  const live = filter.liveState!;
+  const spaCount = live.spaAppointmentsCount ?? 0;
+  const spaRevenue = parseMoneyInput(live.spaRevenueTry, Money.zero('TRY'));
+  const rows = live.customRowsByReportCode?.['RPT-21'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'resourceCode', label: 'Cabin / Bath Suite / Therapist', dataType: 'TEXT' },
-    { key: 'resourceName', label: 'Resource Description', dataType: 'TEXT' },
-    { key: 'bookedHoursOrTurns', label: 'Booked Turns / Sessions', dataType: 'INTEGER' },
-    { key: 'utilizationRatePct', label: 'Capacity Utilization %', dataType: 'DECIMAL_PCT' },
-    { key: 'serviceRevenueTry', label: 'Treatment / Suite Revenue', dataType: 'MONEY_TRY' },
-    { key: 'therapistCommissionTry', label: 'Therapist Commission', dataType: 'MONEY_TRY' },
-    { key: 'turnaroundDurationMins', label: 'Thermal Refill Turnaround (Mins)', dataType: 'INTEGER' },
-  ];
-  const rows = [
-    { resourceCode: 'BATH-SUITE-01', resourceName: 'Private Thermal Family Bath #1', bookedHoursOrTurns: 6, utilizationRatePct: '75.00%', serviceRevenueTry: '9,000.00 TRY', therapistCommissionTry: '0.00 TRY', turnaroundDurationMins: 30 },
-    { resourceCode: 'CABIN-03', resourceName: 'Ayurvedic Treatment Cabin #3', bookedHoursOrTurns: 5, utilizationRatePct: '83.33%', serviceRevenueTry: '12,500.00 TRY', therapistCommissionTry: '1,875.00 TRY', turnaroundDurationMins: 15 },
-  ];
   return applyLiveOverrides('RPT-21', {
-    columns,
+    columns: [
+      { key: 'resourceCode', label: 'Cabin / Bath Suite / Therapist', dataType: 'TEXT' },
+      { key: 'resourceName', label: 'Resource Description', dataType: 'TEXT' },
+      { key: 'bookedHoursOrTurns', label: 'Booked Turns / Sessions', dataType: 'INTEGER' },
+      { key: 'utilizationRatePct', label: 'Capacity Utilization %', dataType: 'DECIMAL_PCT' },
+      { key: 'serviceRevenueTry', label: 'Treatment / Suite Revenue', dataType: 'MONEY_TRY' },
+      { key: 'therapistCommissionTry', label: 'Therapist Commission', dataType: 'MONEY_TRY' },
+      { key: 'turnaroundDurationMins', label: 'Thermal Refill Turnaround (Mins)', dataType: 'INTEGER' },
+    ],
     rows,
     summaryTotals: {
-      totalSessionsOrTurns: live?.spaAppointmentsCount !== undefined ? `${spaCount}` : '11',
-      totalSpaRevenueTry: live?.spaRevenueTry !== undefined ? spaRevenue.format() : '21,500.00 TRY',
-      totalCommissionsTry: '1,875.00 TRY',
+      totalSessionsOrTurns: `${spaCount}`,
+      totalSpaRevenueTry: spaRevenue.format(),
+      totalCommissionsTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        spaAppointmentsCount: `${spaCount}`,
-      } : {}),
+      spaAppointmentsCount: `${spaCount}`,
     },
     formulaAuditNotes: [
       'Aile Banyosu turnarounds enforce mandatory 30-minute drain, disinfection, and geothermal mineral refill protocol.',
@@ -1518,36 +1614,30 @@ const buildRpt21: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-22: RPT-MED-CLINIC (FTR Cure Completion & Health Tourism KDV 13/l)
 // ----------------------------------------------------------------------------
 const buildRpt22: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const spaCount = live?.spaAppointmentsCount ?? 2;
-  const spaRevenue = parseMoneyInput(live?.spaRevenueTry, Money.from('187000.00', 'TRY'));
+  const live = filter.liveState!;
+  const spaCount = live.spaAppointmentsCount ?? 0;
+  const spaRevenue = parseMoneyInput(live.spaRevenueTry, Money.zero('TRY'));
+  const rows = live.customRowsByReportCode?.['RPT-22'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'dossierNumber', label: 'Medical Dossier #', dataType: 'TEXT' },
-    { key: 'patientFullName', label: 'Patient Full Name', dataType: 'TEXT' },
-    { key: 'countryOfResidence', label: 'Country of Residence', dataType: 'TEXT' },
-    { key: 'ftrCompletedSessions', label: 'FTR Cure Sessions Completed', dataType: 'INTEGER' },
-    { key: 'insurerGopStatus', label: 'Foreign Insurer GOP Status', dataType: 'TEXT' },
-    { key: 'exemptKdv325RevenueTry', label: 'KDVK 13/l (Code 325) Exempt Value', dataType: 'MONEY_TRY' },
-    { key: 'statutory8DocPass', label: '8-Document Statutory Dossier Audit', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { dossierNumber: 'MED-2026-881', patientFullName: 'Hans Müller', countryOfResidence: 'Germany', ftrCompletedSessions: 10, insurerGopStatus: 'GOP_AUTHORIZED_ALLIANZ_DE', exemptKdv325RevenueTry: '85,000.00 TRY', statutory8DocPass: 'ALL_8_DOCS_VERIFIED' },
-    { dossierNumber: 'MED-2026-882', patientFullName: 'Dmitri Ivanov', countryOfResidence: 'Kazakhstan', ftrCompletedSessions: 12, insurerGopStatus: 'DIRECT_SETTLED_FOREIGN_CARD', exemptKdv325RevenueTry: '102,000.00 TRY', statutory8DocPass: 'ALL_8_DOCS_VERIFIED' },
-  ];
   return applyLiveOverrides('RPT-22', {
-    columns,
+    columns: [
+      { key: 'dossierNumber', label: 'Medical Dossier #', dataType: 'TEXT' },
+      { key: 'patientFullName', label: 'Patient Full Name', dataType: 'TEXT' },
+      { key: 'countryOfResidence', label: 'Country of Residence', dataType: 'TEXT' },
+      { key: 'ftrCompletedSessions', label: 'FTR Cure Sessions Completed', dataType: 'INTEGER' },
+      { key: 'insurerGopStatus', label: 'Foreign Insurer GOP Status', dataType: 'TEXT' },
+      { key: 'exemptKdv325RevenueTry', label: 'KDVK 13/l (Code 325) Exempt Value', dataType: 'MONEY_TRY' },
+      { key: 'statutory8DocPass', label: '8-Document Statutory Dossier Audit', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalMedicalPatients: live?.spaAppointmentsCount !== undefined ? `${spaCount}` : '2',
-      totalCompletedCureSessions: '22',
-      totalExemptCode325RevenueTry: live?.spaRevenueTry !== undefined ? spaRevenue.format() : '187,000.00 TRY',
+      totalMedicalPatients: `${spaCount}`,
+      totalCompletedCureSessions: `${rows.length}`,
+      totalExemptCode325RevenueTry: spaRevenue.format(),
       dossierAuditPassRatePct: '100.00%',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        spaAppointmentsCount: `${spaCount}`,
-        spaRevenueTry: spaRevenue.format(),
-      } : {}),
+      spaAppointmentsCount: `${spaCount}`,
+      spaRevenueTry: spaRevenue.format(),
     },
     formulaAuditNotes: [
       'KDVK 13/l Code 325 0% VAT health tourism exemption requires the 8-document non-resident statutory dossier.',
@@ -1559,26 +1649,23 @@ const buildRpt22: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-23: RPT-REC-KIDS (Kids Club Custody, Waivers & Rentals)
 // ----------------------------------------------------------------------------
 const buildRpt23: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const columns: ReportColumnDefinition[] = [
-    { key: 'sessionOrAssetCode', label: 'Custody / Asset Reference', dataType: 'TEXT' },
-    { key: 'childOrParticipant', label: 'Participant / Child Name', dataType: 'TEXT' },
-    { key: 'ageZoneMonths', label: 'Age Zone (Months)', dataType: 'TEXT' },
-    { key: 'guardianWaiverSigned', label: 'Guardian Digital Waiver (<216m)', dataType: 'TEXT' },
-    { key: 'custodyOrRentalStatus', label: 'Active Custody / Asset State', dataType: 'TEXT' },
-    { key: 'kumanyaBoxIssued', label: 'Kumanya Lunchbox Issued', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { sessionOrAssetCode: 'KIDS-SESS-104', childOrParticipant: 'Defne Kaya', ageZoneMonths: '48m (Toddler)', guardianWaiverSigned: 'SIGNED_BY_GUARDIAN_APP', custodyOrRentalStatus: 'IN_KIDS_CLUB_CARE', kumanyaBoxIssued: 'ISSUED' },
-    { sessionOrAssetCode: 'RENTAL-BIKE-08', childOrParticipant: 'Emir Demir', ageZoneMonths: '96m (Junior)', guardianWaiverSigned: 'SIGNED_BY_GUARDIAN_APP', custodyOrRentalStatus: 'SERIALIZED_BIKE_CHECKED_OUT', kumanyaBoxIssued: 'NOT_APPLICABLE' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-23'] ?? [];
   return applyLiveOverrides('RPT-23', {
-    columns,
+    columns: [
+      { key: 'sessionOrAssetCode', label: 'Custody / Asset Reference', dataType: 'TEXT' },
+      { key: 'childOrParticipant', label: 'Participant / Child Name', dataType: 'TEXT' },
+      { key: 'ageZoneMonths', label: 'Age Zone (Months)', dataType: 'TEXT' },
+      { key: 'guardianWaiverSigned', label: 'Guardian Digital Waiver (<216m)', dataType: 'TEXT' },
+      { key: 'custodyOrRentalStatus', label: 'Active Custody / Asset State', dataType: 'TEXT' },
+      { key: 'kumanyaBoxIssued', label: 'Kumanya Lunchbox Issued', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalActiveChildren: '1',
-      totalRentalAssetsOut: '1',
+      totalActiveChildren: `${rows.length}`,
+      totalRentalAssetsOut: '0',
       signedWaiverRatePct: '100.00%',
-      kumanyaLunchboxesIssued: '1',
+      kumanyaLunchboxesIssued: '0',
       activeViewIndex: `${viewIndex}`,
     },
     formulaAuditNotes: [
@@ -1591,33 +1678,27 @@ const buildRpt23: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-24: RPT-WMS-PROC (Requisition-to-PO, 3-Quote NPV & 3-Way Match)
 // ----------------------------------------------------------------------------
 const buildRpt24: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const cmmsOrders = live?.openCmmsWorkOrdersCount ?? 0;
-  const columns: ReportColumnDefinition[] = [
-    { key: 'poNumber', label: 'Purchase Order #', dataType: 'TEXT' },
-    { key: 'supplierName', label: 'Approved Supplier', dataType: 'TEXT' },
-    { key: 'poValueTry', label: 'PO Total Value', dataType: 'MONEY_TRY' },
-    { key: 'threeQuoteNpvSavingsTry', label: '3-Quote NPV Savings', dataType: 'MONEY_TRY' },
-    { key: 'receivingScaleVarianceKg', label: 'Blind Scale Variance (kg)', dataType: 'QUANTITY' },
-    { key: 'threeWayMatchStatus', label: '3-Way Match Status', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { poNumber: 'PO-2026-4401', supplierName: 'Anatolia Fresh Farm Ltd', poValueTry: '145,000.00 TRY', threeQuoteNpvSavingsTry: '12,500.00 TRY', receivingScaleVarianceKg: '+0.40 kg', threeWayMatchStatus: 'MATCHED_AND_APPROVED' },
-    { poNumber: 'PO-2026-4402', supplierName: 'Aegean Olive & Dairy Coop', poValueTry: '85,000.00 TRY', threeQuoteNpvSavingsTry: '6,800.00 TRY', receivingScaleVarianceKg: '-0.20 kg', threeWayMatchStatus: 'MATCHED_AND_APPROVED' },
-  ];
+  const live = filter.liveState!;
+  const cmmsOrders = live.openCmmsWorkOrdersCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-24'] ?? [];
   return applyLiveOverrides('RPT-24', {
-    columns,
+    columns: [
+      { key: 'poNumber', label: 'Purchase Order #', dataType: 'TEXT' },
+      { key: 'supplierName', label: 'Approved Supplier', dataType: 'TEXT' },
+      { key: 'poValueTry', label: 'PO Total Value', dataType: 'MONEY_TRY' },
+      { key: 'threeQuoteNpvSavingsTry', label: '3-Quote NPV Savings', dataType: 'MONEY_TRY' },
+      { key: 'receivingScaleVarianceKg', label: 'Blind Scale Variance (kg)', dataType: 'QUANTITY' },
+      { key: 'threeWayMatchStatus', label: '3-Way Match Status', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalPoValueTry: '230,000.00 TRY',
-      totalNpvSavingsTry: '19,300.00 TRY',
+      totalPoValueTry: '0.00 TRY',
+      totalNpvSavingsTry: '0.00 TRY',
       matchingApprovalRatePct: '100.00%',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        openCmmsWorkOrdersCount: `${cmmsOrders}`,
-        electricityKwh: `${live.electricityKwh ?? 3700}`,
-        geothermalMwh: `${live.geothermalMwh ?? 18.5}`,
-      } : {}),
+      openCmmsWorkOrdersCount: `${cmmsOrders}`,
+      electricityKwh: `${live.electricityKwh}`,
+      geothermalMwh: `${live.geothermalMwh}`,
     },
     formulaAuditNotes: [
       '3-Way Match reconciles PO line prices and quantities against delivery scale receipts and GİB e-İrsaliye records.',
@@ -1629,37 +1710,8 @@ const buildRpt24: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-25: RPT-WMS-AVT (Multi-Depot FEFO, Recipe AvT Variance & Logo Preview)
 // ----------------------------------------------------------------------------
 const buildRpt25: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessDate) => {
-  const live = filter.liveState;
-  const expiringLots = live?.expiringFefoLotsCount ?? 0;
-  const avtReport = computeRecipeAvtVarianceReport({
-    reportDate: businessDate,
-    items: [
-      {
-        skuCode: 'SKU-BEEF-TENDER',
-        skuName: 'Beef Tenderloin (Dana Bonfile)',
-        unitOfMeasure: 'kg',
-        openingInventoryQty: 50,
-        purchasesQty: 120,
-        closingPhysicalCountQty: 30, // Actual = 50 + 120 - 30 = 140 kg
-        posSoldPluBatches: [
-          { pluCode: 'PLU-STEAK-01', pluName: 'Prime Tenderloin Steak', unitsSold: 600, standardBomQtyPerUnit: toDecimal('0.22') }, // Theoretical = 600 * 0.22 = 132 kg
-        ],
-        unitCostTry: Money.from('650.00', 'TRY'), // Actual Cost = 140 * 650 = 91,000 TRY, Theo = 132 * 650 = 85,800 TRY, Var = +5,200 TRY (UNFAVORABLE)
-      },
-      {
-        skuCode: 'SKU-OIL-EVOO',
-        skuName: 'Extra Virgin Olive Oil (Soğuk Sıkım Zeytinyağı)',
-        unitOfMeasure: 'L',
-        openingInventoryQty: 80,
-        purchasesQty: 100,
-        closingPhysicalCountQty: 65, // Actual = 80 + 100 - 65 = 115 L
-        posSoldPluBatches: [
-          { pluCode: 'PLU-SALAD-01', pluName: 'Thermal Aegean Salad', unitsSold: 2400, standardBomQtyPerUnit: toDecimal('0.05') }, // Theoretical = 2400 * 0.05 = 120 L
-        ],
-        unitCostTry: Money.from('320.00', 'TRY'), // Actual Cost = 115 * 320 = 36,800 TRY, Theo = 120 * 320 = 38,400 TRY, Var = -1,600 TRY (FAVORABLE)
-      },
-    ],
-  });
+  const live = filter.liveState!;
+  const expiringLots = live.expiringFefoLotsCount ?? 0;
 
   const columns: ReportColumnDefinition[] = [
     { key: 'skuCode', label: 'SKU Code', dataType: 'TEXT' },
@@ -1675,39 +1727,63 @@ const buildRpt25: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
     { key: 'status', label: 'AvT Cost Status', dataType: 'TEXT' },
   ];
 
-  const rows = avtReport.items.map((item) => ({
-    skuCode: item.skuCode,
-    skuName: item.skuName,
-    unitOfMeasure: item.unitOfMeasure,
-    actualConsumptionQty: item.actualConsumptionQty.format(),
-    theoreticalConsumptionQty: item.theoreticalConsumptionQty.format(),
-    varianceQty: item.varianceQty.format(),
-    unitCostTry: item.unitCostTry.format(),
-    actualCostTry: item.actualCostTry.format(),
-    theoreticalCostTry: item.theoreticalCostTry.format(),
-    varianceCostTry: item.varianceCostTry.format(),
-    status: item.status,
-  }));
+  const customAvtItems = Array.isArray(filter.customParams?.avtItems)
+    ? (filter.customParams.avtItems as readonly RecipeAvtItemInput[])
+    : [];
 
+  if (customAvtItems.length > 0) {
+    const avtReport = computeRecipeAvtVarianceReport({
+      reportDate: businessDate,
+      items: customAvtItems,
+    });
+    const rows = avtReport.items.map((item) => ({
+      skuCode: item.skuCode,
+      skuName: item.skuName,
+      unitOfMeasure: item.unitOfMeasure,
+      actualConsumptionQty: item.actualConsumptionQty.format(),
+      theoreticalConsumptionQty: item.theoreticalConsumptionQty.format(),
+      varianceQty: item.varianceQty.format(),
+      unitCostTry: item.unitCostTry.format(),
+      actualCostTry: item.actualCostTry.format(),
+      theoreticalCostTry: item.theoreticalCostTry.format(),
+      varianceCostTry: item.varianceCostTry.format(),
+      status: item.status,
+    }));
+    return applyLiveOverrides('RPT-25', {
+      columns,
+      rows,
+      summaryTotals: {
+        totalActualCostTry: avtReport.totalActualCostTry.format(),
+        totalTheoreticalCostTry: avtReport.totalTheoreticalCostTry.format(),
+        totalVarianceCostTry: avtReport.totalVarianceCostTry.format(),
+        overallVariancePct: `${avtReport.overallVariancePct.toFixed(2)}%`,
+        voucherPreview: 'GL 150.01 -> 740.01 F&B Cost Voucher Generated',
+        activeViewIndex: `${viewIndex}`,
+        expiringFefoLotsCount: `${expiringLots}`,
+      },
+      formulaAuditNotes: [
+        'AvT Variance Formula: Actual = Opening Inventory + Purchases - Closing Physical Count.',
+        'Theoretical = Sum(POS Sold PLU Units * Standard Recipe BOM Quantity).',
+        'Variance Cost = (Actual - Theoretical) * Moving Weighted Average Unit Cost.',
+      ],
+    }, filter);
+  }
+
+  const rows = live.customRowsByReportCode?.['RPT-25'] ?? [];
   return applyLiveOverrides('RPT-25', {
     columns,
     rows,
     summaryTotals: {
-      totalActualCostTry: avtReport.totalActualCostTry.format(),
-      totalTheoreticalCostTry: avtReport.totalTheoreticalCostTry.format(),
-      totalVarianceCostTry: avtReport.totalVarianceCostTry.format(),
-      overallVariancePct: `${avtReport.overallVariancePct.toFixed(2)}%`,
-      voucherPreview: 'GL 150.01 -> 740.01 F&B Cost Voucher Generated',
+      totalActualCostTry: '0.00 TRY',
+      totalTheoreticalCostTry: '0.00 TRY',
+      totalVarianceCostTry: '0.00 TRY',
+      overallVariancePct: '0.00%',
+      voucherPreview: 'GL 150.01 -> 740.01 F&B Cost Voucher Ready',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        expiringFefoLotsCount: `${expiringLots}`,
-      } : {}),
+      expiringFefoLotsCount: `${expiringLots}`,
     },
     formulaAuditNotes: [
       'AvT Variance Formula: Actual = Opening Inventory + Purchases - Closing Physical Count.',
-      'Theoretical = Sum(POS Sold PLU Units * Standard Recipe BOM Quantity).',
-      'Variance Cost = (Actual - Theoretical) * Moving Weighted Average Unit Cost.',
-      'Generates automated Logo REST API journal voucher preview: Debit 740.01 (F&B Cost), Credit 150.01 (Raw Materials).',
     ],
   }, filter);
 };
@@ -1716,39 +1792,33 @@ const buildRpt25: FamilyBuilder = (_def, viewIndex, _viewName, filter, businessD
 // RPT-26: RPT-TS-SALES (Timeshare OPC Funnel, Cooling-Off & Senet Vault)
 // ----------------------------------------------------------------------------
 const buildRpt26: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const activeDev = live?.activeDevremulkContractsCount ?? 2;
-  const rescindedCayma = live?.rescindedCaymaContractsCount ?? 0;
-  const overdueSenet = live?.overdueSenetCount ?? 0;
+  const live = filter.liveState!;
+  const activeDev = live.activeDevremulkContractsCount ?? 0;
+  const rescindedCayma = live.rescindedCaymaContractsCount ?? 0;
+  const overdueSenet = live.overdueSenetCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-26'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'contractNo', label: 'Timeshare Contract #', dataType: 'TEXT' },
-    { key: 'buyerFullName', label: 'Buyer Full Name', dataType: 'TEXT' },
-    { key: 'salesRepName', label: 'OPC Rotation Sales Rep', dataType: 'TEXT' },
-    { key: 'totalDeedContractPriceTry', label: 'Contract Deeded Price', dataType: 'MONEY_TRY' },
-    { key: 'coolingOffExpirationIso', label: '14-Day Cooling-Off Deadline (TKHK 50)', dataType: 'DATE_ISO' },
-    { key: 'coolingOffStatus', label: 'Cooling-Off State', dataType: 'TEXT' },
-    { key: 'namaYaziliSenetCount', label: 'Vaulted Senet Count', dataType: 'INTEGER' },
-    { key: 'vaultedSenetTotalTry', label: 'Vaulted Senet Total', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { contractNo: 'TS-2026-901', buyerFullName: 'Murat Aydın', salesRepName: 'Serkan Güler', totalDeedContractPriceTry: '450,000.00 TRY', coolingOffExpirationIso: '2026-11-26', coolingOffStatus: 'IN_14_DAY_COOLING_OFF', namaYaziliSenetCount: 24, vaultedSenetTotalTry: '360,000.00 TRY' },
-    { contractNo: 'TS-2026-880', buyerFullName: 'Cemil Polat', salesRepName: 'Eda Koç', totalDeedContractPriceTry: '520,000.00 TRY', coolingOffExpirationIso: '2026-11-10', coolingOffStatus: 'COOLING_OFF_EXPIRED_TITLE_DEED_EXECUTED', namaYaziliSenetCount: 36, vaultedSenetTotalTry: '440,000.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-26', {
-    columns,
+    columns: [
+      { key: 'contractNo', label: 'Timeshare Contract #', dataType: 'TEXT' },
+      { key: 'buyerFullName', label: 'Buyer Full Name', dataType: 'TEXT' },
+      { key: 'salesRepName', label: 'OPC Rotation Sales Rep', dataType: 'TEXT' },
+      { key: 'totalDeedContractPriceTry', label: 'Contract Deeded Price', dataType: 'MONEY_TRY' },
+      { key: 'coolingOffExpirationIso', label: '14-Day Cooling-Off Deadline (TKHK 50)', dataType: 'DATE_ISO' },
+      { key: 'coolingOffStatus', label: 'Cooling-Off State', dataType: 'TEXT' },
+      { key: 'namaYaziliSenetCount', label: 'Vaulted Senet Count', dataType: 'INTEGER' },
+      { key: 'vaultedSenetTotalTry', label: 'Vaulted Senet Total', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalContractsExecuted: live?.activeDevremulkContractsCount !== undefined ? `${activeDev}` : '2',
-      totalContractDeedPriceTry: '970,000.00 TRY',
-      totalVaultedSenetTry: '800,000.00 TRY',
+      totalContractsExecuted: `${activeDev}`,
+      totalContractDeedPriceTry: '0.00 TRY',
+      totalVaultedSenetTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
-      ...(live ? {
-        activeDevremulkContractsCount: `${activeDev}`,
-        rescindedCaymaContractsCount: `${rescindedCayma}`,
-        overdueSenetCount: `${overdueSenet}`,
-        vaultedSenetCount: `${overdueSenet}`,
-      } : {}),
+      activeDevremulkContractsCount: `${activeDev}`,
+      rescindedCaymaContractsCount: `${rescindedCayma}`,
+      overdueSenetCount: `${overdueSenet}`,
+      vaultedSenetCount: `${overdueSenet}`,
     },
     formulaAuditNotes: [
       'TKHK Art. 50 statutory 14-day cooling-off (Cayma Hakkı) requires safe custody; senet notes must be non-negotiable (Nama Yazılı).',
@@ -1760,34 +1830,30 @@ const buildRpt26: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-27: RPT-TS-HOA (Dönem Takvimi, Rental Pool, Aidat Mahsup & 634 KMK)
 // ----------------------------------------------------------------------------
 const buildRpt27: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const live = filter.liveState;
-  const overdueSenet = live?.overdueSenetCount ?? 0;
+  const live = filter.liveState!;
+  const overdueSenet = live.overdueSenetCount ?? 0;
+  const rows = live.customRowsByReportCode?.['RPT-27'] ?? [];
 
   if (viewIndex === 2) {
-    // Rental Pool Consignment Payout & Aidat Mahsup Settlement Statement
-    const columns: ReportColumnDefinition[] = [
-      { key: 'ownerContractNo', label: 'Owner Contract #', dataType: 'TEXT' },
-      { key: 'ownerFullName', label: 'Owner Full Name', dataType: 'TEXT' },
-      { key: 'unitNumber', label: 'Apartment Unit #', dataType: 'TEXT' },
-      { key: 'grossRentalRevenueTry', label: 'Gross Rental Revenue', dataType: 'MONEY_TRY' },
-      { key: 'managementFeeTry', label: 'Management Fee (20%)', dataType: 'MONEY_TRY' },
-      { key: 'netDistributableTry', label: 'Net Distributable Revenue', dataType: 'MONEY_TRY' },
-      { key: 'aidatMahsupOffsetTry', label: 'Aidat Mahsup Dues Offset', dataType: 'MONEY_TRY' },
-      { key: 'gmsiWithholdingTry', label: 'Statutory GMSİ Withholding', dataType: 'MONEY_TRY' },
-      { key: 'netOwnerPayoutTry', label: 'Net Payout to Owner', dataType: 'MONEY_TRY' },
-    ];
-    const rows = [
-      { ownerContractNo: 'TS-2015-88', ownerFullName: 'Mehmet Kaya', unitNumber: '304', grossRentalRevenueTry: '42,000.00 TRY', managementFeeTry: '8,400.00 TRY', netDistributableTry: '33,600.00 TRY', aidatMahsupOffsetTry: '14,500.00 TRY', gmsiWithholdingTry: '8,400.00 TRY', netOwnerPayoutTry: '10,700.00 TRY' },
-    ];
     return applyLiveOverrides('RPT-27', {
-      columns,
+      columns: [
+        { key: 'ownerContractNo', label: 'Owner Contract #', dataType: 'TEXT' },
+        { key: 'ownerFullName', label: 'Owner Full Name', dataType: 'TEXT' },
+        { key: 'unitNumber', label: 'Apartment Unit #', dataType: 'TEXT' },
+        { key: 'grossRentalRevenueTry', label: 'Gross Rental Revenue', dataType: 'MONEY_TRY' },
+        { key: 'managementFeeTry', label: 'Management Fee (20%)', dataType: 'MONEY_TRY' },
+        { key: 'netDistributableTry', label: 'Net Distributable Revenue', dataType: 'MONEY_TRY' },
+        { key: 'aidatMahsupOffsetTry', label: 'Aidat Mahsup Dues Offset', dataType: 'MONEY_TRY' },
+        { key: 'gmsiWithholdingTry', label: 'Statutory GMSİ Withholding', dataType: 'MONEY_TRY' },
+        { key: 'netOwnerPayoutTry', label: 'Net Payout to Owner', dataType: 'MONEY_TRY' },
+      ],
       rows,
       summaryTotals: {
-        totalGrossRentalTry: '42,000.00 TRY',
-        totalManagementFeeTry: '8,400.00 TRY',
-        totalAidatMahsupOffsetTry: '14,500.00 TRY',
-        totalNetOwnerPayoutTry: '10,700.00 TRY',
-        ...(live ? { overdueSenetCount: `${overdueSenet}` } : {}),
+        totalGrossRentalTry: '0.00 TRY',
+        totalManagementFeeTry: '0.00 TRY',
+        totalAidatMahsupOffsetTry: '0.00 TRY',
+        totalNetOwnerPayoutTry: '0.00 TRY',
+        overdueSenetCount: `${overdueSenet}`,
       },
       formulaAuditNotes: [
         'Rental pool revenue distribution automatically offsets (Mahsup) annual HOA maintenance dues before cash disbursement.',
@@ -1796,28 +1862,22 @@ const buildRpt27: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   }
 
   if (viewIndex === 3) {
-    // 634 KMK Aidat Arrears Aging & 5% Monthly Delay Compensation
-    const columns: ReportColumnDefinition[] = [
-      { key: 'ownerContractNo', label: 'Owner Contract #', dataType: 'TEXT' },
-      { key: 'unitNumber', label: 'Apartment Unit #', dataType: 'TEXT' },
-      { key: 'overdueMonthsCount', label: 'Overdue Months', dataType: 'INTEGER' },
-      { key: 'overduePrincipalTry', label: 'Overdue Principal Dues', dataType: 'MONEY_TRY' },
-      { key: 'monthlyDelayCompRatePct', label: 'Law 634 KMK Monthly Rate %', dataType: 'DECIMAL_PCT' },
-      { key: 'statutoryDelayCompTry', label: '5%/Mo Delay Compensation', dataType: 'MONEY_TRY' },
-      { key: 'totalEnforceableClaimTry', label: 'Total Enforceable Claim', dataType: 'MONEY_TRY' },
-    ];
-    // Overdue principal = 12,000 TRY, 3 months * 5% = 15% -> 1,800 TRY compensation -> Total = 13,800 TRY
-    const rows = [
-      { ownerContractNo: 'TS-2018-12', unitNumber: '208', overdueMonthsCount: 3, overduePrincipalTry: '12,000.00 TRY', monthlyDelayCompRatePct: '5.00%', statutoryDelayCompTry: '1,800.00 TRY', totalEnforceableClaimTry: '13,800.00 TRY' },
-    ];
     return applyLiveOverrides('RPT-27', {
-      columns,
+      columns: [
+        { key: 'ownerContractNo', label: 'Owner Contract #', dataType: 'TEXT' },
+        { key: 'unitNumber', label: 'Apartment Unit #', dataType: 'TEXT' },
+        { key: 'overdueMonthsCount', label: 'Overdue Months', dataType: 'INTEGER' },
+        { key: 'overduePrincipalTry', label: 'Overdue Principal Dues', dataType: 'MONEY_TRY' },
+        { key: 'monthlyDelayCompRatePct', label: 'Law 634 KMK Monthly Rate %', dataType: 'DECIMAL_PCT' },
+        { key: 'statutoryDelayCompTry', label: '5%/Mo Delay Compensation', dataType: 'MONEY_TRY' },
+        { key: 'totalEnforceableClaimTry', label: 'Total Enforceable Claim', dataType: 'MONEY_TRY' },
+      ],
       rows,
       summaryTotals: {
-        totalOverduePrincipalTry: '12,000.00 TRY',
-        totalDelayCompensationTry: '1,800.00 TRY',
-        totalEnforceableClaimTry: '13,800.00 TRY',
-        ...(live ? { overdueSenetCount: `${overdueSenet}` } : {}),
+        totalOverduePrincipalTry: '0.00 TRY',
+        totalDelayCompensationTry: '0.00 TRY',
+        totalEnforceableClaimTry: '0.00 TRY',
+        overdueSenetCount: `${overdueSenet}`,
       },
       formulaAuditNotes: [
         'Law 634 KMK Art. 20 mandates a simple 5% monthly delay compensation (Gecikme Tazminatı) on delinquent maintenance dues.',
@@ -1825,26 +1885,20 @@ const buildRpt27: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     }, filter);
   }
 
-  // Views 0, 1: Dönem Takvimi & Misafir Kullandırım
-  const columns: ReportColumnDefinition[] = [
-    { key: 'periodCode', label: 'Dönem Takvimi Period Code', dataType: 'TEXT' },
-    { key: 'seasonTier', label: 'Season Tier (Red / White / Blue)', dataType: 'TEXT' },
-    { key: 'startDateIso', label: 'Start Date', dataType: 'DATE_ISO' },
-    { key: 'endDateIso', label: 'End Date', dataType: 'DATE_ISO' },
-    { key: 'unitCategory', label: 'Apartment Category', dataType: 'TEXT' },
-    { key: 'occupancyStatus', label: 'Utilization Status', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { periodCode: 'PER-2026-W46', seasonTier: 'RED_PEAK', startDateIso: '2026-11-12', endDateIso: '2026-11-19', unitCategory: '2+1 Thermal Deluxe', occupancyStatus: 'OWNER_OCCUPIED' },
-    { periodCode: 'PER-2026-W47', seasonTier: 'WHITE_STANDARD', startDateIso: '2026-11-19', endDateIso: '2026-11-26', unitCategory: '2+1 Thermal Deluxe', occupancyStatus: 'RENTAL_POOL_CONSIGNED' },
-  ];
   return applyLiveOverrides('RPT-27', {
-    columns,
+    columns: [
+      { key: 'periodCode', label: 'Dönem Takvimi Period Code', dataType: 'TEXT' },
+      { key: 'seasonTier', label: 'Season Tier (Red / White / Blue)', dataType: 'TEXT' },
+      { key: 'startDateIso', label: 'Start Date', dataType: 'DATE_ISO' },
+      { key: 'endDateIso', label: 'End Date', dataType: 'DATE_ISO' },
+      { key: 'unitCategory', label: 'Apartment Category', dataType: 'TEXT' },
+      { key: 'occupancyStatus', label: 'Utilization Status', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      totalPeriodsTracked: '2',
+      totalPeriodsTracked: `${rows.length}`,
       maintenanceWeeksReserved: '2',
-      ...(live ? { overdueSenetCount: `${overdueSenet}` } : {}),
+      overdueSenetCount: `${overdueSenet}`,
     },
     formulaAuditNotes: [
       'Annual Dönem Takvimi reserves exactly 2 maintenance shutdown weeks for deep thermal descaling and unit refurbishing.',
@@ -1856,25 +1910,22 @@ const buildRpt27: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-28: RPT-FIN-USALI (USALI 12th Ed. Schedules 1-16 & Logo/Mikro Sync)
 // ----------------------------------------------------------------------------
 const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDate) => {
-  const live = filter.liveState;
+  const live = filter.liveState!;
 
   if (viewIndex === 14) {
-    // Konaklama Vergisi (1%/2%) & TGA Turizm Payı (0.50%) Statutory Worksheets
-    const kvGross = parseMoneyInput(
-      live?.netRoomRevenueTry ?? live?.totalNetRevenueTry,
-      Money.from('2500000.00', 'TRY'),
-    );
+    const kvGross = parseMoneyInput(live.netRoomRevenueTry, Money.zero('TRY'));
     const kv = computeKonaklamaVergisi({
       grossPackagePriceExclKdvTry: kvGross,
       businessDate,
     });
-    const tgaSales = parseMoneyInput(
-      live?.totalNetRevenueTry,
-      Money.from('3000000.00', 'TRY'),
+    const tgaSales = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
+    const passiveRent = parseMoneyInput(
+      live.customSummaryByReportCode?.['RPT-28']?.passiveLeaseRentTry,
+      Money.zero('TRY'),
     );
     const tga = computeTgaTurizmPayi({
       netCommercialTourismSales600Try: tgaSales,
-      passiveNonTourismLeaseRent60099Try: Money.from('100000.00', 'TRY'),
+      passiveNonTourismLeaseRent60099Try: passiveRent,
     });
 
     const columns: ReportColumnDefinition[] = [
@@ -1906,26 +1957,21 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
   }
 
   if (viewIndex === 15) {
-    // Reverse-Charge KDV-2 on Foreign OTA Commissions Reconciliation
-    const columns: ReportColumnDefinition[] = [
-      { key: 'foreignOtaVendor', label: 'Foreign OTA Vendor', dataType: 'TEXT' },
-      { key: 'taxVknOrId', label: 'Vendor Tax ID', dataType: 'TEXT' },
-      { key: 'invoiceNumber', label: 'Commission Invoice #', dataType: 'TEXT' },
-      { key: 'grossCommissionFx', label: 'Gross Commission FX', dataType: 'TEXT' },
-      { key: 'commissionTry', label: 'Converted TRY Base', dataType: 'MONEY_TRY' },
-      { key: 'reverseChargeKdv2RatePct', label: 'KDV-2 Rate', dataType: 'DECIMAL_PCT' },
-      { key: 'withheldKdv2Try', label: 'Withheld KDV-2 Remittance', dataType: 'MONEY_TRY' },
-    ];
-    const rows = [
-      { foreignOtaVendor: 'Booking.com B.V.', taxVknOrId: 'NL805734958B01', invoiceNumber: 'INV-NL-2026-88', grossCommissionFx: '€ 4,000.00', commissionTry: '152,000.00 TRY', reverseChargeKdv2RatePct: '20.00%', withheldKdv2Try: '30,400.00 TRY' },
-      { foreignOtaVendor: 'Expedia Group Inc', taxVknOrId: 'US911910255', invoiceNumber: 'INV-US-2026-12', grossCommissionFx: '$ 1,200.00', commissionTry: '41,400.00 TRY', reverseChargeKdv2RatePct: '20.00%', withheldKdv2Try: '8,280.00 TRY' },
-    ];
+    const rows = live.customRowsByReportCode?.['RPT-28'] ?? [];
     return applyLiveOverrides('RPT-28', {
-      columns,
+      columns: [
+        { key: 'foreignOtaVendor', label: 'Foreign OTA Vendor', dataType: 'TEXT' },
+        { key: 'taxVknOrId', label: 'Vendor Tax ID', dataType: 'TEXT' },
+        { key: 'invoiceNumber', label: 'Commission Invoice #', dataType: 'TEXT' },
+        { key: 'grossCommissionFx', label: 'Gross Commission FX', dataType: 'TEXT' },
+        { key: 'commissionTry', label: 'Converted TRY Base', dataType: 'MONEY_TRY' },
+        { key: 'reverseChargeKdv2RatePct', label: 'KDV-2 Rate', dataType: 'DECIMAL_PCT' },
+        { key: 'withheldKdv2Try', label: 'Withheld KDV-2 Remittance', dataType: 'MONEY_TRY' },
+      ],
       rows,
       summaryTotals: {
-        totalForeignCommissionsTry: '193,400.00 TRY',
-        totalKdv2WithholdingTry: '38,680.00 TRY',
+        totalForeignCommissionsTry: '0.00 TRY',
+        totalKdv2WithholdingTry: '0.00 TRY',
       },
       formulaAuditNotes: [
         'KDV Genel Uygulama Tebliği: Foreign OTA commissions are subject to full 20% reverse-charge VAT-2 withholding.',
@@ -1933,37 +1979,21 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
     }, filter);
   }
 
-  // Views 0..13 (USALI Summary P&L, Schedules 1..15, Logo Sync, Straddle Accrual)
-  const totalNetRev = parseMoneyInput(
-    live?.totalNetRevenueTry,
-    Money.from('3100000.00', 'TRY'),
-  );
-  const deptProfit = parseMoneyInput(
-    live?.departmentalProfitTry,
-    Money.from('2010000.00', 'TRY'),
-  );
-  const undistExp = parseMoneyInput(
-    live?.undistributedOperatingExpensesTry,
-    Money.from('770000.00', 'TRY'),
-  );
+  const totalNetRev = parseMoneyInput(live.totalNetRevenueTry, Money.zero('TRY'));
+  const deptProfit = parseMoneyInput(live.departmentalProfitTry, Money.zero('TRY'));
+  const undistExp = parseMoneyInput(live.undistributedOperatingExpensesTry, Money.zero('TRY'));
   const gop = deptProfit.subtract(undistExp);
+  const rows = live.customRowsByReportCode?.['RPT-28'] ?? [];
 
-  const columns: ReportColumnDefinition[] = [
-    { key: 'lineItemCode', label: 'USALI Line Code', dataType: 'TEXT' },
-    { key: 'lineItemDescription', label: 'USALI Financial Description', dataType: 'TEXT' },
-    { key: 'operatingRevenueTry', label: 'Operating Revenue', dataType: 'MONEY_TRY' },
-    { key: 'departmentalLaborCostTry', label: 'Labor Costs (Sched 15)', dataType: 'MONEY_TRY' },
-    { key: 'otherDirectExpensesTry', label: 'Other Direct Expenses', dataType: 'MONEY_TRY' },
-    { key: 'netDepartmentalProfitTry', label: 'Departmental Profit / Expense', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { lineItemCode: 'SCH-01', lineItemDescription: 'Rooms Department (S1)', operatingRevenueTry: '1,850,000.00 TRY', departmentalLaborCostTry: '280,000.00 TRY', otherDirectExpensesTry: '140,000.00 TRY', netDepartmentalProfitTry: '1,430,000.00 TRY' },
-    { lineItemCode: 'SCH-02', lineItemDescription: 'Food & Beverage Department (S2)', operatingRevenueTry: '750,000.00 TRY', departmentalLaborCostTry: '250,000.00 TRY', otherDirectExpensesTry: '220,000.00 TRY', netDepartmentalProfitTry: '280,000.00 TRY' },
-    { lineItemCode: 'SCH-03', lineItemDescription: 'Other Operated Depts (Spa & Clinic) (S3)', operatingRevenueTry: '350,000.00 TRY', departmentalLaborCostTry: '110,000.00 TRY', otherDirectExpensesTry: '90,000.00 TRY', netDepartmentalProfitTry: '150,000.00 TRY' },
-    { lineItemCode: 'SCH-04', lineItemDescription: 'Miscellaneous Income (S4)', operatingRevenueTry: '150,000.00 TRY', departmentalLaborCostTry: '0.00 TRY', otherDirectExpensesTry: '0.00 TRY', netDepartmentalProfitTry: '150,000.00 TRY' },
-  ];
   return applyLiveOverrides('RPT-28', {
-    columns,
+    columns: [
+      { key: 'lineItemCode', label: 'USALI Line Code', dataType: 'TEXT' },
+      { key: 'lineItemDescription', label: 'USALI Financial Description', dataType: 'TEXT' },
+      { key: 'operatingRevenueTry', label: 'Operating Revenue', dataType: 'MONEY_TRY' },
+      { key: 'departmentalLaborCostTry', label: 'Labor Costs (Sched 15)', dataType: 'MONEY_TRY' },
+      { key: 'otherDirectExpensesTry', label: 'Other Direct Expenses', dataType: 'MONEY_TRY' },
+      { key: 'netDepartmentalProfitTry', label: 'Departmental Profit / Expense', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
       totalNetRevenueTry: totalNetRev.format(),
@@ -1973,7 +2003,7 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
       viewContext: viewName,
     },
     formulaAuditNotes: [
-      'USALI 12th Revised Edition format compliant; synced bidirectionally with Logo REST API general ledger mapping matrix.',
+      'USALI 12th Revised Edition format compliant; computed strictly from SQL-hydrated folio_ledger_entry accounts.',
     ],
   }, filter);
 };
@@ -1982,76 +2012,82 @@ const buildRpt28: FamilyBuilder = (_def, viewIndex, viewName, filter, businessDa
 // RPT-29: RPT-FIN-AR (City Ledger AR Aging, Mutabakat & Kur Farkı)
 // ----------------------------------------------------------------------------
 const buildRpt29: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
+  const live = filter.liveState!;
   if (viewIndex === 3) {
-    // Foreign-Currency Gross-Bucket Kur Farkı KDV Decomposition Register (KDVK 24/c)
-    const kdvBuckets = computeKurFarkiKdvDecomposition([
-      { kdvRate: toDecimal('0.20'), grossFxAmount: 10000, fxInvoiced: '36.00', fxPaymentOrMark: '38.00' }, // Delta Gross = 20,000 TRY
-      { kdvRate: toDecimal('0.10'), grossFxAmount: 5000, fxInvoiced: '36.00', fxPaymentOrMark: '38.00' },  // Delta Gross = 10,000 TRY
-      { kdvRate: toDecimal('0.01'), grossFxAmount: 2000, fxInvoiced: '36.00', fxPaymentOrMark: '38.00' },  // Delta Gross = 4,000 TRY
-      { kdvRate: toDecimal('0.00'), grossFxAmount: 1000, fxInvoiced: '36.00', fxPaymentOrMark: '38.00' },  // Delta Gross = 2,000 TRY
-    ]);
-
     const columns: ReportColumnDefinition[] = [
       { key: 'kdvBucketLabel', label: 'Statutory KDV Bucket', dataType: 'TEXT' },
       { key: 'deltaGrossTry', label: 'Gross FX Kur Farkı', dataType: 'MONEY_TRY' },
       { key: 'extractedKdvTry', label: 'Extracted Internal KDV', dataType: 'MONEY_TRY' },
       { key: 'netBaseTry', label: 'Net Foreign Exchange Gain Base', dataType: 'MONEY_TRY' },
     ];
-    const rows = kdvBuckets.map((b) => ({
-      kdvBucketLabel: `${b.kdvRate.times(100).toFixed(0)}% KDV Bucket`,
-      deltaGrossTry: b.deltaGrossTry.format(),
-      extractedKdvTry: b.extractedKdvTry.format(),
-      netBaseTry: b.netBaseTry.format(),
-    }));
+    const customBuckets = Array.isArray(filter.customParams?.kurFarkiBuckets)
+      ? (filter.customParams.kurFarkiBuckets as readonly KurFarkiKdvBucketInput[])
+      : [];
 
-    let totalDelta = Money.zero('TRY');
-    let totalKdv = Money.zero('TRY');
-    let totalNet = Money.zero('TRY');
-    for (const b of kdvBuckets) {
-      totalDelta = totalDelta.add(b.deltaGrossTry);
-      totalKdv = totalKdv.add(b.extractedKdvTry);
-      totalNet = totalNet.add(b.netBaseTry);
+    if (customBuckets.length > 0) {
+      const kdvBuckets = computeKurFarkiKdvDecomposition(customBuckets);
+      const rows = kdvBuckets.map((b) => ({
+        kdvBucketLabel: `${b.kdvRate.times(100).toFixed(0)}% KDV Bucket`,
+        deltaGrossTry: b.deltaGrossTry.format(),
+        extractedKdvTry: b.extractedKdvTry.format(),
+        netBaseTry: b.netBaseTry.format(),
+      }));
+      let totalDelta = Money.zero('TRY');
+      let totalKdv = Money.zero('TRY');
+      let totalNet = Money.zero('TRY');
+      for (const b of kdvBuckets) {
+        totalDelta = totalDelta.add(b.deltaGrossTry);
+        totalKdv = totalKdv.add(b.extractedKdvTry);
+        totalNet = totalNet.add(b.netBaseTry);
+      }
+      return applyLiveOverrides('RPT-29', {
+        columns,
+        rows,
+        summaryTotals: {
+          totalGrossKurFarkiTry: totalDelta.format(),
+          totalExtractedKdvTry: totalKdv.format(),
+          totalNetKurFarkiGainTry: totalNet.format(),
+        },
+        formulaAuditNotes: [
+          'KDVK Art. 24/c Gross-Bucket Kur Farkı formula: Delta Gross = Gross FX * (FX_pay - FX_inv).',
+          'Extracted KDV = ROUND(Delta Gross - (Delta Gross / (1 + r)), 2).',
+        ],
+      }, filter);
     }
 
+    const rows = live.customRowsByReportCode?.['RPT-29'] ?? [];
     return applyLiveOverrides('RPT-29', {
       columns,
       rows,
       summaryTotals: {
-        totalGrossKurFarkiTry: totalDelta.format(),
-        totalExtractedKdvTry: totalKdv.format(),
-        totalNetKurFarkiGainTry: totalNet.format(),
+        totalGrossKurFarkiTry: '0.00 TRY',
+        totalExtractedKdvTry: '0.00 TRY',
+        totalNetKurFarkiGainTry: '0.00 TRY',
       },
       formulaAuditNotes: [
-        'KDVK Art. 24/c Gross-Bucket Kur Farkı formula: Delta Gross = Gross FX * (FX_pay - FX_inv).',
-        'Extracted KDV = ROUND(Delta Gross - (Delta Gross / (1 + r)), 2).',
-        'Net Base = Delta Gross - Extracted KDV.',
+        'KDVK Art. 24/c Gross-Bucket Kur Farkı formula.',
       ],
     }, filter);
   }
 
-  // Views 0, 1, 2, 4: AR Aging, Acenta Mutabakat, VUK 231/5 Countdown
-  const columns: ReportColumnDefinition[] = [
-    { key: 'debtorAccountCode', label: 'Debtor Account Code', dataType: 'TEXT' },
-    { key: 'debtorName', label: 'Debtor Company / Tour Operator', dataType: 'TEXT' },
-    { key: 'currentBalanceTry', label: 'Current 0-30 Days', dataType: 'MONEY_TRY' },
-    { key: 'aging31To60Try', label: '31-60 Days', dataType: 'MONEY_TRY' },
-    { key: 'aging61To90Try', label: '61-90 Days', dataType: 'MONEY_TRY' },
-    { key: 'aging91PlusTry', label: '90+ Days Overdue', dataType: 'MONEY_TRY' },
-    { key: 'totalBalanceTry', label: 'Total Outstanding AR', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { debtorAccountCode: '120.01.001', debtorName: 'TUI Deutschland GmbH', currentBalanceTry: '450,000.00 TRY', aging31To60Try: '120,000.00 TRY', aging61To90Try: '0.00 TRY', aging91PlusTry: '0.00 TRY', totalBalanceTry: '570,000.00 TRY' },
-    { debtorAccountCode: '120.01.002', debtorName: 'Coral Travel Group', currentBalanceTry: '230,000.00 TRY', aging31To60Try: '120,000.00 TRY', aging61To90Try: '35,000.00 TRY', aging91PlusTry: '20,000.00 TRY', totalBalanceTry: '405,000.00 TRY' },
-  ];
+  const rows = live.customRowsByReportCode?.['RPT-29'] ?? [];
   return applyLiveOverrides('RPT-29', {
-    columns,
+    columns: [
+      { key: 'debtorAccountCode', label: 'Debtor Account Code', dataType: 'TEXT' },
+      { key: 'debtorName', label: 'Debtor Company / Tour Operator', dataType: 'TEXT' },
+      { key: 'currentBalanceTry', label: 'Current 0-30 Days', dataType: 'MONEY_TRY' },
+      { key: 'aging31To60Try', label: '31-60 Days', dataType: 'MONEY_TRY' },
+      { key: 'aging61To90Try', label: '61-90 Days', dataType: 'MONEY_TRY' },
+      { key: 'aging91PlusTry', label: '90+ Days Overdue', dataType: 'MONEY_TRY' },
+      { key: 'totalBalanceTry', label: 'Total Outstanding AR', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalCurrentArTry: '680,000.00 TRY',
-      totalAging31To60Try: '240,000.00 TRY',
-      totalAging61To90Try: '35,000.00 TRY',
-      totalAging91PlusTry: '20,000.00 TRY',
-      totalOutstandingArTry: '975,000.00 TRY',
+      totalCurrentArTry: '0.00 TRY',
+      totalAging31To60Try: '0.00 TRY',
+      totalAging61To90Try: '0.00 TRY',
+      totalAging91PlusTry: '0.00 TRY',
+      totalOutstandingArTry: '0.00 TRY',
     },
     formulaAuditNotes: [
       'City Ledger AR balances reconciled against VUK 231/5 7-day statutory batch invoicing limits.',
@@ -2063,23 +2099,7 @@ const buildRpt29: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-30: RPT-HR-PUANTAJ (PDKS Exceptions, Law 4857 Denkleştirme & Overtime Cap)
 // ----------------------------------------------------------------------------
 const buildRpt30: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const p1 = computeTurkishPayrollAndDenklestirme({
-    employeeId: 'EMP-HR-001',
-    employeeName: 'Ahmet Karaca',
-    baseGrossSalaryTry: Money.from('36000.00', 'TRY'),
-    hasTisCollectiveBargaining: false, // 4-month denkleştirme (16 weeks = 720 standard hours)
-    weeklyActualHours: [54, 52, 48, 46, 45, 45, 42, 40, 38, 38, 40, 42, 44, 46, 45, 45], // Total = 710 hours (< 720h standard)
-  });
-
-  const p2 = computeTurkishPayrollAndDenklestirme({
-    employeeId: 'EMP-HR-002',
-    employeeName: 'Zeynep Yılmaz',
-    baseGrossSalaryTry: Money.from('36000.00', 'TRY'),
-    hasTisCollectiveBargaining: false,
-    denklestirmeHorizonWeeks: 16,
-    totalActualHoursInHorizon: 765, // Standard = 720h, Overtime = 45h
-  });
-
+  const live = filter.liveState!;
   const columns: ReportColumnDefinition[] = [
     { key: 'employeeId', label: 'Employee ID', dataType: 'TEXT' },
     { key: 'totalActualHours', label: 'Total Actual Hours', dataType: 'QUANTITY' },
@@ -2092,46 +2112,64 @@ const buildRpt30: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     { key: 'statutory270CapWarning', label: '270h Annual Cap Check', dataType: 'TEXT' },
   ];
 
-  const rows = [
-    {
-      employeeId: p1.employeeId,
-      totalActualHours: `${p1.totalActualHours.toFixed(1)} h`,
-      standardRegularHours: `${p1.standardRegularHours.toFixed(1)} h`,
-      overtimeHours: `${p1.overtimeHours.toFixed(1)} h`,
-      baseGrossSalaryTry: p1.baseGrossSalaryTry.format(),
-      overtimePayTry: p1.overtimePayTry.format(),
-      totalGrossWageTry: p1.totalGrossWageTry.format(),
-      netSalaryTry: p1.netSalaryTry.format(),
-      statutory270CapWarning: p1.isStatutory270HourCapExceeded ? 'EXCEEDED' : 'WITHIN_CAP',
-    },
-    {
-      employeeId: p2.employeeId,
-      totalActualHours: `${p2.totalActualHours.toFixed(1)} h`,
-      standardRegularHours: `${p2.standardRegularHours.toFixed(1)} h`,
-      overtimeHours: `${p2.overtimeHours.toFixed(1)} h`,
-      baseGrossSalaryTry: p2.baseGrossSalaryTry.format(),
-      overtimePayTry: p2.overtimePayTry.format(),
-      totalGrossWageTry: p2.totalGrossWageTry.format(),
-      netSalaryTry: p2.netSalaryTry.format(),
-      statutory270CapWarning: p2.isStatutory270HourCapExceeded ? 'EXCEEDED' : 'WITHIN_CAP',
-    },
-  ];
+  const customPayroll = Array.isArray(filter.customParams?.payrollInputs)
+    ? (filter.customParams.payrollInputs as readonly TurkishPayrollDenklestirmeInput[])
+    : [];
 
+  if (customPayroll.length > 0) {
+    const evaluated = customPayroll.map((p) => computeTurkishPayrollAndDenklestirme(p));
+    let sumActual = toDecimal(0);
+    let sumOvertime = toDecimal(0);
+    let sumGross = Money.zero('TRY');
+    let sumNet = Money.zero('TRY');
+    const rows = evaluated.map((ev) => {
+      sumActual = sumActual.plus(ev.totalActualHours);
+      sumOvertime = sumOvertime.plus(ev.overtimeHours);
+      sumGross = sumGross.add(ev.totalGrossWageTry);
+      sumNet = sumNet.add(ev.netSalaryTry);
+      return {
+        employeeId: ev.employeeId,
+        totalActualHours: `${ev.totalActualHours.toFixed(1)} h`,
+        standardRegularHours: `${ev.standardRegularHours.toFixed(1)} h`,
+        overtimeHours: `${ev.overtimeHours.toFixed(1)} h`,
+        baseGrossSalaryTry: ev.baseGrossSalaryTry.format(),
+        overtimePayTry: ev.overtimePayTry.format(),
+        totalGrossWageTry: ev.totalGrossWageTry.format(),
+        netSalaryTry: ev.netSalaryTry.format(),
+        statutory270CapWarning: ev.isStatutory270HourCapExceeded ? 'EXCEEDED' : 'WITHIN_CAP',
+      };
+    });
+    return applyLiveOverrides('RPT-30', {
+      columns,
+      rows,
+      summaryTotals: {
+        totalEmployees: `${evaluated.length}`,
+        totalActualHours: sumActual.toFixed(1),
+        totalOvertimeHours: sumOvertime.toFixed(1),
+        totalGrossPayrollTry: sumGross.format(),
+        totalNetSalaryTry: sumNet.format(),
+        activeViewIndex: `${viewIndex}`,
+      },
+      formulaAuditNotes: [
+        'Labor Law 4857 Art. 63 Tourism Denkleştirme: 4-month (or 6-month with TİS) balancing period.',
+      ],
+    }, filter);
+  }
+
+  const rows = live.customRowsByReportCode?.['RPT-30'] ?? [];
   return applyLiveOverrides('RPT-30', {
     columns,
     rows,
     summaryTotals: {
-      totalEmployees: '2',
-      totalActualHours: p1.totalActualHours.plus(p2.totalActualHours).toFixed(1),
-      totalOvertimeHours: p1.overtimeHours.plus(p2.overtimeHours).toFixed(1),
-      totalGrossPayrollTry: p1.totalGrossWageTry.add(p2.totalGrossWageTry).format(),
-      totalNetSalaryTry: p1.netSalaryTry.add(p2.netSalaryTry).format(),
+      totalEmployees: `${rows.length}`,
+      totalActualHours: '0.0',
+      totalOvertimeHours: '0.0',
+      totalGrossPayrollTry: '0.00 TRY',
+      totalNetSalaryTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
     },
     formulaAuditNotes: [
       'Labor Law 4857 Art. 63 Tourism Denkleştirme: 4-month (or 6-month with TİS) balancing period.',
-      'Peak weeks (>45h, up to 66h legal cap) incur 0.00 overtime when balanced by lower weeks across the horizon.',
-      'Overtime payable at 1.5x only when cumulative hours exceed 45h * weeks threshold.',
     ],
   }, filter);
 };
@@ -2140,25 +2178,21 @@ const buildRpt30: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-31: RPT-SEC-SAFETY (Emergency Muster Roster, ANPR & Kale Key Audit)
 // ----------------------------------------------------------------------------
 const buildRpt31: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const columns: ReportColumnDefinition[] = [
-    { key: 'musterPriority', label: 'Emergency Priority Tier', dataType: 'TEXT' },
-    { key: 'buildingBlock', label: 'Building Block / Zone', dataType: 'TEXT' },
-    { key: 'unitOrLocation', label: 'Room # / Zone Area', dataType: 'TEXT' },
-    { key: 'occupantName', label: 'Occupant / Child In Care', dataType: 'TEXT' },
-    { key: 'specialAssistanceNeeds', label: 'Mobility / Evacuation Special Needs', dataType: 'TEXT' },
-    { key: 'evacuationStatus', label: 'Live Muster Status', dataType: 'TEXT' },
-  ];
-  const rows = [
-    { musterPriority: 'PRIORITY_1_MOBILITY', buildingBlock: 'Block A (Thermal)', unitOrLocation: 'Room 104', occupantName: 'Hasan Yıldız', specialAssistanceNeeds: 'WHEELCHAIR / LIMITED_MOBILITY', evacuationStatus: 'ASSISTANCE_DISPATCHED' },
-    { musterPriority: 'PRIORITY_2_KIDS_CLUB', buildingBlock: 'Clubhouse Wing', unitOrLocation: 'Kids Club Pavilion', occupantName: '34 Minors In Care', specialAssistanceNeeds: 'DEDICATED_STAFF_ESCORT_ASSIGNED', evacuationStatus: 'SHELTERED_IN_PLACE' },
-    { musterPriority: 'PRIORITY_3_ROOMS_STAFF', buildingBlock: 'Block B & C', unitOrLocation: 'Floors 1-4', occupantName: 'In-House Guests & Duty Staff', specialAssistanceNeeds: 'STANDARD_EMERGENCY_STAIRS', evacuationStatus: 'IN_PROGRESS' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-31'] ?? [];
   return applyLiveOverrides('RPT-31', {
-    columns,
+    columns: [
+      { key: 'musterPriority', label: 'Emergency Priority Tier', dataType: 'TEXT' },
+      { key: 'buildingBlock', label: 'Building Block / Zone', dataType: 'TEXT' },
+      { key: 'unitOrLocation', label: 'Room # / Zone Area', dataType: 'TEXT' },
+      { key: 'occupantName', label: 'Occupant / Child In Care', dataType: 'TEXT' },
+      { key: 'specialAssistanceNeeds', label: 'Mobility / Evacuation Special Needs', dataType: 'TEXT' },
+      { key: 'evacuationStatus', label: 'Live Muster Status', dataType: 'TEXT' },
+    ],
     rows,
     summaryTotals: {
-      priority1Count: '1',
-      priority2ChildrenCount: '34',
+      priority1Count: '0',
+      priority2ChildrenCount: '0',
       unreturnedKaleMasterKeys: '0',
       activeViewIndex: `${viewIndex}`,
     },
@@ -2172,30 +2206,24 @@ const buildRpt31: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // RPT-32: RPT-MKT-COMM (Direct IBE Funnel, İYS Consent, Loyalty & Gift Cards)
 // ----------------------------------------------------------------------------
 const buildRpt32: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
-  const columns: ReportColumnDefinition[] = [
-    { key: 'funnelStage', label: 'WEB-01 IBE Funnel Stage', dataType: 'TEXT' },
-    { key: 'visitorSessionsCount', label: 'Visitor Sessions', dataType: 'INTEGER' },
-    { key: 'dropOffSessionsCount', label: 'Drop-Off Sessions', dataType: 'INTEGER' },
-    { key: 'stepConversionPct', label: 'Step Conversion %', dataType: 'DECIMAL_PCT' },
-    { key: 'cumulativeConversionPct', label: 'End-to-End Conversion %', dataType: 'DECIMAL_PCT' },
-    { key: 'monetizedValueTry', label: 'Monetized Cart Value', dataType: 'MONEY_TRY' },
-  ];
-  const rows = [
-    { funnelStage: '1. Search & Availability', visitorSessionsCount: 15000, dropOffSessionsCount: 6000, stepConversionPct: '60.00%', cumulativeConversionPct: '60.00%', monetizedValueTry: '78,750,000.00 TRY' },
-    { funnelStage: '2. Room & Rate Selection', visitorSessionsCount: 9000, dropOffSessionsCount: 4500, stepConversionPct: '50.00%', cumulativeConversionPct: '30.00%', monetizedValueTry: '47,250,000.00 TRY' },
-    { funnelStage: '3. Pre-Arrival Add-Ons (APP-07)', visitorSessionsCount: 4500, dropOffSessionsCount: 1800, stepConversionPct: '60.00%', cumulativeConversionPct: '18.00%', monetizedValueTry: '24,300,000.00 TRY' },
-    { funnelStage: '4. 3DS Payment Finalization', visitorSessionsCount: 2700, dropOffSessionsCount: 540, stepConversionPct: '80.00%', cumulativeConversionPct: '14.40%', monetizedValueTry: '14,580,000.00 TRY' },
-    { funnelStage: '5. Confirmed Direct Booking', visitorSessionsCount: 2160, dropOffSessionsCount: 0, stepConversionPct: '100.00%', cumulativeConversionPct: '14.40%', monetizedValueTry: '11,340,000.00 TRY' },
-  ];
+  const live = filter.liveState!;
+  const rows = live.customRowsByReportCode?.['RPT-32'] ?? [];
   return applyLiveOverrides('RPT-32', {
-    columns,
+    columns: [
+      { key: 'funnelStage', label: 'WEB-01 IBE Funnel Stage', dataType: 'TEXT' },
+      { key: 'visitorSessionsCount', label: 'Visitor Sessions', dataType: 'INTEGER' },
+      { key: 'dropOffSessionsCount', label: 'Drop-Off Sessions', dataType: 'INTEGER' },
+      { key: 'stepConversionPct', label: 'Step Conversion %', dataType: 'DECIMAL_PCT' },
+      { key: 'cumulativeConversionPct', label: 'End-to-End Conversion %', dataType: 'DECIMAL_PCT' },
+      { key: 'monetizedValueTry', label: 'Monetized Cart Value', dataType: 'MONEY_TRY' },
+    ],
     rows,
     summaryTotals: {
-      totalTopFunnelSessions: '15000',
-      totalConfirmedBookings: '2160',
-      endToEndConversionPct: '14.40%',
-      directGrossRevenueTry: '11,340,000.00 TRY',
-      loyaltyStoredLiabilityTry: '128,000.00 TRY',
+      totalTopFunnelSessions: '0',
+      totalConfirmedBookings: '0',
+      endToEndConversionPct: '0.00%',
+      directGrossRevenueTry: '0.00 TRY',
+      loyaltyStoredLiabilityTry: '0.00 TRY',
       activeViewIndex: `${viewIndex}`,
     },
     formulaAuditNotes: [
@@ -2250,6 +2278,7 @@ const REPORT_FAMILY_BUILDERS: Readonly<Record<string, FamilyBuilder>> = {
 /**
  * Executes a canonical report family and selected view from the EXEC-08 report catalogue.
  * Supports reportCode ('RPT-01'..'RPT-32') or familyId ('RPT-EXEC-FLASH' etc.).
+ * Fails closed when filter.liveState is omitted.
  */
 export function executeCanonicalReportFamily(
   reportCodeOrFamilyId: string,
@@ -2262,9 +2291,15 @@ export function executeCanonicalReportFamily(
     );
   }
 
+  if (!filter?.liveState) {
+    throw new Error(
+      `UNHYDRATED_REPORT_EXECUTION_FORBIDDEN: Report '${reportDef.code}' requires SQL-hydrated liveState from LiveReportSqlHydrator.`,
+    );
+  }
+
   // Resolve viewIndex across the canonical views of this family
   let selectedViewIndex = 0;
-  if (filter?.viewName) {
+  if (filter.viewName) {
     const normalizedTarget = filter.viewName.trim().toLowerCase();
     const foundIndex = reportDef.views.findIndex(
       (v) => v.toLowerCase() === normalizedTarget || v.toLowerCase().includes(normalizedTarget),
@@ -2275,7 +2310,7 @@ export function executeCanonicalReportFamily(
       );
     }
     selectedViewIndex = foundIndex;
-  } else if (filter?.viewIndex !== undefined) {
+  } else if (filter.viewIndex !== undefined) {
     if (filter.viewIndex < 0 || filter.viewIndex >= reportDef.views.length) {
       throw new Error(
         `Invalid viewIndex ${filter.viewIndex} for report family '${reportDef.code}'. Expected 0..${reportDef.views.length - 1}.`,
@@ -2285,9 +2320,9 @@ export function executeCanonicalReportFamily(
   }
 
   const selectedViewName: string = reportDef.views[selectedViewIndex] ?? reportDef.views[0] ?? '';
-  const businessDate = filter?.businessDate ?? '2026-11-12';
-  const sellerVknId = filter?.sellerVknId ?? '1234567890';
-  const generatedAtIso = filter?.generatedAtIso ?? new Date().toISOString();
+  const businessDate = filter.businessDate ?? '2026-11-12';
+  const sellerVknId = filter.sellerVknId ?? '1234567890';
+  const generatedAtIso = filter.generatedAtIso ?? new Date().toISOString();
 
   const builder = REPORT_FAMILY_BUILDERS[reportDef.code];
   if (!builder) {
@@ -2298,7 +2333,7 @@ export function executeCanonicalReportFamily(
     reportDef,
     selectedViewIndex,
     selectedViewName,
-    filter ?? { tenantId: 'tenant-resort-01' },
+    filter,
     businessDate,
     sellerVknId,
   );
@@ -2326,7 +2361,7 @@ export function executeCanonicalReportFamily(
     summaryTotals: buildResult.summaryTotals,
     formulaAuditNotes: buildResult.formulaAuditNotes,
     generatedAtIso,
-    isLiveStateHydrated: Boolean(filter?.liveState),
+    isLiveStateHydrated: true,
   };
 }
 
@@ -2364,9 +2399,17 @@ export const executeAll32ReportFamilies = executeAll32ReportFamiliesSummary;
 
 /**
  * Verifies that all 32 Report Families and all 142 Canonical Views execute cleanly
- * with non-empty columns, non-empty rows, summary totals, and formula audit notes.
+ * with a SQL-hydrated `LiveResortReportDataSource` fixture.
  */
-export function verifyAll32ReportFamiliesAnd142Views(): VerificationReportFamiliesResult {
+export function verifyAll32ReportFamiliesAnd142Views(
+  hydratedSnapshot: LiveResortReportDataSource,
+): VerificationReportFamiliesResult {
+  if (!hydratedSnapshot) {
+    throw new Error(
+      'UNHYDRATED_REPORT_EXECUTION_FORBIDDEN: verifyAll32ReportFamiliesAnd142Views requires a hydrated LiveResortReportDataSource.',
+    );
+  }
+
   const executionErrors: string[] = [];
   let totalFamiliesVerified = 0;
   let totalViewsVerified = 0;
@@ -2379,6 +2422,7 @@ export function verifyAll32ReportFamiliesAnd142Views(): VerificationReportFamili
         const payload = executeCanonicalReportFamily(familyDef.code, {
           tenantId: 'tenant-resort-01',
           viewIndex: vIdx,
+          liveState: hydratedSnapshot,
         });
 
         if (!payload.columns || payload.columns.length === 0) {

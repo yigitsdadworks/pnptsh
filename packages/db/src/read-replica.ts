@@ -16,7 +16,7 @@
 import { AI_RO_VIEW_NAMES } from './apply-constraints.js';
 
 export interface DatabaseQueryClient {
-  query<T = unknown>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  query<T = unknown>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount?: number | undefined }>;
 }
 
 export interface AiCopilotTransactionContext {

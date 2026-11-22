@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Money, ActorContext } from '@panoptesh/kernel';
+import { Money, ActorContext, mintSignedSessionToken } from '@panoptesh/kernel';
+import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 import {
   EdgeHttpRpcGateway,
   EdgeSseEventStreamHub,
@@ -556,14 +557,37 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
     // -------------------------------------------------------------------------
     // Workflow 5: ai-copilot-query
     // -------------------------------------------------------------------------
-    it('workflows/ai-copilot-query executes read-only metric query and scrubs PII from copilot output', async () => {
-      const res = await gateway.handleRpcRequest({
+    const buildSignedStaffCookie = () =>
+      mintSignedSessionToken({
+        actorId: 'ACTOR-GM-PORTAL-01',
+        roleCode: 'GENERAL_MANAGER',
+        allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+        stationId: 'STATION-FO-01',
+        maxApprovalLimitTry: '1000000.00',
+        issuedAtIso: new Date().toISOString(),
+        expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+        authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+      });
+
+    it('workflows/ai-copilot-query executes read-only ai_ro_* PostgreSQL query with signed staff cookie and zero canned telemetry', async () => {
+      const unauthRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/ai-copilot-query',
         headers: {},
         body: {
           queryType: 'READ_ONLY_METRIC',
-          metricCode: 'MTR_ROOM_REVPAR',
+          metricCode: 'FO_ARRIVAL_READ',
+        },
+      });
+      expect(unauthRes.status).toBe(401);
+
+      const res = await gateway.handleRpcRequest({
+        method: 'POST',
+        path: '/workflows/ai-copilot-query',
+        headers: { cookie: buildSignedStaffCookie() },
+        body: {
+          queryType: 'READ_ONLY_METRIC',
+          metricCode: 'FO_ARRIVAL_READ',
         },
       });
 
@@ -571,23 +595,24 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const body = res.body as Record<string, unknown>;
       expect(body.status).toBe('OK');
       expect(body.permitted).toBe(true);
-      expect(body.metricCode).toBe('MTR_ROOM_REVPAR');
+      expect(body.metricCode).toBe('FO_ARRIVAL_READ');
 
-      // Verify KVKK scrubbing
       const data = body.data as Record<string, unknown>;
-      expect(data.sampleValueDecimal).toBe('42.50');
-      expect(JSON.stringify(data)).not.toContain('10000000146'); // Valid TCKN scrubbed
-      expect(JSON.stringify(data)).toContain('[REDACTED_TCKN]');
+      expect(data.view).toBe('ai_ro_fd_arrival_readiness');
+      expect(Array.isArray(data.rows)).toBe(true);
+      expect(String(data.executedCanonicalSql)).toContain('FROM ai_ro_fd_arrival_readiness');
+      expect('sampleValueDecimal' in data).toBe(false);
+      expect(JSON.stringify(data)).not.toContain('10000000146');
     });
 
     it('workflows/ai-copilot-query blocks action proposal with 403 when tainted by untrusted free text', async () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/ai-copilot-query',
-        headers: {},
+        headers: { cookie: buildSignedStaffCookie() },
         body: {
           queryType: 'ACTION_PROPOSAL',
-          actionKey: 'frontDeskCheckIn.executeCheckIn',
+          actionKey: 'FO_PROPOSE_SWAP',
           isTaintedByUntrustedFreeText: true, // Indirect prompt injection detected
           proposalPayload: {
             roomNumber: '101',
@@ -602,14 +627,14 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       expect(body.message).toBe('omnibox.refusal');
     });
 
-    it('workflows/ai-copilot-query stages clean action proposal with status PROPOSED', async () => {
+    it('workflows/ai-copilot-query stages clean action proposal into PostgreSQL public.ai_action_proposal via stage_ai_action_proposal', async () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/ai-copilot-query',
-        headers: {},
+        headers: { cookie: buildSignedStaffCookie() },
         body: {
           queryType: 'ACTION_PROPOSAL',
-          actionKey: 'frontDeskCheckIn.executeCheckIn',
+          actionKey: 'FO_PROPOSE_SWAP',
           isTaintedByUntrustedFreeText: false,
           proposalPayload: {
             roomNumber: '105',
@@ -622,8 +647,28 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const body = res.body as Record<string, unknown>;
       expect(body.success).toBe(true);
       expect(body.status).toBe('PROPOSED');
-      expect(body.proposalId).toBeDefined();
-      expect(body.actionKey).toBe('frontDeskCheckIn.executeCheckIn');
+      expect(body.stagedProposalStatus).toBe('PENDING_HUMAN_APPROVAL');
+      expect(String(body.proposalId)).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+      expect(body.actionKey).toBe('FO_PROPOSE_SWAP');
+
+      const data = body.data as Record<string, unknown>;
+      expect(data.storedFunction).toBe('stage_ai_action_proposal');
+
+      // Verify proposal row persisted in PostgreSQL public.ai_action_proposal
+      const tenantUuid = toDeterministicUuid('tenant', 'default-tenant');
+      const pgDriver = getSharedPostgresPoolDriver();
+      const dbRow = await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const q = await client.query<{ proposal_id: string; approval_status: string }>(
+          'SELECT proposal_id::text, approval_status FROM public.ai_action_proposal WHERE proposal_id = $1::uuid',
+          [body.proposalId],
+        );
+        return q.rows[0];
+      });
+      expect(dbRow).toBeDefined();
+      expect(dbRow?.proposal_id).toBe(body.proposalId);
+      expect(dbRow?.approval_status).toBe('PENDING_HUMAN_APPROVAL');
     });
   });
 

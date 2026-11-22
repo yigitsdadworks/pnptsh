@@ -2538,7 +2538,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             if (liveNetBaseMoney.toKurus() > 0n) {
               const liveWf = computeEightStepHospitalityWaterfall({
                 baseContractRate: liveNetBaseMoney,
-                kvRateOverride: toDecimal('0.02'),
+                stayDate: synchronizer?.state?.businessDate ?? '2026-11-12',
                 kdvRate: toDecimal('0.10'),
               });
               waterfall = {

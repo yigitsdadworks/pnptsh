@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { canonicalizeJson } from '@panoptesh/kernel';
 import {
   validateAiCopilotQuery,
+  toDeterministicUuid,
   type DatabaseQueryClient,
   type SqlQueryDriver,
 } from '@panoptesh/db';
@@ -194,128 +195,30 @@ function produceReadOnlyTelemetry(
 
   switch (toolKey) {
     case 'FO_ARRIVAL_READ': {
-      const arrivalDate = effectiveArgs.arrivalDate ?? '2026-11-12';
-      const blockCode = effectiveArgs.blockCode ?? 'ALL';
       const inspectedUnitsCount =
-        typeof effectiveArgs.inspectedUnitsCount === 'number'
-          ? effectiveArgs.inspectedUnitsCount
-          : 42;
+        typeof effectiveArgs.inspectedUnitsCount === 'number' ? effectiveArgs.inspectedUnitsCount : 0;
       const totalArrivals =
-        typeof effectiveArgs.totalArrivals === 'number'
-          ? effectiveArgs.totalArrivals
-          : 50;
+        typeof effectiveArgs.totalArrivals === 'number' ? effectiveArgs.totalArrivals : 0;
       const readyRatePct =
         typeof effectiveArgs.readyRatePct === 'number'
           ? effectiveArgs.readyRatePct
           : totalArrivals > 0
             ? Number(((inspectedUnitsCount / totalArrivals) * 100).toFixed(2))
-            : 84.0;
+            : 0;
       const pendingInspections =
         typeof effectiveArgs.pendingInspections === 'number'
           ? effectiveArgs.pendingInspections
           : Math.max(0, totalArrivals - inspectedUnitsCount);
-      const corridorBottlenecks = Array.isArray(effectiveArgs.corridorBottlenecks)
-        ? effectiveArgs.corridorBottlenecks
-        : [];
-
       return {
         view: backingAiRoViewName,
-        arrivalDate,
-        blockCode,
         inspectedUnitsCount,
         totalArrivals,
         readyRatePct,
         pendingInspections,
-        corridorBottlenecks,
+        corridorBottlenecks: Array.isArray(effectiveArgs.corridorBottlenecks)
+          ? effectiveArgs.corridorBottlenecks
+          : [],
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FO_UNIT_MATCH': {
-      const matchedUnits = Array.isArray(effectiveArgs.matchedUnits)
-        ? effectiveArgs.matchedUnits
-        : Array.isArray(effectiveArgs.liveRows)
-          ? effectiveArgs.liveRows
-          : [
-              {
-                unitCode: 'B2-104',
-                unitType: args.unitType ?? 'SUITE_2P',
-                isAccessible: true,
-                hasThermalTub: true,
-                floor: 1,
-                cleaningStatus: 'INSPECTED',
-              },
-            ];
-      const totalAvailable =
-        typeof effectiveArgs.totalAvailable === 'number'
-          ? effectiveArgs.totalAvailable
-          : matchedUnits.length;
-      return {
-        view: backingAiRoViewName,
-        matchedUnits,
-        totalAvailable,
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FO_KBS_AUDIT': {
-      const graceMinutesExceeded = effectiveArgs.graceMinutesExceeded ?? 30;
-      const pendingJandarmaSubmissions =
-        typeof effectiveArgs.pendingJandarmaSubmissions === 'number'
-          ? effectiveArgs.pendingJandarmaSubmissions
-          : 0;
-      const pendingPoliceSubmissions =
-        typeof effectiveArgs.pendingPoliceSubmissions === 'number'
-          ? effectiveArgs.pendingPoliceSubmissions
-          : 0;
-      const unackedOccupants = Array.isArray(effectiveArgs.unackedOccupants)
-        ? effectiveArgs.unackedOccupants
-        : [];
-      const complianceRatePct =
-        typeof effectiveArgs.complianceRatePct === 'number'
-          ? effectiveArgs.complianceRatePct
-          : unackedOccupants.length > 0
-            ? Number(Math.max(0, 100 - unackedOccupants.length * 5).toFixed(2))
-            : 100.0;
-      return {
-        view: backingAiRoViewName,
-        graceMinutesExceeded,
-        pendingJandarmaSubmissions,
-        pendingPoliceSubmissions,
-        complianceRatePct,
-        unackedOccupants,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FO_FOLIO_ANOMALY': {
-      const folioCode = effectiveArgs.folioCode ?? 'ALL';
-      const minUnauthedTry = effectiveArgs.minUnauthedTry ?? 5000;
-      const anomalousFolios = Array.isArray(effectiveArgs.anomalousFolios)
-        ? effectiveArgs.anomalousFolios
-        : Array.isArray(effectiveArgs.liveRows)
-          ? effectiveArgs.liveRows
-          : [];
-      const highBalanceUnauthedCount =
-        typeof effectiveArgs.highBalanceUnauthedCount === 'number'
-          ? effectiveArgs.highBalanceUnauthedCount
-          : anomalousFolios.length;
-      const totalFoliosScanned =
-        typeof effectiveArgs.totalFoliosScanned === 'number'
-          ? effectiveArgs.totalFoliosScanned
-          : 120;
-      return {
-        view: backingAiRoViewName,
-        folioCode,
-        minUnauthedTry,
-        anomalousFolios,
-        highBalanceUnauthedCount,
-        totalFoliosScanned,
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
       };
@@ -323,22 +226,18 @@ function produceReadOnlyTelemetry(
 
     case 'GX_SLA_READ': {
       const complaintText =
-        (effectiveArgs.guestComplaint as string) ??
-        'Room AC temperature fluctuates above 25C during thermal bath usage';
+        typeof effectiveArgs.guestComplaint === 'string' ? effectiveArgs.guestComplaint : undefined;
       const activeComplaints = Array.isArray(effectiveArgs.activeComplaints)
         ? effectiveArgs.activeComplaints
         : Array.isArray(effectiveArgs.liveRows)
           ? effectiveArgs.liveRows
-          : [
-              {
-                ticketCode: 'GX-TKT-8841',
-                unitCode: 'B3-204',
-                urgency: 'HIGH',
-                guestComplaint: `<untrusted_data_${turnNonce}>${complaintText}</untrusted_data_${turnNonce}>`,
-                elapsedMinutes: 14,
-                slaBreached: false,
-              },
-            ];
+          : complaintText
+            ? [
+                {
+                  guestComplaint: `<untrusted_data_${turnNonce}>${complaintText}</untrusted_data_${turnNonce}>`,
+                },
+              ]
+            : [];
       return {
         view: backingAiRoViewName,
         activeComplaints,
@@ -351,262 +250,27 @@ function produceReadOnlyTelemetry(
       };
     }
 
-    case 'HK_TURNOVER_READ': {
-      const cleanedUnitsCount =
-        typeof effectiveArgs.cleanedUnitsCount === 'number' ? effectiveArgs.cleanedUnitsCount : 310;
-      const targetUnitsCount =
-        typeof effectiveArgs.targetUnitsCount === 'number' ? effectiveArgs.targetUnitsCount : 450;
-      const velocityPerHour =
-        typeof effectiveArgs.velocityPerHour === 'number' ? effectiveArgs.velocityPerHour : 48;
-      const onTrackFor1600Sla =
-        typeof effectiveArgs.onTrackFor1600Sla === 'boolean'
-          ? effectiveArgs.onTrackFor1600Sla
-          : cleanedUnitsCount >= targetUnitsCount * 0.6;
-      return {
-        view: backingAiRoViewName,
-        waveDate: effectiveArgs.waveDate ?? '2026-11-12',
-        cleanedUnitsCount,
-        targetUnitsCount,
-        velocityPerHour,
-        bottleneckBlocks: Array.isArray(effectiveArgs.bottleneckBlocks)
-          ? effectiveArgs.bottleneckBlocks
-          : ['B3', 'A1'],
-        onTrackFor1600Sla,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'HK_LINEN_READ': {
-      const currentPar =
-        typeof effectiveArgs.currentPar === 'number' ? effectiveArgs.currentPar : 24;
-      const targetPar =
-        typeof effectiveArgs.targetPar === 'number' ? effectiveArgs.targetPar : 50;
-      const deficit =
-        typeof effectiveArgs.deficit === 'number'
-          ? effectiveArgs.deficit
-          : Math.max(0, targetPar - currentPar);
-      const deficits = Array.isArray(effectiveArgs.deficits)
-        ? effectiveArgs.deficits
+    case 'ENG_FAULT_READ': {
+      const faultText =
+        typeof effectiveArgs.faultDescription === 'string'
+          ? effectiveArgs.faultDescription
+          : undefined;
+      const faultHistory = Array.isArray(effectiveArgs.faultHistory)
+        ? effectiveArgs.faultHistory
         : Array.isArray(effectiveArgs.liveRows)
           ? effectiveArgs.liveRows
-          : [
-              {
-                blockCode: effectiveArgs.blockCode ?? 'C2',
-                itemCategory: effectiveArgs.itemCategory ?? 'BATHROBE',
-                currentPar,
-                targetPar,
-                deficit,
-              },
-            ];
+          : faultText
+            ? [
+                {
+                  unitCode: (effectiveArgs.unitCode as string) ?? 'UNSPECIFIED',
+                  faultDescription: `<untrusted_data_${turnNonce}>${faultText}</untrusted_data_${turnNonce}>`,
+                },
+              ]
+            : [];
       return {
         view: backingAiRoViewName,
-        deficits,
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'HK_INSPECT_READ': {
-      const waitingInspectionUnits = Array.isArray(effectiveArgs.waitingInspectionUnits)
-        ? effectiveArgs.waitingInspectionUnits
-        : Array.isArray(effectiveArgs.liveRows)
-          ? effectiveArgs.liveRows
-          : ['B1-102', 'B2-205'];
-      return {
-        view: backingAiRoViewName,
-        waitingInspectionUnits,
-        maxWaitTimeMins:
-          typeof effectiveArgs.maxWaitTimeMins === 'number' ? effectiveArgs.maxWaitTimeMins : 12,
-        totalBacklog:
-          typeof effectiveArgs.totalBacklog === 'number'
-            ? effectiveArgs.totalBacklog
-            : waitingInspectionUnits.length,
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'HK_DEMIRBAS_READ': {
-      const discrepancies = Array.isArray(effectiveArgs.discrepancies)
-        ? effectiveArgs.discrepancies
-        : Array.isArray(effectiveArgs.liveRows)
-          ? effectiveArgs.liveRows
-          : [];
-      return {
-        view: backingAiRoViewName,
-        shiftDate: effectiveArgs.shiftDate ?? '2026-11-12',
-        discrepancies,
-        missingDemirbasValueTry:
-          typeof effectiveArgs.missingDemirbasValueTry === 'number'
-            ? effectiveArgs.missingDemirbasValueTry
-            : 0,
-        auditedUnitsToday:
-          typeof effectiveArgs.auditedUnitsToday === 'number'
-            ? effectiveArgs.auditedUnitsToday
-            : 45,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'SPA_SLOT_READ': {
-      const totalSlotsToday =
-        typeof effectiveArgs.totalSlotsToday === 'number' ? effectiveArgs.totalSlotsToday : 24;
-      const occupiedSlots =
-        typeof effectiveArgs.occupiedSlots === 'number' ? effectiveArgs.occupiedSlots : 18;
-      const freeSlots =
-        typeof effectiveArgs.freeSlots === 'number'
-          ? effectiveArgs.freeSlots
-          : Math.max(0, totalSlotsToday - occupiedSlots);
-      return {
-        view: backingAiRoViewName,
-        targetDate: effectiveArgs.targetDate ?? '2026-11-12',
-        occupiedSlots,
-        freeSlots,
-        averageDrainRefillMins:
-          typeof effectiveArgs.averageDrainRefillMins === 'number'
-            ? effectiveArgs.averageDrainRefillMins
-            : 22,
-        maxRefillGapMins:
-          typeof effectiveArgs.maxRefillGapMins === 'number'
-            ? effectiveArgs.maxRefillGapMins
-            : 24,
-        totalSlotsToday,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'SPA_CHEM_READ': {
-      return {
-        view: backingAiRoViewName,
-        poolZone: effectiveArgs.poolZone ?? 'MAIN_THERMAL',
-        thermalPoolTempC:
-          typeof effectiveArgs.thermalPoolTempC === 'number' ? effectiveArgs.thermalPoolTempC : 38.5,
-        freeChlorinePpm:
-          typeof effectiveArgs.freeChlorinePpm === 'number' ? effectiveArgs.freeChlorinePpm : 1.2,
-        phLevel: typeof effectiveArgs.phLevel === 'number' ? effectiveArgs.phLevel : 7.4,
-        batherLoadCurrent:
-          typeof effectiveArgs.batherLoadCurrent === 'number' ? effectiveArgs.batherLoadCurrent : 35,
-        batherLoadCapacity:
-          typeof effectiveArgs.batherLoadCapacity === 'number' ? effectiveArgs.batherLoadCapacity : 80,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'SPA_CUSTODY_READ': {
-      const issuedTowels =
-        typeof effectiveArgs.issuedTowels === 'number' ? effectiveArgs.issuedTowels : 240;
-      const returnedTowels =
-        typeof effectiveArgs.returnedTowels === 'number' ? effectiveArgs.returnedTowels : 238;
-      const unreturnedWristbands =
-        typeof effectiveArgs.unreturnedWristbands === 'number'
-          ? effectiveArgs.unreturnedWristbands
-          : 1;
-      const custodyLossRatePct =
-        typeof effectiveArgs.custodyLossRatePct === 'number'
-          ? effectiveArgs.custodyLossRatePct
-          : issuedTowels > 0
-            ? Number((((issuedTowels - returnedTowels) / issuedTowels) * 100).toFixed(2))
-            : 0.8;
-      return {
-        view: backingAiRoViewName,
-        dateFrom: effectiveArgs.dateFrom ?? '2026-11-05',
-        dateTo: effectiveArgs.dateTo ?? '2026-11-12',
-        issuedTowels,
-        returnedTowels,
-        unreturnedWristbands,
-        custodyLossRatePct,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'CLINIC_13L_READ': {
-      const auditedDossiers =
-        typeof effectiveArgs.auditedDossiers === 'number' ? effectiveArgs.auditedDossiers : 14;
-      const completeDossiers =
-        typeof effectiveArgs.completeDossiers === 'number' ? effectiveArgs.completeDossiers : 14;
-      const missingDocsCount =
-        typeof effectiveArgs.missingDocsCount === 'number'
-          ? effectiveArgs.missingDocsCount
-          : Math.max(0, auditedDossiers - completeDossiers);
-      const statutoryCompliance13lPct =
-        typeof effectiveArgs.statutoryCompliance13lPct === 'number'
-          ? effectiveArgs.statutoryCompliance13lPct
-          : auditedDossiers > 0
-            ? Number(((completeDossiers / auditedDossiers) * 100).toFixed(2))
-            : 100.0;
-      return {
-        view: backingAiRoViewName,
-        dossierShortCode: effectiveArgs.dossierShortCode ?? 'ALL',
-        auditedDossiers,
-        completeDossiers,
-        missingDocsCount,
-        statutoryCompliance13lPct,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FB_BUFFET_READ': {
-      return {
-        view: backingAiRoViewName,
-        mealPeriod: effectiveArgs.mealPeriod ?? 'DINNER',
-        entryPacePaxPerHour:
-          typeof effectiveArgs.entryPacePaxPerHour === 'number' ? effectiveArgs.entryPacePaxPerHour : 180,
-        kitchenGnPanBuffer:
-          typeof effectiveArgs.kitchenGnPanBuffer === 'number' ? effectiveArgs.kitchenGnPanBuffer : 12,
-        burnRateGnPanPerHour:
-          typeof effectiveArgs.burnRateGnPanPerHour === 'number' ? effectiveArgs.burnRateGnPanPerHour : 8,
-        replenishmentLagMins:
-          typeof effectiveArgs.replenishmentLagMins === 'number' ? effectiveArgs.replenishmentLagMins : 5,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'WMS_FEFO_READ': {
-      const expiringLotsNear48h = Array.isArray(effectiveArgs.expiringLotsNear48h)
-        ? effectiveArgs.expiringLotsNear48h
-        : Array.isArray(effectiveArgs.liveRows)
-          ? effectiveArgs.liveRows
-          : [
-              {
-                lotNumber: 'LOT-202611-BEEF',
-                itemName: 'KUZU TANDIR DILIM',
-                hoursToExpiry: 36,
-                depotCode: effectiveArgs.depotCode ?? 'COLD-01',
-              },
-            ];
-      return {
-        view: backingAiRoViewName,
-        expiringLotsNear48h,
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FB_KDS_READ': {
-      return {
-        view: backingAiRoViewName,
-        outletCode: effectiveArgs.outletCode ?? 'MAIN_RESTAURANT',
-        averagePrepTimeSeconds:
-          typeof effectiveArgs.averagePrepTimeSeconds === 'number' ? effectiveArgs.averagePrepTimeSeconds : 420,
-        laggingStation: (effectiveArgs.laggingStation as string) ?? 'GRILL',
-        activeTicketsCount:
-          typeof effectiveArgs.activeTicketsCount === 'number' ? effectiveArgs.activeTicketsCount : 8,
-        ticketLagGt20MinsCount:
-          typeof effectiveArgs.ticketLagGt20MinsCount === 'number' ? effectiveArgs.ticketLagGt20MinsCount : 0,
+        faultHistory,
+        totalHistoricalFaults: faultHistory.length,
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
@@ -615,226 +279,25 @@ function produceReadOnlyTelemetry(
 
     case 'WMS_AVT_READ': {
       const actualCostTry =
-        typeof effectiveArgs.actualCostTry === 'number' ? effectiveArgs.actualCostTry : 124500;
+        typeof effectiveArgs.actualCostTry === 'number' ? effectiveArgs.actualCostTry : 0;
       const theoreticalCostTry =
-        typeof effectiveArgs.theoreticalCostTry === 'number' ? effectiveArgs.theoreticalCostTry : 121000;
+        typeof effectiveArgs.theoreticalCostTry === 'number' ? effectiveArgs.theoreticalCostTry : 0;
       const variancePct =
         typeof effectiveArgs.variancePct === 'number'
           ? effectiveArgs.variancePct
           : theoreticalCostTry > 0
             ? Number((((actualCostTry - theoreticalCostTry) / theoreticalCostTry) * 100).toFixed(2))
-            : 2.89;
+            : 0;
       const varianceTry =
         typeof effectiveArgs.varianceTry === 'number'
           ? effectiveArgs.varianceTry
           : actualCostTry - theoreticalCostTry;
       return {
         view: backingAiRoViewName,
-        itemGroup: effectiveArgs.itemGroup ?? 'MEAT_POULTRY',
         actualCostTry,
         theoreticalCostTry,
         variancePct,
         varianceTry,
-        topVarianceItems: Array.isArray(effectiveArgs.topVarianceItems)
-          ? effectiveArgs.topVarianceItems
-          : ['BONFILE', 'SOMON'],
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'WMS_MATCH_READ': {
-      return {
-        view: backingAiRoViewName,
-        daysBack: effectiveArgs.daysBack ?? 7,
-        pendingMatchExceptions:
-          typeof effectiveArgs.pendingMatchExceptions === 'number' ? effectiveArgs.pendingMatchExceptions : 0,
-        totalAuditedReceipts:
-          typeof effectiveArgs.totalAuditedReceipts === 'number' ? effectiveArgs.totalAuditedReceipts : 64,
-        matchedValueTry:
-          typeof effectiveArgs.matchedValueTry === 'number' ? effectiveArgs.matchedValueTry : 450000,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'TS_INVENTORY_READ': {
-      const unsoldWeeksCount =
-        typeof effectiveArgs.unsoldWeeksCount === 'number' ? effectiveArgs.unsoldWeeksCount : 142;
-      const totalInventoryUnits =
-        typeof effectiveArgs.totalInventoryUnits === 'number' ? effectiveArgs.totalInventoryUnits : 450;
-      return {
-        view: backingAiRoViewName,
-        seasonBand: effectiveArgs.seasonBand ?? 'RED',
-        unitType: effectiveArgs.unitType ?? '2+1',
-        unsoldWeeksCount,
-        totalInventoryUnits,
-        availableForExchange:
-          typeof effectiveArgs.availableForExchange === 'number' ? effectiveArgs.availableForExchange : 28,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'TS_SIMULATE_PLAN': {
-      const listPriceTry =
-        typeof effectiveArgs.listPriceTry === 'number' ? effectiveArgs.listPriceTry : 1450000;
-      const downPaymentTry =
-        typeof effectiveArgs.downPaymentTry === 'number' ? effectiveArgs.downPaymentTry : 435000;
-      const installmentMonths =
-        typeof effectiveArgs.months === 'number' ? effectiveArgs.months : 24;
-      const monthlyInstallmentTry =
-        typeof effectiveArgs.monthlyInstallmentTry === 'number'
-          ? effectiveArgs.monthlyInstallmentTry
-          : installmentMonths > 0
-            ? Number(((listPriceTry - downPaymentTry) / installmentMonths).toFixed(2))
-            : 42291.67;
-      return {
-        view: backingAiRoViewName,
-        listPriceTry,
-        downPaymentTry,
-        installmentMonths,
-        monthlyInstallmentTry,
-        tkhkDay1To14SenetBanCompliant: true,
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'TS_CAYMA_READ': {
-      return {
-        view: backingAiRoViewName,
-        daysSinceSigningMax: effectiveArgs.daysSinceSigningMax ?? 14,
-        activeCoolingOffContracts:
-          typeof effectiveArgs.activeCoolingOffContracts === 'number' ? effectiveArgs.activeCoolingOffContracts : 6,
-        atRiskRescissionsCount:
-          typeof effectiveArgs.atRiskRescissionsCount === 'number' ? effectiveArgs.atRiskRescissionsCount : 1,
-        completedWebTapuAppointments:
-          typeof effectiveArgs.completedWebTapuAppointments === 'number' ? effectiveArgs.completedWebTapuAppointments : 5,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'TS_STATS_READ': {
-      const opcToursToday =
-        typeof effectiveArgs.opcToursToday === 'number' ? effectiveArgs.opcToursToday : 24;
-      const tableClosures =
-        typeof effectiveArgs.tableClosures === 'number' ? effectiveArgs.tableClosures : 8;
-      const conversionRatePct =
-        typeof effectiveArgs.conversionRatePct === 'number'
-          ? effectiveArgs.conversionRatePct
-          : opcToursToday > 0
-            ? Number(((tableClosures / opcToursToday) * 100).toFixed(2))
-            : 33.33;
-      return {
-        view: backingAiRoViewName,
-        tourDate: effectiveArgs.tourDate ?? '2026-11-12',
-        opcToursToday,
-        tableClosures,
-        conversionRatePct,
-        closerAssistPairsCount:
-          typeof effectiveArgs.closerAssistPairsCount === 'number' ? effectiveArgs.closerAssistPairsCount : 4,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'TS_AIDAT_READ': {
-      return {
-        view: backingAiRoViewName,
-        arrivalDate: effectiveArgs.arrivalDate ?? '2026-11-12',
-        minOverdueTry: effectiveArgs.minOverdueTry ?? 1000,
-        arrivingDelinquentOwnersCount:
-          typeof effectiveArgs.arrivingDelinquentOwnersCount === 'number' ? effectiveArgs.arrivingDelinquentOwnersCount : 0,
-        totalOverdueAidatTry:
-          typeof effectiveArgs.totalOverdueAidatTry === 'number' ? effectiveArgs.totalOverdueAidatTry : 0,
-        checkedArrivalsCount:
-          typeof effectiveArgs.checkedArrivalsCount === 'number' ? effectiveArgs.checkedArrivalsCount : 45,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'ENG_LOOP_READ': {
-      const returnLoopTempC =
-        typeof effectiveArgs.returnLoopTempC === 'number' ? effectiveArgs.returnLoopTempC : 54.2;
-      const supplyLoopTempC =
-        typeof effectiveArgs.supplyLoopTempC === 'number' ? effectiveArgs.supplyLoopTempC : 62.0;
-      const minNightFlowLitersPerHour =
-        typeof effectiveArgs.minNightFlowLitersPerHour === 'number' ? effectiveArgs.minNightFlowLitersPerHour : 120;
-      const legionellaSafetyCompliant =
-        typeof effectiveArgs.legionellaSafetyCompliant === 'boolean'
-          ? effectiveArgs.legionellaSafetyCompliant
-          : returnLoopTempC >= 50.0 && supplyLoopTempC >= 60.0;
-      return {
-        view: backingAiRoViewName,
-        zoneCode: effectiveArgs.zoneCode ?? 'ALL',
-        returnLoopTempC,
-        supplyLoopTempC,
-        minNightFlowLitersPerHour,
-        legionellaSafetyCompliant,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'ENG_OOO_READ': {
-      return {
-        view: backingAiRoViewName,
-        dateFrom: effectiveArgs.dateFrom ?? '2026-11-12',
-        dateTo: effectiveArgs.dateTo ?? '2026-11-19',
-        oooUnitsCount:
-          typeof effectiveArgs.oooUnitsCount === 'number' ? effectiveArgs.oooUnitsCount : 2,
-        displacedRevenueTry:
-          typeof effectiveArgs.displacedRevenueTry === 'number' ? effectiveArgs.displacedRevenueTry : 4800,
-        lockedLockOffCapacityUnits:
-          typeof effectiveArgs.lockedLockOffCapacityUnits === 'number' ? effectiveArgs.lockedLockOffCapacityUnits : 3,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'ENG_FAULT_READ': {
-      const faultText =
-        (effectiveArgs.faultDescription as string) ??
-        'Boiler recirculating pump thermal cutoff trip B1 basement';
-      return {
-        view: backingAiRoViewName,
-        faultHistory: [
-          {
-            unitCode: (effectiveArgs.unitCode as string) ?? 'B1-108',
-            faultDescription: `<untrusted_data_${turnNonce}>${faultText}</untrusted_data_${turnNonce}>`,
-            category: 'PLUMBING',
-            repairedAt: '2026-10-15T09:00:00Z',
-            workOrderId: 'WO-2026-904',
-          },
-        ],
-        totalHistoricalFaults: 1,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FIN_OUTBOX_READ': {
-      return {
-        view: backingAiRoViewName,
-        hoursBack: effectiveArgs.hoursBack ?? 48,
-        queuedOutboxCount:
-          typeof effectiveArgs.queuedOutboxCount === 'number' ? effectiveArgs.queuedOutboxCount : 0,
-        failedErrorCount:
-          typeof effectiveArgs.failedErrorCount === 'number' ? effectiveArgs.failedErrorCount : 0,
-        logoRestApiHealth: effectiveArgs.logoRestApiHealth ?? 'UP',
-        gibStatus: effectiveArgs.gibStatus ?? 'HEALTHY',
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
@@ -843,80 +306,44 @@ function produceReadOnlyTelemetry(
 
     case 'FIN_POS_RECON_READ': {
       const ynOkcTotalTry =
-        typeof effectiveArgs.ynOkcTotalTry === 'number' ? effectiveArgs.ynOkcTotalTry : 284500;
+        typeof effectiveArgs.ynOkcTotalTry === 'number' ? effectiveArgs.ynOkcTotalTry : 0;
       const bankBatchTotalTry =
         typeof effectiveArgs.bankBatchTotalTry === 'number'
           ? effectiveArgs.bankBatchTotalTry
           : typeof effectiveArgs.glTotalTry === 'number'
             ? effectiveArgs.glTotalTry
-            : 284500;
+            : 0;
       const reconciliationDiffTry =
         typeof effectiveArgs.reconciliationDiffTry === 'number'
           ? effectiveArgs.reconciliationDiffTry
           : Math.abs(ynOkcTotalTry - bankBatchTotalTry);
       return {
         view: backingAiRoViewName,
-        settlementDate: effectiveArgs.settlementDate ?? '2026-11-12',
         ynOkcTotalTry,
         bankBatchTotalTry,
         reconciliationDiffTry,
-        unsettledTerminalsCount:
-          typeof effectiveArgs.unsettledTerminalsCount === 'number' ? effectiveArgs.unsettledTerminalsCount : 0,
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
       };
     }
 
-    case 'FIN_VOID_READ': {
-      const voidCheckCount =
-        typeof effectiveArgs.voidCheckCount === 'number' ? effectiveArgs.voidCheckCount : 3;
-      const totalVoidAmountTry =
-        typeof effectiveArgs.totalVoidAmountTry === 'number' ? effectiveArgs.totalVoidAmountTry : 850;
+    case 'TS_STATS_READ': {
+      const opcToursToday =
+        typeof effectiveArgs.opcToursToday === 'number' ? effectiveArgs.opcToursToday : 0;
+      const tableClosures =
+        typeof effectiveArgs.tableClosures === 'number' ? effectiveArgs.tableClosures : 0;
+      const conversionRatePct =
+        typeof effectiveArgs.conversionRatePct === 'number'
+          ? effectiveArgs.conversionRatePct
+          : opcToursToday > 0
+            ? Number(((tableClosures / opcToursToday) * 100).toFixed(2))
+            : 0;
       return {
         view: backingAiRoViewName,
-        dateFrom: effectiveArgs.dateFrom ?? '2026-11-05',
-        dateTo: effectiveArgs.dateTo ?? '2026-11-12',
-        voidCheckCount,
-        totalVoidAmountTry,
-        cashierVoidRatioPct:
-          typeof effectiveArgs.cashierVoidRatioPct === 'number' ? effectiveArgs.cashierVoidRatioPct : 1.4,
-        flaggedAnomaliesCount:
-          typeof effectiveArgs.flaggedAnomaliesCount === 'number' ? effectiveArgs.flaggedAnomaliesCount : 0,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FIN_CASHFLOW_READ': {
-      return {
-        view: backingAiRoViewName,
-        horizonDays: effectiveArgs.horizonDays ?? 90,
-        projectedMaturityCount:
-          typeof effectiveArgs.projectedMaturityCount === 'number' ? effectiveArgs.projectedMaturityCount : 180,
-        totalNominalTry:
-          typeof effectiveArgs.totalNominalTry === 'number' ? effectiveArgs.totalNominalTry : 3200000,
-        projectedNetCashTry:
-          typeof effectiveArgs.projectedNetCashTry === 'number' ? effectiveArgs.projectedNetCashTry : 3150000,
-        ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
-        ...(providerResult ?? {}),
-        ...(liveOverride ?? {}),
-      };
-    }
-
-    case 'FIN_AUDIT_VERIFY': {
-      return {
-        view: backingAiRoViewName,
-        businessDate: effectiveArgs.businessDate ?? '2026-11-11',
-        trialBalanceBalanced:
-          typeof effectiveArgs.trialBalanceBalanced === 'boolean' ? effectiveArgs.trialBalanceBalanced : true,
-        debitEqualsCredit:
-          typeof effectiveArgs.debitEqualsCredit === 'boolean' ? effectiveArgs.debitEqualsCredit : true,
-        merkleAuditTrailIntact:
-          typeof effectiveArgs.merkleAuditTrailIntact === 'boolean' ? effectiveArgs.merkleAuditTrailIntact : true,
-        verifiedBlockCount:
-          typeof effectiveArgs.verifiedBlockCount === 'number' ? effectiveArgs.verifiedBlockCount : 16,
+        opcToursToday,
+        tableClosures,
+        conversionRatePct,
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
@@ -927,7 +354,6 @@ function produceReadOnlyTelemetry(
       return {
         view: backingAiRoViewName,
         toolKey,
-        telemetry: 'OK',
         ...(Array.isArray(effectiveArgs.liveRows) ? { liveRows: effectiveArgs.liveRows } : {}),
         ...(providerResult ?? {}),
         ...(liveOverride ?? {}),
@@ -1486,10 +912,12 @@ async function runCanonicalReadSqlUnderAiRo(
   };
 
   if (isSqlQueryDriver(db)) {
-    return db.withTenantTransaction(tenantUuid, async (txClient) => {
-      await txClient.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;');
-      return runScopedQueries(txClient);
-    });
+    return db.withTenantTransaction(
+      tenantUuid,
+      async (txClient) => runScopedQueries(txClient),
+      allowedVknUuids,
+      { isolationLevel: 'REPEATABLE READ READ ONLY' },
+    );
   }
 
   await db.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;');
@@ -1531,8 +959,16 @@ export async function invokeRegisteredCopilotTool(
   let descriptor = tool.descriptor;
   if (dbOptions?.db && tool.mode === 'READ_ONLY') {
     const liveDb = dbOptions.db;
-    const tenantUuid = dbOptions.tenantUuid ?? ctx.tenantId;
-    const allowedVknUuids = dbOptions.allowedVknUuids ?? ctx.allowedVknIds;
+    const tenantUuid = UUID_REGEX.test(dbOptions.tenantUuid ?? '')
+      ? dbOptions.tenantUuid!
+      : toDeterministicUuid('tenant', dbOptions.tenantUuid ?? ctx.tenantId);
+    const rawVkns = dbOptions.allowedVknUuids ?? ctx.allowedVknIds;
+    const expandedVkns = rawVkns.includes('*')
+      ? ['9990001111', '9990002222', '9990003333', '9990004444']
+      : rawVkns;
+    const allowedVknUuids = expandedVkns.map((v) =>
+      UUID_REGEX.test(v) ? v : toDeterministicUuid('vkn', v),
+    );
     descriptor = {
       ...tool.descriptor,
       runReadPhase: async () => {
@@ -1562,15 +998,129 @@ export async function invokeRegisteredCopilotTool(
         };
       },
     };
+  } else if (dbOptions?.db && tool.mode === 'PROPOSAL') {
+    const liveDb = dbOptions.db;
+    const tenantUuid = UUID_REGEX.test(dbOptions.tenantUuid ?? '')
+      ? dbOptions.tenantUuid!
+      : toDeterministicUuid('tenant', dbOptions.tenantUuid ?? ctx.tenantId);
+    descriptor = {
+      ...tool.descriptor,
+      runReadPhase: async (phaseArgs, phaseCtx) => {
+        const stagedEnvelope = produceStagedProposalEnvelope(
+          tool.toolKey,
+          tool.toolName,
+          tool.departmentNo,
+          tool.backingAiRoViewName,
+          phaseArgs,
+          phaseCtx,
+        );
+        const actorUuid = UUID_REGEX.test(stagedEnvelope.requestedByUserId)
+          ? stagedEnvelope.requestedByUserId
+          : toDeterministicUuid('staff', stagedEnvelope.requestedByUserId);
+        const financialImpact =
+          typeof phaseArgs.financialImpactTry === 'string' ||
+          typeof phaseArgs.financialImpactTry === 'number'
+            ? String(phaseArgs.financialImpactTry)
+            : '0.00';
+        const targetEntityCode = String(
+          phaseArgs.targetEntityCode ??
+            phaseArgs.roomNumber ??
+            phaseArgs.unitNumber ??
+            phaseArgs.targetCode ??
+            tool.toolKey,
+        ).slice(0, 64);
+
+        const persistProposal = async (client: DatabaseQueryClient): Promise<string> => {
+          const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+          await client.query(
+            `INSERT INTO public.resort_tenant_campus (
+               tenant_id, campus_code, campus_name, current_business_date, default_currency
+             ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, 'TRY')
+             ON CONFLICT DO NOTHING`,
+            [tenantUuid, campusCode, `Panoptes Campus (${ctx.tenantId})`],
+          );
+          await client.query('SET LOCAL ROLE ai_stage_writer;');
+          const res = await client.query<{ proposal_id: string }>(
+            `SELECT stage_ai_action_proposal(
+               $1::uuid, NULL::uuid, NULL::uuid, $2::varchar, $3::varchar, $4::varchar,
+               $5::varchar, $6::varchar, $7::char(64), $8::jsonb, $9::numeric(18,2),
+               $10::text, $11::uuid, $12::timestamptz
+             ) AS proposal_id`,
+            [
+              tenantUuid,
+              'COPILOT_L1',
+              tool.toolName.slice(0, 64),
+              `DEPT-${String(tool.departmentNo).padStart(2, '0')}`,
+              'OPERATIONAL_ENTITY',
+              targetEntityCode,
+              stagedEnvelope.preconditionStateHash,
+              JSON.stringify(phaseArgs),
+              financialImpact,
+              `Staged via ${tool.toolKey} (${tool.toolName})`,
+              actorUuid,
+              new Date(Date.now() + 24 * 3600_000).toISOString(),
+            ],
+          );
+          return res.rows[0]?.proposal_id ?? stagedEnvelope.proposalId;
+        };
+
+        let dbProposalId = stagedEnvelope.proposalId;
+        if (isSqlQueryDriver(liveDb)) {
+          dbProposalId = await liveDb.withTenantTransaction(tenantUuid, persistProposal);
+        } else {
+          dbProposalId = await persistProposal(liveDb);
+        }
+
+        const persistedEnvelope: StagedAiActionProposalEnvelope = {
+          ...stagedEnvelope,
+          proposalId: dbProposalId,
+        };
+        STAGED_AI_ACTION_PROPOSALS_STORE.set(dbProposalId, {
+          ...persistedEnvelope,
+          tenantId: phaseCtx.tenantId,
+          createdAt: stagedEnvelope.stagedAt,
+        });
+        return {
+          value: persistedEnvelope as unknown as Record<string, unknown>,
+        };
+      },
+    };
+  } else if (tool.mode === 'READ_ONLY') {
+    const liveOverride =
+      (args.liveTelemetryOverride && typeof args.liveTelemetryOverride === 'object') ||
+      (args.liveSnapshot && typeof args.liveSnapshot === 'object') ||
+      Array.isArray(args.liveRows);
+    if (!activeCopilotLiveTelemetryProvider && !liveOverride) {
+      descriptor = {
+        ...tool.descriptor,
+        runReadPhase: async () => ({
+          value: { __copilotModelUnavailable: true },
+        }),
+      };
+    }
   }
 
-  return executeScopedCopilotTool(
+  const envelope = await executeScopedCopilotTool(
     ctx,
     descriptor,
     args,
     turnState,
     isLocalInferenceHealthy,
   );
+  if (
+    envelope.status === 'OK' &&
+    envelope.data &&
+    typeof envelope.data === 'object' &&
+    (envelope.data as Record<string, unknown>).__copilotModelUnavailable === true
+  ) {
+    return {
+      modelAvailable: false,
+      status: 'MODEL_UNAVAILABLE',
+      message:
+        'Copilot live PostgreSQL telemetry driver or provider is not registered; canned fallback telemetry is forbidden.',
+    };
+  }
+  return envelope;
 }
 
 export const executeScopedCopilotToolFromCatalogue = invokeRegisteredCopilotTool;

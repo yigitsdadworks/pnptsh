@@ -1112,8 +1112,8 @@ export class FolioWindowScreenController {
     this.viewModel.routeCharge(windowId, item);
   }
 
-  getWindowTotals(windowId: number): FolioWindowTotalState {
-    return this.viewModel.computeWindowTotals(windowId);
+  getWindowTotals(windowId: number, stayDate?: string | Date): FolioWindowTotalState {
+    return this.viewModel.computeWindowTotals(windowId, stayDate);
   }
 
   verifyGibReadiness(windowId: number): {

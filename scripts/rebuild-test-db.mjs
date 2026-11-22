@@ -536,6 +536,7 @@ export async function provisionLivePostgresTestDb(options = {}) {
   const fullSqlBatch = [
     'SET client_min_messages TO WARNING;',
     'DROP SCHEMA IF EXISTS public CASCADE;',
+    'DROP SCHEMA IF EXISTS panoptesh_runtime CASCADE;',
     'CREATE SCHEMA public;',
     'GRANT ALL ON SCHEMA public TO PUBLIC;',
     'CREATE EXTENSION IF NOT EXISTS pgcrypto;',

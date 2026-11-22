@@ -54,6 +54,10 @@ import {
 import {
   getDefaultStatefulResortDb as getStatefulResortDatabase,
 } from '../state/stateful-resort-database.js';
+import {
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+} from '@panoptesh/db';
 
 // =============================================================================
 // Domain Procedure Handler Signature & Verification Interfaces
@@ -1171,7 +1175,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 6. nightAudit (PMS-10)
   // ---------------------------------------------------------------------------
   nightAudit: {
-    getNightAuditReadiness: (input, ctx) => {
+    getNightAuditReadiness: async (input, ctx) => {
       const stages = [
         'PREFLIGHT_CHECK', 'SHIFT_CLOSURE_GATE', 'POS_Z_BATCH_RECON',
         'ROOM_AND_PACKAGE_POSTING', 'BREAKAGE_SWEEP', 'KUR_FARKI_ACCRUAL',
@@ -1180,23 +1184,66 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         'COMPLETED',
       ];
       const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
       const syncState = getTenantRouterState(tenantId);
       const db = getStatefulResortDatabase(tenantId);
+      const targetBizDate =
+        (typeof input['businessDate'] === 'string' && input['businessDate'].trim().length > 0
+          ? input['businessDate'].trim()
+          : syncState.businessDate) ?? '2026-11-12';
+
+      const pgRes = await getSharedPostgresPoolDriver().withTenantTransaction(
+        tenantUuid,
+        async (client) =>
+          client.query<{
+            total_debits: string;
+            total_credits: string;
+            entry_count: string;
+          }>(
+            `SELECT
+               COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
+               COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits,
+               COUNT(*)::text AS entry_count
+             FROM public.folio_ledger_entry
+             WHERE tenant_id = $1::uuid AND business_date = $2::date`,
+            [tenantUuid, targetBizDate],
+          ),
+      );
+      const pgRow = pgRes.rows[0];
+      const hasPgEntries = Number(pgRow?.entry_count ?? '0') > 0;
 
       let totalDebitMoney = Money.zero('TRY');
       let totalCreditMoney = Money.zero('TRY');
-      for (const f of syncState.liveFolios.values()) {
-        for (const w of f.windows) {
-          const bal = safeMoney(w.balanceTry);
-          totalDebitMoney = totalDebitMoney.add(bal);
-          totalCreditMoney = totalCreditMoney.add(bal);
+      if (hasPgEntries) {
+        totalDebitMoney = Money.from(pgRow?.total_debits ?? '0.00', 'TRY');
+        totalCreditMoney = Money.from(pgRow?.total_credits ?? '0.00', 'TRY');
+      } else {
+        for (const li of syncState.livePostedLineItems) {
+          const dir = String(li['entryDirection'] ?? '').toUpperCase();
+          const rawAmt = String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, '');
+          const amt = safeMoney(rawAmt);
+          if (dir === 'D') {
+            totalDebitMoney = totalDebitMoney.add(amt);
+          } else if (dir === 'C') {
+            totalCreditMoney = totalCreditMoney.add(amt);
+          }
+        }
+        if (totalDebitMoney.isZero() && totalCreditMoney.isZero()) {
+          for (const f of syncState.liveFolios.values()) {
+            for (const w of f.windows) {
+              const bal = safeMoney(w.balanceTry);
+              totalDebitMoney = totalDebitMoney.add(bal);
+              totalCreditMoney = totalCreditMoney.add(bal);
+            }
+          }
+          for (const fw of db.folioWindows.values()) {
+            const bal = safeMoney(fw.balanceTryString);
+            totalDebitMoney = totalDebitMoney.add(bal);
+            totalCreditMoney = totalCreditMoney.add(bal);
+          }
         }
       }
-      for (const fw of db.folioWindows.values()) {
-        const bal = safeMoney(fw.balanceTryString);
-        totalDebitMoney = totalDebitMoney.add(bal);
-        totalCreditMoney = totalCreditMoney.add(bal);
-      }
+
       const residualStr = totalDebitMoney.subtract(totalCreditMoney).amount.toFixed(2);
       const openDiscrepanciesCount = syncState.nightAuditDiscrepancies.filter(
         (d) => d.status === 'OPEN_EXCEPTION',
@@ -1211,6 +1258,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         totalDebitTry: totalDebitMoney.amount.toFixed(2),
         totalCreditTry: totalCreditMoney.amount.toFixed(2),
         trialBalanceResidualTry: residualStr,
+        trialBalanceSource: hasPgEntries ? 'POSTGRES_FOLIO_LEDGER' : 'IN_MEMORY_LEDGER',
         isReadyForRollover: residualStr === '0.00',
       };
 
@@ -1223,8 +1271,9 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    executeNightAuditRollover: (input, ctx) => {
+    executeNightAuditRollover: async (input, ctx) => {
       const tenantId = resolveTenantId(ctx, input);
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
       const syncState = getTenantRouterState(tenantId);
       const db = getStatefulResortDatabase(tenantId);
       const bDateClose = (input['businessDateToClose'] as string) ?? syncState.businessDate ?? '2026-11-12';
@@ -1235,52 +1284,97 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       const toStage = (input['targetStatus'] as string) ?? (input['targetStage'] as string) ?? 'SHIFT_CLOSURE_GATE';
       assertValidTransition('night_audit_13_stage', fromStage, toStage);
 
-      // Aggregate live per-VKN debit & credit trial balances from active folios and posted journal items
-      const trialBalances = new Map<string, { totalDebits: Money; totalCredits: Money }>();
-      const addVknBalanced = (rawVkn: string, amt: Money) => {
-        const vkn = rawVkn.trim() || '9990001111';
-        const cur = trialBalances.get(vkn) ?? {
-          totalDebits: Money.zero('TRY'),
-          totalCredits: Money.zero('TRY'),
-        };
-        trialBalances.set(vkn, {
-          totalDebits: cur.totalDebits.add(amt),
-          totalCredits: cur.totalCredits.add(amt),
-        });
-      };
+      // Query real per-VKN double-entry debits & credits from public.folio_ledger_entry first
+      const pgVknRows = await getSharedPostgresPoolDriver().withTenantTransaction(
+        tenantUuid,
+        async (client) =>
+          client.query<{
+            vkn_id: string;
+            total_debits: string;
+            total_credits: string;
+          }>(
+            `SELECT
+               COALESCE(v.vkn_tax_number, '9990001111') AS vkn_id,
+               COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
+               COALESCE(SUM(e.gross_amount_try) FILTER (WHERE e.entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits
+             FROM public.folio_ledger_entry e
+             LEFT JOIN public.legal_entity_vkn v ON v.vkn_id = e.seller_vkn_id
+             WHERE e.tenant_id = $1::uuid AND e.business_date = $2::date
+             GROUP BY COALESCE(v.vkn_tax_number, '9990001111')`,
+            [tenantUuid, bDateClose],
+          ),
+      );
 
+      const trialBalances = new Map<string, { totalDebits: Money; totalCredits: Money }>();
       let livePostingCount = 0;
       let totalRoomRevenue = Money.zero('TRY');
-      for (const f of syncState.liveFolios.values()) {
-        for (const w of f.windows) {
-          const bal = safeMoney(w.balanceTry);
-          if (bal.toKurus() > 0n) {
-            addVknBalanced(w.sellerVkn || '9990001111', bal);
-            totalRoomRevenue = totalRoomRevenue.add(bal);
-            livePostingCount += 1;
+
+      if (pgVknRows.rows.length > 0) {
+        for (const r of pgVknRows.rows) {
+          const debits = Money.from(r.total_debits ?? '0.00', 'TRY');
+          const credits = Money.from(r.total_credits ?? '0.00', 'TRY');
+          trialBalances.set(r.vkn_id, {
+            totalDebits: debits,
+            totalCredits: credits,
+          });
+          totalRoomRevenue = totalRoomRevenue.add(credits);
+          livePostingCount += 1;
+        }
+      } else {
+        const addDirectional = (rawVkn: string, dir: 'D' | 'C', amt: Money) => {
+          const vkn = rawVkn.trim() || '9990001111';
+          const cur = trialBalances.get(vkn) ?? {
+            totalDebits: Money.zero('TRY'),
+            totalCredits: Money.zero('TRY'),
+          };
+          trialBalances.set(vkn, {
+            totalDebits: dir === 'D' ? cur.totalDebits.add(amt) : cur.totalDebits,
+            totalCredits: dir === 'C' ? cur.totalCredits.add(amt) : cur.totalCredits,
+          });
+        };
+
+        for (const li of syncState.livePostedLineItems) {
+          const dir = String(li['entryDirection'] ?? '').toUpperCase();
+          if (dir === 'D' || dir === 'C') {
+            const amt = safeMoney(
+              String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, ''),
+            );
+            if (amt.toKurus() > 0n) {
+              addDirectional(String(li['sellerVkn'] ?? '9990001111'), dir, amt);
+              livePostingCount += 1;
+            }
           }
         }
-      }
-      for (const li of syncState.livePostedLineItems) {
-        const amt = safeMoney(
-          String(li['amountTry'] ?? li['grossAmountTry'] ?? li['chargeTry'] ?? '0.00').replace(/^-/, ''),
-        );
-        if (amt.toKurus() > 0n) {
-          addVknBalanced(String(li['sellerVkn'] ?? '9990001111'), amt);
-          livePostingCount += 1;
-        }
-      }
-      for (const fw of db.folioWindows.values()) {
-        const bal = safeMoney(fw.balanceTryString);
-        if (bal.toKurus() > 0n) {
-          addVknBalanced(fw.vknOrTckn || '9990001111', bal);
-          totalRoomRevenue = totalRoomRevenue.add(bal);
-          livePostingCount += 1;
+
+        if (trialBalances.size === 0) {
+          for (const f of syncState.liveFolios.values()) {
+            for (const w of f.windows) {
+              const bal = safeMoney(w.balanceTry);
+              if (bal.toKurus() > 0n) {
+                addDirectional(w.sellerVkn || '9990001111', 'D', bal);
+                addDirectional(w.sellerVkn || '9990001111', 'C', bal);
+                totalRoomRevenue = totalRoomRevenue.add(bal);
+                livePostingCount += 1;
+              }
+            }
+          }
+          for (const fw of db.folioWindows.values()) {
+            const bal = safeMoney(fw.balanceTryString);
+            if (bal.toKurus() > 0n) {
+              addDirectional(fw.vknOrTckn || '9990001111', 'D', bal);
+              addDirectional(fw.vknOrTckn || '9990001111', 'C', bal);
+              totalRoomRevenue = totalRoomRevenue.add(bal);
+              livePostingCount += 1;
+            }
+          }
         }
       }
 
       if (trialBalances.size === 0) {
-        addVknBalanced('9990001111', Money.from('0.00', 'TRY'));
+        trialBalances.set('9990001111', {
+          totalDebits: Money.from('0.00', 'TRY'),
+          totalCredits: Money.from('0.00', 'TRY'),
+        });
       }
 
       const auditRes = runNightAuditPipeline({

@@ -177,11 +177,12 @@ export class DirectCommissionFreeIbeController {
       });
     }
 
-    // Run 8-step hospitality waterfall
+    // Run 8-step hospitality waterfall using statutory date-resolved Konaklama Vergisi unless explicitly overridden
     const waterfallInput: HospitalityWaterfallInput = {
       baseContractRate: input.baseContractRate,
       childSupplements: [childSupplementsTotal],
-      kvRateOverride: input.kvRate ?? new Decimal('0.02'),
+      stayDate: input.stayDate,
+      ...(input.kvRate != null ? { kvRateOverride: input.kvRate } : {}),
       kdvRate: input.kdvRate ?? new Decimal('0.10'),
     };
     if (input.earlyBirdDiscountPercent != null) {

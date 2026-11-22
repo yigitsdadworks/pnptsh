@@ -27,6 +27,13 @@ import {
 } from '../reports/complete-32-report-families-engine.js';
 
 describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', () => {
+  const allCustomRowsB = Object.fromEntries(
+    REPORT_CATALOGUE.filter((d) => d.code !== 'RPT-01' && d.code !== 'RPT-02').map((d) => [
+      d.code,
+      [{ recordId: `${d.code}-LIVE-B`, status: 'SQL_HYDRATED' }],
+    ]),
+  );
+
   const snapshotA: LiveResortReportDataSource = {
     physicalRoomsCount: 450,
     oooRoomsCount: 15,
@@ -38,6 +45,14 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
     undistributedOperatingExpensesTry: '620000.00',
     totalFolioDebitTry: '2980000.00',
     totalFolioCreditTry: '2980000.00',
+    budgetOccupancyPct: '80.00%',
+    budgetAdrTry: '4800.00',
+    budgetTotalRevenueTry: '2900000.00',
+    budgetGopTry: '1150000.00',
+    stlyOccupancyPct: '78.50%',
+    stlyAdrTry: '4200.00',
+    stlyTotalRevenueTry: '2600000.00',
+    stlyGopTry: '980000.00',
     kbsPendingCount: 2,
     kbsSubmittedCount: 148,
     openPosChecksCount: 3,
@@ -52,6 +67,43 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
     electricityKwh: 3700,
     waterLiters: 74000,
     geothermalMwh: 18.5,
+    historicalDailyRows: [
+      {
+        dateIso: '2026-11-11',
+        availableRooms: 435,
+        soldRooms: 350,
+        netRoomRevenueTry: '1750000.00',
+        totalNetRevenueTry: '2950000.00',
+      },
+    ],
+    forecastHorizonRows: [
+      {
+        horizonWindow: '+1..+30 Days (Short Term)',
+        forecastAvailableRooms: 13050,
+        otbRooms: 9000,
+        expectedRevenueTry: '45000000.00',
+      },
+    ],
+    segmentMixRows: [
+      {
+        segmentName: 'DIRECT_WEB',
+        channelCategory: 'DIRECT',
+        soldRoomNights: 370,
+        netRevenueTry: '1850000.00',
+      },
+    ],
+    auditTrailRows: [
+      {
+        eventId: 'EVT-A-01',
+        actionType: 'RATE_OVERRIDE',
+        originalValueTry: '5000.00 TRY',
+        adjustedValueTry: '4500.00 TRY',
+        varianceTry: '-500.00 TRY',
+      },
+    ],
+    customSummaryByReportCode: {
+      'RPT-28': { passiveLeaseRentTry: '100000.00' },
+    },
   };
 
   const snapshotB: LiveResortReportDataSource = {
@@ -65,6 +117,14 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
     undistributedOperatingExpensesTry: '650000.00',
     totalFolioDebitTry: '3500000.00',
     totalFolioCreditTry: '3500000.00',
+    budgetOccupancyPct: '82.00%',
+    budgetAdrTry: '5100.00',
+    budgetTotalRevenueTry: '3100000.00',
+    budgetGopTry: '1250000.00',
+    stlyOccupancyPct: '79.00%',
+    stlyAdrTry: '4400.00',
+    stlyTotalRevenueTry: '2800000.00',
+    stlyGopTry: '1050000.00',
     kbsPendingCount: 7,
     kbsSubmittedCount: 165,
     openPosChecksCount: 19,
@@ -79,6 +139,57 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
     electricityKwh: 4100,
     waterLiters: 82000,
     geothermalMwh: 20.5,
+    historicalDailyRows: [
+      {
+        dateIso: '2026-11-11',
+        availableRooms: 440,
+        soldRooms: 400,
+        netRoomRevenueTry: '2200000.00',
+        totalNetRevenueTry: '3500000.00',
+      },
+    ],
+    forecastHorizonRows: [
+      {
+        horizonWindow: '+1..+30 Days (Short Term)',
+        forecastAvailableRooms: 13200,
+        otbRooms: 11200,
+        expectedRevenueTry: '61600000.00',
+      },
+    ],
+    segmentMixRows: [
+      {
+        segmentName: 'DIRECT_WEB',
+        channelCategory: 'DIRECT',
+        soldRoomNights: 250,
+        netRevenueTry: '1500000.00',
+      },
+      {
+        segmentName: 'B2B_CORP',
+        channelCategory: 'DIRECT',
+        soldRoomNights: 160,
+        netRevenueTry: '960000.00',
+      },
+    ],
+    auditTrailRows: [
+      {
+        eventId: 'EVT-B-01',
+        actionType: 'REBATE',
+        originalValueTry: '6000.00 TRY',
+        adjustedValueTry: '5200.00 TRY',
+        varianceTry: '-800.00 TRY',
+      },
+      {
+        eventId: 'EVT-B-02',
+        actionType: 'POST_FIRE_VOID',
+        originalValueTry: '1000.00 TRY',
+        adjustedValueTry: '0.00 TRY',
+        varianceTry: '-1000.00 TRY',
+      },
+    ],
+    customRowsByReportCode: allCustomRowsB,
+    customSummaryByReportCode: {
+      'RPT-28': { passiveLeaseRentTry: '100000.00' },
+    },
   };
 
   // ==========================================================================
@@ -376,72 +487,122 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       }
     });
 
-    it('maintains 100% backward compatibility when liveState is omitted', () => {
-      const defaultPayload = executeCanonicalReportFamily('RPT-01', {
-        tenantId: 'tenant-resort-01',
-        viewIndex: 0,
-      });
+    it('fails closed when liveState is omitted and hydrates real SQL aggregations without synthetic multipliers', async () => {
+      expect(() =>
+        executeCanonicalReportFamily('RPT-01', {
+          tenantId: 'tenant-resort-01',
+          viewIndex: 0,
+        }),
+      ).toThrow(/UNHYDRATED_REPORT_EXECUTION_FORBIDDEN/);
 
-      expect(defaultPayload.isLiveStateHydrated).toBe(false);
-      expect(defaultPayload.summaryTotals.availableRooms).toBe('435');
-      expect(defaultPayload.summaryTotals.soldRoomNights).toBe('370');
-      expect(defaultPayload.summaryTotals.occupancyPct).toBe('85.06%');
-      expect(defaultPayload.summaryTotals.adr).toBe('5000.00 TRY');
-      expect(defaultPayload.summaryTotals.revPar).toBe('4252.87 TRY');
-      expect(defaultPayload.summaryTotals.gop).toBe('1240000.00 TRY');
+      // Also verify RPT-01 Views 1..3 recalculate dynamically across Snapshot A -> B
+      const histA = executeCanonicalReportView('RPT-01', { viewIndex: 1, businessDate: '2026-11-12', liveState: snapshotA });
+      const histB = executeCanonicalReportView('RPT-01', { viewIndex: 1, businessDate: '2026-11-12', liveState: snapshotB });
+      expect(histA.summaryTotals.totalSoldRooms).toBe('720'); // 350 + 370
+      expect(histB.summaryTotals.totalSoldRooms).toBe('810'); // 400 + 410
+
+      const paceA = executeCanonicalReportView('RPT-01', { viewIndex: 2, liveState: snapshotA });
+      const paceB = executeCanonicalReportView('RPT-01', { viewIndex: 2, liveState: snapshotB });
+      expect(paceA.summaryTotals.totalOtbRooms).toBe('9000');
+      expect(paceB.summaryTotals.totalOtbRooms).toBe('11200');
+
+      const segB = executeCanonicalReportView('RPT-01', { viewIndex: 3, liveState: snapshotB });
+      expect(segB.rows).toHaveLength(2);
+      expect(segB.summaryTotals.totalRoomNights).toBe('410');
     });
 
-    it('hydrates LiveResortReportDataSource from PostgreSQL queries and emits dynamic generatedAtIso', async () => {
+    it('hydrates LiveResortReportDataSource from PostgreSQL queries with real departmental profit, undistributed opex, and metered water', async () => {
       const mockDb = {
         query: async <T = unknown>(sql: string) => {
-          if (sql.includes('FROM public.physical_unit')) {
+          if (sql.includes('hydrate:units')) {
             return { rows: [{ total_units: '120', ooo_units: '5', oos_units: '2' }] as T[] };
           }
-          if (sql.includes('FROM public.folio_ledger_entry')) {
+          if (sql.includes('hydrate:folio_summary')) {
             return {
               rows: [
                 {
                   net_room_rev: '420000.00',
                   total_net_rev: '650000.00',
+                  dept_exp: '140000.00',
+                  undistrib_exp: '95000.00',
                   total_debit: '700000.00',
                   total_credit: '700000.00',
                 },
               ] as T[],
             };
           }
-          if (sql.includes('FROM public.reservation_stay_occupant')) {
+          if (sql.includes('hydrate:stays')) {
             return { rows: [{ sold_nights: '95', kbs_pending: '3', kbs_submitted: '92' }] as T[] };
           }
-          if (sql.includes('FROM public.pos_check_header')) {
+          if (sql.includes('hydrate:pos')) {
             return { rows: [{ open_checks: '4', pos_net_rev: '48500.00' }] as T[] };
           }
-          if (sql.includes('FROM public.wms_depot_physical_lot')) {
+          if (sql.includes('hydrate:wms')) {
             return { rows: [{ expiring_lots: '2' }] as T[] };
           }
-          if (sql.includes('FROM public.spa_appointment_booking')) {
+          if (sql.includes('hydrate:spa')) {
             return { rows: [{ spa_cnt: '14', spa_rev: '28000.00' }] as T[] };
           }
-          if (sql.includes('FROM public.timeshare_deed_contract')) {
+          if (sql.includes('hydrate:timeshare')) {
             return { rows: [{ active_cnt: '45', cayma_cnt: '1' }] as T[] };
           }
-          if (sql.includes('FROM public.promissory_senet_note')) {
+          if (sql.includes('hydrate:senet')) {
             return { rows: [{ overdue_cnt: '3' }] as T[] };
           }
-          if (sql.includes('FROM public.cmms_engineering_work_order')) {
+          if (sql.includes('hydrate:cmms')) {
             return { rows: [{ open_wo: '7' }] as T[] };
           }
-          if (sql.includes('FROM public.engineering_legionella_and_energy_log')) {
+          if (sql.includes('hydrate:engineering_energy')) {
             return { rows: [{ elec_kwh: '1850.50', geo_m3: '240.00' }] as T[] };
           }
-          return {
-            rows: [
-              {
-                guest_bal: '150000.00',
-                city_bal: '85000.00',
-                deposit_bal: '45000.00',
-              },
-            ] as T[],
-          };
+          if (sql.includes('hydrate:utility_sub_meter')) {
+            return { rows: [{ water_liters: '19450.00', meter_elec_kwh: '0.00' }] as T[] };
+          }
+          if (sql.includes('hydrate:night_audit')) {
+            return {
+              rows: [{ guest_bal: '150000.00', city_bal: '85000.00', deposit_bal: '45000.00' }] as T[],
+            };
+          }
+          if (sql.includes('hydrate:historical_daily')) {
+            return {
+              rows: [
+                { date_iso: '2026-11-20', available_rooms: 115, sold_rooms: 90, net_room_rev: '400000.00', total_net_rev: '610000.00' },
+              ] as T[],
+            };
+          }
+          if (sql.includes('hydrate:stly_summary')) {
+            return {
+              rows: [{ stly_sold_rooms: '80', stly_net_room_rev: '320000.00', stly_total_net_rev: '500000.00', stly_dept_exp: '110000.00', stly_undistrib_exp: '80000.00' }] as T[],
+            };
+          }
+          if (sql.includes('hydrate:budget_summary')) {
+            return { rows: [{ budget_rooms: '100', budget_rev: '600000.00', demand_weight_index: '1.10' }] as T[] };
+          }
+          if (sql.includes('hydrate:forecast_horizons')) {
+            return { rows: [{ horizon_window: '+1..+30 Days (Short Term)', forecast_available_rooms: 3450, otb_rooms: 2100, expected_revenue_try: '10500000.00' }] as T[] };
+          }
+          if (sql.includes('hydrate:segment_mix')) {
+            return { rows: [{ segment_name: 'DIRECT_WEB', channel_category: 'DIRECT', sold_room_nights: 95, net_revenue_try: '420000.00' }] as T[] };
+          }
+          if (sql.includes('hydrate:audit_trail')) {
+            return {
+              rows: [
+                {
+                  event_id: 'EVT-901',
+                  timestamp_iso: '2026-11-21T08:00:00Z',
+                  action_type: 'OVERRIDE',
+                  actor_user_id: 'staff-1',
+                  supervisor_pin_user: 'mgr-1',
+                  target_entity: 'folio/1',
+                  original_value_try: '1000.00 TRY',
+                  adjusted_value_try: '900.00 TRY',
+                  variance_try: '-100.00 TRY',
+                  reason_code: 'RECOVERY',
+                },
+              ] as T[],
+            };
+          }
+          return { rows: [] as T[] };
         },
       };
 
@@ -453,7 +614,16 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       expect(hydrated.physicalRoomsCount).toBe(120);
       expect(hydrated.soldRoomNights).toBe(95);
       expect(hydrated.netRoomRevenueTry).toBe('420000.00');
+      // 650,000.00 - 140,000.00 = 510,000.00 (real SQL subtraction, NOT * 0.60!)
+      expect(hydrated.departmentalProfitTry).toBe('510000.00');
+      expect(hydrated.undistributedOperatingExpensesTry).toBe('95000.00');
+      // Metered from utility_sub_meter_reading (NOT 95 * 200 = 19,000!)
+      expect(hydrated.waterLiters).toBe(19450);
       expect(hydrated.activeDevremulkContractsCount).toBe(45);
+      expect(hydrated.historicalDailyRows).toHaveLength(1);
+      expect(hydrated.forecastHorizonRows).toHaveLength(1);
+      expect(hydrated.segmentMixRows).toHaveLength(1);
+      expect(hydrated.auditTrailRows).toHaveLength(1);
 
       const dynamicReport = generateCanonicalReportFamily('RPT-01', {
         tenantId: '00000000-0000-4000-8000-000000000001',
@@ -462,6 +632,7 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       });
       expect(dynamicReport.generatedAtIso).not.toBe('2026-11-12T13:00:00.000Z');
       expect(dynamicReport.summaryTotals.availableRooms).toBe('115');
+      expect(dynamicReport.summaryTotals.gop).toBe('415000.00 TRY'); // 510,000 - 95,000
 
       const explicitTs = generateCanonicalReportFamily('RPT-01', {
         generatedAtIso: '2026-11-21T09:15:00.000Z',

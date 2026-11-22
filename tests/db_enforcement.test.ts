@@ -627,24 +627,46 @@ describe('Root Database & Role Privilege Enforcement Suite (`tests/db_enforcemen
   // 7. Live PostgreSQL 17.11 Physical Constraint & Relational Enforcement (`panoptesh_test`)
   // ===========================================================================
   describe('7. Live PostgreSQL 17.11 Physical Constraint & Relational Enforcement (`panoptesh_test`)', () => {
-    it('verifies base_tables >= 153, ai_ro_views = 31, foreign_keys >= 406, and gist_exclusions >= 5 in live panoptesh_test', () => {
+    it('verifies base_tables >= 153, ai_ro_views = 31, foreign_keys >= 406, check_constraints >= 12, and gist_exclusions >= 5 in live panoptesh_test', () => {
       const countsLine = runLiveTestDbSql(`
         SELECT
           (SELECT COUNT(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE') || '|' ||
           (SELECT COUNT(*)::int FROM information_schema.views WHERE table_schema = 'public' AND table_name LIKE 'ai_ro_%') || '|' ||
           (SELECT COUNT(*)::int FROM pg_constraint WHERE contype = 'f') || '|' ||
           (SELECT COUNT(*)::int FROM pg_constraint WHERE contype = 'x') || '|' ||
+          (SELECT COUNT(*)::int FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace) || '|' ||
           (SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'metric_definition' AND column_name = 'tenant_scope_key') || '|' ||
           (SELECT typname FROM pg_type WHERE typname = 'timeshare_legal_regime_enum');
       `);
 
-      const [baseTablesStr, aiViewsStr, fksStr, gistStr, isNullableScopeKey, enumTypeName] = countsLine.split('|');
+      const [baseTablesStr, aiViewsStr, fksStr, gistStr, chkStr, isNullableScopeKey, enumTypeName] = countsLine.split('|');
       expect(Number(baseTablesStr)).toBeGreaterThanOrEqual(153);
       expect(Number(aiViewsStr)).toBe(31);
       expect(Number(fksStr)).toBeGreaterThanOrEqual(406);
       expect(Number(gistStr)).toBeGreaterThanOrEqual(5);
+      expect(Number(chkStr)).toBeGreaterThanOrEqual(12);
       expect(isNullableScopeKey).toBe('NO');
       expect(enumTypeName).toBe('timeshare_legal_regime_enum');
+    });
+
+    it('rejects out-of-range folio window_number and non-statutory tax rate CHECK violations with SQLSTATE 23514', () => {
+      const tenantId = 'd1111111-1111-4111-8111-111111111111';
+      const vknId = 'd2222222-2222-4222-8222-222222222222';
+      const winErr = runLiveTestDbSql(
+        `
+        BEGIN;
+        INSERT INTO resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+        VALUES ('${tenantId}'::uuid, 'CMP-CHK-W', 'Check Campus', '2026-11-12'::date);
+        INSERT INTO legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
+        VALUES ('${vknId}'::uuid, '${tenantId}'::uuid, '5544332211', 'Chk VKN', 'Bolu VD', 'HOTEL_OPERATOR', 1, 1);
+        INSERT INTO folio_window (folio_window_id, tenant_id, window_number, window_purpose, seller_vkn_id)
+        VALUES ('d3333333-3333-4333-8333-333333333333'::uuid, '${tenantId}'::uuid, 99, 'INVALID', '${vknId}'::uuid);
+        ROLLBACK;
+        `,
+        { expectError: true },
+      );
+      expect(winErr).toContain('23514');
+      expect(winErr).toContain('chk_folio_window_number_1_to_8');
     });
 
     it('rejects inserting an orphan reservation_master with a non-existent assigned_unit_id with PostgreSQL 23503 (foreign_key_violation)', () => {

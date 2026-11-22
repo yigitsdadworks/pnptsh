@@ -12,7 +12,6 @@ import {
 } from '../canonical-table-registry.js';
 import {
   buildCanonicalConstraintsSql,
-  buildClickHouseGodViewDdl,
   applyCanonicalConstraints,
   CANONICAL_EXTENSIONS,
   CANONICAL_ROLES,
@@ -42,6 +41,8 @@ import {
 import { parseAndValidateTestDbUrl, DEFAULT_TEST_DATABASE_URL } from '../../../../scripts/with-test-db.mjs';
 // @ts-expect-error - .mjs script imports in root
 import { verifyCurrentDatabase, rebuildTestDatabase } from '../../../../scripts/rebuild-test-db.mjs';
+// @ts-expect-error - .mjs script imports in root
+import { buildForwardOnlyMigrationPlan, runProdMigration } from '../../../../scripts/migrate-prod-db.mjs';
 
 describe('@panoptesh/db Canonical Database Layer', () => {
   describe('Canonical Table Registry (153 Tables)', () => {
@@ -292,21 +293,31 @@ describe('@panoptesh/db Canonical Database Layer', () => {
       expect(mockExecutor.query).toHaveBeenCalledTimes(ddl.length);
     });
 
-    it('builds ClickHouse 24.8 LTS Flight Recorder DDL with ReplacingMergeTree and argMax rollup', () => {
-      const chDdl = buildClickHouseGodViewDdl();
-      expect(chDdl).toHaveLength(3);
+    it('builds PostgreSQL 17 GodView Flight Recorder panoptesh_runtime schema & 15m materialized rollup and all 12 public CHECK constraints', () => {
+      const ddlText = ddl.join('\n');
+      expect(ddlText).toContain('CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;');
+      expect(ddlText).toContain('CREATE TABLE IF NOT EXISTS panoptesh_runtime.fact_godview_state_1m');
+      expect(ddlText).toContain('wan_partition_active BOOLEAN NOT NULL DEFAULT FALSE');
+      expect(ddlText).toContain('is_reconstructed     BOOLEAN NOT NULL DEFAULT FALSE');
+      expect(ddlText).toContain('CREATE MATERIALIZED VIEW IF NOT EXISTS panoptesh_runtime.mv_godview_property_15m_rollup');
 
-      expect(chDdl[0]).toContain('CREATE TABLE IF NOT EXISTS fact_godview_state_1m');
-      expect(chDdl[0]).toContain('ENGINE = ReplacingMergeTree(cdc_lsn_version)');
-      expect(chDdl[0]).toContain('wan_partition_active    UInt8');
-      expect(chDdl[0]).toContain('is_reconstructed        UInt8');
-      expect(chDdl[0]).toContain('TTL snapshot_minute + INTERVAL 180 DAY DELETE');
-
-      expect(chDdl[1]).toContain('CREATE TABLE IF NOT EXISTS fact_godview_state_15m_rollup');
-      expect(chDdl[1]).toContain('ENGINE = ReplacingMergeTree(max_cdc_lsn)');
-
-      expect(chDdl[2]).toContain('CREATE MATERIALIZED VIEW IF NOT EXISTS mv_godview_property_15m_rollup');
-      expect(chDdl[2]).toContain('argMax(widget_payloads_zstd, snapshot_minute)');
+      const requiredCheckConstraints = [
+        'chk_kmk_634_min_15_nights',
+        'chk_folio_entry_direction',
+        'chk_folio_window_number_1_to_8',
+        'chk_folio_entry_amounts_non_negative',
+        'chk_folio_entry_statutory_tax_rates',
+        'chk_pos_plu_non_negative_price_and_86',
+        'chk_child_age_0_to_215_months',
+        'chk_wms_lot_non_negative_qty_and_dates',
+        'chk_kdvk_13l_days_in_tr_bounds',
+        'chk_rms_grid_rates_and_los_valid',
+        'chk_b2b_contract_free_pax_positive',
+        'chk_eng_energy_meters_non_negative',
+      ];
+      for (const chk of requiredCheckConstraints) {
+        expect(ddlText, `Missing CHECK constraint ${chk}`).toContain(`ADD CONSTRAINT ${chk}`);
+      }
     });
   });
 
@@ -704,9 +715,32 @@ describe('@panoptesh/db Canonical Database Layer', () => {
 
       const result = await rebuildTestDatabase(mockExecutor);
       expect(result.targetDb).toBe('panoptesh_test');
-      expect(result.statementsCount).toBeGreaterThan(700);
+      expect(result.statementsCount).toBeGreaterThan(760);
       expect(executedStatements.length).toBe(result.statementsCount);
       expect(mockExecutor.query).toHaveBeenCalledWith('SELECT current_database() AS current_db;');
+    });
+
+    it('builds non-destructive forward-only migration plan (zero DROP TABLE) and enforces --prod-only safety on panoptesh_test', async () => {
+      const plan = buildForwardOnlyMigrationPlan();
+      expect(plan).toHaveLength(4);
+      for (const step of plan) {
+        expect(step.sha256).toMatch(/^[a-f0-9]{64}$/);
+        const sqlText = step.statements.join('\n');
+        expect(sqlText).not.toMatch(/\bDROP\s+(?:TABLE|SCHEMA)\b/i);
+      }
+
+      const mockProdDriver = {
+        query: vi.fn(async (sql: string) => {
+          if (sql.includes('current_database()')) {
+            return { rows: [{ db_name: 'panoptesh_test' }], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        }),
+      };
+
+      await expect(
+        runProdMigration({ driver: mockProdDriver, prodOnly: true }),
+      ).rejects.toThrow(/SAFETY VIOLATION.*panoptesh_test/);
     });
   });
 });

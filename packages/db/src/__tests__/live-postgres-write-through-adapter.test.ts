@@ -180,24 +180,24 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
   describe('2. LivePostgresWriteThroughAdapter Normalized Relational Tables & Async Write-Through', () => {
     const adapter = new LivePostgresWriteThroughAdapter();
 
-    beforeEach(() => {
-      adapter.ensureRuntimeWriteThroughSchema();
-      adapter.clearTenantRuntimeStateInPostgres(TEST_TENANT_ID);
+    beforeEach(async () => {
+      await adapter.ensureRuntimeWriteThroughSchemaAsync();
+      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
     });
 
-    afterEach(() => {
-      adapter.clearTenantRuntimeStateInPostgres(TEST_TENANT_ID);
+    afterEach(async () => {
+      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
     });
 
-    it('populates snapshot, journal, and all 10 normalized panoptesh_runtime.relational_* tables synchronously', () => {
+    it('populates snapshot, journal, and all 10 normalized panoptesh_runtime.relational_* tables asynchronously via pool driver', async () => {
       const envelope = createSampleEnvelope(1);
-      const persistRes = adapter.persistTenantSnapshotToPostgres(envelope);
+      const persistRes = await adapter.persistTenantSnapshotToPostgresAsync(envelope);
 
       expect(persistRes.persisted).toBe(true);
       expect(persistRes.tenantId).toBe(TEST_TENANT_ID);
       expect(persistRes.revision).toBe(1);
 
-      const counts = adapter.queryRelationalTableCountsFromPostgres(TEST_TENANT_ID);
+      const counts = await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);
       expect(counts).toEqual({
         units: 3,
         reservations: 2,
@@ -211,7 +211,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
         outboxEvents: 3,
       });
 
-      const loaded = adapter.loadTenantSnapshotFromPostgres(TEST_TENANT_ID);
+      const loaded = await adapter.loadTenantSnapshotFromPostgresAsync(TEST_TENANT_ID);
       expect(loaded).not.toBeNull();
       expect(loaded?.revision).toBe(1);
       expect(loaded?.rooms).toHaveLength(3);
@@ -220,11 +220,12 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(loaded?.kdsTickets).toHaveLength(1);
 
       // Re-persisting an updated snapshot with stays cleared reconciles panoptesh_runtime.relational_stays
-      adapter.persistTenantSnapshotToPostgres({
+      await adapter.persistTenantSnapshotToPostgresAsync({
         ...createSampleEnvelope(2),
         stays: [],
       });
-      const countsAfterShrink = adapter.queryRelationalTableCountsFromPostgres(TEST_TENANT_ID);
+      const countsAfterShrink =
+        await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);
       expect(countsAfterShrink.stays).toBe(0);
     });
 
@@ -235,7 +236,8 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(persistRes.persisted).toBe(true);
       expect(persistRes.revision).toBe(2);
 
-      const countsAfterPersist = adapter.queryRelationalTableCountsFromPostgres(TEST_TENANT_ID);
+      const countsAfterPersist =
+        await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);
       expect(countsAfterPersist).toEqual({
         units: 3,
         reservations: 2,
@@ -249,9 +251,10 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
         outboxEvents: 3,
       });
 
-      adapter.clearTenantRuntimeStateInPostgres(TEST_TENANT_ID);
+      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
 
-      const countsAfterClear = adapter.queryRelationalTableCountsFromPostgres(TEST_TENANT_ID);
+      const countsAfterClear =
+        await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);
       expect(countsAfterClear).toEqual({
         units: 0,
         reservations: 0,
@@ -266,21 +269,20 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       });
     });
 
-    it('proves bidirectional read-write relational persistence when relational_reservations columns are updated directly via SQL', () => {
+    it('proves bidirectional read-write relational persistence when relational_reservations columns are updated via parameterized pool SQL', async () => {
       const envelope = createSampleEnvelope(3);
-      adapter.persistTenantSnapshotToPostgres(envelope);
+      await adapter.persistTenantSnapshotToPostgresAsync(envelope);
 
       // Update ONLY the first-class relational scalar columns (guest_name, status) in PostgreSQL,
       // leaving tenant_state_snapshots.snapshot_json and relational_reservations.row_json untouched
-      adapter.executeDirectRelationalUpdateSql(
+      await adapter.updateRelationalReservationGuestAsync(
         TEST_TENANT_ID,
-        `UPDATE panoptesh_runtime.relational_reservations
-         SET guest_name = 'Prof. Dr. İrem Çelik (Relational SQL Verified)',
-             status = 'CHECKED_IN'
-         WHERE tenant_id = '${TEST_TENANT_ID}' AND reservation_id = 'RES-W55-002'`,
+        'RES-W55-002',
+        'Prof. Dr. İrem Çelik (Relational SQL Verified)',
+        'CHECKED_IN',
       );
 
-      const loaded = adapter.loadTenantSnapshotFromPostgres(TEST_TENANT_ID);
+      const loaded = await adapter.loadTenantSnapshotFromPostgresAsync(TEST_TENANT_ID);
       expect(loaded).not.toBeNull();
 
       const updatedRes = (loaded?.reservations as Array<Record<string, unknown>>).find(
@@ -293,7 +295,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(updatedRes?.['reservationStatus']).toBe('CHECKED_IN');
 
       // Also verify targeted single-row upsert and filtered SQL query
-      adapter.upsertRelationalReservationInPostgres(TEST_TENANT_ID, TEST_VKN_ID, {
+      await adapter.upsertRelationalReservationInPostgresAsync(TEST_TENANT_ID, TEST_VKN_ID, {
         reservationId: 'RES-W63-003',
         guestName: 'Doç. Dr. Bora Yalçın',
         unitId: 'B1-103',
@@ -303,7 +305,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
         rateTry: '21500.00',
       });
 
-      const checkedInRows = adapter.queryRelationalReservationsInPostgres(TEST_TENANT_ID, {
+      const checkedInRows = await adapter.queryRelationalReservationsInPostgresAsync(TEST_TENANT_ID, {
         status: 'CHECKED_IN',
       });
       expect(checkedInRows).toHaveLength(3);
@@ -394,6 +396,26 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       for (const r of countsRes.rows) {
         expect(Number(r.cnt), `Expected >= 1 row in public.${r.tbl}`).toBeGreaterThanOrEqual(1);
       }
+
+      // Defect 2D Gate: verify EVERY canonical public.* base table has > 0 rows
+      const allEmptyRes = await poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+        client.query<{ empty_tbl: string }>(
+          `SELECT t.table_name AS empty_tbl
+           FROM information_schema.tables t
+           CROSS JOIN LATERAL (
+             SELECT (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM public.%I', t.table_name), false, true, '')))[1]::text::bigint AS row_cnt
+           ) c
+           WHERE t.table_schema = 'public'
+             AND t.table_type = 'BASE TABLE'
+             AND t.table_name <> 'panoptesh_schema_migrations'
+             AND COALESCE(c.row_cnt, 0) = 0
+           ORDER BY t.table_name`,
+        ),
+      );
+      expect(
+        allEmptyRes.rows.map((r) => r.empty_tbl),
+        'Every public.* base table must contain at least 1 persisted row',
+      ).toEqual([]);
     });
 
     it('enforces real GiST 23P01 exclusions for overlapping active stays and spa bookings without mass status wipes', async () => {
@@ -431,19 +453,6 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       }
       expect(stayOverlapErr).toBeDefined();
       expect(mapPostgresErrorToHttpStatus(stayOverlapErr).status).toBe(409);
-
-      // Synchronous psql path must also preserve PG stderr/SQLSTATE 23P01 -> HTTP 409 (never masked by EPIPE)
-      let syncStayOverlapErr: unknown;
-      try {
-        adapter.persistTenantSnapshotToPostgres({
-          ...overlappingStaysEnvelope,
-          tenantId: `${tenantId}-sync`,
-        });
-      } catch (err) {
-        syncStayOverlapErr = err;
-      }
-      expect(syncStayOverlapErr).toBeDefined();
-      expect(mapPostgresErrorToHttpStatus(syncStayOverlapErr).status).toBe(409);
 
       // Overlapping BOOKED spa appointments on same cabin CAB-A must trigger 23P01 -> HTTP 409
       const overlappingSpaEnvelope: RuntimeTenantSnapshotEnvelope = {

@@ -11,7 +11,7 @@
  * - Row-Level Security (FORCE ROW LEVEL SECURITY with NULLIF(current_setting(...), '')::uuid)
  * - Stored Procedure stage_ai_action_proposal(...)
  * - 31 WITH (security_barrier = true) ai_ro_* Read Views backing Layer 1 AI Tools
- * - ClickHouse 24.8 LTS Flight Recorder DDL (fact_godview_state_1m & 15m rollup)
+ * - PostgreSQL 17 GodView Flight Recorder Runtime Schema (panoptesh_runtime.fact_godview_state_1m & mv_godview_property_15m_rollup)
  */
 
 import { CANONICAL_TABLE_REGISTRY } from './canonical-table-registry.js';
@@ -259,6 +259,71 @@ $$;`);
     DROP CONSTRAINT IF EXISTS chk_folio_entry_direction,
     ADD CONSTRAINT chk_folio_entry_direction CHECK (entry_direction IN ('D', 'C'));`);
 
+  statements.push(`UPDATE public.folio_window
+    SET window_number = 3
+    WHERE window_purpose = 'W3_MEDICAL_13L'
+      AND (window_number < 1 OR window_number > 8);`);
+
+  statements.push(`ALTER TABLE public.folio_window
+    DROP CONSTRAINT IF EXISTS chk_folio_window_number_1_to_8,
+    ADD CONSTRAINT chk_folio_window_number_1_to_8 CHECK (window_number BETWEEN 1 AND 8);`);
+
+  statements.push(`ALTER TABLE public.folio_ledger_entry
+    DROP CONSTRAINT IF EXISTS chk_folio_entry_amounts_non_negative,
+    ADD CONSTRAINT chk_folio_entry_amounts_non_negative CHECK (
+      net_amount_try >= 0 AND kdv_amount_try >= 0 AND konaklama_tax_amt_try >= 0 AND gross_amount_try >= 0
+    );`);
+
+  statements.push(`ALTER TABLE public.folio_ledger_entry
+    DROP CONSTRAINT IF EXISTS chk_folio_entry_statutory_tax_rates,
+    ADD CONSTRAINT chk_folio_entry_statutory_tax_rates CHECK (
+      kdv_rate_pct IN (0, 1, 10, 20) AND konaklama_tax_rate_pct IN (0, 1, 2)
+    );`);
+
+  statements.push(`ALTER TABLE public.pos_menu_plu_item
+    DROP CONSTRAINT IF EXISTS chk_pos_plu_non_negative_price_and_86,
+    ADD CONSTRAINT chk_pos_plu_non_negative_price_and_86 CHECK (
+      sale_price_try >= 0 AND (remaining_86_portions IS NULL OR remaining_86_portions >= 0) AND target_prep_minutes >= 0
+    );`);
+
+  statements.push(`ALTER TABLE public.rate_plan_child_age_bracket
+    DROP CONSTRAINT IF EXISTS chk_child_age_0_to_215_months,
+    ADD CONSTRAINT chk_child_age_0_to_215_months CHECK (
+      min_completed_months >= 0 AND max_completed_months <= 215 AND min_completed_months <= max_completed_months
+    );`);
+
+  statements.push(`ALTER TABLE public.wms_depot_physical_lot
+    DROP CONSTRAINT IF EXISTS chk_wms_lot_non_negative_qty_and_dates,
+    ADD CONSTRAINT chk_wms_lot_non_negative_qty_and_dates CHECK (
+      qty_on_hand_stock_uom >= 0 AND lot_purchase_unit_cost >= 0 AND expiry_date_skt >= received_date
+    );`);
+
+  statements.push(`ALTER TABLE public.health_tourism_exemption_dossier
+    DROP CONSTRAINT IF EXISTS chk_kdvk_13l_days_in_tr_bounds,
+    ADD CONSTRAINT chk_kdvk_13l_days_in_tr_bounds CHECK (days_in_tr_last_365d BETWEEN 0 AND 365);`);
+
+  statements.push(`ALTER TABLE public.rms_daily_rate_restriction_grid
+    DROP CONSTRAINT IF EXISTS chk_rms_grid_rates_and_los_valid,
+    ADD CONSTRAINT chk_rms_grid_rates_and_los_valid CHECK (
+      single_rate >= 0 AND double_rate >= 0 AND extra_adult_rate >= 0
+      AND min_los_nights >= 1 AND max_los_nights >= min_los_nights
+    );`);
+
+  statements.push(`ALTER TABLE public.b2b_tour_operator_contract
+    DROP CONSTRAINT IF EXISTS chk_b2b_contract_free_pax_positive,
+    ADD CONSTRAINT chk_b2b_contract_free_pax_positive CHECK (
+      (free_pax_group_ratio IS NULL OR free_pax_group_ratio >= 1)
+      AND (free_driver_guide_rooms IS NULL OR free_driver_guide_rooms >= 0)
+    );`);
+
+  statements.push(`ALTER TABLE public.engineering_legionella_and_energy_log
+    DROP CONSTRAINT IF EXISTS chk_eng_energy_meters_non_negative,
+    ADD CONSTRAINT chk_eng_energy_meters_non_negative CHECK (
+      (electricity_kwh IS NULL OR electricity_kwh >= 0)
+      AND (geothermal_intake_m3 IS NULL OR geothermal_intake_m3 >= 0)
+      AND (sorted_waste_kg IS NULL OR sorted_waste_kg >= 0)
+    );`);
+
   // 8. Row-Level Security: FORCE ROW LEVEL SECURITY with fail-closed tenant predicate (USING + WITH CHECK)
   const rlsTables = CANONICAL_TABLE_REGISTRY.filter((t) => t.hasTenantRls);
   for (const table of rlsTables) {
@@ -353,6 +418,35 @@ WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uu
     statements.push(`ALTER VIEW ${viewName} OWNER TO ai_view_definer;`);
     statements.push(`GRANT SELECT ON ${viewName} TO ai_copilot_ro;`);
   }
+
+  // 11. PostgreSQL 17 GodView Flight Recorder Runtime Schema & Materialized Rollup
+  statements.push(`CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;`);
+
+  statements.push(`CREATE TABLE IF NOT EXISTS panoptesh_runtime.fact_godview_state_1m (
+  tenant_id            TEXT NOT NULL,
+  snapshot_minute      TIMESTAMPTZ NOT NULL,
+  wan_partition_active BOOLEAN NOT NULL DEFAULT FALSE,
+  is_reconstructed     BOOLEAN NOT NULL DEFAULT FALSE,
+  cdc_lsn_version      BIGINT NOT NULL,
+  widget_payloads_gz   TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, snapshot_minute)
+);`);
+
+  statements.push(`CREATE MATERIALIZED VIEW IF NOT EXISTS panoptesh_runtime.mv_godview_property_15m_rollup AS
+SELECT
+  tenant_id,
+  date_trunc('hour', snapshot_minute) + floor(extract(minute FROM snapshot_minute) / 15) * interval '15 minutes' AS rollup_15m,
+  BOOL_OR(wan_partition_active) AS wan_partition_active,
+  BOOL_OR(is_reconstructed) AS is_reconstructed,
+  MAX(cdc_lsn_version) AS max_cdc_lsn,
+  (ARRAY_AGG(widget_payloads_gz ORDER BY snapshot_minute DESC))[1] AS latest_widget_payloads_gz
+FROM panoptesh_runtime.fact_godview_state_1m
+GROUP BY 1, 2
+WITH DATA;`);
+
+  statements.push(`CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_godview_property_15m_rollup_pk ON panoptesh_runtime.mv_godview_property_15m_rollup (tenant_id, rollup_15m);`);
+
+  statements.push(`REVOKE ALL ON SCHEMA panoptesh_runtime FROM PUBLIC, ai_copilot_ro, ai_stage_writer, metric_eval_ro;`);
 
   return statements;
 }
@@ -532,7 +626,7 @@ export function resolveBaseTableForView(viewName: string): string {
 }
 
 /**
- * Alias for buildCanonicalConstraintsSql representing full 751-statement DDL generation.
+ * Alias for buildCanonicalConstraintsSql representing full canonical PostgreSQL DDL generation.
  */
 export const buildCanonicalConstraintSqlStatements = buildCanonicalConstraintsSql;
 
@@ -551,48 +645,4 @@ export async function applyCanonicalConstraints(executor: {
   }
 
   return { appliedCount };
-}
-
-/**
- * Builds the ClickHouse 24.8 LTS Flight Recorder DDL statements.
- */
-export function buildClickHouseGodViewDdl(): string[] {
-  return [
-    `CREATE TABLE IF NOT EXISTS fact_godview_state_1m (
-    tenant_id               UUID,
-    snapshot_minute         DateTime('Europe/Istanbul'),
-    wan_partition_active    UInt8,
-    is_reconstructed        UInt8,
-    cdc_lsn_version         UInt64,
-    widget_payloads_zstd    String CODEC(ZSTD(6))
-)
-ENGINE = ReplacingMergeTree(cdc_lsn_version)
-PARTITION BY toYYYYMM(snapshot_minute)
-ORDER BY (tenant_id, snapshot_minute)
-TTL snapshot_minute + INTERVAL 180 DAY DELETE;`,
-
-    `CREATE TABLE IF NOT EXISTS fact_godview_state_15m_rollup (
-    tenant_id               UUID,
-    rollup_15m              DateTime('Europe/Istanbul'),
-    wan_partition_active    UInt8,
-    is_reconstructed        UInt8,
-    max_cdc_lsn             UInt64,
-    widget_payloads_zstd    String CODEC(ZSTD(6))
-)
-ENGINE = ReplacingMergeTree(max_cdc_lsn)
-PARTITION BY toYYYYMM(rollup_15m)
-ORDER BY (tenant_id, rollup_15m)
-TTL rollup_15m + INTERVAL 1825 DAY DELETE;`,
-
-    `CREATE MATERIALIZED VIEW IF NOT EXISTS mv_godview_property_15m_rollup TO fact_godview_state_15m_rollup AS
-SELECT
-    tenant_id,
-    toStartOfInterval(snapshot_minute, INTERVAL 15 MINUTE) AS rollup_15m,
-    max(wan_partition_active) AS wan_partition_active,
-    max(is_reconstructed) AS is_reconstructed,
-    max(cdc_lsn_version) AS max_cdc_lsn,
-    argMax(widget_payloads_zstd, snapshot_minute) AS widget_payloads_zstd
-FROM fact_godview_state_1m
-GROUP BY tenant_id, rollup_15m;`,
-  ];
 }

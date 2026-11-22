@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { canonicalizeJson, containsRawPii } from '@panoptesh/kernel';
 import {
+  getSharedPostgresPoolDriver,
   toDeterministicUuid,
   type DatabaseQueryClient,
   type SqlQueryDriver,
@@ -444,6 +445,122 @@ export function captureGodView1mSnapshot(
   return ring.insertOrReplace(snapshot);
 }
 
+export async function recordSnapshotToPostgresAsync(
+  db: SqlQueryDriver | DatabaseQueryClient,
+  snapshot: FactGodviewState1m,
+): Promise<{
+  persisted: boolean;
+  action: 'UPSERTED' | 'DEDUPLICATED';
+}> {
+  const occurredAtIso = /^\d{4}-\d{2}-\d{2}T/.test(snapshot.snapshotMinute)
+    ? snapshot.snapshotMinute
+    : new Date().toISOString();
+  const upsertRes = await db.query<{ cdc_lsn_version: string | number }>(
+    `INSERT INTO panoptesh_runtime.fact_godview_state_1m (
+       tenant_id, snapshot_minute, wan_partition_active, is_reconstructed,
+       cdc_lsn_version, widget_payloads_gz
+     ) VALUES ($1, $2::timestamptz, $3, $4, $5::bigint, $6)
+     ON CONFLICT (tenant_id, snapshot_minute) DO UPDATE SET
+       wan_partition_active = EXCLUDED.wan_partition_active,
+       is_reconstructed = EXCLUDED.is_reconstructed,
+       cdc_lsn_version = EXCLUDED.cdc_lsn_version,
+       widget_payloads_gz = EXCLUDED.widget_payloads_gz
+     WHERE panoptesh_runtime.fact_godview_state_1m.cdc_lsn_version < EXCLUDED.cdc_lsn_version
+     RETURNING cdc_lsn_version`,
+    [
+      snapshot.tenantId,
+      occurredAtIso,
+      snapshot.wanPartitionActive === 1,
+      snapshot.isReconstructed === 1,
+      snapshot.cdcLsnVersion.toString(),
+      snapshot.widgetPayloadsZstd,
+    ],
+  );
+
+  if ((upsertRes.rowCount ?? 0) > 0) {
+    await db.query(
+      'REFRESH MATERIALIZED VIEW panoptesh_runtime.mv_godview_property_15m_rollup',
+    );
+    return { persisted: true, action: 'UPSERTED' };
+  }
+  return { persisted: true, action: 'DEDUPLICATED' };
+}
+
+export async function replayMinuteFromPostgresAsync(
+  db: SqlQueryDriver | DatabaseQueryClient,
+  targetMinute: string | Date,
+  options?: TimeMachineScrubOptions,
+): Promise<TimeMachineScrubResult> {
+  const minuteStr =
+    typeof targetMinute === 'string' ? targetMinute : targetMinute.toISOString();
+  const tenantId = options?.tenantId ?? 'default-tenant';
+
+  const res = await db.query<{
+    tenant_id: string;
+    snapshot_minute: Date | string;
+    wan_partition_active: boolean;
+    is_reconstructed: boolean;
+    cdc_lsn_version: string | number;
+    widget_payloads_gz: string;
+  }>(
+    `SELECT tenant_id, snapshot_minute, wan_partition_active, is_reconstructed,
+            cdc_lsn_version, widget_payloads_gz
+     FROM panoptesh_runtime.fact_godview_state_1m
+     WHERE tenant_id = $1 AND snapshot_minute = $2::timestamptz
+     LIMIT 1`,
+    [tenantId, minuteStr],
+  );
+
+  const row = res.rows[0];
+  if (!row) {
+    return {
+      found: false,
+      targetMinute: minuteStr,
+      snapshot: null,
+      wanPartitionActive: false,
+      wanPartitionBadge: null,
+      isReconstructed: false,
+      corridorExcluded: false,
+      widgets: null,
+    };
+  }
+
+  const widgets = decompressGodViewWidgetPayloads(row.widget_payloads_gz) as Record<
+    GodViewWidgetId,
+    Record<string, unknown>
+  >;
+  const wanActive = Boolean(row.wan_partition_active);
+  const isRecon = Boolean(row.is_reconstructed);
+  const shouldExcludeCorridor = isRecon && !options?.includeReconstructed;
+
+  const snapshot: FactGodviewState1m = {
+    tenantId: row.tenant_id,
+    snapshotMinute: new Date(row.snapshot_minute).toISOString(),
+    wanPartitionActive: wanActive ? 1 : 0,
+    isReconstructed: isRecon ? 1 : 0,
+    cdcLsnVersion: Number(row.cdc_lsn_version),
+    widgetPayloadsZstd: row.widget_payloads_gz,
+    widgetStates: widgets,
+  };
+
+  return {
+    found: true,
+    targetMinute: minuteStr,
+    snapshot,
+    wanPartitionActive: wanActive,
+    wanPartitionBadge: wanActive ? WAN_PARTITION_AMBER_BADGE : null,
+    isReconstructed: isRecon,
+    corridorExcluded: shouldExcludeCorridor,
+    ...(shouldExcludeCorridor
+      ? {
+          corridorExclusionReason:
+            'Historical frame was reconstructed after WAN heal; excluded from operational corridor percentiles per T-451 baseline rules unless explicitly toggled.',
+        }
+      : {}),
+    widgets,
+  };
+}
+
 export async function captureGodView1mSnapshotAsync(
   input: CaptureSnapshotInput,
   options: PersistGodViewSnapshotOptions & {
@@ -453,15 +570,22 @@ export async function captureGodView1mSnapshotAsync(
 ): Promise<{
   snapshot: FactGodviewState1m;
   action: 'INSERTED' | 'REPLACED' | 'DEDUPLICATED';
+  persistedToPostgres: boolean;
   persistedToAuditTrail: boolean;
   auditEventUuid?: string;
 }> {
   const ring = options.ring ?? globalFlightRecorderStateRing;
   const captured = captureGodView1mSnapshot(input, ring);
   const db = options.db ?? ring.getDriver();
+  let persistedToPostgres = false;
+  if (db) {
+    const pgRes = await recordSnapshotToPostgresAsync(db, captured.snapshot);
+    persistedToPostgres = pgRes.persisted;
+  }
   const auditRes = await ring.persistSnapshotToAuditTrail(captured.snapshot, db, options);
   return {
     ...captured,
+    persistedToPostgres,
     persistedToAuditTrail: auditRes.persisted,
     ...(auditRes.eventUuid ? { auditEventUuid: auditRes.eventUuid } : {}),
   };
@@ -681,4 +805,132 @@ export function executeGodViewEntityAction(
       };
     }
   }
+}
+
+export async function executeGodViewEntityActionAsync(
+  request: GodViewEntityActionRequest,
+  options: {
+    readonly driver?: SqlQueryDriver | undefined;
+    readonly tenantId?: string | undefined;
+  } = {},
+): Promise<GodViewEntityActionResult & { persistedToPostgres: boolean; persistedRecordUuid: string }> {
+  if (request.actionType === 'COLLABORATION_MENTION') {
+    assertZeroPiiPayload({ comment: request.payload.comment });
+  }
+
+  const syncResult = executeGodViewEntityAction(request);
+  const driver = options.driver ?? getSharedPostgresPoolDriver();
+  const tenantId = options.tenantId ?? 'default-tenant';
+  const tenantUuid = toFlightRecorderUuid('tenant', tenantId);
+  const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+
+  const persistedRecordUuid = await driver.withTenantTransaction(tenantUuid, async (client) => {
+    await client.query(
+      `INSERT INTO public.resort_tenant_campus (
+         tenant_id, campus_code, campus_name, current_business_date, default_currency
+       ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, 'TRY')
+       ON CONFLICT DO NOTHING`,
+      [tenantUuid, campusCode, `Panoptes Campus (${tenantId})`],
+    );
+
+    const defaultStaffUuid = toFlightRecorderUuid(`staff:${tenantUuid}`, 'sys_operator');
+    await client.query(
+      `INSERT INTO public.iam_staff_user (
+         user_id, tenant_id, username, full_name, role_code, department_no
+       ) VALUES ($1::uuid, $2::uuid, 'sys_operator', 'System Operational Actor', 'GENERAL_MANAGER', 1)
+       ON CONFLICT (tenant_id, username) DO NOTHING`,
+      [defaultStaffUuid, tenantUuid],
+    );
+    const staffRes = await client.query<{ user_id: string }>(
+      `SELECT user_id::text FROM public.iam_staff_user
+       WHERE tenant_id = $1::uuid AND username = 'sys_operator' LIMIT 1`,
+      [tenantUuid],
+    );
+    const actorUserUuid = staffRes.rows[0]?.user_id ?? defaultStaffUuid;
+
+    switch (request.actionType) {
+      case 'COLLABORATION_MENTION': {
+        const p = request.payload;
+        const commentUuid = toFlightRecorderUuid(`collab_mention:${tenantUuid}`, syncResult.recordId);
+        const entityUuid = toFlightRecorderUuid(`entity:${tenantUuid}`, p.entityId);
+        const targetActorUuid = toFlightRecorderUuid(`actor:${tenantUuid}`, p.targetActorId);
+        await client.query(
+          `INSERT INTO public.entity_collaboration_mention (
+             comment_id, tenant_id, entity_type, entity_id, author_user_id,
+             mentioned_user_ids, frozen_godview_ts, message_body_redacted
+           ) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid[], $7::timestamptz, $8)
+           ON CONFLICT (comment_id) DO NOTHING`,
+          [
+            commentUuid,
+            tenantUuid,
+            p.entityType.slice(0, 32),
+            entityUuid,
+            actorUserUuid,
+            [targetActorUuid],
+            p.frozenGodviewTs,
+            p.comment,
+          ],
+        );
+        return commentUuid;
+      }
+
+      case 'WORK_ORDER_DISPATCH': {
+        const p = request.payload;
+        const workOrderKey = String(syncResult.details['workOrderId'] ?? syncResult.recordId);
+        const woUuid = toFlightRecorderUuid(`cmms_wo:${tenantUuid}`, workOrderKey);
+        const lookupRoom = p.roomNumber?.trim();
+        let unitUuid: string | null = null;
+        if (lookupRoom) {
+          const unitRes = await client.query<{ unit_id: string }>(
+            `SELECT unit_id::text FROM public.physical_unit
+             WHERE tenant_id = $1::uuid AND unit_number = $2 LIMIT 1`,
+            [tenantUuid, lookupRoom],
+          );
+          unitUuid = unitRes.rows[0]?.unit_id ?? null;
+        }
+        await client.query(
+          `INSERT INTO public.cmms_engineering_work_order (
+             wo_id, tenant_id, unit_id, wo_priority, hold_classification,
+             assigned_tech_user_id, wo_status, target_sla_at
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'NONE', $5::uuid, 'DISPATCHED', NOW() + interval '2 hours')
+           ON CONFLICT (wo_id) DO NOTHING`,
+          [woUuid, tenantUuid, unitUuid, p.priority.slice(0, 16), actorUserUuid],
+        );
+        return woUuid;
+      }
+
+      case 'FORMAL_DOF_CAPA': {
+        const p = request.payload;
+        const capaKey = String(syncResult.details['capaCaseId'] ?? syncResult.recordId);
+        const dofUuid = toFlightRecorderUuid(`quality_dof:${tenantUuid}`, capaKey);
+        const entityUuid = toFlightRecorderUuid(`entity:${tenantUuid}`, p.entityId);
+        const dofCode = `DOF-${crypto.createHash('sha256').update(capaKey).digest('hex').slice(0, 12).toUpperCase()}`.slice(0, 24);
+        await client.query(
+          `INSERT INTO public.quality_dof_capa_case (
+             dof_id, tenant_id, dof_code, department_no, target_entity_type, target_entity_id,
+             root_cause_hypothesis, corrective_action_plan, dof_status, owner_user_id, due_date
+           ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::uuid, $7, $8, 'OPEN_INVESTIGATION', $9::uuid, CURRENT_DATE + 7)
+           ON CONFLICT (dof_id) DO NOTHING`,
+          [
+            dofUuid,
+            tenantUuid,
+            dofCode,
+            p.departmentNo,
+            p.entityType.slice(0, 32),
+            entityUuid,
+            p.rootCauseCategory,
+            p.initialFindings,
+            actorUserUuid,
+          ],
+        );
+        return dofUuid;
+      }
+    }
+  });
+
+  return {
+    ...syncResult,
+    persistedToPostgres: true,
+    persistedRecordUuid,
+  };
 }

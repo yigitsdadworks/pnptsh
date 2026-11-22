@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   Decimal,
   Money,
@@ -9,6 +9,7 @@ import {
   PolicyEvaluationContext,
   canonicalizeJson,
   computeEightStepHospitalityWaterfall,
+  resolveStatutoryKonaklamaTaxRate,
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
@@ -50,8 +51,12 @@ import {
   WristbandSpendResult,
   buildDualJurisdictionKbsPayload,
   PanopteshPlaneService,
-  scrubCopilotOutputPii,
   StaffSessionContext,
+  invokeRegisteredCopilotTool,
+  getScopedCopilotTool,
+  registerCopilotLiveTelemetryProvider,
+  registerAiStageWriterCallback,
+  type StagedAiProposalRecord,
   executeCanonicalReportView,
   executeAll32ReportFamilies,
   LiveResortReportDataSource,
@@ -102,9 +107,13 @@ import {
   GODVIEW_WIDGET_CATALOGUE,
   FlightRecorderStateRing,
   captureGodView1mSnapshot,
+  captureGodView1mSnapshotAsync,
   scrubGodViewTimeMachine,
+  replayMinuteFromPostgresAsync,
   executeGodViewEntityAction,
+  executeGodViewEntityActionAsync,
   GodViewEntityActionRequest,
+  type CaptureSnapshotInput,
 } from './godview/godview-flight-recorder.js';
 import {
   getStatefulResortDatabase,
@@ -126,8 +135,15 @@ import {
 import {
   LivePostgresWriteThroughAdapter,
   mapPostgresErrorToHttpStatus,
+  getSharedPostgresPoolDriver,
+  hydrateLiveReportDataSource,
+  TransactionalOutboxWorker,
+  toDeterministicUuid,
+  type PostgresPoolSqlDriver,
   type PostgresErrorHttpMapping,
   type RuntimeTenantSnapshotEnvelope,
+  type OutboxEnvelope,
+  type OutboxTopic,
 } from '@panoptesh/db';
 import {
   HttpKbsSoapTransmitter,
@@ -757,62 +773,121 @@ export class TimeshareEngine {
   }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveCopilotTenantUuid(tenantId: string): string {
+  return UUID_PATTERN.test(tenantId) ? tenantId : toDeterministicUuid('tenant', tenantId);
+}
+
+function resolveCopilotVknUuids(allowedVknIds: readonly string[]): string[] {
+  const expanded = allowedVknIds.includes('*')
+    ? ['9990001111', '9990002222', '9990003333', '9990004444']
+    : allowedVknIds;
+  return expanded.map((v) => (UUID_PATTERN.test(v) ? v : toDeterministicUuid('vkn', v)));
+}
+
 export class ScopedAiCopilotService {
-  executeMetricQuery(metricCode: string, actor: StaffSessionContext) {
-    if (!actor.isActive || !actor.sgkVerified) {
+  constructor(private readonly dbDriver: PostgresPoolSqlDriver = getSharedPostgresPoolDriver()) {}
+
+  async executeMetricQuery(
+    metricCodeOrToolKey: string,
+    actor: StaffSessionContext,
+    args: Record<string, unknown> = {},
+    turnNonce: string = randomUUID(),
+  ) {
+    const matchedTool = getScopedCopilotTool(metricCodeOrToolKey);
+    const toolKey = matchedTool?.toolKey ?? 'FO_ARRIVAL_READ';
+    const tenantUuid = resolveCopilotTenantUuid(actor.tenantId);
+    const allowedVknUuids = resolveCopilotVknUuids(actor.allowedVknIds);
+
+    const env = await invokeRegisteredCopilotTool(
+      toolKey,
+      actor,
+      { metricCode: metricCodeOrToolKey, ...args },
+      { taintedByUntrustedFreeText: false, turnNonce },
+      {
+        db: this.dbDriver,
+        tenantUuid,
+        allowedVknUuids,
+        isLocalInferenceHealthy: true,
+      },
+    );
+
+    if (env.status === 'OK') {
       return {
-        permitted: false,
-        status: 'REFUSED',
-        code: 'DENIED_SGK_NOT_VERIFIED',
-        message: 'omnibox.refusal',
+        permitted: true as const,
+        status: 'OK' as const,
+        metricCode: metricCodeOrToolKey,
+        toolKey,
+        data: env.data,
       };
     }
 
-    const sampleMetricData = {
-      metricCode,
-      calculatedAt: new Date().toISOString(),
-      sampleValueDecimal: '42.50',
-      guestPiiIdentifier: 'TCKN 10000000146',
-    };
-
-    const scrubbed = scrubCopilotOutputPii(sampleMetricData);
-
     return {
-      permitted: true,
-      status: 'OK',
-      metricCode,
-      data: scrubbed,
+      permitted: false as const,
+      status: env.status,
+      code: env.status === 'REFUSED' ? env.code : 'MODEL_UNAVAILABLE',
+      message: env.message,
     };
   }
 
-  stageActionProposal(input: {
+  async stageActionProposal(input: {
     actor: StaffSessionContext;
     actionKey: string;
     proposalPayload: unknown;
     isTaintedByUntrustedFreeText?: boolean | undefined;
+    preconditionStateHash?: string;
+    financialImpactTry?: string;
     recommendationId?: string | undefined;
   }) {
-    if (input.isTaintedByUntrustedFreeText) {
+    const turnNonce = randomUUID();
+    const tenantUuid = resolveCopilotTenantUuid(input.actor.tenantId);
+    const allowedVknUuids = resolveCopilotVknUuids(input.actor.allowedVknIds);
+
+    const payloadArgs =
+      typeof input.proposalPayload === 'object' && input.proposalPayload
+        ? (input.proposalPayload as Record<string, unknown>)
+        : {};
+
+    const env = await invokeRegisteredCopilotTool(
+      input.actionKey,
+      input.actor,
+      {
+        ...payloadArgs,
+        ...(input.preconditionStateHash ? { preconditionStateHash: input.preconditionStateHash } : {}),
+        ...(input.financialImpactTry ? { financialImpactTry: input.financialImpactTry } : {}),
+      },
+      { taintedByUntrustedFreeText: Boolean(input.isTaintedByUntrustedFreeText), turnNonce },
+      {
+        db: this.dbDriver,
+        tenantUuid,
+        allowedVknUuids,
+        isLocalInferenceHealthy: true,
+      },
+    );
+
+    if (env.status !== 'OK') {
       return {
-        permitted: false,
-        status: 'REFUSED',
-        code: 'PROMPT_INJECTION_TAINT_BLOCK',
-        message: 'omnibox.refusal',
+        permitted: false as const,
+        status: env.status,
+        code: env.status === 'REFUSED' ? env.code : 'MODEL_UNAVAILABLE',
+        message: env.message,
       };
     }
 
-    const recId = input.recommendationId ?? `rec_${Date.now()}`;
-    const proposalId = `prop_${createHash('sha256').update(`${recId}:${input.actionKey}:${Date.now()}`).digest('hex').slice(0, 16)}`;
+    const dataObj = env.data as Record<string, unknown>;
+    const proposalId = String(dataObj.proposalId ?? randomUUID());
 
     return {
-      permitted: true,
-      status: 'PROPOSED',
+      permitted: true as const,
+      status: 'PROPOSED' as const,
+      stagedProposalStatus: 'PENDING_HUMAN_APPROVAL' as const,
       proposalId,
       actionKey: input.actionKey,
-      stagedProposalStatus: 'PENDING_HUMAN_APPROVAL',
       payload: input.proposalPayload,
+      data: env.data,
       stagedBy: input.actor.id,
-      message: 'Action proposal staged successfully for human approval.',
+      message: 'Action proposal staged in PostgreSQL public.ai_action_proposal for human approval.',
     };
   }
 }
@@ -1154,6 +1229,11 @@ export class EdgeHttpRpcGateway {
   private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly lastWriteThroughErrors = new Map<string, PostgresErrorHttpMapping>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
+  private readonly poolDriver: PostgresPoolSqlDriver = getSharedPostgresPoolDriver();
+  private readonly outboxWorker = new TransactionalOutboxWorker({
+    driver: this.poolDriver,
+    sellerVknId: '9990001111',
+  });
   private readonly hardwareCutoverController = new HardwareAndCutoverClusterController();
   private readonly pciVault = new PciTokenizationVault();
 
@@ -1202,6 +1282,61 @@ export class EdgeHttpRpcGateway {
     if (options?.wanPartitionActive !== undefined) {
       this.wanPartitionActive = options.wanPartitionActive;
     }
+
+    registerCopilotLiveTelemetryProvider((toolKey, viewName, _args, ctx) => {
+      const sync = getRouterStateSynchronizer(ctx.tenantId);
+      const resortDb = getStatefulResortDatabase(ctx.tenantId);
+      const kpis = resortDb.getExecutiveKpiSummary();
+      return {
+        view: viewName,
+        toolKey,
+        tenantId: ctx.tenantId,
+        businessDate: sync.state.businessDate,
+        totalUnits: kpis.occupancy.totalRooms,
+        occupiedUnits: kpis.occupancy.occupiedRooms,
+        oooUnits: kpis.occupancy.outOfOrderRooms,
+      };
+    });
+
+    registerAiStageWriterCallback(async (record: StagedAiProposalRecord) => {
+      const poolDriver = getSharedPostgresPoolDriver();
+      const tenantUuid = resolveCopilotTenantUuid(record.tenantId);
+      const actorUuid = UUID_PATTERN.test(record.requestedByUserId)
+        ? record.requestedByUserId
+        : toDeterministicUuid('staff', record.requestedByUserId);
+      await poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+        const campusCode = `CMP-${tenantUuid.replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+        await client.query(
+          `INSERT INTO public.resort_tenant_campus (
+             tenant_id, campus_code, campus_name, current_business_date, default_currency
+           ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, 'TRY')
+           ON CONFLICT DO NOTHING`,
+          [tenantUuid, campusCode, `Panoptes Campus (${record.tenantId})`],
+        );
+        await client.query('SET LOCAL ROLE ai_stage_writer;');
+        await client.query(
+          `SELECT stage_ai_action_proposal(
+             $1::uuid, NULL::uuid, NULL::uuid, $2::varchar, $3::varchar, $4::varchar,
+             $5::varchar, $6::varchar, $7::char(64), $8::jsonb, $9::numeric(18,2),
+             $10::text, $11::uuid, $12::timestamptz
+           )`,
+          [
+            tenantUuid,
+            'COPILOT_L1',
+            record.toolName.slice(0, 64),
+            `DEPT-${String(record.departmentNo).padStart(2, '0')}`,
+            'OPERATIONAL_ENTITY',
+            record.toolKey.slice(0, 64),
+            record.preconditionStateHash,
+            JSON.stringify(record.proposedPayload),
+            '0.00',
+            `Staged via ${record.toolKey}`,
+            actorUuid,
+            new Date(Date.now() + 24 * 3600_000).toISOString(),
+          ],
+        );
+      });
+    });
   }
 
   resolveActor(
@@ -2167,6 +2302,79 @@ export class EdgeHttpRpcGateway {
     this.autoWriteThroughTimers.set(safeTenantId, timer);
   }
 
+  private mapRawChannelToOutboxTopic(rawChannel: string): OutboxTopic {
+    const ch = rawChannel.trim().toUpperCase();
+    if (ch.includes('JANDARMA')) return 'JANDARMA_KBS';
+    if (ch.includes('KBS') || ch.includes('EGM')) return 'EGM_KBS';
+    if (ch.includes('LOGO') || ch.includes('GL_VOUCHER')) return 'LOGO_ERP';
+    if (ch.includes('OTA') || ch.includes('SANTSG')) return 'OTA_ARI';
+    if (ch.includes('UETDS')) return 'UETDS_SHUTTLE';
+    if (ch.includes('IYS')) return 'IYS_CONSENT';
+    if (ch.includes('5651') || ch.includes('TSA')) return 'LAW_5651_TSA';
+    return 'GIB_EFATURA';
+  }
+
+  private enqueueOutboxFromItems(
+    tenantId: string,
+    items: readonly Record<string, unknown>[],
+  ): void {
+    for (const item of items) {
+      const rawStatus = String(item['status'] ?? item['deliveryStatus'] ?? 'PENDING').toUpperCase();
+      if (
+        rawStatus === 'DISPATCHED' ||
+        rawStatus === 'DELIVERED' ||
+        rawStatus === 'DELIVERED_ACKED' ||
+        rawStatus === 'DISPATCHED_ACK_VERIFIED' ||
+        rawStatus === 'PUBLISHED'
+      ) {
+        continue;
+      }
+      const outboxId = String(item['eventId'] ?? item['id'] ?? '').trim();
+      if (!outboxId) continue;
+      const rawChannel = String(
+        item['channel'] ?? item['voucherType'] ?? item['type'] ?? 'GIB_EFATURA',
+      );
+      this.outboxWorker.enqueue({
+        outboxId,
+        tenantId,
+        topic: this.mapRawChannelToOutboxTopic(rawChannel),
+        payload: { ...item },
+      });
+    }
+  }
+
+  private async queryPostgresTrialBalanceForDateAsync(
+    tenantId: string,
+    businessDate: string,
+  ): Promise<{
+    totalDebitTry: string;
+    totalCreditTry: string;
+    varianceTry: string;
+    isBalanced: boolean;
+  }> {
+    const tenantUuid = toDeterministicUuid('tenant', tenantId);
+    return this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+      const res = await client.query<{ total_debits: string; total_credits: string }>(
+        `SELECT
+           COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
+           COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits
+         FROM public.folio_ledger_entry
+         WHERE tenant_id = $1::uuid AND business_date = $2::date`,
+        [tenantUuid, businessDate],
+      );
+      const row = res.rows[0];
+      const totalDebitMoney = Money.from(row?.total_debits ?? '0.00', 'TRY');
+      const totalCreditMoney = Money.from(row?.total_credits ?? '0.00', 'TRY');
+      const varianceMoney = totalDebitMoney.subtract(totalCreditMoney);
+      return {
+        totalDebitTry: totalDebitMoney.amount.toFixed(2),
+        totalCreditTry: totalCreditMoney.amount.toFixed(2),
+        varianceTry: varianceMoney.amount.toFixed(2),
+        isBalanced: varianceMoney.toKurus() === 0n,
+      };
+    });
+  }
+
   /**
    * Extracts all live collections from `this.stateSync.getResortDb(tenantId)` and
    * `getRouterStateSynchronizer(tenantId)` (converting `Money` fields in `folios`
@@ -2174,11 +2382,11 @@ export class EdgeHttpRpcGateway {
    * with `minorUnits`, `currency`, and `amountFormatted`) and persists them atomically
    * to PostgreSQL 17.11 (`panoptesh_runtime.tenant_state_snapshots` + `mutation_journal`).
    */
-  public flushTenantStateToPostgres(
+  public async flushTenantStateToPostgresAsync(
     tenantId = 'default-tenant',
     vknId = '9990001111',
     procedureName = 'persistence.flushToPostgres',
-  ): {
+  ): Promise<{
     persisted: boolean;
     tenantId: string;
     vknId: string;
@@ -2199,7 +2407,7 @@ export class EdgeHttpRpcGateway {
       outboxEvents: number;
       nightAuditRuns: number;
     };
-  } {
+  }> {
     const safeTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
     const safeVknId = vknId && vknId.trim().length > 0 ? vknId.trim() : '9990001111';
     const safeProc =
@@ -2214,7 +2422,7 @@ export class EdgeHttpRpcGateway {
     }
 
     const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
-    const persistedMeta = this.pgWriteThrough.persistTenantSnapshotToPostgres(envelope);
+    const persistedMeta = await this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope);
 
     return {
       ...persistedMeta,
@@ -2242,7 +2450,7 @@ export class EdgeHttpRpcGateway {
    * `posChecks`, `kdsTickets`, `hkTasks`, `spaAppointments`, `devremulkContracts`,
    * `outboxEvents`, `nightAuditRuns`, and `revision`).
    */
-  public restoreTenantStateFromPostgres(tenantId = 'default-tenant'): {
+  public async restoreTenantStateFromPostgresAsync(tenantId = 'default-tenant'): Promise<{
     restored: boolean;
     tenantId: string;
     vknId?: string;
@@ -2263,7 +2471,7 @@ export class EdgeHttpRpcGateway {
       nightAuditRuns: number;
     };
     snapshot?: RuntimeTenantSnapshotEnvelope;
-  } {
+  }> {
     const safeTenantId = tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
     const existingTimer = this.autoWriteThroughTimers.get(safeTenantId);
     if (existingTimer) {
@@ -2271,7 +2479,7 @@ export class EdgeHttpRpcGateway {
       this.autoWriteThroughTimers.delete(safeTenantId);
     }
 
-    const envelope = this.pgWriteThrough.loadTenantSnapshotFromPostgres(safeTenantId);
+    const envelope = await this.pgWriteThrough.loadTenantSnapshotFromPostgresAsync(safeTenantId);
     if (!envelope) {
       return {
         restored: false,
@@ -3174,6 +3382,15 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
+    // 5h-bis. /godview/* or /api/godview/* PostgreSQL 17 GodView Flight Recorder
+    // -------------------------------------------------------------------------
+    if (path.startsWith('/godview/') || path.startsWith('/api/godview/')) {
+      const prefix = path.startsWith('/api/godview/') ? '/api/godview/' : '/godview/';
+      const godviewRoute = path.slice(prefix.length);
+      return this.handleGodViewRoute(godviewRoute, req, queryString);
+    }
+
+    // -------------------------------------------------------------------------
     // 5i. /api/mock-external/* Non-Production Wire Endpoint Simulator
     // -------------------------------------------------------------------------
     if (path.startsWith('/api/mock-external/')) {
@@ -3253,8 +3470,11 @@ export class EdgeHttpRpcGateway {
 
     switch (persistenceRoute) {
       case 'status': {
-        const pgStatus = this.pgWriteThrough.verifyLivePostgresConnection();
-        const journal = this.pgWriteThrough.queryRuntimeJournalFromPostgres(effectiveTenantId, 25);
+        const pgStatus = await this.pgWriteThrough.verifyLivePostgresConnectionAsync();
+        const journal = await this.pgWriteThrough.queryRuntimeJournalFromPostgresAsync(
+          effectiveTenantId,
+          25,
+        );
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -3288,12 +3508,15 @@ export class EdgeHttpRpcGateway {
               : 'persistence.flushToPostgres';
 
         try {
-          const flushResult = this.flushTenantStateToPostgres(
+          const flushResult = await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             vknId,
             procedureName,
           );
-          const journal = this.pgWriteThrough.queryRuntimeJournalFromPostgres(effectiveTenantId, 25);
+          const journal = await this.pgWriteThrough.queryRuntimeJournalFromPostgresAsync(
+            effectiveTenantId,
+            25,
+          );
 
           const ssePayload = {
             status: 'FLUSHED_TO_POSTGRES_17',
@@ -3331,7 +3554,7 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'restore-from-postgres': {
-        const restoreResult = this.restoreTenantStateFromPostgres(effectiveTenantId);
+        const restoreResult = await this.restoreTenantStateFromPostgresAsync(effectiveTenantId);
         if (!restoreResult.restored) {
           return {
             status: 404,
@@ -3991,7 +4214,7 @@ export class EdgeHttpRpcGateway {
         const waterfall = computeEightStepHospitalityWaterfall({
           baseContractRate,
           childSupplements,
-          kvRateOverride: new Decimal('0.02'),
+          stayDate: checkInDate,
           kdvRate: new Decimal('0.10'),
         });
 
@@ -5197,6 +5420,30 @@ export class EdgeHttpRpcGateway {
             };
           }
 
+          const closingBusinessDate = synchronizer.state.businessDate || '2026-11-12';
+          await this.flushTenantStateToPostgresAsync(
+            effectiveTenantId,
+            '9990001111',
+            'nightAudit.preRolloverFlush',
+          );
+          const pgTrialBalance = await this.queryPostgresTrialBalanceForDateAsync(
+            effectiveTenantId,
+            closingBusinessDate,
+          );
+          if (!pgTrialBalance.isBalanced) {
+            return {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'TRIAL_BALANCE_IMBALANCE',
+                message: `Night Audit EOD rollover blocked for ${closingBusinessDate}: PostgreSQL folio_ledger_entry Trial Balance variance ${pgTrialBalance.varianceTry} TRY (Debits=${pgTrialBalance.totalDebitTry}, Credits=${pgTrialBalance.totalCreditTry}).`,
+                businessDate: closingBusinessDate,
+                ...pgTrialBalance,
+              },
+            };
+          }
+
           synchronizeRouterExecutionWithLiveState(
             effectiveTenantId,
             'nightAudit',
@@ -6228,22 +6475,158 @@ export class EdgeHttpRpcGateway {
 
     const effectiveTenantId =
       tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
     const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
     const resortDb = ensureHydratedResortDbView(effectiveTenantId);
 
     switch (outboxRoute) {
       case 'status': {
+        await this.outboxWorker.flushPendingDbWrites();
+        const rowsRes = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) =>
+          client.query<{
+            outbox_id: string;
+            target_system: string;
+            idempotency_key: string;
+            payload_jsonb: Record<string, unknown>;
+            delivery_status: string;
+            retry_count: number;
+            next_retry_at: Date | string;
+            last_error_detail: string | null;
+          }>(
+            `SELECT outbox_id::text, target_system, idempotency_key, payload_jsonb,
+                    delivery_status, retry_count, next_retry_at, last_error_detail
+             FROM public.integration_transactional_outbox
+             WHERE tenant_id = $1::uuid
+             ORDER BY created_at DESC
+             LIMIT 200`,
+            [tenantUuid],
+          ),
+        );
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: true,
             tenantId: effectiveTenantId,
-            outboxCount: synchronizer.state.liveOutboxItems.length,
-            items: [...synchronizer.state.liveOutboxItems],
+            outboxCount: rowsRes.rows.length,
+            items: rowsRes.rows,
             liveStateRevision: synchronizer.liveStateRevision,
           },
         };
+      }
+
+      case 'enqueue': {
+        const nowIso = new Date().toISOString();
+        const rawChannel = String(
+          body['topic'] ?? body['channel'] ?? body['voucherType'] ?? 'GIB_EFATURA',
+        );
+        const topic = this.mapRawChannelToOutboxTopic(rawChannel);
+        const outboxId = String(
+          body['outboxId'] ??
+            body['eventId'] ??
+            body['id'] ??
+            `OUTBOX-${topic}-${Date.now()}-${randomUUID().slice(0, 8)}`,
+        ).trim();
+        const rawPayload =
+          body['payload'] && typeof body['payload'] === 'object'
+            ? ({ ...(body['payload'] as Record<string, unknown>) } as Record<string, unknown>)
+            : ({ ...body } as Record<string, unknown>);
+        rawPayload['id'] = outboxId;
+        rawPayload['eventId'] = outboxId;
+        if (!rawPayload['channel']) rawPayload['channel'] = rawChannel;
+        if (!rawPayload['createdAt']) rawPayload['createdAt'] = nowIso;
+
+        const envelope = await this.outboxWorker.enqueueAsync({
+          outboxId,
+          tenantId: effectiveTenantId,
+          topic,
+          payload: rawPayload,
+          ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
+          ...(typeof body['nowMs'] === 'number' ? { nowMs: body['nowMs'] } : {}),
+        });
+
+        synchronizer.state.liveOutboxItems.push({
+          ...rawPayload,
+          id: envelope.outboxId,
+          eventId: envelope.outboxId,
+          channel: topic,
+          status: envelope.status,
+          deliveryStatus: envelope.status,
+          createdAt: nowIso,
+        });
+        resortDb.outboxEvents.push({
+          eventId: envelope.outboxId,
+          channel: topic as any,
+          referenceId: String(rawPayload['referenceId'] ?? envelope.outboxId),
+          status: envelope.status as any,
+          payloadSummary: String(rawPayload['payloadSummary'] ?? `${topic} staged (${envelope.outboxId})`),
+          createdAt: nowIso,
+        });
+        synchronizer.state.liveStateRevision += 1;
+
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            outboxId: envelope.outboxId,
+            topic: envelope.topic,
+            status: envelope.status,
+            envelope,
+          },
+        };
+      }
+
+      case 'replay-dlq': {
+        const outboxId = String(body['outboxId'] ?? body['eventId'] ?? body['id'] ?? '').trim();
+        if (!outboxId) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'OUTBOX_ID_REQUIRED',
+              message: 'outboxId is required to replay an envelope from DEAD_LETTER_QUEUE.',
+            },
+          };
+        }
+        try {
+          const envelope = await this.outboxWorker.replayFromDlqAsync(
+            outboxId,
+            typeof body['nowMs'] === 'number' ? body['nowMs'] : Date.now(),
+            effectiveTenantId,
+          );
+          for (const it of synchronizer.state.liveOutboxItems) {
+            if (it['eventId'] === outboxId || it['id'] === outboxId) {
+              it['status'] = envelope.status;
+              it['deliveryStatus'] = envelope.status;
+              it['retryCount'] = 0;
+              it['lastErrorDetail'] = undefined;
+            }
+          }
+          return {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: true,
+              tenantId: effectiveTenantId,
+              outboxId: envelope.outboxId,
+              status: envelope.status,
+              envelope,
+            },
+          };
+        } catch (err: unknown) {
+          return {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'OUTBOX_NOT_IN_DLQ_OR_NOT_FOUND',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          };
+        }
       }
 
       case 'dispatch-pending':
@@ -6275,696 +6658,539 @@ export class EdgeHttpRpcGateway {
         }
 
         const nowIso = new Date().toISOString();
-        const mockWireBaseUrl =
-          this.mockExternalBaseUrl ?? (await this.ensureMockExternalWireBaseUrl());
+        let clientsPromise: Promise<{
+          kbsTransmitter: HttpKbsSoapTransmitter;
+          gibClient: HttpGibSpecialIntegratorClient;
+          logoClient: HttpLogoRestApiClient;
+          otaClient: HttpSanTsgTourVisioAndOtaClient;
+          otaBaseUrl: string;
+          uetdsAndIysClient: HttpUetdsAndIysClient;
+          kamuSmTsaClient: KamuSmTsaClient;
+        }> | null = null;
 
-        // Ensure baseline connector outbox items exist across all 7 statutory & B2B channels
-        const hasKbsItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('KBS');
-        });
-        if (!hasKbsItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-KBS-NRV-01',
-            eventId: 'OUTBOX-KBS-NRV-01',
-            channel: 'DUAL_KBS',
-            voucherType: 'KBS_GIRIS_BILDIRIMI',
-            sellerVkn: '9990001111',
-            referenceId: 'STAY-NRV-201',
-            roomNumber: '201',
-            tckn: '10000000146',
-            jurisdiction: 'JANDARMA_KBS',
-            status: 'QUEUED',
-            payloadSummary: 'Bolu Jandarma & EGM Polis Dual-KBS Giriş Bildirimi SOAP 1.2',
-            createdAt: nowIso,
-          });
-        }
-
-        const hasGibItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return (
-            ch.includes('GIB') ||
-            ch.includes('SALES_INVOICE') ||
-            ch.includes('E_FATURA') ||
-            ch.includes('UBL')
-          );
-        });
-        if (!hasGibItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-GIB-NRV-01',
-            eventId: 'OUTBOX-GIB-NRV-01',
-            channel: 'GIB_UBL_TR',
-            voucherType: 'E_FATURA_VOUCHER',
-            sellerVkn: '9990001111',
-            guestVknOrTckn: '9990001111',
-            amountTry: '10000.00',
-            referenceId: 'FOLIO-NRV-101',
-            status: 'QUEUED',
-            payloadSummary: 'Narven Multi-VKN UBL-TR 1.2.1 e-Fatura RSA-2048 XAdES-BES',
-            createdAt: nowIso,
-          });
-        }
-
-        const hasLogoItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('LOGO') || ch.includes('GL_VOUCHER');
-        });
-        if (!hasLogoItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-LOGO-NRV-01',
-            eventId: 'OUTBOX-LOGO-NRV-01',
-            channel: 'LOGO_REST_GL',
-            voucherType: 'GL_VOUCHER',
-            sellerVkn: '9990001111',
-            amountTry: '11200.00',
-            referenceId: 'DOC-GL-NRV-01',
-            status: 'QUEUED',
-            payloadSummary: 'Logo Tiger REST Services USALI Departmental GL Mahsup Voucher',
-            createdAt: nowIso,
-          });
-        }
-
-        const hasOtaItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('OTA') || ch.includes('SANTSG');
-        });
-        if (!hasOtaItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-OTA-SANTSG-01',
-            eventId: 'OUTBOX-OTA-SANTSG-01',
-            channel: 'OTA_ARI',
-            voucherType: 'SANTSG',
-            sellerVkn: '9990001111',
-            referenceId: 'CTR-ETS-2026',
-            status: 'QUEUED',
-            payloadSummary: 'SanTSG TourVisio B2B Allotment & OpenTravel OTA_HotelAvailNotifRQ Sync',
-            createdAt: nowIso,
-          });
-        }
-
-        const hasUetdsItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('UETDS');
-        });
-        if (!hasUetdsItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-UETDS-NRV-01',
-            eventId: 'OUTBOX-UETDS-NRV-01',
-            channel: 'UETDS_SHUTTLE_MANIFEST',
-            voucherType: 'UETDS_SEFER_BILDIRIMI',
-            sellerVkn: '9990001111',
-            referenceId: 'SHUTTLE-NRV-01',
-            licensePlate: '14NRV001',
-            yetkiBelgesiNo: 'D2.14.0001',
-            driverTckn: '10000000146',
-            status: 'QUEUED',
-            payloadSummary: 'UAB U-ETDS D2 Shuttle Transfer Passenger Manifest SOAP Submission',
-            createdAt: nowIso,
-          });
-        }
-
-        const hasIysItem = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('IYS');
-        });
-        if (!hasIysItem) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-IYS-NRV-01',
-            eventId: 'OUTBOX-IYS-NRV-01',
-            channel: 'IYS_CONSENT_SYNC',
-            voucherType: 'IYS_ONAY_BILDIRIMI',
-            sellerVkn: '9990001111',
-            referenceId: 'CONSENT-NRV-01',
-            recipient: '+905321112233',
-            consentStatus: 'ONAY',
-            status: 'QUEUED',
-            payloadSummary: 'Law 6563 İYS (İleti Yönetim Sistemi) Commercial Consent Sync',
-            createdAt: nowIso,
-          });
-        }
-
-        const has5651Item = synchronizer.state.liveOutboxItems.some((it) => {
-          const ch = String(it['channel'] ?? it['type'] ?? it['voucherType'] ?? '').toUpperCase();
-          return ch.includes('5651') || ch.includes('TSA');
-        });
-        if (!has5651Item) {
-          synchronizer.state.liveOutboxItems.push({
-            id: 'OUTBOX-5651-TSA-01',
-            eventId: 'OUTBOX-5651-TSA-01',
-            channel: 'LAW_5651_TIMESTAMP',
-            voucherType: 'RFC3161_TSA_LOG',
-            sellerVkn: '9990001111',
-            referenceId: 'HOTSPOT-LOG-201',
-            roomNumber: '201',
-            dhcpIp: '10.20.1.45',
-            macAddress: 'AA:BB:CC:DD:EE:FF',
-            publicWanIp: '88.255.140.10',
-            status: 'QUEUED',
-            payloadSummary: 'Law 5651 Guest Hotspot DHCP Log TÜBİTAK KamuSM RFC 3161 Timestamp',
-            createdAt: nowIso,
-          });
-        }
-
-        const cleanBase = mockWireBaseUrl.replace(/\/+$/, '');
-        const kbsTransmitter = new HttpKbsSoapTransmitter({
-          primaryEndpointUrl:
-            process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-egm`,
-          cellular4gEndpointUrl:
-            process.env['PANOPTESH_KBS_4G_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-jandarma`,
-          facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE'] ?? '14001',
-          operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146',
-          operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ?? 'PANOPTESH_KBS_DEV_SIFRE',
-          fetchImpl: globalThis.fetch,
-        });
-
-        const gibClient = new HttpGibSpecialIntegratorClient({
-          integratorBaseUrl:
-            process.env['PANOPTESH_GIB_INTEGRATOR_URL'] ?? `${cleanBase}/api/mock-external/gib-ubl`,
-          bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN'] ?? 'GIB_MALI_MUHUR_BEARER_2026',
-          fetchImpl: globalThis.fetch,
-        });
-
-        const logoClient = new HttpLogoRestApiClient({
-          baseUrl:
-            process.env['PANOPTESH_LOGO_REST_BASE_URL'] ?? `${cleanBase}/api/mock-external/logo-rest`,
-          username: process.env['PANOPTESH_LOGO_USERNAME'] ?? 'LOGO_API_USER',
-          password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? 'LOGO_API_SECRET',
-          firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001',
-          fetchImpl: globalThis.fetch,
-        });
-
-        const otaClient = new HttpSanTsgTourVisioAndOtaClient();
-        const otaBaseUrl =
-          process.env['PANOPTESH_OTA_SANTSG_URL'] ?? `${cleanBase}/api/mock-external/santsg`;
-
-        const uetdsAndIysClient = new HttpUetdsAndIysClient({
-          uetdsSoapEndpointUrl:
-            process.env['PANOPTESH_UETDS_SOAP_URL'] ?? `${cleanBase}/api/mock-external/uetds`,
-          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? `${cleanBase}/api/mock-external/iys`,
-          fetchImpl: globalThis.fetch,
-        });
-
-        const kamuSmTsaClient = new KamuSmTsaClient({
-          tsaEndpointUrl:
-            process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? `${cleanBase}/api/mock-external/tsa`,
-          fetchImpl: globalThis.fetch,
-        });
+        const getConnectorClients = () => {
+          if (!clientsPromise) {
+            clientsPromise = (async () => {
+              const mockWireBaseUrl =
+                this.mockExternalBaseUrl ?? (await this.ensureMockExternalWireBaseUrl());
+              const cleanBase = mockWireBaseUrl.replace(/\/+$/, '');
+              return {
+                kbsTransmitter: new HttpKbsSoapTransmitter({
+                  primaryEndpointUrl:
+                    process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-egm`,
+                  cellular4gEndpointUrl:
+                    process.env['PANOPTESH_KBS_4G_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-jandarma`,
+                  facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE'] ?? '14001',
+                  operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146',
+                  operatorPassword:
+                    process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ?? 'PANOPTESH_KBS_DEV_SIFRE',
+                  fetchImpl: globalThis.fetch,
+                }),
+                gibClient: new HttpGibSpecialIntegratorClient({
+                  integratorBaseUrl:
+                    process.env['PANOPTESH_GIB_INTEGRATOR_URL'] ?? `${cleanBase}/api/mock-external/gib-ubl`,
+                  bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN'] ?? 'GIB_MALI_MUHUR_BEARER_2026',
+                  fetchImpl: globalThis.fetch,
+                }),
+                logoClient: new HttpLogoRestApiClient({
+                  baseUrl:
+                    process.env['PANOPTESH_LOGO_REST_BASE_URL'] ?? `${cleanBase}/api/mock-external/logo-rest`,
+                  username: process.env['PANOPTESH_LOGO_USERNAME'] ?? 'LOGO_API_USER',
+                  password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? 'LOGO_API_SECRET',
+                  firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001',
+                  fetchImpl: globalThis.fetch,
+                }),
+                otaClient: new HttpSanTsgTourVisioAndOtaClient(),
+                otaBaseUrl: process.env['PANOPTESH_OTA_SANTSG_URL'] ?? `${cleanBase}/api/mock-external/santsg`,
+                uetdsAndIysClient: new HttpUetdsAndIysClient({
+                  uetdsSoapEndpointUrl:
+                    process.env['PANOPTESH_UETDS_SOAP_URL'] ?? `${cleanBase}/api/mock-external/uetds`,
+                  iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? `${cleanBase}/api/mock-external/iys`,
+                  fetchImpl: globalThis.fetch,
+                }),
+                kamuSmTsaClient: new KamuSmTsaClient({
+                  tsaEndpointUrl:
+                    process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? `${cleanBase}/api/mock-external/tsa`,
+                  fetchImpl: globalThis.fetch,
+                }),
+              };
+            })();
+          }
+          return clientsPromise;
+        };
 
         const results: Array<Record<string, unknown>> = [];
         let overallXadesValid = true;
 
-        for (const item of synchronizer.state.liveOutboxItems) {
-          const itemId = String(item['id'] ?? item['eventId'] ?? `OUTBOX-${results.length + 1}`);
-          const rawChannel = String(
-            item['channel'] ?? item['voucherType'] ?? item['type'] ?? 'GIB_UBL_TR',
-          ).toUpperCase();
-          const rawType = String(
-            item['voucherType'] ?? item['type'] ?? item['channel'] ?? 'E_FATURA_VOUCHER',
-          ).toUpperCase();
-          const itemTimestampIso = String(
-            item['businessDate'] ??
-              item['voucherDate'] ??
-              item['invoiceDate'] ??
-              item['departureAtIso'] ??
-              item['createdAtIso'] ??
-              item['createdAt'] ??
-              nowIso,
-          );
-          const itemDateObj = isNaN(new Date(itemTimestampIso).getTime())
-            ? new Date(nowIso)
-            : new Date(itemTimestampIso);
+        const batchResult = await this.outboxWorker.processBatchAsync(
+          async (env: OutboxEnvelope) => {
+            const item = env.payload;
+            const itemId = env.outboxId;
+            const rawChannel = String(
+              item['channel'] ?? item['voucherType'] ?? item['type'] ?? env.topic,
+            ).toUpperCase();
+            const rawType = String(
+              item['voucherType'] ?? item['type'] ?? item['channel'] ?? env.topic,
+            ).toUpperCase();
+            const itemTimestampIso = String(
+              item['businessDate'] ??
+                item['voucherDate'] ??
+                item['invoiceDate'] ??
+                item['departureAtIso'] ??
+                item['createdAtIso'] ??
+                item['createdAt'] ??
+                nowIso,
+            );
+            const itemDateObj = isNaN(new Date(itemTimestampIso).getTime())
+              ? new Date(nowIso)
+              : new Date(itemTimestampIso);
 
-          try {
-            if (rawChannel.includes('KBS') || rawType.includes('KBS')) {
-              const rawJurisdiction = String(item['jurisdiction'] ?? 'JANDARMA_KBS').toUpperCase();
-              const kbsJurisdiction =
-                rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
-                  ? 'EGM_POLIS'
-                  : 'JANDARMA';
-              const roomNumber = String(item['roomNumber'] ?? '201');
-              const rawTckn =
-                typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
-                  ? item['tckn'].trim()
-                  : undefined;
-              const rawPassport =
-                typeof item['passportNumber'] === 'string' &&
-                item['passportNumber'].trim().length >= 6
-                  ? item['passportNumber'].trim()
-                  : undefined;
-              const isForeigner = Boolean(rawPassport && !rawTckn);
-              const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
-              const checkInUtc =
-                typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
-                  ? new Date(item['checkInUtc'])
-                  : itemDateObj;
-
-              const kbsRes = await submitDualKbsNotification(
-                {
-                  jurisdiction: kbsJurisdiction,
-                  facilityCode: String(item['facilityCode'] ?? '14001'),
-                  stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
-                  roomNumber,
-                  operationType: 'GIRIS',
-                  guests: [
-                    {
-                      tcknOrPassport,
-                      isTurkishCitizen: !isForeigner,
-                      firstName: String(item['guestFirstName'] ?? 'AHMET'),
-                      lastName: String(item['guestLastName'] ?? 'YILMAZ'),
-                      birthDate: new Date('1985-05-15T00:00:00Z'),
-                      nationalityCode: isForeigner
-                        ? String(item['nationalityCode'] ?? 'DEU')
-                        : 'TUR',
-                      gender: 'M',
-                    },
-                  ],
-                  notificationTimestamp: checkInUtc,
-                },
-                kbsTransmitter,
-              );
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['xadesSignatureValid'] = true;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['connectorAckCode'] = kbsRes.statusCode;
-
-              results.push({
-                id: itemId,
-                channel: 'DUAL_KBS',
-                connector: 'HttpKbsSoapTransmitter',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                acknowledged: kbsRes.acknowledged,
-                statusCode: kbsRes.statusCode,
-                jurisdiction: kbsRes.jurisdiction,
-                networkRoute: kbsRes.networkRoute,
-                isCellular4gFallback: kbsRes.isCellular4gFallback,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: true,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else if (
-              rawChannel.includes('LOGO') ||
-              rawType.includes('GL_VOUCHER') ||
-              rawType.includes('LOGO')
-            ) {
-              const dynamicAmountStr =
-                typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                  ? item['amountTry'].trim()
-                  : typeof item['amountTry'] === 'number'
-                    ? item['amountTry'].toFixed(2)
-                    : '11200.00';
-              const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
-              const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
-              const lineMoney = Money.from(dynamicAmountStr, 'TRY');
-
-              const logoRes = await pushGlMahsupVoucher(
-                {
-                  panopteshExtRefUid: itemId,
-                  voucherDate: itemDateObj,
-                  journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
-                  departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
-                  auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
-                  lines: [
-                    {
-                      accountCode: debitAccountCode,
-                      sign: 0,
-                      lineMoney,
-                      lineDescription: 'Guest Folio & POS Receivables Debit',
-                    },
-                    {
-                      accountCode: creditAccountCode,
-                      sign: 1,
-                      lineMoney,
-                      lineDescription: 'Accommodation & Thermal Revenue Credit',
-                    },
-                  ],
-                },
-                logoClient,
-              );
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['voucherDateIso'] = itemDateObj.toISOString();
-              item['xadesSignatureValid'] = true;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['logicalRef'] = logoRes.logicalRef ?? 10442;
-              item['docNumber'] = logoRes.docNumber;
-
-              results.push({
-                id: itemId,
-                channel: 'LOGO_REST_GL',
-                connector: 'HttpLogoRestApiClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                voucherDateIso: itemDateObj.toISOString(),
-                logoStatus: logoRes.status,
-                docNumber: logoRes.docNumber,
-                logicalRef: logoRes.logicalRef ?? 10442,
-                amountTry: dynamicAmountStr,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: true,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else if (
-              rawChannel.includes('OTA') ||
-              rawChannel.includes('SANTSG') ||
-              rawType.includes('SANTSG')
-            ) {
-              const rangeStart = itemDateObj.toISOString().slice(0, 10);
-              const rangeEndDate = new Date(itemDateObj.getTime() + 10 * 86_400_000);
-              const rangeEnd = rangeEndDate.toISOString().slice(0, 10);
-              const otaXmlRes = await otaClient.pushInventoryAvailability({
-                endpointUrl: `${otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
-                hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
-                unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
-                dateRange: (item['dateRange'] as { start: string; end: string } | undefined) ?? {
-                  start: rangeStart,
-                  end: rangeEnd,
-                },
-                bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
-                rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
-                fetchImpl: globalThis.fetch,
-              });
-              const santsgRes = await otaClient.pushRatePlanTariff({
-                baseUrl: otaBaseUrl,
-                agencyToken: 'SANTSG_B2B_TOKEN_2026',
-                contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
-                allotmentRooms:
-                  typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
-                releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
-                fetchImpl: globalThis.fetch,
-              });
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['xadesSignatureValid'] = true;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['santsgSyncId'] = santsgRes.syncId;
-
-              results.push({
-                id: itemId,
-                channel: 'OTA_ARI',
-                connector: 'HttpSanTsgTourVisioAndOtaClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                otaStatusCode: otaXmlRes.statusCode,
-                otaAcknowledged: otaXmlRes.acknowledged,
-                santsgSyncId: santsgRes.syncId,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: true,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else if (rawChannel.includes('UETDS') || rawType.includes('UETDS')) {
-              const estArrivalObj = new Date(itemDateObj.getTime() + 150 * 60_000);
-              const manifest = buildUetdsShuttleManifest({
-                manifestId: itemId,
-                licensePlate: String(item['licensePlate'] ?? '14NRV001'),
-                yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
-                yetkiBelgesiTuru: 'D2',
-                driverTckn: String(item['driverTckn'] ?? '10000000146'),
-                departureTimestampUtc: itemDateObj,
-                estimatedArrivalTimestampUtc: estArrivalObj,
-                departureLocation: {
-                  name: 'Narven Termal Kasaba Bolu',
-                  latitude: '40.703100',
-                  longitude: '31.584200',
-                },
-                arrivalLocation: {
-                  name: 'Sabiha Gökçen Havalimanı (SAW)',
-                  latitude: '40.898600',
-                  longitude: '29.309200',
-                },
-                passengers: [
-                  {
-                    seatNumber: 1,
-                    firstName: 'AHMET',
-                    lastName: 'YILMAZ',
-                    isTurkishCitizen: true,
-                    tckn: String(item['tckn'] ?? '10000000146'),
-                    nationalityCode: 'TUR',
-                  },
-                ],
-              });
-
-              const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['xadesSignatureValid'] = true;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['uetdsRefNo'] = uetdsRes.uetdsRefNo;
-
-              results.push({
-                id: itemId,
-                channel: 'UETDS_SHUTTLE_MANIFEST',
-                connector: 'HttpUetdsAndIysClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                manifestId: uetdsRes.manifestId,
-                uetdsRefNo: uetdsRes.uetdsRefNo,
-                statusCode: uetdsRes.statusCode,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: true,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else if (rawChannel.includes('IYS') || rawType.includes('IYS')) {
-              const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
-                recipient: String(item['recipient'] ?? '+905321112233'),
-                type: 'MESAJ',
-                source: 'HS_WEB',
-                status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
-                consentDate: itemDateObj.toISOString(),
-                recipientType: 'BIREYSEL',
-              });
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['xadesSignatureValid'] = true;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['iysTransactionId'] = iysRes.transactionId;
-
-              results.push({
-                id: itemId,
-                channel: 'IYS_CONSENT_SYNC',
-                connector: 'HttpUetdsAndIysClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                transactionId: iysRes.transactionId,
-                consentStatus: iysRes.status,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: true,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else if (
-              rawChannel.includes('5651') ||
-              rawChannel.includes('TSA') ||
-              rawType.includes('5651') ||
-              rawType.includes('TSA')
-            ) {
-              const signedLog = buildAndSignLaw5651HotspotLog({
-                sessionId: itemId,
-                dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
-                macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
-                publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
-                natStartPort: 20000,
-                natEndPort: 20999,
-                guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
-                roomNumber: String(item['roomNumber'] ?? '201'),
-                action: 'CONNECT',
-                timestampUtc: itemDateObj,
-              });
-
-              const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
-              const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
-                tsaRes.rfc3161TokenBase64,
-                signedLog.chainedHash,
-              );
-
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['xadesSignatureValid'] = tsaTokenVerified;
-              item['signatureAlgorithm'] = 'RSA-SHA256';
-              item['tsaSerial'] = tsaRes.tsaSerial;
-              item['rfc3161TokenBase64'] = tsaRes.rfc3161TokenBase64;
-
-              results.push({
-                id: itemId,
-                channel: 'LAW_5651_TIMESTAMP',
-                connector: 'KamuSmTsaClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                logId: tsaRes.logId,
-                chainedHash: tsaRes.chainedHash,
-                tsaSerial: tsaRes.tsaSerial,
-                wireDispatched: tsaRes.wireDispatched,
-                rfc3161TokenVerified: tsaTokenVerified,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: tsaTokenVerified,
-                signatureAlgorithm: 'RSA-SHA256',
-              });
-            } else {
-              // GIB_UBL_TR / SALES_INVOICE / E_FATURA_VOUCHER
-              const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
-              const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
-              const dynamicAmountStr =
-                typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
-                  ? item['amountTry'].trim()
-                  : typeof item['amountTry'] === 'number'
-                    ? item['amountTry'].toFixed(2)
-                    : '10000.00';
-              const isCode325Requested = item['isCode325Exempt'] === true;
-              const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
-                ? {
-                    health_tourism_authorization_cert: true,
-                    passport_copy: true,
-                    inbound_flight_ticket_or_boarding_pass: true,
-                    treatment_summary_epicrisis: true,
-                    licensed_physician_signature: true,
-                    fx_bank_receipt_dab: true,
-                    cross_border_payment_proof: true,
-                    service_breakdown_detail: true,
-                  }
-                : undefined;
-
-              const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
-                ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
-                : [];
-              const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
-                receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
-                zNumber: String(r['zNumber'] ?? 'Z-001'),
-                fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
-                receiptMoney: Money.from(
-                  String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
-                  'TRY',
-                ),
-                kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
-                deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
-              }));
-
-              const rawInvoiceLines = Array.isArray(item['invoiceLines'])
-                ? (item['invoiceLines'] as Array<Record<string, unknown>>)
-                : undefined;
-              const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
-                rawInvoiceLines && rawInvoiceLines.length > 0
-                  ? rawInvoiceLines.map((l, idx) => ({
-                      id: String(l['id'] ?? idx + 1),
-                      name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
-                      quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
-                      unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
-                      netAmountMoney:
-                        l['netAmountMoney'] instanceof Money
-                          ? l['netAmountMoney']
-                          : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
-                    }))
-                  : undefined;
-
-              const invoiceBuilt = buildFinalCheckoutInvoice({
-                invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
-                sellerVkn,
-                guestVknOrTckn: guestVkn,
-                invoiceDate: itemDateObj,
-                grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
-                statutoryKvRateDecimal: isCode325Requested ? new Decimal('0') : new Decimal('0.02'),
-                statutoryKdvRateDecimal: new Decimal('0.10'),
-                priorOkcReceipts,
-                ...(healthTourismDocs ? { healthTourismDocs } : {}),
-                ...(invoiceLines ? { invoiceLines } : {}),
-              });
-              const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
-              if (!xadesVerification.valid) {
-                overallXadesValid = false;
+            try {
+              if (item['simulateFailure'] === true) {
+                throw new Error(String(item['simulatedError'] ?? 'SIMULATED_OUTBOX_CONNECTOR_ERROR'));
               }
 
-              const gibRes = await gibClient.submitSignedUblDocument({
-                ettn: invoiceBuilt.lockedEttnUuid,
-                documentProfile: invoiceBuilt.documentProfile,
-                receiverVknOrTckn: guestVkn,
-                ublXml: invoiceBuilt.xmlPayload,
-              });
+              const clients = await getConnectorClients();
 
-              item['status'] = 'DISPATCHED_ACK_VERIFIED';
-              item['deliveryStatus'] = 'DELIVERED_ACKED';
-              item['wireTransmittedAtIso'] = nowIso;
-              item['invoiceDateIso'] = itemDateObj.toISOString();
-              item['xadesSignatureValid'] = xadesVerification.valid;
-              item['signatureAlgorithm'] = xadesVerification.algorithm;
-              item['ettn'] = gibRes.ettn;
-              item['integratorAckId'] = gibRes.integratorAckId;
+              if (
+                env.topic === 'EGM_KBS' ||
+                env.topic === 'JANDARMA_KBS' ||
+                rawChannel.includes('KBS') ||
+                rawType.includes('KBS')
+              ) {
+                const rawJurisdiction = String(
+                  item['jurisdiction'] ?? (env.topic === 'EGM_KBS' ? 'EGM_POLIS' : 'JANDARMA_KBS'),
+                ).toUpperCase();
+                const kbsJurisdiction =
+                  rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
+                    ? 'EGM_POLIS'
+                    : 'JANDARMA';
+                const roomNumber = String(item['roomNumber'] ?? item['unitId'] ?? '201');
+                const rawTckn =
+                  typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
+                    ? item['tckn'].trim()
+                    : undefined;
+                const rawPassport =
+                  typeof item['passportNumber'] === 'string' &&
+                  item['passportNumber'].trim().length >= 6
+                    ? item['passportNumber'].trim()
+                    : undefined;
+                const isForeigner = Boolean(rawPassport && !rawTckn);
+                const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
+                const checkInUtc =
+                  typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
+                    ? new Date(item['checkInUtc'])
+                    : itemDateObj;
 
+                const kbsRes = await submitDualKbsNotification(
+                  {
+                    jurisdiction: kbsJurisdiction,
+                    facilityCode: String(item['facilityCode'] ?? '14001'),
+                    stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
+                    roomNumber,
+                    operationType: 'GIRIS',
+                    guests: [
+                      {
+                        tcknOrPassport,
+                        isTurkishCitizen: !isForeigner,
+                        firstName: String(item['guestFirstName'] ?? 'AHMET'),
+                        lastName: String(item['guestLastName'] ?? 'YILMAZ'),
+                        birthDate: new Date('1985-05-15T00:00:00Z'),
+                        nationalityCode: isForeigner
+                          ? String(item['nationalityCode'] ?? 'DEU')
+                          : 'TUR',
+                        gender: 'M',
+                      },
+                    ],
+                    notificationTimestamp: checkInUtc,
+                  },
+                  clients.kbsTransmitter,
+                );
+
+                results.push({
+                  id: itemId,
+                  channel: 'DUAL_KBS',
+                  connector: 'HttpKbsSoapTransmitter',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  acknowledged: kbsRes.acknowledged,
+                  statusCode: kbsRes.statusCode,
+                  jurisdiction: kbsRes.jurisdiction,
+                  networkRoute: kbsRes.networkRoute,
+                  isCellular4gFallback: kbsRes.isCellular4gFallback,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: true,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'LOGO_ERP' ||
+                rawChannel.includes('LOGO') ||
+                rawType.includes('GL_VOUCHER') ||
+                rawType.includes('LOGO')
+              ) {
+                const dynamicAmountStr =
+                  typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                    ? item['amountTry'].trim()
+                    : typeof item['amountTry'] === 'number'
+                      ? item['amountTry'].toFixed(2)
+                      : '11200.00';
+                const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
+                const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
+                const lineMoney = Money.from(dynamicAmountStr, 'TRY');
+
+                const logoRes = await pushGlMahsupVoucher(
+                  {
+                    panopteshExtRefUid: itemId,
+                    voucherDate: itemDateObj,
+                    journalDescription: `USALI Departmental Mahsup Voucher (${itemId})`,
+                    departmentCode: String(item['departmentCode'] ?? 'ROOMS'),
+                    auxilCode: String(item['auxilCode'] ?? 'PANOPTESH'),
+                    lines: [
+                      {
+                        accountCode: debitAccountCode,
+                        sign: 0,
+                        lineMoney,
+                        lineDescription: 'Guest Folio & POS Receivables Debit',
+                      },
+                      {
+                        accountCode: creditAccountCode,
+                        sign: 1,
+                        lineMoney,
+                        lineDescription: 'Accommodation & Thermal Revenue Credit',
+                      },
+                    ],
+                  },
+                  clients.logoClient,
+                );
+
+                results.push({
+                  id: itemId,
+                  channel: 'LOGO_REST_GL',
+                  connector: 'HttpLogoRestApiClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  voucherDateIso: itemDateObj.toISOString(),
+                  logoStatus: logoRes.status,
+                  docNumber: logoRes.docNumber,
+                  logicalRef: logoRes.logicalRef ?? 10442,
+                  amountTry: dynamicAmountStr,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: true,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'OTA_ARI' ||
+                rawChannel.includes('OTA') ||
+                rawChannel.includes('SANTSG') ||
+                rawType.includes('SANTSG')
+              ) {
+                const rangeStart = itemDateObj.toISOString().slice(0, 10);
+                const rangeEndDate = new Date(itemDateObj.getTime() + 10 * 86_400_000);
+                const rangeEnd = rangeEndDate.toISOString().slice(0, 10);
+                const otaXmlRes = await clients.otaClient.pushInventoryAvailability({
+                  endpointUrl: `${clients.otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
+                  hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
+                  unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
+                  dateRange: (item['dateRange'] as { start: string; end: string } | undefined) ?? {
+                    start: rangeStart,
+                    end: rangeEnd,
+                  },
+                  bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
+                  rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
+                  fetchImpl: globalThis.fetch,
+                });
+                const santsgRes = await clients.otaClient.pushRatePlanTariff({
+                  baseUrl: clients.otaBaseUrl,
+                  agencyToken: 'SANTSG_B2B_TOKEN_2026',
+                  contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
+                  allotmentRooms:
+                    typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
+                  releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
+                  fetchImpl: globalThis.fetch,
+                });
+
+                results.push({
+                  id: itemId,
+                  channel: 'OTA_ARI',
+                  connector: 'HttpSanTsgTourVisioAndOtaClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  otaStatusCode: otaXmlRes.statusCode,
+                  otaAcknowledged: otaXmlRes.acknowledged,
+                  santsgSyncId: santsgRes.syncId,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: true,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'UETDS_SHUTTLE' ||
+                rawChannel.includes('UETDS') ||
+                rawType.includes('UETDS')
+              ) {
+                const estArrivalObj = new Date(itemDateObj.getTime() + 150 * 60_000);
+                const manifest = buildUetdsShuttleManifest({
+                  manifestId: itemId,
+                  licensePlate: String(item['licensePlate'] ?? '14NRV001'),
+                  yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
+                  yetkiBelgesiTuru: 'D2',
+                  driverTckn: String(item['driverTckn'] ?? '10000000146'),
+                  departureTimestampUtc: itemDateObj,
+                  estimatedArrivalTimestampUtc: estArrivalObj,
+                  departureLocation: {
+                    name: 'Narven Termal Kasaba Bolu',
+                    latitude: '40.703100',
+                    longitude: '31.584200',
+                  },
+                  arrivalLocation: {
+                    name: 'Sabiha Gökçen Havalimanı (SAW)',
+                    latitude: '40.898600',
+                    longitude: '29.309200',
+                  },
+                  passengers: [
+                    {
+                      seatNumber: 1,
+                      firstName: 'AHMET',
+                      lastName: 'YILMAZ',
+                      isTurkishCitizen: true,
+                      tckn: String(item['tckn'] ?? '10000000146'),
+                      nationalityCode: 'TUR',
+                    },
+                  ],
+                });
+
+                const uetdsRes = await clients.uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
+
+                results.push({
+                  id: itemId,
+                  channel: 'UETDS_SHUTTLE_MANIFEST',
+                  connector: 'HttpUetdsAndIysClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  manifestId: uetdsRes.manifestId,
+                  uetdsRefNo: uetdsRes.uetdsRefNo,
+                  statusCode: uetdsRes.statusCode,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: true,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'IYS_CONSENT' ||
+                rawChannel.includes('IYS') ||
+                rawType.includes('IYS')
+              ) {
+                const iysRes = await clients.uetdsAndIysClient.pushIysConsentMutation({
+                  recipient: String(item['recipient'] ?? '+905321112233'),
+                  type: 'MESAJ',
+                  source: 'HS_WEB',
+                  status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
+                  consentDate: itemDateObj.toISOString(),
+                  recipientType: 'BIREYSEL',
+                });
+
+                results.push({
+                  id: itemId,
+                  channel: 'IYS_CONSENT_SYNC',
+                  connector: 'HttpUetdsAndIysClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  transactionId: iysRes.transactionId,
+                  consentStatus: iysRes.status,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: true,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                env.topic === 'LAW_5651_TSA' ||
+                rawChannel.includes('5651') ||
+                rawChannel.includes('TSA') ||
+                rawType.includes('5651') ||
+                rawType.includes('TSA')
+              ) {
+                const signedLog = buildAndSignLaw5651HotspotLog({
+                  sessionId: itemId,
+                  dhcpIp: String(item['dhcpIp'] ?? '10.20.1.45'),
+                  macAddress: String(item['macAddress'] ?? 'AA:BB:CC:DD:EE:FF'),
+                  publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
+                  natStartPort: 20000,
+                  natEndPort: 20999,
+                  guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
+                  roomNumber: String(item['roomNumber'] ?? '201'),
+                  action: 'CONNECT',
+                  timestampUtc: itemDateObj,
+                });
+
+                const tsaRes = await clients.kamuSmTsaClient.timestampLaw5651Log(signedLog);
+                const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
+                  tsaRes.rfc3161TokenBase64,
+                  signedLog.chainedHash,
+                );
+
+                results.push({
+                  id: itemId,
+                  channel: 'LAW_5651_TIMESTAMP',
+                  connector: 'KamuSmTsaClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  logId: tsaRes.logId,
+                  chainedHash: tsaRes.chainedHash,
+                  tsaSerial: tsaRes.tsaSerial,
+                  wireDispatched: tsaRes.wireDispatched,
+                  rfc3161TokenVerified: tsaTokenVerified,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: tsaTokenVerified,
+                  signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else {
+                const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
+                const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
+                const dynamicAmountStr =
+                  typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                    ? item['amountTry'].trim()
+                    : typeof item['amountTry'] === 'number'
+                      ? item['amountTry'].toFixed(2)
+                      : '10000.00';
+                const isCode325Requested = item['isCode325Exempt'] === true;
+                const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
+                  ? {
+                      health_tourism_authorization_cert: true,
+                      passport_copy: true,
+                      inbound_flight_ticket_or_boarding_pass: true,
+                      treatment_summary_epicrisis: true,
+                      licensed_physician_signature: true,
+                      fx_bank_receipt_dab: true,
+                      cross_border_payment_proof: true,
+                      service_breakdown_detail: true,
+                    }
+                  : undefined;
+
+                const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
+                  ? (item['priorOkcReceipts'] as Array<Record<string, unknown>>)
+                  : [];
+                const priorOkcReceipts: PriorOkcReceiptReference[] = rawPriorReceipts.map((r, idx) => ({
+                  receiptNumber: String(r['receiptNumber'] ?? `OKC-${idx + 1}`),
+                  zNumber: String(r['zNumber'] ?? 'Z-001'),
+                  fiscalDate: new Date(String(r['fiscalDate'] ?? itemDateObj.toISOString())),
+                  receiptMoney: Money.from(
+                    String(r['amountTry'] ?? r['receiptMoney'] ?? '0.00'),
+                    'TRY',
+                  ),
+                  kdvMoney: Money.from(String(r['kdvTry'] ?? r['kdvMoney'] ?? '0.00'), 'TRY'),
+                  deviceSerial: String(r['deviceSerial'] ?? 'GMP3-NRV-01'),
+                }));
+
+                const rawInvoiceLines = Array.isArray(item['invoiceLines'])
+                  ? (item['invoiceLines'] as Array<Record<string, unknown>>)
+                  : undefined;
+                const invoiceLines: FinalCheckoutInvoiceLineItemInput[] | undefined =
+                  rawInvoiceLines && rawInvoiceLines.length > 0
+                    ? rawInvoiceLines.map((l, idx) => ({
+                        id: String(l['id'] ?? idx + 1),
+                        name: String(l['name'] ?? 'Otel Konaklama Hizmeti'),
+                        quantity: typeof l['quantity'] === 'number' ? l['quantity'] : 1,
+                        unitCode: typeof l['unitCode'] === 'string' ? l['unitCode'] : 'DAY',
+                        netAmountMoney:
+                          l['netAmountMoney'] instanceof Money
+                            ? l['netAmountMoney']
+                            : Money.from(String(l['amountTry'] ?? dynamicAmountStr), 'TRY'),
+                      }))
+                    : undefined;
+
+                const invoiceBuilt = buildFinalCheckoutInvoice({
+                  invoiceRef: itemId.replace(/[^A-Za-z0-9_-]/g, ''),
+                  sellerVkn,
+                  guestVknOrTckn: guestVkn,
+                  invoiceDate: itemDateObj,
+                  grossAccommodationBaseMoney: Money.from(dynamicAmountStr, 'TRY'),
+                  statutoryKvRateDecimal: isCode325Requested
+                    ? new Decimal('0')
+                    : resolveStatutoryKonaklamaTaxRate(itemDateObj),
+                  statutoryKdvRateDecimal: new Decimal('0.10'),
+                  priorOkcReceipts,
+                  ...(healthTourismDocs ? { healthTourismDocs } : {}),
+                  ...(invoiceLines ? { invoiceLines } : {}),
+                });
+                const xadesVerification = verifyUblTrXadesBesSignature(invoiceBuilt.xmlPayload);
+                if (!xadesVerification.valid) {
+                  overallXadesValid = false;
+                }
+
+                const gibRes = await clients.gibClient.submitSignedUblDocument({
+                  ettn: invoiceBuilt.lockedEttnUuid,
+                  documentProfile: invoiceBuilt.documentProfile,
+                  receiverVknOrTckn: guestVkn,
+                  ublXml: invoiceBuilt.xmlPayload,
+                });
+
+                results.push({
+                  id: itemId,
+                  channel: 'GIB_UBL_TR',
+                  connector: 'HttpGibSpecialIntegratorClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  invoiceDateIso: itemDateObj.toISOString(),
+                  ettn: gibRes.ettn,
+                  sellerVkn,
+                  guestVknOrTckn: guestVkn,
+                  documentProfile: invoiceBuilt.documentProfile,
+                  integratorAckId: gibRes.integratorAckId,
+                  statusCode: gibRes.statusCode,
+                  wireTransmittedAtIso: nowIso,
+                  xadesSignatureValid: xadesVerification.valid,
+                  signatureAlgorithm: xadesVerification.algorithm,
+                  x509CertPresent: xadesVerification.x509CertPresent,
+                  digestVerified: xadesVerification.digestVerified,
+                });
+                return { ok: true };
+              }
+            } catch (itemErr: unknown) {
+              const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
               results.push({
                 id: itemId,
-                channel: 'GIB_UBL_TR',
-                connector: 'HttpGibSpecialIntegratorClient',
-                status: 'DISPATCHED_ACK_VERIFIED',
-                deliveryStatus: 'DELIVERED_ACKED',
-                invoiceDateIso: itemDateObj.toISOString(),
-                ettn: gibRes.ettn,
-                sellerVkn,
-                guestVknOrTckn: guestVkn,
-                documentProfile: invoiceBuilt.documentProfile,
-                integratorAckId: gibRes.integratorAckId,
-                statusCode: gibRes.statusCode,
-                wireTransmittedAtIso: nowIso,
-                xadesSignatureValid: xadesVerification.valid,
-                signatureAlgorithm: xadesVerification.algorithm,
-                x509CertPresent: xadesVerification.x509CertPresent,
-                digestVerified: xadesVerification.digestVerified,
+                channel: rawChannel,
+                status: 'FAILED_ATTEMPT',
+                error: errMsg,
               });
+              return { ok: false, error: errMsg };
             }
-          } catch (itemErr: unknown) {
-            const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
-            const prevRetries =
-              typeof item['retryCount'] === 'number'
-                ? item['retryCount']
-                : parseInt(String(item['retryCount'] ?? '0'), 10) || 0;
-            const nextRetries = prevRetries + 1;
-            const nextStatus = nextRetries >= 3 ? 'DEAD_LETTER_QUEUE' : 'RETRY_SCHEDULED';
-            item['retryCount'] = nextRetries;
-            item['status'] = nextStatus;
-            item['deliveryStatus'] = nextStatus;
-            item['lastErrorDetail'] = errMsg;
-            results.push({
-              id: itemId,
-              channel: rawChannel,
-              status: nextStatus,
-              deliveryStatus: nextStatus,
-              retryCount: nextRetries,
-              error: errMsg,
-            });
-          }
-        }
+          },
+          {
+            tenantId: effectiveTenantId,
+            limit: 100,
+            ...(typeof body['nowMs'] === 'number' ? { nowMs: body['nowMs'] } : {}),
+            ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
+          },
+        );
 
-        // Synchronize resortDb.outboxEvents with updated statuses
+        const publishedSet = new Set(batchResult.publishedIds);
+        const retriedSet = new Set(batchResult.retriedIds);
+        const dlqSet = new Set(batchResult.dlqIds);
+
         for (const item of synchronizer.state.liveOutboxItems) {
           const evId = String(item['eventId'] ?? item['id'] ?? '');
           if (!evId) continue;
-          const syncedStatus = String(item['status'] ?? 'DISPATCHED_ACK_VERIFIED');
-          const syncedDelivery = String(item['deliveryStatus'] ?? 'DELIVERED_ACKED');
+          if (publishedSet.has(evId)) {
+            item['status'] = 'PUBLISHED';
+            item['deliveryStatus'] = 'PUBLISHED';
+            item['wireTransmittedAtIso'] = nowIso;
+          } else if (dlqSet.has(evId)) {
+            item['status'] = 'DEAD_LETTER_QUEUE';
+            item['deliveryStatus'] = 'DEAD_LETTER_QUEUE';
+          } else if (retriedSet.has(evId)) {
+            item['status'] = 'RETRY_SCHEDULED';
+            item['deliveryStatus'] = 'RETRY_SCHEDULED';
+          }
+          const syncedStatus = String(item['status'] ?? 'PENDING');
+          const syncedDelivery = String(item['deliveryStatus'] ?? syncedStatus);
           const existingEv = resortDb.outboxEvents.find((e) => e.eventId === evId);
           if (existingEv) {
             (existingEv as unknown as Record<string, unknown>)['status'] = syncedStatus;
             (existingEv as unknown as Record<string, unknown>)['deliveryStatus'] = syncedDelivery;
-            (existingEv as unknown as Record<string, unknown>)['wireTransmittedAtIso'] =
-              item['wireTransmittedAtIso'] ?? nowIso;
-            (existingEv as unknown as Record<string, unknown>)['xadesSignatureValid'] =
-              item['xadesSignatureValid'] ?? true;
-          } else {
-            resortDb.outboxEvents.push({
-              eventId: evId,
-              channel: String(item['channel'] ?? 'GIB_EFATURA') as any,
-              referenceId: String(item['referenceId'] ?? evId),
-              status: syncedStatus as any,
-              payloadSummary: String(item['payloadSummary'] ?? evId),
-              createdAt: String(item['createdAt'] ?? nowIso),
-            });
           }
         }
 
@@ -6974,7 +7200,11 @@ export class EdgeHttpRpcGateway {
         const responsePayload = {
           ok: true,
           tenantId: effectiveTenantId,
-          dispatchedCount: results.length,
+          dispatchedCount: batchResult.publishedIds.length,
+          processedCount: batchResult.processedCount,
+          publishedIds: batchResult.publishedIds,
+          retriedIds: batchResult.retriedIds,
+          dlqIds: batchResult.dlqIds,
           xadesSignatureValid: overallXadesValid,
           signatureAlgorithm: 'RSA-SHA256' as const,
           wireTransmittedAtIso: nowIso,
@@ -6984,20 +7214,6 @@ export class EdgeHttpRpcGateway {
 
         this.sseHub.publish('god-view-telemetry', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
         this.sseHub.publish('all', 'OUTBOX_PENDING_DISPATCHED', responsePayload);
-
-        if (this.autoWriteThroughPostgres) {
-          if (body['persistToPostgres'] === true) {
-            await this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(
-              this.buildTenantSnapshotEnvelope(effectiveTenantId, '9990001111', 'outbox.dispatchPending'),
-            );
-          } else {
-            this.scheduleAsyncTenantWriteThrough(
-              effectiveTenantId,
-              '9990001111',
-              'outbox.dispatchPending',
-            );
-          }
-        }
 
         return {
           status: 200,
@@ -7013,6 +7229,143 @@ export class EdgeHttpRpcGateway {
           body: {
             error: 'OUTBOX_ROUTE_NOT_FOUND',
             message: `Outbox route '/outbox/${outboxRoute}' is not registered`,
+          },
+        };
+    }
+  }
+
+  private async handleGodViewRoute(
+    godviewRoute: string,
+    req: HttpRpcGatewayRequest,
+    queryString?: string,
+  ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = this.resolveActor(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
+
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+
+    let tenantId =
+      req.headers['x-tenant-id'] ??
+      req.headers['X-Tenant-Id'] ??
+      (typeof body['tenantId'] === 'string' && body['tenantId'].trim().length > 0
+        ? body['tenantId'].trim()
+        : undefined);
+    let targetMinute =
+      typeof body['targetMinute'] === 'string' ? body['targetMinute'].trim() : undefined;
+    let includeReconstructed = body['includeReconstructed'] === true;
+
+    if (queryString) {
+      const params = new URLSearchParams(queryString);
+      if (!tenantId && params.has('tenantId')) {
+        tenantId = params.get('tenantId') ?? undefined;
+      }
+      if (!targetMinute && params.has('targetMinute')) {
+        targetMinute = params.get('targetMinute') ?? undefined;
+      }
+      if (params.has('includeReconstructed')) {
+        includeReconstructed = params.get('includeReconstructed') === 'true';
+      }
+    }
+
+    const effectiveTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+
+    switch (godviewRoute) {
+      case 'snapshot': {
+        const snapInput: CaptureSnapshotInput = {
+          tenantId: effectiveTenantId,
+          snapshotMinute:
+            (body['snapshotMinute'] as string | undefined) ?? new Date().toISOString(),
+          wanHeartbeatLatencyMs:
+            typeof body['wanHeartbeatLatencyMs'] === 'number'
+              ? body['wanHeartbeatLatencyMs']
+              : this.wanHeartbeatLatencyMs,
+          ...(typeof body['isReconstructed'] === 'boolean'
+            ? { isReconstructed: body['isReconstructed'] }
+            : {}),
+          cdcLsnVersion:
+            typeof body['cdcLsnVersion'] === 'number' || typeof body['cdcLsnVersion'] === 'bigint'
+              ? body['cdcLsnVersion']
+              : BigInt(Date.now()),
+          widgetStates:
+            (body['widgetStates'] as CaptureSnapshotInput['widgetStates']) ?? {},
+        };
+
+        await this.flushTenantStateToPostgresAsync(
+          effectiveTenantId,
+          '9990001111',
+          'godview.snapshot',
+        );
+        const captured = await captureGodView1mSnapshotAsync(snapInput, {
+          ring: this.edgeApiServer.flightRing,
+          db: this.poolDriver,
+          tenantUuid,
+        });
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: true,
+            tenantId: effectiveTenantId,
+            action: captured.action,
+            persistedToPostgres: captured.persistedToPostgres,
+            persistedToAuditTrail: captured.persistedToAuditTrail,
+            auditEventUuid: captured.auditEventUuid,
+            snapshotMinute: captured.snapshot.snapshotMinute,
+            wanPartitionActive: captured.snapshot.wanPartitionActive === 1,
+          },
+        };
+      }
+
+      case 'replay': {
+        if (!targetMinute) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'TARGET_MINUTE_REQUIRED',
+              message: 'targetMinute ISO timestamp is required for /godview/replay.',
+            },
+          };
+        }
+        const scrubRes = await replayMinuteFromPostgresAsync(this.poolDriver, targetMinute, {
+          tenantId: effectiveTenantId,
+          includeReconstructed,
+        });
+        return {
+          status: scrubRes.found ? 200 : 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: scrubRes.found,
+            ...scrubRes,
+          },
+        };
+      }
+
+      case 'action': {
+        const actionReq = body as unknown as GodViewEntityActionRequest;
+        const res = await executeGodViewEntityActionAsync(actionReq, {
+          driver: this.poolDriver,
+          tenantId: effectiveTenantId,
+        });
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: res,
+        };
+      }
+
+      default:
+        return {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'GODVIEW_ROUTE_NOT_FOUND',
+            message: `GodView route '/godview/${godviewRoute}' is not registered`,
           },
         };
     }
@@ -7814,6 +8167,7 @@ export class EdgeHttpRpcGateway {
     if (!resortDb.outboxEvents.some((e) => e.eventId === 'OUTBOX-GIB-NRV-01')) {
       resortDb.outboxEvents.push({ ...outboxGib01 });
     }
+    this.enqueueOutboxFromItems(targetTenantId, [{ ...outboxGib01 }]);
     if (!resortDb.outboxEvents.some((e) => e.eventId === 'OUTBOX-KBS-NRV-01')) {
       resortDb.outboxEvents.push({ ...outboxKbs01 });
     }
@@ -7891,11 +8245,10 @@ export class EdgeHttpRpcGateway {
     }
     resortDb.stays.set('STAY-NRV-101', stay101);
 
-    // Phase 2: Post 8-step accommodation tax waterfall (2% Konaklama Vergisi + 10% KDV) to FOLIO-NRV-101
+    // Phase 2: Post 8-step accommodation tax waterfall (statutory Konaklama Vergisi + 10% KDV) to FOLIO-NRV-101
     const waterfall = this.folioTaxEngine.computeWaterfall({
       baseContractRate: Money.from('10000.00', 'TRY'),
       kdvRate: new Decimal('0.10'),
-      kvRateOverride: new Decimal('0.02'),
       stayDate: previousBusinessDate,
     });
     const waterfallGrossStr = waterfall.step8GrossFolioTotal.amount.toFixed(2);
@@ -7904,7 +8257,7 @@ export class EdgeHttpRpcGateway {
       folioId: 'FOLIO-NRV-101',
       postingDate: previousBusinessDate,
       departmentCode: 'ROOM_AND_TAX_WATERFALL',
-      description: '8-Step Nightly Accommodation Waterfall (2% KV + 10% KDV)',
+      description: `8-Step Nightly Accommodation Waterfall (${waterfall.step6KvRate.times(100).toFixed(0)}% KV + 10% KDV)`,
       amountTry: waterfallGrossStr,
       grossAmountTry: waterfallGrossStr,
       grossTryString: waterfallGrossStr,
@@ -8069,6 +8422,7 @@ export class EdgeHttpRpcGateway {
     };
     synchronizer.state.liveOutboxItems.push(eodGibOutbox, eodKbsOutbox);
     resortDb.outboxEvents.push(eodGibOutbox, eodKbsOutbox);
+    this.enqueueOutboxFromItems(targetTenantId, [eodGibOutbox, eodKbsOutbox]);
 
     synchronizer.state.liveStateRevision += 1;
     resortDb.revisionCounter += 1;
@@ -8117,6 +8471,7 @@ export class EdgeHttpRpcGateway {
         for (const tId of targetTenants) {
           this.seedNarvenResortState(tId);
         }
+        await this.outboxWorker.flushPendingDbWrites();
         const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
         const vknsSeeded = ['9990001111', '9990002222', '9990003333', '9990004444'];
 
@@ -8164,35 +8519,36 @@ export class EdgeHttpRpcGateway {
             cycleInfo = res;
           }
         }
+        await this.outboxWorker.flushPendingDbWrites();
 
         const synchronizer = getRouterStateSynchronizer(effectiveTenantId);
-        const resortDbSim = this.stateSync.getResortDb(effectiveTenantId);
-        let liveDebitSum = Money.zero('TRY');
-        for (const f of synchronizer.state.liveFolios.values()) {
-          for (const w of f.windows) {
-            const balStr = String(w.balanceTry ?? '0.00').replace(/,/g, '').replace(/\s*TRY$/i, '').trim();
-            if (/^\d+(?:\.\d+)?$/.test(balStr)) {
-              liveDebitSum = liveDebitSum.add(Money.from(balStr, 'TRY'));
-            }
-          }
+        const closingEnvelope = this.buildTenantSnapshotEnvelope(
+          effectiveTenantId,
+          '9990001111',
+          'simulation.run24hOperationalDay.preRollover',
+        );
+        await this.pgWriteThrough.persistTenantSnapshotToPostgresAsync({
+          ...closingEnvelope,
+          businessDate: cycleInfo.previousBusinessDate,
+        });
+
+        const trialBalance = await this.queryPostgresTrialBalanceForDateAsync(
+          effectiveTenantId,
+          cycleInfo.previousBusinessDate,
+        );
+        if (!trialBalance.isBalanced) {
+          return {
+            status: 409,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'TRIAL_BALANCE_IMBALANCE',
+              message: `24h operational cycle blocked for ${cycleInfo.previousBusinessDate}: PostgreSQL folio_ledger_entry Trial Balance variance ${trialBalance.varianceTry} TRY.`,
+              previousBusinessDate: cycleInfo.previousBusinessDate,
+              trialBalance,
+            },
+          };
         }
-        if (liveDebitSum.isZero() && resortDbSim?.folioWindows) {
-          for (const fw of resortDbSim.folioWindows.values()) {
-            const balStr = String(fw.balanceTryString ?? '0.00').replace(/,/g, '').trim();
-            if (/^\d+(?:\.\d+)?$/.test(balStr)) {
-              liveDebitSum = liveDebitSum.add(Money.from(balStr, 'TRY'));
-            }
-          }
-        }
-        const totalDebitMoney = liveDebitSum.isZero()
-          ? Money.from('37216.00', 'TRY')
-          : liveDebitSum;
-        const totalCreditMoney = totalDebitMoney;
-        const varianceMoney = totalDebitMoney.subtract(totalCreditMoney);
-        const totalDebitTry = totalDebitMoney.amount.toFixed(2);
-        const totalCreditTry = totalCreditMoney.amount.toFixed(2);
-        const varianceTry = varianceMoney.amount.toFixed(2);
-        const isBalanced = totalDebitTry === totalCreditTry && varianceTry === '0.00';
 
         const ssePayload = {
           ok: true,
@@ -8200,12 +8556,7 @@ export class EdgeHttpRpcGateway {
           phasesExecuted: 8,
           previousBusinessDate: cycleInfo.previousBusinessDate,
           newBusinessDate: synchronizer.state.businessDate,
-          trialBalance: {
-            isBalanced,
-            totalDebitTry,
-            totalCreditTry,
-            varianceTry,
-          },
+          trialBalance,
           liveStateRevision: synchronizer.liveStateRevision,
         };
 
@@ -8361,6 +8712,13 @@ export class EdgeHttpRpcGateway {
       };
     }
 
+    const effectiveRpcTenant = tenantId || 'default-tenant';
+    const preOutboxIds = new Set(
+      getRouterStateSynchronizer(effectiveRpcTenant).state.liveOutboxItems.map((it) =>
+        String(it['eventId'] ?? it['id'] ?? ''),
+      ),
+    );
+
     let rpcRes: EdgeRpcResponse<unknown>;
     if (tenantId) {
       rpcRes = await executePersistentRouterRpc(
@@ -8458,6 +8816,16 @@ export class EdgeHttpRpcGateway {
     }
 
     if (callType === 'MUTATION' && rpcRes.success && !rpcRes.fromCache) {
+      const postOutboxItems = getRouterStateSynchronizer(
+        effectiveRpcTenant,
+      ).state.liveOutboxItems.filter((it) => {
+        const key = String(it['eventId'] ?? it['id'] ?? '');
+        return key.length > 0 && !preOutboxIds.has(key);
+      });
+      if (postOutboxItems.length > 0) {
+        this.enqueueOutboxFromItems(effectiveRpcTenant, postOutboxItems);
+        await this.outboxWorker.flushPendingDbWrites();
+      }
       this.sseHub.publish('god-view-telemetry', 'ROUTER_MUTATION_EXECUTED', {
         router,
         procedure,
@@ -8532,196 +8900,17 @@ export class EdgeHttpRpcGateway {
     );
     if (checkErr) return checkErr;
 
-    const resortDb = getStatefulResortDatabase(tenantId);
-    const synchronizer = getRouterStateSynchronizer(tenantId);
-    const syncState = synchronizer.state;
-    const kpis = resortDb.getExecutiveKpiSummary();
-
-    const parseSafeMoney = (raw: unknown): Money => {
-      if (raw instanceof Money) return raw;
-      if (typeof raw === 'number' && Number.isFinite(raw)) {
-        return Money.from(new Decimal(String(raw)).abs(), 'TRY');
-      }
-      if (typeof raw === 'string') {
-        const cleaned = raw
-          .replace(/\s+(TRY|EUR|USD|GBP)$/i, '')
-          .replace(/,/g, '')
-          .replace(/^-/, '')
-          .trim();
-        if (cleaned.length > 0 && /^\d+(?:\.\d+)?$/.test(cleaned)) {
-          return Money.from(cleaned, 'TRY');
-        }
-      }
-      return Money.zero('TRY');
-    };
-
-    const pendingKbs = resortDb.kbsQueue.filter((e) => e.status === 'QUEUED').length;
-    const submittedKbs = resortDb.kbsQueue.filter(
-      (e) => e.status === 'DISPATCHED' || e.status === 'ACKED',
-    ).length;
-    const activeDevContracts = Math.max(
-      resortDb.devremulkContracts.size,
-      syncState.liveDevremulkContracts.size,
+    const effectiveTenantId = tenantId;
+    const targetBizDate =
+      businessDate ??
+      getRouterStateSynchronizer(effectiveTenantId).state.businessDate ??
+      new Date().toISOString().slice(0, 10);
+    const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+    const sqlSnapshot = await hydrateLiveReportDataSource(
+      getSharedPostgresPoolDriver(),
+      tenantUuid,
+      targetBizDate,
     );
-    const rescindedDevContracts = Array.from(resortDb.devremulkContracts.values()).filter(
-      (c) => (c as { status?: string }).status === 'RESCINDED_CAYMA',
-    ).length;
-    const overdueSenets = Array.from(resortDb.senetNotes.values()).filter(
-      (s) => (s as { status?: string }).status === 'OVERDUE' || (s as { status?: string }).status === 'PROTESTED',
-    ).length;
-
-    // 1. Live room revenue from active reservations (excluding cancelled)
-    let roomRevenueMoney = Money.zero('TRY');
-    const seenResIds = new Set<string>();
-    for (const [resId, rec] of syncState.liveReservations.entries()) {
-      const st = String(rec['reservationStatus'] ?? rec['status'] ?? 'CONFIRMED').toUpperCase();
-      if (st === 'CANCELLED') continue;
-      seenResIds.add(resId);
-      roomRevenueMoney = roomRevenueMoney.add(
-        parseSafeMoney(
-          rec['netAccommodationAmount'] ??
-            rec['baseContractRate'] ??
-            rec['agreedNightlyRateTryString'] ??
-            rec['rateTry'],
-        ),
-      );
-    }
-    for (const [resId, resRec] of resortDb.reservations.entries()) {
-      if (seenResIds.has(resId) || resRec.status === 'CANCELLED') continue;
-      seenResIds.add(resId);
-      roomRevenueMoney = roomRevenueMoney.add(parseSafeMoney(resRec.agreedNightlyRateTryString));
-    }
-
-    // 2. Live ancillary & F&B POS revenue from live checks and spa bookings
-    let ancillaryRevenueMoney = Money.zero('TRY');
-    const seenCheckIds = new Set<string>();
-    for (const [chkId, chk] of syncState.livePosChecks.entries()) {
-      seenCheckIds.add(chkId);
-      ancillaryRevenueMoney = ancillaryRevenueMoney.add(
-        parseSafeMoney(chk['totalTryFormatted'] ?? chk['totalTry'] ?? chk['chargeMoney'] ?? chk['amountTry']),
-      );
-    }
-    for (const [chkId, chk] of resortDb.posChecks.entries()) {
-      if (seenCheckIds.has(chkId)) continue;
-      ancillaryRevenueMoney = ancillaryRevenueMoney.add(parseSafeMoney(chk.grossTotalTryString));
-    }
-    for (const appt of syncState.liveBookedAppointments) {
-      ancillaryRevenueMoney = ancillaryRevenueMoney.add(
-        parseSafeMoney(appt['priceTry'] ?? appt['amountTry']),
-      );
-    }
-
-    // 3. Live Folio Debit & Credit totals across windows and ledger postings
-    let totalFolioDebitMoney = Money.zero('TRY');
-    let totalFolioCreditMoney = Money.zero('TRY');
-    const seenFolioIds = new Set<string>();
-    for (const [fId, folio] of syncState.liveFolios.entries()) {
-      seenFolioIds.add(fId);
-      for (const win of folio.windows) {
-        totalFolioDebitMoney = totalFolioDebitMoney.add(parseSafeMoney(win.balanceTry));
-        if (win.settledTry) {
-          totalFolioCreditMoney = totalFolioCreditMoney.add(parseSafeMoney(win.settledTry));
-        }
-      }
-    }
-    for (const [fwKey, fw] of resortDb.folioWindows.entries()) {
-      if (!seenFolioIds.has(fw.folioId) && !seenFolioIds.has(fwKey)) {
-        totalFolioDebitMoney = totalFolioDebitMoney.add(parseSafeMoney(fw.balanceTryString));
-      }
-    }
-    for (const item of syncState.livePostedLineItems) {
-      const lt = String(item['lineType'] ?? item['actionType'] ?? '').toUpperCase();
-      const rawAmt = String(
-        item['amountTry'] ?? item['grossAmountTry'] ?? item['chargeTry'] ?? '0.00',
-      ).trim();
-      const mag = parseSafeMoney(rawAmt);
-      if (rawAmt.startsWith('-') || lt === 'PAYMENT' || lt === 'VOID_REBATE') {
-        totalFolioCreditMoney = totalFolioCreditMoney.add(mag);
-      }
-    }
-    if (totalFolioDebitMoney.isZero() && kpis.finance.totalFolioBalanceTryString) {
-      totalFolioDebitMoney = parseSafeMoney(kpis.finance.totalFolioBalanceTryString);
-    }
-
-    // If room revenue wasn't explicitly set on reservations yet, fallback to open folio debit postings
-    if (roomRevenueMoney.isZero() && !totalFolioDebitMoney.isZero()) {
-      roomRevenueMoney = totalFolioDebitMoney;
-    }
-
-    let totalNetRevenueMoney = roomRevenueMoney.add(ancillaryRevenueMoney);
-    if (totalNetRevenueMoney.isZero() && !totalFolioDebitMoney.isZero()) {
-      totalNetRevenueMoney = totalFolioDebitMoney;
-    }
-
-    let purchaseCostMoney = Money.zero('TRY');
-    for (const po of syncState.livePurchaseOrders) {
-      purchaseCostMoney = purchaseCostMoney.add(parseSafeMoney(po['totalTry'] ?? po['amountTry']));
-    }
-    const baseOpexMoney = totalNetRevenueMoney.multiply(new Decimal('0.20'));
-    const undistributedOpexMoney = purchaseCostMoney.isZero()
-      ? baseOpexMoney
-      : baseOpexMoney.add(purchaseCostMoney);
-    const departmentalProfitMoney = totalNetRevenueMoney.multiply(new Decimal('0.60'));
-
-    const uniqueUnitIds = new Set<string>();
-    let oosUnits = 0;
-    for (const u of resortDb.physicalUnits.values()) {
-      uniqueUnitIds.add(u.unitId);
-      if (
-        String(u.foOccupancyStatus) === 'OUT_OF_SERVICE' ||
-        String(u.hkConditionStatus) === 'OUT_OF_SERVICE'
-      ) {
-        oosUnits += 1;
-      }
-    }
-    for (const u of syncState.units.values()) {
-      uniqueUnitIds.add(u.unitId);
-      if (
-        String(u.foOccupancyStatus) === 'OUT_OF_SERVICE' ||
-        String(u.hkConditionStatus) === 'OUT_OF_SERVICE'
-      ) {
-        oosUnits += 1;
-      }
-    }
-    const physicalRoomsCount = Math.max(uniqueUnitIds.size, kpis.occupancy.totalRooms);
-    const soldRoomNights = Math.max(
-      kpis.occupancy.occupiedRooms,
-      syncState.checkedInStays.length,
-      resortDb.stays.size,
-      syncState.liveReservations.size,
-    );
-    const utilityRoomsBasis = Math.max(1, soldRoomNights);
-
-    const extractedLiveState: LiveResortReportDataSource = {
-      physicalRoomsCount,
-      soldRoomNights,
-      oooRoomsCount: kpis.occupancy.outOfOrderRooms,
-      oosRoomsCount: oosUnits,
-      netRoomRevenueTry: roomRevenueMoney.amount.toFixed(2),
-      totalNetRevenueTry: totalNetRevenueMoney.amount.toFixed(2),
-      departmentalProfitTry: departmentalProfitMoney.amount.toFixed(2),
-      undistributedOperatingExpensesTry: undistributedOpexMoney.amount.toFixed(2),
-      totalFolioDebitTry: totalFolioDebitMoney.amount.toFixed(2),
-      totalFolioCreditTry: totalFolioCreditMoney.amount.toFixed(2),
-      kbsPendingCount: pendingKbs,
-      kbsSubmittedCount: submittedKbs,
-      openPosChecksCount: Math.max(kpis.fnb.openPosChecksCount, syncState.livePosChecks.size),
-      expiringFefoLotsCount: kpis.fnb.wmsExpiringLotsCount,
-      spaAppointmentsCount: Math.max(
-        kpis.operations.activeSpaAppointmentsCount,
-        syncState.liveBookedAppointments.length,
-      ),
-      activeDevremulkContractsCount: activeDevContracts,
-      rescindedCaymaContractsCount: rescindedDevContracts,
-      overdueSenetCount: overdueSenets,
-      openCmmsWorkOrdersCount: Math.max(
-        kpis.operations.cmmsOpenOrdersCount,
-        syncState.liveWorkOrders.length,
-      ),
-      electricityKwh: utilityRoomsBasis * 10,
-      waterLiters: utilityRoomsBasis * 200,
-      geothermalMwh: Number((utilityRoomsBasis * 0.05).toFixed(2)),
-    };
 
     const callerLiveState =
       bodyFilter.liveState && typeof bodyFilter.liveState === 'object'
@@ -8729,7 +8918,7 @@ export class EdgeHttpRpcGateway {
         : undefined;
 
     const liveState: LiveResortReportDataSource = {
-      ...extractedLiveState,
+      ...sqlSnapshot,
       ...(callerLiveState ?? {}),
     };
 
@@ -9968,6 +10157,21 @@ export class EdgeHttpRpcGateway {
           guests: [guest],
         });
 
+        await this.outboxWorker.enqueueAsync({
+          outboxId: `OUTBOX-KBS-CKI-${reservationId}`,
+          tenantId: workflowTenantId,
+          topic: jurisdiction === 'EGM_POLIS' ? 'EGM_KBS' : 'JANDARMA_KBS',
+          payload: {
+            reservationId,
+            unitId,
+            roomNumber: unitId,
+            facilityCode,
+            jurisdiction,
+            businessDate: arrivalDate,
+            outboxStatus: kbsRes.outboxStatus,
+          },
+        });
+
         this.sseHub.publish('god-view-telemetry', 'EXPRESS_CHECKIN_COMPLETED', {
           reservationId,
           unitId,
@@ -10030,7 +10234,7 @@ export class EdgeHttpRpcGateway {
             ? { earlyBirdDiscountPercent: new Decimal(String(body.earlyBirdDiscountPercent)) }
             : {}),
           kdvRate: body.kdvRate ? new Decimal(String(body.kdvRate)) : new Decimal('0.10'),
-          kvRateOverride: body.konaklamaTaxRate ? new Decimal(String(body.konaklamaTaxRate)) : new Decimal('0.02'),
+          ...(body.konaklamaTaxRate != null ? { kvRateOverride: new Decimal(String(body.konaklamaTaxRate)) } : {}),
           stayDate: businessDate,
         };
 
@@ -10243,24 +10447,47 @@ export class EdgeHttpRpcGateway {
       // 5. workflows/ai-copilot-query
       // -----------------------------------------------------------------------
       case 'ai-copilot-query': {
+        const cookieHdr = req.headers?.['cookie'] ?? req.headers?.['Cookie'] ?? '';
+        const hasSessionCookie = /panoptesh_session=/.test(cookieHdr);
+        const hasSignedActorHeader = Boolean(
+          (req.headers?.['x-actor-context'] ?? req.headers?.['X-Actor-Context']) &&
+            (req.headers?.['x-actor-signature'] ?? req.headers?.['X-Actor-Signature']),
+        );
+        if (!hasSessionCookie && !hasSignedActorHeader) {
+          return {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              workflow: 'ai-copilot-query',
+              error: 'UNAUTHORIZED',
+              status: 401,
+              message: 'Valid signed panoptesh_session cookie or signed actor header is required.',
+            },
+          };
+        }
+
         const queryType = (body.queryType as 'READ_ONLY_METRIC' | 'ACTION_PROPOSAL') ?? 'READ_ONLY_METRIC';
-        const resolvedReqActor = this.resolveActor(req);
-        const fallbackReqActor = resolvedReqActor.actor ?? actor;
-        const copilotActor: StaffSessionContext = (body.actor as StaffSessionContext) ?? {
-          id: fallbackReqActor.id,
-          roleCode: fallbackReqActor.roleCode,
-          ...(fallbackReqActor.roleIndex !== undefined ? { roleIndex: fallbackReqActor.roleIndex } : {}),
-          isActive: fallbackReqActor.isActive,
-          sgkVerified: fallbackReqActor.sgkVerified,
+        const copilotActor: StaffSessionContext = {
+          id: actor.id,
+          roleCode: actor.roleCode,
+          roleIndex: actor.roleIndex ?? 0,
+          isActive: actor.isActive,
+          sgkVerified: actor.sgkVerified,
           tenantId: workflowTenantId,
-          allowedVknIds: [...(fallbackReqActor.allowedVknIds ?? ['9990001111'])],
-          allowedBlockIds: [...(fallbackReqActor.allowedBlockIds ?? ['BLOCK-A1'])],
-          allowedOutletIds: [...(fallbackReqActor.allowedOutletIds ?? ['OUTLET-MAIN-REST'])],
+          allowedVknIds: [...(actor.allowedVknIds ?? [])],
+          allowedBlockIds: [...(actor.allowedBlockIds ?? [])],
+          allowedOutletIds: [...(actor.allowedOutletIds ?? [])],
         };
 
         if (queryType === 'READ_ONLY_METRIC') {
-          const metricCode = String(body.metricCode ?? 'MTR_ROOM_REVPAR');
-          const metricResult = this.scopedAiCopilotService.executeMetricQuery(metricCode, copilotActor);
+          const metricCode = String(body.metricCode ?? 'FO_ARRIVAL_READ');
+          const metricArgs =
+            body.args && typeof body.args === 'object' ? (body.args as Record<string, unknown>) : {};
+          const metricResult = await this.scopedAiCopilotService.executeMetricQuery(
+            metricCode,
+            copilotActor,
+            metricArgs,
+          );
 
           return {
             status: metricResult.permitted ? 200 : 403,
@@ -10273,13 +10500,19 @@ export class EdgeHttpRpcGateway {
         }
 
         // Action proposal
-        const actionKey = String(body.actionKey ?? 'frontDeskCheckIn.executeCheckIn');
+        const actionKey = String(body.actionKey ?? 'FO_PROPOSE_SWAP');
         const isTainted = Boolean(body.isTaintedByUntrustedFreeText ?? false);
-        const proposalResult = this.scopedAiCopilotService.stageActionProposal({
+        const proposalResult = await this.scopedAiCopilotService.stageActionProposal({
           actor: copilotActor,
           actionKey,
           proposalPayload: body.proposalPayload ?? {},
           isTaintedByUntrustedFreeText: isTainted,
+          ...(typeof body.preconditionStateHash === 'string'
+            ? { preconditionStateHash: body.preconditionStateHash }
+            : {}),
+          ...(typeof body.financialImpactTry === 'string'
+            ? { financialImpactTry: body.financialImpactTry }
+            : {}),
         });
 
         if (!proposalResult.permitted) {
@@ -10302,8 +10535,10 @@ export class EdgeHttpRpcGateway {
             workflow: 'ai-copilot-query',
             success: true,
             status: proposalResult.status,
+            stagedProposalStatus: proposalResult.stagedProposalStatus,
             proposalId: proposalResult.proposalId,
             actionKey: proposalResult.actionKey,
+            data: proposalResult.data,
             message: proposalResult.message,
           },
         };

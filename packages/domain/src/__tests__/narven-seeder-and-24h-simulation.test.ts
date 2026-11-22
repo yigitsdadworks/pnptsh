@@ -101,7 +101,8 @@ describe('Wave 38: Deterministic Narven Thermal Town Dataset Seeder & 24-Hour Op
     );
     expect(sim.phase2LockOffAndPricing.isSiblingRoom103Sellable).toBe(true);
     expect(sim.phase2LockOffAndPricing.netBaseMinor > 0n).toBe(true);
-    expect(sim.phase2LockOffAndPricing.konaklamaVergisi2PctMinor * 50n).toBe(
+    // Business date 2026-11-12 falls under Presidential Decree 11263 (1% KV = netBase / 100)
+    expect(sim.phase2LockOffAndPricing.konaklamaVergisi2PctMinor * 100n).toBe(
       sim.phase2LockOffAndPricing.netBaseMinor,
     );
     expect(sim.phase2LockOffAndPricing.kdv10PctMinor * 10n).toBe(
@@ -212,7 +213,38 @@ describe('Wave 38: Deterministic Narven Thermal Town Dataset Seeder & 24-Hour Op
     expect(entries.has('xl/workbook.xml')).toBe(true);
     expect(entries.has('xl/worksheets/sheet1.xml')).toBe(true);
 
-    const verification = Complete32ReportFamiliesEngine.verifyAll();
+    const allCodes = Array.from({ length: 30 }, (_, idx) => `RPT-${String(idx + 3).padStart(2, '0')}`);
+    const customRowsByReportCode = Object.fromEntries(
+      allCodes.map((code) => [code, [{ code, status: 'HYDRATED', businessDate: sim.businessDateAfterRoll }]]),
+    );
+    const verification = Complete32ReportFamiliesEngine.verifyAll({
+      physicalRoomsCount: 48,
+      oooRoomsCount: 2,
+      oosRoomsCount: 1,
+      soldRoomNights: 12,
+      netRoomRevenueTry: '60000.00',
+      totalNetRevenueTry: '95000.00',
+      departmentalProfitTry: '60800.00',
+      undistributedOperatingExpensesTry: '20900.00',
+      totalFolioDebitTry: sim.trialBalance.totalDebitTry,
+      totalFolioCreditTry: sim.trialBalance.totalCreditTry,
+      electricityKwh: 1480,
+      waterLiters: 32500,
+      geothermalMwh: 9.4,
+      historicalDailyRows: [
+        { dateIso: sim.businessDateBeforeRoll, availableRooms: 46, soldRooms: 12, netRoomRevenueTry: '60000.00', totalNetRevenueTry: '95000.00' },
+      ],
+      forecastHorizonRows: [
+        { horizonWindow: '+1..+30 Days (Short Term)', forecastAvailableRooms: 1380, otbRooms: 900, expectedRevenueTry: '4500000.00' },
+      ],
+      segmentMixRows: [
+        { segmentName: 'DIRECT_WEB', channelCategory: 'DIRECT', soldRoomNights: 12, netRevenueTry: '60000.00' },
+      ],
+      auditTrailRows: [
+        { eventId: 'AUD-1', actionType: 'NIGHT_AUDIT_SEAL', originalValueTry: '0.00 TRY', adjustedValueTry: '0.00 TRY', varianceTry: '0.00 TRY' },
+      ],
+      customRowsByReportCode,
+    });
     expect(verification.allValid).toBe(true);
     expect(verification.totalFamiliesVerified).toBe(32);
     expect(verification.totalViewsVerified).toBe(142);

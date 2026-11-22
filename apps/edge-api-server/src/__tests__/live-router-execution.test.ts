@@ -3,6 +3,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Money, type ActorContext } from '@panoptesh/kernel';
+import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 import {
   executeEdgeRpcCall,
   IdempotencyStore,
@@ -492,11 +493,11 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     });
     expect(profileRes.status).toBe(200);
 
-    // Wait for the 25ms debounce + async psql write-through to complete, then restore
+    // Wait for the 25ms debounce + async pool write-through to complete, then restore
     let restoredGuestName = '';
     for (let attempt = 0; attempt < 15; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 180));
-      const restoreRes = autoGateway.restoreTenantStateFromPostgres(autoTenantId);
+      const restoreRes = await autoGateway.restoreTenantStateFromPostgresAsync(autoTenantId);
       if (restoreRes.restored && restoreRes.snapshot) {
         const res901 = (restoreRes.snapshot.reservations as Array<Record<string, unknown>>).find(
           (r) => r['reservationId'] === 'RES-901',
@@ -723,9 +724,10 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(ltbBody.ok).toBe(true);
     expect(ltbBody.availableUnitCount).toBeGreaterThan(0);
     expect(ltbBody.quote.netMatrahTry).toBe('21825.00');
-    expect(ltbBody.quote.konaklamaTax2PctTry).toBe('436.50');
+    // checkInDate 2026-07-20 falls inside Presidential Decree 11263 (2026-05-01..2026-12-31) -> 1% KV
+    expect(ltbBody.quote.konaklamaTax2PctTry).toBe('218.25');
     expect(ltbBody.quote.kdv10PctTry).toBe('2182.50');
-    expect(ltbBody.quote.totalPayableTry).toBe('24444.00');
+    expect(ltbBody.quote.totalPayableTry).toBe('24225.75');
     expect(ltbBody.bookedReservationId).toBeTruthy();
 
     // 9e. Group Rooming List Import with 3 guests
@@ -785,18 +787,88 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
   // ===========================================================================
   it('10. Dispatches pending outbox items across KBS SOAP, GİB UBL-TR RSA-2048 XAdES-BES, Logo REST GL, and SanTSG OTA connectors and reports live hardware/PCI daemon readiness', async () => {
     const gateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+    const emptyOutboxTenantId = `outbox-empty-${Date.now()}`;
+    const liveOutboxTenantId = `outbox-live-${Date.now()}`;
+
+    // Empty PG outbox must dispatch 0 items cleanly (zero fake baseline auto-seeding)
+    const emptyOutboxRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/outbox/dispatch-pending',
+      headers: { 'x-tenant-id': emptyOutboxTenantId },
+      body: {},
+    });
+    expect(emptyOutboxRes.status).toBe(200);
+    const emptyOutboxBody = emptyOutboxRes.body as Record<string, any>;
+    expect(emptyOutboxBody.ok).toBe(true);
+    expect(emptyOutboxBody.dispatchedCount).toBe(0);
+    expect(emptyOutboxBody.processedCount).toBe(0);
+    expect(emptyOutboxBody.results).toEqual([]);
+
+    // Enqueue 4 real domain outbox events to PostgreSQL via TransactionalOutboxWorker
+    const enqueueSpecs = [
+      {
+        outboxId: `EV-KBS-${Date.now()}`,
+        topic: 'JANDARMA_KBS',
+        payload: {
+          channel: 'DUAL_KBS',
+          jurisdiction: 'JANDARMA_KBS',
+          referenceId: 'STAY-NRV-201',
+          roomNumber: '201',
+          tckn: '10000000146',
+        },
+      },
+      {
+        outboxId: `EV-GIB-${Date.now()}`,
+        topic: 'GIB_EFATURA',
+        payload: {
+          channel: 'GIB_UBL_TR',
+          sellerVkn: '9990001111',
+          guestVknOrTckn: '9990001111',
+          amountTry: '10000.00',
+          referenceId: 'FOLIO-NRV-101',
+        },
+      },
+      {
+        outboxId: `EV-LOGO-${Date.now()}`,
+        topic: 'LOGO_ERP',
+        payload: {
+          channel: 'LOGO_REST_GL',
+          sellerVkn: '9990001111',
+          amountTry: '11200.00',
+          referenceId: 'DOC-GL-NRV-01',
+        },
+      },
+      {
+        outboxId: `EV-OTA-${Date.now()}`,
+        topic: 'OTA_ARI',
+        payload: {
+          channel: 'OTA_ARI',
+          referenceId: 'CTR-ETS-2026',
+          rateAmountTry: '4850.00',
+        },
+      },
+    ];
+    for (const spec of enqueueSpecs) {
+      const enqRes = await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/enqueue',
+        headers: { 'x-tenant-id': liveOutboxTenantId },
+        body: spec,
+      });
+      expect(enqRes.status).toBe(200);
+    }
 
     const outboxRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/outbox/dispatch-pending',
-      headers: { 'x-tenant-id': tenantId },
+      headers: { 'x-tenant-id': liveOutboxTenantId },
       body: {},
     });
 
     expect(outboxRes.status).toBe(200);
     const outboxBody = outboxRes.body as Record<string, any>;
     expect(outboxBody.ok).toBe(true);
-    expect(outboxBody.dispatchedCount).toBeGreaterThanOrEqual(4);
+    expect(outboxBody.dispatchedCount).toBe(4);
     expect(outboxBody.xadesSignatureValid).toBe(true);
     expect(outboxBody.signatureAlgorithm).toBe('RSA-SHA256');
     expect(Array.isArray(outboxBody.results)).toBe(true);
@@ -807,9 +879,18 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(connectorsUsed.has('HttpLogoRestApiClient')).toBe(true);
     expect(connectorsUsed.has('HttpSanTsgTourVisioAndOtaClient')).toBe(true);
 
-    const state = getTenantRouterState(tenantId);
+    const statusRes = await gateway.handleRequest({
+      method: 'GET',
+      path: `/api/outbox/status?tenantId=${encodeURIComponent(liveOutboxTenantId)}`,
+      headers: { 'x-tenant-id': liveOutboxTenantId },
+    });
+    expect(statusRes.status).toBe(200);
+    const statusBody = statusRes.body as Record<string, any>;
+    expect(statusBody.outboxCount).toBe(4);
     expect(
-      state.liveOutboxItems.every((item) => item['status'] === 'DISPATCHED_ACK_VERIFIED'),
+      (statusBody.items as Array<Record<string, unknown>>).every(
+        (item) => item['delivery_status'] === 'PUBLISHED',
+      ),
     ).toBe(true);
 
     // Verify GET /api/hardware/daemon-status (including live socket probing when daemon URLs are configured)
@@ -1027,5 +1108,104 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const rptJson = JSON.stringify(rptBody.report);
     expect(rptJson).not.toContain('1850000.00');
     expect(rptJson).not.toContain('3100000.00');
+  });
+
+  // ===========================================================================
+  // 12. Spot 3D: PostgreSQL Trial Balance Guard Rejects Unbalanced EOD Rollover
+  // ===========================================================================
+  it('12. Blocks Night Audit EOD rollover with HTTP 409 TRIAL_BALANCE_IMBALANCE when PostgreSQL folio_ledger_entry has an unbalanced debit', async () => {
+    const imbalancedTenant = `tenant-tb-imbalance-${Date.now()}`;
+    const tenantUuid = toDeterministicUuid('tenant', imbalancedTenant);
+    const pool = getSharedPostgresPoolDriver();
+
+    const seedRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/simulation/seed-narven-resort',
+      headers: { 'x-tenant-id': imbalancedTenant },
+      body: { tenantId: imbalancedTenant },
+    });
+    expect(seedRes.status).toBe(200);
+
+    const flushRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/persistence/flush-to-postgres',
+      headers: { 'x-tenant-id': imbalancedTenant },
+      body: { tenantId: imbalancedTenant, vknId: '9990001111' },
+    });
+    expect(flushRes.status).toBe(200);
+
+    // Inject an unbalanced single-sided debit directly into public.folio_ledger_entry
+    await pool.withTenantTransaction(tenantUuid, async (client) => {
+      const winRes = await client.query<{ folio_window_id: string; seller_vkn_id: string }>(
+        `SELECT folio_window_id::text, seller_vkn_id::text
+         FROM public.folio_window
+         WHERE tenant_id = $1::uuid
+         LIMIT 1`,
+        [tenantUuid],
+      );
+      const win = winRes.rows[0];
+      expect(win).toBeDefined();
+
+      const unbalancedEntryId = toDeterministicUuid(`folio_entry:${tenantUuid}`, 'UNBALANCED-DR-777');
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, folio_window_id, seller_vkn_id,
+           business_date, entry_direction, trx_code, usali_schedule_code, logo_gl_account_code,
+           is_non_fiscal_passthrough, net_amount_try, kdv_rate_pct, kdv_amount_try,
+           konaklama_tax_rate_pct, konaklama_tax_amt_try, gross_amount_try,
+           fx_currency_code, fx_amount, tcmb_fx_rate, is_revenue, is_operating_expense
+         ) VALUES (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+           '2026-11-12'::date, 'D', 'ROOM_CHARGE', 'SCH_1_ROOMS', '600.01',
+           false, 700.00, 10.00, 70.00,
+           1.00, 7.00, 777.00,
+           'TRY', 777.00, 1.000000, true, false
+         )`,
+        [
+          unbalancedEntryId,
+          tenantUuid,
+          win!.folio_window_id,
+          win!.seller_vkn_id,
+        ],
+      );
+    });
+
+    const eodRes = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/night-audit-action',
+      headers: { 'x-tenant-id': imbalancedTenant },
+      body: {
+        tenantId: imbalancedTenant,
+        actionType: 'EXECUTE_EOD_ROLLOVER',
+        enforcePreFlightGate: false,
+      },
+    });
+    expect(eodRes.status).toBe(409);
+    const eodBody = eodRes.body as Record<string, unknown>;
+    expect(eodBody['error']).toBe('TRIAL_BALANCE_IMBALANCE');
+    expect(eodBody['isBalanced']).toBe(false);
+    expect(eodBody['varianceTry']).toBe('777.00');
+
+    await expect(
+      executeEdgeRpcCall(
+        {
+          router: 'nightAudit',
+          procedure: 'executeNightAuditRollover',
+          callType: 'MUTATION',
+          idempotencyKey: `idem_tb_imbalance_${Date.now()}`,
+          actor: testActor,
+          permissionKey: 'FIN_AUDIT_VERIFY',
+          scopeContext: { vknId: '9990001111' },
+          input: {
+            tenantId: imbalancedTenant,
+            businessDateToClose: '2026-11-12',
+            nextBusinessDate: '2026-11-13',
+          },
+        },
+        { idempotencyStore, auditLedger },
+      ),
+    ).rejects.toThrow();
+    // Note: tenant-tb-imbalance-* is intentionally timestamp-isolated and retained because
+    // public.audit_trail_events enforces strict WORM append-only triggers blocking parent DELETE cascades.
   });
 });

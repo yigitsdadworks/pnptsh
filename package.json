@@ -16,6 +16,7 @@
     "start:portal": "pnpm --filter @panoptesh/web-enterprise run start:portal",
     "start:cluster": "node scripts/start-alpha-cluster.mjs",
     "db:rebuild-test": "node scripts/rebuild-test-db.mjs --live",
+    "db:migrate": "node scripts/migrate-prod-db.mjs",
     "gate": "turbo run typecheck lint test"
   },
   "devDependencies": {

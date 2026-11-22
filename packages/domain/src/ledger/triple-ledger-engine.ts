@@ -3,6 +3,7 @@ import {
   Money,
   allocateKurusWaterfall,
   canonicalizeJson,
+  resolveStatutoryKonaklamaTaxRate,
   SupportedCurrency,
 } from '@panoptesh/kernel';
 import { assertValidTransition, NightAuditStage } from '@panoptesh/contracts';
@@ -588,6 +589,7 @@ export function decomposePackageNightlyPosting(
   packageCode: HospitalityPackageCode,
   packagePriceGross: Money,
   kvRateOverride?: Decimal | number,
+  stayDate: string | Date = '2026-11-12',
 ): PackageDecompositionResult {
   const configs = PACKAGE_WEIGHTS[packageCode];
   const weights = configs.map((c) => new Decimal(c.weight));
@@ -595,7 +597,8 @@ export function decomposePackageNightlyPosting(
   // Split gross package amount across components with exact zero-residual Hamilton-Hare waterfall
   const allocatedGrosses = allocateKurusWaterfall(packagePriceGross, weights);
 
-  const kvRate = kvRateOverride != null ? new Decimal(kvRateOverride) : new Decimal('0.01'); // Statutory default 1%
+  const kvRate =
+    kvRateOverride != null ? new Decimal(kvRateOverride) : resolveStatutoryKonaklamaTaxRate(stayDate);
 
   const components: PackageComponentSplit[] = [];
   let totalNet = Money.zero(packagePriceGross.currency);
@@ -833,6 +836,7 @@ export interface NightAuditInHouseStayInput {
   readonly packageCode: HospitalityPackageCode;
   readonly nightlyPackageGross: Money;
   readonly kvRateOverride?: Decimal | number | undefined;
+  readonly stayDate?: string | Date | undefined;
   readonly consumedByComponent?: ReadonlyMap<string, Money> | undefined;
   readonly breakagePolicy?: 'DAILY_USE_OR_LOSE' | 'STAY_ROLLOVER' | undefined;
 }
@@ -934,6 +938,7 @@ export function runNightAuditPipeline(input: NightAuditPipelineInput): NightAudi
             stay.packageCode,
             stay.nightlyPackageGross,
             stay.kvRateOverride,
+            stay.stayDate ?? businessDateToClose,
           );
           decomposedStays.push(decomp);
           postedPackageGross = postedPackageGross.add(decomp.totalGrossPackageMoney);

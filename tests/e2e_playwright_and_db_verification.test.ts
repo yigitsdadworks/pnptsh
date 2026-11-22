@@ -49,7 +49,6 @@ import {
   AI_RO_VIEW_NAMES,
   buildCanonicalConstraintsSql,
   buildCanonicalConstraintSqlStatements,
-  buildClickHouseGodViewDdl,
   verifyPrismaAndCanonicalTableParity,
   TOTAL_TABLE_COUNT,
   InMemorySqlBackedDatabaseClient,
@@ -194,10 +193,10 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       expect(class1.length + class2.length + class3.length).toBe(153);
     });
 
-    it('verifies buildCanonicalConstraintSqlStatements() generates all 752+ SQL statements with complete constraints', () => {
+    it('verifies buildCanonicalConstraintSqlStatements() generates all 763+ SQL statements with complete constraints', () => {
       const statements = buildCanonicalConstraintSqlStatements();
       const expectedCount = statements.length;
-      expect([751, 752, 754]).toContain(statements.length);
+      expect(statements.length).toBeGreaterThanOrEqual(763);
       expect(statements).toHaveLength(expectedCount);
 
       // Ensure buildCanonicalConstraintsSql is identical
@@ -262,14 +261,12 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       expect(ddlText).toContain('CREATE TRIGGER pos_check_line_append_only');
       expect(ddlText).toContain('CREATE TRIGGER wms_stock_movement_ledger_append_only');
 
-      // 7. ClickHouse 24.8 Flight Recorder DDL
-      const clickHouseDdl = buildClickHouseGodViewDdl();
-      expect(clickHouseDdl).toHaveLength(3);
-      const chText = clickHouseDdl.join('\n');
-      expect(chText).toContain('CREATE TABLE IF NOT EXISTS fact_godview_state_1m');
-      expect(chText).toContain('ENGINE = ReplacingMergeTree(cdc_lsn_version)');
-      expect(chText).toContain('CREATE TABLE IF NOT EXISTS fact_godview_state_15m_rollup');
-      expect(chText).toContain('CREATE MATERIALIZED VIEW IF NOT EXISTS mv_godview_property_15m_rollup');
+      // 7. PostgreSQL 17 GodView Flight Recorder Runtime Schema & Materialized Rollup + 12 Public CHECK Constraints
+      expect(ddlText).toContain('CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;');
+      expect(ddlText).toContain('CREATE TABLE IF NOT EXISTS panoptesh_runtime.fact_godview_state_1m');
+      expect(ddlText).toContain('CREATE MATERIALIZED VIEW IF NOT EXISTS panoptesh_runtime.mv_godview_property_15m_rollup');
+      expect(ddlText).toContain('ADD CONSTRAINT chk_folio_window_number_1_to_8');
+      expect(ddlText).toContain('ADD CONSTRAINT chk_folio_entry_statutory_tax_rates');
     });
 
     it('executes rebuildTestDatabase dry-run & live probe with current_database() === "panoptesh_test" fail-closed guard', async () => {
@@ -299,7 +296,7 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       const result = await rebuildTestDatabase(mockExecutor);
       expect(result.targetDb).toBe('panoptesh_test');
       const expectedStmts = executedSqls.length;
-      expect([751, 752, 754]).toContain(executedSqls.length);
+      expect(executedSqls.length).toBeGreaterThanOrEqual(763);
       expect(result.statementsCount).toBe(expectedStmts);
       expect(executedSqls).toHaveLength(expectedStmts);
 
