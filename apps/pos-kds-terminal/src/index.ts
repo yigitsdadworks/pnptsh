@@ -28,11 +28,13 @@ import {
 } from '@panoptesh/kernel';
 import {
   Gmp3FiscalDispatcher,
+  type Gmp3DeviceTransport,
   type Gmp3ReceiptItem,
   type Gmp3ReceiptRequest,
   type Gmp3ReceiptResponse,
   type Gmp3TenderType,
 } from '@panoptesh/edge-lan-hardware-service';
+import { resolveEscrowHmacSecret } from '@panoptesh/station-usb-bridge';
 
 // ============================================================================
 // 1. TouchPosTerminalController (FNB-01 & FNB-03)
@@ -122,21 +124,37 @@ export interface PosCheckSettlementResult {
   readonly settledAtUtc: string;
 }
 
+export interface TouchPosControllerOptions {
+  readonly hmacSecret?: string | undefined;
+  readonly gmp3Host?: string | undefined;
+  readonly gmp3Port?: number | undefined;
+  readonly gmp3Transport?: Gmp3DeviceTransport | undefined;
+}
+
 export class TouchPosTerminalController {
   private readonly terminalId: string;
   private readonly gmp3Dispatcher: Gmp3FiscalDispatcher;
-  private readonly masterHmacKey: Buffer;
+  private readonly explicitHmacSecret: string | undefined;
   private waiterRegistry: Map<string, { employeeId: string; name: string; pinHash: string; pinSalt: string }> = new Map();
   private activeWaiterSession: { employeeId: string; name: string; authenticatedAtUtc: string } | null = null;
 
   constructor(
     terminalId = 'POS-TER-FNB-01',
-    hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
+    secretOrOptions?: string | TouchPosControllerOptions | undefined,
   ) {
     this.terminalId = terminalId;
-    this.gmp3Dispatcher = new Gmp3FiscalDispatcher();
-    this.gmp3Dispatcher.registerTerminal(terminalId, '10.10.0.10', 4444);
-    this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
+    const opts: TouchPosControllerOptions =
+      typeof secretOrOptions === 'string'
+        ? { hmacSecret: secretOrOptions }
+        : (secretOrOptions ?? {});
+    this.explicitHmacSecret = opts.hmacSecret;
+    const gmp3Host = opts.gmp3Host ?? process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() ?? '10.10.0.10';
+    const envPort = process.env['PANOPTESH_GMP3_TCP_PORT']
+      ? Number.parseInt(process.env['PANOPTESH_GMP3_TCP_PORT'], 10)
+      : 0;
+    const gmp3Port = opts.gmp3Port ?? (envPort > 0 ? envPort : 4444);
+    this.gmp3Dispatcher = new Gmp3FiscalDispatcher({ transport: opts.gmp3Transport });
+    this.gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
   }
 
   registerWaiter(waiter: { badgeUid: string; employeeId: string; name: string; pin: string }): void {
@@ -410,8 +428,10 @@ export class TouchPosTerminalController {
   }
 
   private verifyOfflineEscrowSignature(payload: SignedOfflineEscrowPayload): boolean {
+    const resolvedSecret = resolveEscrowHmacSecret(this.explicitHmacSecret);
+    const masterHmacKey = crypto.createHash('sha256').update(resolvedSecret).digest();
     const dataToSign = `${payload.wristbandUid}|${payload.stayId}|${payload.offlinePocketCapKurus}|${payload.currency}|${payload.nonce}|${payload.expiresAtIso}`;
-    const expectedSig = crypto.createHmac('sha256', this.masterHmacKey).update(dataToSign).digest('hex');
+    const expectedSig = crypto.createHmac('sha256', masterHmacKey).update(dataToSign).digest('hex');
     try {
       return crypto.timingSafeEqual(Buffer.from(payload.signatureHex, 'hex'), Buffer.from(expectedSig, 'hex'));
     } catch {

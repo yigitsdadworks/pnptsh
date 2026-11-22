@@ -2,6 +2,12 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { Money, Decimal, RationalShare } from '@panoptesh/kernel';
 import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+  TEST_PCI_VAULT_KEK,
+} from '@panoptesh/kernel/testing';
+import { MockVposAcquirerServer } from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
+import {
   clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
 } from '@panoptesh/db';
@@ -628,14 +634,34 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
   describe('4. Wave 60 Real 5D Thermal Bath Solver & Official PDF 1.4 Statement Downloads', () => {
     let server: GuestOwnerSuperAppServer;
     let baseUrl: string;
+    let vposServer: MockVposAcquirerServer;
     let pciVaultHandle: PciTokenizationVaultDaemonHandle;
+    let cookieHeader: { Cookie: string };
+    let authJsonHeaders: Record<string, string>;
+    let pciServiceToken: string;
 
     beforeAll(async () => {
+      const authEnv = ensureTestAuthEnvironment();
+      pciServiceToken = authEnv.pciServiceToken;
+      const gmCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+      cookieHeader = { Cookie: gmCookie };
+      authJsonHeaders = { 'Content-Type': 'application/json', Cookie: gmCookie };
+
       await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-tenant');
-      pciVaultHandle = await startPciTokenizationVaultDaemon({ host: '127.0.0.1', port: 0 });
+      vposServer = new MockVposAcquirerServer();
+      const vposUrl = await vposServer.start('127.0.0.1', 0);
+      pciVaultHandle = await startPciTokenizationVaultDaemon({
+        host: '127.0.0.1',
+        port: 0,
+        masterKek: TEST_PCI_VAULT_KEK,
+        serviceAuthToken: pciServiceToken,
+        vposConfig: { gatewayUrl: vposUrl },
+        disableDiskStore: true,
+      });
       server = createGuestOwnerSuperAppServer({
         tenantId: 'wave60-tenant',
-        hardwareDaemons: { pciVaultUrl: pciVaultHandle.url },
+        sessionHmacSecret: authEnv.sessionHmacSecret,
+        hardwareDaemons: { pciVaultUrl: pciVaultHandle.url, pciServiceToken },
       });
       await new Promise<void>((resolvePromise) => {
         server.listen(0, '127.0.0.1', () => {
@@ -651,6 +677,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
         server.close((err) => (err ? reject(err) : resolvePromise()));
       });
       await pciVaultHandle.stop();
+      await vposServer.stop();
       await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-tenant');
     });
 
@@ -662,7 +689,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
     it('POST /api/superapp/book-thermal-bath books a thermal family bath slot, validates 25m turnaround & geothermal header concurrency, charges the guest folio in exact Money arithmetic, and rejects duplicate overlapping bookings of the same (bathSuiteId, slotWindow) with HTTP 409', async () => {
       const res1 = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=wave60-tenant`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           bathSuiteId: 'SLOT-BATH-10',
           suiteName: 'Sultan Aile Banyosu #1',
@@ -702,7 +729,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       // Duplicate overlapping booking of the same (bathSuiteId, slotWindow) must be rejected with HTTP 409
       const resDup = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=wave60-tenant`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           bathSuiteId: 'SLOT-BATH-10',
           suiteName: 'Sultan Aile Banyosu #1',
@@ -727,7 +754,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(dupJson.slotWindow).toBe('10:00 - 11:30');
 
       // Verify bridge telemetry emitted SUPERAPP_THERMAL_BATH_BOOKED
-      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`);
+      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`, { headers: cookieHeader });
       const bridgeJson = (await bridgeRes.json()) as {
         events: Array<{ eventType: string; payload: Record<string, unknown> }>;
       };
@@ -737,6 +764,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
     it('GET /api/superapp/documents/pdf?type=GIDER_PUSULASI_041 returns HTTP 200 with content-type: application/pdf and valid %PDF-1.4 binary bytes with /Differences Turkish glyph encoding', async () => {
       const pdfRes = await fetch(
         `${baseUrl}/api/superapp/documents/pdf?type=GIDER_PUSULASI_041&tenantId=wave60-tenant`,
+        { headers: cookieHeader },
       );
       expect(pdfRes.status).toBe(200);
       expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
@@ -765,7 +793,9 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
 
     it('POST /api/superapp/express-checkout settles store.folioBalanceTry to 0.00 on the server, appends settlement credit line to store.folioItems, emits SUPERAPP_EXPRESS_CHECKOUT_COMPLETED, and subsequent GET / renders 0.00 TRY from server state', async () => {
       // Initial state check
-      const initialLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`);
+      const initialLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`, {
+        headers: cookieHeader,
+      });
       const initialLive = (await initialLiveRes.json()) as {
         folioBalanceTry: string;
         folioItems: Array<{ description: string; netAmountTry: string; amountTry?: string }>;
@@ -776,7 +806,10 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       // Tokenize card via PCI Vault and execute Express Checkout
       const tokRes = await fetch(`${pciVaultHandle.url}/api/pci/tokenize`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          'x-pci-service-token': pciServiceToken,
+        },
         body: JSON.stringify({
           pan: '4111111111111111',
           expiryMonth: 12,
@@ -790,7 +823,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
 
       const checkoutRes = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=wave60-tenant`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-NRV-ARRIVAL-01',
           roomNumber: 'Thermal Suite 402',
@@ -828,7 +861,9 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(checkoutJson.data.status).toBe('CHECKED_OUT_EXPRESS');
 
       // Verify live server state updated
-      const afterLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`);
+      const afterLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=wave60-tenant`, {
+        headers: cookieHeader,
+      });
       const afterLive = (await afterLiveRes.json()) as {
         folioBalanceTry: string;
         reservationStatus: string;
@@ -850,7 +885,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(getHtml).toContain('-4050.00 TRY');
 
       // Verify bridge event SUPERAPP_EXPRESS_CHECKOUT_COMPLETED emitted
-      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`);
+      const bridgeRes = await fetch(`${baseUrl}/api/bridge/events`, { headers: cookieHeader });
       const bridgeJson = (await bridgeRes.json()) as {
         events: Array<{ eventType: string; payload: Record<string, unknown> }>;
       };

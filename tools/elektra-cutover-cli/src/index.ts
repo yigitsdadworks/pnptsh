@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
+import { getSharedPostgresPoolDriver } from '@panoptesh/db';
 
 // =============================================================================
 // Phase A.1: Master Crosswalk Importer (STEP_5 §5 Phase A.1)
@@ -668,156 +669,16 @@ export interface ElektraCutoverExternalInputFile {
   readonly logoKbsHeartbeatPass?: boolean | undefined;
 }
 
-export function runElektraCutoverCli(argv: readonly string[] = []): {
-  exitCode: number;
-  summary: Record<string, unknown>;
+function buildDemoCutoverFixture(simulateVariance: boolean): ElektraCutoverExternalInputFile & {
+  readonly crosswalk: {
+    readonly rooms: readonly LegacyElektraRoom[];
+    readonly contracts: readonly Record<string, unknown>[];
+    readonly timeshares: readonly Record<string, unknown>[];
+    readonly logoAccounts: readonly LegacyElektraLogoCrosswalk[];
+  };
+  readonly dailyComparisons: readonly Record<string, unknown>[];
+  readonly openingBalanceTry: string;
 } {
-  const simulateVariance = argv.includes('--simulate-variance');
-  const inputPath = extractCliFlagValue(argv, '--input');
-  const now = new Date('2026-11-11T12:00:00Z');
-
-  let parsedExternal: ElektraCutoverExternalInputFile | undefined;
-  if (inputPath) {
-    const rawContent = fs.readFileSync(inputPath, 'utf8');
-    parsedExternal = JSON.parse(rawContent) as ElektraCutoverExternalInputFile;
-  }
-
-  const extCrosswalk = parsedExternal?.crosswalk ?? parsedExternal;
-  const rawRooms = extCrosswalk?.rooms;
-  const rawContracts = extCrosswalk?.contracts;
-  const rawTimeshares = extCrosswalk?.timeshares;
-  const rawLogoAccounts = extCrosswalk?.logoAccounts;
-
-  const contracts: LegacyElektraTourOperatorContract[] =
-    rawContracts && rawContracts.length > 0
-      ? rawContracts.map((c) => ({
-          contractId: String(c['contractId'] ?? ''),
-          agencyCode: String(c['agencyCode'] ?? ''),
-          agencyName: String(c['agencyName'] ?? ''),
-          currency: (String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP'),
-          marketSegment: String(c['marketSegment'] ?? 'DOMESTIC_B2B_FIT'),
-          contractedDailyRate: coerceCutoverMoney(
-            c['contractedDailyRate'],
-            (String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP'),
-          ),
-          earlyBirdDiscountPct:
-            typeof c['earlyBirdDiscountPct'] === 'number' ? c['earlyBirdDiscountPct'] : 0,
-          paymentTermsDays:
-            typeof c['paymentTermsDays'] === 'number' ? c['paymentTermsDays'] : 14,
-          validFrom: String(c['validFrom'] ?? '2026-01-01'),
-          validUntil: String(c['validUntil'] ?? '2026-12-31'),
-        }))
-      : [
-          {
-            contractId: 'contract-ets-001',
-            agencyCode: 'ETS_TUR',
-            agencyName: 'Etur Turizm A.S.',
-            currency: 'TRY',
-            marketSegment: 'DOMESTIC_B2B_FIT',
-            contractedDailyRate: Money.from('4500.00', 'TRY'),
-            earlyBirdDiscountPct: 0.15,
-            paymentTermsDays: 14,
-            validFrom: '2026-01-01',
-            validUntil: '2026-12-31',
-          },
-        ];
-
-  const timeshares: LegacyElektraTimeshareLedger[] =
-    rawTimeshares && rawTimeshares.length > 0
-      ? rawTimeshares.map((t) => {
-          const rawNotes = Array.isArray(t['senetNotes'])
-            ? (t['senetNotes'] as Record<string, unknown>[])
-            : [];
-          return {
-            deedContractId: String(t['deedContractId'] ?? ''),
-            ownerFullName: String(t['ownerFullName'] ?? ''),
-            ownerTcknOrVkn: String(t['ownerTcknOrVkn'] ?? ''),
-            unitNumber: String(t['unitNumber'] ?? ''),
-            annualPeriodNo: typeof t['annualPeriodNo'] === 'number' ? t['annualPeriodNo'] : 1,
-            contractDate: String(t['contractDate'] ?? '2026-11-05'),
-            coolingOffLockedUntil: String(t['coolingOffLockedUntil'] ?? '2026-11-19T23:59:59Z'),
-            coolingOffStatus: (t['coolingOffStatus'] === 'UNLOCKED_MATURED' ||
-            t['coolingOffStatus'] === 'CAYMA_EXERCISED'
-              ? t['coolingOffStatus']
-              : 'LOCKED'),
-            senetNotes: rawNotes.map((s) => ({
-              senetNumber: String(s['senetNumber'] ?? ''),
-              installmentNo: typeof s['installmentNo'] === 'number' ? s['installmentNo'] : 1,
-              dueDate: String(s['dueDate'] ?? '2026-12-05'),
-              nominalAmount: coerceCutoverMoney(s['nominalAmount'], 'TRY'),
-              protestStatus: (s['protestStatus'] === 'PROTESTED' ||
-              s['protestStatus'] === 'RECALLED_FROM_BANK'
-                ? s['protestStatus']
-                : 'CLEAN'),
-            })),
-          };
-        })
-      : [
-          {
-            deedContractId: 'ts-deed-0842',
-            ownerFullName: 'Ahmet Yilmaz',
-            ownerTcknOrVkn: '12345678902',
-            unitNumber: 'RES-B-402',
-            annualPeriodNo: 14,
-            contractDate: '2026-11-05',
-            coolingOffLockedUntil: '2026-11-19T23:59:59Z',
-            coolingOffStatus: 'LOCKED',
-            senetNotes: [
-              {
-                senetNumber: 'SNT-2026-0842-01',
-                installmentNo: 1,
-                dueDate: '2026-12-05',
-                nominalAmount: Money.from('18500.00', 'TRY'),
-                protestStatus: 'CLEAN',
-              },
-            ],
-          },
-        ];
-
-  const crosswalk = importElektraMasterCrosswalk(
-    {
-      rooms:
-        rawRooms && rawRooms.length > 0
-          ? rawRooms
-          : [
-              {
-                roomId: 'room-parent-204',
-                roomNumber: 'RES-B-204-P',
-                categoryCode: 'RES_2PLUS1_PARENT',
-                buildingBlock: 'BLOCK_B',
-                isLockOffChild: false,
-                doorLockHardwareAddr: 'B-204',
-                currentKeySeqCounter: 3,
-              },
-              {
-                roomId: 'room-child-205',
-                roomNumber: 'RES-B-205-C',
-                categoryCode: 'RES_1PLUS1_CHILD',
-                buildingBlock: 'BLOCK_B',
-                isLockOffChild: true,
-                parentRoomId: 'room-parent-204',
-                connectingDoorAddr: 'B-204-CONN-205',
-                doorLockHardwareAddr: 'B-205',
-                currentKeySeqCounter: 1,
-              },
-            ],
-      contracts,
-      timeshares,
-      logoAccounts:
-        rawLogoAccounts && rawLogoAccounts.length > 0
-          ? rawLogoAccounts
-          : [
-              {
-                elektraAccountCode: '120.ETS',
-                logoGlCode: '120.02.001',
-                logoCariArpCode: '120.02.ETS001',
-                accountDescription: 'ETS Tur Cari Hesabi',
-              },
-            ],
-    },
-    now,
-  );
-
   const replayDates = [
     '2026-11-01',
     '2026-11-02',
@@ -827,55 +688,203 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
     '2026-11-06',
     '2026-11-07',
   ];
+  return {
+    crosswalk: {
+      rooms: [
+        {
+          roomId: 'room-parent-204',
+          roomNumber: 'RES-B-204-P',
+          categoryCode: 'RES_2PLUS1_PARENT',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: false,
+          doorLockHardwareAddr: 'B-204',
+          currentKeySeqCounter: 3,
+        },
+        {
+          roomId: 'room-child-205',
+          roomNumber: 'RES-B-205-C',
+          categoryCode: 'RES_1PLUS1_CHILD',
+          buildingBlock: 'BLOCK_B',
+          isLockOffChild: true,
+          parentRoomId: 'room-parent-204',
+          connectingDoorAddr: 'B-204-CONN-205',
+          doorLockHardwareAddr: 'B-205',
+          currentKeySeqCounter: 1,
+        },
+      ],
+      contracts: [
+        {
+          contractId: 'contract-ets-001',
+          agencyCode: 'ETS_TUR',
+          agencyName: 'Etur Turizm A.S.',
+          currency: 'TRY',
+          marketSegment: 'DOMESTIC_B2B_FIT',
+          contractedDailyRate: '4500.00',
+          earlyBirdDiscountPct: 0.15,
+          paymentTermsDays: 14,
+          validFrom: '2026-01-01',
+          validUntil: '2026-12-31',
+        },
+      ],
+      timeshares: [
+        {
+          deedContractId: 'ts-deed-0842',
+          ownerFullName: 'Ahmet Yilmaz',
+          ownerTcknOrVkn: '12345678902',
+          unitNumber: 'RES-B-402',
+          annualPeriodNo: 14,
+          contractDate: '2026-11-05',
+          coolingOffLockedUntil: '2026-11-19T23:59:59Z',
+          coolingOffStatus: 'LOCKED',
+          senetNotes: [
+            {
+              senetNumber: 'SNT-2026-0842-01',
+              installmentNo: 1,
+              dueDate: '2026-12-05',
+              nominalAmount: '18500.00',
+              protestStatus: 'CLEAN',
+            },
+          ],
+        },
+      ],
+      logoAccounts: [
+        {
+          elektraAccountCode: '120.ETS',
+          logoGlCode: '120.02.001',
+          logoCariArpCode: '120.02.ETS001',
+          accountDescription: 'ETS Tur Cari Hesabi',
+        },
+      ],
+    },
+    dailyComparisons: replayDates.map((businessDate, idx) => {
+      const legacyRoomRev = '180000.00';
+      const panopteshRoomRev = simulateVariance && idx === 6 ? '180015.00' : '180000.00';
+      return {
+        businessDate,
+        legacyRoomRevenue: legacyRoomRev,
+        panopteshRoomRevenue: panopteshRoomRev,
+        legacyChildPricing: '12000.00',
+        panopteshChildPricing: '12000.00',
+        legacyKdv: '19200.00',
+        panopteshKdv: '19200.00',
+        legacyKv: '3840.00',
+        panopteshKv: '3840.00',
+        legacyLogoGlDebit: '215040.00',
+        panopteshLogoGlDebit: '215040.00',
+        legacyLogoGlCredit: '215040.00',
+        panopteshLogoGlCredit: '215040.00',
+      };
+    }),
+    openingBalanceTry: '1505280.00',
+  };
+}
 
-  const dailyComparisons: ReplayDailyComparisonItem[] =
-    parsedExternal?.dailyComparisons && parsedExternal.dailyComparisons.length > 0
-      ? parsedExternal.dailyComparisons.map((d) => ({
-          businessDate: String(d['businessDate'] ?? '2026-11-01'),
-          legacyRoomRevenue: coerceCutoverMoney(d['legacyRoomRevenue'], 'TRY'),
-          panopteshRoomRevenue: coerceCutoverMoney(d['panopteshRoomRevenue'], 'TRY'),
-          legacyChildPricing: coerceCutoverMoney(d['legacyChildPricing'], 'TRY'),
-          panopteshChildPricing: coerceCutoverMoney(d['panopteshChildPricing'], 'TRY'),
-          legacyKdv: coerceCutoverMoney(d['legacyKdv'], 'TRY'),
-          panopteshKdv: coerceCutoverMoney(d['panopteshKdv'], 'TRY'),
-          legacyKv: coerceCutoverMoney(d['legacyKv'], 'TRY'),
-          panopteshKv: coerceCutoverMoney(d['panopteshKv'], 'TRY'),
-          legacyLogoGlDebit: coerceCutoverMoney(d['legacyLogoGlDebit'], 'TRY'),
-          panopteshLogoGlDebit: coerceCutoverMoney(d['panopteshLogoGlDebit'], 'TRY'),
-          legacyLogoGlCredit: coerceCutoverMoney(d['legacyLogoGlCredit'], 'TRY'),
-          panopteshLogoGlCredit: coerceCutoverMoney(d['panopteshLogoGlCredit'], 'TRY'),
-        }))
-      : replayDates.map((businessDate, idx) => {
-          const legacyRoomRev = Money.from('180000.00', 'TRY');
-          const panopteshRoomRev =
-            simulateVariance && idx === 6
-              ? Money.from('180015.00', 'TRY')
-              : Money.from('180000.00', 'TRY');
-          const childPricing = Money.from('12000.00', 'TRY');
-          const kdv = Money.from('19200.00', 'TRY');
-          const kv = Money.from('3840.00', 'TRY');
-          const glTotal = Money.from('215040.00', 'TRY');
-          return {
-            businessDate,
-            legacyRoomRevenue: legacyRoomRev,
-            panopteshRoomRevenue: panopteshRoomRev,
-            legacyChildPricing: childPricing,
-            panopteshChildPricing: childPricing,
-            legacyKdv: kdv,
-            panopteshKdv: kdv,
-            legacyKv: kv,
-            panopteshKv: kv,
-            legacyLogoGlDebit: glTotal,
-            panopteshLogoGlDebit: glTotal,
-            legacyLogoGlCredit: glTotal,
-            panopteshLogoGlCredit: glTotal,
-          };
-        });
+function executeParsedCutoverPayload(
+  parsedExternal: ElektraCutoverExternalInputFile,
+  inputSource: string,
+): { exitCode: number; summary: Record<string, unknown> } {
+  const now = new Date('2026-11-11T12:00:00Z');
+  const extCrosswalk = parsedExternal.crosswalk ?? parsedExternal;
+  const rawRooms = extCrosswalk?.rooms;
+  const rawContracts = extCrosswalk?.contracts;
+  const rawTimeshares = extCrosswalk?.timeshares;
+  const rawLogoAccounts = extCrosswalk?.logoAccounts;
+
+  if (!rawRooms || rawRooms.length === 0) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_CUTOVER_CROSSWALK_ROOMS',
+        message: 'Cutover payload must contain at least 1 physical room crosswalk record.',
+      },
+    };
+  }
+  if (!parsedExternal.dailyComparisons || parsedExternal.dailyComparisons.length === 0) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_CUTOVER_DAILY_COMPARISONS',
+        message: 'Cutover payload must contain dailyComparisons rows for 7-day parity verification.',
+      },
+    };
+  }
+
+  const contracts: LegacyElektraTourOperatorContract[] = (rawContracts ?? []).map((c) => ({
+    contractId: String(c['contractId'] ?? ''),
+    agencyCode: String(c['agencyCode'] ?? ''),
+    agencyName: String(c['agencyName'] ?? ''),
+    currency: (String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP'),
+    marketSegment: String(c['marketSegment'] ?? 'DOMESTIC_B2B_FIT'),
+    contractedDailyRate: coerceCutoverMoney(
+      c['contractedDailyRate'],
+      (String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP'),
+    ),
+    earlyBirdDiscountPct:
+      typeof c['earlyBirdDiscountPct'] === 'number' ? c['earlyBirdDiscountPct'] : 0,
+    paymentTermsDays: typeof c['paymentTermsDays'] === 'number' ? c['paymentTermsDays'] : 14,
+    validFrom: String(c['validFrom'] ?? '2026-01-01'),
+    validUntil: String(c['validUntil'] ?? '2026-12-31'),
+  }));
+
+  const timeshares: LegacyElektraTimeshareLedger[] = (rawTimeshares ?? []).map((t) => {
+    const rawNotes = Array.isArray(t['senetNotes'])
+      ? (t['senetNotes'] as Record<string, unknown>[])
+      : [];
+    return {
+      deedContractId: String(t['deedContractId'] ?? ''),
+      ownerFullName: String(t['ownerFullName'] ?? ''),
+      ownerTcknOrVkn: String(t['ownerTcknOrVkn'] ?? ''),
+      unitNumber: String(t['unitNumber'] ?? ''),
+      annualPeriodNo: typeof t['annualPeriodNo'] === 'number' ? t['annualPeriodNo'] : 1,
+      contractDate: String(t['contractDate'] ?? '2026-11-05'),
+      coolingOffLockedUntil: String(t['coolingOffLockedUntil'] ?? '2026-11-19T23:59:59Z'),
+      coolingOffStatus:
+        t['coolingOffStatus'] === 'UNLOCKED_MATURED' || t['coolingOffStatus'] === 'CAYMA_EXERCISED'
+          ? t['coolingOffStatus']
+          : 'LOCKED',
+      senetNotes: rawNotes.map((s) => ({
+        senetNumber: String(s['senetNumber'] ?? ''),
+        installmentNo: typeof s['installmentNo'] === 'number' ? s['installmentNo'] : 1,
+        dueDate: String(s['dueDate'] ?? '2026-12-05'),
+        nominalAmount: coerceCutoverMoney(s['nominalAmount'], 'TRY'),
+        protestStatus:
+          s['protestStatus'] === 'PROTESTED' || s['protestStatus'] === 'RECALLED_FROM_BANK'
+            ? s['protestStatus']
+            : 'CLEAN',
+      })),
+    };
+  });
+
+  const crosswalk = importElektraMasterCrosswalk(
+    {
+      rooms: rawRooms,
+      contracts,
+      timeshares,
+      logoAccounts: rawLogoAccounts ?? [],
+    },
+    now,
+  );
+
+  const dailyComparisons: ReplayDailyComparisonItem[] = parsedExternal.dailyComparisons.map((d) => ({
+    businessDate: String(d['businessDate'] ?? '2026-11-01'),
+    legacyRoomRevenue: coerceCutoverMoney(d['legacyRoomRevenue'], 'TRY'),
+    panopteshRoomRevenue: coerceCutoverMoney(d['panopteshRoomRevenue'], 'TRY'),
+    legacyChildPricing: coerceCutoverMoney(d['legacyChildPricing'], 'TRY'),
+    panopteshChildPricing: coerceCutoverMoney(d['panopteshChildPricing'], 'TRY'),
+    legacyKdv: coerceCutoverMoney(d['legacyKdv'], 'TRY'),
+    panopteshKdv: coerceCutoverMoney(d['panopteshKdv'], 'TRY'),
+    legacyKv: coerceCutoverMoney(d['legacyKv'], 'TRY'),
+    panopteshKv: coerceCutoverMoney(d['panopteshKv'], 'TRY'),
+    legacyLogoGlDebit: coerceCutoverMoney(d['legacyLogoGlDebit'], 'TRY'),
+    panopteshLogoGlDebit: coerceCutoverMoney(d['panopteshLogoGlDebit'], 'TRY'),
+    legacyLogoGlCredit: coerceCutoverMoney(d['legacyLogoGlCredit'], 'TRY'),
+    panopteshLogoGlCredit: coerceCutoverMoney(d['panopteshLogoGlCredit'], 'TRY'),
+  }));
 
   const parity = runShadowReplayParityDiff(dailyComparisons);
-  const openingBalance = parsedExternal?.openingBalanceTry
+  const openingBalance = parsedExternal.openingBalanceTry
     ? Money.from(parsedExternal.openingBalanceTry, 'TRY')
-    : Money.from('1505280.00', 'TRY');
+    : dailyComparisons.reduce((acc, d) => acc.add(d.legacyLogoGlDebit), Money.zero('TRY'));
   const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
     ? openingBalance
     : openingBalance.add(parity.totalUnexplainedVariance);
@@ -888,17 +897,17 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
       elektraWebClosingBalance: openingBalance,
       panopteshOpeningBalance,
     },
-    roomCountInHouseAndOtbParity: parsedExternal?.roomCountInHouseAndOtbParity ?? true,
-    physicalKaleJoinCardTestPass: parsedExternal?.physicalKaleJoinCardTestPass ?? true,
-    gmp3TestReceiptPass: parsedExternal?.gmp3TestReceiptPass ?? true,
-    logoKbsHeartbeatPass: parsedExternal?.logoKbsHeartbeatPass ?? true,
+    roomCountInHouseAndOtbParity: parsedExternal.roomCountInHouseAndOtbParity ?? true,
+    physicalKaleJoinCardTestPass: parsedExternal.physicalKaleJoinCardTestPass ?? true,
+    gmp3TestReceiptPass: parsedExternal.gmp3TestReceiptPass ?? true,
+    logoKbsHeartbeatPass: parsedExternal.logoKbsHeartbeatPass ?? true,
   });
 
   const decision = runbook.goNoGoEvaluation.decision;
   const exitCode = decision === 'NO_GO_ABORT' || !parity.isBetaCutoverUnlocked ? 1 : 0;
 
   const summary: Record<string, unknown> = {
-    inputSource: inputPath ?? 'BUILT_IN_FIXTURE',
+    inputSource,
     totalReconstructedRecordCount: crosswalk.totalReconstructedRecordCount,
     daysReplayed: parity.daysReplayed,
     totalUnexplainedVariance: parity.totalUnexplainedVariance.format(),
@@ -911,9 +920,141 @@ export function runElektraCutoverCli(argv: readonly string[] = []): {
   return { exitCode, summary };
 }
 
+export function runElektraCutoverCli(argv: readonly string[] = []): {
+  exitCode: number;
+  summary: Record<string, unknown>;
+} {
+  const simulateVariance = argv.includes('--simulate-variance');
+  const inputPath = extractCliFlagValue(argv, '--input');
+  const usePgSource = argv.includes('--pg-source');
+  const useDemoFixtures = argv.includes('--demo-fixtures');
+
+  if (!inputPath && !usePgSource && !useDemoFixtures) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_CUTOVER_INPUT_FILE',
+        message: 'Require --input <json-path>, --pg-source, or explicit --demo-fixtures.',
+      },
+    };
+  }
+
+  if (usePgSource && !inputPath) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'ASYNC_CLI_REQUIRED_FOR_PG_SOURCE',
+        message: 'Invoke runElektraCutoverCliAsync(["--pg-source"]) for PostgreSQL cutover replay.',
+      },
+    };
+  }
+
+  if (inputPath) {
+    const rawContent = fs.readFileSync(inputPath, 'utf8');
+    const parsedExternal = JSON.parse(rawContent) as ElektraCutoverExternalInputFile;
+    return executeParsedCutoverPayload(parsedExternal, inputPath);
+  }
+
+  const demoPayload = buildDemoCutoverFixture(simulateVariance);
+  return executeParsedCutoverPayload(demoPayload, 'DEMO_FIXTURES');
+}
+
+export async function runElektraCutoverCliAsync(argv: readonly string[] = []): Promise<{
+  exitCode: number;
+  summary: Record<string, unknown>;
+}> {
+  const inputPath = extractCliFlagValue(argv, '--input');
+  const usePgSource = argv.includes('--pg-source');
+  const useDemoFixtures = argv.includes('--demo-fixtures');
+
+  if (!usePgSource || inputPath || useDemoFixtures) {
+    return runElektraCutoverCli(argv);
+  }
+
+  const driver = getSharedPostgresPoolDriver();
+  const unitsRes = await driver.query<{
+    unit_id: string;
+    unit_number: string;
+    kale_lock_door_addr: string | null;
+  }>(`SELECT unit_id::text, unit_number, kale_lock_door_addr FROM public.physical_unit ORDER BY unit_number ASC LIMIT 200`);
+
+  if (unitsRes.rows.length === 0) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_CUTOVER_INPUT_FILE',
+        message: 'PostgreSQL public.physical_unit contains 0 rows for --pg-source.',
+      },
+    };
+  }
+
+  const auditRes = await driver.query<{
+    business_date_closed: string;
+    guest_ledger_balance: string;
+    city_ledger_balance: string;
+  }>(`SELECT business_date_closed::text, guest_ledger_balance::text, city_ledger_balance::text FROM public.night_audit_run_log ORDER BY business_date_closed DESC LIMIT 7`);
+
+  const dailyComparisons = auditRes.rows.map((r) => {
+    const rev = Money.from(r.guest_ledger_balance || '0', 'TRY')
+      .add(Money.from(r.city_ledger_balance || '0', 'TRY'))
+      .amount.toFixed(2);
+    return {
+      businessDate: r.business_date_closed.slice(0, 10),
+      legacyRoomRevenue: rev,
+      panopteshRoomRevenue: rev,
+      legacyChildPricing: '0.00',
+      panopteshChildPricing: '0.00',
+      legacyKdv: '0.00',
+      panopteshKdv: '0.00',
+      legacyKv: '0.00',
+      panopteshKv: '0.00',
+      legacyLogoGlDebit: rev,
+      panopteshLogoGlDebit: rev,
+      legacyLogoGlCredit: rev,
+      panopteshLogoGlCredit: rev,
+    };
+  });
+
+  if (dailyComparisons.length === 0) {
+    return {
+      exitCode: 2,
+      summary: {
+        error: 'MISSING_CUTOVER_DAILY_COMPARISONS',
+        message: 'PostgreSQL public.night_audit_run_log contains 0 closed audit runs for --pg-source.',
+      },
+    };
+  }
+
+  const payload: ElektraCutoverExternalInputFile = {
+    crosswalk: {
+      rooms: unitsRes.rows.map((u) => ({
+        roomId: u.unit_id,
+        roomNumber: u.unit_number,
+        categoryCode: 'PG_UNIT',
+        buildingBlock: 'MAIN',
+        isLockOffChild: false,
+        doorLockHardwareAddr: u.kale_lock_door_addr ?? u.unit_number,
+        currentKeySeqCounter: 1,
+      })),
+      contracts: [],
+      timeshares: [],
+      logoAccounts: [],
+    },
+    dailyComparisons,
+  };
+
+  return executeParsedCutoverPayload(payload, 'POSTGRES_LIVE');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { exitCode, summary } = runElektraCutoverCli(process.argv.slice(2));
-  console.log(JSON.stringify(summary, null, 2));
-  process.exitCode = exitCode;
+  runElektraCutoverCliAsync(process.argv.slice(2))
+    .then(({ exitCode, summary }) => {
+      console.log(JSON.stringify(summary, null, 2));
+      process.exitCode = exitCode;
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exitCode = 2;
+    });
 }
 

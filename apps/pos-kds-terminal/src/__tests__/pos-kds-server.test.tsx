@@ -1,5 +1,10 @@
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+  TEST_STAFF_PINS,
+} from '@panoptesh/kernel/testing';
 import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
 import {
   createPosKdsTerminalServer,
@@ -10,13 +15,20 @@ import {
 describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fiscal Adisyon PDF', () => {
   let posServer: PosKdsTerminalServer;
   let posBaseUrl: string;
+  let cookieHeader: { Cookie: string };
+  let authJsonHeaders: Record<string, string>;
   const emittedBridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
 
   beforeAll(async () => {
+    const authEnv = ensureTestAuthEnvironment();
+    const sessionCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+    cookieHeader = { Cookie: sessionCookie };
+    authJsonHeaders = { 'Content-Type': 'application/json', Cookie: sessionCookie };
     await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-pos-test');
     resetLivePosKdsStore('wave60-pos-test');
     posServer = createPosKdsTerminalServer({
       tenantId: 'wave60-pos-test',
+      sessionHmacSecret: authEnv.sessionHmacSecret,
       onCrossAppMutation: (evt) => {
         emittedBridgeEvents.push({ eventType: evt.eventType, payload: evt.payload });
       },
@@ -53,7 +65,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
   it('splits 100.00 TRY 3-ways into 33.34, 33.33, 33.33 with zero kuruş residual via POST /api/pos/split-check', async () => {
     const res = await fetch(`${posBaseUrl}/api/pos/split-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-100-WATERFALL',
         splitMode: 'EQUAL_N_WAYS',
@@ -99,7 +111,9 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
   });
 
   it('streams binary Fiscal Adisyon PDF with %PDF-1.4 and WINANSI_TR_ISO8859_9_DIFFERENCES on GET /api/pos/adisyon-pdf', async () => {
-    const res = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-100-WATERFALL`);
+    const res = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-100-WATERFALL`, {
+      headers: cookieHeader,
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/pdf');
     expect(res.headers.get('x-panoptesh-pdf-encoding')).toBe('WINANSI_TR_ISO8859_9_DIFFERENCES');
@@ -112,7 +126,9 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     expect(text).toContain('xref\n0 7\n0000000000 65535 f \n');
     expect(text).toContain('startxref\n');
 
-    const chk101Res = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-101`);
+    const chk101Res = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-101`, {
+      headers: cookieHeader,
+    });
     expect(chk101Res.status).toBe(200);
     const chk101Pdf = await chk101Res.text();
     expect(chk101Pdf).toContain('xref\n0 7\n0000000000 65535 f \n');
@@ -120,16 +136,17 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     expect(chk101Pdf).toContain('%%EOF');
   });
 
-  it('enforces manager PIN on POST /api/pos/void-or-comp-item (401 on 0000, 200 exact Money deduction on 1234)', async () => {
+  it('enforces manager PIN on POST /api/pos/void-or-comp-item (401 on 0000, 200 exact Money deduction on registered supervisor PIN)', async () => {
     const unauthorizedRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-101',
         itemCode: 'PLU-101',
         itemName: 'Kıymalı Narven Pidesi',
         amountTry: '250.00',
         operation: 'MANAGER_VOID',
+        managerActorId: 'ACTOR-POS-CAPTAIN-01',
         managerPin: '0000',
         reasonCode: 'KITCHEN_MISFIRE',
         seatNumber: 2,
@@ -143,14 +160,15 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
 
     const authorizedRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-101',
         itemCode: 'PLU-101',
         itemName: 'Kıymalı Narven Pidesi',
         amountTry: '250.00',
         operation: 'VIP_COMP_TREAT',
-        managerPin: '1234',
+        managerActorId: 'ACTOR-POS-CAPTAIN-01',
+        managerPin: TEST_STAFF_PINS['ACTOR-POS-CAPTAIN-01']!,
         reasonCode: 'VIP_EXECUTIVE_COMP',
         seatNumber: 2,
         modifiers: ['Medium-Rare', 'Extra-Kaymak'],
@@ -190,7 +208,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     // 1. Append item with Seat 2 & modifiers to existing check CHK-102 (initial total 500.00 TRY, 1 item)
     const appendRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-102',
         tableCode: 'Table 08 (Garden)',
@@ -220,7 +238,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
     // 2. Law 4250 TAPDK Minor Guard: guestCompletedMonths < 216 ordering alcoholic beverage -> HTTP 422
     const minorAlcoholRes = await fetch(`${posBaseUrl}/api/pos/open-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-102',
         itemName: 'Yeni Rakı Ala 35cl (TAPDK 18+)',
@@ -240,7 +258,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
   it('merges live fired KDS tickets into data-testid="kds-tickets-grid" and records corridor timestamps on POST /api/kds/bump-ticket', async () => {
     const fireRes = await fetch(`${posBaseUrl}/api/pos/fire-course`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-101',
         ticketId: 'TKT-SPRINT06-909',
@@ -260,7 +278,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
 
     const bumpRes = await fetch(`${posBaseUrl}/api/kds/bump-ticket`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ ticketId: 'TKT-SPRINT06-909' }),
     });
     expect(bumpRes.status).toBe(200);

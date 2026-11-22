@@ -3,7 +3,12 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Money, type ActorContext } from '@panoptesh/kernel';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestGatewayHeaders,
+} from '@panoptesh/kernel/testing';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
+import { MockExternalWireClusterServer } from '../../../../tools/hil-hardware-simulators/src/index.js';
 import {
   executeEdgeRpcCall,
   IdempotencyStore,
@@ -39,11 +44,19 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
   const tenantId = 'tenant-wave55-live-01';
 
   beforeEach(() => {
+    ensureTestAuthEnvironment();
     resetAllLiveRouterState();
     idempotencyStore = new IdempotencyStore();
     auditLedger = new PartitionedAuditTrailLedger();
     gateway = new EdgeHttpRpcGateway();
   });
+
+  function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      ...mintSignedTestGatewayHeaders(testActor),
+      ...extra,
+    };
+  }
 
   async function callRpc(
     router: CanonicalDomainRouterKey,
@@ -255,7 +268,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const moveRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/tape-chart-move',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         reservationId: 'RES-901',
         targetUnitId: 'UNIT-PAR-100',
@@ -282,7 +295,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const conflictRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/tape-chart-move',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         reservationId: 'RES-902',
         targetUnitId: 'UNIT-CH-100A',
@@ -302,7 +315,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const oooConflictRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/tape-chart-move',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         reservationId: 'RES-902',
         targetUnitId: 'ROOM-2204',
@@ -325,7 +338,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const splitHttpRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/folio-split-transfer',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         folioId: 'FOL-001',
         sourceWindow: 1,
@@ -354,7 +367,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const profileHttpRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/guest-profile-update',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         reservationId: 'RES-901',
         guestName: 'Ali & Zeynep Kaya',
@@ -391,7 +404,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/folio-split-transfer',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         folioId: 'FOL-001',
         sourceWindow: 1,
@@ -407,7 +420,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
       {
         method: 'GET',
         path: '/documents/pdf-download?type=FOLIO_INVOICE&window=1&vkn=9990001111&id=FOL-001',
-        headers: { 'x-tenant-id': tenantId },
+        headers: authHeaders({ 'x-tenant-id': tenantId }),
       },
       {
         end: (chunk) => {
@@ -446,7 +459,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const ublPdfRes = await gateway.handleRequest({
       method: 'GET',
       path: '/documents/ubl-tr-invoice?format=pdf&window=1',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(ublPdfRes.status).toBe(200);
     expect(ublPdfRes.headers['content-type']).toBe('application/pdf');
@@ -456,7 +469,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const gpPdfRes = await gateway.handleRequest({
       method: 'GET',
       path: '/documents/gider-pusulasi-041?format=pdf&window=1',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(gpPdfRes.status).toBe(200);
     expect(gpPdfRes.headers['content-type']).toBe('application/pdf');
@@ -465,7 +478,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const caymaPdfRes = await gateway.handleRequest({
       method: 'GET',
       path: '/documents/devremulk-cayma-pack?format=pdf&window=1',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(caymaPdfRes.status).toBe(200);
     expect(caymaPdfRes.headers['content-type']).toBe('application/pdf');
@@ -484,7 +497,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const profileRes = await autoGateway.handleRequest({
       method: 'POST',
       path: '/api/pms/guest-profile-update',
-      headers: { 'x-tenant-id': autoTenantId },
+      headers: authHeaders({ 'x-tenant-id': autoTenantId }),
       body: {
         reservationId: 'RES-901',
         guestName: 'Prof. Dr. İrem Çelik (Auto Write-Through)',
@@ -657,7 +670,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const gridDefault = await gateway.handleRequest({
       method: 'GET',
       path: '/api/pms/tape-chart-grid?startDate=2026-07-14&days=10',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(gridDefault.status).toBe(200);
     const defaultBody = gridDefault.body as Record<string, any>;
@@ -681,7 +694,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const gridShifted = await gateway.handleRequest({
       method: 'GET',
       path: '/api/pms/tape-chart-grid?startDate=2026-07-16&days=10',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(gridShifted.status).toBe(200);
     const shiftedBody = gridShifted.body as Record<string, any>;
@@ -697,7 +710,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const gridAugust = await gateway.handleRequest({
       method: 'GET',
       path: '/api/pms/tape-chart-grid?startDate=2026-08-01&days=10',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(gridAugust.status).toBe(200);
     const augustBody = gridAugust.body as Record<string, any>;
@@ -708,7 +721,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const ltbRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/look-to-book-quote',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         checkInDate: '2026-07-20',
         checkOutDate: '2026-07-23',
@@ -734,7 +747,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const groupRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/group-rooming-import',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
       body: {
         groupCode: 'GRP-TUI-77',
         agencyName: 'TUI Türkiye MICE',
@@ -786,205 +799,270 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
   // 10. Wave 70-A: Live Transactional Outbox Connector Dispatcher & Hardware/PCI Daemon Status
   // ===========================================================================
   it('10. Dispatches pending outbox items across KBS SOAP, GİB UBL-TR RSA-2048 XAdES-BES, Logo REST GL, and SanTSG OTA connectors and reports live hardware/PCI daemon readiness', async () => {
-    const gateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
-    const emptyOutboxTenantId = `outbox-empty-${Date.now()}`;
-    const liveOutboxTenantId = `outbox-live-${Date.now()}`;
-
-    // Empty PG outbox must dispatch 0 items cleanly (zero fake baseline auto-seeding)
-    const emptyOutboxRes = await gateway.handleRequest({
-      method: 'POST',
-      path: '/api/outbox/dispatch-pending',
-      headers: { 'x-tenant-id': emptyOutboxTenantId },
-      body: {},
-    });
-    expect(emptyOutboxRes.status).toBe(200);
-    const emptyOutboxBody = emptyOutboxRes.body as Record<string, any>;
-    expect(emptyOutboxBody.ok).toBe(true);
-    expect(emptyOutboxBody.dispatchedCount).toBe(0);
-    expect(emptyOutboxBody.processedCount).toBe(0);
-    expect(emptyOutboxBody.results).toEqual([]);
-
-    // Enqueue 4 real domain outbox events to PostgreSQL via TransactionalOutboxWorker
-    const enqueueSpecs = [
-      {
-        outboxId: `EV-KBS-${Date.now()}`,
-        topic: 'JANDARMA_KBS',
-        payload: {
-          channel: 'DUAL_KBS',
-          jurisdiction: 'JANDARMA_KBS',
-          referenceId: 'STAY-NRV-201',
-          roomNumber: '201',
-          tckn: '10000000146',
-        },
-      },
-      {
-        outboxId: `EV-GIB-${Date.now()}`,
-        topic: 'GIB_EFATURA',
-        payload: {
-          channel: 'GIB_UBL_TR',
-          sellerVkn: '9990001111',
-          guestVknOrTckn: '9990001111',
-          amountTry: '10000.00',
-          referenceId: 'FOLIO-NRV-101',
-        },
-      },
-      {
-        outboxId: `EV-LOGO-${Date.now()}`,
-        topic: 'LOGO_ERP',
-        payload: {
-          channel: 'LOGO_REST_GL',
-          sellerVkn: '9990001111',
-          amountTry: '11200.00',
-          referenceId: 'DOC-GL-NRV-01',
-        },
-      },
-      {
-        outboxId: `EV-OTA-${Date.now()}`,
-        topic: 'OTA_ARI',
-        payload: {
-          channel: 'OTA_ARI',
-          referenceId: 'CTR-ETS-2026',
-          rateAmountTry: '4850.00',
-        },
-      },
-    ];
-    for (const spec of enqueueSpecs) {
-      const enqRes = await gateway.handleRequest({
-        method: 'POST',
-        path: '/api/outbox/enqueue',
-        headers: { 'x-tenant-id': liveOutboxTenantId },
-        body: spec,
-      });
-      expect(enqRes.status).toBe(200);
-    }
-
-    const outboxRes = await gateway.handleRequest({
-      method: 'POST',
-      path: '/api/outbox/dispatch-pending',
-      headers: { 'x-tenant-id': liveOutboxTenantId },
-      body: {},
-    });
-
-    expect(outboxRes.status).toBe(200);
-    const outboxBody = outboxRes.body as Record<string, any>;
-    expect(outboxBody.ok).toBe(true);
-    expect(outboxBody.dispatchedCount).toBe(4);
-    expect(outboxBody.xadesSignatureValid).toBe(true);
-    expect(outboxBody.signatureAlgorithm).toBe('RSA-SHA256');
-    expect(Array.isArray(outboxBody.results)).toBe(true);
-
-    const connectorsUsed = new Set(outboxBody.results.map((r: any) => r.connector));
-    expect(connectorsUsed.has('HttpKbsSoapTransmitter')).toBe(true);
-    expect(connectorsUsed.has('HttpGibSpecialIntegratorClient')).toBe(true);
-    expect(connectorsUsed.has('HttpLogoRestApiClient')).toBe(true);
-    expect(connectorsUsed.has('HttpSanTsgTourVisioAndOtaClient')).toBe(true);
-
-    const statusRes = await gateway.handleRequest({
-      method: 'GET',
-      path: `/api/outbox/status?tenantId=${encodeURIComponent(liveOutboxTenantId)}`,
-      headers: { 'x-tenant-id': liveOutboxTenantId },
-    });
-    expect(statusRes.status).toBe(200);
-    const statusBody = statusRes.body as Record<string, any>;
-    expect(statusBody.outboxCount).toBe(4);
-    expect(
-      (statusBody.items as Array<Record<string, unknown>>).every(
-        (item) => item['delivery_status'] === 'PUBLISHED',
-      ),
-    ).toBe(true);
-
-    // Verify GET /api/hardware/daemon-status (including live socket probing when daemon URLs are configured)
-    const mockDaemonHealthServer = http.createServer((req, res) => {
-      res.setHeader('content-type', 'application/json');
-      if (req.url === '/healthz') {
-        res.writeHead(200);
-        res.end(
-          JSON.stringify({
-            status: 'ok',
-            service: 'mock-hardware-daemon',
-            envelopeEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
-          }),
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end('{}');
-    });
-    await new Promise<void>((resolve) => mockDaemonHealthServer.listen(0, '127.0.0.1', () => resolve()));
-    const daemonAddr = mockDaemonHealthServer.address();
-    const daemonPort = typeof daemonAddr === 'object' && daemonAddr !== null ? daemonAddr.port : 0;
-    const daemonBaseUrl = `http://127.0.0.1:${daemonPort}`;
-
+    const simExternalCluster = new MockExternalWireClusterServer();
+    await simExternalCluster.start();
+    const prevWireEnv = simExternalCluster.applyEnvOverrides();
     try {
-      const wiredGateway = new EdgeHttpRpcGateway({
-        autoWriteThroughPostgres: false,
-        hardwareDaemons: {
-          edgeLanHttpUrl: daemonBaseUrl,
-          edgeLanTcpPort: 9100,
-          usbBridgeUrl: daemonBaseUrl,
-          usbBridgeWsUrl: `ws://127.0.0.1:${daemonPort}/ws`,
-          pciVaultUrl: daemonBaseUrl,
-        },
-      });
-      const hwStatusRes = await wiredGateway.handleRequest({
-        method: 'GET',
-        path: '/api/hardware/daemon-status',
-        headers: { 'x-tenant-id': tenantId },
-      });
+      const gateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+      const emptyOutboxTenantId = `outbox-empty-${Date.now()}`;
+      const liveOutboxTenantId = `outbox-live-${Date.now()}`;
 
-      expect(hwStatusRes.status).toBe(200);
-      const hwBody = hwStatusRes.body as Record<string, any>;
-      expect(hwBody.ok).toBe(true);
-      expect(hwBody.liveSocketProbed).toBe(true);
-      expect(hwBody.pciVaultEncryption).toBe('AES-256-GCM+AES-256-GCM-KEK');
-      expect(hwBody.gmp3TlvReady).toBe(true);
-      expect(hwBody.desfireApduReady).toBe(true);
-      expect(hwBody.apduStepCount).toBe(5);
-      expect(hwBody.pciVaultReady).toBe(true);
-      expect(hwBody.daemons.edgeLanHardwareService.port).toBe(daemonPort);
-      expect(hwBody.daemons.edgeLanHardwareService.liveReachable).toBe(true);
-      expect(hwBody.daemons.stationUsbBridge.liveReachable).toBe(true);
-      expect(hwBody.daemons.pciTokenizationVault.liveReachable).toBe(true);
-      expect(typeof hwBody.sampleFrameHex).toBe('string');
-      expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
-      expect(typeof hwBody.crc16).toBe('string');
-      expect(hwBody.crc16.length).toBe(4);
-    } finally {
-      await new Promise<void>((resolve) => mockDaemonHealthServer.close(() => resolve()));
-    }
-
-    // Verify 7.1: /api/mock-external/tsa returns real non-empty RFC 3161 CMS DER token
-    const tsaResp = await gateway.handleRequest({
-      method: 'POST',
-      path: '/api/mock-external/tsa',
-      headers: { 'content-type': 'application/timestamp-query' },
-      body: Buffer.from('test-log-payload-5651').toString('base64'),
-    });
-    expect(tsaResp.status).toBe(200);
-    expect(tsaResp.pdfBuffer).toBeInstanceOf(Buffer);
-    expect((tsaResp.pdfBuffer as Buffer).length).toBeGreaterThan(100);
-
-    // Verify 7.1 fail-closed in production when external WAN URLs are unconfigured
-    const prevNodeEnv = process.env['NODE_ENV'];
-    process.env['NODE_ENV'] = 'production';
-    try {
-      const prodGateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
-      const prodOutboxRes = await prodGateway.handleRequest({
+      // Empty PG outbox must dispatch 0 items cleanly (zero fake baseline auto-seeding)
+      const emptyOutboxRes = await gateway.handleRequest({
         method: 'POST',
         path: '/api/outbox/dispatch-pending',
-        headers: { 'x-tenant-id': tenantId },
+        headers: authHeaders({ 'x-tenant-id': emptyOutboxTenantId }),
         body: {},
       });
-      expect(prodOutboxRes.status).toBe(503);
-      expect((prodOutboxRes.body as Record<string, unknown>)['error']).toBe(
+      expect(emptyOutboxRes.status).toBe(200);
+      const emptyOutboxBody = emptyOutboxRes.body as Record<string, any>;
+      expect(emptyOutboxBody.ok).toBe(true);
+      expect(emptyOutboxBody.dispatchedCount).toBe(0);
+      expect(emptyOutboxBody.processedCount).toBe(0);
+      expect(emptyOutboxBody.results).toEqual([]);
+
+      // Enqueue 4 real domain outbox events to PostgreSQL via TransactionalOutboxWorker
+      const enqueueSpecs = [
+        {
+          outboxId: `EV-KBS-${Date.now()}`,
+          topic: 'JANDARMA_KBS',
+          payload: {
+            channel: 'DUAL_KBS',
+            jurisdiction: 'JANDARMA_KBS',
+            facilityCode: '14001',
+            referenceId: 'STAY-NRV-201',
+            roomNumber: '201',
+            tckn: '10000000146',
+            guestFirstName: 'Zeynep',
+            guestLastName: 'Demir',
+          },
+        },
+        {
+          outboxId: `EV-GIB-${Date.now()}`,
+          topic: 'GIB_EFATURA',
+          payload: {
+            channel: 'GIB_UBL_TR',
+            sellerVkn: '9990001111',
+            guestVknOrTckn: '9990001111',
+            amountTry: '10000.00',
+            referenceId: 'FOLIO-NRV-101',
+          },
+        },
+        {
+          outboxId: `EV-LOGO-${Date.now()}`,
+          topic: 'LOGO_ERP',
+          payload: {
+            channel: 'LOGO_REST_GL',
+            sellerVkn: '9990001111',
+            amountTry: '11200.00',
+            referenceId: 'DOC-GL-NRV-01',
+          },
+        },
+        {
+          outboxId: `EV-OTA-${Date.now()}`,
+          topic: 'OTA_ARI',
+          payload: {
+            channel: 'OTA_ARI',
+            hotelCode: 'NRV-BOLU-01',
+            unitCategoryCode: 'SUITE_2BR_LOCKOFF',
+            contractCode: 'CTR-ETS-2026',
+            referenceId: 'CTR-ETS-2026',
+            rateAmountTry: '4850.00',
+          },
+        },
+      ];
+      for (const spec of enqueueSpecs) {
+        const enqRes = await gateway.handleRequest({
+          method: 'POST',
+          path: '/api/outbox/enqueue',
+          headers: authHeaders({ 'x-tenant-id': liveOutboxTenantId }),
+          body: spec,
+        });
+        expect(enqRes.status).toBe(200);
+      }
+
+      const outboxRes = await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/dispatch-pending',
+        headers: authHeaders({ 'x-tenant-id': liveOutboxTenantId }),
+        body: {},
+      });
+
+      expect(outboxRes.status).toBe(200);
+      const outboxBody = outboxRes.body as Record<string, any>;
+      expect(outboxBody.ok).toBe(true);
+      expect(outboxBody.dispatchedCount).toBe(4);
+      expect(outboxBody.xadesSignatureValid).toBe(true);
+      expect(outboxBody.signatureAlgorithm).toBe('RSA-SHA256');
+      expect(Array.isArray(outboxBody.results)).toBe(true);
+
+      const connectorsUsed = new Set(outboxBody.results.map((r: any) => r.connector));
+      expect(connectorsUsed.has('HttpKbsSoapTransmitter')).toBe(true);
+      expect(connectorsUsed.has('HttpGibSpecialIntegratorClient')).toBe(true);
+      expect(connectorsUsed.has('HttpLogoRestApiClient')).toBe(true);
+      expect(connectorsUsed.has('HttpSanTsgTourVisioAndOtaClient')).toBe(true);
+
+      // Verify Code 325 KDVK Art. 13/l gate rejects unverified dossier with 422 KDVK_13L_INCOMPLETE_8_DOCS (zero 8-true fabrication)
+      const kdvkTenantId = `outbox-kdvk325-${Date.now()}`;
+      await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/enqueue',
+        headers: authHeaders({ 'x-tenant-id': kdvkTenantId }),
+        body: {
+          outboxId: `EV-KDVK325-MISSING-${Date.now()}`,
+          topic: 'GIB_EFATURA',
+          payload: {
+            channel: 'GIB_UBL_TR',
+            sellerVkn: '9990001111',
+            guestVknOrTckn: '9990001111',
+            amountTry: '18500.00',
+            isCode325Exempt: true,
+          },
+        },
+      });
+      const kdvkFailRes = await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/dispatch-pending',
+        headers: authHeaders({ 'x-tenant-id': kdvkTenantId }),
+        body: {},
+      });
+      expect(kdvkFailRes.status).toBe(422);
+      expect((kdvkFailRes.body as Record<string, unknown>)['error']).toBe(
+        'KDVK_13L_INCOMPLETE_8_DOCS',
+      );
+
+      const statusRes = await gateway.handleRequest({
+        method: 'GET',
+        path: `/api/outbox/status?tenantId=${encodeURIComponent(liveOutboxTenantId)}`,
+        headers: authHeaders({ 'x-tenant-id': liveOutboxTenantId }),
+      });
+      expect(statusRes.status).toBe(200);
+      const statusBody = statusRes.body as Record<string, any>;
+      expect(statusBody.outboxCount).toBe(4);
+      expect(
+        (statusBody.items as Array<Record<string, unknown>>).every(
+          (item) => item['delivery_status'] === 'PUBLISHED',
+        ),
+      ).toBe(true);
+
+      // Verify GET /api/hardware/daemon-status (including live socket probing when daemon URLs are configured)
+      const mockDaemonHealthServer = http.createServer((req, res) => {
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/healthz') {
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              status: 'ok',
+              service: 'mock-hardware-daemon',
+              envelopeEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end('{}');
+      });
+      await new Promise<void>((resolve) => mockDaemonHealthServer.listen(0, '127.0.0.1', () => resolve()));
+      const daemonAddr = mockDaemonHealthServer.address();
+      const daemonPort = typeof daemonAddr === 'object' && daemonAddr !== null ? daemonAddr.port : 0;
+      const daemonBaseUrl = `http://127.0.0.1:${daemonPort}`;
+
+      try {
+        const wiredGateway = new EdgeHttpRpcGateway({
+          autoWriteThroughPostgres: false,
+          hardwareDaemons: {
+            edgeLanHttpUrl: daemonBaseUrl,
+            edgeLanTcpPort: 9100,
+            usbBridgeUrl: daemonBaseUrl,
+            usbBridgeWsUrl: `ws://127.0.0.1:${daemonPort}/ws`,
+            pciVaultUrl: daemonBaseUrl,
+          },
+        });
+        const hwStatusRes = await wiredGateway.handleRequest({
+          method: 'GET',
+          path: '/api/hardware/daemon-status',
+          headers: authHeaders({ 'x-tenant-id': tenantId }),
+        });
+
+        expect(hwStatusRes.status).toBe(200);
+        const hwBody = hwStatusRes.body as Record<string, any>;
+        expect(hwBody.ok).toBe(true);
+        expect(hwBody.liveSocketProbed).toBe(true);
+        expect(hwBody.pciVaultEncryption).toBe('AES-256-GCM+AES-256-GCM-KEK');
+        expect(hwBody.gmp3TlvReady).toBe(true);
+        expect(hwBody.desfireApduReady).toBe(true);
+        expect(hwBody.apduStepCount).toBe(5);
+        expect(hwBody.pciVaultReady).toBe(true);
+        expect(hwBody.daemons.edgeLanHardwareService.port).toBe(daemonPort);
+        expect(hwBody.daemons.edgeLanHardwareService.liveReachable).toBe(true);
+        expect(hwBody.daemons.stationUsbBridge.liveReachable).toBe(true);
+        expect(hwBody.daemons.pciTokenizationVault.liveReachable).toBe(true);
+        expect(typeof hwBody.sampleFrameHex).toBe('string');
+        expect(hwBody.sampleFrameHex.startsWith('02')).toBe(true);
+        expect(typeof hwBody.crc16).toBe('string');
+        expect(hwBody.crc16.length).toBe(4);
+      } finally {
+        await new Promise<void>((resolve) => mockDaemonHealthServer.close(() => resolve()));
+      }
+
+      // Verify removed gateway-hosted /api/mock-external/tsa returns 404, while HIL test simulator TSA serves DER token
+      const removedMockRouteRes = await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/mock-external/tsa',
+        headers: authHeaders({ 'content-type': 'application/timestamp-query' }),
+        body: Buffer.from('test-log-payload-5651').toString('base64'),
+      });
+      expect(removedMockRouteRes.status).toBe(404);
+
+      const simTsaResp = await fetch(simExternalCluster.endpoints.tsaEndpointUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/timestamp-query' },
+        body: Buffer.from('test-log-payload-5651'),
+      });
+      expect(simTsaResp.status).toBe(200);
+      const simTsaBuf = Buffer.from(await simTsaResp.arrayBuffer());
+      expect(simTsaBuf.length).toBeGreaterThan(100);
+
+      // Verify fail-closed 503 CONNECTOR_ENDPOINT_NOT_CONFIGURED in ALL environments when external WAN URLs are cleared
+      MockExternalWireClusterServer.restoreEnvOverrides(prevWireEnv);
+      delete process.env['PANOPTESH_KBS_WAN_ENDPOINT'];
+      delete process.env['PANOPTESH_GIB_INTEGRATOR_URL'];
+
+      const unconfiguredNonProdRes = await gateway.handleRequest({
+        method: 'POST',
+        path: '/api/outbox/dispatch-pending',
+        headers: authHeaders({ 'x-tenant-id': tenantId }),
+        body: {},
+      });
+      expect(unconfiguredNonProdRes.status).toBe(503);
+      expect((unconfiguredNonProdRes.body as Record<string, unknown>)['error']).toBe(
         'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
       );
-    } finally {
-      if (prevNodeEnv === undefined) {
-        delete process.env['NODE_ENV'];
-      } else {
-        process.env['NODE_ENV'] = prevNodeEnv;
+
+      const prevNodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'production';
+      try {
+        const prodGateway = new EdgeHttpRpcGateway({ autoWriteThroughPostgres: false });
+        const prodOutboxRes = await prodGateway.handleRequest({
+          method: 'POST',
+          path: '/api/outbox/dispatch-pending',
+          headers: authHeaders({ 'x-tenant-id': tenantId }),
+          body: {},
+        });
+        expect(prodOutboxRes.status).toBe(503);
+        expect((prodOutboxRes.body as Record<string, unknown>)['error']).toBe(
+          'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
+        );
+      } finally {
+        if (prevNodeEnv === undefined) {
+          delete process.env['NODE_ENV'];
+        } else {
+          process.env['NODE_ENV'] = prevNodeEnv;
+        }
       }
+    } finally {
+      MockExternalWireClusterServer.restoreEnvOverrides(prevWireEnv);
+      await simExternalCluster.close();
     }
   });
 
@@ -1101,7 +1179,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const rptRes = await gateway.handleRequest({
       method: 'GET',
       path: '/reports/RPT-01?viewIndex=0',
-      headers: { 'x-tenant-id': tenantId },
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
     });
     expect(rptRes.status).toBe(200);
     const rptBody = rptRes.body as Record<string, any>;
@@ -1122,7 +1200,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const seedRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/simulation/seed-narven-resort',
-      headers: { 'x-tenant-id': imbalancedTenant },
+      headers: authHeaders({ 'x-tenant-id': imbalancedTenant }),
       body: { tenantId: imbalancedTenant },
     });
     expect(seedRes.status).toBe(200);
@@ -1130,7 +1208,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const flushRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/persistence/flush-to-postgres',
-      headers: { 'x-tenant-id': imbalancedTenant },
+      headers: authHeaders({ 'x-tenant-id': imbalancedTenant }),
       body: { tenantId: imbalancedTenant, vknId: '9990001111' },
     });
     expect(flushRes.status).toBe(200);
@@ -1174,7 +1252,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const eodRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/night-audit-action',
-      headers: { 'x-tenant-id': imbalancedTenant },
+      headers: authHeaders({ 'x-tenant-id': imbalancedTenant }),
       body: {
         tenantId: imbalancedTenant,
         actionType: 'EXECUTE_EOD_ROLLOVER',

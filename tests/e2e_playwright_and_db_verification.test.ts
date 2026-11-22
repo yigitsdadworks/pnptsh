@@ -63,6 +63,11 @@ import {
 } from '../scripts/rebuild-test-db.mjs';
 
 import { EdgeHttpRpcGateway } from '@panoptesh/edge-api-server';
+import {
+  ensureTestAuthEnvironment,
+  getTestGmActor,
+  mintSignedTestGatewayHeaders,
+} from '@panoptesh/kernel/testing';
 
 import { h, renderToHtml } from '@panoptesh/ui';
 
@@ -397,7 +402,8 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
       expect(fs.existsSync(resolvedChromiumPath)).toBe(true);
 
       // 2. Initialize EdgeHttpRpcGateway
-      gateway = new EdgeHttpRpcGateway();
+      const authEnv = ensureTestAuthEnvironment();
+      gateway = new EdgeHttpRpcGateway({ sessionHmacSecret: authEnv.sessionHmacSecret });
 
       // 3. Start local ephemeral Node http.Server on 127.0.0.1:0
       const renderedScreensHtml = renderAllSsRScreens();
@@ -437,18 +443,13 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
             }
           }
 
+          const signedHeaders = mintSignedTestGatewayHeaders(getTestGmActor());
           const gatewayRes = await gateway.handleRpcRequest({
             method: req.method as 'GET' | 'POST',
             path: pathname,
             headers: {
-              'x-panoptesh-actor-id': 'ACTOR-E2E-GM-01',
-              'x-panoptesh-role-code': 'GENERAL_MANAGER',
-              'x-panoptesh-role-index': '2',
-              'x-panoptesh-sgk-verified': 'true',
-              'x-panoptesh-allowed-vkns': '9990001111,9990002222,9990003333,9990004444,VKN-HOTEL-01',
-              'x-panoptesh-allowed-blocks': 'BLOCK-A1,BLOCK-B2,BLOCK-C3',
-              'x-panoptesh-allowed-outlets': 'OUTLET-MAIN-REST,OUTLET-SPA-01',
               ...((req.headers as Record<string, string | undefined>) ?? {}),
+              ...signedHeaders,
             },
             body: parsedBody,
           });

@@ -23,8 +23,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { SCREEN_CATALOGUE, REPORT_CATALOGUE } from '@panoptesh/contracts';
 import {
+  ensureTestAuthEnvironment,
+  getTestGmActor,
+  mintSignedTestStaffSession,
+} from '@panoptesh/kernel/testing';
+import {
   renderPortalDocumentHtml,
-  DEFAULT_PORTAL_ACTOR,
   type ScreenActionResponse,
 } from '../portal-server.js';
 import {
@@ -39,8 +43,11 @@ import {
 describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite', () => {
   let portalInstance: StartedPanopteshPortalInstance;
   let baseUrl: string;
+  let authCookie: string;
 
   beforeAll(async () => {
+    const authEnv = ensureTestAuthEnvironment();
+    authCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
     portalInstance = await startPanopteshPortalCli({ port: 0, silent: true });
     baseUrl = portalInstance.baseUrl;
   });
@@ -70,10 +77,11 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       const missingRpcActionBtn: string[] = [];
       const missingStateTable: string[] = [];
 
+      const testGmActor = getTestGmActor();
       for (const screen of SCREEN_CATALOGUE) {
         const html = renderPortalDocumentHtml({
           screenId: screen.code,
-          actor: DEFAULT_PORTAL_ACTOR,
+          actor: testGmActor,
         });
 
         // 1. Live stateful workbench
@@ -145,10 +153,11 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
         'FIN-07-KF',
       ];
 
+      const testGmActor = getTestGmActor();
       for (const drawerCode of sampleDrawers) {
         const html = renderPortalDocumentHtml({
           screenId: drawerCode,
-          actor: DEFAULT_PORTAL_ACTOR,
+          actor: testGmActor,
         });
 
         expect(html).toContain('data-testid="portal-contextual-drawer-overlay"');
@@ -165,7 +174,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
   describe('Gap 3: Live Multi-Step Cross-Department Ripple via Portal HTTP Server', () => {
     it('Step A: POST /api/screen-action on CRS-01 creates reservation and increments liveStateRevision', async () => {
       // 1. Read initial live revision
-      const initRes = await fetch(`${baseUrl}/api/live-state`);
+      const initRes = await fetch(`${baseUrl}/api/live-state`, {
+        headers: { Cookie: authCookie },
+      });
       expect(initRes.status).toBe(200);
       const initData = (await initRes.json()) as { liveStateRevision: number };
       const initialRevision = initData.liveStateRevision;
@@ -173,7 +184,7 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       // 2. Execute reservation creation mutation on CRS-01
       const actionRes = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({
           screenCode: 'CRS-01',
           actionType: 'MUTATION',
@@ -196,7 +207,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       expect(actionData.procedure).toBe('createReservationBooking');
 
       // 3. Verify live state revision incremented
-      const updatedRes = await fetch(`${baseUrl}/api/live-state`);
+      const updatedRes = await fetch(`${baseUrl}/api/live-state`, {
+        headers: { Cookie: authCookie },
+      });
       expect(updatedRes.status).toBe(200);
       const updatedData = (await updatedRes.json()) as { liveStateRevision: number };
       expect(updatedData.liveStateRevision).toBeGreaterThan(initialRevision);
@@ -205,7 +218,7 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
     it('Step B: POST /api/screen-action on PMS-03 executes check-in and ripples to PMS-01 and EXEC-06A', async () => {
       const checkInRes = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({
           screenCode: 'PMS-03',
           actionType: 'MUTATION',
@@ -227,14 +240,18 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       expect(checkInData.procedure).toBe('executeFrontDeskCheckIn');
 
       // Verify PMS-01 (Tape Chart) reflects the newly occupied unit and reservation
-      const pms01Res = await fetch(`${baseUrl}/?screen=PMS-01`);
+      const pms01Res = await fetch(`${baseUrl}/?screen=PMS-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(pms01Res.status).toBe(200);
       const pms01Html = await pms01Res.text();
       expect(pms01Html).toContain('data-testid="portal-live-stateful-workbench"');
       expect(pms01Html.includes('OCCUPIED') || pms01Html.includes('RES-TAPE-101')).toBe(true);
 
       // Verify EXEC-06A (Integration Hub / Outbox) reflects the statutory KBS notification event
-      const exec06aRes = await fetch(`${baseUrl}/?screen=EXEC-06A`);
+      const exec06aRes = await fetch(`${baseUrl}/?screen=EXEC-06A`, {
+        headers: { Cookie: authCookie },
+      });
       expect(exec06aRes.status).toBe(200);
       const exec06aHtml = await exec06aRes.text();
       expect(exec06aHtml).toContain('data-testid="portal-live-stateful-workbench"');
@@ -248,7 +265,7 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
     it('Step C: POST /api/screen-action on FNB-01 settles POS check and ripples to PMS-05 Folio', async () => {
       const posRes = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({
           screenCode: 'FNB-01',
           actionType: 'MUTATION',
@@ -268,7 +285,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       expect(posData.procedure).toBe('closeAdisyonCheckToFolio');
 
       // Verify PMS-05 (Folio Billing) reflects the posted F&B charge line item
-      const pms05Res = await fetch(`${baseUrl}/?screen=PMS-05`);
+      const pms05Res = await fetch(`${baseUrl}/?screen=PMS-05`, {
+        headers: { Cookie: authCookie },
+      });
       expect(pms05Res.status).toBe(200);
       const pms05Html = await pms05Res.text();
       expect(pms05Html).toContain('data-testid="portal-live-stateful-workbench"');
@@ -278,7 +297,7 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
     it('Step D: POST /api/screen-action on OPS-01 marks room INSPECTED and ripples to PMS-07 Queue Room', async () => {
       const opsRes = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({
           screenCode: 'OPS-01',
           actionType: 'MUTATION',
@@ -296,7 +315,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
       expect(opsData.procedure).toBe('updateRoomHousekeepingStatus');
 
       // Verify PMS-07 (Queue Room) reflects keycard activation for the inspected room
-      const pms07Res = await fetch(`${baseUrl}/?screen=PMS-07`);
+      const pms07Res = await fetch(`${baseUrl}/?screen=PMS-07`, {
+        headers: { Cookie: authCookie },
+      });
       expect(pms07Res.status).toBe(200);
       const pms07Html = await pms07Res.text();
       expect(pms07Html).toContain('data-testid="portal-live-stateful-workbench"');
@@ -310,26 +331,34 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
   describe('Gap 4: Multi-Suite Navigation & Shell Parity', () => {
     it('serves dedicated views for all 4 App Suites', async () => {
       // Suite 1: Web Enterprise
-      const webRes = await fetch(`${baseUrl}/?app=web-enterprise&screen=PMS-01`);
+      const webRes = await fetch(`${baseUrl}/?app=web-enterprise&screen=PMS-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(webRes.status).toBe(200);
       const webHtml = await webRes.text();
       expect(webHtml).toContain('data-testid="suite-tab-web-enterprise"');
       expect(webHtml).toContain('data-suite="web-enterprise"');
 
       // Suite 2: POS & Course KDS
-      const posRes = await fetch(`${baseUrl}/?app=pos-kds&screen=FNB-01`);
+      const posRes = await fetch(`${baseUrl}/?app=pos-kds&screen=FNB-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(posRes.status).toBe(200);
       const posHtml = await posRes.text();
       expect(posHtml).toContain('data-testid="suite-tab-pos-kds"');
 
       // Suite 3: Staff Mobile PWA
-      const staffRes = await fetch(`${baseUrl}/?app=staff-mobile&screen=OPS-02`);
+      const staffRes = await fetch(`${baseUrl}/?app=staff-mobile&screen=OPS-02`, {
+        headers: { Cookie: authCookie },
+      });
       expect(staffRes.status).toBe(200);
       const staffHtml = await staffRes.text();
       expect(staffHtml).toContain('data-testid="suite-tab-staff-mobile"');
 
       // Suite 4: Guest & Owner SuperApp
-      const guestRes = await fetch(`${baseUrl}/?app=guest-superapp&screen=APP-01`);
+      const guestRes = await fetch(`${baseUrl}/?app=guest-superapp&screen=APP-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(guestRes.status).toBe(200);
       const guestHtml = await guestRes.text();
       expect(guestHtml).toContain('data-testid="suite-tab-guest-superapp"');
@@ -341,7 +370,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
   // ==========================================================================
   describe('Gap 5: Full Manifest & Healthz Telemetry', () => {
     it('GET /api/screens returns all 192 screens and 32 report families', async () => {
-      const res = await fetch(`${baseUrl}/api/screens`);
+      const res = await fetch(`${baseUrl}/api/screens`, {
+        headers: { Cookie: authCookie },
+      });
       expect(res.status).toBe(200);
       const data = (await res.json()) as {
         totalScreens: number;
@@ -372,7 +403,9 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
     });
 
     it('GET /api/live-state returns current live resort state revision and business date', async () => {
-      const res = await fetch(`${baseUrl}/api/live-state`);
+      const res = await fetch(`${baseUrl}/api/live-state`, {
+        headers: { Cookie: authCookie },
+      });
       expect(res.status).toBe(200);
       const data = (await res.json()) as {
         liveStateRevision: number;

@@ -24,12 +24,18 @@ import { h, Fragment, type VNode, type FC, queryByTestId, renderToHtml } from '@
 import { SCREEN_CATALOGUE, REPORT_CATALOGUE } from '@panoptesh/contracts';
 import { EdgeHttpRpcGateway } from '@panoptesh/edge-api-server';
 import {
+  ensureTestAuthEnvironment,
+  getTestGmActor,
+  mintSignedTestStaffSession,
+  mintSignedTestBridgeHeaders,
+  TEST_STAFF_PINS,
+} from '@panoptesh/kernel/testing';
+import {
   resolveDedicatedScreenVNode,
   resolveScreenToRpc,
   PanopteshUnifiedPortalApp,
   renderPortalDocumentHtml,
   createPanopteshPortalServer,
-  DEFAULT_PORTAL_ACTOR,
   type PanopteshPortalServer,
   type SwitchBadgeResponse,
   type ScreenActionResponse,
@@ -43,9 +49,17 @@ export type TestComponent = FC;
 describe('Panoptesh ERP Unified Portal & Server Suite', () => {
   let server: PanopteshPortalServer;
   let baseUrl: string;
+  let authCookie: string;
+  let testActor = getTestGmActor();
 
   beforeAll(async () => {
-    server = createPanopteshPortalServer();
+    const authEnv = ensureTestAuthEnvironment();
+    testActor = getTestGmActor();
+    authCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+    server = createPanopteshPortalServer({
+      sessionHmacSecret: authEnv.sessionHmacSecret,
+      bridgeHmacSecret: authEnv.bridgeHmacSecret,
+    });
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address() as AddressInfo;
@@ -185,7 +199,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       let universalFallbackCount = 0;
 
       for (const screen of SCREEN_CATALOGUE) {
-        const vnode = resolveDedicatedScreenVNode(screen.code, 'web-enterprise', DEFAULT_PORTAL_ACTOR);
+        const vnode = resolveDedicatedScreenVNode(screen.code, 'web-enterprise', testActor);
         expect(vnode).toBeDefined();
         expect(vnode.__isVNode).toBe(true);
 
@@ -272,7 +286,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
           currentScreenId="PMS-01"
           currentAppSuite="web-enterprise"
           searchQuery=""
-          actor={DEFAULT_PORTAL_ACTOR}
+          actor={testActor}
         />
       );
 
@@ -321,7 +335,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
           currentScreenId="PMS-01"
           currentAppSuite="web-enterprise"
           searchQuery="laundry"
-          actor={DEFAULT_PORTAL_ACTOR}
+          actor={testActor}
         />
       );
 
@@ -352,8 +366,18 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
   // 3. Live HTTP Server Serving HTML & JSON Endpoints
   // ==========================================================================
   describe('createPanopteshPortalServer (Live HTTP)', () => {
-    it('serves GET / returning 200 HTML with default PMS-01 Tape Chart', async () => {
-      const res = await fetch(`${baseUrl}/`);
+    it('redirects unauthenticated GET / to /login and serves 200 HTML with PMS-01 when authenticated', async () => {
+      const unauthRes = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+      expect(unauthRes.status).toBe(302);
+      expect(unauthRes.headers.get('location')).toBe('/login?next=%2F');
+
+      const loginPageRes = await fetch(`${baseUrl}/login`);
+      expect(loginPageRes.status).toBe(200);
+      expect(await loginPageRes.text()).toContain('/api/session/switch-badge');
+
+      const res = await fetch(`${baseUrl}/`, {
+        headers: { Cookie: authCookie },
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -363,51 +387,69 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
     });
 
     it('serves GET /?screen=PMS-01 and GET /?screen=EXEC-01B returning dedicated views', async () => {
-      const resPms = await fetch(`${baseUrl}/?screen=PMS-01`);
+      const resPms = await fetch(`${baseUrl}/?screen=PMS-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPms.status).toBe(200);
       const bodyPms = await resPms.text();
       expect(bodyPms).toContain('data-testid="pms-01-tape-chart"');
 
-      const resExec = await fetch(`${baseUrl}/?screen=EXEC-01B`);
+      const resExec = await fetch(`${baseUrl}/?screen=EXEC-01B`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resExec.status).toBe(200);
       const bodyExec = await resExec.text();
       expect(bodyExec).toContain('data-testid="exec-01b-god-view"');
     });
 
     it('serves GET /?screen=MED-01, GET /?screen=ENG-01, GET /?screen=SEC-01, GET /?screen=EXEC-04C', async () => {
-      const resMed = await fetch(`${baseUrl}/?screen=MED-01`);
+      const resMed = await fetch(`${baseUrl}/?screen=MED-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resMed.status).toBe(200);
       const bodyMed = await resMed.text();
       expect(bodyMed).toContain('data-testid="med-01-ftr-clinic"');
 
-      const resEng = await fetch(`${baseUrl}/?screen=ENG-01`);
+      const resEng = await fetch(`${baseUrl}/?screen=ENG-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resEng.status).toBe(200);
       const bodyEng = await resEng.text();
       expect(bodyEng).toContain('data-testid="eng-01-cmms-board"');
 
-      const resSec = await fetch(`${baseUrl}/?screen=SEC-01`);
+      const resSec = await fetch(`${baseUrl}/?screen=SEC-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resSec.status).toBe(200);
       const bodySec = await resSec.text();
       expect(bodySec).toContain('data-testid="sec-01-main-gate-anpr"');
 
-      const resGov = await fetch(`${baseUrl}/?screen=EXEC-04C`);
+      const resGov = await fetch(`${baseUrl}/?screen=EXEC-04C`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resGov.status).toBe(200);
       const bodyGov = await resGov.text();
       expect(bodyGov).toContain('data-testid="exec-04c-policy-toggles"');
     });
 
     it('serves GET /?app=pos-kds, GET /?app=staff-mobile, GET /?app=guest-superapp', async () => {
-      const resPos = await fetch(`${baseUrl}/?app=pos-kds`);
+      const resPos = await fetch(`${baseUrl}/?app=pos-kds`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPos.status).toBe(200);
       const bodyPos = await resPos.text();
       expect(bodyPos).toContain('data-testid="fnb-01-pos-terminal"');
 
-      const resStaff = await fetch(`${baseUrl}/?app=staff-mobile`);
+      const resStaff = await fetch(`${baseUrl}/?app=staff-mobile`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resStaff.status).toBe(200);
       const bodyStaff = await resStaff.text();
       expect(bodyStaff).toContain('data-testid="ops-02-maid-turnover"');
 
-      const resGuest = await fetch(`${baseUrl}/?app=guest-superapp`);
+      const resGuest = await fetch(`${baseUrl}/?app=guest-superapp`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resGuest.status).toBe(200);
       const bodyGuest = await resGuest.text();
       expect(bodyGuest).toContain('data-testid="guest-owner-superapp-root"');
@@ -425,8 +467,10 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect((data.edgeLease as Record<string, unknown>).leaseId).toBe('lease-edge-lan-primary');
     });
 
-    it('serves GET /api/screens with full 192-screen and 32-report manifest', async () => {
-      const res = await fetch(`${baseUrl}/api/screens`);
+    it('serves GET /api/screens with full 192-screen and 32-report manifest when authenticated', async () => {
+      const res = await fetch(`${baseUrl}/api/screens`, {
+        headers: { Cookie: authCookie },
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('application/json');
 
@@ -455,7 +499,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
       const res = await fetch(`${baseUrl}/api/workflows/express-checkin`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify(payload),
       });
 
@@ -476,7 +520,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
       const res = await fetch(`${baseUrl}/api/workflows/folio-waterfall-post`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify(payload),
       });
 
@@ -492,13 +536,22 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(waterfall.step8GrossFolioTotal).toBeDefined();
     });
 
-    it('handles CORS OPTIONS preflight request with 204 No Content', async () => {
+    it('handles CORS OPTIONS preflight request with strict allowlisted origin (rejecting wildcard *)', async () => {
       const res = await fetch(`${baseUrl}/api/healthz`, {
         method: 'OPTIONS',
+        headers: { Origin: 'http://127.0.0.1:4100' },
       });
       expect(res.status).toBe(204);
-      expect(res.headers.get('access-control-allow-origin')).toBe('*');
+      expect(res.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:4100');
+      expect(res.headers.get('vary')).toBe('Origin');
       expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+
+      const evilRes = await fetch(`${baseUrl}/api/healthz`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      expect(evilRes.status).toBe(204);
+      expect(evilRes.headers.get('access-control-allow-origin')).toBeNull();
     });
 
     // ========================================================================
@@ -542,7 +595,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       });
 
       // Verify TERMINAL_BADGE_SWITCHED SSE event was published
-      const sseRes = await fetch(`${baseUrl}/api/events?topic=terminal-session-events&snapshot=true`);
+      const sseRes = await fetch(`${baseUrl}/api/events?topic=terminal-session-events&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(sseRes.status).toBe(200);
       const sseData = (await sseRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const switchEvent = sseData.bufferedEvents.find((e) => e.event === 'TERMINAL_BADGE_SWITCHED');
@@ -554,7 +609,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
     it('POST /api/session/switch-badge blocks unverified SGK badges with 403 Forbidden', async () => {
       const payload = {
         badgeUid: 'BADGE-UNVERIFIED-66',
-        pinCode: '0000',
+        pinCode: TEST_STAFF_PINS['ACTOR-FO-CASHIER-01'],
+        actorId: 'ACTOR-FO-CASHIER-01',
+        roleCode: 'FRONT_DESK_CASHIER',
         sgkVerified: false,
       };
 
@@ -571,14 +628,14 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
     });
 
     it('POST /api/session/switch-badge performs PBKDF2-SHA256 & HMAC-SHA256 cryptographic verification and rejects 0000 / INVALID_PIN with 401', async () => {
-      // 1. Valid canonical staff member (ACTOR-FO-CASHIER-01, PIN 1234)
+      // 1. Valid canonical staff member (ACTOR-FO-CASHIER-01)
       const validRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actorId: 'ACTOR-FO-CASHIER-01',
           roleCode: 'FRONT_DESK_CASHIER',
-          pinCode: '1234',
+          pinCode: TEST_STAFF_PINS['ACTOR-FO-CASHIER-01'],
           stationId: 'STATION-FO-01',
         }),
       });
@@ -628,7 +685,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(invalidPinData.authenticated).toBe(false);
 
       // 4. Verify /documents/pdf-download streams binary PDF with WINANSI_TR_ISO8859_9_DIFFERENCES
-      const pdfRes = await fetch(`${baseUrl}/documents/pdf-download?type=FOLIO_INVOICE&window=1&vkn=9990001111`);
+      const pdfRes = await fetch(`${baseUrl}/documents/pdf-download?type=FOLIO_INVOICE&window=1&vkn=9990001111`, {
+        headers: { Cookie: authCookie },
+      });
       expect(pdfRes.status).toBe(200);
       expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
       const pdfText = await pdfRes.text();
@@ -649,7 +708,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
       const res = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify(payload),
       });
 
@@ -663,7 +722,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(data.sseEventId).toBeDefined();
 
       // Check god-view-telemetry SSE snapshot
-      const sseRes = await fetch(`${baseUrl}/api/events?topic=god-view-telemetry&snapshot=true`);
+      const sseRes = await fetch(`${baseUrl}/api/events?topic=god-view-telemetry&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(sseRes.status).toBe(200);
       const sseData = (await sseRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const event = sseData.bufferedEvents.find((e) => e.data['screenCode'] === 'PMS-01');
@@ -684,7 +745,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
       const res = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify(payload),
       });
 
@@ -697,7 +758,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(data.rpcStatus).toBe(200);
 
       // Verify cross-screen SSE on kds-station-events (for FNB-02)
-      const kdsRes = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`);
+      const kdsRes = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(kdsRes.status).toBe(200);
       const kdsData = (await kdsRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const kdsEv = kdsData.bufferedEvents.find((e) => e.event === 'POS_CHECK_TO_KDS_AND_FOLIO');
@@ -707,7 +770,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(kdsEv!.data['targetScreens']).toContain('PMS-05');
 
       // Verify cross-screen SSE on folio-ledger (for PMS-05)
-      const folioRes = await fetch(`${baseUrl}/api/events?topic=folio-ledger&snapshot=true`);
+      const folioRes = await fetch(`${baseUrl}/api/events?topic=folio-ledger&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(folioRes.status).toBe(200);
       const folioData = (await folioRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const folioEv = folioData.bufferedEvents.find((e) => e.event === 'POS_CHECK_TO_KDS_AND_FOLIO');
@@ -726,7 +791,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
       const res = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify(payload),
       });
 
@@ -739,7 +804,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(data.rpcStatus).toBe(200);
 
       // Verify cross-screen SSE on pms-tape-chart (for PMS-01)
-      const tapeRes = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`);
+      const tapeRes = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(tapeRes.status).toBe(200);
       const tapeData = (await tapeRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const tapeEv = tapeData.bufferedEvents.find((e) => e.event === 'HK_ROOM_INSPECTED_QUEUE_READY');
@@ -749,7 +816,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(tapeEv!.data['targetScreens']).toContain('PMS-07');
 
       // Verify cross-screen SSE on queue-room-kale-kilit (for PMS-07 keycard activation)
-      const qRes = await fetch(`${baseUrl}/api/events?topic=queue-room-kale-kilit&snapshot=true`);
+      const qRes = await fetch(`${baseUrl}/api/events?topic=queue-room-kale-kilit&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(qRes.status).toBe(200);
       const qData = (await qRes.json()) as { bufferedEvents: Array<{ event: string; data: Record<string, unknown> }> };
       const qEv = qData.bufferedEvents.find((e) => e.event === 'HK_ROOM_INSPECTED_QUEUE_READY');
@@ -761,7 +830,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       // 1. SPA-01 (Spa 5D Grid)
       const resSpa = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({ screenCode: 'SPA-01', actionType: 'MUTATION' }),
       });
       expect(resSpa.status).toBe(200);
@@ -774,7 +843,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       // 2. TS-04 (Timeshare Cayma Notice)
       const resTs = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({ screenCode: 'TS-04', actionType: 'MUTATION' }),
       });
       expect(resTs.status).toBe(200);
@@ -787,7 +856,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       // 3. FIN-01 (Folio Charge Billing)
       const resFin = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({ screenCode: 'FIN-01', actionType: 'MUTATION' }),
       });
       expect(resFin.status).toBe(200);
@@ -800,7 +869,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       // 4. HR-01 (HR PDKS / SGK Pre-Shift Clock-In)
       const resHr = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({ screenCode: 'HR-01', actionType: 'MUTATION' }),
       });
       expect(resHr.status).toBe(200);
@@ -814,7 +883,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
     it('POST /api/screen-action returns 400 when screenCode is missing', async () => {
       const res = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({}),
       });
 
@@ -825,7 +894,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
     it('GET /api/events returns SSE replay buffer with Last-Event-ID support on kds-station-events and pms-tape-chart', async () => {
       // 1. Snapshot with full buffer
-      const resFull = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`);
+      const resFull = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resFull.status).toBe(200);
       const dataFull = (await resFull.json()) as { topic: string; bufferedEvents: Array<{ id: string; event: string }> };
       expect(dataFull.topic).toBe('kds-station-events');
@@ -836,6 +907,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       // 2. Snapshot filtered with lastEventId
       const resFiltered = await fetch(
         `${baseUrl}/api/events?topic=kds-station-events&snapshot=true&lastEventId=${firstEventId}`,
+        { headers: { Cookie: authCookie } },
       );
       expect(resFiltered.status).toBe(200);
       const dataFiltered = (await resFiltered.json()) as { topic: string; bufferedEvents: Array<{ id: string }> };
@@ -843,7 +915,9 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(dataFiltered.bufferedEvents.length).toBe(dataFull.bufferedEvents.length - 1);
 
       // 3. PMS Tape Chart topic replay verification
-      const resPms = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`);
+      const resPms = await fetch(`${baseUrl}/api/events?topic=pms-tape-chart&snapshot=true`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPms.status).toBe(200);
       const dataPms = (await resPms.json()) as { topic: string; bufferedEvents: Array<{ id: string; event: string }> };
       expect(dataPms.topic).toBe('pms-tape-chart');
@@ -853,7 +927,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
 
     it('GET /api/events opens live standard SSE stream (Accept: text/event-stream) with welcome frame', async () => {
       const res = await fetch(`${baseUrl}/api/events?topic=god-view-telemetry`, {
-        headers: { Accept: 'text/event-stream' },
+        headers: { Accept: 'text/event-stream', Cookie: authCookie },
       });
 
       expect(res.status).toBe(200);
@@ -870,14 +944,16 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
     });
 
     it('returns 404 for unregistered routes', async () => {
-      const res = await fetch(`${baseUrl}/api/nonexistent-route`);
+      const res = await fetch(`${baseUrl}/api/nonexistent-route`, {
+        headers: { Cookie: authCookie },
+      });
       expect(res.status).toBe(404);
       const data = (await res.json()) as Record<string, unknown>;
       expect(data.error).toBe('NOT_FOUND');
     });
 
-    it('SPOT 9: requires badge PIN (401 MISSING_BADGE_PIN), rotates & revokes old session cookie on switch, and omits hardcoded PINs in UI runtime', async () => {
-      // 1. Omitting pinCode returns 401 MISSING_BADGE_PIN instead of defaulting to '1234'
+    it('SPOT 9: requires badge PIN (401 MISSING_BADGE_PIN), rotates & revokes old session cookie in PostgreSQL, verifies bridge HMAC, and blocks unauthenticated/known-actor-id spoofs', async () => {
+      // 1. Omitting pinCode returns 401 MISSING_BADGE_PIN instead of defaulting
       const missingPinRes = await fetch(`${baseUrl}/api/session/switch-badge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -898,7 +974,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         body: JSON.stringify({
           actorId: 'ACTOR-FO-CASHIER-01',
           roleCode: 'FRONT_DESK_CASHIER',
-          pinCode: '1234',
+          pinCode: TEST_STAFF_PINS['ACTOR-FO-CASHIER-01'],
         }),
       });
       expect(login1.status).toBe(200);
@@ -914,7 +990,7 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         body: JSON.stringify({
           actorId: 'ACTOR-NIGHT-AUDITOR-01',
           roleCode: 'NIGHT_AUDITOR',
-          pinCode: '2026',
+          pinCode: TEST_STAFF_PINS['ACTOR-NIGHT-AUDITOR-01'],
         }),
       });
       expect(login2.status).toBe(200);
@@ -945,14 +1021,16 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(activeRes.status).toBe(200);
 
       // 3. Portal HTML/JS runtime contains zero hardcoded operator PIN defaults
-      const portalHtmlRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+      const portalHtmlRes = await fetch(`${baseUrl}/?screen=PMS-01`, {
+        headers: { Cookie: cookie2 },
+      });
       expect(portalHtmlRes.status).toBe(200);
       const portalHtml = await portalHtmlRes.text();
       expect(portalHtml).not.toContain('defaultPin');
       expect(portalHtml).not.toContain('id="panoptesh-badge-pin-input" data-testid="badge-pin-input" value="1234"');
 
-      // 4. Strict portal gateway proxy never injects ACTOR-GM-PORTAL-01 for unauthenticated or unknown callers
-      const strictGateway = new EdgeHttpRpcGateway({ requireAuthenticatedActor: true });
+      // 4. Default portal server rejects ALL unauthenticated /api/* endpoints and known actor-ID spoofs unconditionally
+      const strictGateway = new EdgeHttpRpcGateway();
       const strictPortal = createPanopteshPortalServer({ gateway: strictGateway });
       await new Promise<void>((resolve) => strictPortal.listen(0, '127.0.0.1', () => resolve()));
       const strictPort = (strictPortal.address() as AddressInfo).port;
@@ -965,6 +1043,12 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         });
         expect(unauthScreenRes.status).toBe(401);
 
+        const unauthLiveRes = await fetch(`${strictUrl}/api/live-state`);
+        expect(unauthLiveRes.status).toBe(401);
+
+        const unauthScreensRes = await fetch(`${strictUrl}/api/screens`);
+        expect(unauthScreensRes.status).toBe(401);
+
         const unauthPmsRes = await fetch(`${strictUrl}/api/pms/tape-chart-grid`);
         expect(unauthPmsRes.status).toBe(401);
 
@@ -972,6 +1056,35 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
           headers: { 'x-panoptesh-actor-id': 'UNKNOWN-SPOOF-GM-99' },
         });
         expect(unknownHeaderRes.status).toBe(401);
+
+        // Even a KNOWN privileged GM actor ID header without cookie/HMAC signature MUST return 401
+        const knownGmSpoofRes = await fetch(`${strictUrl}/api/hardware/daemon-status`, {
+          headers: { 'x-panoptesh-actor-id': 'ACTOR-GM-PORTAL-01' },
+        });
+        expect(knownGmSpoofRes.status).toBe(401);
+
+        // Cross-app bridge webhook rejects unsigned payloads with 401 and accepts valid HMAC signature
+        const bridgeBody = JSON.stringify({
+          eventId: 'EVT-BRIDGE-TEST-01',
+          sourceApp: 'pos-kds-terminal',
+          eventType: 'POS_CHECK_SETTLED',
+          tenantId: 'default-tenant',
+          occurredAtIso: new Date().toISOString(),
+          payload: { checkId: 'CHK-TEST-1' },
+        });
+        const unauthBridgeRes = await fetch(`${strictUrl}/api/bridge/cross-app-event`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bridgeBody,
+        });
+        expect(unauthBridgeRes.status).toBe(401);
+
+        const authBridgeRes = await fetch(`${strictUrl}/api/bridge/cross-app-event`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...mintSignedTestBridgeHeaders(bridgeBody) },
+          body: bridgeBody,
+        });
+        expect(authBridgeRes.status).toBe(200);
       } finally {
         await new Promise<void>((resolve) => strictPortal.close(() => resolve()));
       }

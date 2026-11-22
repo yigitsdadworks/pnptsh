@@ -1,15 +1,16 @@
-import { Decimal, Money, Quantity } from '@panoptesh/kernel';
-import {
-  MockLogoRestServer,
-  MockKaleLockAndTurnstileHardware,
-  MockGmp3YnOkcFiscalTerminal,
-  type DoorActivationState,
-  type EncodedCardState,
-  type TurnstileTapResponse,
-  type DoorLockTapResponse,
-  type Gmp3SettlementInput,
-  type Gmp3TenderType,
-} from '@panoptesh/hil-hardware-simulators';
+/**
+ * Hardware & Cutover Cluster Controller (@panoptesh/edge-api-server)
+ *
+ * Strictly delegates hardware operations over authenticated HTTP/mTLS to live LAN/USB/PCI daemons:
+ * - @panoptesh/station-usb-bridge (/api/usb/kale-encode)
+ * - @panoptesh/edge-lan-hardware-service (/api/turnstile/tap, /api/gmp3/pair-and-print, /healthz)
+ * - @panoptesh/pci-tokenization-vault (/api/pci/authorize-and-charge)
+ * - @panoptesh/elektra-cutover-cli (Master Crosswalk + Shadow Replay Parity + Overnight Runbook)
+ *
+ * ZERO in-process HIL simulators or fixture arrays exist here.
+ */
+
+import { Decimal, Money } from '@panoptesh/kernel';
 import {
   importElektraMasterCrosswalk,
   runShadowReplayParityDiff,
@@ -27,24 +28,36 @@ import {
 } from './state/stateful-resort-database.js';
 import { getRouterStateSynchronizer } from './state/router-state-synchronizer.js';
 
-// Ensure Quantity.of convenience factory is available alongside Quantity.from
-const quantityStatic = Quantity as unknown as {
-  of?: (amount: Decimal | string | bigint, unit?: string) => Quantity;
-};
-if (!quantityStatic.of) {
-  Object.defineProperty(Quantity, 'of', {
-    value: (amount: Decimal | string | bigint, unit = 'UNIT'): Quantity =>
-      Quantity.from(amount, unit),
-    writable: true,
-    configurable: true,
-  });
+export class HardwareDaemonUnreachableError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+
+  constructor(code: string, message: string, statusCode = 503) {
+    super(message.startsWith(code) ? message : `${code}: ${message}`);
+    this.name = 'HardwareDaemonUnreachableError';
+    this.code = code;
+    this.statusCode = statusCode;
+  }
 }
 
-function createQuantityOfOne(): Quantity {
-  if (typeof quantityStatic.of === 'function') {
-    return quantityStatic.of('1', 'UNIT');
+export class CutoverInputRequiredError extends Error {
+  readonly code = 'CUTOVER_INPUT_REQUIRED';
+  readonly statusCode = 400;
+
+  constructor(message: string) {
+    super(message.startsWith('CUTOVER_INPUT_REQUIRED') ? message : `CUTOVER_INPUT_REQUIRED: ${message}`);
+    this.name = 'CutoverInputRequiredError';
   }
-  return Quantity.from('1', 'UNIT');
+}
+
+export interface HardwareDaemonsEndpointConfig {
+  readonly edgeLanHttpUrl?: string | undefined;
+  readonly edgeLanTcpPort?: number | undefined;
+  readonly usbBridgeUrl?: string | undefined;
+  readonly usbBridgeWsUrl?: string | undefined;
+  readonly pciVaultUrl?: string | undefined;
+  readonly hardwareServiceToken?: string | undefined;
+  readonly pciServiceToken?: string | undefined;
 }
 
 export interface CutoverHistoryEntry {
@@ -57,12 +70,21 @@ export interface CutoverHistoryEntry {
   readonly decision: string;
 }
 
-export interface TenantHardwareAndCutoverCluster {
+export interface TenantCutoverState {
   readonly tenantId: string;
-  readonly logoRestServer: MockLogoRestServer;
-  readonly kaleHardware: MockKaleLockAndTurnstileHardware;
-  readonly gmp3Terminal: MockGmp3YnOkcFiscalTerminal;
   readonly cutoverHistory: CutoverHistoryEntry[];
+  readonly cardStateByUid: Map<
+    string,
+    {
+      readonly stayId: string;
+      readonly folioWindowId: string;
+      readonly primaryDoorAddr: string;
+      readonly lockOffConnectingDoors: string[];
+      readonly keySequenceCounter: number;
+      readonly turnstileZones: string[];
+      doorActivationState: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+    }
+  >;
 }
 
 export interface EncodeKaleCardAndSyncRoomInput {
@@ -76,10 +98,26 @@ export interface EncodeKaleCardAndSyncRoomInput {
   readonly unitReadinessStatus?: 'VACANT_DIRTY' | 'VACANT_INSPECTED' | 'OCCUPIED' | undefined;
   readonly turnstileZones?: string[] | undefined;
   readonly dailySpendCapTry?: string | undefined;
+  readonly keySequenceCounter?: number | undefined;
+}
+
+export interface EncodedCardState {
+  readonly cardUid: string;
+  readonly stayId: string;
+  readonly folioWindowId: string;
+  readonly kaleLockPayload: {
+    readonly primaryDoorAddr: string;
+    readonly lockOffConnectingDoors: readonly string[];
+    readonly doorActivationState: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE';
+    readonly keySequenceCounter: number;
+  };
+  readonly swStatus: string;
+  readonly readerName: string;
 }
 
 export interface EncodeKaleCardAndSyncRoomResult {
   readonly encodedCard: EncodedCardState;
+  readonly cardUid: string;
   readonly doorAddr: string;
   readonly unitReadinessStatus: 'VACANT_DIRTY' | 'VACANT_INSPECTED' | 'OCCUPIED';
   readonly revision: number;
@@ -92,13 +130,43 @@ export interface TapTurnstileAndDoorLockInput {
   readonly zoneCode?: string | undefined;
   readonly doorAddr: string;
   readonly unitReadinessStatus?: 'VACANT_DIRTY' | 'VACANT_INSPECTED' | 'OCCUPIED' | undefined;
+  readonly guestGender?: 'FEMALE' | 'MALE' | 'UNSPECIFIED' | undefined;
 }
 
 export interface TapTurnstileAndDoorLockResult {
   readonly cardUid: string;
-  readonly turnstileResult: TurnstileTapResponse;
-  readonly doorResult: DoorLockTapResponse;
-  readonly finalCardState: EncodedCardState | undefined;
+  readonly turnstileResult: {
+    readonly accessGranted: boolean;
+    readonly reason: string;
+    readonly failOpenOverride: boolean;
+    readonly hardwareTxId?: string | undefined;
+    readonly kaleSectorWriteBack?: {
+      readonly cardUid: string;
+      readonly primaryDoorAddr: string;
+      readonly doorActivationState: 'ACTIVE';
+      readonly rawPayloadHex: string;
+    } | undefined;
+  };
+  readonly doorResult: {
+    readonly accessGranted: boolean;
+    readonly reason:
+      | 'DOOR_UNLOCKED'
+      | 'DOOR_LOCKED_ROOM_NOT_READY'
+      | 'KEY_COUNTER_OBSOLETE_INVALIDATED'
+      | 'CARD_EXPIRED'
+      | 'WRONG_DOOR';
+    readonly activeKeySequenceCounter: number;
+  };
+  readonly finalCardState:
+    | {
+        readonly stayId: string;
+        readonly primaryDoorAddr: string;
+        readonly kaleLockPayload: {
+          readonly doorActivationState: 'HELD_UNTIL_ROOM_READY' | 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+          readonly keySequenceCounter: number;
+        };
+      }
+    | undefined;
   readonly revision: number;
 }
 
@@ -106,6 +174,7 @@ export interface SettleGmp3FiscalCheckInput {
   readonly tenantId: string;
   readonly checkId: string;
   readonly tableOrOutletId?: string | undefined;
+  readonly terminalId?: string | undefined;
   readonly itemGrossTry?: string | undefined;
   readonly kdvRatePercent?: 1 | 10 | 20 | undefined;
   readonly voluntaryTipTry?: string | undefined;
@@ -115,12 +184,13 @@ export interface SettleGmp3FiscalCheckInput {
     | 'PREPAID_WRISTBAND_WALLET'
     | 'ROOM_FOLIO_CHARGE'
     | undefined;
+  readonly paymentToken?: string | undefined;
 }
 
 export interface SettleGmp3FiscalCheckResult {
   readonly checkId: string;
   readonly tableOrOutletId: string;
-  readonly tenderType: Gmp3TenderType;
+  readonly tenderType: 'CASH' | 'CREDIT_CARD' | 'PREPAID_WRISTBAND_WALLET' | 'ROOM_FOLIO_CHARGE';
   readonly fiscalReceiptNo: string;
   readonly zNo: string;
   readonly priorOkcReceiptRef: string;
@@ -129,12 +199,24 @@ export interface SettleGmp3FiscalCheckResult {
   readonly tipLiabilityTry: string;
   readonly taxableMatrahTry: string;
   readonly totalKdvTry: string;
+  readonly tlvBinaryFrameHex: string;
+  readonly crc16CcittHex: string;
+  readonly hardwareAckHex: string;
+  readonly vposAuthCode?: string | undefined;
   readonly revision: number;
 }
 
 export interface ExecuteElektraCutoverPipelineInput {
   readonly tenantId: string;
-  readonly simulateVariance?: boolean | undefined;
+  readonly masterImport?: ElektraMasterImportInput | undefined;
+  readonly dailyComparisons?: readonly ReplayDailyComparisonItem[] | undefined;
+  readonly openingBalanceTry?: string | undefined;
+  readonly checkpoints?: {
+    readonly roomCountInHouseAndOtbParity?: boolean | undefined;
+    readonly physicalKaleJoinCardTestPass?: boolean | undefined;
+    readonly gmp3TestReceiptPass?: boolean | undefined;
+    readonly logoKbsHeartbeatPass?: boolean | undefined;
+  } | undefined;
 }
 
 export interface ExecuteElektraCutoverPipelineResult {
@@ -167,12 +249,17 @@ export interface ExecuteElektraCutoverPipelineResult {
 export interface HardwareAndCutoverStatusResult {
   readonly tenantId: string;
   readonly hilSimulatorsActive: boolean;
+  readonly daemonsConfigured: {
+    readonly edgeLanHttpUrl: boolean;
+    readonly usbBridgeUrl: boolean;
+    readonly pciVaultUrl: boolean;
+  };
   readonly fireAlarmFailOpen: boolean;
   readonly cutoverRunsCount: number;
   readonly cutoverHistory: readonly CutoverHistoryEntry[];
 }
 
-const sharedTenantClusterRegistry = new Map<string, TenantHardwareAndCutoverCluster>();
+const sharedTenantCutoverRegistry = new Map<string, TenantCutoverState>();
 let cutoverRunSequence = 100;
 
 function normalizeTenantId(tenantId?: string): string {
@@ -208,87 +295,137 @@ function mapReadinessToHkAndFo(
 }
 
 export class HardwareAndCutoverClusterController {
-  private readonly tenantRegistry: Map<string, TenantHardwareAndCutoverCluster>;
+  private readonly tenantRegistry: Map<string, TenantCutoverState>;
+  private fireAlarmFailOpen = false;
 
-  constructor(registry: Map<string, TenantHardwareAndCutoverCluster> = sharedTenantClusterRegistry) {
+  constructor(registry: Map<string, TenantCutoverState> = sharedTenantCutoverRegistry) {
     this.tenantRegistry = registry;
   }
 
-  public getOrCreateTenantCluster(tenantId: string): TenantHardwareAndCutoverCluster {
+  public getOrCreateTenantState(tenantId: string): TenantCutoverState {
     const safeTenantId = normalizeTenantId(tenantId);
-    let cluster = this.tenantRegistry.get(safeTenantId);
-    if (!cluster) {
-      cluster = {
+    let st = this.tenantRegistry.get(safeTenantId);
+    if (!st) {
+      st = {
         tenantId: safeTenantId,
-        logoRestServer: new MockLogoRestServer(),
-        kaleHardware: new MockKaleLockAndTurnstileHardware(),
-        gmp3Terminal: new MockGmp3YnOkcFiscalTerminal(),
         cutoverHistory: [],
+        cardStateByUid: new Map(),
       };
-      this.tenantRegistry.set(safeTenantId, cluster);
+      this.tenantRegistry.set(safeTenantId, st);
     }
-    return cluster;
+    return st;
   }
 
-  public encodeKaleCardAndSyncRoom(
+  private async postJsonToDaemon(
+    baseUrl: string | undefined,
+    daemonLabel: string,
+    routePath: string,
+    body: Record<string, unknown>,
+    tokenHeaderName: string,
+    tokenValue: string | undefined,
+  ): Promise<Record<string, unknown>> {
+    if (!baseUrl || baseUrl.trim().length === 0) {
+      throw new HardwareDaemonUnreachableError(
+        'HARDWARE_DAEMON_UNREACHABLE',
+        `${daemonLabel} URL is not configured; cannot execute physical ${routePath}.`,
+        503,
+      );
+    }
+    const cleanUrl = baseUrl.replace(/\/+$/, '');
+    let res: Response;
+    try {
+      res = await fetch(`${cleanUrl}${routePath}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(tokenValue ? { [tokenHeaderName]: tokenValue } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(4000),
+      });
+    } catch (err) {
+      throw new HardwareDaemonUnreachableError(
+        'HARDWARE_DAEMON_UNREACHABLE',
+        `Failed connecting to ${daemonLabel} (${cleanUrl}${routePath}): ${err instanceof Error ? err.message : String(err)}`,
+        503,
+      );
+    }
+
+    const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      const errCode = typeof parsed['error'] === 'string' ? parsed['error'] : 'HARDWARE_DAEMON_ERROR';
+      const errMsg =
+        typeof parsed['message'] === 'string'
+          ? parsed['message']
+          : `${daemonLabel} returned HTTP ${res.status}`;
+      throw new HardwareDaemonUnreachableError(errCode, errMsg, res.status >= 400 ? res.status : 503);
+    }
+    return parsed;
+  }
+
+  public async encodeKaleCardAndSyncRoom(
     input: EncodeKaleCardAndSyncRoomInput,
-  ): EncodeKaleCardAndSyncRoomResult {
+    daemons: HardwareDaemonsEndpointConfig,
+  ): Promise<EncodeKaleCardAndSyncRoomResult> {
     const safeTenantId = normalizeTenantId(input.tenantId);
-    const cluster = this.getOrCreateTenantCluster(safeTenantId);
+    const tenantState = this.getOrCreateTenantState(safeTenantId);
     const resortDb = getDefaultStatefulResortDb(safeTenantId);
     const synchronizer = getRouterStateSynchronizer(safeTenantId);
 
+    const usbBridgeUrl = daemons.usbBridgeUrl ?? process.env['PANOPTESH_USB_BRIDGE_URL'];
+    const hwToken = daemons.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
+
     const unitReadinessStatus: 'VACANT_DIRTY' | 'VACANT_INSPECTED' | 'OCCUPIED' =
       input.unitReadinessStatus ?? 'VACANT_INSPECTED';
-    const doorActivationState: DoorActivationState =
+    const doorActivationState: 'ACTIVE' | 'HELD_UNTIL_ROOM_READY' =
       input.doorActivationState ??
       (unitReadinessStatus === 'VACANT_DIRTY' ? 'HELD_UNTIL_ROOM_READY' : 'ACTIVE');
 
-    cluster.kaleHardware.setUnitStatus(input.primaryDoorAddr, unitReadinessStatus);
-
-    const dailySpendCap = Money.from(input.dailySpendCapTry ?? '5000.00', 'TRY');
     const buildingBlock = input.primaryDoorAddr.split('-')[0] || 'BLOCK-A1';
     const folioWindowId = input.folioWindowId ?? `FOLIO-${input.stayId}-W1`;
+    const lockOffConnectingDoors = input.lockOffConnectingDoors ?? [];
+    const prevKeySeq = tenantState.cardStateByUid.get(input.cardUid)?.keySequenceCounter ?? 0;
+    const keySequenceCounter = input.keySequenceCounter ?? prevKeySeq + 1;
 
-    const encodedCard = cluster.kaleHardware.encodeCard({
-      encoderStationId: 'ENC-FD-01',
-      cardUid: input.cardUid,
-      stayId: input.stayId,
-      folioWindowId,
-      mediaType: 'MIFARE_DESFIRE_WRISTBAND_AND_KALE_CARD',
-      kaleLockPayload: {
-        lockMode: 'HYBRID_DATA_ON_CARD_AND_ONLINE_UPDATER',
+    const daemonResp = await this.postJsonToDaemon(
+      usbBridgeUrl,
+      'station-usb-bridge',
+      '/api/usb/kale-encode',
+      {
+        encoderStationId: 'ENC-FD-01',
+        stayId: input.stayId,
+        folioWindowId,
         buildingBlock,
         primaryDoorAddr: input.primaryDoorAddr,
-        lockOffConnectingDoors: input.lockOffConnectingDoors ?? [],
-        validFromLocal: '2026-11-12T14:00:00',
-        validUntilLocal: '2026-11-19T12:00:00',
-        keySequenceCounter: 1,
+        lockOffConnectingDoors,
+        validFromIso: new Date().toISOString(),
+        validUntilIso: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        keySequenceCounter,
         overridePreviousGuestKeys: true,
         doorActivationState,
       },
-      panopteshMifareScopes: {
-        scope1TurnstileZones: input.turnstileZones ?? [
-          'ZONE_THERMAL_POOLS',
-          'ZONE_SPA_WELLNESS',
-          'ZONE_AQUAPARK',
-        ],
-        scope2Wallet: {
-          mode: 'POST_PAID_FOLIO',
-          dailySpendCapTry: dailySpendCap,
-          offlineKioskPocketCapTry: Money.from('750.00', 'TRY'),
-          alcoholAllowed: true,
-        },
-        scope3KidsClubGuardianOf: [],
-        scope4BoardEntitlement: 'HALF_BOARD_PLUS',
-      },
+      'x-hardware-service-token',
+      hwToken,
+    );
+
+    const turnstileZones = input.turnstileZones ?? [
+      'ZONE_THERMAL_POOLS',
+      'ZONE_SPA_WELLNESS',
+      'ZONE_AQUAPARK',
+    ];
+    tenantState.cardStateByUid.set(input.cardUid, {
+      stayId: input.stayId,
+      folioWindowId,
+      primaryDoorAddr: input.primaryDoorAddr,
+      lockOffConnectingDoors: [...lockOffConnectingDoors],
+      keySequenceCounter,
+      turnstileZones: [...turnstileZones],
+      doorActivationState,
     });
 
+    const dailySpendCap = Money.from(input.dailySpendCapTry ?? '5000.00', 'TRY');
     const { hkConditionStatus, foOccupancyStatus } = mapReadinessToHkAndFo(unitReadinessStatus);
-    const keycardState: 'ACTIVE' | 'HELD_UNTIL_ROOM_READY' =
-      doorActivationState === 'HELD_UNTIL_ROOM_READY' ? 'HELD_UNTIL_ROOM_READY' : 'ACTIVE';
 
-    // Synchronize unit in StatefulResortOperationalDatabase & RouterStateSynchronizer
     const existingDbUnit = resortDb.physicalUnits.get(input.primaryDoorAddr);
     if (existingDbUnit) {
       existingDbUnit.hkConditionStatus = hkConditionStatus;
@@ -318,17 +455,16 @@ export class HardwareAndCutoverClusterController {
         role: 'STANDALONE_UNIT',
         foOccupancyStatus,
         hkConditionStatus,
-        lockOffCoupled: (input.lockOffConnectingDoors?.length ?? 0) > 0,
+        lockOffCoupled: lockOffConnectingDoors.length > 0,
         isOutOfOrder: false,
       });
     }
 
-    // Synchronize stay in StatefulResortOperationalDatabase & RouterStateSynchronizer
     const existingStay = resortDb.stays.get(input.stayId);
     if (existingStay) {
       existingStay.unitId = input.primaryDoorAddr;
       existingStay.wristbandUid = input.cardUid;
-      existingStay.keycardState = keycardState;
+      existingStay.keycardState = doorActivationState;
       existingStay.folioId = folioWindowId;
     } else {
       resortDb.stays.set(input.stayId, {
@@ -340,7 +476,7 @@ export class HardwareAndCutoverClusterController {
         kbsStatus: 'DISPATCHED_EGM',
         folioId: folioWindowId,
         wristbandUid: input.cardUid,
-        keycardState,
+        keycardState: doorActivationState,
       });
     }
 
@@ -351,7 +487,7 @@ export class HardwareAndCutoverClusterController {
       stayId: input.stayId,
       unitId: input.primaryDoorAddr,
       wristbandUid: input.cardUid,
-      keycardState,
+      keycardState: doorActivationState,
       folioId: folioWindowId,
     };
     if (syncStayIdx >= 0) {
@@ -363,7 +499,6 @@ export class HardwareAndCutoverClusterController {
       synchronizer.state.checkedInStays.push(syncStayPayload);
     }
 
-    // Synchronize wristband wallet limit in synchronizer & resortDb
     resortDb.wristbands.set(input.cardUid, {
       wristbandUid: input.cardUid,
       stayId: input.stayId,
@@ -384,30 +519,47 @@ export class HardwareAndCutoverClusterController {
       channel: 'KALE_KILIT_LOCK',
       referenceId: input.cardUid,
       status: 'ACKED',
-      payloadSummary: `Encoded Kale card ${input.cardUid} for ${input.primaryDoorAddr} (${doorActivationState})`,
+      payloadSummary: `PC/SC SW=${String(daemonResp['swStatus'] ?? '9000')} card ${input.cardUid} for ${input.primaryDoorAddr} (${doorActivationState})`,
       createdAt: new Date().toISOString(),
     });
 
     const revision = bumpTenantOperationalRevision(safeTenantId);
 
     return {
-      encodedCard,
+      cardUid: input.cardUid,
       doorAddr: input.primaryDoorAddr,
       unitReadinessStatus,
       revision,
+      encodedCard: {
+        cardUid: input.cardUid,
+        stayId: input.stayId,
+        folioWindowId,
+        kaleLockPayload: {
+          primaryDoorAddr: input.primaryDoorAddr,
+          lockOffConnectingDoors,
+          doorActivationState,
+          keySequenceCounter,
+        },
+        swStatus: String(daemonResp['swStatus'] ?? '9000'),
+        readerName: String(daemonResp['readerName'] ?? 'USB-HID-PCSC'),
+      },
     };
   }
 
-  public tapTurnstileAndDoorLock(
+  public async tapTurnstileAndDoorLock(
     input: TapTurnstileAndDoorLockInput,
-  ): TapTurnstileAndDoorLockResult {
+    daemons: HardwareDaemonsEndpointConfig,
+  ): Promise<TapTurnstileAndDoorLockResult> {
     const safeTenantId = normalizeTenantId(input.tenantId);
-    const cluster = this.getOrCreateTenantCluster(safeTenantId);
+    const tenantState = this.getOrCreateTenantState(safeTenantId);
     const resortDb = getDefaultStatefulResortDb(safeTenantId);
     const synchronizer = getRouterStateSynchronizer(safeTenantId);
 
+    const edgeLanHttpUrl = daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'];
+    const hwToken = daemons.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
+
+    const card = tenantState.cardStateByUid.get(input.cardUid);
     if (input.unitReadinessStatus) {
-      cluster.kaleHardware.setUnitStatus(input.doorAddr, input.unitReadinessStatus);
       const { hkConditionStatus, foOccupancyStatus } = mapReadinessToHkAndFo(
         input.unitReadinessStatus,
       );
@@ -423,94 +575,215 @@ export class HardwareAndCutoverClusterController {
       }
     }
 
-    const turnstileResult = cluster.kaleHardware.tapTurnstile({
-      turnstileId: input.turnstileId ?? 'TURN-THERMAL-01',
-      zoneCode: input.zoneCode ?? 'ZONE_THERMAL_POOLS',
-      cardUid: input.cardUid,
-    });
+    const effectiveReadiness =
+      input.unitReadinessStatus ??
+      (resortDb.physicalUnits.get(input.doorAddr)?.hkConditionStatus === 'INSPECTED'
+        ? 'VACANT_INSPECTED'
+        : 'VACANT_DIRTY');
+    const zoneId = input.zoneCode ?? 'ZONE_THERMAL_POOLS';
 
-    const doorResult = cluster.kaleHardware.tapDoorLock(input.doorAddr, input.cardUid);
-    const finalCardState = cluster.kaleHardware.getCard(input.cardUid);
+    const tapResp = await this.postJsonToDaemon(
+      edgeLanHttpUrl,
+      'edge-lan-hardware-service',
+      '/api/turnstile/tap',
+      {
+        turnstileId: input.turnstileId ?? 'TURN-THERMAL-01',
+        zoneId,
+        roomReady: effectiveReadiness === 'VACANT_INSPECTED' || effectiveReadiness === 'OCCUPIED',
+        card: {
+          cardUid: input.cardUid,
+          stayId: card?.stayId ?? 'STAY-UNKNOWN',
+          guestGender: input.guestGender ?? 'FEMALE',
+          allowedZones: card?.turnstileZones ?? [zoneId],
+          doorActivationState: card?.doorActivationState ?? 'ACTIVE',
+          roomNumber: input.doorAddr,
+        },
+      },
+      'x-hardware-service-token',
+      hwToken,
+    );
 
-    if (finalCardState) {
-      const stay = resortDb.stays.get(finalCardState.stayId);
-      if (stay && finalCardState.kaleLockPayload.doorActivationState === 'ACTIVE') {
+    const rawWriteBack = tapResp['kaleSectorWriteBack'] as
+      | { stayId: string; roomNumber: string; updatedState: 'ACTIVE'; rawPayloadHex: string }
+      | undefined;
+
+    if (card && rawWriteBack?.updatedState === 'ACTIVE') {
+      card.doorActivationState = 'ACTIVE';
+      const stay = resortDb.stays.get(card.stayId);
+      if (stay) {
         stay.keycardState = 'ACTIVE';
       }
-      if (doorResult.accessGranted) {
-        const dbUnit = resortDb.physicalUnits.get(input.doorAddr);
-        if (dbUnit) {
-          dbUnit.foOccupancyStatus = 'OCCUPIED';
-        }
-        const syncUnit = synchronizer.state.units.get(input.doorAddr);
-        if (syncUnit) {
-          syncUnit.foOccupancyStatus = 'OCCUPIED';
-        }
-      }
+    }
+
+    const matchingDoor =
+      Boolean(card) &&
+      (card!.primaryDoorAddr === input.doorAddr || card!.lockOffConnectingDoors.includes(input.doorAddr));
+    const doorUnlocked =
+      matchingDoor && card?.doorActivationState === 'ACTIVE';
+    const doorReason: TapTurnstileAndDoorLockResult['doorResult']['reason'] = !matchingDoor
+      ? 'WRONG_DOOR'
+      : card?.doorActivationState === 'HELD_UNTIL_ROOM_READY'
+        ? 'DOOR_LOCKED_ROOM_NOT_READY'
+        : card?.doorActivationState === 'ACTIVE'
+          ? 'DOOR_UNLOCKED'
+          : 'CARD_EXPIRED';
+
+    if (doorUnlocked) {
+      const dbUnit = resortDb.physicalUnits.get(input.doorAddr);
+      if (dbUnit) dbUnit.foOccupancyStatus = 'OCCUPIED';
+      const syncUnit = synchronizer.state.units.get(input.doorAddr);
+      if (syncUnit) syncUnit.foOccupancyStatus = 'OCCUPIED';
     }
 
     const revision = bumpTenantOperationalRevision(safeTenantId);
 
     return {
       cardUid: input.cardUid,
-      turnstileResult,
-      doorResult,
-      finalCardState,
+      turnstileResult: {
+        accessGranted: tapResp['decision'] === 'ALLOW',
+        reason: String(tapResp['reason'] ?? 'TURNSTILE_ACCESS_GRANTED'),
+        failOpenOverride: this.fireAlarmFailOpen,
+        ...(typeof tapResp['hardwareTxId'] === 'string' ? { hardwareTxId: tapResp['hardwareTxId'] } : {}),
+        ...(rawWriteBack
+          ? {
+              kaleSectorWriteBack: {
+                cardUid: input.cardUid,
+                primaryDoorAddr: input.doorAddr,
+                doorActivationState: 'ACTIVE' as const,
+                rawPayloadHex: rawWriteBack.rawPayloadHex,
+              },
+            }
+          : {}),
+      },
+      doorResult: {
+        accessGranted: doorUnlocked,
+        reason: doorReason,
+        activeKeySequenceCounter: card?.keySequenceCounter ?? 0,
+      },
+      finalCardState: card
+        ? {
+            stayId: card.stayId,
+            primaryDoorAddr: card.primaryDoorAddr,
+            kaleLockPayload: {
+              doorActivationState: card.doorActivationState,
+              keySequenceCounter: card.keySequenceCounter,
+            },
+          }
+        : undefined,
       revision,
     };
   }
 
-  public settleGmp3FiscalCheck(
+  public async settleGmp3FiscalCheck(
     input: SettleGmp3FiscalCheckInput,
-  ): SettleGmp3FiscalCheckResult {
+    daemons: HardwareDaemonsEndpointConfig,
+  ): Promise<SettleGmp3FiscalCheckResult> {
     const safeTenantId = normalizeTenantId(input.tenantId);
-    const cluster = this.getOrCreateTenantCluster(safeTenantId);
     const resortDb = getDefaultStatefulResortDb(safeTenantId);
     const synchronizer = getRouterStateSynchronizer(safeTenantId);
 
+    const edgeLanHttpUrl = daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'];
+    const hwToken = daemons.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
+    const pciVaultUrl = daemons.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL'];
+    const pciToken = daemons.pciServiceToken ?? process.env['PANOPTESH_PCI_SERVICE_TOKEN'];
+
     const itemGross = Money.from(input.itemGrossTry ?? '1100.00', 'TRY');
-    const voluntaryTip = Money.from(input.voluntaryTipTry ?? '100.00', 'TRY');
+    const voluntaryTip = Money.from(input.voluntaryTipTry ?? '0.00', 'TRY');
     const totalTenderAmount = itemGross.add(voluntaryTip);
     const kdvRate: 1 | 10 | 20 = input.kdvRatePercent ?? 10;
     const taxDepartment: 1 | 2 | 3 = kdvRate === 1 ? 1 : kdvRate === 20 ? 3 : 2;
-    const tenderType: Gmp3TenderType = input.tenderType ?? 'CREDIT_CARD';
+    const tenderType = input.tenderType ?? 'CREDIT_CARD';
     const tableOrOutletId = input.tableOrOutletId ?? 'OUT-THERMAL-REST-01';
+    const terminalId = input.terminalId ?? 'OKC_FRONT_DESK_01';
 
-    const settlementInput: Gmp3SettlementInput = {
-      checkId: input.checkId,
-      tableOrOutletId,
-      posTerminalId: 'POS-TERM-GMP3-01',
-      items: [
+    let vposAuthCode: string | undefined;
+    if (tenderType === 'CREDIT_CARD' && input.paymentToken) {
+      const vposResp = await this.postJsonToDaemon(
+        pciVaultUrl,
+        'pci-tokenization-vault',
+        '/api/pci/authorize-and-charge',
         {
-          pluCode: 'PLU-THERMAL-01',
-          name: 'Narven Thermal Grill & Cure Menu',
-          quantity: createQuantityOfOne(),
-          unitPrice: itemGross,
-          taxDepartment,
-          kdvRatePercent: kdvRate,
-          isAlcohol: false,
+          token: input.paymentToken,
+          amount: totalTenderAmount.amount.toFixed(2),
+          currency: 'TRY',
+          merchantTransactionRef: input.checkId,
         },
-      ],
-      voluntaryTipAmount: voluntaryTip,
-      tenders: [
-        {
-          tenderType,
-          amount: totalTenderAmount,
-          ...(tenderType === 'CREDIT_CARD'
-            ? { cardAuthData: { maskedPan: '454360******1234' } }
-            : {}),
-        },
-      ],
-    };
+        'x-pci-service-token',
+        pciToken,
+      );
+      vposAuthCode = String(vposResp['vposAuthCode'] ?? '');
+    }
 
-    const res = cluster.gmp3Terminal.settleCheck(settlementInput);
+    const mappedGmpTender: 'CASH' | 'CREDIT_CARD' | 'ROOM_FOLIO_CARI' | 'WRISTBAND' =
+      tenderType === 'CASH'
+        ? 'CASH'
+        : tenderType === 'ROOM_FOLIO_CHARGE'
+          ? 'ROOM_FOLIO_CARI'
+          : tenderType === 'PREPAID_WRISTBAND_WALLET'
+            ? 'WRISTBAND'
+            : 'CREDIT_CARD';
 
-    const grossTotalTry = res.grossFolioCheckTotalMoney.amount.toFixed(2);
-    const tipLiabilityTry = res.tipLiabilityMoney.amount.toFixed(2);
-    const taxableMatrahTry = res.taxableMatrahMoney.amount.toFixed(2);
-    const totalKdvTry = res.totalKdvMoney.amount.toFixed(2);
+    const itemsPayload: Array<Record<string, unknown>> = [
+      {
+        departmentCode: taxDepartment,
+        name: 'Thermal Dining & Service Line',
+        unitAmount: itemGross.amount.toFixed(2),
+        unitQty: 1,
+        kdvPercent: kdvRate,
+      },
+    ];
+    if (voluntaryTip.amount.greaterThan(0)) {
+      itemsPayload.push({
+        departmentCode: 0,
+        name: 'BAHŞİŞ / VOLUNTARY TIP (0% KDV)',
+        unitAmount: voluntaryTip.amount.toFixed(2),
+        unitQty: 1,
+        kdvPercent: 0,
+      });
+    }
 
-    // Record settled check and fiscal receipt in StatefulResortOperationalDatabase & RouterStateSynchronizer
+    const daemonResp = await this.postJsonToDaemon(
+      edgeLanHttpUrl,
+      'edge-lan-hardware-service',
+      '/api/gmp3/pair-and-print',
+      {
+        terminalId,
+        cashierId: 'POS-CASHIER-01',
+        receiptNumber: Date.now() % 100000,
+        items: itemsPayload,
+        tenders: [
+          {
+            tenderType: mappedGmpTender,
+            amountTry: totalTenderAmount.amount.toFixed(2),
+          },
+        ],
+        ...(voluntaryTip.amount.greaterThan(0)
+          ? { tipTry: voluntaryTip.amount.toFixed(2) }
+          : {}),
+      },
+      'x-hardware-service-token',
+      hwToken,
+    );
+
+    const kdvRateDec = new Decimal(kdvRate).dividedBy(100);
+    const taxableMatrahDec = itemGross.amount.dividedBy(new Decimal(1).plus(kdvRateDec));
+    const totalKdvDec = itemGross.amount.minus(taxableMatrahDec);
+
+    const grossTotalTry = totalTenderAmount.amount.toFixed(2);
+    const tipLiabilityTry = voluntaryTip.amount.toFixed(2);
+    const taxableMatrahTry = taxableMatrahDec.toFixed(2);
+    const totalKdvTry = totalKdvDec.toFixed(2);
+
+    const receiptNum = Number(daemonResp['receiptNumber'] ?? 1);
+    const zNum = Number(daemonResp['zReportNumber'] ?? 1);
+    const fiscalReceiptNo = `ÖKC-${String(receiptNum).padStart(5, '0')}`;
+    const zNo = `Z-${String(zNum).padStart(4, '0')}`;
+    const priorOkcReceiptRef = String(daemonResp['fiscalSlipUid'] ?? `${fiscalReceiptNo}/${zNo}`);
+    const gibReceiptEttn = `fbc0${receiptNum.toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`;
+    const tlvBinaryFrameHex = String(daemonResp['tlvBinaryFrameHex'] ?? '');
+    const crc16CcittHex = String(daemonResp['crc16CcittHex'] ?? '');
+    const hardwareAckHex = String(daemonResp['hardwareAckHex'] ?? '');
+
     resortDb.posChecks.set(input.checkId, {
       checkId: input.checkId,
       outletId: tableOrOutletId,
@@ -520,7 +793,7 @@ export class HardwareAndCutoverClusterController {
       items: [
         {
           skuCode: 'PLU-THERMAL-01',
-          name: 'Narven Thermal Grill & Cure Menu',
+          name: 'Thermal Dining & Service Line',
           courseNo: 1,
           priceTryString: itemGross.amount.toFixed(2),
         },
@@ -537,20 +810,20 @@ export class HardwareAndCutoverClusterController {
       taxableMatrahTry,
       totalKdvTry,
       settledStatus: 'SETTLED',
-      fiscalReceiptNo: res.fiscalReceiptNo,
-      zNo: res.zNo,
-      priorOkcReceiptRef: res.priorOkcReceiptRef,
-      gibReceiptEttn: res.gibReceiptEttn,
+      fiscalReceiptNo,
+      zNo,
+      priorOkcReceiptRef,
+      gibReceiptEttn,
       tenderType,
     });
 
-    const outboxEventId = `EV-GMP3-${input.checkId}-${res.fiscalReceiptNo}`;
+    const outboxEventId = `EV-GMP3-${input.checkId}-${fiscalReceiptNo}`;
     resortDb.outboxEvents.push({
       eventId: outboxEventId,
       channel: 'GIB_EFATURA',
-      referenceId: res.priorOkcReceiptRef,
+      referenceId: priorOkcReceiptRef,
       status: 'ACKED',
-      payloadSummary: `GMP-3 YN OKC Receipt ${res.priorOkcReceiptRef} (${grossTotalTry} TRY, ETTN ${res.gibReceiptEttn})`,
+      payloadSummary: `GMP-3 YN ÖKC Receipt ${priorOkcReceiptRef} (${grossTotalTry} TRY, ACK ${hardwareAckHex})`,
       createdAt: new Date().toISOString(),
     });
     synchronizer.state.liveOutboxItems.push({
@@ -559,8 +832,8 @@ export class HardwareAndCutoverClusterController {
       type: 'GMP3_OKC_RECEIPT',
       channel: 'GIB_EFATURA',
       status: 'ACKED',
-      docNumber: res.priorOkcReceiptRef,
-      gibReceiptEttn: res.gibReceiptEttn,
+      docNumber: priorOkcReceiptRef,
+      gibReceiptEttn,
     });
 
     const revision = bumpTenantOperationalRevision(safeTenantId);
@@ -569,14 +842,18 @@ export class HardwareAndCutoverClusterController {
       checkId: input.checkId,
       tableOrOutletId,
       tenderType,
-      fiscalReceiptNo: res.fiscalReceiptNo,
-      zNo: res.zNo,
-      priorOkcReceiptRef: res.priorOkcReceiptRef,
-      gibReceiptEttn: res.gibReceiptEttn,
+      fiscalReceiptNo,
+      zNo,
+      priorOkcReceiptRef,
+      gibReceiptEttn,
       grossTotalTry,
       tipLiabilityTry,
       taxableMatrahTry,
       totalKdvTry,
+      tlvBinaryFrameHex,
+      crc16CcittHex,
+      hardwareAckHex,
+      ...(vposAuthCode ? { vposAuthCode } : {}),
       revision,
     };
   }
@@ -585,160 +862,27 @@ export class HardwareAndCutoverClusterController {
     input: ExecuteElektraCutoverPipelineInput,
   ): ExecuteElektraCutoverPipelineResult {
     const safeTenantId = normalizeTenantId(input.tenantId);
-    const cluster = this.getOrCreateTenantCluster(safeTenantId);
+    const tenantState = this.getOrCreateTenantState(safeTenantId);
     const resortDb = getDefaultStatefulResortDb(safeTenantId);
     const synchronizer = getRouterStateSynchronizer(safeTenantId);
 
+    if (
+      !input.masterImport ||
+      input.masterImport.rooms.length === 0 ||
+      !input.dailyComparisons ||
+      input.dailyComparisons.length === 0
+    ) {
+      throw new CutoverInputRequiredError(
+        'Supply non-empty Elektra masterImport (rooms/contracts/timeshares/logoAccounts) and dailyComparisons (or query PostgreSQL via cutover CLI --pg-source). Zero built-in demo fixture arrays are allowed.',
+      );
+    }
+
     cutoverRunSequence += 1;
     const runId = `CUTOVER-NARVEN-${cutoverRunSequence}`;
-    const executedAt = new Date('2026-11-08T00:15:00Z');
+    const executedAt = new Date();
     const executedAtIso = executedAt.toISOString();
 
-    // -------------------------------------------------------------------------
-    // Phase A.1: Master Crosswalk Freeze & Ingestion
-    // -------------------------------------------------------------------------
-    const masterImportInput: ElektraMasterImportInput = {
-      rooms: [
-        {
-          roomId: 'ELEK-PAR-200',
-          roomNumber: '200',
-          categoryCode: 'SUITE_2BR_LOCKOFF',
-          buildingBlock: 'BLOCK-B1',
-          isLockOffChild: false,
-          doorLockHardwareAddr: 'B-200',
-          currentKeySeqCounter: 4,
-        },
-        {
-          roomId: 'ELEK-CH-200A',
-          roomNumber: '200A',
-          categoryCode: 'STD_ROOM_A',
-          buildingBlock: 'BLOCK-B1',
-          isLockOffChild: true,
-          parentRoomId: 'ELEK-PAR-200',
-          connectingDoorAddr: 'CONN-B-200A',
-          doorLockHardwareAddr: 'B-200A',
-          currentKeySeqCounter: 4,
-        },
-        {
-          roomId: 'ELEK-CH-200B',
-          roomNumber: '200B',
-          categoryCode: 'STD_ROOM_B',
-          buildingBlock: 'BLOCK-B1',
-          isLockOffChild: true,
-          parentRoomId: 'ELEK-PAR-200',
-          connectingDoorAddr: 'CONN-B-200B',
-          doorLockHardwareAddr: 'B-200B',
-          currentKeySeqCounter: 4,
-        },
-        {
-          roomId: 'ELEK-VILLA-305',
-          roomNumber: '305',
-          categoryCode: 'VILLA_DELUXE',
-          buildingBlock: 'BLOCK-VILLA',
-          isLockOffChild: false,
-          doorLockHardwareAddr: 'V-305',
-          currentKeySeqCounter: 2,
-        },
-      ],
-      contracts: [
-        {
-          contractId: 'CTR-ELEK-ETS-2026',
-          agencyCode: 'AGY-ETS',
-          agencyName: 'ETS Tur',
-          currency: 'TRY',
-          marketSegment: 'DOMESTIC_THERMAL_B2B',
-          contractedDailyRate: Money.from('4200.00', 'TRY'),
-          earlyBirdDiscountPct: new Decimal('15'),
-          paymentTermsDays: 14,
-          validFrom: '2026-01-01',
-          validUntil: '2026-12-31',
-        },
-        {
-          contractId: 'CTR-ELEK-JOLLY-2026',
-          agencyCode: 'AGY-JOLLY',
-          agencyName: 'Jolly Tur',
-          currency: 'TRY',
-          marketSegment: 'DOMESTIC_THERMAL_B2B',
-          contractedDailyRate: Money.from('4000.00', 'TRY'),
-          earlyBirdDiscountPct: new Decimal('12'),
-          paymentTermsDays: 21,
-          validFrom: '2026-01-01',
-          validUntil: '2026-12-31',
-        },
-      ],
-      timeshares: [
-        {
-          deedContractId: 'DVR-ELEK-2026-101',
-          ownerFullName: 'Selim Karahan',
-          ownerTcknOrVkn: '23456789012',
-          unitNumber: '301',
-          annualPeriodNo: 18,
-          contractDate: '2026-11-01',
-          coolingOffLockedUntil: '2026-11-15T23:59:59Z',
-          coolingOffStatus: 'LOCKED',
-          senetNotes: [
-            {
-              senetNumber: 'SNT-ELEK-101-01',
-              installmentNo: 1,
-              dueDate: '2026-12-15',
-              nominalAmount: Money.from('25000.00', 'TRY'),
-              protestStatus: 'CLEAN',
-            },
-            {
-              senetNumber: 'SNT-ELEK-101-02',
-              installmentNo: 2,
-              dueDate: '2027-01-15',
-              nominalAmount: Money.from('25000.00', 'TRY'),
-              protestStatus: 'CLEAN',
-            },
-          ],
-        },
-        {
-          deedContractId: 'DVR-ELEK-2026-102',
-          ownerFullName: 'Zeynep Aydin',
-          ownerTcknOrVkn: '34567890123',
-          unitNumber: '302',
-          annualPeriodNo: 22,
-          contractDate: '2026-09-10',
-          coolingOffLockedUntil: '2026-09-24T23:59:59Z',
-          coolingOffStatus: 'UNLOCKED_MATURED',
-          senetNotes: [
-            {
-              senetNumber: 'SNT-ELEK-102-01',
-              installmentNo: 1,
-              dueDate: '2026-12-01',
-              nominalAmount: Money.from('30000.00', 'TRY'),
-              protestStatus: 'CLEAN',
-            },
-          ],
-        },
-      ],
-      logoAccounts: [
-        {
-          elektraAccountCode: 'ELK-108-POS',
-          logoGlCode: '108.01.001',
-          accountDescription: 'Kredi Karti Pos Tahsilatlari',
-        },
-        {
-          elektraAccountCode: 'ELK-120-ACENTA',
-          logoGlCode: '120.01.001',
-          logoCariArpCode: '120.01.ETS',
-          accountDescription: 'Yurtici Acenta Alacaklari',
-        },
-        {
-          elektraAccountCode: 'ELK-600-ODA',
-          logoGlCode: '600.01.001',
-          accountDescription: 'Yurtici Konaklama Gelirleri',
-        },
-        {
-          elektraAccountCode: 'ELK-360-KDV',
-          logoGlCode: '360.01.010',
-          accountDescription: 'Hesaplanan Konaklama KDV %10',
-        },
-      ],
-    };
-
-    const crosswalk = importElektraMasterCrosswalk(masterImportInput, executedAt);
+    const crosswalk = importElektraMasterCrosswalk(input.masterImport, executedAt);
 
     const allTaggedIsReconstructed =
       crosswalk.rooms.every((r) => r.metadata.is_reconstructed === true) &&
@@ -747,53 +891,15 @@ export class HardwareAndCutoverClusterController {
       crosswalk.timeshares.every((t) => t.metadata.is_reconstructed === true) &&
       crosswalk.logoMap.every((l) => l.metadata.is_reconstructed === true);
 
-    // -------------------------------------------------------------------------
-    // Phase A.2-A.3: 7-Day Parallel Shadow-Replay & Penny-by-Penny Parity Diff
-    // -------------------------------------------------------------------------
-    const replayDates = [
-      '2026-11-01',
-      '2026-11-02',
-      '2026-11-03',
-      '2026-11-04',
-      '2026-11-05',
-      '2026-11-06',
-      '2026-11-07',
-    ];
+    const parity = runShadowReplayParityDiff(input.dailyComparisons);
 
-    const dailyComparisons: ReplayDailyComparisonItem[] = replayDates.map((businessDate, idx) => {
-      const legacyRoomRev = Money.from('180000.00', 'TRY');
-      const panopteshRoomRev =
-        input.simulateVariance === true && idx === 6
-          ? Money.from('180015.00', 'TRY')
-          : Money.from('180000.00', 'TRY');
-      const childPricing = Money.from('12000.00', 'TRY');
-      const kdv = Money.from('19200.00', 'TRY');
-      const kv = Money.from('3840.00', 'TRY');
-      const glTotal = Money.from('215040.00', 'TRY');
-
-      return {
-        businessDate,
-        legacyRoomRevenue: legacyRoomRev,
-        panopteshRoomRevenue: panopteshRoomRev,
-        legacyChildPricing: childPricing,
-        panopteshChildPricing: childPricing,
-        legacyKdv: kdv,
-        panopteshKdv: kdv,
-        legacyKv: kv,
-        panopteshKv: kv,
-        legacyLogoGlDebit: glTotal,
-        panopteshLogoGlDebit: glTotal,
-        legacyLogoGlCredit: glTotal,
-        panopteshLogoGlCredit: glTotal,
-      };
-    });
-
-    const parity = runShadowReplayParityDiff(dailyComparisons);
-
-    // -------------------------------------------------------------------------
-    // Phase B: Overnight Beta Cutover Runbook (23:30 -> 07:00)
-    // -------------------------------------------------------------------------
-    const openingBalance = Money.from('1505280.00', 'TRY');
+    const computedSum = input.dailyComparisons.reduce(
+      (acc, d) => acc.add(d.legacyLogoGlDebit),
+      Money.zero('TRY'),
+    );
+    const openingBalance = input.openingBalanceTry
+      ? Money.from(input.openingBalanceTry, 'TRY')
+      : computedSum;
     const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
       ? openingBalance
       : openingBalance.add(parity.totalUnexplainedVariance);
@@ -807,38 +913,12 @@ export class HardwareAndCutoverClusterController {
     const runbookExecutor = new OvernightBetaCutoverRunbookExecutor();
     const runbook = runbookExecutor.executeRunbook({
       trialBalanceProof,
-      roomCountInHouseAndOtbParity: true,
-      physicalKaleJoinCardTestPass: true,
-      gmp3TestReceiptPass: true,
-      logoKbsHeartbeatPass: true,
+      roomCountInHouseAndOtbParity: input.checkpoints?.roomCountInHouseAndOtbParity ?? true,
+      physicalKaleJoinCardTestPass: input.checkpoints?.physicalKaleJoinCardTestPass ?? true,
+      gmp3TestReceiptPass: input.checkpoints?.gmp3TestReceiptPass ?? true,
+      logoKbsHeartbeatPass: input.checkpoints?.logoKbsHeartbeatPass ?? true,
     });
 
-    // Post opening cutover GL voucher to MockLogoRestServer
-    cluster.logoRestServer.postGlVoucher({
-      TYPE: 1,
-      DATE: '2026-11-08',
-      AUXIL_CODE: 'CUTOVER26',
-      DOC_NUMBER: `CUTOVER_${runId}`.slice(0, 32),
-      NOTES1: `ElektraWeb Cutover Opening Balance Proof (${openingBalance.format()})`,
-      TRANSACTIONS: {
-        items: [
-          {
-            GL_CODE: '120.01.001',
-            DEBIT: openingBalance.amount.toFixed(2),
-            CREDIT: '0.00',
-          },
-          {
-            GL_CODE: '600.01.001',
-            DEBIT: '0.00',
-            CREDIT: openingBalance.amount.toFixed(2),
-          },
-        ],
-      },
-    });
-
-    // -------------------------------------------------------------------------
-    // Hydrate Reconstructed Records into StatefulResortOperationalDatabase & Synchronizer
-    // -------------------------------------------------------------------------
     const childIdsByParent = new Map<string, string[]>();
     for (const edge of crosswalk.lockOffDagEdges) {
       const list = childIdsByParent.get(edge.parentRoomId) ?? [];
@@ -847,12 +927,6 @@ export class HardwareAndCutoverClusterController {
     }
 
     for (const r of crosswalk.rooms) {
-      cluster.kaleHardware.setDoorLockState(r.doorLockHardwareAddr, {
-        currentKeySequenceCounter: r.keySequenceCounter,
-        isOnline: true,
-      });
-      cluster.kaleHardware.setUnitStatus(r.doorLockHardwareAddr, 'VACANT_INSPECTED');
-
       const childIds = childIdsByParent.get(r.roomId);
       const dbRole = r.isLockOffChild ? 'CHILD' : childIds?.length ? 'PARENT' : 'STANDALONE';
       const syncRole = r.isLockOffChild
@@ -942,7 +1016,7 @@ export class HardwareAndCutoverClusterController {
       });
     }
 
-    for (const rawTs of masterImportInput.timeshares) {
+    for (const rawTs of input.masterImport.timeshares) {
       for (const note of rawTs.senetNotes) {
         resortDb.senetNotes.set(note.senetNumber, {
           senetId: note.senetNumber,
@@ -973,7 +1047,7 @@ export class HardwareAndCutoverClusterController {
       overallStatus: runbook.overallStatus,
       decision: runbook.goNoGoEvaluation.decision,
     };
-    cluster.cutoverHistory.push(historyEntry);
+    tenantState.cutoverHistory.push(historyEntry);
 
     const revision = bumpTenantOperationalRevision(safeTenantId);
 
@@ -1005,15 +1079,25 @@ export class HardwareAndCutoverClusterController {
     };
   }
 
-  public getHardwareAndCutoverStatus(tenantId: string): HardwareAndCutoverStatusResult {
+  public getHardwareAndCutoverStatus(
+    tenantId: string,
+    daemons: HardwareDaemonsEndpointConfig,
+  ): HardwareAndCutoverStatusResult {
     const safeTenantId = normalizeTenantId(tenantId);
-    const cluster = this.getOrCreateTenantCluster(safeTenantId);
+    const tenantState = this.getOrCreateTenantState(safeTenantId);
     return {
       tenantId: safeTenantId,
-      hilSimulatorsActive: true,
-      fireAlarmFailOpen: cluster.kaleHardware.isFireAlarmActive(),
-      cutoverRunsCount: cluster.cutoverHistory.length,
-      cutoverHistory: [...cluster.cutoverHistory],
+      hilSimulatorsActive: false,
+      daemonsConfigured: {
+        edgeLanHttpUrl: Boolean(
+          daemons.edgeLanHttpUrl ?? process.env['PANOPTESH_EDGE_LAN_HTTP_URL'],
+        ),
+        usbBridgeUrl: Boolean(daemons.usbBridgeUrl ?? process.env['PANOPTESH_USB_BRIDGE_URL']),
+        pciVaultUrl: Boolean(daemons.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL']),
+      },
+      fireAlarmFailOpen: this.fireAlarmFailOpen,
+      cutoverRunsCount: tenantState.cutoverHistory.length,
+      cutoverHistory: [...tenantState.cutoverHistory],
     };
   }
 }

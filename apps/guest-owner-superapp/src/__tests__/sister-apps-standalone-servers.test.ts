@@ -28,6 +28,18 @@ import {
 } from '../index.js';
 import { mintSignedSessionToken } from '@panoptesh/kernel';
 import {
+  ensureTestAuthEnvironment,
+  mintSignedTestGuestHeaders,
+  mintSignedTestOwnerHeaders,
+  mintSignedTestStaffSession,
+  TEST_KALE_ENCODER_AES_HEX,
+  TEST_PCI_VAULT_KEK,
+} from '@panoptesh/kernel/testing';
+import {
+  MockPcscCardReaderTransport,
+  MockVposAcquirerServer,
+} from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
+import {
   clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
   PostgresPoolSqlDriver,
@@ -45,19 +57,51 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   let server: GuestOwnerSuperAppServer;
   let baseUrl: string;
   let usbBridgeHandle: StationUsbBridgeDaemonHandle;
+  let vposServer: MockVposAcquirerServer;
   let pciVaultHandle: PciTokenizationVaultDaemonHandle;
+  let sessionHmacSecret: string;
+  let pciServiceToken: string;
+  let hardwareServiceToken: string;
+  let cookieHeader: { Cookie: string };
+  let authJsonHeaders: Record<string, string>;
 
   beforeAll(async () => {
+    const authEnv = ensureTestAuthEnvironment();
+    sessionHmacSecret = authEnv.sessionHmacSecret;
+    pciServiceToken = authEnv.pciServiceToken;
+    hardwareServiceToken = authEnv.hardwareServiceToken;
+    const gmCookie = mintSignedTestStaffSession({}, sessionHmacSecret);
+    cookieHeader = { Cookie: gmCookie };
+    authJsonHeaders = { 'Content-Type': 'application/json', Cookie: gmCookie };
+
     await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'test-tenant', 'guest-superapp');
+    vposServer = new MockVposAcquirerServer();
+    const vposUrl = await vposServer.start('127.0.0.1', 0);
     [usbBridgeHandle, pciVaultHandle] = await Promise.all([
-      startStationUsbBridgeDaemon({ host: '127.0.0.1', port: 0 }),
-      startPciTokenizationVaultDaemon({ host: '127.0.0.1', port: 0 }),
+      startStationUsbBridgeDaemon({
+        host: '127.0.0.1',
+        port: 0,
+        masterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+        cardReaderTransport: new MockPcscCardReaderTransport(),
+        serviceAuthToken: hardwareServiceToken,
+      }),
+      startPciTokenizationVaultDaemon({
+        host: '127.0.0.1',
+        port: 0,
+        masterKek: TEST_PCI_VAULT_KEK,
+        serviceAuthToken: pciServiceToken,
+        vposConfig: { gatewayUrl: vposUrl },
+        disableDiskStore: true,
+      }),
     ]);
     server = createGuestOwnerSuperAppServer({
       tenantId: 'test-tenant',
+      sessionHmacSecret,
       hardwareDaemons: {
         usbBridgeUrl: usbBridgeHandle.url,
+        hardwareServiceToken,
         pciVaultUrl: pciVaultHandle.url,
+        pciServiceToken,
       },
     });
     await new Promise<void>((resolvePromise) => {
@@ -73,7 +117,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     await new Promise<void>((resolvePromise, reject) => {
       server.close((err) => (err ? reject(err) : resolvePromise()));
     });
-    await Promise.all([usbBridgeHandle.stop(), pciVaultHandle.stop()]);
+    await Promise.all([usbBridgeHandle.stop(), pciVaultHandle.stop(), vposServer.stop()]);
   });
 
   beforeEach(async () => {
@@ -140,7 +184,9 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   });
 
   it('5. GET /api/superapp/live-state returns JSON snapshot of live domain store', async () => {
-    const res = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=test-tenant`);
+    const res = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=test-tenant`, {
+      headers: cookieHeader,
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/json');
 
@@ -171,7 +217,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Missing TCKN/passport for unverified stay must reject with 400 KBS_IDENTITY_VERIFICATION_REQUIRED
     const unverifiedRes = await fetch(`${baseUrl}/api/superapp/mobile-checkin?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         reservationId: 'RES-VIP-UNVERIFIED',
         guestName: 'Anonymous Guest',
@@ -184,7 +230,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     const postRes = await fetch(`${baseUrl}/api/superapp/mobile-checkin?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         reservationId: 'RES-VIP-994',
         guestName: 'Av. Mehmet Ali Kaya',
@@ -231,7 +277,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   it('7. POST /api/superapp/rci-deposit allows >= 15-day period under Law 634 KMK Art. 59 and deposits into RCI Spacebank', async () => {
     const res = await fetch(`${baseUrl}/api/superapp/rci-deposit?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         deedId: 'DEED-KMK-AYDIN-303-P10',
         ownerId: 'OWNER-AYDIN-01',
@@ -272,7 +318,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   it('8. POST /api/superapp/rci-deposit strictly rejects < 15-day periods with 400 KMK_59_MIN_15_DAYS_VIOLATION', async () => {
     const res = await fetch(`${baseUrl}/api/superapp/rci-deposit?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         deedId: 'DEED-KMK-ILLEGAL-SHORT-PERIOD',
         ownerId: 'OWNER-REJECTED',
@@ -298,7 +344,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // - Net payout to owner: 25,000.00 TRY
     const res = await fetch(`${baseUrl}/api/superapp/aidat-mahsup?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         statementId: 'MAHSUP-2026-ZEHRA-88',
         ownerId: 'OWNER-ZEHRA-KAYA',
@@ -349,7 +395,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Dominant owner with 45/100 (45%) share casting vote on general agenda
     const res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ballotId: 'BAL-DOM-45',
         resolutionId: 'AGENDA-THERMAL-POOL-EXPANSION',
@@ -391,7 +437,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Board member voting on BOARD_DISCHARGE_IBRA agenda
     const res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ballotId: 'BAL-BOARD-IBRA-CONFLICT',
         resolutionId: 'AGENDA-BOARD-ANNUAL-DISCHARGE',
@@ -434,7 +480,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Request 1: Owner A casts 30/100 KABUL
     const vote1Res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ballotId: 'BAL-MULTI-1',
         resolutionId: agendaId,
@@ -461,7 +507,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Request 2: Owner B casts 25/100 KABUL -> Replays Owner A's 30/100 + Owner B's 25/100 = 55/100 (11/20 > 50%) and 2/3 owners (> 50%) -> Motion PASSES!
     const vote2Res = await fetch(`${baseUrl}/api/superapp/assembly-vote?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ballotId: 'BAL-MULTI-2',
         resolutionId: agendaId,
@@ -492,7 +538,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Verify POST /api/superapp/book-bath enforces 5D GiST slot overlap exclusion and charges Folio Window 2
     const bath1Res = await fetch(`${baseUrl}/api/superapp/book-bath?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         facilityId: 'FAM-BATH-01',
         facilityName: 'Sultan Aile Banyosu #1',
@@ -513,7 +559,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // Duplicate slot on /api/superapp/book-bath must return 409 SLOT_ALREADY_BOOKED_GIST_EXCLUSION
     const bathDupRes = await fetch(`${baseUrl}/api/superapp/book-bath?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         facilityId: 'FAM-BATH-01',
         facilityName: 'Sultan Aile Banyosu #1',
@@ -546,15 +592,15 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   });
 
   // ==========================================================================
-  // 4. SPOT 6 Hardening — Auth, Subject Scoping, Anti-Spoofing, Overlap & Stopaj
+  // 4. SPOT 6 & 9 Hardening — Auth, Subject Scoping, IDOR, Anti-Spoofing, Overlap & Stopaj
   // ==========================================================================
 
-  it('13. SPOT 6.1 enforces requireAuth, subject scoping on live-state, and prevents assembly ballot spoofing', async () => {
+  it('13. SPOT 6 & 9 enforces unconditional auth, strict subject IDOR scoping on :4103 live-state & mutations, and prevents assembly ballot spoofing', async () => {
     resetLiveGuestOwnerSuperAppStore('spot6-auth-tenant');
     const bridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
     const authServer = createGuestOwnerSuperAppServer({
       tenantId: 'spot6-auth-tenant',
-      requireAuth: true,
+      sessionHmacSecret,
       onCrossAppMutation: (ev) => {
         bridgeEvents.push({ eventType: ev.eventType, payload: ev.payload });
       },
@@ -568,8 +614,8 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
       const unauth = await fetch(`${authUrl}/api/superapp/live-state`);
       expect(unauth.status).toBe(401);
 
-      // Owner-scoped signed subject token only returns OWNER-AYDIN-01 deeds & redacts other guests' BLE keys
-      const ownerToken = mintGuestOrOwnerSubjectToken('owner', 'OWNER-AYDIN-01');
+      // Owner-scoped signed subject token only returns OWNER-AYDIN-01 deeds & leaks zero other guests' mobile check-ins
+      const ownerToken = mintGuestOrOwnerSubjectToken('owner', 'OWNER-AYDIN-01', sessionHmacSecret);
       const scopedRes = await fetch(`${authUrl}/api/superapp/live-state`, {
         headers: { 'x-owner-deed-token': ownerToken },
       });
@@ -577,26 +623,101 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
       const scopedJson = (await scopedRes.json()) as {
         ownerTapuDeeds: Array<{ ownerId: string }>;
         aidatMahsupStatements: Array<{ ownerId: string }>;
-        mobileCheckIns: Array<{ bleKeyTokenId: string }>;
+        mobileCheckIns: Array<{ bleKeyTokenId: string | null }>;
       };
       expect(scopedJson.ownerTapuDeeds.every((d) => d.ownerId === 'OWNER-AYDIN-01')).toBe(true);
       expect(scopedJson.aidatMahsupStatements.every((s) => s.ownerId === 'OWNER-AYDIN-01')).toBe(
         true,
       );
-      expect(
-        scopedJson.mobileCheckIns.every((c) => c.bleKeyTokenId === 'REDACTED_OTHER_GUEST_KEY'),
-      ).toBe(true);
+      expect(scopedJson.mobileCheckIns).toHaveLength(0);
+
+      // Strict :4103 cross-subject IDOR negative tests (403)
+      const guestAHeaders = mintSignedTestGuestHeaders('RES-GUEST-A', sessionHmacSecret);
+      const ownerAHeaders = mintSignedTestOwnerHeaders('OWNER-A', sessionHmacSecret);
+
+      // Guest A cannot query Guest B live-state -> 403 SUBJECT_IDOR_FORBIDDEN
+      const guestReadOther = await fetch(`${authUrl}/api/superapp/live-state?guestId=RES-GUEST-B`, {
+        headers: guestAHeaders,
+      });
+      expect(guestReadOther.status).toBe(403);
+      expect(((await guestReadOther.json()) as { error: string }).error).toBe('SUBJECT_IDOR_FORBIDDEN');
+
+      // Guest A reading their own live-state never receives owner ballots/deeds/mahsup or other guest check-ins
+      const guestOwnLive = (await (
+        await fetch(`${authUrl}/api/superapp/live-state`, { headers: guestAHeaders })
+      ).json()) as {
+        mobileCheckIns: Array<{ reservationId: string }>;
+        ownerTapuDeeds: unknown[];
+        aidatMahsupStatements: unknown[];
+        assemblyBallots: unknown[];
+      };
+      expect(guestOwnLive.ownerTapuDeeds).toHaveLength(0);
+      expect(guestOwnLive.aidatMahsupStatements).toHaveLength(0);
+      expect(guestOwnLive.assemblyBallots).toHaveLength(0);
+      expect(guestOwnLive.mobileCheckIns.every((c) => c.reservationId === 'RES-GUEST-A')).toBe(true);
+
+      // Guest A cannot mobile-checkin for RES-GUEST-B -> 403 SUBJECT_IDOR_FORBIDDEN
+      const guestCheckInOther = await fetch(`${authUrl}/api/superapp/mobile-checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...guestAHeaders },
+        body: JSON.stringify({
+          reservationId: 'RES-GUEST-B',
+          guestName: 'Other Guest',
+          tckn: '24681357994',
+          unitNumber: 'VILLA-101',
+        }),
+      });
+      expect(guestCheckInOther.status).toBe(403);
+      expect(((await guestCheckInOther.json()) as { error: string }).error).toBe(
+        'SUBJECT_IDOR_FORBIDDEN',
+      );
+
+      // Guest A cannot call owner endpoints aidat-mahsup, assembly-vote, or rci-deposit -> 403 OWNER_DEED_TOKEN_REQUIRED
+      for (const ownerEndpoint of [
+        '/api/superapp/aidat-mahsup',
+        '/api/superapp/assembly-vote',
+        '/api/superapp/rci-deposit',
+      ]) {
+        const resDenied = await fetch(`${authUrl}${ownerEndpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...guestAHeaders },
+          body: JSON.stringify({ ownerId: 'OWNER-A', periodDurationDays: 15 }),
+        });
+        expect(resDenied.status).toBe(403);
+        expect(((await resDenied.json()) as { error: string }).error).toBe(
+          'OWNER_DEED_TOKEN_REQUIRED',
+        );
+      }
+
+      // Owner A cannot invoke aidat-mahsup on Owner B -> 403 OWNER_IDOR_FORBIDDEN
+      const ownerCrossMahsup = await fetch(`${authUrl}/api/superapp/aidat-mahsup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...ownerAHeaders },
+        body: JSON.stringify({
+          statementId: 'MAHSUP-IDOR-CHECK',
+          ownerId: 'OWNER-B',
+          grossRentalShareTry: '50000.00',
+          aidatDueTry: '15000.00',
+        }),
+      });
+      expect(ownerCrossMahsup.status).toBe(403);
+      expect(((await ownerCrossMahsup.json()) as { error: string }).error).toBe(
+        'OWNER_IDOR_FORBIDDEN',
+      );
 
       // Client-supplied spoofed effectiveVotesCounted / status must never override server KMK Art. 31 calculation
-      const staffCookie = mintSignedSessionToken({
-        actorId: 'ACTOR-GM-PORTAL-01',
-        roleCode: 'GENERAL_MANAGER',
-        allowedVknIds: ['VKN_HOTEL_OPCO_01'],
-        stationId: 'SUPERAPP-PORTAL',
-        issuedAtIso: new Date().toISOString(),
-        expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
-        authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
-      });
+      const staffCookie = mintSignedSessionToken(
+        {
+          actorId: 'ACTOR-GM-PORTAL-01',
+          roleCode: 'GENERAL_MANAGER',
+          allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+          stationId: 'SUPERAPP-PORTAL',
+          issuedAtIso: new Date().toISOString(),
+          expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+        },
+        sessionHmacSecret,
+      );
       const spoofRes = await fetch(`${authUrl}/api/superapp/assembly-vote`, {
         method: 'POST',
         headers: {
@@ -634,7 +755,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // 1. Time-range overlap on book-thermal-bath: 10:00 - 11:30 blocks 10:30 - 12:00 and turnaround buffer 11:35 - 12:30
     const b1 = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         bathSuiteId: 'SLOT-OVERLAP-CHECK',
         slotWindow: '10:00 - 11:30',
@@ -645,7 +766,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     const bOverlap = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         bathSuiteId: 'SLOT-OVERLAP-CHECK',
         slotWindow: '10:30 - 12:00',
@@ -660,7 +781,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
       `${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           bathSuiteId: 'SLOT-OVERLAP-CHECK',
           slotWindow: '11:35 - 12:30',
@@ -672,7 +793,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     const bClear = await fetch(`${baseUrl}/api/superapp/book-thermal-bath?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         bathSuiteId: 'SLOT-OVERLAP-CHECK',
         slotWindow: '12:00 - 13:30',
@@ -684,14 +805,14 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     // 2. Express checkout validates payment token, authorizes against PCI Vault, queues outbox, and issues deterministic UUID ETTN + dynamic eArchiveDocNo
     const badPay = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ paymentMethod: 'UNSUPPORTED_CRYPTO' }),
     });
     expect(badPay.status).toBe(400);
 
     const missingTok = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         folioId: 'FOLIO-TEST-640',
         reservationId: 'RES-TEST-640',
@@ -703,7 +824,10 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     const tokRes = await fetch(`${pciVaultHandle.url}/api/pci/tokenize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'x-pci-service-token': pciServiceToken,
+      },
       body: JSON.stringify({
         pan: '4111111111111111',
         expiryMonth: 12,
@@ -717,7 +841,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     const okCheckout = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         folioId: 'FOLIO-TEST-640',
         reservationId: 'RES-TEST-640',
@@ -755,14 +879,17 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     resetLiveGuestOwnerSuperAppStore(durableTenant);
 
     // 1. Offline USB bridge falls back safely to PENDING_FRONT_DESK_ENCODER (bleKeyTokenId: null) — never local SHA-256 BLE-KALE
-    const noHardwareServer = createGuestOwnerSuperAppServer({ tenantId: durableTenant });
+    const noHardwareServer = createGuestOwnerSuperAppServer({
+      tenantId: durableTenant,
+      sessionHmacSecret,
+    });
     await new Promise<void>((r) => noHardwareServer.listen(0, '127.0.0.1', () => r()));
     const noHwUrl = `http://127.0.0.1:${(noHardwareServer.address() as AddressInfo).port}`;
 
     try {
       const pendingRes = await fetch(`${noHwUrl}/api/superapp/mobile-checkin`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-PENDING-ENC-01',
           guestName: 'Dr. Selin Demir',
@@ -782,7 +909,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
       // Missing/offline PCI Vault rejects express checkout with 402 and preserves folio balance
       const declinedCheckout = await fetch(`${noHwUrl}/api/superapp/express-checkout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-PENDING-ENC-01',
           paymentMethod: 'SAVED_VCC_TOKEN',
@@ -797,7 +924,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
       // Book a thermal slot and confirm it persists into PostgreSQL GiST table
       const bathRes = await fetch(`${noHwUrl}/api/superapp/book-thermal-bath`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           bathSuiteId: 'SLOT-PG-PERSIST-01',
           suiteName: 'Sultan Aile Banyosu #PG',
@@ -814,13 +941,16 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
     // 2. Clear RAM and verify new server hydrates state + enforces 409 GiST exclusion from PG
     resetLiveGuestOwnerSuperAppStore(durableTenant);
-    const restartedServer = createGuestOwnerSuperAppServer({ tenantId: durableTenant });
+    const restartedServer = createGuestOwnerSuperAppServer({
+      tenantId: durableTenant,
+      sessionHmacSecret,
+    });
     await new Promise<void>((r) => restartedServer.listen(0, '127.0.0.1', () => r()));
     const restartedUrl = `http://127.0.0.1:${(restartedServer.address() as AddressInfo).port}`;
 
     try {
       const liveAfterRestart = (await (
-        await fetch(`${restartedUrl}/api/superapp/live-state`)
+        await fetch(`${restartedUrl}/api/superapp/live-state`, { headers: cookieHeader })
       ).json()) as {
         mobileCheckIns: Array<{ reservationId: string }>;
         folioBalanceTry: string;
@@ -830,7 +960,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
 
       const dupSlotAfterRestart = await fetch(`${restartedUrl}/api/superapp/book-thermal-bath`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           bathSuiteId: 'SLOT-PG-PERSIST-01',
           slotWindow: '15:00 - 16:30',
@@ -852,6 +982,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     const deadServer = createGuestOwnerSuperAppServer({
       tenantId: 'spot6b-dead-pg',
       pgDriver: deadDriver,
+      sessionHmacSecret,
     });
     await new Promise<void>((r) => deadServer.listen(0, '127.0.0.1', () => r()));
     const deadUrl = `http://127.0.0.1:${(deadServer.address() as AddressInfo).port}`;
@@ -859,7 +990,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     try {
       const deadRes = await fetch(`${deadUrl}/api/superapp/mobile-checkin`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-DEAD-PG-01',
           guestName: 'Test Guest',

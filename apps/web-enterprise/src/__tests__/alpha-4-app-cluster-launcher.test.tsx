@@ -5,6 +5,14 @@ import {
   getRouterStateSynchronizer,
 } from '@panoptesh/edge-api-server';
 import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import {
+  ensureTestAuthEnvironment,
+  TEST_KALE_ENCODER_AES_HEX,
+} from '@panoptesh/kernel/testing';
+import {
+  MockPcscCardReaderTransport,
+  Gmp3SimulatorTcpServer,
+} from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
 import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
 import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
@@ -17,6 +25,14 @@ export interface AlphaClusterOptions {
   readonly host?: string;
   readonly silent?: boolean;
   readonly tenantId?: string;
+  readonly sessionHmacSecret?: string;
+  readonly bridgeHmacSecret?: string;
+  readonly pciServiceToken?: string;
+  readonly hardwareServiceToken?: string;
+  readonly kaleMasterKeyHex?: string;
+  readonly cardReaderTransport?: unknown;
+  readonly gmp3TcpHost?: string;
+  readonly gmp3TcpPort?: number;
   readonly ports?: {
     readonly portal?: number;
     readonly posKds?: number;
@@ -29,6 +45,7 @@ export interface StartedAlphaCluster {
   readonly host: string;
   readonly tenantId: string;
   readonly seeded: boolean;
+  readonly adminSessionCookie?: string | null;
   readonly ports: {
     readonly portal: number;
     readonly posKds: number;
@@ -64,6 +81,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
   let activeCluster: StartedAlphaCluster | null = null;
 
   beforeEach(async () => {
+    ensureTestAuthEnvironment();
     resetAllLiveRouterState();
     resetLivePosKdsStore('default-tenant');
     resetLiveStaffMobileStore('default-tenant');
@@ -87,6 +105,8 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
 
     expect(activeCluster.seeded).toBe(true);
@@ -121,6 +141,8 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
 
     const baseUrls = [
@@ -157,7 +179,10 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
 
     // Check seed summary returned from cluster startup
     const portalSeed = activeCluster.seedSummary['portal'] as {
@@ -178,7 +203,9 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     ]);
 
     // 1) GET /?screen=PMS-01 shows seeded Narven units and reservations
-    const pms01Res = await fetch(`${activeCluster.urls.portal}/?screen=PMS-01`);
+    const pms01Res = await fetch(`${activeCluster.urls.portal}/?screen=PMS-01`, {
+      headers: cookieHeader,
+    });
     expect(pms01Res.status).toBe(200);
     const pms01Html = await pms01Res.text();
     expect(pms01Html).toContain('data-testid="pms-01-tape-chart"');
@@ -188,7 +215,9 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     expect(pms01Html).toContain('VILLA-THERMAL-01');
 
     // 2) GET /?screen=PMS-05 shows seeded folios across all 4 VKNs
-    const pms05Res = await fetch(`${activeCluster.urls.portal}/?screen=PMS-05`);
+    const pms05Res = await fetch(`${activeCluster.urls.portal}/?screen=PMS-05`, {
+      headers: cookieHeader,
+    });
     expect(pms05Res.status).toBe(200);
     const pms05Html = await pms05Res.text();
     expect(pms05Html).toContain('FOLIO-NRV-101');
@@ -199,7 +228,9 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     expect(pms05Html).toContain('9990004444');
 
     // 3) GET /api/live-state confirms live state revision and synchronizer state
-    const liveStateRes = await fetch(`${activeCluster.urls.portal}/api/live-state`);
+    const liveStateRes = await fetch(`${activeCluster.urls.portal}/api/live-state`, {
+      headers: cookieHeader,
+    });
     expect(liveStateRes.status).toBe(200);
     const liveStateJson = (await liveStateRes.json()) as {
       liveStateRevision: number;
@@ -217,10 +248,15 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
 
     // 1) POS & KDS live state
-    const posStateRes = await fetch(`${activeCluster.urls.posKds}/api/pos/live-state`);
+    const posStateRes = await fetch(`${activeCluster.urls.posKds}/api/pos/live-state`, {
+      headers: cookieHeader,
+    });
     expect(posStateRes.status).toBe(200);
     const posState = (await posStateRes.json()) as {
       openChecks: Array<{ checkId: string; sellerVkn: string }>;
@@ -230,7 +266,9 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     expect(posState.kdsTickets.some((t) => t.ticketId === 'TKT-NRV-CLUSTER-01')).toBe(true);
 
     // 2) Staff Mobile PWA live state
-    const staffStateRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/live-state`);
+    const staffStateRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/live-state`, {
+      headers: cookieHeader,
+    });
     expect(staffStateRes.status).toBe(200);
     const staffState = (await staffStateRes.json()) as {
       roomTurnovers: Array<{ roomNumber: string; hkCondition: string }>;
@@ -246,6 +284,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     // 3) Guest & Owner SuperApp live state
     const guestStateRes = await fetch(
       `${activeCluster.urls.guestSuperApp}/api/superapp/live-state`,
+      { headers: cookieHeader },
     );
     expect(guestStateRes.status).toBe(200);
     const guestState = (await guestStateRes.json()) as {
@@ -269,17 +308,28 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
   });
 
   it('5. Executes a full cross-suite operational flow across all 4 running servers (SuperApp BLE check-in -> Staff PWA HK INSPECTED -> POS/KDS check & settlement -> Portal 24h Night Audit roll)', async () => {
-    activeCluster = await startPanopteshAlphaCluster({
-      useEphemeralPorts: true,
-      autoSeedNarven: true,
-    });
+    const gmp3Sim = new Gmp3SimulatorTcpServer();
+    const gmp3Port = await gmp3Sim.start('127.0.0.1', 0);
+    try {
+      activeCluster = await startPanopteshAlphaCluster({
+        useEphemeralPorts: true,
+        autoSeedNarven: true,
+        kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+        cardReaderTransport: new MockPcscCardReaderTransport(),
+        gmp3TcpHost: '127.0.0.1',
+        gmp3TcpPort: gmp3Port,
+      });
+    const authJsonHeaders = {
+      'Content-Type': 'application/json',
+      Cookie: activeCluster.adminSessionCookie ?? '',
+    };
 
     // Step A: Guest checks in & gets BLE digital key on Guest/Owner SuperApp
     const checkInRes = await fetch(
       `${activeCluster.urls.guestSuperApp}/api/superapp/mobile-checkin`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-NRV-CROSS-501',
           guestName: 'Doç. Dr. Kerem Aydın',
@@ -305,7 +355,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     // Step B: Maid marks room INSPECTED on Staff Mobile PWA
     const hkRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/hk-room-status`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         roomNumber: 'Room 304 (Deluxe Thermal)',
         hkCondition: 'INSPECTED',
@@ -324,7 +374,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     // Step C: Waiter opens check, fires course to KDS, and settles check on POS & KDS Terminal
     const openCheckRes = await fetch(`${activeCluster.urls.posKds}/api/pos/open-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-NRV-CROSS-501',
         tableCode: 'Table 22 (Thermal Lounge)',
@@ -341,7 +391,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
 
     const fireCourseRes = await fetch(`${activeCluster.urls.posKds}/api/pos/fire-course`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-NRV-CROSS-501',
         ticketId: 'TKT-NRV-CROSS-501',
@@ -362,7 +412,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
 
     const settleCheckRes = await fetch(`${activeCluster.urls.posKds}/api/pos/settle-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-NRV-CROSS-501',
         settlementType: 'ROOM_CHARGE',
@@ -381,7 +431,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
       `${activeCluster.urls.portal}/api/simulation/run-24h-operational-day`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({}),
       },
     );
@@ -401,8 +451,11 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     expect(auditCycleData.simulationCompleted).toBe(true);
     expect(auditCycleData.phasesExecuted).toBe(8);
     expect(auditCycleData.trialBalance.isBalanced).toBe(true);
-    expect(auditCycleData.trialBalance.varianceTry).toBe('0.00');
-    expect(auditCycleData.newBusinessDate).toBe('2026-11-13');
+      expect(auditCycleData.trialBalance.varianceTry).toBe('0.00');
+      expect(auditCycleData.newBusinessDate).toBe('2026-11-13');
+    } finally {
+      await gmp3Sim.stop();
+    }
   });
 
   it('6. Cleanly shuts down all 4 HTTP/PWA servers via stopPanopteshAlphaCluster(cluster) and releases ports', async () => {

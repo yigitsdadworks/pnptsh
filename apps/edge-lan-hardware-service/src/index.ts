@@ -2,16 +2,91 @@
  * @panoptesh/edge-lan-hardware-service
  *
  * VLAN 10 Active/Active LAN Hardware Daemon running on VIP 10.10.0.10:
- * - Dual-Node Active/Active failover coordinator (handlePatroniVipFailover < 3,000 ms zero-re-pair handoff).
- * - Networked TCP/IP GMP-3 YN ÖKC fiscal dispatcher.
- * - Online thermal/pool turnstile controller (GX-04 with gender-transition drain sweep, Fire Alarm Fail-Open, PMS-07 auto-activation).
+ * - Dual-Node Active/Active Patroni REST orchestrator (handlePatroniVipFailover < 3,000 ms zero-re-pair handoff).
+ * - Networked TCP/IP GMP-3 YN ÖKC fiscal dispatcher over node:net STX/TLV/ETX + CRC-16/CCITT + 0x06 ACK / 0x15 NAK.
+ * - Online thermal/pool turnstile controller over Modbus TCP / Wiegand relay transport (GX-04 with Fire Alarm Maker-Checker Fail-Open).
  * - Network ESC/POS thermal kitchen printer router (with automatic backup printer failover on paper-out/offline).
- * - Main Gate ANPR license plate matcher (SEC-03 matching expected arrivals, VIPs, and blacklisted vehicles).
+ * - Main Gate ANPR license plate matcher (SEC-03).
+ * - mTLS + x-hardware-service-token authentication enforced across all HTTP routes.
  */
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import type tls from 'node:tls';
 import { Money, Decimal } from '@panoptesh/kernel';
+
+// ============================================================================
+// 0. Hardware Daemon Errors & Auth Helpers
+// ============================================================================
+
+export class HardwareControllerOfflineError extends Error {
+  readonly code: string;
+  readonly statusCode = 503;
+
+  constructor(code: string, message: string) {
+    super(message.startsWith(code) ? message : `${code}: ${message}`);
+    this.name = 'HardwareControllerOfflineError';
+    this.code = code;
+  }
+}
+
+export interface DaemonTlsOptions {
+  readonly key: string | Buffer;
+  readonly cert: string | Buffer;
+  readonly ca?: string | Buffer | undefined;
+  readonly requestCert?: boolean | undefined;
+  readonly rejectUnauthorized?: boolean | undefined;
+}
+
+export function resolveDaemonTlsOptionsFromEnv(
+  explicit?: DaemonTlsOptions | undefined,
+): DaemonTlsOptions | undefined {
+  if (explicit) return explicit;
+  const keyPath = process.env['PANOPTESH_DAEMON_TLS_KEY_PATH']?.trim();
+  const certPath = process.env['PANOPTESH_DAEMON_TLS_CERT_PATH']?.trim();
+  const caPath = process.env['PANOPTESH_DAEMON_TLS_CA_PATH']?.trim();
+  if (keyPath && certPath) {
+    return {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+      ...(caPath ? { ca: fs.readFileSync(caPath), requestCert: true, rejectUnauthorized: true } : {}),
+    };
+  }
+  return undefined;
+}
+
+function isHardwareServiceCallerAuthorized(
+  req: http.IncomingMessage,
+  expectedToken: string,
+): boolean {
+  const maybeTlsSocket = req.socket as Partial<tls.TLSSocket>;
+  if (maybeTlsSocket.encrypted && maybeTlsSocket.authorized === true) {
+    return true;
+  }
+  if (!expectedToken) {
+    return false;
+  }
+  const headerToken = req.headers['x-hardware-service-token'];
+  const authHeader = req.headers['authorization'];
+  const candidate =
+    typeof headerToken === 'string' && headerToken.trim().length > 0
+      ? headerToken.trim()
+      : typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+  if (!candidate) {
+    return false;
+  }
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expectedToken, 'utf8');
+  if (a.length !== b.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
 
 // ============================================================================
 // 1. Dual-Node Active/Active Patroni VIP Failover Coordinator
@@ -38,6 +113,14 @@ export interface FailoverResult {
   activeSocketsRetained: number;
   timestampUtc: string;
   reason: string;
+  patroniLeaderVerified: boolean;
+}
+
+export interface PatroniClusterEndpoints {
+  readonly nodeAUrl?: string | undefined;
+  readonly nodeBUrl?: string | undefined;
+  readonly patroniToken?: string | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
 }
 
 export class PatroniFailoverCoordinator {
@@ -47,10 +130,28 @@ export class PatroniFailoverCoordinator {
   private isFailingOver = false;
   private failoverHistory: FailoverResult[] = [];
   private activeDeviceSockets: Map<string, { deviceType: string; remoteIp: string; connectedAt: string }> = new Map();
+  private nodeAUrl: string | undefined;
+  private nodeBUrl: string | undefined;
+  private patroniToken: string | undefined;
+  private fetchFn: typeof fetch;
 
-  constructor(initialPrimary: EdgeNodeId = 'NODE_A') {
+  constructor(
+    initialPrimary: EdgeNodeId = 'NODE_A',
+    endpoints?: PatroniClusterEndpoints | undefined,
+  ) {
     this.primaryNode = initialPrimary;
     this.standbyNode = initialPrimary === 'NODE_A' ? 'NODE_B' : 'NODE_A';
+    this.nodeAUrl = endpoints?.nodeAUrl ?? process.env['PANOPTESH_PATRONI_NODE_A_URL']?.trim();
+    this.nodeBUrl = endpoints?.nodeBUrl ?? process.env['PANOPTESH_PATRONI_NODE_B_URL']?.trim();
+    this.patroniToken = endpoints?.patroniToken ?? process.env['PANOPTESH_PATRONI_TOKEN']?.trim();
+    this.fetchFn = endpoints?.fetchFn ?? globalThis.fetch;
+  }
+
+  configureEndpoints(endpoints: PatroniClusterEndpoints): void {
+    if (endpoints.nodeAUrl !== undefined) this.nodeAUrl = endpoints.nodeAUrl;
+    if (endpoints.nodeBUrl !== undefined) this.nodeBUrl = endpoints.nodeBUrl;
+    if (endpoints.patroniToken !== undefined) this.patroniToken = endpoints.patroniToken;
+    if (endpoints.fetchFn !== undefined) this.fetchFn = endpoints.fetchFn;
   }
 
   getPrimaryNode(): EdgeNodeId {
@@ -77,8 +178,19 @@ export class PatroniFailoverCoordinator {
     return this.activeDeviceSockets.size;
   }
 
+  private resolveNodeUrl(nodeId: EdgeNodeId): string {
+    const raw = nodeId === 'NODE_A' ? this.nodeAUrl : this.nodeBUrl;
+    if (!raw || raw.trim().length === 0) {
+      throw new HardwareControllerOfflineError(
+        'PATRONI_ENDPOINTS_NOT_CONFIGURED',
+        `Patroni REST endpoint for ${nodeId} is not configured (set PANOPTESH_PATRONI_NODE_A_URL and PANOPTESH_PATRONI_NODE_B_URL).`,
+      );
+    }
+    return raw.replace(/\/+$/, '');
+  }
+
   /**
-   * Orchestrates zero-re-pair VIP handoff between Node A and Node B in < 3,000 ms.
+   * Queries real Patroni REST API (/patroni, POST /failover) to orchestrate zero-re-pair VIP handoff in < 3,000 ms.
    */
   async handlePatroniVipFailover(
     targetNodeId: EdgeNodeId,
@@ -101,16 +213,72 @@ export class PatroniFailoverCoordinator {
         activeSocketsRetained: this.activeDeviceSockets.size,
         timestampUtc: new Date().toISOString(),
         reason: 'Target is already primary; no-op.',
+        patroniLeaderVerified: true,
       };
     }
 
     this.isFailingOver = true;
     const previous = this.primaryNode;
+    const currentPrimaryUrl = this.resolveNodeUrl(previous);
+    const targetUrl = this.resolveNodeUrl(targetNodeId);
+
+    const authHeaders: Record<string, string> = {
+      'content-type': 'application/json',
+      ...(this.patroniToken ? { authorization: `Bearer ${this.patroniToken}` } : {}),
+    };
 
     try {
-      // 1. Shift Virtual IP 10.10.0.10 via ARP announcement simulation
-      // 2. Synchronize in-flight transactional buffer
-      // 3. Promote standby node to primary
+      // 1. Inspect current primary Patroni health
+      const preRes = await this.fetchFn(`${currentPrimaryUrl}/patroni`, {
+        method: 'GET',
+        headers: authHeaders,
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!preRes.ok && preRes.status !== 503) {
+        throw new HardwareControllerOfflineError(
+          'PATRONI_PRIMARY_UNREACHABLE',
+          `Patroni health check failed on ${currentPrimaryUrl} with HTTP ${preRes.status}`,
+        );
+      }
+
+      // 2. Request controlled switchover/failover via Patroni REST API
+      const failoverRes = await this.fetchFn(`${currentPrimaryUrl}/failover`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          leader: previous,
+          candidate: targetNodeId,
+          reason,
+        }),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!failoverRes.ok) {
+        throw new HardwareControllerOfflineError(
+          'PATRONI_FAILOVER_REJECTED',
+          `Patroni /failover returned HTTP ${failoverRes.status} from ${currentPrimaryUrl}`,
+        );
+      }
+
+      // 3. Verify promoted standby now reports leader/master role
+      const postRes = await this.fetchFn(`${targetUrl}/patroni`, {
+        method: 'GET',
+        headers: authHeaders,
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!postRes.ok) {
+        throw new HardwareControllerOfflineError(
+          'PATRONI_TARGET_NOT_PRIMARY',
+          `Target node ${targetNodeId} (${targetUrl}) did not report HTTP 200 primary after failover (HTTP ${postRes.status})`,
+        );
+      }
+      const postJson = (await postRes.json()) as Record<string, unknown>;
+      const role = String(postJson['role'] ?? '').toLowerCase();
+      if (role !== 'master' && role !== 'primary' && role !== 'leader') {
+        throw new Error(
+          `Patroni switchover verification failed: ${targetNodeId} reported role='${role || 'unknown'}'`,
+        );
+      }
+
       this.primaryNode = targetNodeId;
       this.standbyNode = previous;
 
@@ -129,10 +297,19 @@ export class PatroniFailoverCoordinator {
         activeSocketsRetained: this.activeDeviceSockets.size,
         timestampUtc: new Date().toISOString(),
         reason,
+        patroniLeaderVerified: true,
       };
 
       this.failoverHistory.push(result);
       return result;
+    } catch (err) {
+      if (err instanceof HardwareControllerOfflineError) {
+        throw err;
+      }
+      throw new HardwareControllerOfflineError(
+        'PATRONI_CLUSTER_ERROR',
+        err instanceof Error ? err.message : String(err),
+      );
     } finally {
       this.isFailingOver = false;
     }
@@ -257,6 +434,120 @@ export function encodeGmp3BinaryTlvFrame(fields: Gmp3BinaryTlvFields): Gmp3Binar
   };
 }
 
+export function encodeGmp3ZReportTlvFrame(terminalId: string, zNumber: number): Gmp3BinaryTlvFrameResult {
+  const termBuf = Buffer.from(terminalId, 'utf-8');
+  const zBuf = Buffer.alloc(4);
+  zBuf.writeUInt32BE(zNumber >>> 0, 0);
+
+  const tlvPayload = Buffer.concat([
+    encodeTlvField(0xdf10, zBuf),
+    encodeTlvField(0xdf01, termBuf),
+  ]);
+
+  const bodyWithFraming = Buffer.concat([Buffer.from([0x02]), tlvPayload, Buffer.from([0x03])]);
+  const crc16 = computeCrc16Ccitt(bodyWithFraming);
+  const crcBuf = Buffer.alloc(2);
+  crcBuf.writeUInt16BE(crc16, 0);
+  const fullFrame = Buffer.concat([bodyWithFraming, crcBuf]);
+  return {
+    frameHex: fullFrame.toString('hex'),
+    crc16Hex: crcBuf.toString('hex'),
+    stxByte: 0x02,
+    etxByte: 0x03,
+    byteLength: fullFrame.length,
+  };
+}
+
+export interface Gmp3DeviceTransport {
+  sendTlvFrameAndAwaitAck(
+    host: string,
+    port: number,
+    frame: Buffer,
+    timeoutMs?: number,
+  ): Promise<{ acked: boolean; rawResponseHex: string }>;
+}
+
+export class TcpGmp3DeviceTransport implements Gmp3DeviceTransport {
+  sendTlvFrameAndAwaitAck(
+    host: string,
+    port: number,
+    frame: Buffer,
+    timeoutMs = 2000,
+  ): Promise<{ acked: boolean; rawResponseHex: string }> {
+    return new Promise((resolve, reject) => {
+      if (!host || !port || port <= 0) {
+        reject(new HardwareControllerOfflineError('GMP3_DEVICE_OFFLINE', `Invalid GMP-3 endpoint ${host}:${port}`));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let settled = false;
+      const socket = net.createConnection({ host, port });
+      socket.setTimeout(timeoutMs);
+
+      const finishError = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        reject(err);
+      };
+
+      socket.on('connect', () => {
+        socket.write(frame);
+      });
+
+      socket.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        const full = Buffer.concat(chunks);
+        const firstByte = full[0];
+        if (firstByte === 0x06) {
+          if (settled) return;
+          settled = true;
+          socket.end();
+          resolve({ acked: true, rawResponseHex: full.toString('hex') });
+        } else if (firstByte === 0x15) {
+          finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
+        }
+      });
+
+      socket.on('end', () => {
+        if (settled) return;
+        const full = Buffer.concat(chunks);
+        if (full.length > 0 && full[0] === 0x06) {
+          settled = true;
+          resolve({ acked: true, rawResponseHex: full.toString('hex') });
+        } else if (full.length > 0 && full[0] === 0x15) {
+          finishError(new Error(`GMP3_NAK_REJECTED: Fiscal terminal at ${host}:${port} returned 0x15 NAK`));
+        } else {
+          finishError(
+            new HardwareControllerOfflineError(
+              'GMP3_DEVICE_OFFLINE',
+              `GMP-3 device at ${host}:${port} closed TCP connection without 0x06 ACK`,
+            ),
+          );
+        }
+      });
+
+      socket.on('timeout', () => {
+        finishError(
+          new HardwareControllerOfflineError(
+            'GMP3_DEVICE_OFFLINE',
+            `GMP-3 device at ${host}:${port} timed out after ${timeoutMs}ms waiting for 0x06 ACK`,
+          ),
+        );
+      });
+
+      socket.on('error', (err: Error) => {
+        finishError(
+          new HardwareControllerOfflineError(
+            'GMP3_DEVICE_OFFLINE',
+            `GMP-3 TCP connection failed (${host}:${port}): ${err.message}`,
+          ),
+        );
+      });
+    });
+  }
+}
+
 export interface Gmp3ReceiptResponse {
   success: boolean;
   terminalId: string;
@@ -271,6 +562,7 @@ export interface Gmp3ReceiptResponse {
   rawFrameHex: string;
   tlvBinaryFrameHex: string;
   crc16CcittHex: string;
+  hardwareAckHex: string;
 }
 
 export interface Gmp3DailyZReportResponse {
@@ -282,9 +574,11 @@ export interface Gmp3DailyZReportResponse {
   receiptCount: number;
   timestampUtc: string;
   clearedFromAccumulator: boolean;
+  hardwareAckHex: string;
 }
 
 export class Gmp3FiscalDispatcher {
+  private readonly transport: Gmp3DeviceTransport;
   private terminalStates: Map<
     string,
     {
@@ -299,6 +593,10 @@ export class Gmp3FiscalDispatcher {
       receiptCountToday: number;
     }
   > = new Map();
+
+  constructor(options?: { transport?: Gmp3DeviceTransport | undefined } | undefined) {
+    this.transport = options?.transport ?? new TcpGmp3DeviceTransport();
+  }
 
   hasTerminal(terminalId: string): boolean {
     return this.terminalStates.has(terminalId);
@@ -334,7 +632,10 @@ export class Gmp3FiscalDispatcher {
       throw new Error(`GMP-3 Terminal ${request.terminalId} not registered`);
     }
     if (!term.isOnline) {
-      throw new Error(`GMP-3 Terminal ${request.terminalId} is OFFLINE`);
+      throw new HardwareControllerOfflineError(
+        'GMP3_DEVICE_OFFLINE',
+        `GMP-3 Terminal ${request.terminalId} is OFFLINE`,
+      );
     }
     if (term.paperStatus === 'OUT') {
       throw new Error(`GMP-3 Terminal ${request.terminalId} error: PAPER_OUT`);
@@ -352,7 +653,6 @@ export class Gmp3FiscalDispatcher {
       const lineTotal = item.unitAmount.multiply(item.unitQty);
       computedTotal = computedTotal.add(lineTotal);
 
-      // KDV calculation: lineTotal - (lineTotal / (1 + kdv/100))
       const kdvRateDecimal = new Decimal(item.kdvPercent).dividedBy(100);
       const divisor = new Decimal(1).plus(kdvRateDecimal);
       const taxBase = lineTotal.amount.dividedBy(divisor);
@@ -360,7 +660,6 @@ export class Gmp3FiscalDispatcher {
       computedKdv = computedKdv.add(Money.from(lineTax, 'TRY'));
     }
 
-    // Check payment tenders balance
     let tenderTotal = Money.zero('TRY');
     for (const tender of request.tenders) {
       tenderTotal = tenderTotal.add(tender.amount);
@@ -372,25 +671,36 @@ export class Gmp3FiscalDispatcher {
       );
     }
 
-    term.lastReceiptNumber += 1;
+    const nextSeqNo = term.lastReceiptNumber + 1;
+    const matrahKurus = computedTotal.subtract(computedKdv).toKurus();
+    const kdvKurus = computedKdv.toKurus();
+    const binaryTlv = encodeGmp3BinaryTlvFrame({
+      terminalId: request.terminalId,
+      sequenceNo: nextSeqNo,
+      matrahKurus,
+      kdvKurus,
+      tipKurus: (request.tipLiability ?? Money.zero('TRY')).toKurus(),
+    });
+
+    // Transmit binary TLV packet over TCP socket and require physical 0x06 ACK
+    const hwAck = await this.transport.sendTlvFrameAndAwaitAck(
+      term.ip,
+      term.port,
+      Buffer.from(binaryTlv.frameHex, 'hex'),
+    );
+    if (!hwAck.acked) {
+      throw new HardwareControllerOfflineError(
+        'GMP3_DEVICE_OFFLINE',
+        `GMP-3 Terminal ${request.terminalId} at ${term.ip}:${term.port} did not acknowledge frame`,
+      );
+    }
+
+    term.lastReceiptNumber = nextSeqNo;
     term.receiptCountToday += 1;
     term.fiscalTotalToday = term.fiscalTotalToday.add(computedTotal);
     term.kdvTotalToday = term.kdvTotalToday.add(computedKdv);
 
     const slipUid = `GMP3-TR-${term.currentZNumber.toString().padStart(4, '0')}-${term.lastReceiptNumber.toString().padStart(6, '0')}`;
-    const frameHex = Buffer.from(
-      `STX|${request.terminalId}|Z:${term.currentZNumber}|FIS:${term.lastReceiptNumber}|TOTAL:${computedTotal.amount.toString()}|ETX`,
-    ).toString('hex');
-
-    const matrahKurus = computedTotal.subtract(computedKdv).toKurus();
-    const kdvKurus = computedKdv.toKurus();
-    const binaryTlv = encodeGmp3BinaryTlvFrame({
-      terminalId: request.terminalId,
-      sequenceNo: term.lastReceiptNumber,
-      matrahKurus,
-      kdvKurus,
-      tipKurus: (request.tipLiability ?? Money.zero('TRY')).toKurus(),
-    });
 
     return {
       success: true,
@@ -403,9 +713,10 @@ export class Gmp3FiscalDispatcher {
       qrCodeData: `https://gib.gov.tr/okc/qr?z=${term.currentZNumber}&f=${term.lastReceiptNumber}&tot=${computedTotal.amount.toString()}`,
       ejArchiveHash: `EJ_${Date.now()}_${slipUid}`,
       timestampUtc: new Date().toISOString(),
-      rawFrameHex: frameHex,
+      rawFrameHex: binaryTlv.frameHex,
       tlvBinaryFrameHex: binaryTlv.frameHex,
       crc16CcittHex: binaryTlv.crc16Hex,
+      hardwareAckHex: hwAck.rawResponseHex,
     };
   }
 
@@ -415,7 +726,23 @@ export class Gmp3FiscalDispatcher {
       throw new Error(`GMP-3 Terminal ${terminalId} not registered`);
     }
     if (!term.isOnline) {
-      throw new Error(`GMP-3 Terminal ${terminalId} is OFFLINE`);
+      throw new HardwareControllerOfflineError(
+        'GMP3_DEVICE_OFFLINE',
+        `GMP-3 Terminal ${terminalId} is OFFLINE`,
+      );
+    }
+
+    const zFrame = encodeGmp3ZReportTlvFrame(terminalId, term.currentZNumber);
+    const hwAck = await this.transport.sendTlvFrameAndAwaitAck(
+      term.ip,
+      term.port,
+      Buffer.from(zFrame.frameHex, 'hex'),
+    );
+    if (!hwAck.acked) {
+      throw new HardwareControllerOfflineError(
+        'GMP3_DEVICE_OFFLINE',
+        `GMP-3 Terminal ${terminalId} did not ACK Z-report command`,
+      );
     }
 
     const response: Gmp3DailyZReportResponse = {
@@ -427,6 +754,7 @@ export class Gmp3FiscalDispatcher {
       receiptCount: term.receiptCountToday,
       timestampUtc: new Date().toISOString(),
       clearedFromAccumulator: true,
+      hardwareAckHex: hwAck.rawResponseHex,
     };
 
     term.currentZNumber += 1;
@@ -440,7 +768,7 @@ export class Gmp3FiscalDispatcher {
 }
 
 // ============================================================================
-// 3. Online Thermal/Pool Turnstile Controller (GX-04)
+// 3. Online Thermal/Pool Turnstile Controller (GX-04) via Modbus TCP
 // ============================================================================
 
 export type GenderScheduleMode = 'WOMEN_ONLY' | 'MEN_ONLY' | 'MIXED_FAMILY' | 'TRANSITION_SWEEP';
@@ -461,12 +789,13 @@ export interface TurnstileTapResult {
   turnstileId: string;
   zoneId: string;
   unlockedDurationMs: number;
+  hardwareTxId?: string | undefined;
   kaleSectorWriteBack?: {
     stayId: string;
     roomNumber: string;
     updatedState: 'ACTIVE';
     rawPayloadHex: string;
-  };
+  } | undefined;
 }
 
 export interface TransitionSweepSignOff {
@@ -477,15 +806,160 @@ export interface TransitionSweepSignOff {
   targetSchedule: GenderScheduleMode;
 }
 
+export interface TurnstileRelayTransport {
+  triggerCoilUnlock(
+    turnstileId: string,
+    durationMs: number,
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string }>;
+  triggerFireAlarmAllCoils(alertCode: string): Promise<{ acknowledged: boolean; hardwareTxId: string }>;
+  writeSectorWriteBack(
+    turnstileId: string,
+    cardUid: string,
+    sectorWriteApdu: Buffer,
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string }>;
+}
+
+export class ModbusTcpTurnstileTransport implements TurnstileRelayTransport {
+  private readonly host: string;
+  private readonly port: number;
+  private readonly unitId: number;
+  private readonly timeoutMs: number;
+  private txCounter = 0;
+
+  constructor(options?: {
+    host?: string | undefined;
+    port?: number | undefined;
+    unitId?: number | undefined;
+    timeoutMs?: number | undefined;
+  }) {
+    this.host = options?.host ?? process.env['PANOPTESH_TURNSTILE_MODBUS_HOST']?.trim() ?? '';
+    const envPort = process.env['PANOPTESH_TURNSTILE_MODBUS_PORT']
+      ? Number.parseInt(process.env['PANOPTESH_TURNSTILE_MODBUS_PORT'], 10)
+      : 0;
+    this.port = options?.port ?? envPort;
+    this.unitId = options?.unitId ?? 1;
+    this.timeoutMs = options?.timeoutMs ?? 1500;
+  }
+
+  private sendModbusAdu(fc: number, address: number, valueWord: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (!this.host || !this.port || this.port <= 0) {
+        reject(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            'Modbus TCP turnstile relay endpoint is not configured (set PANOPTESH_TURNSTILE_MODBUS_HOST and PANOPTESH_TURNSTILE_MODBUS_PORT).',
+          ),
+        );
+        return;
+      }
+
+      this.txCounter = (this.txCounter + 1) & 0xffff;
+      const txId = this.txCounter;
+      const reqFrame = Buffer.alloc(12);
+      reqFrame.writeUInt16BE(txId, 0);
+      reqFrame.writeUInt16BE(0x0000, 2); // Modbus TCP Protocol ID
+      reqFrame.writeUInt16BE(6, 4); // Unit + PDU length
+      reqFrame.writeUInt8(this.unitId & 0xff, 6);
+      reqFrame.writeUInt8(fc & 0xff, 7);
+      reqFrame.writeUInt16BE(address & 0xffff, 8);
+      reqFrame.writeUInt16BE(valueWord & 0xffff, 10);
+
+      let settled = false;
+      const socket = net.createConnection({ host: this.host, port: this.port });
+      socket.setTimeout(this.timeoutMs);
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        reject(err);
+      };
+
+      socket.on('connect', () => {
+        socket.write(reqFrame);
+      });
+
+      socket.on('data', (resp: Buffer) => {
+        if (settled) return;
+        if (resp.length >= 12 && resp.readUInt16BE(0) === txId && (resp.readUInt8(7) & 0x7f) === fc) {
+          settled = true;
+          socket.end();
+          resolve(`MB-${txId.toString(16).padStart(4, '0').toUpperCase()}`);
+          return;
+        }
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Invalid Modbus TCP response from ${this.host}:${this.port}`,
+          ),
+        );
+      });
+
+      socket.on('timeout', () => {
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Modbus TCP timeout waiting on ${this.host}:${this.port}`,
+          ),
+        );
+      });
+
+      socket.on('error', (err: Error) => {
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Modbus TCP error (${this.host}:${this.port}): ${err.message}`,
+          ),
+        );
+      });
+    });
+  }
+
+  async triggerCoilUnlock(
+    turnstileId: string,
+    _durationMs: number,
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string }> {
+    const coilOffset =
+      Math.abs(turnstileId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) % 32;
+    const hardwareTxId = await this.sendModbusAdu(0x05, coilOffset + 1, 0xff00);
+    return { acknowledged: true, hardwareTxId };
+  }
+
+  async triggerFireAlarmAllCoils(
+    _alertCode: string,
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string }> {
+    const hardwareTxId = await this.sendModbusAdu(0x05, 0x00ff, 0xff00);
+    return { acknowledged: true, hardwareTxId };
+  }
+
+  async writeSectorWriteBack(
+    _turnstileId: string,
+    _cardUid: string,
+    sectorWriteApdu: Buffer,
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string }> {
+    const firstWord = sectorWriteApdu.length >= 2 ? sectorWriteApdu.readUInt16BE(0) : 0x903d;
+    const hardwareTxId = await this.sendModbusAdu(0x06, 0x0100, firstWord);
+    return { acknowledged: true, hardwareTxId };
+  }
+}
+
+function buildDesfireSectorActivationApduHex(stayId: string, roomNumber: string): string {
+  const payload = Buffer.from(`STAY:${stayId}|ROOM:${roomNumber}|ACT:1`, 'utf8');
+  const header = Buffer.from([0x90, 0x3d, 0x00, 0x00, payload.length & 0xff]);
+  return Buffer.concat([header, payload, Buffer.from([0x00])]).toString('hex');
+}
+
 export class TurnstileController {
   private zoneSchedules: Map<string, GenderScheduleMode> = new Map();
   private fireAlarmActive = false;
   private lastFireAlertCode: string | null = null;
   private roomReadinessRegistry: Map<string, boolean> = new Map();
+  private readonly relayTransport: TurnstileRelayTransport;
 
-  constructor() {
+  constructor(options?: { relayTransport?: TurnstileRelayTransport | undefined } | undefined) {
     this.zoneSchedules.set('THERMAL_MAIN', 'MIXED_FAMILY');
     this.zoneSchedules.set('HAMMAM_SHARED', 'WOMEN_ONLY');
+    this.relayTransport = options?.relayTransport ?? new ModbusTcpTurnstileTransport();
   }
 
   isFireAlarmActive(): boolean {
@@ -504,12 +978,8 @@ export class TurnstileController {
     this.roomReadinessRegistry.set(roomNumber, isReady);
   }
 
-  /**
-   * Sets the schedule mode. If switching between genders, automatically transitions to TRANSITION_SWEEP.
-   */
   setSchedule(zoneId: string, targetMode: GenderScheduleMode): { schedule: GenderScheduleMode; requiresSweep: boolean } {
     const current = this.getZoneSchedule(zoneId);
-
     const isGenderSwitch =
       (current === 'WOMEN_ONLY' && targetMode === 'MEN_ONLY') ||
       (current === 'MEN_ONLY' && targetMode === 'WOMEN_ONLY');
@@ -523,9 +993,6 @@ export class TurnstileController {
     return { schedule: targetMode, requiresSweep: false };
   }
 
-  /**
-   * Supervisor signs off that the transition sweep is complete, transitioning the schedule to the new mode.
-   */
   completeTransitionSweep(signOff: TransitionSweepSignOff): void {
     if (!signOff.facilityCleared) {
       throw new Error('Cannot complete sweep: facility is not marked cleared');
@@ -537,14 +1004,21 @@ export class TurnstileController {
   }
 
   /**
-   * Emergency Fire Alarm Fail-Open override: drops all turnstiles in < 50 ms.
+   * Emergency Fire Alarm Fail-Open override: sends real Modbus coil drop to turnstile controller.
    */
-  triggerFireAlarmFailOpen(alertCode: string): { failOpenActive: boolean; latencyMs: number } {
+  async triggerFireAlarmFailOpen(alertCode: string): Promise<{ failOpenActive: boolean; latencyMs: number; hardwareTxId: string }> {
     const start = Date.now();
+    const hwRes = await this.relayTransport.triggerFireAlarmAllCoils(alertCode);
+    if (!hwRes.acknowledged) {
+      throw new HardwareControllerOfflineError(
+        'TURNSTILE_CONTROLLER_OFFLINE',
+        'Turnstile controller did not acknowledge fire-alarm fail-open coil command',
+      );
+    }
     this.fireAlarmActive = true;
     this.lastFireAlertCode = alertCode;
     const latencyMs = Date.now() - start;
-    return { failOpenActive: true, latencyMs };
+    return { failOpenActive: true, latencyMs, hardwareTxId: hwRes.hardwareTxId };
   }
 
   resetFireAlarm(authorizedOfficerId: string): void {
@@ -553,15 +1027,12 @@ export class TurnstileController {
     this.lastFireAlertCode = null;
   }
 
-  /**
-   * Evaluates turnstile tap:
-   * - Fire Alarm: always ALLOW (Fail-Open)
-   * - Transition sweep: DENY entry (egress only)
-   * - Gender policy: checks female/male against schedule
-   * - Queue Room PMS-07: if HELD_UNTIL_ROOM_READY and room is now ready, returns kaleSectorWriteBack!
-   */
-  evaluateCardTap(turnstileId: string, zoneId: string, card: TurnstileCardTap, isExit = false): TurnstileTapResult {
-    // 1. Fire alarm fail-open override
+  evaluateCardTapPolicy(
+    turnstileId: string,
+    zoneId: string,
+    card: TurnstileCardTap,
+    isExit = false,
+  ): TurnstileTapResult {
     if (this.fireAlarmActive) {
       return {
         decision: 'ALLOW',
@@ -572,7 +1043,6 @@ export class TurnstileController {
       };
     }
 
-    // 2. Egress is always allowed
     if (isExit) {
       return {
         decision: 'ALLOW',
@@ -583,9 +1053,7 @@ export class TurnstileController {
       };
     }
 
-    // 3. Zone schedule policy
     const currentSchedule = this.getZoneSchedule(zoneId);
-
     if (currentSchedule === 'TRANSITION_SWEEP') {
       return {
         decision: 'DENY',
@@ -626,7 +1094,6 @@ export class TurnstileController {
       };
     }
 
-    // 4. Queue Room PMS-07 auto-activation evaluation
     let sectorWriteBack: TurnstileTapResult['kaleSectorWriteBack'];
     if (card.doorActivationState === 'HELD_UNTIL_ROOM_READY') {
       const isRoomReady = this.roomReadinessRegistry.get(card.roomNumber) ?? false;
@@ -635,7 +1102,7 @@ export class TurnstileController {
           stayId: card.stayId,
           roomNumber: card.roomNumber,
           updatedState: 'ACTIVE',
-          rawPayloadHex: Buffer.from(`KALE_SECTOR_WRITE|${card.roomNumber}|ACTIVE|${Date.now()}`).toString('hex'),
+          rawPayloadHex: buildDesfireSectorActivationApduHex(card.stayId, card.roomNumber),
         };
       }
     }
@@ -647,6 +1114,48 @@ export class TurnstileController {
       zoneId,
       unlockedDurationMs: 5000,
       ...(sectorWriteBack ? { kaleSectorWriteBack: sectorWriteBack } : {}),
+    };
+  }
+
+  /**
+   * Evaluates access policy and actuates physical turnstile relay over Modbus TCP.
+   */
+  async evaluateCardTap(
+    turnstileId: string,
+    zoneId: string,
+    card: TurnstileCardTap,
+    isExit = false,
+  ): Promise<TurnstileTapResult> {
+    const result = this.evaluateCardTapPolicy(turnstileId, zoneId, card, isExit);
+    if (result.decision === 'DENY') {
+      return result;
+    }
+
+    const coilAck = await this.relayTransport.triggerCoilUnlock(turnstileId, result.unlockedDurationMs);
+    if (!coilAck.acknowledged) {
+      throw new HardwareControllerOfflineError(
+        'TURNSTILE_CONTROLLER_OFFLINE',
+        `Turnstile ${turnstileId} failed to acknowledge Modbus coil unlock`,
+      );
+    }
+
+    if (result.kaleSectorWriteBack) {
+      const apduAck = await this.relayTransport.writeSectorWriteBack(
+        turnstileId,
+        card.cardUid,
+        Buffer.from(result.kaleSectorWriteBack.rawPayloadHex, 'hex'),
+      );
+      if (!apduAck.acknowledged) {
+        throw new HardwareControllerOfflineError(
+          'TURNSTILE_CONTROLLER_OFFLINE',
+          `Turnstile ${turnstileId} NFC updater failed to write Kale activation APDU`,
+        );
+      }
+    }
+
+    return {
+      ...result,
+      hardwareTxId: coilAck.hardwareTxId,
     };
   }
 }
@@ -732,7 +1241,6 @@ export class EscPosPrinterRouter {
     let targetPrinter = primaryPrinter;
     let isFailover = false;
 
-    // Failover condition check
     if (primaryPrinter.status !== 'ONLINE') {
       const backupId = primaryPrinter.backupPrinterId;
       const backupPrinter = this.printers.get(backupId);
@@ -745,26 +1253,19 @@ export class EscPosPrinterRouter {
       isFailover = true;
     }
 
-    // Build ESC/POS Byte Buffer
     const bufferParts: Buffer[] = [];
-
-    // ESC @ (Initialize printer)
     bufferParts.push(Buffer.from([0x1b, 0x40]));
-    // ESC t 13 (Select PC857 Turkish codepage)
     bufferParts.push(Buffer.from([0x1b, 0x74, 0x0d]));
 
     if (isFailover) {
-      // ESC B 5 2 (Sound buzzer 5 times)
       bufferParts.push(Buffer.from([0x1b, 0x42, 0x05, 0x02]));
-      // Banner text
       const banner = `\n****************************************\n*** REROUTED FROM [${primaryId}]: ${primaryPrinter.status} ***\n****************************************\n\n`;
       bufferParts.push(encodePc857TurkishBuffer(banner));
     }
 
-    // Header (Double height/width)
-    bufferParts.push(Buffer.from([0x1b, 0x21, 0x30])); // Double height + width
+    bufferParts.push(Buffer.from([0x1b, 0x21, 0x30]));
     bufferParts.push(encodePc857TurkishBuffer(`ORDER #${ticket.orderNumber}\n`));
-    bufferParts.push(Buffer.from([0x1b, 0x21, 0x00])); // Standard font
+    bufferParts.push(Buffer.from([0x1b, 0x21, 0x00]));
     bufferParts.push(
       encodePc857TurkishBuffer(
         `Location: ${ticket.tableOrRoom} | Server: ${ticket.serverName}\n`,
@@ -773,7 +1274,6 @@ export class EscPosPrinterRouter {
     bufferParts.push(encodePc857TurkishBuffer(`Time: ${ticket.timestampUtc}\n`));
     bufferParts.push(encodePc857TurkishBuffer('----------------------------------------\n'));
 
-    // Items
     for (const item of ticket.items) {
       bufferParts.push(encodePc857TurkishBuffer(`${item.qty}x  ${item.name}\n`));
       if (item.modifiers && item.modifiers.length > 0) {
@@ -787,7 +1287,6 @@ export class EscPosPrinterRouter {
     }
 
     bufferParts.push(encodePc857TurkishBuffer('----------------------------------------\n\n\n'));
-    // GS V 0 (Cut paper)
     bufferParts.push(Buffer.from([0x1d, 0x56, 0x00]));
 
     const fullBuffer = Buffer.concat(bufferParts);
@@ -828,9 +1327,6 @@ export class EscPosPrinterRouter {
     };
   }
 
-  /**
-   * Routes a ticket with failover evaluation and awaits direct TCP socket transmission (:9100).
-   */
   async routeAndSpoolTicket(
     ticket: EscPosTicket,
     options?: EscPosRouteOptions,
@@ -900,9 +1396,6 @@ export class AnprGateMatcher {
   private inHouseGuests: Map<string, InHouseGuestRecord> = new Map();
   private blacklist: Map<string, BlacklistRecord> = new Map();
 
-  /**
-   * Normalizes Turkish license plates by stripping spaces, hyphens, dots, and converting to uppercase.
-   */
   static normalizePlate(plate: string): string {
     return plate
       .toUpperCase()
@@ -934,7 +1427,6 @@ export class AnprGateMatcher {
     const normalized = AnprGateMatcher.normalizePlate(rawPlate);
     const nowUtc = new Date().toISOString();
 
-    // 1. Blacklist check (Priority 1)
     const blacklisted = this.blacklist.get(normalized);
     if (blacklisted) {
       return {
@@ -949,7 +1441,6 @@ export class AnprGateMatcher {
       };
     }
 
-    // 2. In-house guest check
     const inHouse = this.inHouseGuests.get(normalized);
     if (inHouse) {
       if (inHouse.isVip) {
@@ -980,7 +1471,6 @@ export class AnprGateMatcher {
       };
     }
 
-    // 3. Expected arrival check
     const arrival = this.expectedArrivals.get(normalized);
     if (arrival) {
       if (arrival.isVip) {
@@ -1009,7 +1499,6 @@ export class AnprGateMatcher {
       };
     }
 
-    // 4. Unknown visitor
     return {
       plateNumberNormalized: normalized,
       category: 'UNKNOWN_VISITOR',
@@ -1023,7 +1512,7 @@ export class AnprGateMatcher {
 }
 
 // ============================================================================
-// 6. PC857 Turkish Codepage Translation & Live TCP :9100 + HTTP Daemon
+// 6. PC857 Turkish Codepage Translation & Live TCP :9100 + mTLS HTTP Daemon
 // ============================================================================
 
 const PC857_CHAR_TO_BYTE: Readonly<Record<string, number>> = {
@@ -1097,17 +1586,27 @@ export interface SpooledEscPosJob {
 }
 
 export interface EdgeLanHardwareDaemonOptions {
-  httpPort?: number;
-  tcpPrinterPort?: number;
-  host?: string;
+  httpPort?: number | undefined;
+  tcpPrinterPort?: number | undefined;
+  host?: string | undefined;
+  gmp3TcpHost?: string | undefined;
+  gmp3TcpPort?: number | undefined;
+  gmp3Transport?: Gmp3DeviceTransport | undefined;
+  modbusHost?: string | undefined;
+  modbusPort?: number | undefined;
+  turnstileTransport?: TurnstileRelayTransport | undefined;
+  patroniConfig?: PatroniClusterEndpoints | undefined;
+  serviceAuthToken?: string | undefined;
+  tls?: DaemonTlsOptions | undefined;
 }
 
 export interface EdgeLanHardwareDaemonHandle {
-  httpServer: http.Server;
+  httpServer: http.Server | https.Server;
   tcpServer: net.Server;
   httpPort: number;
   tcpPort: number;
   httpUrl: string;
+  isTls: boolean;
   coordinator: PatroniFailoverCoordinator;
   gmp3Dispatcher: Gmp3FiscalDispatcher;
   escPosRouter: EscPosPrinterRouter;
@@ -1152,12 +1651,38 @@ export async function startEdgeLanHardwareDaemon(
   const requestedHttpPort = normalizedOptions.httpPort ?? 0;
   const requestedTcpPort = normalizedOptions.tcpPrinterPort ?? 0;
 
-  const coordinator = new PatroniFailoverCoordinator('NODE_A');
-  const gmp3Dispatcher = new Gmp3FiscalDispatcher();
-  gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', host, 4444);
+  const tlsOptions = resolveDaemonTlsOptionsFromEnv(normalizedOptions.tls);
+  if (process.env['NODE_ENV'] === 'production' && !tlsOptions) {
+    throw new Error(
+      'DAEMON_MTLS_REQUIRED_IN_PRODUCTION: edge-lan-hardware-service requires mTLS TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) in production.',
+    );
+  }
+
+  const serviceAuthToken =
+    normalizedOptions.serviceAuthToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] ?? '';
+
+  const coordinator = new PatroniFailoverCoordinator('NODE_A', normalizedOptions.patroniConfig);
+  const gmp3Host =
+    normalizedOptions.gmp3TcpHost ?? process.env['PANOPTESH_GMP3_TCP_HOST']?.trim() ?? host;
+  const envGmp3Port = process.env['PANOPTESH_GMP3_TCP_PORT']
+    ? Number.parseInt(process.env['PANOPTESH_GMP3_TCP_PORT'], 10)
+    : 0;
+  const gmp3Port = normalizedOptions.gmp3TcpPort ?? (envGmp3Port > 0 ? envGmp3Port : 4444);
+
+  const gmp3Dispatcher = new Gmp3FiscalDispatcher({
+    transport: normalizedOptions.gmp3Transport,
+  });
+  gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', gmp3Host, gmp3Port);
 
   const escPosRouter = new EscPosPrinterRouter();
-  const turnstileController = new TurnstileController();
+  const turnstileController = new TurnstileController({
+    relayTransport:
+      normalizedOptions.turnstileTransport ??
+      new ModbusTcpTurnstileTransport({
+        host: normalizedOptions.modbusHost,
+        port: normalizedOptions.modbusPort,
+      }),
+  });
   const anprMatcher = new AnprGateMatcher();
   const spooledJobs: SpooledEscPosJob[] = [];
 
@@ -1207,7 +1732,6 @@ export async function startEdgeLanHardwareDaemon(
   });
   escPosRouter.setCategoryPrimary('HOT_KITCHEN', 'PRINTER_HOT_01');
 
-  // Helper to spool a Buffer directly to the live TCP printer socket
   const spoolBufferToTcpPort = (payload: Buffer): Promise<void> =>
     new Promise((resolve, reject) => {
       const client = net.createConnection({ host, port: tcpPort }, () => {
@@ -1217,12 +1741,24 @@ export async function startEdgeLanHardwareDaemon(
       client.on('error', reject);
     });
 
-  // 2. Start HTTP Daemon
-  const httpServer = http.createServer(async (req, res) => {
+  // 2. HTTP/HTTPS Request Listener (mTLS + Service Auth Token enforced on every route)
+  const requestListener: http.RequestListener = async (req, res) => {
     const method = req.method ?? 'GET';
     const urlPath = (req.url ?? '/').split('?')[0];
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    if (!isHardwareServiceCallerAuthorized(req, serviceAuthToken)) {
+      res.writeHead(401);
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: 'UNAUTHORIZED_HARDWARE_SERVICE',
+          message: 'Valid x-hardware-service-token, Authorization Bearer, or verified mTLS client certificate is required.',
+        }),
+      );
+      return;
+    }
 
     try {
       if (method === 'GET' && urlPath === '/healthz') {
@@ -1234,7 +1770,10 @@ export async function startEdgeLanHardwareDaemon(
             primaryNode: coordinator.getPrimaryNode(),
             standbyNode: coordinator.getStandbyNode(),
             tcpPrinterPort: tcpPort,
+            gmp3TcpPort: gmp3Port,
+            gmp3TlvReady: true,
             spooledJobCount: spooledJobs.length,
+            mtlsEnabled: Boolean(tlsOptions),
           }),
         );
         return;
@@ -1247,7 +1786,7 @@ export async function startEdgeLanHardwareDaemon(
         const receiptNumber = typeof body.receiptNumber === 'number' ? body.receiptNumber : 1;
 
         if (!gmp3Dispatcher.hasTerminal(terminalId)) {
-          gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
+          gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
         }
 
         const rawItems = Array.isArray(body.items) ? body.items : null;
@@ -1336,6 +1875,7 @@ export async function startEdgeLanHardwareDaemon(
             tlvBinaryFrameHex: receiptRes.tlvBinaryFrameHex,
             crc16CcittHex: receiptRes.crc16CcittHex,
             rawFrameHex: receiptRes.rawFrameHex,
+            hardwareAckHex: receiptRes.hardwareAckHex,
             timestampUtc: receiptRes.timestampUtc,
           }),
         );
@@ -1347,7 +1887,7 @@ export async function startEdgeLanHardwareDaemon(
         const terminalId =
           typeof body.terminalId === 'string' ? body.terminalId : 'OKC_FRONT_DESK_01';
         if (!gmp3Dispatcher.hasTerminal(terminalId)) {
-          gmp3Dispatcher.registerTerminal(terminalId, host, 4444);
+          gmp3Dispatcher.registerTerminal(terminalId, gmp3Host, gmp3Port);
         }
         const zRes = await gmp3Dispatcher.triggerDailyZReport(terminalId);
         res.writeHead(200);
@@ -1361,6 +1901,7 @@ export async function startEdgeLanHardwareDaemon(
             receiptCount: zRes.receiptCount,
             timestampUtc: zRes.timestampUtc,
             clearedFromAccumulator: zRes.clearedFromAccumulator,
+            hardwareAckHex: zRes.hardwareAckHex,
           }),
         );
         return;
@@ -1408,7 +1949,7 @@ export async function startEdgeLanHardwareDaemon(
               : 'ACTIVE',
           roomNumber,
         };
-        const tapResult = turnstileController.evaluateCardTap(
+        const tapResult = await turnstileController.evaluateCardTap(
           turnstileId,
           zoneId,
           cardTap,
@@ -1426,12 +1967,32 @@ export async function startEdgeLanHardwareDaemon(
 
       if (method === 'POST' && urlPath === '/api/turnstile/fire-alarm') {
         const body = await readJsonBody(req);
+        const primaryOfficerId =
+          typeof body.primaryOfficerId === 'string' ? body.primaryOfficerId.trim() : '';
+        const approverOfficerId =
+          typeof body.approverOfficerId === 'string' ? body.approverOfficerId.trim() : '';
+        const makerCheckerConfirmed = body.makerCheckerConfirmed === true;
+
+        if (
+          !primaryOfficerId ||
+          !approverOfficerId ||
+          primaryOfficerId === approverOfficerId ||
+          !makerCheckerConfirmed
+        ) {
+          res.writeHead(403);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'MAKER_CHECKER_REQUIRED',
+              message:
+                'Emergency Fire Alarm Fail-Open override and reset require dual-custody Maker-Checker confirmation from two distinct officers (primaryOfficerId != approverOfficerId, makerCheckerConfirmed=true).',
+            }),
+          );
+          return;
+        }
+
         if (body.reset === true) {
-          const officerId =
-            typeof body.authorizedOfficerId === 'string'
-              ? body.authorizedOfficerId
-              : 'SEC_OFFICER_01';
-          turnstileController.resetFireAlarm(officerId);
+          turnstileController.resetFireAlarm(approverOfficerId);
           res.writeHead(200);
           res.end(
             JSON.stringify({
@@ -1444,7 +2005,7 @@ export async function startEdgeLanHardwareDaemon(
         }
         const alertCode =
           typeof body.alertCode === 'string' ? body.alertCode : 'FIRE_ALARM_EMERGENCY_01';
-        const alarmRes = turnstileController.triggerFireAlarmFailOpen(alertCode);
+        const alarmRes = await turnstileController.triggerFireAlarmFailOpen(alertCode);
         res.writeHead(200);
         res.end(
           JSON.stringify({
@@ -1515,10 +2076,10 @@ export async function startEdgeLanHardwareDaemon(
             : `SİPARİŞ #${orderNumber} - ${tableOrRoom} (${serverName})\n2x İskender Kebap & Şalgam\n`;
 
         const escPosPayload = Buffer.concat([
-          Buffer.from([0x1b, 0x40]), // ESC @ Initialize
-          Buffer.from([0x1b, 0x74, 0x0d]), // ESC t 13 Select PC857 Turkish codepage
+          Buffer.from([0x1b, 0x40]),
+          Buffer.from([0x1b, 0x74, 0x0d]),
           encodePc857TurkishBuffer(textLine),
-          Buffer.from([0x1d, 0x56, 0x00]), // GS V 0 Full Cut
+          Buffer.from([0x1d, 0x56, 0x00]),
         ]);
 
         await spoolBufferToTcpPort(escPosPayload);
@@ -1566,10 +2127,28 @@ export async function startEdgeLanHardwareDaemon(
       res.writeHead(404);
       res.end(JSON.stringify({ error: 'Not Found' }));
     } catch (err) {
+      if (err instanceof HardwareControllerOfflineError) {
+        res.writeHead(err.statusCode);
+        res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+        return;
+      }
       res.writeHead(400);
-      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
-  });
+  };
+
+  const httpServer: http.Server | https.Server = tlsOptions
+    ? https.createServer(
+        {
+          key: tlsOptions.key,
+          cert: tlsOptions.cert,
+          ...(tlsOptions.ca ? { ca: tlsOptions.ca } : {}),
+          requestCert: tlsOptions.requestCert ?? Boolean(tlsOptions.ca),
+          rejectUnauthorized: tlsOptions.rejectUnauthorized ?? Boolean(tlsOptions.ca),
+        },
+        requestListener,
+      )
+    : http.createServer(requestListener);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
@@ -1578,7 +2157,8 @@ export async function startEdgeLanHardwareDaemon(
 
   const httpAddr = httpServer.address();
   const httpPort = typeof httpAddr === 'object' && httpAddr !== null ? httpAddr.port : requestedHttpPort;
-  const httpUrl = `http://${host}:${httpPort}`;
+  const scheme = tlsOptions ? 'https' : 'http';
+  const httpUrl = `${scheme}://${host}:${httpPort}`;
 
   return {
     httpServer,
@@ -1586,6 +2166,7 @@ export async function startEdgeLanHardwareDaemon(
     httpPort,
     tcpPort,
     httpUrl,
+    isTls: Boolean(tlsOptions),
     coordinator,
     gmp3Dispatcher,
     escPosRouter,
@@ -1598,4 +2179,3 @@ export async function startEdgeLanHardwareDaemon(
     },
   };
 }
-

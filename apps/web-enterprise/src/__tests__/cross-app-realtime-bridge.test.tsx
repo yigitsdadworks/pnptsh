@@ -6,6 +6,14 @@ import {
   getDefaultStatefulResortDb,
 } from '@panoptesh/edge-api-server';
 import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import {
+  ensureTestAuthEnvironment,
+  TEST_KALE_ENCODER_AES_HEX,
+} from '@panoptesh/kernel/testing';
+import {
+  MockPcscCardReaderTransport,
+  Gmp3SimulatorTcpServer,
+} from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
 import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
 import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
@@ -17,6 +25,7 @@ interface StartedAlphaCluster {
   readonly host: string;
   readonly tenantId: string;
   readonly seeded: boolean;
+  readonly adminSessionCookie?: string | null;
   readonly ports: {
     readonly portal: number;
     readonly posKds: number;
@@ -46,6 +55,10 @@ const startPanopteshAlphaCluster = rawStartPanopteshAlphaCluster as (options?: {
   host?: string;
   silent?: boolean;
   tenantId?: string;
+  kaleMasterKeyHex?: string;
+  cardReaderTransport?: unknown;
+  gmp3TcpHost?: string;
+  gmp3TcpPort?: number;
 }) => Promise<StartedAlphaCluster>;
 
 const stopPanopteshAlphaCluster = rawStopPanopteshAlphaCluster as (
@@ -63,6 +76,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
   let activeCluster: StartedAlphaCluster | null = null;
 
   beforeEach(async () => {
+    ensureTestAuthEnvironment();
     resetAllLiveRouterState();
     resetLivePosKdsStore('default-tenant');
     resetLiveStaffMobileStore('default-tenant');
@@ -86,9 +100,14 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
 
-    const bridgeRes = await fetch(`${activeCluster.urls.portal}/api/bridge/events`);
+    const bridgeRes = await fetch(`${activeCluster.urls.portal}/api/bridge/events`, {
+      headers: cookieHeader,
+    });
     expect(bridgeRes.status).toBe(200);
     const bridgeData = (await bridgeRes.json()) as BridgeEventsResponse;
 
@@ -112,20 +131,33 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
+    const authJsonHeaders = { 'Content-Type': 'application/json', ...cookieHeader };
 
     const sseChunks: string[] = [];
     let sseReq: http.ClientRequest | undefined;
 
     try {
-      sseReq = http.get(`${activeCluster.urls.portal}/api/events/stream`, (res) => {
-        expect(res.statusCode).toBe(200);
-        expect(res.headers['content-type']).toContain('text/event-stream');
-        res.setEncoding('utf8');
-        res.on('data', (chunk: string) => {
-          sseChunks.push(chunk);
-        });
-      });
+      const portalUrl = new URL(activeCluster.urls.portal);
+      sseReq = http.get(
+        {
+          hostname: portalUrl.hostname,
+          port: Number(portalUrl.port),
+          path: '/api/events/stream',
+          headers: cookieHeader,
+        },
+        (res) => {
+          expect(res.statusCode).toBe(200);
+          expect(res.headers['content-type']).toContain('text/event-stream');
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            sseChunks.push(chunk);
+          });
+        },
+      );
 
       // Wait briefly for SSE stream connection
       await new Promise((r) => setTimeout(r, 60));
@@ -133,7 +165,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
       // 2A. Update HK Room Status on Staff PWA (turning UNIT-101 / room 101 to INSPECTED)
       const hkRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/hk-room-status`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           unitId: 'UNIT-101',
           roomNumber: '101',
@@ -148,7 +180,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
       // 2B. Log low-chlorine pool telemetry on Staff PWA triggering backwash interlock
       const poolRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/pool-telemetry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           poolId: 'POOL-THERMAL-MAIN',
           freeChlorineMgL: '0.45',
@@ -192,6 +224,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
       // Verify GET /api/bridge/events filtered by staff-mobile-pwa
       const bridgeRes = await fetch(
         `${activeCluster.urls.portal}/api/bridge/events?sourceApp=staff-mobile-pwa`,
+        { headers: cookieHeader },
       );
       expect(bridgeRes.status).toBe(200);
       const bridgeData = (await bridgeRes.json()) as BridgeEventsResponse;
@@ -229,19 +262,30 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
   });
 
   it('3. App 2 POS/KDS -> App 1 Portal Real-Time Check & Course Sync: opens check, fires course, bumps KDS ticket, and settles check on POS/KDS and verifies Portal receives all 4 events and increments portalRevision', async () => {
-    activeCluster = await startPanopteshAlphaCluster({
-      useEphemeralPorts: true,
-      autoSeedNarven: true,
-    });
+    const gmp3Sim = new Gmp3SimulatorTcpServer();
+    const gmp3Port = await gmp3Sim.start('127.0.0.1', 0);
+    try {
+      activeCluster = await startPanopteshAlphaCluster({
+        useEphemeralPorts: true,
+        autoSeedNarven: true,
+        kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+        cardReaderTransport: new MockPcscCardReaderTransport(),
+        gmp3TcpHost: '127.0.0.1',
+        gmp3TcpPort: gmp3Port,
+      });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
+    const authJsonHeaders = { 'Content-Type': 'application/json', ...cookieHeader };
 
-    const initialBridgeRes = await fetch(`${activeCluster.urls.portal}/api/bridge/events`);
+    const initialBridgeRes = await fetch(`${activeCluster.urls.portal}/api/bridge/events`, {
+      headers: cookieHeader,
+    });
     const initialBridge = (await initialBridgeRes.json()) as BridgeEventsResponse;
     const revBefore = initialBridge.portalRevision;
 
     // 3A. Open Check on POS/KDS
     const openRes = await fetch(`${activeCluster.urls.posKds}/api/pos/open-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-BRIDGE-4201',
         tableCode: 'Table 08 (Lake View)',
@@ -259,7 +303,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // 3B. Fire Course on POS/KDS
     const fireRes = await fetch(`${activeCluster.urls.posKds}/api/pos/fire-course`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-BRIDGE-4201',
         ticketId: 'TKT-BRIDGE-4201',
@@ -275,7 +319,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // 3C. Bump KDS Ticket on POS/KDS
     const bumpRes = await fetch(`${activeCluster.urls.posKds}/api/kds/bump-ticket`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ticketId: 'TKT-BRIDGE-4201',
       }),
@@ -285,7 +329,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // 3D. Settle Check on POS/KDS
     const settleRes = await fetch(`${activeCluster.urls.posKds}/api/pos/settle-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         checkId: 'CHK-BRIDGE-4201',
         settlementType: 'ROOM_CHARGE',
@@ -296,6 +340,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // Verify all 4 pos-kds-terminal events arrived on Portal and incremented portalRevision
     const afterBridgeRes = await fetch(
       `${activeCluster.urls.portal}/api/bridge/events?sourceApp=pos-kds-terminal`,
+      { headers: cookieHeader },
     );
     expect(afterBridgeRes.status).toBe(200);
     const afterBridge = (await afterBridgeRes.json()) as BridgeEventsResponse;
@@ -311,23 +356,30 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     const synchronizer = getRouterStateSynchronizer('default-tenant');
     const resortDb = getDefaultStatefulResortDb('default-tenant');
     expect(synchronizer.state.livePosChecks.has('CHK-BRIDGE-4201')).toBe(true);
-    expect(synchronizer.state.liveKdsTickets.has('TKT-BRIDGE-4201')).toBe(true);
-    expect(resortDb.posChecks.get('CHK-BRIDGE-4201')?.status).toBe('POSTED_TO_FOLIO');
-    expect(resortDb.kdsTickets.get('TKT-BRIDGE-4201')?.courseState).toBe('SERVED');
+      expect(synchronizer.state.liveKdsTickets.has('TKT-BRIDGE-4201')).toBe(true);
+      expect(resortDb.posChecks.get('CHK-BRIDGE-4201')?.status).toBe('POSTED_TO_FOLIO');
+      expect(resortDb.kdsTickets.get('TKT-BRIDGE-4201')?.courseState).toBe('SERVED');
+    } finally {
+      await gmp3Sim.stop();
+    }
   });
 
   it('4. App 4 Guest & Devremülk SuperApp -> App 1 Portal Real-Time Check-In, RCI & Aidat Mahsup Sync: executes mobile check-in (RES-NRV-ARRIVAL-01), RCI deposit, Aidat Mahsup, and General Assembly vote and verifies Portal state', async () => {
     activeCluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
     });
+    const cookieHeader = { Cookie: activeCluster.adminSessionCookie ?? '' };
+    const authJsonHeaders = { 'Content-Type': 'application/json', ...cookieHeader };
 
     // 4A. Mobile Check-In on Guest SuperApp
     const checkInRes = await fetch(
       `${activeCluster.urls.guestSuperApp}/api/superapp/mobile-checkin`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           reservationId: 'RES-NRV-ARRIVAL-01',
           guestName: 'Prof. Dr. İrem Çelik',
@@ -341,7 +393,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // 4B. RCI Spacebank Deposit on Guest SuperApp
     const rciRes = await fetch(`${activeCluster.urls.guestSuperApp}/api/superapp/rci-deposit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         deedId: 'DEED-KMK-NRV-4204-P12',
         ownerId: 'OWNER-NRV-4204',
@@ -357,7 +409,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
       `${activeCluster.urls.guestSuperApp}/api/superapp/aidat-mahsup`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           statementId: 'MAHSUP-NRV-4204',
           ownerId: 'OWNER-NRV-4204',
@@ -371,7 +423,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // 4D. General Assembly Vote on Guest SuperApp
     const voteRes = await fetch(`${activeCluster.urls.guestSuperApp}/api/superapp/assembly-vote`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         ballotId: 'BAL-NRV-4204',
         resolutionId: 'AGENDA-2027-THERMAL-POOL-EXPANSION',
@@ -385,6 +437,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
     // Verify all 4 guest-owner-superapp events arrived on Portal
     const bridgeRes = await fetch(
       `${activeCluster.urls.portal}/api/bridge/events?sourceApp=guest-owner-superapp`,
+      { headers: cookieHeader },
     );
     expect(bridgeRes.status).toBe(200);
     const bridgeData = (await bridgeRes.json()) as BridgeEventsResponse;

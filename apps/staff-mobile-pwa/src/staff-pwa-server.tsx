@@ -15,7 +15,17 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { URL } from 'node:url';
-import { Decimal, verifySignedSessionToken } from '@panoptesh/kernel';
+import {
+  Decimal,
+  verifySignedSessionToken,
+  verifyActorSessionSignature,
+  buildActorContextFromSessionPayload,
+  getStaffDirectoryMember,
+  PostgresStaffSessionStore,
+  signBridgeEventPayload,
+  can,
+  type ActorContext,
+} from '@panoptesh/kernel';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
@@ -82,6 +92,8 @@ export interface StaffPwaServerOptions {
   tenantId?: string;
   portalBridgeUrl?: string | undefined;
   requireAuth?: boolean | undefined;
+  sessionHmacSecret?: string | undefined;
+  bridgeHmacSecret?: string | undefined;
   pgDriver?: PostgresPoolSqlDriver | undefined;
   pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
   enablePostgresWriteThrough?: boolean | undefined;
@@ -1154,41 +1166,211 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
     if (currentPortalBridgeUrl) {
       const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      const rawPayload = JSON.stringify(event);
+      const bridgeSecret =
+        options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+      const sigHeaders: Record<string, string> = bridgeSecret
+        ? { 'x-panoptesh-bridge-signature': signBridgeEventPayload(rawPayload, bridgeSecret) }
+        : {};
       await fetch(targetUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(event),
+        headers: {
+          'content-type': 'application/json',
+          ...sigHeaders,
+        },
+        body: rawPayload,
       }).catch(() => {});
     }
   }
 
+  const pgSessionStore = new PostgresStaffSessionStore(pgDriver ?? getSharedPostgresPoolDriver());
+  const resolveAllowedCorsOrigin = (req: IncomingMessage): string | null => {
+    const origin = req.headers.origin;
+    if (!origin || typeof origin !== 'string') return null;
+    const configured = process.env['PANOPTESH_ALLOWED_ORIGINS']
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowed = new Set<string>(
+      configured && configured.length > 0
+        ? configured
+        : [
+            'http://127.0.0.1:4100',
+            'http://127.0.0.1:4101',
+            'http://127.0.0.1:4102',
+            'http://127.0.0.1:4103',
+            'http://localhost:4100',
+            'http://localhost:4101',
+            'http://localhost:4102',
+            'http://localhost:4103',
+          ],
+    );
+    if (req.headers.host) {
+      allowed.add(`http://${req.headers.host}`);
+      allowed.add(`https://${req.headers.host}`);
+    }
+    return allowed.has(origin) ? origin : null;
+  };
+
+  const evaluateStaffRouteAbac = (
+    actor: ActorContext,
+    pathname: string,
+  ): { allowed: boolean; reason: string; actionKey: string } => {
+    if (pathname === '/api/staff/hk-room-status') {
+      const res = can(actor, 'HK_STATUS_SET');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'HK_STATUS_SET' };
+    }
+    if (pathname === '/api/staff/minibar-post') {
+      const res = can(actor, 'HK_DEMIRBAS_READ');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'HK_DEMIRBAS_READ' };
+    }
+    if (pathname === '/api/staff/pool-telemetry') {
+      const res = can(actor, 'SPA_CHEM_READ');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'SPA_CHEM_READ' };
+    }
+    if (pathname === '/api/staff/valet-dispatch') {
+      const res = can(actor, 'FO_RESERVATION_READ');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'FO_RESERVATION_READ' };
+    }
+    if (pathname === '/api/staff/create-cmms-ticket') {
+      const res = can(actor, 'ENG_PROPOSE_WO');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'ENG_PROPOSE_WO' };
+    }
+    if (pathname === '/api/staff/log-preventive-maintenance') {
+      const res = can(actor, 'ENG_WO_CLOSE');
+      return { allowed: res.allowed, reason: res.reason, actionKey: 'ENG_WO_CLOSE' };
+    }
+    const candidates = [
+      'HK_TURNOVER_READ',
+      'HK_STATUS_SET',
+      'SPA_CHEM_READ',
+      'FO_RESERVATION_READ',
+      'ENG_PROPOSE_WO',
+      'ENG_WO_CLOSE',
+    ];
+    for (const actionKey of candidates) {
+      const res = can(actor, actionKey);
+      if (res.allowed) {
+        return { allowed: true, reason: res.reason, actionKey };
+      }
+    }
+    const fallbackRes = can(actor, 'HK_TURNOVER_READ');
+    return { allowed: false, reason: fallbackRes.reason, actionKey: 'HK_TURNOVER_READ' };
+  };
+
+  const evaluateOfflineMutationAbac = (
+    actor: ActorContext,
+    mutationType: string,
+  ): { allowed: boolean; reason: string; actionKey: string } => {
+    const mType = mutationType.trim().toUpperCase();
+    let requiredAction = 'HK_STATUS_SET';
+    if (mType === 'WATER_TEMPERATURE_LOG' || mType === 'POOL_TELEMETRY') {
+      requiredAction = 'SPA_CHEM_READ';
+    } else if (
+      mType === 'CMMS_WORK_ORDER_STATUS' ||
+      mType === 'CMMS_DEFECT' ||
+      mType === 'DEMIRBAS_DISCREPANCY'
+    ) {
+      requiredAction = 'ENG_PROPOSE_WO';
+    } else if (mType === 'BELL_LUGGAGE_STAGE' || mType === 'BUGGY_DISPATCH') {
+      requiredAction = 'FO_RESERVATION_READ';
+    } else if (mType === 'MINIBAR_CONSUMPTION' || mType === 'MINIBAR_CHARGE') {
+      requiredAction = 'HK_DEMIRBAS_READ';
+    } else if (mType === 'MUSTER_CHECK_IN') {
+      requiredAction = 'HK_TURNOVER_READ';
+    }
+    const res = can(actor, requiredAction);
+    return { allowed: res.allowed, reason: res.reason, actionKey: requiredAction };
+  };
+
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
+      const corsOrigin = resolveAllowedCorsOrigin(req);
+      if (corsOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Session-Token, X-Actor-Context, X-Actor-Signature',
+      );
+      if ((req.method ?? 'GET').toUpperCase() === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+      let authenticatedActor: ActorContext | null = null;
 
-      const enforceStaffAuth =
-        options?.requireAuth === true ||
-        req.headers['x-require-auth'] === 'true' ||
-        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
-      if (enforceStaffAuth && pathname.startsWith('/api/')) {
-        const rawCookie = String(req.headers['cookie'] ?? '');
-        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
-        const sessionCandidate =
-          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
-          (typeof req.headers['authorization'] === 'string'
-            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
-            : '') ||
-          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
-        const authRes = verifySignedSessionToken(sessionCandidate);
-        if (!authRes.valid) {
+      if (pathname.startsWith('/api/')) {
+        const sessionSecret =
+          options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+        let authFailReason = 'MISSING_OR_INVALID_SESSION_TOKEN';
+
+        const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
+        const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
+        if (actorCtxHdr) {
+          if (actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+            try {
+              const parsed = JSON.parse(actorCtxHdr) as ActorContext;
+              if (parsed && typeof parsed.id === 'string') {
+                authenticatedActor = parsed;
+              }
+            } catch {
+              authFailReason = 'INVALID_ACTOR_HEADER';
+            }
+          } else {
+            authFailReason = 'INVALID_ACTOR_SIGNATURE';
+          }
+        } else {
+          const rawCookie = String(req.headers['cookie'] ?? '');
+          const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+          const sessionCandidate =
+            (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+            (typeof req.headers['authorization'] === 'string'
+              ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+              : '') ||
+            (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+          const authRes = verifySignedSessionToken(sessionCandidate, sessionSecret);
+          if (authRes.valid && authRes.payload) {
+            const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
+            if (revoked) {
+              authFailReason = 'SESSION_REVOKED';
+            } else {
+              const actorId = String(authRes.payload['actorId'] ?? '');
+              const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
+              authenticatedActor = buildActorContextFromSessionPayload(authRes.payload, member);
+            }
+          } else if (authRes.reason) {
+            authFailReason = authRes.reason;
+          }
+        }
+
+        if (!authenticatedActor) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'UNAUTHORIZED',
-              reason: authRes.reason ?? 'MISSING_OR_INVALID_SESSION_TOKEN',
+              reason: authFailReason,
+            }),
+          );
+          return;
+        }
+
+        const abac = evaluateStaffRouteAbac(authenticatedActor, pathname);
+        if (!abac.allowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: abac.reason,
+              requiredAction: abac.actionKey,
             }),
           );
           return;
@@ -1282,6 +1464,30 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           : body['mutation'] && typeof body['mutation'] === 'object'
             ? [body['mutation']]
             : [];
+
+        if (!authenticatedActor) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }));
+          return;
+        }
+        for (const item of rawMutations) {
+          if (!item || typeof item !== 'object') continue;
+          const mObj = item as Record<string, unknown>;
+          const mType = String(mObj['mutationType'] || 'HK_STAGE_TRANSITION').toUpperCase();
+          const mutAbac = evaluateOfflineMutationAbac(authenticatedActor, mType);
+          if (!mutAbac.allowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: mutAbac.reason,
+                requiredAction: mutAbac.actionKey,
+                mutationType: mType,
+              }),
+            );
+            return;
+          }
+        }
 
         const wasOfflineForBuffering = body['isOffline'] === true || body['reconstructOffline'] === true;
         if (wasOfflineForBuffering) {

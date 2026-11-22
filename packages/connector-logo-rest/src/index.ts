@@ -184,8 +184,11 @@ export function sanitizeLogoAuxilCode(code?: string): string {
  */
 export async function pushGlMahsupVoucher(
   input: PushGlMahsupVoucherInput,
-  client?: LogoApiClient,
+  client: LogoApiClient,
 ): Promise<PushGlMahsupVoucherResult> {
+  if (!client) {
+    throw new Error('[LOGO_API_CLIENT_REQUIRED] Mandatory LogoApiClient instance is required for pushGlMahsupVoucher.');
+  }
   const docNumber = normalizePanopteshDocNumber(input.panopteshExtRefUid);
   const auxilCode = sanitizeLogoAuxilCode(input.auxilCode ?? input.departmentCode);
 
@@ -205,22 +208,20 @@ export async function pushGlMahsupVoucher(
   }
 
   // 2. Query-Before-Retry Idempotency Gate
-  if (client) {
-    try {
-      const existing = await client.getVoucherByDocNumber(docNumber);
-      if (existing && existing.logicalRef > 0) {
-        return {
-          status: 'ACK_LOGICALREF_LINKED',
-          docNumber,
-          logicalRef: existing.logicalRef,
-          isPeriodLocked: false,
-          auxilCode,
-          message: `Idempotent match: Voucher ${docNumber} already registered in Logo with logicalRef ${existing.logicalRef}.`,
-        };
-      }
-    } catch {
-      // If query check throws network error, proceed to post or bubble up
+  try {
+    const existing = await client.getVoucherByDocNumber(docNumber);
+    if (existing && existing.logicalRef > 0) {
+      return {
+        status: 'ACK_LOGICALREF_LINKED',
+        docNumber,
+        logicalRef: existing.logicalRef,
+        isPeriodLocked: false,
+        auxilCode,
+        message: `Idempotent match: Voucher ${docNumber} already registered in Logo with logicalRef ${existing.logicalRef}.`,
+      };
     }
+  } catch {
+    // If query check throws network error, proceed to post or bubble up
   }
 
   // 3. Assemble Logo glVoucher Payload
@@ -252,61 +253,49 @@ export async function pushGlMahsupVoucher(
     },
   };
 
-  // 4. Dispatch via REST API client if provided
-  if (client) {
-    try {
-      const response = await client.postVoucher('/api/v1/glVouchers', payload);
+  // 4. Dispatch via REST API client
+  try {
+    const response = await client.postVoucher('/api/v1/glVouchers', payload);
+    return {
+      status: 'ACK_CREATED',
+      docNumber,
+      logicalRef: response.logicalRef,
+      isPeriodLocked: false,
+      auxilCode,
+      payload,
+      message: `Successfully posted GL voucher ${docNumber} to Logo with logicalRef ${response.logicalRef}.`,
+    };
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    if (errMsg.includes('504') || errMsg.includes('TIMEOUT')) {
+      // HTTP 504 Timeout: Perform Query-Before-Retry recovery
+      try {
+        const retryCheck = await client.getVoucherByDocNumber(docNumber);
+        if (retryCheck && retryCheck.logicalRef > 0) {
+          return {
+            status: 'ACK_LOGICALREF_LINKED',
+            docNumber,
+            logicalRef: retryCheck.logicalRef,
+            isPeriodLocked: false,
+            auxilCode,
+            payload,
+            message: `HTTP 504 recovery: Voucher was successfully committed on Logo server with logicalRef ${retryCheck.logicalRef}.`,
+          };
+        }
+      } catch {
+        // Fall through to failure status
+      }
       return {
-        status: 'ACK_CREATED',
+        status: 'FAILED_TIMEOUT_504',
         docNumber,
-        logicalRef: response.logicalRef,
         isPeriodLocked: false,
         auxilCode,
         payload,
-        message: `Successfully posted GL voucher ${docNumber} to Logo with logicalRef ${response.logicalRef}.`,
+        message: `Logo API 504 Gateway Timeout on docNumber ${docNumber}. Pending Query-Before-Retry recovery.`,
       };
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      if (errMsg.includes('504') || errMsg.includes('TIMEOUT')) {
-        // HTTP 504 Timeout: Perform Query-Before-Retry recovery
-        try {
-          const retryCheck = await client.getVoucherByDocNumber(docNumber);
-          if (retryCheck && retryCheck.logicalRef > 0) {
-            return {
-              status: 'ACK_LOGICALREF_LINKED',
-              docNumber,
-              logicalRef: retryCheck.logicalRef,
-              isPeriodLocked: false,
-              auxilCode,
-              payload,
-              message: `HTTP 504 recovery: Voucher was successfully committed on Logo server with logicalRef ${retryCheck.logicalRef}.`,
-            };
-          }
-        } catch {
-          // Fall through to failure status
-        }
-        return {
-          status: 'FAILED_TIMEOUT_504',
-          docNumber,
-          isPeriodLocked: false,
-          auxilCode,
-          payload,
-          message: `Logo API 504 Gateway Timeout on docNumber ${docNumber}. Pending Query-Before-Retry recovery.`,
-        };
-      }
-      throw err;
     }
+    throw err;
   }
-
-  return {
-    status: 'ACK_CREATED',
-    docNumber,
-    logicalRef: 10001,
-    isPeriodLocked: false,
-    auxilCode,
-    payload,
-    message: `Generated GL voucher payload for ${docNumber}.`,
-  };
 }
 
 // =============================================================================
@@ -389,16 +378,12 @@ export function pushSalesInvoiceWithKonaklamaTax(
  */
 export async function pushSalesInvoiceWithKonaklamaTaxAsync(
   input: PushSalesInvoiceWithKonaklamaTaxInput,
-  client?: LogoApiClient,
+  client: LogoApiClient,
 ): Promise<PushSalesInvoiceResult> {
-  const built = pushSalesInvoiceWithKonaklamaTax(input);
   if (!client) {
-    return {
-      ...built,
-      status: 'ACK_CREATED',
-      logicalRef: 10001,
-    };
+    throw new Error('[LOGO_API_CLIENT_REQUIRED] Mandatory LogoApiClient instance is required for pushSalesInvoiceWithKonaklamaTaxAsync.');
   }
+  const built = pushSalesInvoiceWithKonaklamaTax(input);
 
   const existing = await client.getVoucherByDocNumber(built.docNumber);
   if (existing && existing.logicalRef > 0) {
@@ -490,16 +475,12 @@ export function pushForeignOtaKdv2ReverseCharge(
  */
 export async function pushForeignOtaKdv2ReverseChargeAsync(
   input: PushForeignOtaKdv2ReverseChargeInput,
-  client?: LogoApiClient,
+  client: LogoApiClient,
 ): Promise<PushForeignOtaKdv2Result> {
-  const built = pushForeignOtaKdv2ReverseCharge(input);
   if (!client) {
-    return {
-      ...built,
-      status: 'ACK_CREATED',
-      logicalRef: 10001,
-    };
+    throw new Error('[LOGO_API_CLIENT_REQUIRED] Mandatory LogoApiClient instance is required for pushForeignOtaKdv2ReverseChargeAsync.');
   }
+  const built = pushForeignOtaKdv2ReverseCharge(input);
 
   const existing = await client.getVoucherByDocNumber(built.docNumber);
   if (existing && existing.logicalRef > 0) {
@@ -640,12 +621,12 @@ export function pullInboundBankWireAndEftPosBatch(
 export async function pullInboundBankWireAndEftPosBatchAsync(
   bankWires: readonly InboundBankWireItem[],
   posBatches: readonly EftPosSettlementBatch[],
-  client?: LogoApiClient,
+  client: LogoApiClient,
 ): Promise<BankWireAndPosIngestionResult> {
-  const built = pullInboundBankWireAndEftPosBatch(bankWires, posBatches);
   if (!client) {
-    return built;
+    throw new Error('[LOGO_API_CLIENT_REQUIRED] Mandatory LogoApiClient instance is required for pullInboundBankWireAndEftPosBatchAsync.');
   }
+  const built = pullInboundBankWireAndEftPosBatch(bankWires, posBatches);
 
   const dispatchedLogicalRefs: number[] = [];
   const allVouchers = [...built.wireVouchersGenerated, ...built.posJournalVouchers];
@@ -695,9 +676,9 @@ export class HttpLogoRestApiClient implements LogoApiClient {
 
   constructor(config: HttpLogoRestApiClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    this.username = config.username ?? 'LOGO_API_USER';
-    this.password = config.password ?? 'LOGO_API_SECRET';
-    this.firmNr = config.firmNr ?? '001';
+    this.username = config.username ?? process.env['PANOPTESH_LOGO_USERNAME'] ?? '';
+    this.password = config.password ?? process.env['PANOPTESH_LOGO_PASSWORD'] ?? '';
+    this.firmNr = config.firmNr ?? process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001';
     this.accessToken = config.staticAccessToken;
     if (config.staticAccessToken) {
       this.tokenExpiresAtMs = Date.now() + 3600 * 1000;
@@ -708,6 +689,12 @@ export class HttpLogoRestApiClient implements LogoApiClient {
   async acquireOAuth2Token(): Promise<string> {
     if (this.accessToken && Date.now() < this.tokenExpiresAtMs) {
       return this.accessToken;
+    }
+
+    if (!this.username || !this.password) {
+      throw new Error(
+        '[LOGO_OAUTH_CREDENTIALS_REQUIRED] HttpLogoRestApiClient requires username/password or staticAccessToken.',
+      );
     }
 
     const response = await this.fetchFn(`${this.baseUrl}/api/v1/token`, {
@@ -723,7 +710,10 @@ export class HttpLogoRestApiClient implements LogoApiClient {
     }
 
     const data = (await response.json()) as { access_token?: string; expires_in?: number };
-    const token = data.access_token ?? 'LOGO_SESSION_BEARER_TOKEN';
+    const token = data.access_token?.trim();
+    if (!token) {
+      throw new Error('[LOGO_OAUTH_TOKEN_MISSING] Logo REST /api/v1/token response omitted access_token.');
+    }
     this.accessToken = token;
     this.tokenExpiresAtMs = Date.now() + Math.max(10, Number(data.expires_in ?? 3600) - 30) * 1000;
     return token;
@@ -844,7 +834,12 @@ export class HttpLogoRestApiClient implements LogoApiClient {
       docNumber?: string;
     };
 
-    const logicalRef = body.logicalRef ?? body.INTERNAL_REFERENCE ?? body.LOGICALREF ?? 10001;
+    const logicalRef = body.logicalRef ?? body.INTERNAL_REFERENCE ?? body.LOGICALREF;
+    if (typeof logicalRef !== 'number' || !Number.isFinite(logicalRef) || logicalRef <= 0) {
+      throw new Error(
+        `[LOGO_MISSING_LOGICAL_REF] Logo REST POST ${normalizedEndpoint} response missing positive logicalRef / INTERNAL_REFERENCE.`,
+      );
+    }
     const docNumber =
       body.docNumber ??
       body.DOC_NUMBER ??

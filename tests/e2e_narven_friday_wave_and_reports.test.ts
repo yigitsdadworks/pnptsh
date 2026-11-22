@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 // Kernel imports
 import {
@@ -9,6 +9,10 @@ import {
   computeThreeDateFxSplit,
   ActorContext,
 } from '@panoptesh/kernel';
+import {
+  ensureTestAuthEnvironment,
+  TEST_ESCROW_HMAC_SECRET,
+} from '@panoptesh/kernel/testing';
 
 // Contracts imports
 import {
@@ -71,6 +75,7 @@ import {
   MockLogoRestServer,
   MockKaleLockAndTurnstileHardware,
 } from '@panoptesh/hil-hardware-simulators';
+import { Gmp3SimulatorTcpServer } from '../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 
 // Web Enterprise & Front Desk Controller
 import {
@@ -400,6 +405,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
     });
 
     it('routes early arrival on DIRTY villa to PMS-07 Queue Room and completes Housekeeping -> 180ms Turnstile Sector Activation', async () => {
+      ensureTestAuthEnvironment();
       const checkInController = new FrontDeskExpressCheckInController();
       const hkController = new HousekeepingMaidTaskController();
       const hardware = new MockKaleLockAndTurnstileHardware();
@@ -548,6 +554,7 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
   describe('3. In-Stay Multi-VKN Spending, 5D Spa, Devremülk 14-Day Lock & POS', () => {
     let posController: TouchPosTerminalController;
     let kdsController: CoursePacedKitchenKdsController;
+    let gmp3Server: Gmp3SimulatorTcpServer;
 
     const testOutletHotel: PosOutletContext = {
       outletId: 'OUTLET-FNB-ALACARTE',
@@ -586,9 +593,20 @@ describe('Wave 7 Part B: E2E Narven Thermal Resort Lifecycle & Step 6 Reports (`
       departmentCode: 2,
     };
 
-    beforeEach(() => {
-      posController = new TouchPosTerminalController('POS-TER-FNB-01');
+    beforeEach(async () => {
+      ensureTestAuthEnvironment();
+      gmp3Server = new Gmp3SimulatorTcpServer();
+      const gmp3Port = await gmp3Server.start('127.0.0.1', 0);
+      posController = new TouchPosTerminalController('POS-TER-FNB-01', {
+        hmacSecret: TEST_ESCROW_HMAC_SECRET,
+        gmp3Host: '127.0.0.1',
+        gmp3Port,
+      });
       kdsController = new CoursePacedKitchenKdsController();
+    });
+
+    afterEach(async () => {
+      await gmp3Server.stop();
     });
 
     it('executes TouchPosTerminalController wristband spend and validates CoursePacedKitchenKdsController T-451 SLA corridor', async () => {

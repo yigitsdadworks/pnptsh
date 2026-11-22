@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Money, ActorContext, canonicalizeJson, mintSignedSessionToken } from '@panoptesh/kernel';
 import {
+  ensureTestAuthEnvironment,
+  mintSignedTestGatewayHeaders,
+} from '@panoptesh/kernel/testing';
+import {
   EdgeHttpRpcGateway,
   EdgeSseEventStreamHub,
 } from '../http-rpc-gateway.js';
@@ -32,6 +36,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
   let orchestrator: DurableHospitalitySagaOrchestrator;
 
   beforeEach(() => {
+    ensureTestAuthEnvironment();
     sseHub = new EdgeSseEventStreamHub();
     store = new PersistentEdgeStateStore();
     orchestrator = new DurableHospitalitySagaOrchestrator(store);
@@ -40,6 +45,11 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       persistentStore: store,
       sagaOrchestrator: orchestrator,
     });
+  });
+
+  const gmHeaders = (extra: Record<string, string> = {}): Record<string, string> => ({
+    ...mintSignedTestGatewayHeaders(authorizedGmActor),
+    ...extra,
   });
 
   // ===========================================================================
@@ -60,7 +70,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/gmp3-fiscal-split',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -118,7 +128,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/gmp3-fiscal-split',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -164,7 +174,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/gib-logo-ettn',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -202,7 +212,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/gib-logo-ettn',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -240,7 +250,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/kale-kilit-queue',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -286,7 +296,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/devremulk-cayma-after-unlock',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           tenantId,
           actor: authorizedGmActor,
@@ -351,11 +361,10 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res1 = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
+        headers: gmHeaders({
           'x-idempotency-key': idempotencyKey,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
           'x-tenant-id': 'tenant-resort-01',
-        },
+        }),
         body: {
           input: {
             reservationId: 'RES-PHASE2-101',
@@ -383,11 +392,10 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res2 = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
+        headers: gmHeaders({
           'x-idempotency-key': idempotencyKey,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
           'x-tenant-id': 'tenant-resort-01',
-        },
+        }),
         body: {
           input: {
             reservationId: 'RES-PHASE2-101',
@@ -411,9 +419,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
-        headers: {
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-        },
+        headers: gmHeaders(),
       });
 
       expect(res.status).toBe(200);
@@ -434,7 +440,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res01 = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/RPT-01?viewIndex=0',
-        headers: {},
+        headers: gmHeaders(),
       });
       expect(res01.status).toBe(200);
       const body01 = res01.body as Record<string, unknown>;
@@ -448,7 +454,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res11 = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/RPT-11',
-        headers: {},
+        headers: gmHeaders(),
       });
       expect(res11.status).toBe(200);
       const body11 = res11.body as Record<string, unknown>;
@@ -461,7 +467,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res28 = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/RPT-28?viewIndex=0',
-        headers: {},
+        headers: gmHeaders(),
       });
       expect(res28.status).toBe(200);
       const body28 = res28.body as Record<string, unknown>;
@@ -474,7 +480,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resSummary = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/SUMMARY',
-        headers: {},
+        headers: gmHeaders(),
       });
       expect(resSummary.status).toBe(200);
       const bodySum = resSummary.body as Record<string, unknown>;
@@ -487,7 +493,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res404 = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/RPT-999',
-        headers: {},
+        headers: gmHeaders(),
       });
       expect(res404.status).toBe(404);
       const body404 = res404.body as Record<string, unknown>;
@@ -499,7 +505,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resViolate = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/devremulk-notary-pack',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           contractId: 'CT-VIOLATE-01',
           contractNumber: 'DV-2026-V01',
@@ -548,7 +554,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resValid = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/devremulk-notary-pack',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           contractId: 'CT-VALID-01',
           contractNumber: 'DV-2026-OK1',
@@ -601,7 +607,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resEmre = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/senet-gider-pusulasi-pack',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           contractId: 'CT-SENET-EMRE',
           contractNumber: 'DV-2026-EMRE',
@@ -629,7 +635,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resNama = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/senet-gider-pusulasi-pack',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           contractId: 'CT-SENET-NAMA',
           contractNumber: 'DV-2026-NAMA',
@@ -668,7 +674,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resInvalidEttn = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/ubl-tr-invoice',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           invoiceProfile: 'TICARIFATURA',
           invoiceTypeCode: 'SATIS',
@@ -704,7 +710,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const resValid = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/ubl-tr-invoice',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           invoiceProfile: 'TICARIFATURA',
           invoiceTypeCode: 'SATIS',
@@ -759,7 +765,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/exec08-excel-workbook',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           workbookTitle: 'Executive USALI Schedule 08 Audit',
           tenantId: 'tenant-resort-01',
@@ -797,7 +803,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/six-pack-downtime-bundle',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           facilityId: 'FACILITY-BOLU-01',
           facilityName: 'Panoptesh Bolu Thermal Resort',
@@ -994,7 +1000,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/panoptesh-frontier-export',
-        headers: { 'content-type': 'application/json' },
+        headers: gmHeaders({ 'content-type': 'application/json' }),
         body: {
           envelopeId: 'ENV-STRUCTURAL-EXP-01',
           installationId: 'PROP-BOLU-NARVEN-01',

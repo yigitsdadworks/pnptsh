@@ -6,11 +6,13 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
+    "build": "node ../../scripts/build-app-dist.mjs src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
     "@panoptesh/kernel": "workspace:*",
     "decimal.js": "^10.5.0"
   },

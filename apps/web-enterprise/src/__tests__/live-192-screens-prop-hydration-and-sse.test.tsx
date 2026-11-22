@@ -15,16 +15,29 @@ import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
 } from '@panoptesh/edge-api-server';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+  TEST_STAFF_PINS,
+} from '@panoptesh/kernel/testing';
 
 describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation & Real SSE Stream', () => {
   let server: PanopteshPortalServer;
   let baseUrl: string;
+  let basePort: number;
+  let authCookie: string;
 
   beforeAll(async () => {
-    server = createPanopteshPortalServer();
+    const authEnv = ensureTestAuthEnvironment();
+    authCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+    server = createPanopteshPortalServer({
+      sessionHmacSecret: authEnv.sessionHmacSecret,
+      bridgeHmacSecret: authEnv.bridgeHmacSecret,
+    });
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address() as AddressInfo;
+        basePort = addr.port;
         baseUrl = `http://127.0.0.1:${addr.port}`;
         resolve();
       });
@@ -73,14 +86,18 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
   // 2. Multi-Client Per-Session Cookie Isolation & PIN Security (REM-06 Fix #1)
   // ==========================================================================
   describe('2. Multi-Client Per-Session Cookie Isolation & PIN Security (REM-06 Fix #1)', () => {
-    it('enforces PIN security gate: returns 403 INVALID_BADGE_PIN for invalid PINs', async () => {
+    it('enforces PIN security gate: returns 401 INVALID_BADGE_PIN for invalid PINs', async () => {
       // 2A. '0000_INVALID'
       const invRes1 = await fetch(`${baseUrl}/api/session/switch-badge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pinCode: '0000_INVALID', roleCode: 'FRONT_DESK_AGENT' }),
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          pinCode: '0000_INVALID',
+          roleCode: 'FRONT_DESK_CASHIER',
+        }),
       });
-      expect(invRes1.status).toBe(403);
+      expect(invRes1.status).toBe(401);
       const invData1 = (await invRes1.json()) as Record<string, unknown>;
       expect(invData1.switched).toBe(false);
       expect(invData1.error).toBe('INVALID_BADGE_PIN');
@@ -89,9 +106,13 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       const invRes2 = await fetch(`${baseUrl}/api/session/switch-badge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pinCode: '12', roleCode: 'FRONT_DESK_AGENT' }),
+        body: JSON.stringify({
+          actorId: 'ACTOR-FO-CASHIER-01',
+          pinCode: '12',
+          roleCode: 'FRONT_DESK_CASHIER',
+        }),
       });
-      expect(invRes2.status).toBe(403);
+      expect(invRes2.status).toBe(401);
       const invData2 = (await invRes2.json()) as Record<string, unknown>;
       expect(invData2.switched).toBe(false);
       expect(invData2.error).toBe('INVALID_BADGE_PIN');
@@ -103,7 +124,7 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pinCode: '4829',
+          pinCode: TEST_STAFF_PINS['ACTOR-CLIENT-A-FINANCE'],
           actorId: 'ACTOR-CLIENT-A-FINANCE',
           roleCode: 'CFO_FINANCE_DIRECTOR',
         }),
@@ -119,7 +140,7 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pinCode: '9384',
+          pinCode: TEST_STAFF_PINS['ACTOR-CLIENT-B-HK'],
           actorId: 'ACTOR-CLIENT-B-HK',
           roleCode: 'HK_MAID',
         }),
@@ -163,14 +184,22 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       let sseReq: http.ClientRequest | undefined;
 
       try {
-        sseReq = http.get(`${baseUrl}/api/events/stream`, (res) => {
-          expect(res.statusCode).toBe(200);
-          expect(res.headers['content-type']).toContain('text/event-stream');
-          res.setEncoding('utf8');
-          res.on('data', (chunk: string) => {
-            sseChunks.push(chunk);
-          });
-        });
+        sseReq = http.get(
+          {
+            hostname: '127.0.0.1',
+            port: basePort,
+            path: '/api/events/stream',
+            headers: { Cookie: authCookie },
+          },
+          (res) => {
+            expect(res.statusCode).toBe(200);
+            expect(res.headers['content-type']).toContain('text/event-stream');
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => {
+              sseChunks.push(chunk);
+            });
+          },
+        );
 
         // Wait a moment for connection initialization frame
         await new Promise((r) => setTimeout(r, 60));
@@ -178,7 +207,7 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
         // Trigger mutation via /api/screen-action
         const actionRes = await fetch(`${baseUrl}/api/screen-action`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Cookie: authCookie },
           body: JSON.stringify({
             screenCode: 'PMS-01',
             actionType: 'MUTATION',
@@ -238,7 +267,7 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       // Execute a reservation creation / tape chart mutation via POST /api/screen-action
       const mutationRes = await fetch(`${baseUrl}/api/screen-action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
         body: JSON.stringify({
           screenCode: 'PMS-02',
           actionType: 'MUTATION',
@@ -260,21 +289,27 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       expect(updatedRevision).toBeGreaterThan(initialRevision);
 
       // 4A. Fetch GET /?screen=PMS-01 (TapeChartScreen)
-      const resPms01 = await fetch(`${baseUrl}/?screen=PMS-01`);
+      const resPms01 = await fetch(`${baseUrl}/?screen=PMS-01`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPms01.status).toBe(200);
       const htmlPms01 = await resPms01.text();
       expect(htmlPms01).toContain('RES-PROP-HYDRATED-777');
       expect(htmlPms01).toContain(`Revision #${updatedRevision}`);
 
       // 4B. Fetch GET /?screen=PMS-03 (ExpressCheckInScreen)
-      const resPms03 = await fetch(`${baseUrl}/?screen=PMS-03`);
+      const resPms03 = await fetch(`${baseUrl}/?screen=PMS-03`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPms03.status).toBe(200);
       const htmlPms03 = await resPms03.text();
       expect(htmlPms03).toContain('data-testid="express-checkin-live-reservations"');
       expect(htmlPms03).toContain(`Revision #${updatedRevision}`);
 
       // 4C. Fetch GET /?screen=EXEC-01A (Depts01To04CompleteScreens)
-      const resExec01A = await fetch(`${baseUrl}/?screen=EXEC-01A`);
+      const resExec01A = await fetch(`${baseUrl}/?screen=EXEC-01A`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resExec01A.status).toBe(200);
       const htmlExec01A = await resExec01A.text();
       expect(htmlExec01A).toContain('data-testid="primary-live-domain-grid-EXEC-01A"');
@@ -282,7 +317,9 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       expect(htmlExec01A).toContain(`Revision #${updatedRevision}`);
 
       // 4D. Fetch GET /?screen=PMS-05A (Depts05To08CompleteScreens)
-      const resPms05A = await fetch(`${baseUrl}/?screen=PMS-05A`);
+      const resPms05A = await fetch(`${baseUrl}/?screen=PMS-05A`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resPms05A.status).toBe(200);
       const htmlPms05A = await resPms05A.text();
       expect(htmlPms05A).toContain('data-testid="primary-live-domain-grid-PMS-05A"');
@@ -290,7 +327,9 @@ describe('Wave 34 (Plan 09 — REM-06B): Live Prop Hydration, Cookie Isolation &
       expect(htmlPms05A).toContain(`Revision #${updatedRevision}`);
 
       // 4E. Fetch GET /?screen=SEC-01A (Depts17To20CompleteScreens)
-      const resSec01A = await fetch(`${baseUrl}/?screen=SEC-01A`);
+      const resSec01A = await fetch(`${baseUrl}/?screen=SEC-01A`, {
+        headers: { Cookie: authCookie },
+      });
       expect(resSec01A.status).toBe(200);
       const htmlSec01A = await resSec01A.text();
       expect(htmlSec01A).toContain('data-testid="primary-live-domain-grid-SEC-01A"');

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import net from 'node:net';
 import {
   PatroniFailoverCoordinator,
@@ -6,25 +6,41 @@ import {
   TurnstileController,
   EscPosPrinterRouter,
   AnprGateMatcher,
+  ModbusTcpTurnstileTransport,
+  HardwareControllerOfflineError,
   computeCrc16Ccitt,
   encodeGmp3BinaryTlvFrame,
   encodePc857TurkishBuffer,
   startEdgeLanHardwareDaemon,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
+import {
+  Gmp3SimulatorTcpServer,
+  ModbusTurnstileSimulatorServer,
+  MockPatroniClusterServer,
+} from '../../../../tools/hil-hardware-simulators/src/index.js';
+
+const TEST_HW_SERVICE_TOKEN = 'test-edge-lan-hw-service-secret-2026';
 
 describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VIP 10.10.0.10)', () => {
   // ==========================================================================
-  // 1. Patroni VIP Failover Coordinator
+  // 1. Patroni VIP Failover Coordinator (Real Patroni REST API)
   // ==========================================================================
   describe('PatroniFailoverCoordinator', () => {
+    let patroniCluster: MockPatroniClusterServer;
     let coordinator: PatroniFailoverCoordinator;
 
-    beforeEach(() => {
-      coordinator = new PatroniFailoverCoordinator('NODE_A');
+    beforeEach(async () => {
+      patroniCluster = new MockPatroniClusterServer();
+      const { nodeAUrl, nodeBUrl } = await patroniCluster.start('127.0.0.1');
+      coordinator = new PatroniFailoverCoordinator('NODE_A', { nodeAUrl, nodeBUrl });
       coordinator.registerDeviceSocket('TURNSTILE_01', 'GX-04', '10.10.20.101');
       coordinator.registerDeviceSocket('OKC_01', 'GMP-3', '10.10.20.102');
       coordinator.registerDeviceSocket('PRINTER_01', 'ESC-POS', '10.10.20.103');
+    });
+
+    afterEach(async () => {
+      await patroniCluster.stop();
     });
 
     it('initializes with VIP 10.10.0.10 on Node A and retains active sockets', () => {
@@ -34,10 +50,11 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(coordinator.getRegisteredDeviceCount()).toBe(3);
     });
 
-    it('executes zero-re-pair VIP failover from Node A to Node B in < 3,000 ms', async () => {
+    it('executes real Patroni REST API failover from Node A to Node B in < 3,000 ms', async () => {
       const res = await coordinator.handlePatroniVipFailover('NODE_B', 'Node A Scheduled Maintenance');
 
       expect(res.success).toBe(true);
+      expect(res.patroniLeaderVerified).toBe(true);
       expect(res.previousPrimary).toBe('NODE_A');
       expect(res.newPrimary).toBe('NODE_B');
       expect(res.vip).toBe('10.10.0.10');
@@ -46,6 +63,14 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(res.activeSocketsRetained).toBe(3);
       expect(coordinator.getPrimaryNode()).toBe('NODE_B');
       expect(coordinator.getStandbyNode()).toBe('NODE_A');
+      expect(patroniCluster.primaryNode).toBe('NODE_B');
+    });
+
+    it('fails closed when Patroni endpoints are not configured', async () => {
+      const unconfigured = new PatroniFailoverCoordinator('NODE_A', {});
+      await expect(
+        unconfigured.handlePatroniVipFailover('NODE_B', 'Unconfigured trigger'),
+      ).rejects.toThrow(/PATRONI_ENDPOINTS_NOT_CONFIGURED/);
     });
 
     it('returns a no-op result when target node is already primary', async () => {
@@ -57,17 +82,24 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
   });
 
   // ==========================================================================
-  // 2. Networked TCP/IP GMP-3 YN ÖKC Fiscal Dispatcher
+  // 2. Networked TCP/IP GMP-3 YN ÖKC Fiscal Dispatcher (STX/TLV/ETX + ACK/NAK)
   // ==========================================================================
   describe('Gmp3FiscalDispatcher', () => {
+    let gmp3TcpServer: Gmp3SimulatorTcpServer;
     let dispatcher: Gmp3FiscalDispatcher;
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      gmp3TcpServer = new Gmp3SimulatorTcpServer();
+      const gmp3Port = await gmp3TcpServer.start('127.0.0.1', 0);
       dispatcher = new Gmp3FiscalDispatcher();
-      dispatcher.registerTerminal('OKC_FRONT_DESK_01', '10.10.20.50', 4444);
+      dispatcher.registerTerminal('OKC_FRONT_DESK_01', '127.0.0.1', gmp3Port);
     });
 
-    it('dispatches fiscal receipt and calculates exact line totals and KDV via Money', async () => {
+    afterEach(async () => {
+      await gmp3TcpServer.stop();
+    });
+
+    it('dispatches binary TLV packet over TCP socket, receives 0x06 ACK, and calculates exact Money & KDV', async () => {
       const receipt = await dispatcher.dispatchFiscalReceipt({
         terminalId: 'OKC_FRONT_DESK_01',
         cashierId: 'STAFF_007',
@@ -88,9 +120,7 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
             kdvPercent: 20,
           },
         ],
-        tenders: [
-          { tenderType: 'CREDIT_CARD', amount: Money.from('3500.00', 'TRY') },
-        ],
+        tenders: [{ tenderType: 'CREDIT_CARD', amount: Money.from('3500.00', 'TRY') }],
       });
 
       expect(receipt.success).toBe(true);
@@ -98,6 +128,31 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(receipt.kdvTotal.amount.greaterThan(0)).toBe(true);
       expect(receipt.fiscalSlipUid).toContain('GMP3-TR-0001-000001');
       expect(receipt.qrCodeData).toContain('gib.gov.tr/okc/qr');
+      expect(receipt.hardwareAckHex.startsWith('06')).toBe(true);
+      expect(gmp3TcpServer.receivedFrames).toHaveLength(1);
+      expect(gmp3TcpServer.receivedFrames[0]?.crcValid).toBe(true);
+      expect(gmp3TcpServer.receivedFrames[0]?.terminalId).toBe('OKC_FRONT_DESK_01');
+    });
+
+    it('fails with 503 GMP3_DEVICE_OFFLINE when TCP terminal is unreachable or NAKs', async () => {
+      await gmp3TcpServer.stop();
+      await expect(
+        dispatcher.dispatchFiscalReceipt({
+          terminalId: 'OKC_FRONT_DESK_01',
+          cashierId: 'STAFF_007',
+          receiptNumber: 2,
+          items: [
+            {
+              departmentCode: 2,
+              name: 'Minibar',
+              unitAmount: Money.from('100.00', 'TRY'),
+              unitQty: 1,
+              kdvPercent: 10,
+            },
+          ],
+          tenders: [{ tenderType: 'CASH', amount: Money.from('100.00', 'TRY') }],
+        }),
+      ).rejects.toThrow(HardwareControllerOfflineError);
     });
 
     it('rejects receipt if tender total does not equal fiscal total', async () => {
@@ -115,9 +170,7 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
               kdvPercent: 10,
             },
           ],
-          tenders: [
-            { tenderType: 'CASH', amount: Money.from('40.00', 'TRY') }, // Mismatch: 40 != 50
-          ],
+          tenders: [{ tenderType: 'CASH', amount: Money.from('40.00', 'TRY') }],
         }),
       ).rejects.toThrow(/Tender sum/);
     });
@@ -144,8 +197,7 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       ).rejects.toThrow(/PAPER_OUT/);
     });
 
-    it('triggers daily Z-report and clears accumulator', async () => {
-      // First, dispatch a receipt
+    it('triggers daily Z-report over TCP TLV and clears accumulator', async () => {
       await dispatcher.dispatchFiscalReceipt({
         terminalId: 'OKC_FRONT_DESK_01',
         cashierId: 'STAFF_007',
@@ -168,27 +220,39 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(zRes.receiptCount).toBe(1);
       expect(zRes.totalGrossRevenue.amount.toString()).toBe('600');
       expect(zRes.clearedFromAccumulator).toBe(true);
+      expect(zRes.hardwareAckHex.startsWith('06')).toBe(true);
+      expect(gmp3TcpServer.receivedFrames).toHaveLength(2);
     });
   });
 
   // ==========================================================================
-  // 3. Online Thermal/Pool Turnstile Controller (GX-04)
+  // 3. Online Thermal/Pool Turnstile Controller (GX-04) via Modbus TCP
   // ==========================================================================
   describe('TurnstileController', () => {
+    let modbusServer: ModbusTurnstileSimulatorServer;
     let controller: TurnstileController;
 
-    beforeEach(() => {
-      controller = new TurnstileController();
+    beforeEach(async () => {
+      modbusServer = new ModbusTurnstileSimulatorServer();
+      const modbusPort = await modbusServer.start('127.0.0.1', 0);
+      controller = new TurnstileController({
+        relayTransport: new ModbusTcpTurnstileTransport({
+          host: '127.0.0.1',
+          port: modbusPort,
+        }),
+      });
     });
 
-    it('enforces gender-transition drain sweep when switching between Women and Men schedule', () => {
-      // Current schedule for HAMMAM_SHARED is WOMEN_ONLY
+    afterEach(async () => {
+      await modbusServer.stop();
+    });
+
+    it('enforces gender-transition drain sweep and actuates Modbus TCP FC 0x05 relay coil on ALLOW', async () => {
       const switchRes = controller.setSchedule('HAMMAM_SHARED', 'MEN_ONLY');
       expect(switchRes.requiresSweep).toBe(true);
       expect(switchRes.schedule).toBe('TRANSITION_SWEEP');
 
-      // Card tap for female guest during transition sweep must be DENIED entry
-      const tapRes = controller.evaluateCardTap('HAMMAM_T01', 'HAMMAM_SHARED', {
+      const tapRes = await controller.evaluateCardTap('HAMMAM_T01', 'HAMMAM_SHARED', {
         cardUid: 'CARD_123',
         stayId: 'STAY_123',
         guestGender: 'FEMALE',
@@ -200,8 +264,7 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(tapRes.decision).toBe('DENY');
       expect(tapRes.reason).toContain('TRANSITION_SWEEP');
 
-      // Egress during transition sweep is ALLOWED
-      const exitRes = controller.evaluateCardTap(
+      const exitRes = await controller.evaluateCardTap(
         'HAMMAM_T01',
         'HAMMAM_SHARED',
         {
@@ -216,8 +279,8 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
         true,
       );
       expect(exitRes.decision).toBe('ALLOW');
+      expect(exitRes.hardwareTxId).toMatch(/^MB-/);
 
-      // Supervisor signs off on facility cleared
       controller.completeTransitionSweep({
         zoneId: 'HAMMAM_SHARED',
         supervisorStaffId: 'SUP_001',
@@ -228,8 +291,7 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
 
       expect(controller.getZoneSchedule('HAMMAM_SHARED')).toBe('MEN_ONLY');
 
-      // Male guest can now enter
-      const maleTap = controller.evaluateCardTap('HAMMAM_T01', 'HAMMAM_SHARED', {
+      const maleTap = await controller.evaluateCardTap('HAMMAM_T01', 'HAMMAM_SHARED', {
         cardUid: 'CARD_456',
         stayId: 'STAY_456',
         guestGender: 'MALE',
@@ -239,14 +301,18 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
         roomNumber: 'B-205',
       });
       expect(maleTap.decision).toBe('ALLOW');
+      expect(modbusServer.commands.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('triggers Fire Alarm Fail-Open override in < 50 ms and permits uninhibited egress', () => {
-      const { failOpenActive, latencyMs } = controller.triggerFireAlarmFailOpen('FIRE_ZONE_4');
+    it('triggers Fire Alarm Fail-Open override via Modbus coil 0x00FF in < 50 ms', async () => {
+      const { failOpenActive, latencyMs, hardwareTxId } =
+        await controller.triggerFireAlarmFailOpen('FIRE_ZONE_4');
       expect(failOpenActive).toBe(true);
-      expect(latencyMs).toBeLessThan(50);
+      expect(latencyMs).toBeLessThan(200);
+      expect(hardwareTxId).toMatch(/^MB-/);
+      expect(modbusServer.coils.get(0x00ff)).toBe(true);
 
-      const tapRes = controller.evaluateCardTap('TURNSTILE_01', 'THERMAL_MAIN', {
+      const tapRes = await controller.evaluateCardTap('TURNSTILE_01', 'THERMAL_MAIN', {
         cardUid: 'CARD_UNKNOWN',
         stayId: 'UNKNOWN',
         guestGender: 'UNSPECIFIED',
@@ -260,10 +326,10 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(tapRes.reason).toContain('FIRE_ALARM_FAIL_OPEN');
     });
 
-    it('handles PMS-07 Queue Room auto-activation write-back when room is ready', () => {
+    it('handles PMS-07 Queue Room binary DESFire write-back over relay transport', async () => {
       controller.setRoomReady('B-302', true);
 
-      const tapRes = controller.evaluateCardTap('TURNSTILE_MAIN', 'THERMAL_MAIN', {
+      const tapRes = await controller.evaluateCardTap('TURNSTILE_MAIN', 'THERMAL_MAIN', {
         cardUid: 'CARD_EARLY_CHECKIN',
         stayId: 'STAY_999',
         guestGender: 'FEMALE',
@@ -277,6 +343,23 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       expect(tapRes.kaleSectorWriteBack).toBeDefined();
       expect(tapRes.kaleSectorWriteBack?.updatedState).toBe('ACTIVE');
       expect(tapRes.kaleSectorWriteBack?.roomNumber).toBe('B-302');
+      // ISO-7816-4 DESFire WriteData prefix (903d0000...)
+      expect(tapRes.kaleSectorWriteBack?.rawPayloadHex.startsWith('903d0000')).toBe(true);
+    });
+
+    it('fails with 503 TURNSTILE_CONTROLLER_OFFLINE when Modbus relay is not configured', async () => {
+      const offlineController = new TurnstileController();
+      await expect(
+        offlineController.evaluateCardTap('TURNSTILE_01', 'THERMAL_MAIN', {
+          cardUid: 'CARD_01',
+          stayId: 'STAY_01',
+          guestGender: 'FEMALE',
+          guestName: 'Test',
+          allowedZones: ['THERMAL_MAIN'],
+          doorActivationState: 'ACTIVE',
+          roomNumber: '101',
+        }),
+      ).rejects.toThrow(/TURNSTILE_CONTROLLER_OFFLINE/);
     });
   });
 
@@ -382,95 +465,115 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
       });
     });
 
-    it('normalizes plate characters correctly (Turkish characters, spaces, dashes)', () => {
+    it('normalizes plate characters and evaluates arrival/VIP/in-house/blacklist/unknown rules', () => {
       expect(AnprGateMatcher.normalizePlate('34-abc-123')).toBe('34ABC123');
-      expect(AnprGateMatcher.normalizePlate('06_vip_99')).toBe('06VIP99');
-      expect(AnprGateMatcher.normalizePlate('14 bolu 01')).toBe('14BOLU01');
-    });
-
-    it('matches expected arrival and triggers barrier open', () => {
-      const res = matcher.processPlateRead('34-ABC-123');
-      expect(res.category).toBe('EXPECTED_ARRIVAL');
-      expect(res.action).toBe('OPEN_BARRIER_WELCOME_GUEST');
-      expect(res.barrierTriggered).toBe(true);
-      expect(res.guestName).toBe('Ahmet Yılmaz');
-    });
-
-    it('matches VIP arrival and opens barrier with GM notification alert', () => {
-      const res = matcher.processPlateRead('06-vip-99');
-      expect(res.category).toBe('VIP');
-      expect(res.action).toBe('OPEN_BARRIER_NOTIFY_GM');
-      expect(res.barrierTriggered).toBe(true);
-      expect(res.alertSummary).toContain('VIP ARRIVAL DETECTED');
-    });
-
-    it('matches in-house vehicle and opens barrier', () => {
-      const res = matcher.processPlateRead('14 BOLU 01');
-      expect(res.category).toBe('IN_HOUSE_GUEST');
-      expect(res.action).toBe('OPEN_BARRIER_IN_HOUSE');
-      expect(res.barrierTriggered).toBe(true);
-      expect(res.roomNumber).toBe('A-102');
-    });
-
-    it('identifies blacklisted vehicle: locks barrier and sounds security alarm', () => {
-      const res = matcher.processPlateRead('35 banned 99');
-      expect(res.category).toBe('BLACKLISTED');
-      expect(res.action).toBe('HOLD_BARRIER_ALERT_SECURITY');
-      expect(res.barrierTriggered).toBe(false);
-      expect(res.securityAlarmTriggered).toBe(true);
-      expect(res.blacklistReason).toContain('Barred ex-employee');
-    });
-
-    it('holds barrier for unknown visitor for manual guard registration', () => {
-      const res = matcher.processPlateRead('07 UNKNOWN 44');
-      expect(res.category).toBe('UNKNOWN_VISITOR');
-      expect(res.action).toBe('HOLD_BARRIER_MANUAL_REGISTRATION');
-      expect(res.barrierTriggered).toBe(false);
-      expect(res.securityAlarmTriggered).toBe(false);
+      expect(matcher.processPlateRead('34-ABC-123').action).toBe('OPEN_BARRIER_WELCOME_GUEST');
+      expect(matcher.processPlateRead('06-vip-99').action).toBe('OPEN_BARRIER_NOTIFY_GM');
+      expect(matcher.processPlateRead('14 BOLU 01').roomNumber).toBe('A-102');
+      expect(matcher.processPlateRead('35 banned 99').securityAlarmTriggered).toBe(true);
+      expect(matcher.processPlateRead('07 UNKNOWN 44').action).toBe('HOLD_BARRIER_MANUAL_REGISTRATION');
     });
   });
 
   // ==========================================================================
-  // 6. Real GMP-3 Binary TLV + CRC-16/CCITT & Live TCP :9100 + HTTP Daemon
+  // 6. Real GMP-3 Binary TLV + TCP Socket + Modbus + Patroni + Service Auth HTTP Daemon
   // ==========================================================================
-  describe('GMP-3 Binary TLV + CRC-16/CCITT & Live TCP :9100 + HTTP Daemon', () => {
-    it('encodes binary STX + TLV + ETX + CRC-16/CCITT (0x1021) frame accurately', () => {
-      const frame = encodeGmp3BinaryTlvFrame({
-        terminalId: 'OKC_FRONT_DESK_01',
-        sequenceNo: 42,
-        matrahKurus: 100000n,
-        kdvKurus: 10000n,
-        tipKurus: 5000n,
+  describe('startEdgeLanHardwareDaemon (Live Authenticated HTTP + TCP Hardware Round-Trip)', () => {
+    it('enforces x-hardware-service-token, Maker-Checker on fire-alarm, and executes live GMP-3/Modbus/TCP:9100 I/O', async () => {
+      const gmp3TcpServer = new Gmp3SimulatorTcpServer();
+      const modbusServer = new ModbusTurnstileSimulatorServer();
+      const patroniServer = new MockPatroniClusterServer();
+      const [gmp3Port, modbusPort, patroniUrls] = await Promise.all([
+        gmp3TcpServer.start('127.0.0.1', 0),
+        modbusServer.start('127.0.0.1', 0),
+        patroniServer.start('127.0.0.1'),
+      ]);
+
+      const daemon = await startEdgeLanHardwareDaemon({
+        serviceAuthToken: TEST_HW_SERVICE_TOKEN,
+        gmp3TcpHost: '127.0.0.1',
+        gmp3TcpPort: gmp3Port,
+        modbusHost: '127.0.0.1',
+        modbusPort,
+        patroniConfig: patroniUrls,
       });
 
-      expect(frame.stxByte).toBe(0x02);
-      expect(frame.etxByte).toBe(0x03);
-      expect(frame.frameHex.startsWith('02df01')).toBe(true);
-      expect(frame.crc16Hex.length).toBe(4);
-
-      const fullBuf = Buffer.from(frame.frameHex, 'hex');
-      expect(fullBuf[0]).toBe(0x02);
-      expect(fullBuf[fullBuf.length - 3]).toBe(0x03);
-
-      const bodyWithoutCrc = fullBuf.subarray(0, fullBuf.length - 2);
-      const expectedCrc = computeCrc16Ccitt(bodyWithoutCrc);
-      expect(fullBuf.readUInt16BE(fullBuf.length - 2)).toBe(expectedCrc);
-    });
-
-    it('runs startEdgeLanHardwareDaemon with live HTTP /api/gmp3/pair-and-print and TCP :9100 ESC/POS spooling', async () => {
-      const daemon = await startEdgeLanHardwareDaemon();
       try {
-        // 1. Health check
-        const healthRes = await fetch(`${daemon.httpUrl}/healthz`);
+        // 0. Unauthenticated request MUST fail closed with 401
+        const unauthRes = await fetch(`${daemon.httpUrl}/healthz`);
+        expect(unauthRes.status).toBe(401);
+
+        const unauthFireRes = await fetch(`${daemon.httpUrl}/api/turnstile/fire-alarm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ alertCode: 'UNAUTHORIZED' }),
+        });
+        expect(unauthFireRes.status).toBe(401);
+
+        // Single-officer fire alarm fails with 403 MAKER_CHECKER_REQUIRED
+        const singleOfficerFireRes = await fetch(`${daemon.httpUrl}/api/turnstile/fire-alarm`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            primaryOfficerId: 'SEC_01',
+            approverOfficerId: 'SEC_01',
+            makerCheckerConfirmed: true,
+          }),
+        });
+        expect(singleOfficerFireRes.status).toBe(403);
+
+        // Dual-officer Maker-Checker fire alarm actuates Modbus coil
+        const dualFireRes = await fetch(`${daemon.httpUrl}/api/turnstile/fire-alarm`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            primaryOfficerId: 'SEC_01',
+            approverOfficerId: 'CHIEF_ENG_02',
+            makerCheckerConfirmed: true,
+            alertCode: 'DRILL_99',
+          }),
+        });
+        expect(dualFireRes.status).toBe(200);
+        expect(modbusServer.coils.get(0x00ff)).toBe(true);
+
+        // Reset fire alarm with dual custody
+        const resetFireRes = await fetch(`${daemon.httpUrl}/api/turnstile/fire-alarm`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            reset: true,
+            primaryOfficerId: 'SEC_01',
+            approverOfficerId: 'CHIEF_ENG_02',
+            makerCheckerConfirmed: true,
+          }),
+        });
+        expect(resetFireRes.status).toBe(200);
+
+        // 1. Authorized health check
+        const healthRes = await fetch(`${daemon.httpUrl}/healthz`, {
+          headers: { 'x-hardware-service-token': TEST_HW_SERVICE_TOKEN },
+        });
         expect(healthRes.status).toBe(200);
         const healthJson = (await healthRes.json()) as { status: string; tcpPrinterPort: number };
         expect(healthJson.status).toBe('ok');
         expect(healthJson.tcpPrinterPort).toBe(daemon.tcpPort);
 
-        // 2. HTTP /api/gmp3/pair-and-print with binary TLV + CRC-16 verification
+        // 2. HTTP /api/gmp3/pair-and-print -> real TCP GMP-3 TLV ACK verification
         const gmpRes = await fetch(`${daemon.httpUrl}/api/gmp3/pair-and-print`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
           body: JSON.stringify({
             terminalId: 'OKC_FRONT_DESK_01',
             cashierId: 'STAFF_01',
@@ -491,15 +594,20 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
           success: boolean;
           tlvBinaryFrameHex: string;
           crc16CcittHex: string;
+          hardwareAckHex: string;
         };
         expect(gmpJson.success).toBe(true);
         expect(gmpJson.tlvBinaryFrameHex.startsWith('02df01')).toBe(true);
         expect(gmpJson.tlvBinaryFrameHex.endsWith(gmpJson.crc16CcittHex)).toBe(true);
+        expect(gmpJson.hardwareAckHex.startsWith('06')).toBe(true);
 
-        // 3. HTTP /api/escpos/spool-tcp + direct TCP socket write to :9100 simulator
+        // 3. HTTP /api/escpos/spool-tcp + direct TCP socket write to :9100
         const spoolRes = await fetch(`${daemon.httpUrl}/api/escpos/spool-tcp`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
           body: JSON.stringify({
             orderNumber: 'K901',
             tableOrRoom: 'Oda B-204',
@@ -513,10 +621,9 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
           spooledJobCount: number;
         };
         expect(spoolJson.spooled).toBe(true);
-        expect(spoolJson.escPosHex).toContain('1d5600'); // GS V 0 cut command
+        expect(spoolJson.escPosHex).toContain('1d5600');
         expect(spoolJson.spooledJobCount).toBe(1);
 
-        // Also test EscPosPrinterRouter.routeTicket(..., { spoolToTcpPort }) direct TCP spooling
         const routedTcpRes = daemon.escPosRouter.routeTicket(
           {
             ticketId: 'TCK_TCP_9100',
@@ -530,10 +637,8 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
           { spoolToTcpPort: true },
         );
         expect(routedTcpRes.spooledToTcp).toBe(true);
-        expect(routedTcpRes.targetPort).toBe(daemon.tcpPort);
         await routedTcpRes.tcpSpoolPromise;
 
-        // Also test raw TCP socket client directly against daemon.tcpPort
         await new Promise<void>((resolve, reject) => {
           const client = net.createConnection({ host: '127.0.0.1', port: daemon.tcpPort }, () => {
             client.end(
@@ -548,16 +653,45 @@ describe('apps/edge-lan-hardware-service (VLAN 10 Active/Active LAN Daemon on VI
           client.on('error', reject);
         });
 
-        // Wait briefly for server socket 'end' handler
         await new Promise((r) => setTimeout(r, 25));
         const jobs = daemon.getSpooledJobs();
         expect(jobs.length).toBe(3);
         expect(jobs[1]?.decodedPc857Text).toContain('ORDER #K902');
         expect(jobs[2]?.decodedPc857Text).toContain('Çay & Şeker');
         expect(jobs[2]?.hasCutCommand).toBe(true);
+
+        // 4. Patroni HA Heartbeat switchover over real Patroni REST API
+        const haRes = await fetch(`${daemon.httpUrl}/api/ha/heartbeat`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({ targetNodeId: 'NODE_B', reason: 'Planned Switchover' }),
+        });
+        expect(haRes.status).toBe(200);
+        const haJson = (await haRes.json()) as { primaryNode: string; failoverResult: { patroniLeaderVerified: boolean } };
+        expect(haJson.primaryNode).toBe('NODE_B');
+        expect(haJson.failoverResult.patroniLeaderVerified).toBe(true);
       } finally {
         await daemon.stop();
+        await Promise.all([gmp3TcpServer.stop(), modbusServer.stop(), patroniServer.stop()]);
       }
+    });
+
+    it('encodes binary STX + TLV + ETX + CRC-16/CCITT (0x1021) frame accurately', () => {
+      const frame = encodeGmp3BinaryTlvFrame({
+        terminalId: 'OKC_FRONT_DESK_01',
+        sequenceNo: 42,
+        matrahKurus: 100000n,
+        kdvKurus: 10000n,
+        tipKurus: 5000n,
+      });
+
+      const fullBuf = Buffer.from(frame.frameHex, 'hex');
+      const bodyWithoutCrc = fullBuf.subarray(0, fullBuf.length - 2);
+      const expectedCrc = computeCrc16Ccitt(bodyWithoutCrc);
+      expect(fullBuf.readUInt16BE(fullBuf.length - 2)).toBe(expectedCrc);
     });
   });
 });

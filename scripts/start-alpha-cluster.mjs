@@ -13,6 +13,8 @@
 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,16 +22,18 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 /**
- * Loads the 4 server factory functions.
+ * Loads the 4 server + 3 daemon factory functions.
  * - Inside Vitest (`process.env.VITEST`), uses direct ESM dynamic `import()` so the test suite
  *   shares the exact same in-memory state singletons (`getRouterStateSynchronizer`, etc.).
- * - Outside Vitest (CLI `pnpm start:cluster` or `node scripts/start-alpha-cluster.mjs`), uses
- *   Vite's SSR module loader configured with `vitest.root.config.ts` workspace aliases.
+ * - When `NODE_ENV === 'production'` or `--dev-vite` is NOT specified, imports compiled `./dist/index.js`
+ *   artifacts built by `pnpm build` (zero Vite dev SSR in production/default cluster mode!).
+ * - Only when explicit `--dev-vite` is passed outside production, uses Vite SSR middleware mode.
  */
 async function loadClusterServerFactories() {
   if (process.env.VITEST) {
-    const [portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+    const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
       await Promise.all([
+        import('../packages/kernel/src/index.ts'),
         import('../apps/web-enterprise/src/portal-server.tsx'),
         import('../apps/pos-kds-terminal/src/index.ts'),
         import('../apps/staff-mobile-pwa/src/index.ts'),
@@ -39,6 +43,50 @@ async function loadClusterServerFactories() {
         import('../apps/pci-tokenization-vault/src/index.ts'),
       ]);
     return {
+      mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+      getRoleByCode: kernelMod.getRoleByCode,
+      createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
+      createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
+      createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
+      createGuestOwnerSuperAppServer: guestMod.createGuestOwnerSuperAppServer,
+      startEdgeLanHardwareDaemon: edgeLanMod.startEdgeLanHardwareDaemon,
+      startStationUsbBridgeDaemon: usbBridgeMod.startStationUsbBridgeDaemon,
+      startPciTokenizationVaultDaemon: pciVaultMod.startPciTokenizationVaultDaemon,
+      viteLoader: null,
+    };
+  }
+
+  const useDevVite =
+    process.env.NODE_ENV !== 'production' && process.argv.includes('--dev-vite');
+
+  if (!useDevVite) {
+    const compiledEntryRelPaths = [
+      'packages/kernel/dist/index.js',
+      'apps/web-enterprise/dist/index.js',
+      'apps/pos-kds-terminal/dist/index.js',
+      'apps/staff-mobile-pwa/dist/index.js',
+      'apps/guest-owner-superapp/dist/index.js',
+      'apps/edge-lan-hardware-service/dist/index.js',
+      'apps/station-usb-bridge/dist/index.js',
+      'apps/pci-tokenization-vault/dist/index.js',
+    ];
+    for (const rel of compiledEntryRelPaths) {
+      const abs = path.join(REPO_ROOT, rel);
+      if (!existsSync(abs)) {
+        throw new Error(
+          `MISSING_COMPILED_CLUSTER_ARTIFACT: ${rel} not found. Run 'pnpm build' before starting the cluster in production/compiled mode (or pass '--dev-vite' in non-production development).`,
+        );
+      }
+    }
+
+    const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+      await Promise.all(
+        compiledEntryRelPaths.map((rel) => import(pathToFileURL(path.join(REPO_ROOT, rel)).href)),
+      );
+
+    return {
+      mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+      getRoleByCode: kernelMod.getRoleByCode,
       createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
       createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
       createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
@@ -66,8 +114,9 @@ async function loadClusterServerFactories() {
     logLevel: 'error',
   });
 
-  const [portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+  const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
     await Promise.all([
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'packages/kernel/src/index.ts')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/index.ts')),
@@ -80,6 +129,8 @@ async function loadClusterServerFactories() {
     ]);
 
   return {
+    mintSignedSessionToken: kernelMod.mintSignedSessionToken,
+    getRoleByCode: kernelMod.getRoleByCode,
     createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
     createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
     createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
@@ -173,6 +224,8 @@ export async function startPanopteshAlphaCluster(options = {}) {
   };
 
   const {
+    mintSignedSessionToken,
+    getRoleByCode,
     createPanopteshPortalServer,
     createPosKdsTerminalServer,
     createStaffMobilePwaServer,
@@ -183,6 +236,12 @@ export async function startPanopteshAlphaCluster(options = {}) {
     viteLoader,
   } = await loadClusterServerFactories();
 
+  const sessionHmacSecret = options.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+  const bridgeHmacSecret = options.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+  const pciServiceToken = options.pciServiceToken ?? process.env['PANOPTESH_PCI_SERVICE_TOKEN'];
+  const hardwareServiceToken =
+    options.hardwareServiceToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'];
+
   // Boot hardware and PCI daemons FIRST so their live bound ports/URLs can be wired into the portal gateway
   const startHardwareDaemons = options.startHardwareDaemons !== false;
   const [edgeLanHandle, usbBridgeHandle, pciVaultHandle] = startHardwareDaemons
@@ -191,14 +250,34 @@ export async function startPanopteshAlphaCluster(options = {}) {
           host,
           httpPort: options.edgeLanHttpPort ?? 0,
           tcpPrinterPort: options.edgeLanTcpPort ?? 0,
+          ...(hardwareServiceToken ? { serviceAuthToken: hardwareServiceToken } : {}),
+          ...(options.gmp3TcpHost ? { gmp3TcpHost: options.gmp3TcpHost } : {}),
+          ...(options.gmp3TcpPort !== undefined ? { gmp3TcpPort: options.gmp3TcpPort } : {}),
+          ...(options.gmp3Transport ? { gmp3Transport: options.gmp3Transport } : {}),
+          ...(options.modbusHost ? { modbusHost: options.modbusHost } : {}),
+          ...(options.modbusPort !== undefined ? { modbusPort: options.modbusPort } : {}),
+          ...(options.turnstileTransport ? { turnstileTransport: options.turnstileTransport } : {}),
+          ...(options.patroniConfig ? { patroniConfig: options.patroniConfig } : {}),
+          ...(options.daemonTls ? { tls: options.daemonTls } : {}),
         }),
         startStationUsbBridgeDaemon({
           host,
           port: options.usbBridgePort ?? 0,
+          ...(hardwareServiceToken ? { serviceAuthToken: hardwareServiceToken } : {}),
+          ...(options.kaleMasterKeyHex ? { masterKeyHex: options.kaleMasterKeyHex } : {}),
+          ...(options.cardReaderTransport ? { cardReaderTransport: options.cardReaderTransport } : {}),
+          ...(options.opticalScannerTransport
+            ? { opticalScannerTransport: options.opticalScannerTransport }
+            : {}),
+          ...(options.daemonTls ? { tls: options.daemonTls } : {}),
         }),
         startPciTokenizationVaultDaemon({
           host,
           port: options.pciVaultPort ?? 0,
+          ...(pciServiceToken ? { serviceAuthToken: pciServiceToken } : {}),
+          ...(options.pciMasterKek ? { masterKek: options.pciMasterKek } : {}),
+          ...(options.vposConfig ? { vposConfig: options.vposConfig } : {}),
+          ...(options.daemonTls ? { tls: options.daemonTls } : {}),
         }),
       ])
     : [null, null, null];
@@ -209,20 +288,49 @@ export async function startPanopteshAlphaCluster(options = {}) {
     usbBridgeUrl: usbBridgeHandle?.url ?? undefined,
     usbBridgeWsUrl: usbBridgeHandle?.wsUrl ?? undefined,
     pciVaultUrl: pciVaultHandle?.url ?? undefined,
+    ...(hardwareServiceToken ? { hardwareServiceToken } : {}),
+    ...(pciServiceToken ? { pciServiceToken } : {}),
   };
 
   const portalServer = createPanopteshPortalServer({
     hardwareDaemons: daemonUrlConfig,
+    ...(sessionHmacSecret ? { sessionHmacSecret } : {}),
+    ...(bridgeHmacSecret ? { bridgeHmacSecret } : {}),
   });
   const portalPort = await listenServer(portalServer, targetPorts.portal, host);
   const portalBridgeUrl = `http://${host}:${portalPort}`;
 
-  const posKdsServer = createPosKdsTerminalServer({ tenantId, portalBridgeUrl });
-  const staffPwaServer = createStaffMobilePwaServer({ tenantId, portalBridgeUrl });
+  const posKdsServer = createPosKdsTerminalServer({
+    tenantId,
+    portalBridgeUrl,
+    ...(sessionHmacSecret ? { sessionHmacSecret } : {}),
+    ...(bridgeHmacSecret ? { bridgeHmacSecret } : {}),
+    ...(options.escrowHmacSecret ? { escrowHmacSecret: options.escrowHmacSecret } : {}),
+    ...(options.gmp3TcpHost ? { gmp3Host: options.gmp3TcpHost } : {}),
+    ...(options.gmp3TcpPort !== undefined ? { gmp3Port: options.gmp3TcpPort } : {}),
+    ...(options.gmp3Transport ? { gmp3Transport: options.gmp3Transport } : {}),
+    ...(options.enablePostgresWriteThrough !== undefined
+      ? { enablePostgresWriteThrough: options.enablePostgresWriteThrough }
+      : {}),
+  });
+  const staffPwaServer = createStaffMobilePwaServer({
+    tenantId,
+    portalBridgeUrl,
+    ...(sessionHmacSecret ? { sessionHmacSecret } : {}),
+    ...(bridgeHmacSecret ? { bridgeHmacSecret } : {}),
+    ...(options.enablePostgresWriteThrough !== undefined
+      ? { enablePostgresWriteThrough: options.enablePostgresWriteThrough }
+      : {}),
+  });
   const guestSuperAppServer = createGuestOwnerSuperAppServer({
     tenantId,
     portalBridgeUrl,
     hardwareDaemons: daemonUrlConfig,
+    ...(sessionHmacSecret ? { sessionHmacSecret } : {}),
+    ...(bridgeHmacSecret ? { bridgeHmacSecret } : {}),
+    ...(options.enablePostgresWriteThrough !== undefined
+      ? { enablePostgresWriteThrough: options.enablePostgresWriteThrough }
+      : {}),
   });
 
   const [posKdsPort, staffPwaPort, guestSuperAppPort] = await Promise.all([
@@ -245,16 +353,49 @@ export async function startPanopteshAlphaCluster(options = {}) {
     guestSuperApp: `http://${host}:${guestSuperAppPort}`,
   };
 
+  let adminSessionCookie = null;
+  if (sessionHmacSecret && String(sessionHmacSecret).trim().length >= 16) {
+    const gmRole = getRoleByCode('GENERAL_MANAGER');
+    const seedActorId = options.seedActorId ?? 'ACTOR-GM-PORTAL-01';
+    const nowMs = Date.now();
+    const rawSeedToken = mintSignedSessionToken(
+      {
+        actorId: seedActorId,
+        roleCode: 'GENERAL_MANAGER',
+        roleIndex: gmRole?.roleIndex ?? 2,
+        allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
+        allowedOutletIds: ['OUTLET-NRV-REST-01', 'OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
+        sgkVerified: true,
+        stationId: options.stationId ?? 'CLUSTER-BOOTSTRAP-01',
+        jti: randomUUID(),
+        issuedAtIso: new Date(nowMs).toISOString(),
+        expiresAtIso: new Date(nowMs + 3600_000).toISOString(),
+        authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+        ttlSeconds: 3600,
+      },
+      sessionHmacSecret,
+    );
+    adminSessionCookie = rawSeedToken.startsWith('panoptesh_session=')
+      ? rawSeedToken
+      : `panoptesh_session=${rawSeedToken}`;
+  }
+
+  const authHeaders = adminSessionCookie
+    ? { 'Content-Type': 'application/json', Cookie: adminSessionCookie }
+    : { 'Content-Type': 'application/json' };
+
   // Ensure all 3 sister apps have portalBridgeUrl configured prior to seeding
-  await Promise.all(
-    [urls.posKds, urls.staffPwa, urls.guestSuperApp].map((sisterUrl) =>
-      fetch(`${sisterUrl}/api/bridge/configure`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ portalBridgeUrl, tenantId }),
-      }).catch(() => null),
-    ),
-  );
+  if (adminSessionCookie) {
+    await Promise.all(
+      [urls.posKds, urls.staffPwa, urls.guestSuperApp].map((sisterUrl) =>
+        fetch(`${sisterUrl}/api/bridge/configure`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ portalBridgeUrl, tenantId }),
+        }).catch(() => null),
+      ),
+    );
+  }
 
   const servers = {
     portal: portalServer,
@@ -267,10 +408,15 @@ export async function startPanopteshAlphaCluster(options = {}) {
   const seedSummary = {};
 
   if (autoSeedNarven) {
+    if (!adminSessionCookie) {
+      throw new Error(
+        'CLUSTER_SESSION_HMAC_SECRET_REQUIRED: autoSeedNarven requires PANOPTESH_SESSION_HMAC_SECRET (min 16 chars) or options.sessionHmacSecret to sign bootstrap sessions.',
+      );
+    }
     // 1. Seed Enterprise Portal Server (4 Narven VKNs, Lock-Off units, FIT/B2B/Devremülk reservations, folios)
     const portalSeedRes = await fetch(`${urls.portal}/api/simulation/seed-narven-resort`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ tenantId }),
     });
     seedSummary.portal = await portalSeedRes.json();
@@ -278,7 +424,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     // 2. Seed POS & KDS Terminal Server with baseline Narven check and fired course
     const posOpenRes = await fetch(`${urls.posKds}/api/pos/open-check`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         checkId: 'CHK-NRV-CLUSTER-01',
         tableCode: 'Table 14 (Pine Terrace)',
@@ -293,7 +439,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     });
     const posFireRes = await fetch(`${urls.posKds}/api/pos/fire-course`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         checkId: 'CHK-NRV-CLUSTER-01',
         ticketId: 'TKT-NRV-CLUSTER-01',
@@ -312,7 +458,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     // 3. Seed Staff Mobile PWA Server with baseline housekeeping room turnover & pool telemetry
     const staffHkRes = await fetch(`${urls.staffPwa}/api/staff/hk-room-status`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         roomNumber: 'Room 304 (Deluxe Thermal)',
         blockCode: 'BLOCK-B2',
@@ -323,7 +469,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     });
     const staffPoolRes = await fetch(`${urls.staffPwa}/api/staff/pool-telemetry`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         poolId: 'POOL-THERMAL-MAIN',
         freeChlorinePpm: '1.80',
@@ -339,7 +485,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     // 4. Seed Guest & Devremülk Co-Owner SuperApp Server with mobile check-in & KMK Art. 59 deed
     const guestCheckInRes = await fetch(`${urls.guestSuperApp}/api/superapp/mobile-checkin`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         reservationId: 'RES-NRV-ARRIVAL-01',
         guestName: 'Prof. Dr. İrem Çelik',
@@ -349,7 +495,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     });
     const guestDeedRes = await fetch(`${urls.guestSuperApp}/api/superapp/rci-deposit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({
         deedId: 'DEED-KMK-NRV-301-P10',
         ownerId: 'OWNER-NRV-301',
@@ -402,8 +548,9 @@ export async function startPanopteshAlphaCluster(options = {}) {
       handle: pciVaultHandle,
       startDaemon: startPciTokenizationVaultDaemon,
     },
-    async getStatus() {
-      const res = await fetch(`${urls.portal}/api/hardware/daemon-status`);
+    async getStatus(customHeaders) {
+      const headers = customHeaders ?? (adminSessionCookie ? { Cookie: adminSessionCookie } : {});
+      const res = await fetch(`${urls.portal}/api/hardware/daemon-status`, { headers });
       return res.json();
     },
   };
@@ -412,6 +559,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
     host,
     tenantId,
     seeded: autoSeedNarven,
+    adminSessionCookie,
     ports,
     urls,
     servers,

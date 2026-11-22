@@ -28,6 +28,11 @@
       "types": "./dist/integrity/index.d.ts",
       "import": "./dist/integrity/index.js",
       "default": "./dist/integrity/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/test-auth-helpers.d.ts",
+      "import": "./dist/testing/test-auth-helpers.js",
+      "default": "./dist/testing/test-auth-helpers.js"
     }
   },
   "scripts": {

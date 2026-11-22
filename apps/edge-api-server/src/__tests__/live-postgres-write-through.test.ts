@@ -2,6 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  ensureTestAuthEnvironment,
+  getTestGmActor,
+  mintSignedTestGatewayHeaders,
+} from '@panoptesh/kernel/testing';
+import {
   EdgeHttpRpcGateway,
   HttpRpcGateway,
   resetSynchronizer,
@@ -24,8 +29,11 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
   const testTenantId = 'tenant-pg-wt-01';
   let httpServer: Server;
   let httpBaseUrl = '';
+  let authHeaders: Record<string, string> = {};
 
   beforeAll(async () => {
+    ensureTestAuthEnvironment();
+    authHeaders = mintSignedTestGatewayHeaders(getTestGmActor());
     expect(HttpRpcGateway).toBe(EdgeHttpRpcGateway);
     httpServer = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -37,7 +45,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
       const gatewayRes = await gateway.handleRequest({
         method: (req.method ?? 'GET') as 'GET' | 'POST',
         path: req.url ?? '/',
-        headers: {},
+        headers: req.headers as Record<string, string>,
         body: parsedBody,
       });
       res.writeHead(gatewayRes.status, gatewayRes.headers);
@@ -64,7 +72,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const res = await gateway.handleRequest({
       method: 'GET',
       path: `/api/v1/persistence/status?tenantId=${testTenantId}`,
-      headers: {},
+      headers: authHeaders,
     });
 
     expect(res.status).toBe(200);
@@ -90,7 +98,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const seedRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/v1/simulation/seed-narven-resort',
-      headers: {},
+      headers: authHeaders,
       body: { tenantId: testTenantId },
     });
     expect(seedRes.status).toBe(200);
@@ -99,7 +107,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const cycleRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/v1/simulation/run-24h-operational-day',
-      headers: {},
+      headers: authHeaders,
       body: { tenantId: testTenantId },
     });
     expect(cycleRes.status).toBe(200);
@@ -108,7 +116,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const flushRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/v1/persistence/flush-to-postgres',
-      headers: {},
+      headers: authHeaders,
       body: {
         tenantId: testTenantId,
         vknId: '9990001111',
@@ -150,7 +158,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const statusRes = await gateway.handleRequest({
       method: 'GET',
       path: `/api/v1/persistence/status?tenantId=${testTenantId}`,
-      headers: {},
+      headers: authHeaders,
     });
     expect(statusRes.status).toBe(200);
     const statusBody = statusRes.body as {
@@ -199,7 +207,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     const restoreRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/v1/persistence/restore-from-postgres',
-      headers: {},
+      headers: authHeaders,
       body: { tenantId: testTenantId },
     });
 
@@ -250,6 +258,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
     // 1. GET /api/persistence/status
     const statusHttpRes = await fetch(
       `${httpBaseUrl}/api/persistence/status?tenantId=${testTenantId}`,
+      { headers: authHeaders },
     );
     expect(statusHttpRes.status).toBe(200);
     const statusJson = (await statusHttpRes.json()) as {
@@ -266,7 +275,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
       `${httpBaseUrl}/api/persistence/flush-to-postgres`,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           tenantId: testTenantId,
           vknId: '9990001111',
@@ -289,7 +298,7 @@ describe('Wave 41 — Live PostgreSQL 17.11 Write-Through State Persistence & Re
       `${httpBaseUrl}/api/persistence/restore-from-postgres`,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...authHeaders },
         body: JSON.stringify({ tenantId: testTenantId }),
       },
     );

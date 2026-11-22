@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@panoptesh/kernel/testing": ["../../packages/kernel/src/testing/test-auth-helpers.ts"],
       "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
       "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"],
       "@panoptesh/db": ["../../packages/db/src/index.ts"],

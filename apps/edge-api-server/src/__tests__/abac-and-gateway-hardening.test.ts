@@ -338,13 +338,19 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       });
     });
 
-    it('rejects unauthenticated requests with 401 when x-require-auth: true', async () => {
+    const signedHeadersFor = (actor: ActorContext): Record<string, string> => {
+      const payload = JSON.stringify(actor, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+      return {
+        'x-actor-context': payload,
+        'x-actor-signature': signActorSessionHeader(payload, testSecret),
+      };
+    };
+
+    it('rejects unauthenticated requests unconditionally with 401 UNAUTHORIZED', async () => {
       const res = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
-        headers: {
-          'x-require-auth': 'true',
-        },
+        headers: {},
       });
 
       expect(res.status).toBe(401);
@@ -404,9 +410,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const reportRes = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/reports/SUMMARY',
-        headers: {
-          'x-actor-context': JSON.stringify(inactiveActor),
-        },
+        headers: signedHeadersFor(inactiveActor),
       });
       expect(reportRes.status).toBe(403);
       expect((reportRes.body as any).error).toBe('DENIED_INACTIVE_ACTOR');
@@ -415,9 +419,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const docRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/documents/devremulk-notary-pack',
-        headers: {
-          'x-actor-context': JSON.stringify(unverifiedSgkActor),
-        },
+        headers: signedHeadersFor(unverifiedSgkActor),
         body: {},
       });
       expect(docRes.status).toBe(403);
@@ -427,9 +429,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const sagaRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/sagas/gmp3-fiscal-split',
-        headers: {
-          'x-actor-context': JSON.stringify(unverifiedSgkActor),
-        },
+        headers: signedHeadersFor(unverifiedSgkActor),
         body: {},
       });
       expect(sagaRes.status).toBe(403);
@@ -439,9 +439,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const workflowRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/express-checkin',
-        headers: {
-          'x-actor-context': JSON.stringify(inactiveActor),
-        },
+        headers: signedHeadersFor(inactiveActor),
         body: {},
       });
       expect(workflowRes.status).toBe(403);
@@ -456,7 +454,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
         headers: {
           'x-idempotency-key': `idem-mc-stage-${Date.now()}`,
-          'x-actor-context': JSON.stringify(activeActor),
+          ...signedHeadersFor(activeActor),
           'x-scope-context': JSON.stringify({
             financialImpactTry: highImpactAmount,
             vknId: '9990001111',
@@ -485,9 +483,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const listRes = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/workflows/maker-checker/proposals',
-        headers: {
-          'x-actor-context': JSON.stringify(activeActor),
-        },
+        headers: signedHeadersFor(activeActor),
       });
       expect(listRes.status).toBe(200);
       const listBody = listRes.body as Record<string, unknown>;
@@ -500,9 +496,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const selfApproveRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/maker-checker/approve',
-        headers: {
-          'x-actor-context': JSON.stringify(activeActor),
-        },
+        headers: signedHeadersFor(activeActor),
         body: {
           proposalId,
           approverActor: activeActor, // SAME ACTOR!
@@ -517,9 +511,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const spoofedApproverRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/maker-checker/approve',
-        headers: {
-          'x-actor-context': JSON.stringify(activeActor),
-        },
+        headers: signedHeadersFor(activeActor),
         body: {
           proposalId,
           approverActor: {
@@ -552,9 +544,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       const approveRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/maker-checker/approve',
-        headers: {
-          'x-actor-context': JSON.stringify(distinctCheckerActor),
-        },
+        headers: signedHeadersFor(distinctCheckerActor),
         body: {
           proposalId,
           approverActor: distinctCheckerActor,
@@ -572,9 +562,8 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       expect(updatedProposal?.approvedByActorId).toBe(distinctCheckerActor.id);
     });
 
-    it('rejects unsigned x-actor-context with 401 MISSING_ACTOR_SIGNATURE and unknown x-panoptesh-actor-id without GM escalation', async () => {
+    it('rejects unsigned x-actor-context, raw x-panoptesh-actor-id (even known GM), and unsigned body.actor unconditionally with 401', async () => {
       const strictGateway = new EdgeHttpRpcGateway({
-        requireAuthenticatedActor: true,
         sessionHmacSecret: testSecret,
       });
 
@@ -590,6 +579,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
         'MISSING_ACTOR_SIGNATURE',
       );
 
+      // Unknown actor ID header fails closed (401)
       const unknownStrictRes = await strictGateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
@@ -598,21 +588,41 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
         },
       });
       expect(unknownStrictRes.status).toBe(401);
-      expect((unknownStrictRes.body as Record<string, unknown>).error).toBe(
-        'UNKNOWN_STAFF_ACTOR_ID',
-      );
+      expect((unknownStrictRes.body as Record<string, unknown>).error).toBe('UNAUTHORIZED');
 
-      // Even in non-strict mode, unknown actor ID never escalates to D01_GENERAL_MANAGER + 5 VKNs
-      const resolvedNonStrict = gateway.resolveActor({
+      // Known privileged staff actor ID header WITHOUT cookie or HMAC signature MUST ALSO return 401
+      const knownActorHeaderRes = await strictGateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
         headers: {
-          'x-panoptesh-actor-id': 'UNKNOWN-HACKER-77',
+          'x-panoptesh-actor-id': 'ACTOR-GM-PORTAL-01',
         },
       });
-      expect(resolvedNonStrict.actor?.roleCode).toBe('GUEST_READ_ONLY');
-      expect(resolvedNonStrict.actor?.allowedVknIds).toEqual([]);
-      expect(resolvedNonStrict.actor?.sgkVerified).toBe(false);
+      expect(knownActorHeaderRes.status).toBe(401);
+      expect((knownActorHeaderRes.body as Record<string, unknown>).error).toBe('UNAUTHORIZED');
+
+      // Unsigned body.actor claim WITHOUT cookie or HMAC signature MUST ALSO return 401
+      const bodyActorSpoofRes = await strictGateway.handleRpcRequest({
+        method: 'POST',
+        path: '/trpc/pmsTapeChart.getTapeChartGrid',
+        headers: {},
+        body: {
+          actor: activeActor,
+        },
+      });
+      expect(bodyActorSpoofRes.status).toBe(401);
+      expect((bodyActorSpoofRes.body as Record<string, unknown>).error).toBe('UNAUTHORIZED');
+
+      // Direct resolveActor() fails closed on unauthenticated requests
+      const resolvedSpoof = gateway.resolveActor({
+        method: 'GET',
+        path: '/trpc/pmsTapeChart.getTapeChartGrid',
+        headers: {
+          'x-panoptesh-actor-id': 'ACTOR-GM-PORTAL-01',
+        },
+      });
+      expect(resolvedSpoof.actor).toBeUndefined();
+      expect(resolvedSpoof.errorResponse?.status).toBe(401);
     });
   });
 });

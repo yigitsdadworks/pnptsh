@@ -22,6 +22,12 @@ import {
   allocateKurusWaterfall,
   StaffIamAuthenticator,
   verifySignedSessionToken,
+  verifyActorSessionSignature,
+  buildActorContextFromSessionPayload,
+  PostgresStaffSessionStore,
+  signBridgeEventPayload,
+  can,
+  type ActorContext,
 } from '@panoptesh/kernel';
 import { executeFefoLotPick, type InventoryLot } from '@panoptesh/domain';
 import {
@@ -134,7 +140,7 @@ function verifyPosSupervisorPin(
     }
     return { authorized: false };
   }
-  for (const member of StaffIamAuthenticator.CANONICAL_STAFF_DIRECTORY) {
+  for (const member of StaffIamAuthenticator.listRegisteredStaffDirectoryMembers()) {
     if (
       member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
       POS_SUPERVISOR_ROLES.has(member.roleCode) &&
@@ -234,7 +240,12 @@ export interface PosKdsServerOptions {
   tenantId?: string;
   portalBridgeUrl?: string | undefined;
   requireAuth?: boolean | undefined;
+  sessionHmacSecret?: string | undefined;
+  bridgeHmacSecret?: string | undefined;
   escrowHmacSecret?: string | undefined;
+  gmp3Host?: string | undefined;
+  gmp3Port?: number | undefined;
+  gmp3Transport?: import('@panoptesh/edge-lan-hardware-service').Gmp3DeviceTransport | undefined;
   pgDriver?: PostgresPoolSqlDriver | undefined;
   pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
   enablePostgresWriteThrough?: boolean | undefined;
@@ -787,10 +798,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
   const tenantId = options?.tenantId ?? 'default';
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
-  const touchPosController = new TouchPosTerminalController(
-    'POS-TERM-01',
-    options?.escrowHmacSecret ?? 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
-  );
+  const touchPosController = new TouchPosTerminalController('POS-TERM-01', {
+    hmacSecret: options?.escrowHmacSecret,
+    gmp3Host: options?.gmp3Host,
+    gmp3Port: options?.gmp3Port,
+    gmp3Transport: options?.gmp3Transport,
+  });
   const pgPersistenceEnabled = options?.enablePostgresWriteThrough !== false;
   const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
     ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
@@ -878,42 +891,147 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
     if (currentPortalBridgeUrl) {
       const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      const rawPayload = JSON.stringify(event);
+      const bridgeSecret =
+        options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+      const sigHeaders: Record<string, string> = bridgeSecret
+        ? { 'x-panoptesh-bridge-signature': signBridgeEventPayload(rawPayload, bridgeSecret) }
+        : {};
       await fetch(targetUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(event),
+        headers: {
+          'content-type': 'application/json',
+          ...sigHeaders,
+        },
+        body: rawPayload,
       }).catch(() => {});
     }
   }
 
+  const pgSessionStore = new PostgresStaffSessionStore(pgDriver ?? getSharedPostgresPoolDriver());
+  const resolveAllowedCorsOrigin = (req: IncomingMessage): string | null => {
+    const origin = req.headers.origin;
+    if (!origin || typeof origin !== 'string') return null;
+    const configured = process.env['PANOPTESH_ALLOWED_ORIGINS']
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowed = new Set<string>(
+      configured && configured.length > 0
+        ? configured
+        : [
+            'http://127.0.0.1:4100',
+            'http://127.0.0.1:4101',
+            'http://127.0.0.1:4102',
+            'http://127.0.0.1:4103',
+            'http://localhost:4100',
+            'http://localhost:4101',
+            'http://localhost:4102',
+            'http://localhost:4103',
+          ],
+    );
+    if (req.headers.host) {
+      allowed.add(`http://${req.headers.host}`);
+      allowed.add(`https://${req.headers.host}`);
+    }
+    return allowed.has(origin) ? origin : null;
+  };
+
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
+      const corsOrigin = resolveAllowedCorsOrigin(req);
+      if (corsOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Session-Token, X-Actor-Context, X-Actor-Signature',
+      );
+      if ((req.method ?? 'GET').toUpperCase() === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
 
-      // Auth Enforcement when requireAuth is active (cookie/header panoptesh_session)
-      const enforcePosAuth =
-        options?.requireAuth === true ||
-        req.headers['x-require-auth'] === 'true' ||
-        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
-      if (enforcePosAuth && pathname.startsWith('/api/')) {
-        const rawCookie = String(req.headers['cookie'] ?? '');
-        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
-        const sessionCandidate =
-          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
-          (typeof req.headers['authorization'] === 'string'
-            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
-            : '') ||
-          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
-        const authRes = verifySignedSessionToken(sessionCandidate);
-        if (!authRes.valid) {
+      // Mandatory Session Auth + 192-bit ABAC RBAC Gate across all /api/* endpoints
+      if (pathname.startsWith('/api/')) {
+        const sessionSecret =
+          options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+        let authenticatedActor: ActorContext | null = null;
+        let authFailReason = 'MISSING_OR_INVALID_SESSION_TOKEN';
+
+        const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
+        const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
+        if (actorCtxHdr) {
+          if (actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+            try {
+              const parsed = JSON.parse(actorCtxHdr) as ActorContext;
+              if (parsed && typeof parsed.id === 'string') {
+                authenticatedActor = parsed;
+              }
+            } catch {
+              authFailReason = 'INVALID_ACTOR_HEADER';
+            }
+          } else {
+            authFailReason = 'INVALID_ACTOR_SIGNATURE';
+          }
+        } else {
+          const rawCookie = String(req.headers['cookie'] ?? '');
+          const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+          const sessionCandidate =
+            (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+            (typeof req.headers['authorization'] === 'string'
+              ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+              : '') ||
+            (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+          const authRes = verifySignedSessionToken(sessionCandidate, sessionSecret);
+          if (authRes.valid && authRes.payload) {
+            const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
+            if (revoked) {
+              authFailReason = 'SESSION_REVOKED';
+            } else {
+              const actorId = String(authRes.payload['actorId'] ?? '');
+              const member = actorId ? StaffIamAuthenticator.getStaffDirectoryMember(actorId) : undefined;
+              authenticatedActor = buildActorContextFromSessionPayload(authRes.payload, member);
+            }
+          } else if (authRes.reason) {
+            authFailReason = authRes.reason;
+          }
+        }
+
+        if (!authenticatedActor) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'UNAUTHORIZED',
-              reason: authRes.reason ?? 'MISSING_OR_INVALID_SESSION_TOKEN',
+              reason: authFailReason,
+            }),
+          );
+          return;
+        }
+
+        const requiredActionKey =
+          pathname === '/api/pos/live-state' ||
+          pathname === '/api/pos/adisyon-pdf' ||
+          pathname === '/api/bridge/events'
+            ? 'FB_KDS_READ'
+            : 'FNB_ORDER_BILL';
+        const abacDecision = can(authenticatedActor, requiredActionKey);
+        if (!abacDecision.allowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: abacDecision.reason,
+              requiredAction: requiredActionKey,
             }),
           );
           return;
@@ -1735,10 +1853,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           });
         } catch (settleErr: unknown) {
           const msg = settleErr instanceof Error ? settleErr.message : String(settleErr);
+          const isHardwareOffline = msg.includes('GMP3_DEVICE_OFFLINE') || msg.includes('GMP3_NAK_REJECTED');
           const isTenderMismatch = msg.includes('Tender balance error');
-          const statusCode = isTenderMismatch ? 400 : 422;
-          const errorCode = isTenderMismatch
-            ? 'TENDER_BALANCE_ERROR'
+          const statusCode = isHardwareOffline ? 503 : isTenderMismatch ? 400 : 422;
+          const errorCode = isHardwareOffline
+            ? 'GMP3_DEVICE_OFFLINE'
+            : isTenderMismatch
+              ? 'TENDER_BALANCE_ERROR'
             : msg.includes('EXCEEDS_OFFLINE_ESCROW_CAP')
               ? 'EXCEEDS_OFFLINE_ESCROW_CAP'
               : msg.includes('Offline Escrow') || msg.includes('Offline terminal') || msg.includes('offline escrow')

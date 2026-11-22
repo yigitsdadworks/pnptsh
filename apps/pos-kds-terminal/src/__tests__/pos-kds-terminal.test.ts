@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   TouchPosTerminalController,
   CoursePacedKitchenKdsController,
@@ -10,6 +10,9 @@ import {
   type SignedOfflineEscrowPayload,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
+import { Gmp3SimulatorTcpServer } from '../../../../tools/hil-hardware-simulators/src/index.js';
+
+const TEST_ESCROW_SECRET = 'test-pos-escrow-hmac-secret-2026';
 
 describe('@panoptesh/pos-kds-terminal', () => {
   let posController: TouchPosTerminalController;
@@ -91,9 +94,21 @@ describe('@panoptesh/pos-kds-terminal', () => {
     departmentCode: 3,
   };
 
-  beforeEach(() => {
-    posController = new TouchPosTerminalController('POS-TER-FNB-01');
+  let gmp3Server: Gmp3SimulatorTcpServer;
+
+  beforeEach(async () => {
+    gmp3Server = new Gmp3SimulatorTcpServer();
+    const gmp3Port = await gmp3Server.start('127.0.0.1', 0);
+    posController = new TouchPosTerminalController('POS-TER-FNB-01', {
+      hmacSecret: TEST_ESCROW_SECRET,
+      gmp3Host: '127.0.0.1',
+      gmp3Port,
+    });
     kdsController = new CoursePacedKitchenKdsController();
+  });
+
+  afterEach(async () => {
+    await gmp3Server.stop();
   });
 
   // ===========================================================================
@@ -215,7 +230,7 @@ describe('@panoptesh/pos-kds-terminal', () => {
 
       const masterKey = crypto
         .createHash('sha256')
-        .update('PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026')
+        .update(TEST_ESCROW_SECRET)
         .digest();
 
       const nonce = 'abc12345';

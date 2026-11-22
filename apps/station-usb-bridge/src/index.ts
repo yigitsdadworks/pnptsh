@@ -2,15 +2,113 @@
  * @panoptesh/station-usb-bridge
  *
  * VLAN 20 Per-Workstation Localhost wss://127.0.0.1:9443 USB Daemon:
- * - Localhost wss://127.0.0.1:9443 mTLS workstation session binder (F12 / Alt+S < 200 ms staff badge tap + 4-digit PIN fast terminal switcher).
- * - USB Kale Kilit MIFARE card encoder (encoding coupled Lock-Off Parent+Child door sectors, monotonic key_seq_counter increment on lost-card replacement, and Queue Room HELD_UNTIL_ROOM_READY initial sector write).
- * - USB MIFARE DESFire EV3 wristband provisioner (signing cryptographic 250 TRY offline floor escrow payload).
- * - USB-HID Passport / Turkish TCKK optical MRZ & ICAO 9303 check-digit parser (extracting nationality, DOB for Completed-Month child pricing, and document number without storing unencrypted raw scans).
+ * - mTLS + x-hardware-service-token workstation session binder (F12 / Alt+S < 200 ms staff badge tap + PIN switcher).
+ * - USB Kale Kilit MIFARE card encoder backed by PC/SC smartcard transport (fail closed 503 CARD_READER_NOT_PRESENT when disconnected).
+ * - USB MIFARE DESFire EV3 wristband provisioner (signing cryptographic 250 TRY offline floor escrow payload using PANOPTESH_ESCROW_HMAC_SECRET).
+ * - USB-HID Passport / Turkish TCKK optical MRZ & ICAO 9303 parser (requiring real scanner or body.lines, zero fake fallback identity).
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import type tls from 'node:tls';
 import { Money, Decimal } from '@panoptesh/kernel';
+
+// ============================================================================
+// 0. Errors, Keys & Auth Helpers
+// ============================================================================
+
+export class CardReaderNotPresentError extends Error {
+  readonly code = 'CARD_READER_NOT_PRESENT';
+  readonly statusCode = 503;
+
+  constructor(message = 'CARD_READER_NOT_PRESENT: No physical PC/SC smartcard reader attached') {
+    super(message.startsWith('CARD_READER_NOT_PRESENT') ? message : `CARD_READER_NOT_PRESENT: ${message}`);
+    this.name = 'CardReaderNotPresentError';
+  }
+}
+
+export interface UsbBridgeTlsOptions {
+  readonly key: string | Buffer;
+  readonly cert: string | Buffer;
+  readonly ca?: string | Buffer | undefined;
+  readonly requestCert?: boolean | undefined;
+  readonly rejectUnauthorized?: boolean | undefined;
+}
+
+export function resolveUsbBridgeTlsOptionsFromEnv(
+  explicit?: UsbBridgeTlsOptions | undefined,
+): UsbBridgeTlsOptions | undefined {
+  if (explicit) return explicit;
+  const keyPath = process.env['PANOPTESH_DAEMON_TLS_KEY_PATH']?.trim();
+  const certPath = process.env['PANOPTESH_DAEMON_TLS_CERT_PATH']?.trim();
+  const caPath = process.env['PANOPTESH_DAEMON_TLS_CA_PATH']?.trim();
+  if (keyPath && certPath) {
+    return {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+      ...(caPath ? { ca: fs.readFileSync(caPath), requestCert: true, rejectUnauthorized: true } : {}),
+    };
+  }
+  return undefined;
+}
+
+function isStationServiceCallerAuthorized(
+  req: http.IncomingMessage,
+  expectedToken: string,
+): boolean {
+  const maybeTlsSocket = req.socket as Partial<tls.TLSSocket>;
+  if (maybeTlsSocket.encrypted && maybeTlsSocket.authorized === true) {
+    return true;
+  }
+  if (!expectedToken) {
+    return false;
+  }
+  const headerToken = req.headers['x-hardware-service-token'];
+  const authHeader = req.headers['authorization'];
+  const candidate =
+    typeof headerToken === 'string' && headerToken.trim().length > 0
+      ? headerToken.trim()
+      : typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+  if (!candidate) {
+    return false;
+  }
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expectedToken, 'utf8');
+  if (a.length !== b.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function resolveKaleMasterAesKey(explicitKey?: Buffer | string | undefined): Buffer {
+  if (Buffer.isBuffer(explicitKey)) {
+    if (explicitKey.length === 0) {
+      throw new Error('KALE_LOCK_AES_NOT_CONFIGURED: Explicit master key buffer cannot be empty.');
+    }
+    return explicitKey.length === 16
+      ? Buffer.from(explicitKey)
+      : crypto.createHash('sha256').update(explicitKey).digest().subarray(0, 16);
+  }
+  const rawHex = explicitKey ?? process.env['PANOPTESH_KALE_ENCODER_AES_HEX'];
+  if (!rawHex || rawHex.trim().length === 0) {
+    throw new Error(
+      'KALE_LOCK_AES_NOT_CONFIGURED: PANOPTESH_KALE_ENCODER_AES_HEX env var or explicit masterKey is required.',
+    );
+  }
+  const trimmed = rawHex.trim();
+  if (/^[0-9a-fA-F]{32,}$/.test(trimmed)) {
+    const parsed = Buffer.from(trimmed, 'hex');
+    return parsed.length === 16
+      ? parsed
+      : crypto.createHash('sha256').update(parsed).digest().subarray(0, 16);
+  }
+  return crypto.createHash('sha256').update(trimmed, 'utf8').digest().subarray(0, 16);
+}
 
 // ============================================================================
 // 1. Workstation Session Binder (F12 / Alt+S < 200 ms Fast Terminal Switcher)
@@ -22,7 +120,7 @@ export interface StaffOperator {
   roleCode: string;
   badgeUid: string;
   pinSalt: string;
-  pinHash: string; // SHA-256 of salt + 4-digit PIN
+  pinHash: string;
   allowedDepartmentCodes: string[];
 }
 
@@ -53,7 +151,7 @@ export interface FastSwitchResult {
 
 export class StationSessionBinder {
   readonly stationId: string;
-  private staffRegistry: Map<string, StaffOperator> = new Map(); // badgeUid -> StaffOperator
+  private staffRegistry: Map<string, StaffOperator> = new Map();
   private currentState: WorkstationSessionState;
 
   constructor(stationId: string) {
@@ -95,20 +193,16 @@ export class StationSessionBinder {
     return this.currentState;
   }
 
-  /**
-   * Fast terminal switch: verifies badge UID + 4-digit PIN in < 200 ms SLA.
-   */
   async authenticateFastSwitch(badgeUid: string, pin: string): Promise<FastSwitchResult> {
     const start = Date.now();
     const nowUtc = new Date().toISOString();
 
     const staff = this.staffRegistry.get(badgeUid);
     if (!staff) {
-      const durationMs = Date.now() - start;
       return {
         success: false,
         stationId: this.stationId,
-        durationMs,
+        durationMs: Date.now() - start,
         reason: 'BADGE_NOT_RECOGNIZED',
         timestampUtc: nowUtc,
       };
@@ -116,11 +210,10 @@ export class StationSessionBinder {
 
     const testHash = StationSessionBinder.hashPin(staff.pinSalt, pin);
     if (testHash !== staff.pinHash) {
-      const durationMs = Date.now() - start;
       return {
         success: false,
         stationId: this.stationId,
-        durationMs,
+        durationMs: Date.now() - start,
         reason: 'INVALID_PIN',
         timestampUtc: nowUtc,
       };
@@ -167,22 +260,22 @@ export class StationSessionBinder {
 }
 
 // ============================================================================
-// 2. USB Kale Kilit MIFARE Card Encoder
+// 2. USB Kale Kilit MIFARE Card Encoder & PC/SC Transport
 // ============================================================================
 
 export type DoorActivationState = 'ACTIVE' | 'HELD_UNTIL_ROOM_READY';
 
 export interface KaleKeycardPayload {
-  cardUidHex?: string;
-  stayId?: string;
-  buildingBlock?: string;
+  cardUidHex?: string | undefined;
+  stayId?: string | undefined;
+  buildingBlock?: string | undefined;
   primaryDoorAddr: string;
-  lockOffConnectingDoors?: string[];
-  validFromIso?: string;
-  validUntilIso?: string;
+  lockOffConnectingDoors?: string[] | undefined;
+  validFromIso?: string | undefined;
+  validUntilIso?: string | undefined;
   keySequenceCounter: number;
-  overridePreviousGuestKeys?: boolean;
-  doorActivationState?: DoorActivationState;
+  overridePreviousGuestKeys?: boolean | undefined;
+  doorActivationState?: DoorActivationState | undefined;
 }
 
 export interface DesfireEv3ApduSequence {
@@ -195,11 +288,92 @@ export interface DesfireEv3ApduSequence {
   diversifiedKeySector2Hex: string;
 }
 
-export const KALE_MASTER_AES_KEY = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
+export interface PcscSmartCardTransport {
+  isReaderConnected(): boolean;
+  transmitApduSequence(
+    apdus: DesfireEv3ApduSequence,
+    payload: KaleCardEncodeRequest,
+  ): Promise<{ sw1: number; sw2: number; readerName: string; atrHex: string }>;
+}
 
 /**
- * Genuine IEEE 802.3 / MIFARE DESFire EV3 CRC-32 calculation over Buffer bytes.
+ * TCP PC/SC bridge transport talking to local workstation pcsclite daemon when configured.
  */
+export class TcpPcscBridgeTransport implements PcscSmartCardTransport {
+  private readonly host: string;
+  private readonly port: number;
+  private readonly timeoutMs: number;
+
+  constructor(options?: { host?: string | undefined; port?: number | undefined; timeoutMs?: number | undefined }) {
+    this.host = options?.host ?? process.env['PANOPTESH_PCSC_READER_HOST']?.trim() ?? '';
+    const envPort = process.env['PANOPTESH_PCSC_READER_PORT']
+      ? Number.parseInt(process.env['PANOPTESH_PCSC_READER_PORT'], 10)
+      : 0;
+    this.port = options?.port ?? envPort;
+    this.timeoutMs = options?.timeoutMs ?? 2000;
+  }
+
+  isReaderConnected(): boolean {
+    return Boolean(this.host && this.port > 0);
+  }
+
+  transmitApduSequence(
+    apdus: DesfireEv3ApduSequence,
+    payload: KaleCardEncodeRequest,
+  ): Promise<{ sw1: number; sw2: number; readerName: string; atrHex: string }> {
+    return new Promise((resolve, reject) => {
+      if (!this.isReaderConnected()) {
+        reject(new CardReaderNotPresentError('PC/SC bridge host/port not configured (set PANOPTESH_PCSC_READER_HOST & PANOPTESH_PCSC_READER_PORT)'));
+        return;
+      }
+      const reqBuf = Buffer.from(
+        JSON.stringify({
+          action: 'TRANSMIT_DESFIRE_APDU',
+          encoderStationId: payload.encoderStationId,
+          stayId: payload.stayId,
+          apdus,
+        }) + '\n',
+        'utf8',
+      );
+      const chunks: Buffer[] = [];
+      let settled = false;
+      const socket = net.createConnection({ host: this.host, port: this.port });
+      socket.setTimeout(this.timeoutMs);
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        reject(err);
+      };
+
+      socket.on('connect', () => socket.end(reqBuf));
+      socket.on('data', (c: Buffer) => chunks.push(c));
+      socket.on('end', () => {
+        if (settled) return;
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+          if (parsed['sw1'] === 0x90 && parsed['sw2'] === 0x00) {
+            settled = true;
+            resolve({
+              sw1: 0x90,
+              sw2: 0x00,
+              readerName: String(parsed['readerName'] ?? 'PC/SC TCP Reader'),
+              atrHex: String(parsed['atrHex'] ?? ''),
+            });
+            return;
+          }
+          fail(new CardReaderNotPresentError(`PC/SC APDU failed with SW=${String(parsed['sw1'])}/${String(parsed['sw2'])}`));
+        } catch (err) {
+          fail(new CardReaderNotPresentError(err instanceof Error ? err.message : String(err)));
+        }
+      });
+      socket.on('timeout', () => fail(new CardReaderNotPresentError(`PC/SC TCP bridge timed out (${this.host}:${this.port})`)));
+      socket.on('error', (err) => fail(new CardReaderNotPresentError(`PC/SC TCP connection error: ${err.message}`)));
+    });
+  }
+}
+
 export function computeIso14443Crc32(buf: Buffer): number {
   let crc = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -216,9 +390,6 @@ export function computeIso14443Crc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/**
- * Derives an AES-128-CBC diversified sector key per NXP AN10922 from a master key, card UID hex, and sector number.
- */
 export function deriveDiversifiedDesfireSectorKey(
   masterKey: Buffer,
   cardUidHex: string,
@@ -232,10 +403,10 @@ export function deriveDiversifiedDesfireSectorKey(
   const cleanUid = cardUidHex.replace(/[^0-9a-fA-F]/g, '').padEnd(14, '0').slice(0, 14);
   const uidBytes = Buffer.from(cleanUid, 'hex');
   const divBlock = Buffer.alloc(16, 0);
-  divBlock.writeUInt8(0x01, 0); // AN10922 diversification header constant
+  divBlock.writeUInt8(0x01, 0);
   uidBytes.copy(divBlock, 1);
   divBlock.writeUInt8(sectorNo & 0xff, 1 + uidBytes.length);
-  divBlock.writeUInt8(0x80, 2 + uidBytes.length); // CMAC padding start byte
+  divBlock.writeUInt8(0x80, 2 + uidBytes.length);
 
   const cipher = crypto.createCipheriv('aes-128-cbc', key16, Buffer.alloc(16, 0));
   cipher.setAutoPadding(false);
@@ -247,7 +418,6 @@ function buildDesfireWriteDataApdu(fileNo: number, sectorData: Buffer): Buffer {
   const crcBuf = Buffer.alloc(4);
   crcBuf.writeUInt32LE(crc32, 0);
 
-  // DESFire WriteData parameters: FileNo (1B) + Offset (3B LE) + Length (3B LE) + Data + CRC32 (4B)
   const payloadWithCrc = Buffer.concat([sectorData, crcBuf]);
   const cmdData = Buffer.alloc(7 + payloadWithCrc.length);
   cmdData.writeUInt8(fileNo & 0xff, 0);
@@ -255,7 +425,6 @@ function buildDesfireWriteDataApdu(fileNo: number, sectorData: Buffer): Buffer {
   cmdData.writeUIntLE(payloadWithCrc.length, 4, 3);
   payloadWithCrc.copy(cmdData, 7);
 
-  // ISO-7816-4 Wrapped DESFire APDU: 90 3D 00 00 Lc [cmdData] 00
   const apdu = Buffer.alloc(5 + cmdData.length + 1);
   apdu.writeUInt8(0x90, 0);
   apdu.writeUInt8(0x3d, 1);
@@ -267,22 +436,17 @@ function buildDesfireWriteDataApdu(fileNo: number, sectorData: Buffer): Buffer {
   return apdu;
 }
 
-/**
- * Emits real ISO-7816-4 / MIFARE DESFire EV3 wrapped APDU frames:
- * - SelectApplication (90 5A 00 00 03 ... 00)
- * - AuthenticateAES (90 AA 00 00 01 ... 00)
- * - WriteData Sector 1 (90 3D 00 00 ... 00)
- * - WriteData Sector 2 (90 3D 00 00 ... 00)
- */
-export function buildDesfireEv3ApduSequence(payload: KaleKeycardPayload): DesfireEv3ApduSequence {
-  // SelectApplication AID 0x504E50 ("PNP")
+export function buildDesfireEv3ApduSequence(
+  payload: KaleKeycardPayload,
+  explicitMasterKey?: Buffer | string | undefined,
+): DesfireEv3ApduSequence {
+  const masterKey = resolveKaleMasterAesKey(explicitMasterKey);
   const selectAppApdu = Buffer.from([0x90, 0x5a, 0x00, 0x00, 0x03, 0x50, 0x4e, 0x50, 0x00]);
-  // AuthenticateAES Key #1
   const authAesApdu = Buffer.from([0x90, 0xaa, 0x00, 0x00, 0x01, 0x01, 0x00]);
 
   const cardUidHex = payload.cardUidHex ?? '04A1B2C3D4E5F6';
-  const keySector1 = deriveDiversifiedDesfireSectorKey(KALE_MASTER_AES_KEY, cardUidHex, 1);
-  const keySector2 = deriveDiversifiedDesfireSectorKey(KALE_MASTER_AES_KEY, cardUidHex, 2);
+  const keySector1 = deriveDiversifiedDesfireSectorKey(masterKey, cardUidHex, 1);
+  const keySector2 = deriveDiversifiedDesfireSectorKey(masterKey, cardUidHex, 2);
 
   const sec1Text = `BLK:${payload.buildingBlock ?? 'MAIN'}|DOOR:${payload.primaryDoorAddr}|ACT:${payload.doorActivationState ?? 'ACTIVE'}|SEQ:${payload.keySequenceCounter}`;
   const sec2Text = `LOCKOFF:${(payload.lockOffConnectingDoors ?? []).join(',') || 'NONE'}|UNTIL:${payload.validUntilIso ?? ''}`;
@@ -290,7 +454,6 @@ export function buildDesfireEv3ApduSequence(payload: KaleKeycardPayload): Desfir
   const sec1Raw = Buffer.from(sec1Text, 'utf-8');
   const sec2Raw = Buffer.from(sec2Text, 'utf-8');
 
-  // Append 4-byte diversified sector MAC tag derived from AN10922 sector key
   const sec1Mac4 = crypto.createHmac('sha256', keySector1).update(sec1Raw).digest().subarray(0, 4);
   const sec2Mac4 = crypto.createHmac('sha256', keySector2).update(sec2Raw).digest().subarray(0, 4);
 
@@ -338,16 +501,28 @@ export interface KaleEncodedSectorData {
   doorActivationState: DoorActivationState;
   writeSuccess: boolean;
   writeDurationMs: number;
+  readerName: string;
+  atrHex: string;
+  swStatus: string;
   apduFrames: DesfireEv3ApduSequence;
+}
+
+export interface KaleCardEncoderOptions {
+  readonly masterKeyHex?: string | Buffer | undefined;
+  readonly cardReaderTransport?: PcscSmartCardTransport | undefined;
 }
 
 export class KaleCardEncoder {
   private encoderPort: string;
   private isConnected = true;
-  private issuedCardsHistory: Map<string, number> = new Map(); // stayId -> highest keySequenceCounter
+  private issuedCardsHistory: Map<string, number> = new Map();
+  private readonly masterKeyHex: string | Buffer | undefined;
+  private cardReaderTransport: PcscSmartCardTransport;
 
-  constructor(encoderPort = 'USB_HID_KALE_01') {
+  constructor(encoderPort = 'USB_HID_KALE_01', options?: KaleCardEncoderOptions | undefined) {
     this.encoderPort = encoderPort;
+    this.masterKeyHex = options?.masterKeyHex;
+    this.cardReaderTransport = options?.cardReaderTransport ?? new TcpPcscBridgeTransport();
   }
 
   getEncoderPort(): string {
@@ -358,45 +533,47 @@ export class KaleCardEncoder {
     this.isConnected = connected;
   }
 
-  encodeCard(request: KaleCardEncodeRequest): KaleEncodedSectorData {
+  setCardReaderTransport(transport: PcscSmartCardTransport): void {
+    this.cardReaderTransport = transport;
+  }
+
+  encodeCard(request: KaleCardEncodeRequest): Promise<KaleEncodedSectorData> {
     return this.encodeGuestCard(request);
   }
 
-  /**
-   * Encodes a Kale smart card, writing:
-   * - Coupled Lock-Off parent + connecting door sectors
-   * - Monotonic key_sequence_counter (invalidating older keys on replacement)
-   * - Initial Queue Room HELD_UNTIL_ROOM_READY sector
-   * - Real ISO-14443-4 DESFire EV3 APDU frames + CRC-32
-   */
-  encodeGuestCard(request: KaleCardEncodeRequest): KaleEncodedSectorData {
+  async encodeGuestCard(request: KaleCardEncodeRequest): Promise<KaleEncodedSectorData> {
     const start = Date.now();
     if (!this.isConnected) {
-      throw new Error(`Kale USB encoder on port ${this.encoderPort} is disconnected`);
+      throw new CardReaderNotPresentError(`Kale USB encoder on port ${this.encoderPort} is disconnected`);
+    }
+    if (!this.cardReaderTransport.isReaderConnected()) {
+      throw new CardReaderNotPresentError(`No physical PC/SC card reader present on ${this.encoderPort}`);
     }
 
-    // Verify key_sequence_counter monotonicity
     const previousCounter = this.issuedCardsHistory.get(request.stayId) ?? 0;
     if (request.keySequenceCounter <= previousCounter && previousCounter > 0) {
       throw new Error(
         `Key sequence counter must be strictly increasing on card replacement: requested ${request.keySequenceCounter}, previously issued ${previousCounter}`,
       );
     }
-    this.issuedCardsHistory.set(request.stayId, request.keySequenceCounter);
 
-    // Format Sector 1: Building + Primary Door
     const sec1 = `BLK:${request.buildingBlock}|DOOR:${request.primaryDoorAddr}|ACT:${request.doorActivationState}`;
-
-    // Format Sector 2: Coupled Lock-off connecting doors
     const connecting = (request.lockOffConnectingDoors ?? []).join(',');
     const sec2 = `LOCKOFF:${connecting || 'NONE'}`;
-
-    // Format Sector 3: Validity Timestamps + Monotonic Key Sequence Counter
     const sec3 = `FROM:${request.validFromIso}|UNTIL:${request.validUntilIso}|SEQ:${request.keySequenceCounter}|OVR:${request.overridePreviousGuestKeys ? 1 : 0}`;
 
     const rawTrack = `${sec1}###${sec2}###${sec3}`;
     const payloadHex = Buffer.from(rawTrack, 'utf-8').toString('hex');
-    const apduFrames = buildDesfireEv3ApduSequence(request);
+    const apduFrames = buildDesfireEv3ApduSequence(request, this.masterKeyHex);
+
+    const pcscAck = await this.cardReaderTransport.transmitApduSequence(apduFrames, request);
+    if (pcscAck.sw1 !== 0x90 || pcscAck.sw2 !== 0x00) {
+      throw new CardReaderNotPresentError(
+        `PC/SC card write failed with status ${pcscAck.sw1.toString(16)}/${pcscAck.sw2.toString(16)}`,
+      );
+    }
+
+    this.issuedCardsHistory.set(request.stayId, request.keySequenceCounter);
     const writeDurationMs = Date.now() - start;
 
     return {
@@ -409,6 +586,9 @@ export class KaleCardEncoder {
       doorActivationState: request.doorActivationState,
       writeSuccess: true,
       writeDurationMs,
+      readerName: pcscAck.readerName,
+      atrHex: pcscAck.atrHex,
+      swStatus: `${pcscAck.sw1.toString(16).padStart(2, '0')}${pcscAck.sw2.toString(16).padStart(2, '0')}`,
       apduFrames,
     };
   }
@@ -421,7 +601,7 @@ export class KaleCardEncoder {
 export interface WristbandScopes {
   turnstileZones: string[];
   dailySpendCap: Money;
-  offlineKioskPocketCap: Money; // 250 TRY offline floor escrow
+  offlineKioskPocketCap: Money;
   alcoholAllowed: boolean;
   kidsClubGuardianOfStayIds: string[];
   boardEntitlement: 'BB' | 'HB' | 'FB' | 'AI';
@@ -455,16 +635,24 @@ export interface WristbandProvisionResult {
   writeDurationMs: number;
 }
 
+export function resolveEscrowHmacSecret(explicitSecret?: string | undefined): string {
+  const candidate = explicitSecret ?? process.env['PANOPTESH_ESCROW_HMAC_SECRET'];
+  if (!candidate || candidate.trim().length === 0) {
+    throw new Error(
+      'PANOPTESH_ESCROW_HMAC_SECRET_NOT_CONFIGURED: Configure PANOPTESH_ESCROW_HMAC_SECRET or pass explicit secret.',
+    );
+  }
+  return candidate.trim();
+}
+
 export class MifareWristbandProvisioner {
   private masterHmacKey: Buffer;
 
-  constructor(hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
-    this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
+  constructor(hmacSecret?: string | undefined) {
+    const resolved = resolveEscrowHmacSecret(hmacSecret);
+    this.masterHmacKey = crypto.createHash('sha256').update(resolved).digest();
   }
 
-  /**
-   * Cryptographically signs 250 TRY offline floor escrow payload for offline pool/kiosk spending.
-   */
   signOfflineEscrow(
     wristbandUid: string,
     stayId: string,
@@ -473,7 +661,6 @@ export class MifareWristbandProvisioner {
   ): SignedOfflineEscrowPayload {
     const nonce = crypto.randomBytes(8).toString('hex');
     const kurusStr = pocketCap.toKurus().toString();
-
     const dataToSign = `${wristbandUid}|${stayId}|${kurusStr}|${pocketCap.currency}|${nonce}|${expiresAtIso}`;
     const signatureHex = crypto.createHmac('sha256', this.masterHmacKey).update(dataToSign).digest('hex');
 
@@ -488,9 +675,6 @@ export class MifareWristbandProvisioner {
     };
   }
 
-  /**
-   * Verifies offline escrow payload authenticity at an offline kiosk.
-   */
   verifyOfflineEscrowSignature(payload: SignedOfflineEscrowPayload): boolean {
     const dataToSign = `${payload.wristbandUid}|${payload.stayId}|${payload.offlinePocketCapKurus}|${payload.currency}|${payload.nonce}|${payload.expiresAtIso}`;
     const expectedSig = crypto.createHmac('sha256', this.masterHmacKey).update(dataToSign).digest('hex');
@@ -499,8 +683,6 @@ export class MifareWristbandProvisioner {
 
   provisionWristband(request: WristbandProvisionRequest): WristbandProvisionResult {
     const start = Date.now();
-
-    // Verify 250 TRY escrow pocket rule
     if (
       !request.scopes.offlineKioskPocketCap.currency ||
       request.scopes.offlineKioskPocketCap.currency !== 'TRY' ||
@@ -516,15 +698,13 @@ export class MifareWristbandProvisioner {
       request.validUntilIso,
     );
 
-    const writeDurationMs = Date.now() - start;
-
     return {
       wristbandUid: request.wristbandUid,
       stayId: request.stayId,
       scopesConfigured: true,
       offlineEscrow,
       provisionedAtUtc: new Date().toISOString(),
-      writeDurationMs,
+      writeDurationMs: Date.now() - start,
     };
   }
 }
@@ -537,12 +717,12 @@ export type MrzDocumentType = 'PASSPORT' | 'TCKK' | 'NATIONAL_ID';
 
 export interface MrzParsedDocument {
   documentType: MrzDocumentType;
-  issuingCountry: string; // 3-letter ISO (TUR, DEU, GBR, etc.)
+  issuingCountry: string;
   documentNumber: string;
   documentNumberMasked: string;
   nationality: string;
-  birthDateIso: string; // YYYY-MM-DD
-  expiryDateIso: string; // YYYY-MM-DD
+  birthDateIso: string;
+  expiryDateIso: string;
   sex: 'M' | 'F' | 'X';
   surname: string;
   givenNames: string;
@@ -550,23 +730,23 @@ export interface MrzParsedDocument {
   completedMonthsAtDate: (referenceDate: Date) => number;
 }
 
+export interface OpticalMrzScannerTransport {
+  captureMrzLines(): Promise<string[]>;
+}
+
 export class MrzDocumentParser {
   private static readonly ICAO_WEIGHTS = [7, 3, 1];
 
-  /**
-   * Calculates ICAO 9303 check digit over a string.
-   */
   static calculateIcaoCheckDigit(input: string): number {
     let sum = 0;
     for (let i = 0; i < input.length; i++) {
       const char = input.charAt(i);
       const weight = MrzDocumentParser.ICAO_WEIGHTS[i % 3] ?? 1;
       let val = 0;
-
       if (char >= '0' && char <= '9') {
         val = parseInt(char, 10);
       } else if (char >= 'A' && char <= 'Z') {
-        val = char.charCodeAt(0) - 55; // 'A' = 10, 'B' = 11, etc.
+        val = char.charCodeAt(0) - 55;
       } else if (char === '<') {
         val = 0;
       }
@@ -575,9 +755,6 @@ export class MrzDocumentParser {
     return sum % 10;
   }
 
-  /**
-   * Calculates completed months between birthDate and referenceDate.
-   */
   static calculateCompletedMonths(birthDate: Date, referenceDate: Date): number {
     let months = (referenceDate.getFullYear() - birthDate.getFullYear()) * 12;
     months += referenceDate.getMonth() - birthDate.getMonth();
@@ -587,48 +764,44 @@ export class MrzDocumentParser {
     return Math.max(0, months);
   }
 
-  /**
-   * Parses 2-line (TD3 Passport) or 3-line (TD1 Turkish TCKK) MRZ lines.
-   * Enforces Zero-Raw-Scan storage: throws if given image buffer, returns structured metadata only.
-   */
   static parseMrz(lines: string[]): MrzParsedDocument {
     const cleanLines = lines.map((l) => l.trim().toUpperCase());
 
     if (cleanLines.length === 2 && cleanLines[0]!.length === 44 && cleanLines[1]!.length === 44) {
       return MrzDocumentParser.parseTd3Passport(cleanLines[0]!, cleanLines[1]!);
-    } else if (cleanLines.length === 3 && cleanLines[0]!.length === 30 && cleanLines[1]!.length === 30 && cleanLines[2]!.length === 30) {
+    } else if (
+      cleanLines.length === 3 &&
+      cleanLines[0]!.length === 30 &&
+      cleanLines[1]!.length === 30 &&
+      cleanLines[2]!.length === 30
+    ) {
       return MrzDocumentParser.parseTd1Tckk(cleanLines[0]!, cleanLines[1]!, cleanLines[2]!);
     } else {
-      throw new Error(`Unsupported MRZ format: expected 2 lines of 44 chars (TD3) or 3 lines of 30 chars (TD1), received ${cleanLines.length} lines`);
+      throw new Error(
+        `Unsupported MRZ format: expected 2 lines of 44 chars (TD3) or 3 lines of 30 chars (TD1), received ${cleanLines.length} lines`,
+      );
     }
   }
 
   private static parseTd3Passport(line1: string, line2: string): MrzParsedDocument {
-    // Line 1: P<TUR<DEMIR<<FATMA<<<<<<<<<<<<<<<<<<<<<<<<<<
     const issuingCountry = line1.substring(2, 5).replace(/</g, '');
     const namesPart = line1.substring(5);
     const [surnamePart = '', givenNamesPart = ''] = namesPart.split('<<');
     const surname = surnamePart.replace(/</g, ' ').trim();
     const givenNames = givenNamesPart.replace(/</g, ' ').trim();
 
-    // Line 2: U123456784TUR8405193F3205194<<<<<<<<<<<<<<02
     const docNumRaw = line2.substring(0, 9);
     const docNumCheck = parseInt(line2.charAt(9), 10);
     const isDocNumValid = MrzDocumentParser.calculateIcaoCheckDigit(docNumRaw) === docNumCheck;
-
     const nationality = line2.substring(10, 13).replace(/</g, '');
-
     const dobRaw = line2.substring(13, 19);
     const dobCheck = parseInt(line2.charAt(19), 10);
     const isDobValid = MrzDocumentParser.calculateIcaoCheckDigit(dobRaw) === dobCheck;
-
     const sexChar = line2.charAt(20) as 'M' | 'F' | 'X';
-
     const expRaw = line2.substring(21, 27);
     const expCheck = parseInt(line2.charAt(27), 10);
     const isExpValid = MrzDocumentParser.calculateIcaoCheckDigit(expRaw) === expCheck;
 
-    // Format birthDate (YYMMDD -> YYYY-MM-DD)
     const yy = parseInt(dobRaw.substring(0, 2), 10);
     const currentYy = new Date().getUTCFullYear() % 100;
     const fullYear = yy > currentYy ? 1900 + yy : 2000 + yy;
@@ -637,7 +810,6 @@ export class MrzDocumentParser {
     const birthDateIso = `${fullYear}-${mm}-${dd}`;
     const birthDateObj = new Date(`${birthDateIso}T00:00:00Z`);
 
-    // Format expiryDate
     const expYy = parseInt(expRaw.substring(0, 2), 10);
     const expFullYear = 2000 + expYy;
     const expMm = expRaw.substring(2, 4);
@@ -664,26 +836,19 @@ export class MrzDocumentParser {
   }
 
   private static parseTd1Tckk(line1: string, line2: string, line3: string): MrzParsedDocument {
-    // Line 1: I<TUR123456784<0<<<<<<<<<<<<<<
     const issuingCountry = line1.substring(2, 5).replace(/</g, '');
     const docNumRaw = line1.substring(5, 14);
     const docNumCheck = parseInt(line1.charAt(14), 10);
     const isDocNumValid = MrzDocumentParser.calculateIcaoCheckDigit(docNumRaw) === docNumCheck;
-
-    // Line 2: 8405193F3205194TUR<<<<<<<<<<<6
     const dobRaw = line2.substring(0, 6);
     const dobCheck = parseInt(line2.charAt(6), 10);
     const isDobValid = MrzDocumentParser.calculateIcaoCheckDigit(dobRaw) === dobCheck;
-
     const sexChar = line2.charAt(7) as 'M' | 'F' | 'X';
-
     const expRaw = line2.substring(8, 14);
     const expCheck = parseInt(line2.charAt(14), 10);
     const isExpValid = MrzDocumentParser.calculateIcaoCheckDigit(expRaw) === expCheck;
-
     const nationality = line2.substring(15, 18).replace(/</g, '');
 
-    // Line 3: KAYA<<MEHMET<<<<<<<<<<<<<<<<<<
     const [surnamePart = '', givenNamesPart = ''] = line3.split('<<');
     const surname = surnamePart.replace(/</g, ' ').trim();
     const givenNames = givenNamesPart.replace(/</g, ' ').trim();
@@ -723,21 +888,27 @@ export class MrzDocumentParser {
 }
 
 // ============================================================================
-// 5. Live Localhost Station Hardware HTTP + RFC 6455 WebSocket Daemon
+// 5. Live Localhost Station Hardware mTLS HTTP + RFC 6455 WSS WebSocket Daemon
 // ============================================================================
 
 const RFC6455_WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 export interface StationUsbBridgeDaemonOptions {
-  port?: number;
-  host?: string;
+  port?: number | undefined;
+  host?: string | undefined;
+  masterKeyHex?: string | Buffer | undefined;
+  cardReaderTransport?: PcscSmartCardTransport | undefined;
+  opticalScannerTransport?: OpticalMrzScannerTransport | undefined;
+  serviceAuthToken?: string | undefined;
+  tls?: UsbBridgeTlsOptions | undefined;
 }
 
 export interface StationUsbBridgeDaemonHandle {
-  server: http.Server;
+  server: http.Server | https.Server;
   port: number;
   url: string;
   wsUrl: string;
+  isTls: boolean;
   sessionBinder: StationSessionBinder;
   kaleEncoder: KaleCardEncoder;
   stop(): Promise<void>;
@@ -829,8 +1000,22 @@ export async function startStationUsbBridgeDaemon(
   const host = normalizedOptions.host ?? '127.0.0.1';
   const requestedPort = normalizedOptions.port ?? 0;
 
+  const tlsOptions = resolveUsbBridgeTlsOptionsFromEnv(normalizedOptions.tls);
+  if (process.env['NODE_ENV'] === 'production' && !tlsOptions) {
+    throw new Error(
+      'DAEMON_MTLS_REQUIRED_IN_PRODUCTION: station-usb-bridge requires mTLS / wss:// TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) in production.',
+    );
+  }
+
+  const serviceAuthToken =
+    normalizedOptions.serviceAuthToken ?? process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] ?? '';
+
   const sessionBinder = new StationSessionBinder('FRONT_DESK_WS_01');
-  const kaleEncoder = new KaleCardEncoder('USB_HID_KALE_01');
+  const kaleEncoder = new KaleCardEncoder('USB_HID_KALE_01', {
+    masterKeyHex: normalizedOptions.masterKeyHex,
+    cardReaderTransport: normalizedOptions.cardReaderTransport,
+  });
+  const opticalScannerTransport = normalizedOptions.opticalScannerTransport;
   const upgradedSockets = new Set<import('node:stream').Duplex>();
 
   const broadcastWsEvent = (eventPayload: Record<string, unknown>): void => {
@@ -842,11 +1027,24 @@ export async function startStationUsbBridgeDaemon(
     }
   };
 
-  const server = http.createServer(async (req, res) => {
+  const requestListener: http.RequestListener = async (req, res) => {
     const method = req.method ?? 'GET';
     const urlPath = (req.url ?? '/').split('?')[0];
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    if (!isStationServiceCallerAuthorized(req, serviceAuthToken)) {
+      res.writeHead(401);
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: 'UNAUTHORIZED_HARDWARE_SERVICE',
+          message:
+            'Valid x-hardware-service-token, Authorization Bearer, or verified mTLS client certificate is required.',
+        }),
+      );
+      return;
+    }
 
     try {
       if (method === 'GET' && urlPath === '/healthz') {
@@ -857,6 +1055,9 @@ export async function startStationUsbBridgeDaemon(
             stationId: sessionBinder.stationId,
             encoderPort: kaleEncoder.getEncoderPort(),
             sessionState: sessionBinder.getCurrentState(),
+            desfireApduReady: true,
+            apduStepCount: 5,
+            mtlsEnabled: Boolean(tlsOptions),
           }),
         );
         return;
@@ -864,12 +1065,25 @@ export async function startStationUsbBridgeDaemon(
 
       if (method === 'POST' && urlPath === '/api/usb/mrz-scan') {
         const body = await readStationJsonBody(req);
-        const lines = Array.isArray(body.lines)
-          ? body.lines.map((l) => String(l))
-          : [
-              'P<TURDEMIR<<FATMA<<<<<<<<<<<<<<<<<<<<<<<<<<<',
-              `U12345678${MrzDocumentParser.calculateIcaoCheckDigit('U12345678')}TUR840519${MrzDocumentParser.calculateIcaoCheckDigit('840519')}F320519${MrzDocumentParser.calculateIcaoCheckDigit('320519')}<<<<<<<<<<<<<<02`,
-            ];
+        let lines: string[] | null =
+          Array.isArray(body.lines) && body.lines.length >= 2
+            ? body.lines.map((l) => String(l))
+            : null;
+        if (!lines && opticalScannerTransport) {
+          lines = await opticalScannerTransport.captureMrzLines();
+        }
+        if (!lines || lines.length < 2) {
+          res.writeHead(400);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'HARDWARE_SCANNER_OR_MRZ_INPUT_REQUIRED',
+              message:
+                'No physical USB-HID optical MRZ scanner attached and request body omitted valid MRZ lines.',
+            }),
+          );
+          return;
+        }
         const parsed = MrzDocumentParser.parseMrz(lines);
         const refDate =
           typeof body.referenceDateIso === 'string'
@@ -925,7 +1139,7 @@ export async function startStationUsbBridgeDaemon(
             body.doorActivationState === 'HELD_UNTIL_ROOM_READY' ? 'HELD_UNTIL_ROOM_READY' : 'ACTIVE',
         };
 
-        const encoded = kaleEncoder.encodeCard(encodeReq);
+        const encoded = await kaleEncoder.encodeCard(encodeReq);
         broadcastWsEvent({
           type: 'KALE_KEYCARD_ENCODED',
           stationId: sessionBinder.stationId,
@@ -947,12 +1161,36 @@ export async function startStationUsbBridgeDaemon(
       res.writeHead(404);
       res.end(JSON.stringify({ error: 'Not Found' }));
     } catch (err) {
+      if (err instanceof CardReaderNotPresentError) {
+        res.writeHead(err.statusCode);
+        res.end(JSON.stringify({ ok: false, error: err.code, message: err.message }));
+        return;
+      }
       res.writeHead(400);
-      res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
     }
-  });
+  };
+
+  const server: http.Server | https.Server = tlsOptions
+    ? https.createServer(
+        {
+          key: tlsOptions.key,
+          cert: tlsOptions.cert,
+          ...(tlsOptions.ca ? { ca: tlsOptions.ca } : {}),
+          requestCert: tlsOptions.requestCert ?? Boolean(tlsOptions.ca),
+          rejectUnauthorized: tlsOptions.rejectUnauthorized ?? Boolean(tlsOptions.ca),
+        },
+        requestListener,
+      )
+    : http.createServer(requestListener);
 
   server.on('upgrade', (req, socket) => {
+    if (!isStationServiceCallerAuthorized(req, serviceAuthToken)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nUNAUTHORIZED_HARDWARE_SERVICE');
+      socket.destroy();
+      return;
+    }
+
     const upgradeHeader = req.headers.upgrade;
     const wsKey = req.headers['sec-websocket-key'];
     if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket' || typeof wsKey !== 'string') {
@@ -979,7 +1217,7 @@ export async function startStationUsbBridgeDaemon(
     socket.on('close', () => upgradedSockets.delete(socket));
     socket.on('error', () => upgradedSockets.delete(socket));
 
-    socket.on('data', (chunk: Buffer) => {
+    socket.on('data', async (chunk: Buffer) => {
       const frame = decodeWsClientFrame(chunk);
       if (!frame) return;
 
@@ -990,7 +1228,6 @@ export async function startStationUsbBridgeDaemon(
       }
 
       if (frame.opcode === 0x09) {
-        // RFC 6455 Ping -> Reply with Pong (0x8a) + JSON PONG text frame
         const pongPayload = frame.payload.subarray(0, Math.min(frame.payload.length, 125));
         socket.write(Buffer.concat([Buffer.from([0x8a, pongPayload.length]), pongPayload]));
         socket.write(
@@ -1019,34 +1256,46 @@ export async function startStationUsbBridgeDaemon(
               ? parsedCmd.type
               : frame.text.trim();
         if (action === 'ENCODE_KEYCARD') {
-          const encoded = kaleEncoder.encodeCard({
-            encoderStationId: 'FO_RECEPTION_DESK_01',
-            stayId:
-              typeof parsedCmd?.stayId === 'string' ? parsedCmd.stayId : `STAY_WS_${Date.now()}`,
-            folioWindowId: 'FOLIO_W1',
-            buildingBlock:
-              typeof parsedCmd?.buildingBlock === 'string' ? parsedCmd.buildingBlock : 'RES_BLOCK_A',
-            primaryDoorAddr:
-              typeof parsedCmd?.primaryDoorAddr === 'string' ? parsedCmd.primaryDoorAddr : 'A-101',
-            lockOffConnectingDoors: Array.isArray(parsedCmd?.lockOffConnectingDoors)
-              ? parsedCmd.lockOffConnectingDoors.map((d) => String(d))
-              : [],
-            validFromIso: '2026-11-16T14:00:00Z',
-            validUntilIso: '2026-11-20T12:00:00Z',
-            keySequenceCounter:
-              typeof parsedCmd?.keySequenceCounter === 'number' ? parsedCmd.keySequenceCounter : 1,
-            overridePreviousGuestKeys: true,
-            doorActivationState: 'ACTIVE',
-          });
-          socket.write(
-            encodeWsTextFrame(
-              JSON.stringify({
-                type: 'KALE_KEYCARD_ENCODED',
-                stationId: sessionBinder.stationId,
-                ...encoded,
-              }),
-            ),
-          );
+          try {
+            const encoded = await kaleEncoder.encodeCard({
+              encoderStationId: 'FO_RECEPTION_DESK_01',
+              stayId:
+                typeof parsedCmd?.stayId === 'string' ? parsedCmd.stayId : `STAY_WS_${Date.now()}`,
+              folioWindowId: 'FOLIO_W1',
+              buildingBlock:
+                typeof parsedCmd?.buildingBlock === 'string' ? parsedCmd.buildingBlock : 'RES_BLOCK_A',
+              primaryDoorAddr:
+                typeof parsedCmd?.primaryDoorAddr === 'string' ? parsedCmd.primaryDoorAddr : 'A-101',
+              lockOffConnectingDoors: Array.isArray(parsedCmd?.lockOffConnectingDoors)
+                ? parsedCmd.lockOffConnectingDoors.map((d) => String(d))
+                : [],
+              validFromIso: '2026-11-16T14:00:00Z',
+              validUntilIso: '2026-11-20T12:00:00Z',
+              keySequenceCounter:
+                typeof parsedCmd?.keySequenceCounter === 'number' ? parsedCmd.keySequenceCounter : 1,
+              overridePreviousGuestKeys: true,
+              doorActivationState: 'ACTIVE',
+            });
+            socket.write(
+              encodeWsTextFrame(
+                JSON.stringify({
+                  type: 'KALE_KEYCARD_ENCODED',
+                  stationId: sessionBinder.stationId,
+                  ...encoded,
+                }),
+              ),
+            );
+          } catch (err) {
+            socket.write(
+              encodeWsTextFrame(
+                JSON.stringify({
+                  type: 'ENCODE_ERROR',
+                  error: err instanceof CardReaderNotPresentError ? err.code : 'ENCODE_FAILED',
+                  message: err instanceof Error ? err.message : String(err),
+                }),
+              ),
+            );
+          }
           return;
         }
 
@@ -1078,14 +1327,17 @@ export async function startStationUsbBridgeDaemon(
 
   const addr = server.address();
   const port = typeof addr === 'object' && addr !== null ? addr.port : requestedPort;
-  const url = `http://${host}:${port}`;
-  const wsUrl = `ws://${host}:${port}`;
+  const httpScheme = tlsOptions ? 'https' : 'http';
+  const wsScheme = tlsOptions ? 'wss' : 'ws';
+  const url = `${httpScheme}://${host}:${port}`;
+  const wsUrl = `${wsScheme}://${host}:${port}`;
 
   return {
     server,
     port,
     url,
     wsUrl,
+    isTls: Boolean(tlsOptions),
     sessionBinder,
     kaleEncoder,
     stop: async () => {
@@ -1097,4 +1349,3 @@ export async function startStationUsbBridgeDaemon(
     },
   };
 }
-

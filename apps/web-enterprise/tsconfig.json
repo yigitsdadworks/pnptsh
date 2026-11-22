@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@panoptesh/kernel/testing": ["../../packages/kernel/src/testing/test-auth-helpers.ts"],
       "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
       "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"],
       "@panoptesh/db": ["../../packages/db/src/index.ts"],
@@ -16,7 +17,6 @@
       "@panoptesh/station-usb-bridge": ["../../apps/station-usb-bridge/src/index.ts"],
       "@panoptesh/pci-tokenization-vault": ["../../apps/pci-tokenization-vault/src/index.ts"],
       "@panoptesh/elektra-cutover-cli": ["../../tools/elektra-cutover-cli/src/index.ts"],
-      "@panoptesh/hil-hardware-simulators": ["../../tools/hil-hardware-simulators/src/index.ts"],
       "@panoptesh/pos-kds-terminal": ["../../apps/pos-kds-terminal/src/index.ts"],
       "@panoptesh/staff-mobile-pwa": ["../../apps/staff-mobile-pwa/src/index.ts"],
       "@panoptesh/guest-owner-superapp": ["../../apps/guest-owner-superapp/src/index.ts"],

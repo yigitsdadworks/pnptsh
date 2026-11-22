@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Money, ActorContext, mintSignedSessionToken } from '@panoptesh/kernel';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestGatewayHeaders,
+} from '@panoptesh/kernel/testing';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 import {
   EdgeHttpRpcGateway,
@@ -36,8 +40,14 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
   let sseHub: EdgeSseEventStreamHub;
 
   beforeEach(() => {
+    ensureTestAuthEnvironment();
     sseHub = new EdgeSseEventStreamHub();
     gateway = new EdgeHttpRpcGateway({ sseHub });
+  });
+
+  const gmHeaders = (extra: Record<string, string> = {}): Record<string, string> => ({
+    ...mintSignedTestGatewayHeaders(authorizedGmActor),
+    ...extra,
   });
 
   // ===========================================================================
@@ -115,9 +125,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
-        headers: {
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-        },
+        headers: gmHeaders(),
       });
 
       expect(res.status).toBe(200);
@@ -134,10 +142,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
-          'x-idempotency-key': idempotencyKey,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-        },
+        headers: gmHeaders({ 'x-idempotency-key': idempotencyKey }),
         body: {
           input: {
             reservationId: 'RES-901',
@@ -165,10 +170,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res1 = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
-          'x-idempotency-key': idempotencyKey,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-        },
+        headers: gmHeaders({ 'x-idempotency-key': idempotencyKey }),
         body: {
           input: {
             reservationId: 'RES-902',
@@ -185,10 +187,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res2 = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
-          'x-idempotency-key': idempotencyKey,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-        },
+        headers: gmHeaders({ 'x-idempotency-key': idempotencyKey }),
         body: {
           input: {
             reservationId: 'RES-902',
@@ -208,10 +207,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
-          'x-actor-context': JSON.stringify(authorizedGmActor),
-          // No x-idempotency-key provided
-        },
+        headers: gmHeaders(),
         body: {
           input: { reservationId: 'RES-999' },
         },
@@ -227,9 +223,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'GET',
         path: '/trpc/pmsTapeChart.getTapeChartGrid',
-        headers: {
-          'x-actor-context': JSON.stringify(unverifiedSgkActor),
-        },
+        headers: mintSignedTestGatewayHeaders(unverifiedSgkActor),
       });
 
       expect(res.status).toBe(403);
@@ -243,14 +237,13 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/trpc/frontDeskCheckIn.executeFrontDeskCheckIn',
-        headers: {
+        headers: gmHeaders({
           'x-idempotency-key': `idemp-mc-${Date.now()}`,
-          'x-actor-context': JSON.stringify(authorizedGmActor),
           'x-scope-context': JSON.stringify({
             financialImpactTry: 250000,
             vknId: '9990001111',
           }),
-        },
+        }),
         body: {
           input: {
             reservationId: 'RES-HIGH-VAL',
@@ -287,7 +280,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/express-checkin',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           unitId: 'UNIT-101',
           reservationId: 'RES-101',
@@ -327,7 +320,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const badRes = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/express-checkin',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           unitId: 'UNIT-101',
           reservationId: 'RES-BAD-TCKN',
@@ -348,7 +341,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/express-checkin',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           unitId: 'UNIT-102',
           reservationId: 'RES-102',
@@ -383,7 +376,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/folio-waterfall-post',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           folioId: 'FOLIO-801',
           sellerVkn: '9990001111',
@@ -432,7 +425,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/folio-waterfall-post',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           folioId: 'RES-802',
           windowId: 'WIN-CLINIC-EXCLUSIVE',
@@ -461,7 +454,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/pos-wristband-charge',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           checkId: 'CHK-DINER-001',
           wristbandId: 'WB-NFC-771',
@@ -498,7 +491,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const res = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/pos-wristband-charge',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           checkId: 'CHK-BAR-002',
           wristbandId: 'WB-MINOR-16',
@@ -533,7 +526,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const resToxic = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/panoptesh-frontier-export',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           envelopeId: 'ENV-TOXIC-001',
           payload: toxicPayload,
@@ -565,7 +558,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const resClean = await gateway.handleRpcRequest({
         method: 'POST',
         path: '/workflows/panoptesh-frontier-export',
-        headers: {},
+        headers: gmHeaders(),
         body: {
           envelopeId: 'ENV-CLEAN-002',
           payload: cleanPayload,

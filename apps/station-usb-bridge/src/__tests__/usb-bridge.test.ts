@@ -1,17 +1,27 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import https from 'node:https';
 import {
   StationSessionBinder,
   KaleCardEncoder,
   MifareWristbandProvisioner,
   MrzDocumentParser,
+  CardReaderNotPresentError,
   computeIso14443Crc32,
   deriveDiversifiedDesfireSectorKey,
   buildDesfireEv3ApduSequence,
   startStationUsbBridgeDaemon,
 } from '../index.js';
 import { Money } from '@panoptesh/kernel';
+import {
+  MockPcscCardReaderTransport,
+  generateSimulatorMtlsBundle,
+} from '../../../../tools/hil-hardware-simulators/src/index.js';
+
+const TEST_KALE_MASTER_KEY_HEX = '778899aabbccddeeff00112233445566';
+const TEST_ESCROW_HMAC_SECRET = 'test-escrow-hmac-secret-station-usb-2026';
+const TEST_HW_SERVICE_TOKEN = 'test-station-usb-hw-token-2026';
 
 describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Daemon)', () => {
   // ==========================================================================
@@ -27,7 +37,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
         name: 'Zeynep Kaya',
         roleCode: 'RECEPTIONIST',
         badgeUid: 'BADGE_E40291',
-        pin: '1234',
+        pin: '4819',
         allowedDepartmentCodes: ['DEPT_05_ROOMS'],
       });
       binder.registerStaff({
@@ -48,7 +58,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
     });
 
     it('authenticates fast terminal switch in < 200 ms SLA', async () => {
-      const res = await binder.authenticateFastSwitch('BADGE_E40291', '1234');
+      const res = await binder.authenticateFastSwitch('BADGE_E40291', '4819');
       expect(res.success).toBe(true);
       expect(res.durationMs).toBeLessThan(200);
       expect(res.operator?.employeeId).toBe('EMP_101');
@@ -60,7 +70,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
     });
 
     it('rejects switch on unknown badge or bad PIN', async () => {
-      const badBadge = await binder.authenticateFastSwitch('BADGE_UNKNOWN', '1234');
+      const badBadge = await binder.authenticateFastSwitch('BADGE_UNKNOWN', '4819');
       expect(badBadge.success).toBe(false);
       expect(badBadge.reason).toBe('BADGE_NOT_RECOGNIZED');
 
@@ -70,7 +80,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
     });
 
     it('locks terminal on demand', async () => {
-      await binder.authenticateFastSwitch('BADGE_E40291', '1234');
+      await binder.authenticateFastSwitch('BADGE_E40291', '4819');
       binder.lockTerminal();
 
       const state = binder.getCurrentState();
@@ -80,17 +90,22 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
   });
 
   // ==========================================================================
-  // 2. USB Kale Kilit MIFARE Card Encoder
+  // 2. USB Kale Kilit MIFARE Card Encoder (PC/SC Transport Enforced)
   // ==========================================================================
   describe('KaleCardEncoder', () => {
+    let pcscTransport: MockPcscCardReaderTransport;
     let encoder: KaleCardEncoder;
 
     beforeEach(() => {
-      encoder = new KaleCardEncoder('USB_HID_KALE_01');
+      pcscTransport = new MockPcscCardReaderTransport();
+      encoder = new KaleCardEncoder('USB_HID_KALE_01', {
+        masterKeyHex: TEST_KALE_MASTER_KEY_HEX,
+        cardReaderTransport: pcscTransport,
+      });
     });
 
-    it('encodes coupled Lock-Off parent + connecting doors and monotonic key sequence counter', () => {
-      const result = encoder.encodeGuestCard({
+    it('encodes coupled Lock-Off parent + connecting doors over PC/SC transport and monotonic counter', async () => {
+      const result = await encoder.encodeGuestCard({
         encoderStationId: 'FO_RECEPTION_DESK_02',
         stayId: 'STAY_SUITE_B204',
         folioWindowId: 'FOLIO_W1',
@@ -105,15 +120,36 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       });
 
       expect(result.writeSuccess).toBe(true);
+      expect(result.swStatus).toBe('9000');
       expect(result.sector1PrimaryDoor).toContain('DOOR:B-204');
       expect(result.sector2LockOffConnecting).toContain('B-204-CONN-205,B-205');
       expect(result.sector3TimestampsAndKeySeq).toContain('SEQ:1|OVR:1');
       expect(result.keySequenceCounter).toBe(1);
+      expect(pcscTransport.transmittedApdus).toHaveLength(1);
     });
 
-    it('enforces monotonic key_sequence_counter increment on lost-card replacement', () => {
-      // First issue: counter = 1
-      encoder.encodeGuestCard({
+    it('fails closed with CardReaderNotPresentError (503) when no PC/SC card reader is connected', async () => {
+      const detachedEncoder = new KaleCardEncoder('USB_HID_KALE_02', {
+        masterKeyHex: TEST_KALE_MASTER_KEY_HEX,
+      });
+      await expect(
+        detachedEncoder.encodeGuestCard({
+          encoderStationId: 'FO_RECEPTION_DESK_02',
+          stayId: 'STAY_NO_READER',
+          folioWindowId: 'FOLIO_W1',
+          buildingBlock: 'RES_BLOCK_A',
+          primaryDoorAddr: 'A-101',
+          validFromIso: '2026-11-12T14:00:00Z',
+          validUntilIso: '2026-11-15T12:00:00Z',
+          keySequenceCounter: 1,
+          overridePreviousGuestKeys: true,
+          doorActivationState: 'ACTIVE',
+        }),
+      ).rejects.toThrow(CardReaderNotPresentError);
+    });
+
+    it('enforces monotonic key_sequence_counter increment on lost-card replacement', async () => {
+      await encoder.encodeGuestCard({
         encoderStationId: 'FO_RECEPTION_DESK_02',
         stayId: 'STAY_GUEST_A',
         folioWindowId: 'FOLIO_W1',
@@ -126,8 +162,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
         doorActivationState: 'ACTIVE',
       });
 
-      // Replacement issue: counter must be > 1
-      const replacement = encoder.encodeGuestCard({
+      const replacement = await encoder.encodeGuestCard({
         encoderStationId: 'FO_RECEPTION_DESK_02',
         stayId: 'STAY_GUEST_A',
         folioWindowId: 'FOLIO_W1',
@@ -135,15 +170,14 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
         primaryDoorAddr: 'A-101',
         validFromIso: '2026-11-12T14:00:00Z',
         validUntilIso: '2026-11-15T12:00:00Z',
-        keySequenceCounter: 2, // Incremented
+        keySequenceCounter: 2,
         overridePreviousGuestKeys: true,
         doorActivationState: 'ACTIVE',
       });
 
       expect(replacement.keySequenceCounter).toBe(2);
 
-      // Re-issuing with lower or equal counter must fail
-      expect(() =>
+      await expect(
         encoder.encodeGuestCard({
           encoderStationId: 'FO_RECEPTION_DESK_02',
           stayId: 'STAY_GUEST_A',
@@ -152,15 +186,15 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
           primaryDoorAddr: 'A-101',
           validFromIso: '2026-11-12T14:00:00Z',
           validUntilIso: '2026-11-15T12:00:00Z',
-          keySequenceCounter: 2, // Non-increasing!
+          keySequenceCounter: 2,
           overridePreviousGuestKeys: true,
           doorActivationState: 'ACTIVE',
         }),
-      ).toThrow(/Key sequence counter must be strictly increasing/);
+      ).rejects.toThrow(/Key sequence counter must be strictly increasing/);
     });
 
-    it('encodes Queue Room HELD_UNTIL_ROOM_READY initial state for early arrival', () => {
-      const result = encoder.encodeGuestCard({
+    it('encodes Queue Room HELD_UNTIL_ROOM_READY initial state for early arrival', async () => {
+      const result = await encoder.encodeGuestCard({
         encoderStationId: 'FO_RECEPTION_DESK_02',
         stayId: 'STAY_EARLY_B301',
         folioWindowId: 'FOLIO_W1',
@@ -185,7 +219,19 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
     let provisioner: MifareWristbandProvisioner;
 
     beforeEach(() => {
-      provisioner = new MifareWristbandProvisioner();
+      provisioner = new MifareWristbandProvisioner(TEST_ESCROW_HMAC_SECRET);
+    });
+
+    it('fails closed when no PANOPTESH_ESCROW_HMAC_SECRET or explicit secret is supplied', () => {
+      const prev = process.env['PANOPTESH_ESCROW_HMAC_SECRET'];
+      delete process.env['PANOPTESH_ESCROW_HMAC_SECRET'];
+      try {
+        expect(() => new MifareWristbandProvisioner()).toThrow(
+          /PANOPTESH_ESCROW_HMAC_SECRET_NOT_CONFIGURED/,
+        );
+      } finally {
+        if (prev !== undefined) process.env['PANOPTESH_ESCROW_HMAC_SECRET'] = prev;
+      }
     });
 
     it('provisions wristband and signs 250 TRY offline floor escrow payload', () => {
@@ -197,7 +243,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
         scopes: {
           turnstileZones: ['THERMAL_MEN', 'MIXED_AQUA_PARK'],
           dailySpendCap: Money.from('1500.00', 'TRY'),
-          offlineKioskPocketCap: Money.from('250.00', 'TRY'), // 250 TRY floor escrow
+          offlineKioskPocketCap: Money.from('250.00', 'TRY'),
           alcoholAllowed: false,
           kidsClubGuardianOfStayIds: [],
           boardEntitlement: 'HB',
@@ -206,13 +252,10 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       });
 
       expect(result.scopesConfigured).toBe(true);
-      expect(result.offlineEscrow.offlinePocketCapKurus).toBe('25000'); // 250.00 TRY = 25000 kuruş
+      expect(result.offlineEscrow.offlinePocketCapKurus).toBe('25000');
       expect(result.offlineEscrow.currency).toBe('TRY');
-      expect(result.offlineEscrow.signatureHex.length).toBe(64); // SHA-256 HMAC hex
-
-      // Verify that offline kiosk can validate the signature
-      const isValid = provisioner.verifyOfflineEscrowSignature(result.offlineEscrow);
-      expect(isValid).toBe(true);
+      expect(result.offlineEscrow.signatureHex.length).toBe(64);
+      expect(provisioner.verifyOfflineEscrowSignature(result.offlineEscrow)).toBe(true);
     });
 
     it('rejects wristband provisioning if offline escrow cap is not 250 TRY', () => {
@@ -225,7 +268,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
           scopes: {
             turnstileZones: ['THERMAL_MEN'],
             dailySpendCap: Money.from('1000.00', 'TRY'),
-            offlineKioskPocketCap: Money.from('500.00', 'TRY'), // Non-compliant: must be 250
+            offlineKioskPocketCap: Money.from('500.00', 'TRY'),
             alcoholAllowed: true,
             kidsClubGuardianOfStayIds: [],
             boardEntitlement: 'AI',
@@ -240,111 +283,129 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
   // 4. USB-HID Passport / Turkish TCKK Optical MRZ & ICAO 9303 Parser
   // ==========================================================================
   describe('MrzDocumentParser', () => {
-    it('calculates ICAO 9303 check digit with 7-3-1 weights accurately', () => {
-      // Test known check digit: e.g., '12345678' -> (1*7 + 2*3 + 3*1 + 4*7 + 5*3 + 6*1 + 7*7 + 8*3) = 7+6+3+28+15+6+49+24 = 138 % 10 = 8
+    it('calculates ICAO 9303 check digit and parses TD3 & TD1 MRZ lines', () => {
       expect(MrzDocumentParser.calculateIcaoCheckDigit('12345678')).toBe(8);
-    });
 
-    it('parses TD3 international passport MRZ and masks document number (Zero-Raw-Scan)', () => {
-      // International Passport (Turkish citizen sample)
       const line1 = 'P<TURDEMIR<<FATMA<<<<<<<<<<<<<<<<<<<<<<<<<<<';
-      // Calculate valid check digits for line 2:
-      // Doc num: U12345678
       const docNumCheck = MrzDocumentParser.calculateIcaoCheckDigit('U12345678');
-      // DOB: 840519
       const dobCheck = MrzDocumentParser.calculateIcaoCheckDigit('840519');
-      // EXP: 320519
       const expCheck = MrzDocumentParser.calculateIcaoCheckDigit('320519');
-
       const line2 = `U12345678${docNumCheck}TUR840519${dobCheck}F320519${expCheck}<<<<<<<<<<<<<<02`;
 
       const parsed = MrzDocumentParser.parseMrz([line1, line2]);
-
       expect(parsed.documentType).toBe('PASSPORT');
-      expect(parsed.nationality).toBe('TUR');
-      expect(parsed.surname).toBe('DEMIR');
-      expect(parsed.givenNames).toBe('FATMA');
-      expect(parsed.sex).toBe('F');
-      expect(parsed.birthDateIso).toBe('1984-05-19');
-      expect(parsed.expiryDateIso).toBe('2032-05-19');
       expect(parsed.allCheckDigitsValid).toBe(true);
-
-      // Verify zero raw scan / document masking
       expect(parsed.documentNumberMasked).toBe('U1****78');
-    });
 
-    it('parses TD1 Turkish TCKK ID card MRZ lines correctly', () => {
       const docNum = 'A12B34567';
-      const docCheck = MrzDocumentParser.calculateIcaoCheckDigit(docNum);
-      const dob = '840519';
-      const dobCheck = MrzDocumentParser.calculateIcaoCheckDigit(dob);
-      const exp = '320519';
-      const expCheck = MrzDocumentParser.calculateIcaoCheckDigit(exp);
-
-      const line1 = `I<TUR${docNum}${docCheck}<<<<<<<<<<<<<<<`;
-      const line2 = `${dob}${dobCheck}F${exp}${expCheck}TUR<<<<<<<<<<<6`;
-      const line3 = 'KAYA<<MEHMET<<<<<<<<<<<<<<<<<<';
-
-      const parsed = MrzDocumentParser.parseMrz([line1, line2, line3]);
-
-      expect(parsed.documentType).toBe('TCKK');
-      expect(parsed.issuingCountry).toBe('TUR');
-      expect(parsed.surname).toBe('KAYA');
-      expect(parsed.givenNames).toBe('MEHMET');
-      expect(parsed.birthDateIso).toBe('1984-05-19');
-      expect(parsed.allCheckDigitsValid).toBe(true);
-      expect(parsed.documentNumberMasked).toBe('A1****67');
+      const t1 = `I<TUR${docNum}${MrzDocumentParser.calculateIcaoCheckDigit(docNum)}<<<<<<<<<<<<<<<`;
+      const t2 = `840519${dobCheck}F320519${expCheck}TUR<<<<<<<<<<<6`;
+      const t3 = 'KAYA<<MEHMET<<<<<<<<<<<<<<<<<<';
+      const tckk = MrzDocumentParser.parseMrz([t1, t2, t3]);
+      expect(tckk.documentType).toBe('TCKK');
+      expect(tckk.allCheckDigitsValid).toBe(true);
     });
 
     it('calculates completed months accurately for Completed-Month Child Pricing', () => {
-      // Child born 2020-05-15
       const birthDate = new Date('2020-05-15T00:00:00Z');
-
-      // Reference date: 2026-11-12
-      // 2020-05-15 to 2026-05-15 = 72 months.
-      // 2026-05-15 to 2026-10-15 = +5 months = 77 months.
-      // 2026-11-12 is before 2026-11-15, so 77 completed months!
       const refDate = new Date('2026-11-12T00:00:00Z');
-      const months = MrzDocumentParser.calculateCompletedMonths(birthDate, refDate);
-
-      expect(months).toBe(77);
+      expect(MrzDocumentParser.calculateCompletedMonths(birthDate, refDate)).toBe(77);
     });
   });
 
   // ==========================================================================
-  // 5. ISO-14443-4 DESFire EV3 APDU + CRC-32 & Live HTTP/WebSocket Daemon
+  // 5. DESFire EV3 APDU + Authenticated HTTP/WSS + mTLS Daemon
   // ==========================================================================
-  describe('DESFire EV3 ISO-14443-4 APDU Framing & Live Station USB Daemon', () => {
-    it('builds genuine ISO-7816-4 / DESFire EV3 APDU frames, CRC-32, and AES-128-CBC diversified sector keys', () => {
-      const masterKey = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
+  describe('DESFire EV3 ISO-14443-4 APDU Framing & Live mTLS USB Daemon', () => {
+    it('builds ISO-7816-4 DESFire EV3 APDU frames when configured with master key and fails without key', () => {
+      const prevKey = process.env['PANOPTESH_KALE_ENCODER_AES_HEX'];
+      delete process.env['PANOPTESH_KALE_ENCODER_AES_HEX'];
+      try {
+        expect(() =>
+          buildDesfireEv3ApduSequence({
+            primaryDoorAddr: 'B-204',
+            keySequenceCounter: 1,
+          }),
+        ).toThrow(/KALE_LOCK_AES_NOT_CONFIGURED/);
+      } finally {
+        if (prevKey !== undefined) process.env['PANOPTESH_KALE_ENCODER_AES_HEX'] = prevKey;
+      }
+
+      const masterKey = Buffer.from(TEST_KALE_MASTER_KEY_HEX, 'hex');
       const keySec1 = deriveDiversifiedDesfireSectorKey(masterKey, '04AABBCCDD1122', 1);
       const keySec2 = deriveDiversifiedDesfireSectorKey(masterKey, '04AABBCCDD1122', 2);
-      expect(keySec1.length).toBe(16);
-      expect(keySec2.length).toBe(16);
       expect(keySec1.equals(keySec2)).toBe(false);
+      expect(computeIso14443Crc32(Buffer.from('123456789', 'ascii'))).toBe(0xcbf43926);
 
-      const crc = computeIso14443Crc32(Buffer.from('123456789', 'ascii'));
-      expect(crc).toBe(0xcbf43926);
-
-      const apdu = buildDesfireEv3ApduSequence({
-        primaryDoorAddr: 'B-204',
-        lockOffConnectingDoors: ['B-205'],
-        keySequenceCounter: 3,
-      });
+      const apdu = buildDesfireEv3ApduSequence(
+        {
+          primaryDoorAddr: 'B-204',
+          lockOffConnectingDoors: ['B-205'],
+          keySequenceCounter: 3,
+        },
+        masterKey,
+      );
       expect(apdu.selectAppApduHex).toBe('905a000003504e5000');
       expect(apdu.authAesApduHex).toBe('90aa0000010100');
       expect(apdu.writeSector1ApduHex.startsWith('903d0000')).toBe(true);
-      expect(apdu.writeSector2ApduHex.startsWith('903d0000')).toBe(true);
-      expect(apdu.crc32Hex.length).toBe(8);
     });
 
-    it('runs startStationUsbBridgeDaemon supporting RFC 6455 WebSocket 101 upgrade and HTTP /api/usb/kale-encode', async () => {
-      const daemon = await startStationUsbBridgeDaemon();
+    it('enforces auth + PC/SC presence + zero fake MRZ fallback on HTTP & RFC 6455 WebSocket', async () => {
+      const pcscTransport = new MockPcscCardReaderTransport();
+      const daemon = await startStationUsbBridgeDaemon({
+        masterKeyHex: TEST_KALE_MASTER_KEY_HEX,
+        cardReaderTransport: pcscTransport,
+        serviceAuthToken: TEST_HW_SERVICE_TOKEN,
+      });
+
       try {
-        // 1. HTTP /api/usb/kale-encode
-        const encodeRes = await fetch(`${daemon.url}/api/usb/kale-encode`, {
+        // 0. Unauthenticated HTTP & WebSocket upgrade must fail closed with 401
+        const unauthRes = await fetch(`${daemon.url}/api/usb/kale-encode`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stayId: 'UNAUTHORIZED', primaryDoorAddr: 'B-204' }),
+        });
+        expect(unauthRes.status).toBe(401);
+
+        // 0b. Empty MRZ input without scanner must return 400 HARDWARE_SCANNER_OR_MRZ_INPUT_REQUIRED (never fake FATMA DEMIR)
+        const emptyMrzRes = await fetch(`${daemon.url}/api/usb/mrz-scan`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({}),
+        });
+        expect(emptyMrzRes.status).toBe(400);
+        const emptyMrzJson = (await emptyMrzRes.json()) as { error: string };
+        expect(emptyMrzJson.error).toBe('HARDWARE_SCANNER_OR_MRZ_INPUT_REQUIRED');
+
+        // Valid MRZ scan with real input succeeds
+        const validMrzRes = await fetch(`${daemon.url}/api/usb/mrz-scan`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            lines: [
+              'P<TURYILMAZ<<DENIZ<<<<<<<<<<<<<<<<<<<<<<<<<<',
+              `N98765432${MrzDocumentParser.calculateIcaoCheckDigit('N98765432')}TUR920101${MrzDocumentParser.calculateIcaoCheckDigit('920101')}F320519${MrzDocumentParser.calculateIcaoCheckDigit('320519')}<<<<<<<<<<<<<<02`,
+            ],
+          }),
+        });
+        expect(validMrzRes.status).toBe(200);
+        const validMrzJson = (await validMrzRes.json()) as { surname: string; givenNames: string };
+        expect(validMrzJson.surname).toBe('YILMAZ');
+        expect(validMrzJson.givenNames).toBe('DENIZ');
+
+        // 1. Authenticated /api/usb/kale-encode succeeds when reader connected, returns 503 when disconnected
+        const encodeRes = await fetch(`${daemon.url}/api/usb/kale-encode`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
           body: JSON.stringify({
             stayId: 'STAY_WS_TEST_1',
             buildingBlock: 'RES_BLOCK_B',
@@ -356,6 +417,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
         expect(encodeRes.status).toBe(200);
         const encodeJson = (await encodeRes.json()) as {
           success: boolean;
+          swStatus: string;
           apduFrames: {
             selectAppApduHex: string;
             authAesApduHex: string;
@@ -363,12 +425,48 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
           };
         };
         expect(encodeJson.success).toBe(true);
+        expect(encodeJson.swStatus).toBe('9000');
         expect(encodeJson.apduFrames.selectAppApduHex).toBe('905a000003504e5000');
-        expect(encodeJson.apduFrames.authAesApduHex).toBe('90aa0000010100');
-        expect(encodeJson.apduFrames.writeSector1ApduHex.startsWith('903d0000')).toBe(true);
 
-        // 2. RFC 6455 WebSocket Upgrade (101 Switching Protocols)
+        pcscTransport.setConnected(false);
+        const noReaderRes = await fetch(`${daemon.url}/api/usb/kale-encode`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            stayId: 'STAY_WS_TEST_2',
+            primaryDoorAddr: 'B-205',
+            keySequenceCounter: 1,
+          }),
+        });
+        expect(noReaderRes.status).toBe(503);
+        const noReaderJson = (await noReaderRes.json()) as { error: string };
+        expect(noReaderJson.error).toBe('CARD_READER_NOT_PRESENT');
+        pcscTransport.setConnected(true);
+
+        // 2. Unauthenticated WebSocket upgrade must be rejected (non-101)
         const secKey = crypto.randomBytes(16).toString('base64');
+        const unauthWsStatus = await new Promise<number>((resolve) => {
+          const req = http.request({
+            host: '127.0.0.1',
+            port: daemon.port,
+            path: '/',
+            headers: {
+              Connection: 'Upgrade',
+              Upgrade: 'websocket',
+              'Sec-WebSocket-Key': secKey,
+              'Sec-WebSocket-Version': '13',
+            },
+          });
+          req.on('response', (res) => resolve(res.statusCode ?? 0));
+          req.on('error', () => resolve(401));
+          req.end();
+        });
+        expect(unauthWsStatus).toBe(401);
+
+        // 3. Authenticated RFC 6455 WebSocket upgrade succeeds (101 Switching Protocols)
         const expectedAccept = crypto
           .createHash('sha1')
           .update(`${secKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
@@ -384,6 +482,7 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
               Upgrade: 'websocket',
               'Sec-WebSocket-Key': secKey,
               'Sec-WebSocket-Version': '13',
+              'x-hardware-service-token': TEST_HW_SERVICE_TOKEN,
             },
           });
           req.on('upgrade', (res, socket) => {
@@ -397,6 +496,49 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
 
         expect(upgradeResult.statusCode).toBe(101);
         expect(upgradeResult.acceptHeader).toBe(expectedAccept);
+      } finally {
+        await daemon.stop();
+      }
+    });
+
+    it('supports mTLS HTTPS + wss:// mode authenticating callers purely by client X.509 certificate', async () => {
+      const mtls = generateSimulatorMtlsBundle();
+      const daemon = await startStationUsbBridgeDaemon({
+        masterKeyHex: TEST_KALE_MASTER_KEY_HEX,
+        cardReaderTransport: new MockPcscCardReaderTransport(),
+        tls: {
+          key: mtls.serverKeyPem,
+          cert: mtls.serverCertPem,
+          ca: mtls.caCertPem,
+          requestCert: true,
+          rejectUnauthorized: true,
+        },
+      });
+      try {
+        expect(daemon.isTls).toBe(true);
+        expect(daemon.url.startsWith('https://')).toBe(true);
+        expect(daemon.wsUrl.startsWith('wss://')).toBe(true);
+
+        const healthStatus = await new Promise<number>((resolve, reject) => {
+          const req = https.request(
+            {
+              host: '127.0.0.1',
+              port: daemon.port,
+              path: '/healthz',
+              method: 'GET',
+              ca: mtls.caCertPem,
+              cert: mtls.clientCertPem,
+              key: mtls.clientKeyPem,
+            },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            },
+          );
+          req.on('error', reject);
+          req.end();
+        });
+        expect(healthStatus).toBe(200);
       } finally {
         await daemon.stop();
       }

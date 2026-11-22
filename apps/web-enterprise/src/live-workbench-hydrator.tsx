@@ -554,17 +554,17 @@ export function getInteractiveFieldsForRouter(
 // Default Actor & Screen-to-Router RPC Resolver for Live Hydration
 // ============================================================================
 
-export const DEFAULT_FALLBACK_ACTOR: ActorContext = {
-  id: 'ACTOR-GM-PORTAL-01',
-  roleCode: 'GENERAL_MANAGER',
-  roleIndex: 2,
-  roleBitmask: [0xFFFFFFFFFFFFFFFFn, 0xFFFFFFFFFFFFFFFFn, 0xFFFFFFFFFFFFFFFFn],
-  isActive: true,
-  sgkVerified: true,
-  allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-  allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
-  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-  singleActorLimitTry: 1000000,
+export const UNPRIVILEGED_VIEWER_ACTOR: ActorContext = {
+  id: 'UNAUTHENTICATED-VIEWER',
+  roleCode: 'GUEST_READONLY_VIEWER',
+  roleIndex: -1,
+  roleBitmask: [0n, 0n, 0n],
+  isActive: false,
+  sgkVerified: false,
+  allowedVknIds: [],
+  allowedBlockIds: [],
+  allowedOutletIds: [],
+  singleActorLimitTry: 0,
 };
 
 export function resolveDefaultRpcForScreen(screenCode: string): {
@@ -928,13 +928,13 @@ export function queryLiveScreenStateSnapshot(
     actualRouter = routerOrActor as CanonicalDomainRouterKey;
     actualQueryProc = queryProcedureOrTenantId;
     actualMutationProc = mutationProcedure;
-    actualActor = actor ?? DEFAULT_FALLBACK_ACTOR;
+    actualActor = actor ?? UNPRIVILEGED_VIEWER_ACTOR;
     actualTenantId = tenantId ?? 'default-tenant';
   } else {
     if (typeof routerOrActor === 'object' && routerOrActor !== null) {
       actualActor = routerOrActor as ActorContext;
     } else {
-      actualActor = DEFAULT_FALLBACK_ACTOR;
+      actualActor = UNPRIVILEGED_VIEWER_ACTOR;
     }
     actualTenantId =
       typeof queryProcedureOrTenantId === 'string' ? queryProcedureOrTenantId : 'default-tenant';

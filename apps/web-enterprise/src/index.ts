@@ -31,6 +31,7 @@
  */
 
 import crypto from 'node:crypto';
+import { resolveEscrowHmacSecret } from '@panoptesh/station-usb-bridge';
 import {
   can,
   type ActorContext,
@@ -440,12 +441,17 @@ export interface ExpressCheckInResult {
 }
 
 export class FrontDeskExpressCheckInController {
-  private masterHmacKey: Buffer;
+  private readonly explicitHmacSecret: string | undefined;
   private issuedCardsHistory: Map<string, number> = new Map();
   private kbsOutboxQueue: DualKbsOutboxRecord[] = [];
 
-  constructor(hmacSecret = 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026') {
-    this.masterHmacKey = crypto.createHash('sha256').update(hmacSecret).digest();
+  constructor(hmacSecret?: string | undefined) {
+    this.explicitHmacSecret = hmacSecret;
+  }
+
+  private getMasterHmacKey(): Buffer {
+    const resolved = resolveEscrowHmacSecret(this.explicitHmacSecret);
+    return crypto.createHash('sha256').update(resolved).digest();
   }
 
   getKbsOutboxQueue(): readonly DualKbsOutboxRecord[] {
@@ -643,7 +649,7 @@ export class FrontDeskExpressCheckInController {
     const nonce = crypto.randomBytes(8).toString('hex');
     const pocketCapTry = '250.00';
     const dataToSign = `${request.wristbandUid}|${request.stayId}|25000|TRY|${nonce}|${request.departureDate.toISOString()}`;
-    const sigHex = crypto.createHmac('sha256', this.masterHmacKey).update(dataToSign).digest('hex');
+    const sigHex = crypto.createHmac('sha256', this.getMasterHmacKey()).update(dataToSign).digest('hex');
 
     // 8. Dual KBS (EGM / Jandarma) Outbox Staging
     const jurisdiction = request.jurisdiction ?? 'JANDARMA';

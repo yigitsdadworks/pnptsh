@@ -4,6 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
 import {
+  MockLogoRestServer,
+  createSimulatorLogoApiClient,
+} from '../../../../tools/hil-hardware-simulators/src/index.js';
+import {
   pushGlMahsupVoucher,
   pushSalesInvoiceWithKonaklamaTax,
   pushForeignOtaKdv2ReverseCharge,
@@ -253,6 +257,8 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
 
       const logoClient = new HttpLogoRestApiClient({
         baseUrl: 'https://logo.narven.local',
+        username: 'NARVEN_API',
+        password: 'SECRET',
         fetchImpl: mockFetch,
       });
 
@@ -304,28 +310,32 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
     it('routes vouchers with date <= companyLockedUntilDate to prior-period adjustment queue without mutating sealed months', async () => {
       const sealedUntil = new Date('2026-10-31'); // October sealed
       const voucherDate = new Date('2026-10-15'); // Mid-October voucher attempting late post
+      const simLogoClient = createSimulatorLogoApiClient(new MockLogoRestServer());
 
-      const result = await pushGlMahsupVoucher({
-        panopteshExtRefUid: 'late-october-voucher-001',
-        voucherDate,
-        journalDescription: 'Late Spa invoice received after month closure',
-        departmentCode: 'SPA',
-        companyLockedUntilDate: sealedUntil,
-        lines: [
-          {
-            accountCode: '740.01.001',
-            sign: 0,
-            lineMoney: Money.from('1500.00', 'TRY'),
-            lineDescription: 'Late spa supply',
-          },
-          {
-            accountCode: '320.01.001',
-            sign: 1,
-            lineMoney: Money.from('1500.00', 'TRY'),
-            lineDescription: 'Vendor payable',
-          },
-        ],
-      });
+      const result = await pushGlMahsupVoucher(
+        {
+          panopteshExtRefUid: 'late-october-voucher-001',
+          voucherDate,
+          journalDescription: 'Late Spa invoice received after month closure',
+          departmentCode: 'SPA',
+          companyLockedUntilDate: sealedUntil,
+          lines: [
+            {
+              accountCode: '740.01.001',
+              sign: 0,
+              lineMoney: Money.from('1500.00', 'TRY'),
+              lineDescription: 'Late spa supply',
+            },
+            {
+              accountCode: '320.01.001',
+              sign: 1,
+              lineMoney: Money.from('1500.00', 'TRY'),
+              lineDescription: 'Vendor payable',
+            },
+          ],
+        },
+        simLogoClient,
+      );
 
       expect(result.status).toBe('PRIOR_PERIOD_ADJUSTMENT_ROUTED');
       expect(result.isPeriodLocked).toBe(true);
@@ -334,35 +344,59 @@ describe('@panoptesh/connector-logo-rest: 2-Way Logo Tiger REST API Connector', 
       expect(result.message).toContain('sealed e-Defter period');
     });
 
-    it('permits posting vouchers dated strictly after companyLockedUntilDate', async () => {
+    it('permits posting vouchers dated strictly after companyLockedUntilDate and rejects missing client', async () => {
       const sealedUntil = new Date('2026-10-31');
       const openDate = new Date('2026-11-05');
+      const simLogoClient = createSimulatorLogoApiClient(new MockLogoRestServer());
 
-      const result = await pushGlMahsupVoucher({
-        panopteshExtRefUid: 'current-november-voucher-002',
-        voucherDate: openDate,
-        journalDescription: 'Standard November Maintenance',
-        departmentCode: 'MAINTENANCE',
-        companyLockedUntilDate: sealedUntil,
-        lines: [
-          {
-            accountCode: '770.01.001',
-            sign: 0,
-            lineMoney: Money.from('3200.00', 'TRY'),
-            lineDescription: 'HVAC repair',
-          },
-          {
-            accountCode: '100.01.001',
-            sign: 1,
-            lineMoney: Money.from('3200.00', 'TRY'),
-            lineDescription: 'Cash payment',
-          },
-        ],
-      });
+      const result = await pushGlMahsupVoucher(
+        {
+          panopteshExtRefUid: 'current-november-voucher-002',
+          voucherDate: openDate,
+          journalDescription: 'Standard November Maintenance',
+          departmentCode: 'MAINTENANCE',
+          companyLockedUntilDate: sealedUntil,
+          lines: [
+            {
+              accountCode: '770.01.001',
+              sign: 0,
+              lineMoney: Money.from('3200.00', 'TRY'),
+              lineDescription: 'HVAC repair',
+            },
+            {
+              accountCode: '100.01.001',
+              sign: 1,
+              lineMoney: Money.from('3200.00', 'TRY'),
+              lineDescription: 'Cash payment',
+            },
+          ],
+        },
+        simLogoClient,
+      );
 
       expect(result.status).toBe('ACK_CREATED');
+      expect(result.logicalRef).toBeGreaterThan(410200);
       expect(result.isPeriodLocked).toBe(false);
       expect(result.adjustedPostingDate).toBeUndefined();
+
+      await expect(
+        pushGlMahsupVoucher(
+          {
+            panopteshExtRefUid: 'no-client-voucher-003',
+            voucherDate: openDate,
+            journalDescription: 'Missing client rejection check',
+            lines: [
+              {
+                accountCode: '770.01.001',
+                sign: 0,
+                lineMoney: Money.from('100.00', 'TRY'),
+                lineDescription: 'Test',
+              },
+            ],
+          },
+          undefined as unknown as LogoApiClient,
+        ),
+      ).rejects.toThrow('LOGO_API_CLIENT_REQUIRED');
     });
   });
 

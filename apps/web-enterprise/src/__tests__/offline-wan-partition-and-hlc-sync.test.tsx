@@ -10,14 +10,24 @@ import {
   getRouterStateSynchronizer,
   resetAllLiveRouterState,
 } from '@panoptesh/edge-api-server';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+} from '@panoptesh/kernel/testing';
 
 describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC Queue & WAN-Partition Verification Suite', () => {
   let server: PanopteshPortalServer;
   let baseUrl: string;
+  let cookieHeader: { Cookie: string };
+  let authJsonHeaders: Record<string, string>;
 
   beforeEach(async () => {
+    const authEnv = ensureTestAuthEnvironment();
     resetAllLiveRouterState();
-    server = createPanopteshPortalServer();
+    server = createPanopteshPortalServer({ sessionHmacSecret: authEnv.sessionHmacSecret });
+    const sessionCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+    cookieHeader = { Cookie: sessionCookie };
+    authJsonHeaders = { 'Content-Type': 'application/json', Cookie: sessionCookie };
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve());
     });
@@ -62,7 +72,9 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
   });
 
   it('3. GET & POST /api/offline/downtime-pack generate an AES-256-GCM encrypted 15-minute downtime pack that decrypts cleanly via OfflineDowntimePackEngine', async () => {
-    const getRes = await fetch(`${baseUrl}/api/offline/downtime-pack`);
+    const getRes = await fetch(`${baseUrl}/api/offline/downtime-pack`, {
+      headers: cookieHeader,
+    });
     expect(getRes.status).toBe(200);
 
     const packData = (await getRes.json()) as {
@@ -96,7 +108,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     const customKeyHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     const postRes = await fetch(`${baseUrl}/api/offline/downtime-pack`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ passphraseKeyHex: customKeyHex }),
     });
     expect(postRes.status).toBe(200);
@@ -110,7 +122,9 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
 
   it('4. POST /api/offline/toggle-partition switches portal into WAN_PARTITION_AUTONOMOUS_EDGE mode and activates the Amber WAN-Partition Banner in GET /?screen=PMS-01', async () => {
     // Initially online
-    const initialStatusRes = await fetch(`${baseUrl}/api/offline/status`);
+    const initialStatusRes = await fetch(`${baseUrl}/api/offline/status`, {
+      headers: cookieHeader,
+    });
     const initialStatus = (await initialStatusRes.json()) as Record<string, unknown>;
     expect(initialStatus['mode']).toBe('ONLINE_CLOUD_CONNECTED');
     expect(initialStatus['isWanPartitioned']).toBe(false);
@@ -118,7 +132,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     // Toggle partition ON
     const toggleRes = await fetch(`${baseUrl}/api/offline/toggle-partition`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ isWanPartitioned: true }),
     });
     expect(toggleRes.status).toBe(200);
@@ -134,7 +148,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     expect(replay.some((e) => e.event === 'WAN_PARTITION_STATE_CHANGED')).toBe(true);
 
     // Verify HTML document renders active Amber WAN-Partition Banner
-    const htmlRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+    const htmlRes = await fetch(`${baseUrl}/?screen=PMS-01`, { headers: cookieHeader });
     expect(htmlRes.status).toBe(200);
     const html = await htmlRes.text();
     expect(html).toContain('data-partitioned="true"');
@@ -146,7 +160,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
   it('5. POST /api/offline/enqueue queues multiple offline HLC mutations while partitioned and updates status & pending outbox badge', async () => {
     await fetch(`${baseUrl}/api/offline/toggle-partition`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ isWanPartitioned: true }),
     });
 
@@ -180,7 +194,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     for (const m of mutations) {
       const enqRes = await fetch(`${baseUrl}/api/offline/enqueue`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify(m),
       });
       expect(enqRes.status).toBe(200);
@@ -188,7 +202,9 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
       expect(enqData['ok']).toBe(true);
     }
 
-    const statusRes = await fetch(`${baseUrl}/api/offline/status`);
+    const statusRes = await fetch(`${baseUrl}/api/offline/status`, {
+      headers: cookieHeader,
+    });
     const statusJson = (await statusRes.json()) as {
       queuedOfflineMutationsCount: number;
       queuedOfflineMutations: Array<Record<string, unknown>>;
@@ -197,7 +213,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     expect(statusJson.queuedOfflineMutations).toHaveLength(3);
 
     // Check HTML portal shows Pending Outbox: 3 tx queued
-    const htmlRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+    const htmlRes = await fetch(`${baseUrl}/?screen=PMS-01`, { headers: cookieHeader });
     const html = await htmlRes.text();
     expect(html).toContain('Pending Outbox: 3 tx queued');
   });
@@ -210,13 +226,13 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     // Switch to partition mode and enqueue 3 domain mutations
     await fetch(`${baseUrl}/api/offline/toggle-partition`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ isWanPartitioned: true }),
     });
 
     await fetch(`${baseUrl}/api/offline/enqueue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         mutationId: 'edge-fin-1',
         entityId: 'FOLIO-INIT-001',
@@ -229,7 +245,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
 
     await fetch(`${baseUrl}/api/offline/enqueue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         mutationId: 'edge-inv-1',
         entityId: 'UNIT-STD-101',
@@ -246,7 +262,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
 
     await fetch(`${baseUrl}/api/offline/enqueue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         mutationId: 'edge-prof-1',
         entityId: 'RES-INIT-001',
@@ -260,7 +276,7 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     // Now sync queue with concurrent cloud mutations on the same 3 entities
     const syncRes = await fetch(`${baseUrl}/api/offline/sync-queue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         cloudConcurrentMutations: [
           {
@@ -332,14 +348,18 @@ describe('Wave 37 (Plan 12): Portal Offline Service Worker, Client IndexedDB HLC
     expect(res001?.['dietaryPreference']).toBe('GLUTEN_FREE');
 
     // Queue is now empty and mode is back to ONLINE_CLOUD_CONNECTED
-    const postSyncStatusRes = await fetch(`${baseUrl}/api/offline/status`);
+    const postSyncStatusRes = await fetch(`${baseUrl}/api/offline/status`, {
+      headers: cookieHeader,
+    });
     const postSyncStatus = (await postSyncStatusRes.json()) as Record<string, unknown>;
     expect(postSyncStatus['mode']).toBe('ONLINE_CLOUD_CONNECTED');
     expect(postSyncStatus['queuedOfflineMutationsCount']).toBe(0);
   });
 
   it('7. Portal HTML document embeds Service Worker registration, window.__panopteshOfflineQueue, and online reconnection listener', async () => {
-    const res = await fetch(`${baseUrl}/portal?screen=EXEC-01B`);
+    const res = await fetch(`${baseUrl}/portal?screen=EXEC-01B`, {
+      headers: cookieHeader,
+    });
     expect(res.status).toBe(200);
     const html = await res.text();
 

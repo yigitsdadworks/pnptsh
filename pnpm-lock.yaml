@@ -146,6 +146,9 @@ importers:
       '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@panoptesh/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@panoptesh/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel

@@ -3,13 +3,21 @@
  *
  * Implements:
  * 1. PBKDF2-SHA256 / scrypt constant-time (`timingSafeEqual`) PIN digest verification.
- * 2. Canonical Narven Thermal Town Staff Directory (`CANONICAL_STAFF_DIRECTORY`) covering
- *    standard operational actors with SGK employment status enforcement.
+ * 2. PostgreSQL-backed staff directory loading (`public.iam_staff_user`) and session
+ *    revocation ledger (`panoptesh_iam.staff_session`).
  * 3. HMAC-SHA256 signed session token generation (`panoptesh_session=<base64url(payload)>.<hmacHex>`)
- *    and constant-time tamper verification (`verifySignedSessionToken`).
+ *    and constant-time tamper verification (`verifySignedSessionToken`) with zero fallback secrets.
  */
 
-import { pbkdf2Sync, scryptSync, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  pbkdf2Sync,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto';
+import { type ActorContext, getRoleByCode } from './action-registry.js';
 
 export type SgkEmploymentStatus = 'ACTIVE_SGK_VERIFIED' | 'SUSPENDED' | 'TERMINATED';
 
@@ -48,6 +56,9 @@ export interface SignedSessionTokenPayload {
   readonly actorId: string;
   readonly roleCode: string;
   readonly allowedVknIds: readonly string[];
+  readonly allowedOutletIds?: readonly string[] | undefined;
+  readonly allowedBlockIds?: readonly string[] | undefined;
+  readonly sgkVerified?: boolean | undefined;
   readonly stationId: string;
   readonly maxApprovalLimitTry?: string | undefined;
   readonly issuedAtIso: string;
@@ -62,26 +73,29 @@ export interface VerifySignedSessionTokenResult {
   readonly reason?: string | undefined;
 }
 
+export interface SqlQueryExecutor {
+  query<T = Record<string, unknown>>(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<{ rows: T[] }>;
+}
+
+export interface PostgresStaffDirectoryRow {
+  readonly user_id: string;
+  readonly username: string;
+  readonly full_name: string;
+  readonly role_code: string;
+  readonly terminal_quick_pin_hash: string | null;
+  readonly mifare_badge_uid_hex: string | null;
+  readonly supervisor_override_cap: string | null;
+  readonly allowed_vkn_ids: readonly string[] | null;
+  readonly is_active: boolean;
+}
+
 const PBKDF2_ITERATIONS = 10000;
 const PBKDF2_KEYLEN_BYTES = 32;
 const PBKDF2_DIGEST = 'sha256';
-
 const SESSION_HMAC_SALT = 'panoptesh-narven-session-kdf-salt-v1';
-
-export function resolveDerivedSessionHmacKey(): Buffer {
-  const configuredSecret = process.env['PANOPTESH_SESSION_HMAC_SECRET'];
-  if (configuredSecret && configuredSecret.trim().length > 0) {
-    return scryptSync(configuredSecret, SESSION_HMAC_SALT, 32);
-  }
-  if (process.env['NODE_ENV'] === 'production') {
-    throw new Error(
-      'PANOPTESH_SESSION_HMAC_SECRET must be configured in production mode before starting staff authentication',
-    );
-  }
-  return scryptSync('panoptesh-narven-campus-iam-hmac-v1-master-seed', SESSION_HMAC_SALT, 32);
-}
-
-const DERIVED_SESSION_HMAC_KEY: Buffer = resolveDerivedSessionHmacKey();
 
 const REVOKED_OR_BAD_PINS: ReadonlySet<string> = new Set([
   'INVALID_PIN',
@@ -92,6 +106,88 @@ const REVOKED_OR_BAD_PINS: ReadonlySet<string> = new Set([
   'BAD_PIN',
   'REVOKED_PIN',
 ]);
+
+/**
+ * Derives the 256-bit HMAC key for staff session tokens strictly from configured secret
+ * (`overrideSecret` or `PANOPTESH_SESSION_HMAC_SECRET`). Fails closed if unset.
+ */
+export function resolveDerivedSessionHmacKey(overrideSecret?: string): Buffer {
+  const configuredSecret =
+    overrideSecret !== undefined ? overrideSecret : process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+  if (!configuredSecret || configuredSecret.trim().length < 16) {
+    throw new Error(
+      'SESSION_HMAC_SECRET_NOT_CONFIGURED: PANOPTESH_SESSION_HMAC_SECRET (>= 16 chars) must be configured before signing or verifying staff sessions',
+    );
+  }
+  return scryptSync(configuredSecret.trim(), SESSION_HMAC_SALT, 32);
+}
+
+/**
+ * Computes HMAC-SHA256 hex digest over serialized actor header payload (`x-actor-context`).
+ */
+export function signActorSessionContext(rawPayload: string, secret: string): string {
+  if (!secret || secret.trim().length === 0) {
+    throw new Error('ACTOR_SESSION_SECRET_REQUIRED: non-empty HMAC secret required');
+  }
+  return createHmac('sha256', secret.trim()).update(rawPayload, 'utf8').digest('hex');
+}
+
+/**
+ * Verifies HMAC-SHA256 `x-actor-signature` header against raw `x-actor-context` payload
+ * using constant-time `timingSafeEqual`.
+ */
+export function verifyActorSessionSignature(
+  rawHeader: string,
+  signature: string,
+  secret: string,
+): boolean {
+  if (!rawHeader || !signature || !secret || secret.trim().length === 0) {
+    return false;
+  }
+  const normalizedSig = signature.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalizedSig)) {
+    return false;
+  }
+  const expected = createHmac('sha256', secret.trim()).update(rawHeader, 'utf8').digest('hex');
+  try {
+    return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(normalizedSig, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Computes HMAC-SHA256 hex signature for cross-app bridge notifications (`X-Panoptesh-Bridge-Signature`).
+ */
+export function signBridgeEventPayload(rawBody: string, secret: string): string {
+  if (!secret || secret.trim().length === 0) {
+    throw new Error('BRIDGE_HMAC_SECRET_NOT_CONFIGURED: PANOPTESH_BRIDGE_HMAC_SECRET required');
+  }
+  return createHmac('sha256', secret.trim()).update(rawBody, 'utf8').digest('hex');
+}
+
+/**
+ * Verifies cross-app bridge event HMAC-SHA256 signature in constant time.
+ */
+export function verifyBridgeEventSignature(
+  rawBody: string,
+  signatureHex: string,
+  secret: string,
+): boolean {
+  if (!rawBody || !signatureHex || !secret || secret.trim().length === 0) {
+    return false;
+  }
+  const clean = signatureHex.trim().replace(/^sha256=/i, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) {
+    return false;
+  }
+  const expected = createHmac('sha256', secret.trim()).update(rawBody, 'utf8').digest('hex');
+  try {
+    return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(clean, 'hex'));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Computes a deterministic PBKDF2-SHA256 hex digest for a staff PIN and salt.
@@ -145,322 +241,18 @@ function isRevokedOrMalformedPin(rawPin: string): boolean {
   return false;
 }
 
-function buildCanonicalMember(params: {
-  actorId: string;
-  displayName: string;
-  roleCode: string;
-  allowedVknIds: readonly string[];
-  allowedOutletIds: readonly string[];
-  sgkEmploymentStatus: SgkEmploymentStatus;
-  pinSalt: string;
-  defaultPin: string;
-  mifareBadgeUidHex: string;
-  maxApprovalLimitTry: string;
-}): StaffDirectoryMember {
-  return {
-    actorId: params.actorId,
-    displayName: params.displayName,
-    roleCode: params.roleCode,
-    allowedVknIds: params.allowedVknIds,
-    allowedOutletIds: params.allowedOutletIds,
-    sgkEmploymentStatus: params.sgkEmploymentStatus,
-    pinSalt: params.pinSalt,
-    pinHashHex: hashStaffPinPbkdf2(params.defaultPin, params.pinSalt),
-    mifareBadgeUidHex: params.mifareBadgeUidHex,
-    maxApprovalLimitTry: params.maxApprovalLimitTry,
-  };
+function constantTimeNormalizedBadgeEquals(suppliedUid: string, registeredUid: string): boolean {
+  if (!registeredUid || !suppliedUid) return false;
+  const aDigest = createHash('sha256').update(suppliedUid.trim().toUpperCase(), 'utf8').digest();
+  const bDigest = createHash('sha256').update(registeredUid.trim().toUpperCase(), 'utf8').digest();
+  return timingSafeEqual(aDigest, bDigest);
 }
 
-/**
- * Pre-seeded Canonical Narven Thermal Town Staff Directory covering standard operational actors.
- */
-export const CANONICAL_STAFF_DIRECTORY: readonly StaffDirectoryMember[] = [
-  buildCanonicalMember({
-    actorId: 'ACTOR-GM-PORTAL-01',
-    displayName: 'Genel Müdür — Kemalettin Narven',
-    roleCode: 'GENERAL_MANAGER',
-    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_gm_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04A1B2C3D4E501',
-    maxApprovalLimitTry: '1000000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-FO-CASHIER-01',
-    displayName: 'Ön Büro Kasiyeri — Selin Demir',
-    roleCode: 'FRONT_DESK_CASHIER',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_fo_cashier_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04A1B2C3D4E502',
-    maxApprovalLimitTry: '50000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-NIGHT-AUDITOR-01',
-    displayName: 'Gece Denetçisi — Emre Yılmaz',
-    roleCode: 'NIGHT_AUDITOR',
-    allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_night_auditor_01',
-    defaultPin: '2026',
-    mifareBadgeUidHex: '04A1B2C3D4E503',
-    maxApprovalLimitTry: '250000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-FIN-CONTROLLER-01',
-    displayName: 'Mali İşler Kontrolörü — Murat Kaya',
-    roleCode: 'FINANCIAL_CONTROLLER',
-    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_fin_ctrl_01',
-    defaultPin: '4829',
-    mifareBadgeUidHex: '04A1B2C3D4E504',
-    maxApprovalLimitTry: '500000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-SPA-DIRECTOR-01',
-    displayName: 'Termal & Spa Direktörü — Derya Aksoy',
-    roleCode: 'SPA_WELLNESS_DIRECTOR',
-    allowedVknIds: ['9990002222', '9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-SPA-01', 'OUTLET-FTR-CLINIC-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_spa_dir_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04A1B2C3D4E505',
-    maxApprovalLimitTry: '100000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-POS-CAPTAIN-01',
-    displayName: 'F&B Restoran Kaptanı — Burak Şahin',
-    roleCode: 'FB_OUTLET_CAPTAIN',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-BAR-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_pos_capt_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04A1B2C3D4E506',
-    maxApprovalLimitTry: '25000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-HK-SUPERVISOR-01',
-    displayName: 'Kat Hizmetleri Şefi — Fatma Çelik',
-    roleCode: 'HK_FLOOR_SUPERVISOR',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-HK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_hk_sup_01',
-    defaultPin: '9384',
-    mifareBadgeUidHex: '04A1B2C3D4E507',
-    maxApprovalLimitTry: '15000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-TS-DIRECTOR-01',
-    displayName: 'Devremülk Sözleşme Direktörü — Hakan Arslan',
-    roleCode: 'TIMESHARE_SALES_DIRECTOR',
-    allowedVknIds: ['9990003333', '9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-TS-SALES-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_ts_dir_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04A1B2C3D4E508',
-    maxApprovalLimitTry: '350000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-TERMINATED-STAFF-99',
-    displayName: 'İşten Ayrılmış Personel — Eski Kayıt',
-    roleCode: 'FRONT_DESK_AGENT',
-    allowedVknIds: ['9990001111'],
-    allowedOutletIds: [],
-    sgkEmploymentStatus: 'TERMINATED',
-    pinSalt: 'salt_nrv_terminated_99',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04DEAD00000099',
-    maxApprovalLimitTry: '0.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-SUSPENDED-STAFF-98',
-    displayName: 'Askıya Alınmış Personel — İzinli/Disiplin',
-    roleCode: 'FRONT_DESK_AGENT',
-    allowedVknIds: ['9990001111'],
-    allowedOutletIds: [],
-    sgkEmploymentStatus: 'SUSPENDED',
-    pinSalt: 'salt_nrv_suspended_98',
-    defaultPin: '1234',
-    mifareBadgeUidHex: '04SUSP00000098',
-    maxApprovalLimitTry: '0.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-FD-01',
-    displayName: 'Ön Büro Resepsiyonisti — Elif Yıldız',
-    roleCode: 'D05_FRONT_DESK_AGENT',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_fd_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-FD-01',
-    maxApprovalLimitTry: '50000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-FIN-01',
-    displayName: 'Muhasebe Uzmanı — Kerem Aydın',
-    roleCode: 'D16_ACCOUNTING_CLERK',
-    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_fin_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-FIN-01',
-    maxApprovalLimitTry: '150000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-HK-01',
-    displayName: 'Kat Hizmetleri Görevlisi — Ayşe Yılmaz',
-    roleCode: 'D07_HOUSEKEEPING_ATTENDANT',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-HK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_hk_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-HK-01',
-    maxApprovalLimitTry: '5000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-WAIT-104',
-    displayName: 'POS Garson — Caner Özkan',
-    roleCode: 'D09_POS_WAITER',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-BAR-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_wait_104',
-    defaultPin: '4829',
-    mifareBadgeUidHex: 'BADGE-WAIT-104',
-    maxApprovalLimitTry: '10000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-AUDITOR-99',
-    displayName: 'Mali Kontrolör — Sinan Koç',
-    roleCode: 'D16_FINANCE_CONTROLLER',
-    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-FO-DESK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_auditor_99',
-    defaultPin: '4829',
-    mifareBadgeUidHex: 'BADGE-AUDITOR-99',
-    maxApprovalLimitTry: '500000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-OPERATOR-8899',
-    displayName: 'Ön Büro Süpervizörü — Zeynep Kaya',
-    roleCode: 'D04_FRONT_DESK_SUPERVISOR',
-    allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_op_8899',
-    defaultPin: '4321',
-    mifareBadgeUidHex: 'BADGE-NFC-8899',
-    maxApprovalLimitTry: '100000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-CLIENT-A-FINANCE',
-    displayName: 'CFO Finans Direktörü — Hakan Yalçın',
-    roleCode: 'CFO_FINANCE_DIRECTOR',
-    allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_client_a_fin',
-    defaultPin: '4829',
-    mifareBadgeUidHex: 'BADGE-CLIENT-A-FIN',
-    maxApprovalLimitTry: '750000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-CLIENT-B-HK',
-    displayName: 'Kat Hizmetleri Görevlisi — Sevgi Kara',
-    roleCode: 'HK_MAID',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-HK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_client_b_hk',
-    defaultPin: '9384',
-    mifareBadgeUidHex: 'BADGE-CLIENT-B-HK',
-    maxApprovalLimitTry: '5000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-SWAPPED-01',
-    displayName: 'Ön Büro Vardiya Operatörü — Mert Demir',
-    roleCode: 'FRONT_DESK_AGENT',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_swapped_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-SWAPPED-01',
-    maxApprovalLimitTry: '50000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-NA-01',
-    displayName: 'Gece Denetçisi (F12 Preset) — Emre Yılmaz',
-    roleCode: 'NIGHT_AUDITOR',
-    allowedVknIds: ['9990001111', '9990002222', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-FO-DESK-01', 'OUTLET-MAIN-REST'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_na_01',
-    defaultPin: '2026',
-    mifareBadgeUidHex: 'BADGE-NA-01',
-    maxApprovalLimitTry: '250000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-POS-01',
-    displayName: 'F&B Kasiyeri (F12 Preset) — Burak Şahin',
-    roleCode: 'FNB_CASHIER',
-    allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-BAR-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_pos_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-POS-01',
-    maxApprovalLimitTry: '25000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-MED-01',
-    displayName: 'FTR Medikal Direktörü (F12 Preset) — Dr. Derya Aksoy',
-    roleCode: 'MEDICAL_DIRECTOR',
-    allowedVknIds: ['9990002222', '9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-SPA-01', 'OUTLET-FTR-CLINIC-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_med_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-MED-01',
-    maxApprovalLimitTry: '100000.00',
-  }),
-  buildCanonicalMember({
-    actorId: 'ACTOR-TS-01',
-    displayName: 'Devremülk Yöneticisi (F12 Preset) — Hakan Arslan',
-    roleCode: 'TIMESHARE_ADMIN',
-    allowedVknIds: ['9990003333', '9990001111', 'VKN-HOTEL-01'],
-    allowedOutletIds: ['OUTLET-TS-SALES-01'],
-    sgkEmploymentStatus: 'ACTIVE_SGK_VERIFIED',
-    pinSalt: 'salt_nrv_ts_01',
-    defaultPin: '1234',
-    mifareBadgeUidHex: 'BADGE-TS-01',
-    maxApprovalLimitTry: '350000.00',
-  }),
-];
-
-const canonicalDirectoryMap = new Map<string, StaffDirectoryMember>(
-  CANONICAL_STAFF_DIRECTORY.map((member) => [member.actorId, member]),
-);
-
-const customDirectoryMap = new Map<string, StaffDirectoryMember>();
+const runtimeDirectoryMap = new Map<string, StaffDirectoryMember>();
 
 /**
- * Registers or overrides a custom staff member in the runtime staff IAM directory.
+ * Registers or updates a staff member in the active runtime directory.
+ * Requires either precomputed `pinHashHex` (PBKDF2-SHA256) or explicit `plainPinCode`.
  */
 export function registerStaffDirectoryMember(
   member: Omit<StaffDirectoryMember, 'pinHashHex'> & {
@@ -468,13 +260,20 @@ export function registerStaffDirectoryMember(
     readonly plainPinCode?: string | undefined;
   },
 ): StaffDirectoryMember {
-  const resolvedSalt = member.pinSalt || `salt_custom_${member.actorId}`;
-  const resolvedHash =
-    member.pinHashHex ??
-    hashStaffPinPbkdf2(member.plainPinCode ?? '1234', resolvedSalt);
+  const resolvedActorId = (member.actorId || '').trim();
+  if (!resolvedActorId) {
+    throw new Error('STAFF_ACTOR_ID_REQUIRED: actorId must be a non-empty string');
+  }
+  if (!member.pinHashHex && !member.plainPinCode) {
+    throw new Error(
+      `STAFF_PIN_CREDENTIAL_REQUIRED: member '${resolvedActorId}' must provide pinHashHex or plainPinCode`,
+    );
+  }
+  const resolvedSalt = member.pinSalt || `salt_staff_${resolvedActorId}`;
+  const resolvedHash = member.pinHashHex ?? hashStaffPinPbkdf2(member.plainPinCode!, resolvedSalt);
 
   const normalized: StaffDirectoryMember = {
-    actorId: member.actorId,
+    actorId: resolvedActorId,
     displayName: member.displayName,
     roleCode: member.roleCode,
     allowedVknIds: [...member.allowedVknIds],
@@ -485,45 +284,218 @@ export function registerStaffDirectoryMember(
     mifareBadgeUidHex: member.mifareBadgeUidHex,
     maxApprovalLimitTry: member.maxApprovalLimitTry,
   };
-  customDirectoryMap.set(normalized.actorId, normalized);
+  runtimeDirectoryMap.set(normalized.actorId, normalized);
   return normalized;
 }
 
 /**
- * Looks up a staff member by `actorId` across custom and canonical directories.
+ * Looks up a staff member by `actorId` in the runtime / PostgreSQL-hydrated directory.
  */
 export function getStaffDirectoryMember(actorId: string): StaffDirectoryMember | undefined {
-  return customDirectoryMap.get(actorId) ?? canonicalDirectoryMap.get(actorId);
+  return runtimeDirectoryMap.get(actorId);
+}
+
+/**
+ * Lists all staff members currently registered or hydrated from PostgreSQL `public.iam_staff_user`.
+ */
+export function listRegisteredStaffDirectoryMembers(): readonly StaffDirectoryMember[] {
+  return Array.from(runtimeDirectoryMap.values());
+}
+
+/**
+ * Clears the runtime staff directory (intended for isolated unit/integration tests).
+ */
+export function clearRegisteredStaffDirectory(): void {
+  runtimeDirectoryMap.clear();
+}
+
+function parsePgPinHash(
+  rawHash: string | null,
+  username: string,
+): { pinSalt: string; pinHashHex: string } | null {
+  if (!rawHash || !rawHash.trim()) return null;
+  const trimmed = rawHash.trim();
+  if (trimmed.startsWith('pbkdf2_sha256$')) {
+    const parts = trimmed.split('$');
+    if (parts.length >= 3 && parts[1] && parts[2] && /^[0-9a-f]{64}$/i.test(parts[2])) {
+      return { pinSalt: parts[1], pinHashHex: parts[2].toLowerCase() };
+    }
+  }
+  if (trimmed.includes(':')) {
+    const [salt, hex] = trimmed.split(':');
+    if (salt && hex && /^[0-9a-f]{64}$/i.test(hex)) {
+      return { pinSalt: salt, pinHashHex: hex.toLowerCase() };
+    }
+  }
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    return { pinSalt: `salt_pg_${username}`, pinHashHex: trimmed.toLowerCase() };
+  }
+  return null;
+}
+
+/**
+ * Hydrates active staff credentials & badge UIDs dynamically from PostgreSQL `public.iam_staff_user`.
+ */
+export async function loadStaffDirectoryFromPostgres(
+  queryClient: SqlQueryExecutor,
+  tenantUuid: string,
+): Promise<number> {
+  const res = await queryClient.query<PostgresStaffDirectoryRow>(
+    `SELECT
+       user_id::text,
+       username,
+       full_name,
+       role_code,
+       terminal_quick_pin_hash,
+       mifare_badge_uid_hex,
+       supervisor_override_cap::text,
+       allowed_vkn_ids::text[],
+       is_active
+     FROM public.iam_staff_user
+     WHERE tenant_id = $1::uuid`,
+    [tenantUuid],
+  );
+  let loadedCount = 0;
+  for (const row of res.rows) {
+    const parsedPin = parsePgPinHash(row.terminal_quick_pin_hash, row.username);
+    if (!parsedPin) continue;
+    const member = registerStaffDirectoryMember({
+      actorId: row.username,
+      displayName: row.full_name,
+      roleCode: row.role_code,
+      allowedVknIds: Array.isArray(row.allowed_vkn_ids) ? row.allowed_vkn_ids : [],
+      allowedOutletIds: [],
+      sgkEmploymentStatus: row.is_active ? 'ACTIVE_SGK_VERIFIED' : 'SUSPENDED',
+      pinSalt: parsedPin.pinSalt,
+      pinHashHex: parsedPin.pinHashHex,
+      mifareBadgeUidHex: row.mifare_badge_uid_hex ?? `BADGE-${row.username}`,
+      maxApprovalLimitTry: row.supervisor_override_cap ?? '0.00',
+    });
+    if (row.user_id && row.user_id !== row.username) {
+      runtimeDirectoryMap.set(row.user_id, member);
+    }
+    loadedCount += 1;
+  }
+  return loadedCount;
+}
+
+/**
+ * Durable PostgreSQL-backed session & revocation store (`panoptesh_iam.staff_session`).
+ * Ensures session revocation persists across gateway restarts without mutating the 154 canonical `public.*` tables.
+ */
+export class PostgresStaffSessionStore {
+  private schemaReadyPromise: Promise<void> | null = null;
+
+  constructor(private readonly queryClient: SqlQueryExecutor) {}
+
+  private normalizeTokenSha256(rawToken: string): string {
+    const stripped = rawToken.trim().replace(/^panoptesh_session=/, '');
+    return createHash('sha256').update(stripped, 'utf8').digest('hex');
+  }
+
+  async ensureSchemaAsync(): Promise<void> {
+    if (!this.schemaReadyPromise) {
+      this.schemaReadyPromise = (async () => {
+        await this.queryClient.query(`
+          CREATE SCHEMA IF NOT EXISTS panoptesh_iam;
+          CREATE TABLE IF NOT EXISTS panoptesh_iam.staff_session (
+            token_sha256 CHAR(64) PRIMARY KEY,
+            actor_id TEXT NOT NULL,
+            role_code TEXT NOT NULL,
+            jti TEXT,
+            revoked BOOLEAN NOT NULL DEFAULT FALSE,
+            expires_at TIMESTAMPTZ,
+            revoked_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )
+        `);
+      })().catch((err) => {
+        this.schemaReadyPromise = null;
+        throw err;
+      });
+    }
+    await this.schemaReadyPromise;
+  }
+
+  async recordIssuedSessionAsync(
+    rawToken: string,
+    payload: Pick<SignedSessionTokenPayload, 'actorId' | 'roleCode' | 'expiresAtIso'> & {
+      jti?: unknown;
+    },
+  ): Promise<void> {
+    await this.ensureSchemaAsync();
+    const tokenSha = this.normalizeTokenSha256(rawToken);
+    const jti = typeof payload.jti === 'string' ? payload.jti : null;
+    await this.queryClient.query(
+      `INSERT INTO panoptesh_iam.staff_session (
+         token_sha256, actor_id, role_code, jti, revoked, expires_at
+       ) VALUES ($1, $2, $3, $4, FALSE, $5::timestamptz)
+       ON CONFLICT (token_sha256) DO NOTHING`,
+      [tokenSha, payload.actorId, payload.roleCode, jti, payload.expiresAtIso],
+    );
+  }
+
+  async revokeSessionTokenAsync(
+    rawToken: string,
+    actorId: string = 'REVOKED',
+    roleCode: string = 'REVOKED',
+  ): Promise<void> {
+    await this.ensureSchemaAsync();
+    const tokenSha = this.normalizeTokenSha256(rawToken);
+    await this.queryClient.query(
+      `INSERT INTO panoptesh_iam.staff_session (
+         token_sha256, actor_id, role_code, revoked, revoked_at
+       ) VALUES ($1, $2, $3, TRUE, NOW())
+       ON CONFLICT (token_sha256) DO UPDATE SET
+         revoked = TRUE,
+         revoked_at = COALESCE(panoptesh_iam.staff_session.revoked_at, NOW())`,
+      [tokenSha, actorId, roleCode],
+    );
+  }
+
+  async isSessionRevokedAsync(rawToken: string): Promise<boolean> {
+    await this.ensureSchemaAsync();
+    const tokenSha = this.normalizeTokenSha256(rawToken);
+    const res = await this.queryClient.query<{ revoked: boolean }>(
+      `SELECT revoked FROM panoptesh_iam.staff_session WHERE token_sha256 = $1 LIMIT 1`,
+      [tokenSha],
+    );
+    return res.rows[0]?.revoked === true;
+  }
 }
 
 /**
  * Computes HMAC-SHA256 hex signature over a base64url-encoded session token payload.
  */
-export function signSessionPayloadHmacHex(payloadBase64Url: string): string {
-  const key =
-    process.env['NODE_ENV'] === 'production'
-      ? resolveDerivedSessionHmacKey()
-      : DERIVED_SESSION_HMAC_KEY;
-  return createHmac('sha256', key)
-    .update(payloadBase64Url, 'utf8')
-    .digest('hex');
+export function signSessionPayloadHmacHex(
+  payloadBase64Url: string,
+  overrideSecret?: string,
+): string {
+  const key = resolveDerivedSessionHmacKey(overrideSecret);
+  return createHmac('sha256', key).update(payloadBase64Url, 'utf8').digest('hex');
 }
 
 /**
  * Mints a signed session token (`panoptesh_session=<base64url(payload)>.<hmacHex>`).
  */
-export function mintSignedSessionToken(payload: SignedSessionTokenPayload): string {
+export function mintSignedSessionToken(
+  payload: SignedSessionTokenPayload,
+  overrideSecret?: string,
+): string {
   const jsonStr = JSON.stringify(payload);
   const payloadBase64Url = Buffer.from(jsonStr, 'utf8').toString('base64url');
-  const hmacHex = signSessionPayloadHmacHex(payloadBase64Url);
+  const hmacHex = signSessionPayloadHmacHex(payloadBase64Url, overrideSecret);
   return `panoptesh_session=${payloadBase64Url}.${hmacHex}`;
 }
 
 /**
  * Verifies an HMAC-SHA256 signed session token (`panoptesh_session=<base64url>.<hmacHex>` or `<base64url>.<hmacHex>`)
- * using constant-time `timingSafeEqual`.
+ * using constant-time `timingSafeEqual`. Fails closed when `PANOPTESH_SESSION_HMAC_SECRET` is missing.
  */
-export function verifySignedSessionToken(token: string): VerifySignedSessionTokenResult {
+export function verifySignedSessionToken(
+  token: string,
+  overrideSecret?: string,
+): VerifySignedSessionTokenResult {
   if (!token || typeof token !== 'string') {
     return { valid: false, reason: 'EMPTY_SESSION_TOKEN' };
   }
@@ -541,11 +513,21 @@ export function verifySignedSessionToken(token: string): VerifySignedSessionToke
   const payloadBase64Url = rawToken.slice(0, dotIdx);
   const providedHmacHex = rawToken.slice(dotIdx + 1);
 
-  if (!payloadBase64Url || providedHmacHex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(providedHmacHex)) {
+  if (
+    !payloadBase64Url ||
+    providedHmacHex.length !== 64 ||
+    !/^[0-9a-fA-F]{64}$/.test(providedHmacHex)
+  ) {
     return { valid: false, reason: 'INVALID_HMAC_SIGNATURE_FORMAT' };
   }
 
-  const expectedHmacHex = signSessionPayloadHmacHex(payloadBase64Url);
+  let expectedHmacHex: string;
+  try {
+    expectedHmacHex = signSessionPayloadHmacHex(payloadBase64Url, overrideSecret);
+  } catch {
+    return { valid: false, reason: 'SESSION_HMAC_SECRET_NOT_CONFIGURED' };
+  }
+
   const expectedBuf = Buffer.from(expectedHmacHex, 'hex');
   const providedBuf = Buffer.from(providedHmacHex, 'hex');
 
@@ -571,21 +553,82 @@ export function verifySignedSessionToken(token: string): VerifySignedSessionToke
   }
 }
 
+/**
+ * Maps a cryptographically verified `panoptesh_session` payload (and optional directory record)
+ * into a least-privilege `ActorContext` whose `roleIndex` reflects the staff member's actual role.
+ */
+export function buildActorContextFromSessionPayload(
+  payload: Record<string, unknown>,
+  directoryMember?: StaffDirectoryMember,
+): ActorContext {
+  const actorId =
+    typeof payload['actorId'] === 'string' && payload['actorId'].trim()
+      ? payload['actorId'].trim()
+      : 'GUEST-UNAUTHENTICATED';
+  const roleCode =
+    typeof payload['roleCode'] === 'string' && payload['roleCode'].trim()
+      ? payload['roleCode'].trim()
+      : directoryMember?.roleCode ?? 'GUEST_READ_ONLY';
+  const resolvedRole = getRoleByCode(roleCode);
+  const sgkVerified = directoryMember
+    ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
+    : typeof payload['sgkVerified'] === 'boolean'
+      ? payload['sgkVerified']
+      : false;
+  const allowedVknIds = Array.isArray(payload['allowedVknIds'])
+    ? (payload['allowedVknIds'] as unknown[]).map((v) => String(v))
+    : directoryMember
+      ? [...directoryMember.allowedVknIds]
+      : [];
+  const allowedOutletIds = directoryMember
+    ? [...directoryMember.allowedOutletIds]
+    : Array.isArray(payload['allowedOutletIds'])
+      ? (payload['allowedOutletIds'] as unknown[]).map((o) => String(o))
+      : [];
+  const allowedBlockIds = Array.isArray(payload['allowedBlockIds'])
+    ? (payload['allowedBlockIds'] as unknown[]).map((b) => String(b))
+    : sgkVerified
+      ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3']
+      : [];
+  const singleActorLimitTry = directoryMember
+    ? parseFloat(directoryMember.maxApprovalLimitTry)
+    : typeof payload['maxApprovalLimitTry'] === 'string'
+      ? parseFloat(payload['maxApprovalLimitTry'])
+      : 0;
+
+  return {
+    id: actorId,
+    roleCode,
+    ...(resolvedRole ? { roleIndex: resolvedRole.roleIndex } : {}),
+    isActive: sgkVerified,
+    sgkVerified,
+    allowedVknIds,
+    allowedBlockIds,
+    allowedOutletIds,
+    singleActorLimitTry,
+  };
+}
+
 const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
   new Set([
     'FRONT_DESK_CASHIER',
     'D05_FRONT_DESK_CASHIER',
+    'D05_FRONT_OFFICE_CASHIER',
     'FRONT_DESK_AGENT',
     'D05_FRONT_DESK_AGENT',
     'D04_FRONT_DESK_AGENT',
+    'D05_RECEPTIONIST_FRONT_DESK_AGENT',
   ]),
   new Set([
     'D04_FRONT_DESK_SUPERVISOR',
     'FRONT_DESK_SUPERVISOR',
+    'D05_FRONT_DESK_SHIFT_LEADER',
     'FRONT_DESK_CASHIER',
     'D05_FRONT_DESK_CASHIER',
+    'D05_FRONT_OFFICE_CASHIER',
     'FRONT_DESK_AGENT',
     'D05_FRONT_DESK_AGENT',
+    'D05_RECEPTIONIST_FRONT_DESK_AGENT',
   ]),
   new Set([
     'NIGHT_AUDITOR',
@@ -599,38 +642,45 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'D16_FINANCE_CONTROLLER',
     'D16_FINANCIAL_CONTROLLER',
   ]),
-  new Set(['CFO_FINANCE_DIRECTOR', 'D16_CFO_FINANCE_DIRECTOR']),
-  new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK']),
+  new Set(['CFO_FINANCE_DIRECTOR', 'D16_CFO_FINANCE_DIRECTOR', 'D16_CHIEF_FINANCIAL_OFFICER']),
+  new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK', 'D16_GENERAL_CASHIER']),
   new Set([
     'SPA_WELLNESS_DIRECTOR',
+    'D11_SPA_WELLNESS_DIRECTOR',
     'D12_SPA_WELLNESS_DIRECTOR',
     'SPA_DIRECTOR',
     'MEDICAL_DIRECTOR',
     'D12_MEDICAL_DIRECTOR',
+    'D12_MEDICAL_DIRECTOR_CHIEF_PHYSICIAN',
     'D12_FTR_CLINIC_DIRECTOR',
     'FTR_CLINIC_DIRECTOR',
   ]),
   new Set([
     'FB_OUTLET_CAPTAIN',
     'D09_FB_OUTLET_CAPTAIN',
+    'D09_HEAD_WAITER_CAPTAIN',
     'FNB_CASHIER',
     'D09_FNB_CASHIER',
+    'D09_OUTLET_CASHIER',
     'D08_POS_CASHIER',
     'POS_CASHIER',
   ]),
-  new Set(['D09_POS_WAITER', 'POS_WAITER']),
-  new Set(['HK_FLOOR_SUPERVISOR', 'D07_HK_FLOOR_SUPERVISOR']),
+  new Set(['D09_POS_WAITER', 'POS_WAITER', 'D09_SERVER_WAITER']),
+  new Set(['HK_FLOOR_SUPERVISOR', 'D07_HK_FLOOR_SUPERVISOR', 'D07_FLOOR_SUPERVISOR']),
   new Set([
     'D07_HOUSEKEEPING_ATTENDANT',
     'HOUSEKEEPING_ATTENDANT',
     'HK_MAID',
     'D07_HK_MAID',
+    'D07_ROOM_ATTENDANT',
   ]),
   new Set([
     'TIMESHARE_SALES_DIRECTOR',
     'D19_TIMESHARE_SALES_DIRECTOR',
+    'D15_TIMESHARE_SALES_DIRECTOR_TAKE_OVER',
     'TIMESHARE_ADMIN',
     'D19_TIMESHARE_ADMIN',
+    'D15_CONTRACT_COMPLIANCE_TAPU_TRANSFER_OFFICER',
     'D06_TIMESHARE_DIRECTOR',
     'TIMESHARE_DIRECTOR',
   ]),
@@ -679,18 +729,17 @@ export function isRoleCodeCompatibleWithMember(
  */
 export function verifyStaffBadgeSwitch(
   input: VerifyStaffBadgeSwitchInput,
+  overrideSecret?: string,
 ): VerifyStaffBadgeSwitchResult {
-  const rawActorId = (input.actorId || '').trim() || 'ACTOR-FO-CASHIER-01';
+  const rawActorId = (input.actorId || '').trim();
   const rawRoleCode = (input.roleCode || '').trim();
   const rawPinCode = typeof input.pinCode === 'string' ? input.pinCode.trim() : '';
   const stationId = (input.stationId || '').trim() || 'STATION-FO-TERMINAL-01';
 
-  const customMember = customDirectoryMap.get(rawActorId);
-  const canonicalMember = canonicalDirectoryMap.get(rawActorId);
-  const knownMember = customMember ?? canonicalMember;
-
-  const effectiveSalt = knownMember?.pinSalt ?? `salt_workstation_${rawActorId}`;
-  const dummyHashHex = knownMember?.pinHashHex ?? hashStaffPinPbkdf2('1234', effectiveSalt);
+  const knownMember = rawActorId ? runtimeDirectoryMap.get(rawActorId) : undefined;
+  const effectiveSalt = knownMember?.pinSalt ?? `salt_workstation_${rawActorId || 'anon'}`;
+  const constantTimeTargetHash =
+    knownMember?.pinHashHex ?? hashStaffPinPbkdf2('CONSTANT_TIME_DUMMY_PIN', effectiveSalt);
 
   // 1. SGK Employment Status Gate (always execute constant-time PBKDF2 first)
   const effectiveSgkStatus: SgkEmploymentStatus =
@@ -705,7 +754,7 @@ export function verifyStaffBadgeSwitch(
             : 'ACTIVE_SGK_VERIFIED');
 
   if (effectiveSgkStatus !== 'ACTIVE_SGK_VERIFIED') {
-    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, dummyHashHex);
+    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
     return {
       authenticated: false,
       reason:
@@ -717,27 +766,26 @@ export function verifyStaffBadgeSwitch(
 
   // 2. Reject known revoked/bad or < 4 char PINs after constant-time comparison
   if (isRevokedOrMalformedPin(rawPinCode)) {
-    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, dummyHashHex);
+    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
     return {
       authenticated: false,
       reason: 'INVALID_BADGE_PIN',
     };
   }
 
-  // 3. Verify known directory membership & PBKDF2-SHA256 digest in constant time
-  if (!customMember && !canonicalMember) {
-    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, dummyHashHex);
+  // 3. Verify registered directory membership & PBKDF2-SHA256 digest in constant time
+  if (!knownMember) {
+    verifyPinHashConstantTime(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
     return {
       authenticated: false,
       reason: 'UNKNOWN_STAFF_ACTOR_ID',
     };
   }
 
-  const activeMember = customMember ?? canonicalMember!;
   const pinMatched = verifyPinHashConstantTime(
     rawPinCode,
-    activeMember.pinSalt,
-    activeMember.pinHashHex,
+    knownMember.pinSalt,
+    knownMember.pinHashHex,
   );
 
   if (!pinMatched) {
@@ -747,24 +795,33 @@ export function verifyStaffBadgeSwitch(
     };
   }
 
-  const verifiedMember = activeMember;
-  if (!isRoleCodeCompatibleWithMember(verifiedMember, rawRoleCode)) {
+  // 4. Verify physical badge UID matches registered directory card when badgeUidHex is presented
+  if (input.badgeUidHex !== undefined && input.badgeUidHex.trim().length > 0) {
+    if (!constantTimeNormalizedBadgeEquals(input.badgeUidHex, knownMember.mifareBadgeUidHex)) {
+      return {
+        authenticated: false,
+        reason: 'BADGE_UID_MISMATCH',
+      };
+    }
+  }
+
+  if (!isRoleCodeCompatibleWithMember(knownMember, rawRoleCode)) {
     return {
       authenticated: false,
       reason: 'ROLE_ESCALATION_FORBIDDEN',
     };
   }
 
-  let resolvedAllowedVkns = [...verifiedMember.allowedVknIds];
+  let resolvedAllowedVkns = [...knownMember.allowedVknIds];
   if (input.allowedVknIds && input.allowedVknIds.length > 0) {
-    const memberVknSet = new Set(verifiedMember.allowedVknIds);
+    const memberVknSet = new Set(knownMember.allowedVknIds);
     const hasUnauthorizedVkn = input.allowedVknIds.some(
       (vkn) => !memberVknSet.has(vkn) && !memberVknSet.has('*'),
     );
     if (
       hasUnauthorizedVkn &&
-      verifiedMember.roleCode !== 'GENERAL_MANAGER' &&
-      verifiedMember.roleCode !== 'D01_GENERAL_MANAGER'
+      knownMember.roleCode !== 'GENERAL_MANAGER' &&
+      knownMember.roleCode !== 'D01_GENERAL_MANAGER'
     ) {
       return {
         authenticated: false,
@@ -775,27 +832,32 @@ export function verifyStaffBadgeSwitch(
   }
 
   const resolvedStaffMember: StaffDirectoryMember = {
-    ...verifiedMember,
-    roleCode: rawRoleCode || verifiedMember.roleCode,
+    ...knownMember,
+    roleCode: rawRoleCode || knownMember.roleCode,
     allowedVknIds: resolvedAllowedVkns,
-    mifareBadgeUidHex: input.badgeUidHex ?? verifiedMember.mifareBadgeUidHex,
   };
 
   const nowMs = Date.now();
   const issuedAtIso = new Date(nowMs).toISOString();
   const expiresAtIso = new Date(nowMs + 12 * 60 * 60 * 1000).toISOString();
 
-  const sessionToken = mintSignedSessionToken({
-    actorId: resolvedStaffMember.actorId,
-    roleCode: resolvedStaffMember.roleCode,
-    allowedVknIds: resolvedStaffMember.allowedVknIds,
-    stationId,
-    maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,
-    jti: randomUUID(),
-    issuedAtIso,
-    expiresAtIso,
-    authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
-  });
+  const sessionToken = mintSignedSessionToken(
+    {
+      actorId: resolvedStaffMember.actorId,
+      roleCode: resolvedStaffMember.roleCode,
+      allowedVknIds: resolvedStaffMember.allowedVknIds,
+      allowedOutletIds: [...resolvedStaffMember.allowedOutletIds],
+      allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+      sgkVerified: true,
+      stationId,
+      maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,
+      jti: randomUUID(),
+      issuedAtIso,
+      expiresAtIso,
+      authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+    },
+    overrideSecret,
+  );
 
   return {
     authenticated: true,
@@ -809,14 +871,20 @@ export function verifyStaffBadgeSwitch(
  * for cryptographic staff PIN/badge verification and HMAC-SHA256 session tokens.
  */
 export class StaffIamAuthenticator {
-  static readonly CANONICAL_STAFF_DIRECTORY = CANONICAL_STAFF_DIRECTORY;
   static readonly hashStaffPinPbkdf2 = hashStaffPinPbkdf2;
   static readonly verifyPinHashConstantTime = verifyPinHashConstantTime;
   static readonly registerStaffDirectoryMember = registerStaffDirectoryMember;
   static readonly getStaffDirectoryMember = getStaffDirectoryMember;
+  static readonly listRegisteredStaffDirectoryMembers = listRegisteredStaffDirectoryMembers;
+  static readonly clearRegisteredStaffDirectory = clearRegisteredStaffDirectory;
+  static readonly loadStaffDirectoryFromPostgres = loadStaffDirectoryFromPostgres;
   static readonly mintSignedSessionToken = mintSignedSessionToken;
   static readonly verifyStaffBadgeSwitch = verifyStaffBadgeSwitch;
   static readonly verifySignedSessionToken = verifySignedSessionToken;
+  static readonly signActorSessionContext = signActorSessionContext;
+  static readonly verifyActorSessionSignature = verifyActorSessionSignature;
+  static readonly signBridgeEventPayload = signBridgeEventPayload;
+  static readonly verifyBridgeEventSignature = verifyBridgeEventSignature;
 
   hashStaffPinPbkdf2(pinCode: string, pinSalt: string): string {
     return hashStaffPinPbkdf2(pinCode, pinSalt);
@@ -843,11 +911,21 @@ export class StaffIamAuthenticator {
     return getStaffDirectoryMember(actorId);
   }
 
-  verifyStaffBadgeSwitch(input: VerifyStaffBadgeSwitchInput): VerifyStaffBadgeSwitchResult {
-    return verifyStaffBadgeSwitch(input);
+  listRegisteredStaffDirectoryMembers(): readonly StaffDirectoryMember[] {
+    return listRegisteredStaffDirectoryMembers();
   }
 
-  verifySignedSessionToken(token: string): VerifySignedSessionTokenResult {
-    return verifySignedSessionToken(token);
+  verifyStaffBadgeSwitch(
+    input: VerifyStaffBadgeSwitchInput,
+    overrideSecret?: string,
+  ): VerifyStaffBadgeSwitchResult {
+    return verifyStaffBadgeSwitch(input, overrideSecret);
+  }
+
+  verifySignedSessionToken(
+    token: string,
+    overrideSecret?: string,
+  ): VerifySignedSessionTokenResult {
+    return verifySignedSessionToken(token, overrideSecret);
   }
 }

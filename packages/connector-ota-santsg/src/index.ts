@@ -275,19 +275,251 @@ export function mapCompletedMonthChildTier(completedMonthsCount: number): ChildT
 // =============================================================================
 
 /**
- * Module-level Master Key Encryption Key (KEK) for PCI Vault envelope encryption.
- * Derived deterministically via scrypt so tokens survive process restarts across cluster nodes.
+ * Resolves AES-256-GCM Master Key Encryption Key (KEK) for OTA VCC envelope wrapping.
+ * Fails closed when PANOPTES_PCI_VAULT_KEK is absent or too short (zero default seed fallback).
  */
-export const VAULT_MASTER_KEK: Buffer = crypto.scryptSync(
-  process.env['PANOPTES_PCI_VAULT_KEK'] ?? 'PANOPTESH_DEFAULT_CLUSTER_OTA_VCC_KEK_2026',
-  'panoptesh-ota-vcc-salt-v1',
-  32,
-);
+export function resolveOtaVaultMasterKek(kekSecret?: string | Buffer): Buffer {
+  if (Buffer.isBuffer(kekSecret)) {
+    if (kekSecret.byteLength < 32) {
+      throw new Error('[OTA_PCI_VAULT_KEK_INVALID] Explicit KEK Buffer must be at least 32 bytes.');
+    }
+    return kekSecret;
+  }
+  const raw = (kekSecret ?? process.env['PANOPTES_PCI_VAULT_KEK'] ?? '').trim();
+  if (raw.length < 16) {
+    throw new Error(
+      '[OTA_PCI_VAULT_KEK_NOT_CONFIGURED] PANOPTES_PCI_VAULT_KEK (min 16 chars) is required for OTA VCC Vault operations.',
+    );
+  }
+  return crypto.scryptSync(raw, 'panoptesh-ota-vcc-salt-v1', 32);
+}
+
+export interface OtaVccStorageStore {
+  put(record: VccTokenRecord): Promise<void> | void;
+  get(vccToken: string): Promise<VccTokenRecord | undefined> | VccTokenRecord | undefined;
+}
+
+export interface HttpPciVaultStorageConfig {
+  readonly vaultBaseUrl: string;
+  readonly serviceAuthToken: string;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
 
 /**
- * Internal PCI Vault storage mapping opaque token ID -> VccTokenRecord.
+ * Remote PCI Tokenization Vault HTTP storage client delegating VCC tokenization & storage
+ * to @panoptesh/pci-tokenization-vault instead of process-local RAM Maps.
  */
-export const vccVaultStorage = new Map<string, VccTokenRecord>();
+export class HttpPciVaultOtaVccClient {
+  private readonly baseUrl: string;
+  private readonly serviceAuthToken: string;
+  private readonly fetchFn: typeof fetch;
+
+  constructor(config: HttpPciVaultStorageConfig) {
+    if (!config.vaultBaseUrl.trim() || !config.serviceAuthToken.trim()) {
+      throw new Error('[PCI_VAULT_CLIENT_CONFIG_REQUIRED] vaultBaseUrl and serviceAuthToken are required.');
+    }
+    this.baseUrl = config.vaultBaseUrl.replace(/\/+$/, '');
+    this.serviceAuthToken = config.serviceAuthToken;
+    this.fetchFn = config.fetchImpl ?? globalThis.fetch;
+  }
+
+  async tokenizeVccInVault(params: {
+    readonly rawCardNumber: string;
+    readonly vccActivationDate: Date;
+    readonly vccExpirationDate: Date;
+    readonly authorizedChargeMoney: Money;
+  }): Promise<VccTokenRecord> {
+    const response = await this.fetchFn(`${this.baseUrl}/api/pci/tokenize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-pci-service-token': this.serviceAuthToken,
+      },
+      body: JSON.stringify({
+        pan: params.rawCardNumber,
+        vccActivationDateIso: params.vccActivationDate.toISOString(),
+        vccExpirationDateIso: params.vccExpirationDate.toISOString(),
+        authorizedLimitTry: params.authorizedChargeMoney.amount.toFixed(2),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`PCI Vault /api/pci/tokenize HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as {
+      token: string;
+      cardBrand?: 'VISA' | 'MASTERCARD';
+      last4Digits: string;
+    };
+    return {
+      vccToken: body.token,
+      cardBrand: body.cardBrand ?? (params.rawCardNumber.trim().startsWith('4') ? 'VISA' : 'MASTERCARD'),
+      last4Digits: body.last4Digits,
+      vccActivationDate: params.vccActivationDate,
+      vccExpirationDate: params.vccExpirationDate,
+      authorizedChargeMoney: params.authorizedChargeMoney,
+    };
+  }
+
+  async detokenizeVccFromVault(vccToken: string): Promise<DetokenizeVccResult> {
+    const response = await this.fetchFn(`${this.baseUrl}/api/pci/detokenize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-pci-service-token': this.serviceAuthToken,
+      },
+      body: JSON.stringify({ token: vccToken }),
+    });
+    if (!response.ok) {
+      return {
+        allowed: false,
+        reason: `PCI Vault /api/pci/detokenize returned HTTP ${response.status}`,
+      };
+    }
+    const body = (await response.json()) as { pan?: string };
+    if (!body.pan) {
+      return { allowed: false, reason: 'PCI Vault detokenization omitted PAN.' };
+    }
+    return { allowed: true, decryptedPan: body.pan };
+  }
+}
+
+export class OtaVccVaultManager {
+  private readonly masterKek: Buffer;
+  private readonly store: OtaVccStorageStore;
+
+  constructor(config: {
+    readonly store: OtaVccStorageStore;
+    readonly kekSecret?: string | Buffer | undefined;
+  }) {
+    this.masterKek = resolveOtaVaultMasterKek(config.kekSecret);
+    this.store = config.store;
+  }
+
+  encryptAndStore(
+    rawCardNumber: string,
+    activationDate: Date,
+    expirationDate: Date,
+    authorizedMoney: Money,
+  ): VccTokenRecord {
+    const cleanPan = rawCardNumber.replace(/\D/g, '');
+    if (!/^\d{13,19}$/.test(cleanPan)) {
+      throw new Error(`Invalid PAN: Card number must be 13-19 digits, received length ${cleanPan.length}`);
+    }
+    const last4 = cleanPan.slice(-4);
+    const cardBrand = cleanPan.startsWith('4') ? 'VISA' : 'MASTERCARD';
+
+    const aad = `${activationDate.toISOString()}|${expirationDate.toISOString()}`;
+    const aadBuffer = Buffer.from(aad, 'utf8');
+
+    const dek = crypto.randomBytes(32);
+    const iv = crypto.randomBytes(12);
+    const wrappedDekIv = crypto.randomBytes(12);
+
+    let ciphertextHex = '';
+    let authTagHex = '';
+    let wrappedDekHex = '';
+    let wrappedDekTagHex = '';
+
+    try {
+      const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
+      cipher.setAAD(aadBuffer);
+      ciphertextHex = cipher.update(cleanPan, 'utf8', 'hex');
+      ciphertextHex += cipher.final('hex');
+      authTagHex = cipher.getAuthTag().toString('hex');
+
+      const wrapCipher = crypto.createCipheriv('aes-256-gcm', this.masterKek, wrappedDekIv);
+      wrappedDekHex = wrapCipher.update(dek).toString('hex');
+      wrappedDekHex += wrapCipher.final().toString('hex');
+      wrappedDekTagHex = wrapCipher.getAuthTag().toString('hex');
+    } finally {
+      dek.fill(0);
+    }
+
+    const vccToken = `tok_vcc_${crypto.randomBytes(8).toString('hex')}_${last4}`;
+    const envelope: VccVaultEnvelope = {
+      ciphertextHex,
+      ivHex: iv.toString('hex'),
+      authTagHex,
+      wrappedDekHex,
+      wrappedDekIvHex: wrappedDekIv.toString('hex'),
+      wrappedDekTagHex,
+      aad,
+    };
+
+    const record: VccTokenRecord = {
+      vccToken,
+      cardBrand,
+      last4Digits: last4,
+      vccActivationDate: activationDate,
+      vccExpirationDate: expirationDate,
+      authorizedChargeMoney: authorizedMoney,
+      encryptedVaultEnvelope: envelope,
+    };
+
+    void this.store.put(record);
+    return record;
+  }
+
+  decryptAndAuthorize(
+    vcc: VccTokenRecord,
+    attemptedChargeDate: Date,
+    chargeAmount: Money,
+  ): DetokenizeVccResult {
+    const windowResult = evaluateVccChargeWindow(vcc, attemptedChargeDate);
+    if (!windowResult.allowed) {
+      return { allowed: false, reason: windowResult.message };
+    }
+    if (chargeAmount.currency !== vcc.authorizedChargeMoney.currency) {
+      return {
+        allowed: false,
+        reason: `Currency mismatch: Attempted charge currency ${chargeAmount.currency} does not match authorized currency ${vcc.authorizedChargeMoney.currency}.`,
+      };
+    }
+    if (chargeAmount.amount.greaterThan(vcc.authorizedChargeMoney.amount)) {
+      return {
+        allowed: false,
+        reason: `Charge amount ${chargeAmount.format()} exceeds authorized amount ${vcc.authorizedChargeMoney.format()}.`,
+      };
+    }
+
+    const envelope = vcc.encryptedVaultEnvelope;
+    if (!envelope) {
+      return { allowed: false, reason: `No encrypted vault envelope found for token ${vcc.vccToken}.` };
+    }
+
+    let unwrappedDek: Buffer | null = null;
+    try {
+      const unwrapCipher = crypto.createDecipheriv(
+        'aes-256-gcm',
+        this.masterKek,
+        Buffer.from(envelope.wrappedDekIvHex, 'hex'),
+      );
+      unwrapCipher.setAuthTag(Buffer.from(envelope.wrappedDekTagHex, 'hex'));
+      unwrappedDek = Buffer.concat([
+        unwrapCipher.update(Buffer.from(envelope.wrappedDekHex, 'hex')),
+        unwrapCipher.final(),
+      ]);
+
+      const decipher = crypto.createDecipheriv(
+        'aes-256-gcm',
+        unwrappedDek,
+        Buffer.from(envelope.ivHex, 'hex'),
+      );
+      decipher.setAAD(Buffer.from(envelope.aad, 'utf8'));
+      decipher.setAuthTag(Buffer.from(envelope.authTagHex, 'hex'));
+      let decryptedPan = decipher.update(envelope.ciphertextHex, 'hex', 'utf8');
+      decryptedPan += decipher.final('utf8');
+
+      return { allowed: true, decryptedPan };
+    } catch (err) {
+      return { allowed: false, reason: `Decryption failed: ${(err as Error).message}` };
+    } finally {
+      if (unwrappedDek) {
+        unwrappedDek.fill(0);
+      }
+    }
+  }
+}
 
 /**
  * Validates Luhn checksum algorithm for 13-19 digit payment cards.
@@ -310,169 +542,46 @@ export function validateLuhnChecksum(pan: string): boolean {
 }
 
 /**
- * Tokenizes raw credit card into PCI Vault format (tok_vcc_...), scrubbing raw PAN,
- * encrypting PAN with AES-256-GCM envelope, wrapping DEK with Master KEK, and zeroizing DEK.
- * Satisfies PCI-DSS 4.0 Req 3.5 without unsalted SHA-256 PAN hashing.
+ * Encrypts a raw credit card into PCI Vault format (tok_vcc_...) using an injected persistent store.
  */
 export function isolateVccToPciVault(
   rawCardNumber: string,
   activationDate: Date,
   expirationDate: Date,
   authorizedMoney: Money,
+  store?: OtaVccStorageStore,
+  kekSecret?: string | Buffer,
 ): VccTokenRecord {
-  const cleanPan = rawCardNumber.replace(/\D/g, '');
-  if (!/^\d{13,19}$/.test(cleanPan)) {
-    throw new Error(`Invalid PAN: Card number must be 13-19 digits, received length ${cleanPan.length}`);
-  }
-  const last4 = cleanPan.slice(-4);
-  const cardBrand = cleanPan.startsWith('4') ? 'VISA' : 'MASTERCARD';
-
-  const aad = `${activationDate.toISOString()}|${expirationDate.toISOString()}`;
-  const aadBuffer = Buffer.from(aad, 'utf8');
-
-  const dek = crypto.randomBytes(32);
-  const iv = crypto.randomBytes(12);
-  const wrappedDekIv = crypto.randomBytes(12);
-
-  let ciphertextHex = '';
-  let authTagHex = '';
-  let wrappedDekHex = '';
-  let wrappedDekTagHex = '';
-
-  try {
-    // Encrypt clean PAN with AES-256-GCM using ephemeral DEK and AAD
-    const cipher = crypto.createCipheriv('aes-256-gcm', dek, iv);
-    cipher.setAAD(aadBuffer);
-    ciphertextHex = cipher.update(cleanPan, 'utf8', 'hex');
-    ciphertextHex += cipher.final('hex');
-    authTagHex = cipher.getAuthTag().toString('hex');
-
-    // Wrap DEK with VAULT_MASTER_KEK using AES-256-GCM
-    const wrapCipher = crypto.createCipheriv('aes-256-gcm', VAULT_MASTER_KEK, wrappedDekIv);
-    wrappedDekHex = wrapCipher.update(dek).toString('hex');
-    wrappedDekHex += wrapCipher.final().toString('hex');
-    wrappedDekTagHex = wrapCipher.getAuthTag().toString('hex');
-  } finally {
-    // Zeroize ephemeral Data Encryption Key in memory immediately (PCI-DSS requirement)
-    dek.fill(0);
-  }
-
-  const vccToken = `tok_vcc_${crypto.randomBytes(8).toString('hex')}_${last4}`;
-
-  const envelope: VccVaultEnvelope = {
-    ciphertextHex,
-    ivHex: iv.toString('hex'),
-    authTagHex,
-    wrappedDekHex,
-    wrappedDekIvHex: wrappedDekIv.toString('hex'),
-    wrappedDekTagHex,
-    aad,
+  const effectiveStore: OtaVccStorageStore = store ?? {
+    put() {
+      // Stateless envelope emission when caller manages persistence externally
+    },
+    get() {
+      return undefined;
+    },
   };
-
-  const record: VccTokenRecord = {
-    vccToken,
-    cardBrand,
-    last4Digits: last4,
-    vccActivationDate: activationDate,
-    vccExpirationDate: expirationDate,
-    authorizedChargeMoney: authorizedMoney,
-    encryptedVaultEnvelope: envelope,
-  };
-
-  vccVaultStorage.set(vccToken, record);
-  return record;
+  const manager = new OtaVccVaultManager({ store: effectiveStore, kekSecret });
+  return manager.encryptAndStore(rawCardNumber, activationDate, expirationDate, authorizedMoney);
 }
 
 /**
- * Detokenizes VCC for authorized charge after verifying:
- * 1. Token exists in PCI vault
- * 2. Attempted charge falls strictly within activation window (PMS-11)
- * 3. Charge currency matches and amount does not exceed authorized limit
- * Securely unwraps DEK using Master KEK, decrypts PAN, and zeroizes temporary DEK buffer.
+ * Detokenizes a stored VccTokenRecord after verifying activation window and authorized limit.
  */
 export function detokenizeVccForAuthorizedCharge(
-  vccToken: string,
+  vccOrStore: VccTokenRecord | { readonly record: VccTokenRecord },
   attemptedChargeDate: Date,
   chargeAmount: Money,
+  kekSecret?: string | Buffer,
 ): DetokenizeVccResult {
-  const vcc = vccVaultStorage.get(vccToken);
-  if (!vcc) {
-    return {
-      allowed: false,
-      reason: `VCC token ${vccToken} not found in PCI vault storage.`,
-    };
-  }
-
-  // Enforce activation window
-  const windowResult = evaluateVccChargeWindow(vcc, attemptedChargeDate);
-  if (!windowResult.allowed) {
-    return {
-      allowed: false,
-      reason: windowResult.message,
-    };
-  }
-
-  // Enforce authorized charge money limit
-  if (chargeAmount.currency !== vcc.authorizedChargeMoney.currency) {
-    return {
-      allowed: false,
-      reason: `Currency mismatch: Attempted charge currency ${chargeAmount.currency} does not match authorized currency ${vcc.authorizedChargeMoney.currency}.`,
-    };
-  }
-  if (chargeAmount.amount.greaterThan(vcc.authorizedChargeMoney.amount)) {
-    return {
-      allowed: false,
-      reason: `Charge amount ${chargeAmount.format()} exceeds authorized amount ${vcc.authorizedChargeMoney.format()}.`,
-    };
-  }
-
-  const envelope = vcc.encryptedVaultEnvelope;
-  if (!envelope) {
-    return {
-      allowed: false,
-      reason: `No encrypted vault envelope found for token ${vccToken}.`,
-    };
-  }
-
-  let unwrappedDek: Buffer | null = null;
-  try {
-    // Unwrap ephemeral DEK using Master KEK
-    const unwrapCipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      VAULT_MASTER_KEK,
-      Buffer.from(envelope.wrappedDekIvHex, 'hex'),
-    );
-    unwrapCipher.setAuthTag(Buffer.from(envelope.wrappedDekTagHex, 'hex'));
-    unwrappedDek = Buffer.concat([
-      unwrapCipher.update(Buffer.from(envelope.wrappedDekHex, 'hex')),
-      unwrapCipher.final(),
-    ]);
-
-    // Decrypt PAN using unwrapped DEK
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      unwrappedDek,
-      Buffer.from(envelope.ivHex, 'hex'),
-    );
-    decipher.setAAD(Buffer.from(envelope.aad, 'utf8'));
-    decipher.setAuthTag(Buffer.from(envelope.authTagHex, 'hex'));
-    let decryptedPan = decipher.update(envelope.ciphertextHex, 'hex', 'utf8');
-    decryptedPan += decipher.final('utf8');
-
-    return {
-      allowed: true,
-      decryptedPan,
-    };
-  } catch (err) {
-    return {
-      allowed: false,
-      reason: `Decryption failed: ${(err as Error).message}`,
-    };
-  } finally {
-    if (unwrappedDek) {
-      unwrappedDek.fill(0);
-    }
-  }
+  const vcc = 'record' in vccOrStore ? vccOrStore.record : vccOrStore;
+  const manager = new OtaVccVaultManager({
+    store: {
+      put() {},
+      get: () => vcc,
+    },
+    kekSecret,
+  });
+  return manager.decryptAndAuthorize(vcc, attemptedChargeDate, chargeAmount);
 }
 
 /**
@@ -574,31 +683,108 @@ export class InFlightHoldQueueManager {
 }
 
 // =============================================================================
-// 5. Inbound OTA Reservation Webhook Ingestion Engine
+// 5. Inbound OTA Reservation Webhook Ingestion Engine + Persistent Idempotency
 // =============================================================================
 
-export const processedOtaWebhookRegistry = new Map<string, ProcessedReservationResult>();
+export interface OtaSqlClient {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+}
 
-export function clearProcessedOtaWebhookRegistry(): void {
-  processedOtaWebhookRegistry.clear();
+export interface OtaSqlDriver {
+  withTenantTransaction<T>(tenantId: string, fn: (client: OtaSqlClient) => Promise<T>): Promise<T>;
+}
+
+export interface OtaWebhookIdempotencyStore {
+  claimOrGetReplay(
+    idempotencyKey: string,
+    payload: InboundOtaReservationWebhookPayload,
+    resultBuilder: () => ProcessedReservationResult,
+  ): Promise<{ result: ProcessedReservationResult; isReplay: boolean }>;
 }
 
 /**
- * Idempotently ingests bookings/modifications/cancellations from OTAs (Booking.com, Expedia,
- * Airbnb, Hotelbeds, SAN TSG, ETS, Jolly, Setur), maps completed-month child tiers, tokenizes VCCs,
- * and buffers arrivals during Cutover Night (00:00-02:00).
+ * PostgreSQL-backed OTA webhook idempotency store persisting webhook receipts in
+ * public.external_ingest_source_config (ON CONFLICT DO NOTHING) and updating
+ * public.channel_manager_connection heartbeats.
  */
+export class PgOtaWebhookIdempotencyRepository implements OtaWebhookIdempotencyStore {
+  constructor(
+    private readonly driver: OtaSqlDriver,
+    private readonly tenantUuid: string,
+  ) {}
+
+  async claimOrGetReplay(
+    idempotencyKey: string,
+    payload: InboundOtaReservationWebhookPayload,
+    resultBuilder: () => ProcessedReservationResult,
+  ): Promise<{ result: ProcessedReservationResult; isReplay: boolean }> {
+    const sourceKey = `ota_wh_${crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 56)}`;
+    const built = resultBuilder();
+    const serializedFieldMap = {
+      idempotencyKey,
+      channelCode: payload.channelCode,
+      channelReservationId: payload.channelReservationId,
+      status: built.status,
+      totalGrossTry: built.totalGrossMoney.amount.toFixed(2),
+      vccToken: built.vccRecord?.vccToken ?? null,
+    };
+
+    return this.driver.withTenantTransaction(this.tenantUuid, async (client) => {
+      const insertRes = await client.query<{ source_key: string }>(
+        `INSERT INTO public.external_ingest_source_config (
+           tenant_id, source_key, display_name, endpoint_uri, source_kind,
+           poll_cadence, field_mapping_jsonb, high_water_mark_cursor, is_enabled
+         ) VALUES ($1::uuid, $2, $3, $4, 'OTA_WEBHOOK', 'REALTIME', $5::jsonb, $6, true)
+         ON CONFLICT (tenant_id, source_key) DO NOTHING
+         RETURNING source_key`,
+        [
+          this.tenantUuid,
+          sourceKey,
+          `OTA Webhook ${payload.channelCode} ${payload.channelReservationId}`,
+          `/webhooks/ota/${payload.channelCode.toLowerCase()}`,
+          JSON.stringify(serializedFieldMap),
+          idempotencyKey,
+        ],
+      );
+
+      if (insertRes.rows.length === 0) {
+        return {
+          isReplay: true,
+          result: {
+            ...built,
+            isDuplicateReplay: true,
+          },
+        };
+      }
+
+      await client.query(
+        `UPDATE public.channel_manager_connection
+         SET last_heartbeat_at = NOW()
+         WHERE tenant_id = $1::uuid AND channel_code = $2`,
+        [this.tenantUuid, payload.channelCode],
+      );
+
+      return { isReplay: false, result: built };
+    });
+  }
+}
+
 export function processInboundOtaReservationWebhook(
   payload: InboundOtaReservationWebhookPayload,
   queueManager?: InFlightHoldQueueManager,
   propertyUtcOffsetHours = 3,
+  options?: {
+    readonly vccStore?: OtaVccStorageStore | undefined;
+    readonly kekSecret?: string | Buffer | undefined;
+    readonly priorResult?: ProcessedReservationResult | undefined;
+  },
 ): ProcessedReservationResult {
   const version = payload.versionNumber ?? 1;
   const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
 
-  if (processedOtaWebhookRegistry.has(idempotencyKey)) {
+  if (options?.priorResult) {
     return {
-      ...processedOtaWebhookRegistry.get(idempotencyKey)!,
+      ...options.priorResult,
       isDuplicateReplay: true,
     };
   }
@@ -617,6 +803,8 @@ export function processInboundOtaReservationWebhook(
       payload.vccActivationDate,
       payload.vccExpirationDate,
       payload.totalGrossMoney,
+      options?.vccStore,
+      options?.kekSecret,
     );
   }
 
@@ -624,8 +812,7 @@ export function processInboundOtaReservationWebhook(
   const inCutover = isCutoverNightWindow(payload.webhookReceivedAt, propertyUtcOffsetHours);
 
   if (inCutover) {
-    // Determine post-cutover release time (e.g. today at 02:00:01 local)
-    const drainDate = new Date(payload.webhookReceivedAt.getTime() + 7200000); // estimated 2 hours
+    const drainDate = new Date(payload.webhookReceivedAt.getTime() + 7200000);
     const bufferedResult: ProcessedReservationResult = {
       idempotencyKey,
       channelCode: payload.channelCode,
@@ -644,11 +831,10 @@ export function processInboundOtaReservationWebhook(
     if (queueManager) {
       queueManager.enqueue(bufferedResult);
     }
-    processedOtaWebhookRegistry.set(idempotencyKey, bufferedResult);
     return bufferedResult;
   }
 
-  const result: ProcessedReservationResult = {
+  return {
     idempotencyKey,
     channelCode: payload.channelCode,
     channelReservationId: payload.channelReservationId,
@@ -661,7 +847,23 @@ export function processInboundOtaReservationWebhook(
     isDuplicateReplay: false,
     message: `Successfully ingested ${payload.action} for ${payload.channelCode} reservation ${payload.channelReservationId}.`,
   };
-  processedOtaWebhookRegistry.set(idempotencyKey, result);
+}
+
+export async function processInboundOtaReservationWebhookAsync(
+  payload: InboundOtaReservationWebhookPayload,
+  idempotencyStore: OtaWebhookIdempotencyStore,
+  queueManager?: InFlightHoldQueueManager,
+  propertyUtcOffsetHours = 3,
+  options?: {
+    readonly vccStore?: OtaVccStorageStore | undefined;
+    readonly kekSecret?: string | Buffer | undefined;
+  },
+): Promise<ProcessedReservationResult> {
+  const version = payload.versionNumber ?? 1;
+  const idempotencyKey = `${payload.channelCode}_${payload.channelReservationId}_${version}`;
+  const { result } = await idempotencyStore.claimOrGetReplay(idempotencyKey, payload, () =>
+    processInboundOtaReservationWebhook(payload, queueManager, propertyUtcOffsetHours, options),
+  );
   return result;
 }
 
@@ -815,5 +1017,219 @@ export class HttpSanTsgTourVisioAndOtaClient {
     input: SyncSanTsgTourVisioAllotmentInput,
   ): Promise<SyncSanTsgTourVisioAllotmentResult> {
     return this.syncSanTsgTourVisioAllotment(input);
+  }
+}
+
+// =============================================================================
+// 7. Booking.com B.XML / OTA & Expedia EQC Adapters + PostgreSQL Polling Coordinator
+// =============================================================================
+
+export interface BookingComAriPushInput {
+  readonly baseUrl: string;
+  readonly hotelId: string;
+  readonly roomId: string;
+  readonly ratePlanId: string;
+  readonly stayDate: string;
+  readonly roomsToSell: number;
+  readonly singlePriceTry: string;
+  readonly doublePriceTry: string;
+  readonly closed?: boolean | undefined;
+  readonly username: string;
+  readonly password: string;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export class BookingComOtaAdapter {
+  async pushAvailabilityAndRateBxml(input: BookingComAriPushInput): Promise<{ ok: boolean; statusCode: number }> {
+    const fetchFn = input.fetchImpl ?? globalThis.fetch;
+    const auth = Buffer.from(`${input.username}:${input.password}`, 'utf8').toString('base64');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<request>
+  <hotel_id>${input.hotelId}</hotel_id>
+  <room id="${input.roomId}">
+    <date value="${input.stayDate}">
+      <rate id="${input.ratePlanId}"/>
+      <roomstosell>${input.roomsToSell}</roomstosell>
+      <price>${new Decimal(input.doublePriceTry).toFixed(2)}</price>
+      <price1>${new Decimal(input.singlePriceTry).toFixed(2)}</price1>
+      <closed>${input.closed ? 1 : 0}</closed>
+    </date>
+  </room>
+</request>`;
+    const res = await fetchFn(`${input.baseUrl.replace(/\/+$/, '')}/xml/availability`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        Authorization: `Basic ${auth}`,
+      },
+      body: xml,
+    });
+    return { ok: res.ok, statusCode: res.status };
+  }
+
+  async pullReservationsXml(params: {
+    readonly baseUrl: string;
+    readonly hotelId: string;
+    readonly username: string;
+    readonly password: string;
+    readonly fetchImpl?: typeof fetch | undefined;
+  }): Promise<{ statusCode: number; xmlBody: string }> {
+    const fetchFn = params.fetchImpl ?? globalThis.fetch;
+    const auth = Buffer.from(`${params.username}:${params.password}`, 'utf8').toString('base64');
+    const res = await fetchFn(
+      `${params.baseUrl.replace(/\/+$/, '')}/xml/reservations?hotel_ids=${encodeURIComponent(params.hotelId)}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/xml', Authorization: `Basic ${auth}` },
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`Booking.com pull reservations failed HTTP ${res.status}`);
+    }
+    return { statusCode: res.status, xmlBody: await res.text() };
+  }
+}
+
+export interface ExpediaEqcAriPushInput {
+  readonly baseUrl: string;
+  readonly propertyId: string;
+  readonly roomTypeId: string;
+  readonly ratePlanId: string;
+  readonly stayDate: string;
+  readonly totalInventoryAvailable: number;
+  readonly baseRateTry: string;
+  readonly closed?: boolean | undefined;
+  readonly bearerToken: string;
+  readonly fetchImpl?: typeof fetch | undefined;
+}
+
+export class ExpediaEqcAdapter {
+  async pushAvailAndRatesJson(input: ExpediaEqcAriPushInput): Promise<{ ok: boolean; statusCode: number }> {
+    const fetchFn = input.fetchImpl ?? globalThis.fetch;
+    const payload = [
+      {
+        roomTypeId: input.roomTypeId,
+        dates: [{ from: input.stayDate, to: input.stayDate }],
+        totalInventoryAvailable: input.totalInventoryAvailable,
+        ratePlans: [
+          {
+            ratePlanId: input.ratePlanId,
+            closed: Boolean(input.closed),
+            pricing: { baseRate: new Decimal(input.baseRateTry).toFixed(2), currency: 'TRY' },
+          },
+        ],
+      },
+    ];
+    const res = await fetchFn(
+      `${input.baseUrl.replace(/\/+$/, '')}/products/properties/${encodeURIComponent(input.propertyId)}/availabilities`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${input.bearerToken}`,
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    return { ok: res.ok, statusCode: res.status };
+  }
+
+  async pullReservationsJson(params: {
+    readonly baseUrl: string;
+    readonly propertyId: string;
+    readonly bearerToken: string;
+    readonly fetchImpl?: typeof fetch | undefined;
+  }): Promise<{ statusCode: number; reservations: readonly Record<string, unknown>[] }> {
+    const fetchFn = params.fetchImpl ?? globalThis.fetch;
+    const res = await fetchFn(
+      `${params.baseUrl.replace(/\/+$/, '')}/reservations/properties/${encodeURIComponent(params.propertyId)}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json', Authorization: `Bearer ${params.bearerToken}` },
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`Expedia EQC pull reservations failed HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as { reservations?: Record<string, unknown>[] };
+    return { statusCode: res.status, reservations: body.reservations ?? [] };
+  }
+}
+
+export interface ChannelPollRateUpdate {
+  readonly channelCode: OtaChannelCode;
+  readonly stayDate: string;
+  readonly categoryId: string;
+  readonly ratePlanId: string;
+  readonly doubleRateTry: string;
+  readonly singleRateTry?: string | undefined;
+  readonly stopSell?: boolean | undefined;
+  readonly contractId?: string | undefined;
+  readonly allotmentRooms?: number | undefined;
+}
+
+/**
+ * Coordinates Booking.com / Expedia EQC / SanTSG polling & ARI sync backed by PostgreSQL
+ * channel_sku_mapping, rms_daily_rate_restriction_grid, and b2b_allotment_daily_block.
+ */
+export class OtaChannelPollingCoordinator {
+  readonly bookingAdapter = new BookingComOtaAdapter();
+  readonly expediaAdapter = new ExpediaEqcAdapter();
+
+  constructor(
+    private readonly sqlDriver: OtaSqlDriver,
+    private readonly tenantUuid: string,
+  ) {}
+
+  async persistPolledRatesAndAllotments(updates: readonly ChannelPollRateUpdate[]): Promise<{
+    updatedRateCells: number;
+    updatedAllotments: number;
+    mappedSkusCount: number;
+  }> {
+    let updatedRateCells = 0;
+    let updatedAllotments = 0;
+    let mappedSkusCount = 0;
+
+    await this.sqlDriver.withTenantTransaction(this.tenantUuid, async (client) => {
+      const skuRes = await client.query<{ mapping_id: string }>(
+        `SELECT mapping_id::text FROM public.channel_sku_mapping WHERE tenant_id = $1::uuid`,
+        [this.tenantUuid],
+      );
+      mappedSkusCount = skuRes.rows.length;
+
+      for (const u of updates) {
+        const dbl = new Decimal(u.doubleRateTry).toFixed(2);
+        const sgl = new Decimal(u.singleRateTry ?? u.doubleRateTry).times('0.85').toFixed(2);
+        const extra = new Decimal(u.doubleRateTry).times('0.35').toFixed(2);
+        await client.query(
+          `INSERT INTO public.rms_daily_rate_restriction_grid (
+             tenant_id, rate_plan_id, category_id, stay_date,
+             single_rate, double_rate, extra_adult_rate, stop_sell
+           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::date, $5::numeric, $6::numeric, $7::numeric, $8)
+           ON CONFLICT (rate_plan_id, category_id, stay_date) DO UPDATE SET
+             single_rate = EXCLUDED.single_rate,
+             double_rate = EXCLUDED.double_rate,
+             stop_sell = EXCLUDED.stop_sell,
+             updated_at = NOW()`,
+          [this.tenantUuid, u.ratePlanId, u.categoryId, u.stayDate, sgl, dbl, extra, Boolean(u.stopSell)],
+        );
+        updatedRateCells += 1;
+
+        if (u.contractId && typeof u.allotmentRooms === 'number') {
+          await client.query(
+            `INSERT INTO public.b2b_allotment_daily_block (
+               tenant_id, to_contract_id, category_id, stay_date,
+               allotment_type, allocated_rooms
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::date, 'GUARANTEE', $5)
+             ON CONFLICT (to_contract_id, category_id, stay_date) DO UPDATE SET
+               allocated_rooms = EXCLUDED.allocated_rooms`,
+            [this.tenantUuid, u.contractId, u.categoryId, u.stayDate, u.allotmentRooms],
+          );
+          updatedAllotments += 1;
+        }
+      }
+    });
+
+    return { updatedRateCells, updatedAllotments, mappedSkusCount };
   }
 }

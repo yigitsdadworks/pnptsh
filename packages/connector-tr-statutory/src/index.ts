@@ -1,5 +1,14 @@
 import { Decimal, Money } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import {
+  canonicalizeXmlC14n,
+  findElementsByTag,
+  findFirstElementByTag,
+  getElementAttr,
+  getElementTextContent,
+  parseXmlDocument,
+} from './xml-c14n.js';
 
 // =============================================================================
 // 1. DUAL KBS (Kimlik Bildirim Sistemi - EGM Polis & Jandarma)
@@ -162,12 +171,19 @@ export class HttpKbsSoapTransmitter implements KbsWanTransmitter {
     this.primaryEndpointUrl = config.primaryEndpointUrl ?? fallbackEndpoint;
     this.cellular4gEndpointUrl = config.cellular4gEndpointUrl ?? this.primaryEndpointUrl;
     this.facilityCode = config.facilityCode;
-    this.operatorTckn =
-      config.operatorTckn ?? process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146';
-    this.operatorPassword =
+    const resolvedTckn = (config.operatorTckn ?? process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '').trim();
+    const resolvedPassword = (
       config.operatorPassword ??
       process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ??
-      'PANOPTESH_KBS_DEV_SIFRE';
+      ''
+    ).trim();
+    if (!resolvedTckn || !resolvedPassword) {
+      throw new Error(
+        '[KBS_CREDENTIALS_NOT_CONFIGURED] HttpKbsSoapTransmitter requires operatorTckn/PANOPTESH_KBS_OPERATOR_TCKN and operatorPassword/PANOPTESH_KBS_OPERATOR_PASSWORD.',
+      );
+    }
+    this.operatorTckn = resolvedTckn;
+    this.operatorPassword = resolvedPassword;
     this.soapActionOverride = config.soapAction;
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }
@@ -285,8 +301,12 @@ ${strippedXml}
  */
 export async function submitDualKbsNotification(
   input: KbsStayNotificationInput,
-  transmitter?: KbsWanTransmitter,
+  transmitter: KbsWanTransmitter,
 ): Promise<KbsSubmissionResult> {
+  if (!transmitter) {
+    throw new Error('[KBS_TRANSMITTER_REQUIRED] Mandatory KbsWanTransmitter instance is required.');
+  }
+
   // 1. Validate identity documents & minor family ties
   for (const guest of input.guests) {
     if (guest.isTurkishCitizen) {
@@ -343,22 +363,20 @@ ${guestXmlFragments}
   // 4. WAN Transmission with automatic 4G cellular fallback
   let isCellular4gFallback = false;
   let networkRoute: 'PRIMARY_WAN_FIBER' | 'CELLULAR_4G_FAILOVER' = 'PRIMARY_WAN_FIBER';
-  let acknowledged = true;
-  let statusCode = 'KBS_ACK_200';
+  let acknowledged = false;
+  let statusCode = '';
 
-  if (transmitter) {
-    try {
-      const primaryRes = await transmitter.transmitPrimary(xmlPayload);
-      acknowledged = primaryRes.acknowledged;
-      statusCode = primaryRes.statusCode;
-    } catch {
-      // Primary fiber WAN timed out or connection failed -> automatic 4G cellular modem failover
-      isCellular4gFallback = true;
-      networkRoute = 'CELLULAR_4G_FAILOVER';
-      const cellularRes = await transmitter.transmitCellular4g(xmlPayload);
-      acknowledged = cellularRes.acknowledged;
-      statusCode = cellularRes.statusCode;
-    }
+  try {
+    const primaryRes = await transmitter.transmitPrimary(xmlPayload);
+    acknowledged = primaryRes.acknowledged;
+    statusCode = primaryRes.statusCode;
+  } catch {
+    // Primary fiber WAN timed out or connection failed -> automatic 4G cellular modem failover
+    isCellular4gFallback = true;
+    networkRoute = 'CELLULAR_4G_FAILOVER';
+    const cellularRes = await transmitter.transmitCellular4g(xmlPayload);
+    acknowledged = cellularRes.acknowledged;
+    statusCode = cellularRes.statusCode;
   }
 
   return {
@@ -466,10 +484,11 @@ export interface FinalCheckoutInvoiceInput {
   readonly existingEttnUuid?: string | undefined;
   readonly invoiceDate: Date;
   readonly grossAccommodationBaseMoney: Money;
-  readonly statutoryKvRateDecimal: Decimal; // 0.02
+  readonly statutoryKvRateDecimal: Decimal; // 0.02 or 0.01
   readonly statutoryKdvRateDecimal: Decimal; // 0.10 or 0.20
   readonly priorOkcReceipts: readonly PriorOkcReceiptReference[];
   readonly healthTourismDocs?: HealthTourismDocuments | undefined;
+  readonly signer?: MaliMuhurSigner | undefined;
 }
 
 export interface FinalCheckoutInvoiceResult {
@@ -710,40 +729,206 @@ export function extractPublicKeyFromX509CertBase64(certBase64: string): crypto.K
   }
 }
 
-const DEV_STATIC_MALI_MUHUR_PKCS8_DER_B64 =
-  'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCo7kjVmlata0BcQbMwqQiIVKD5oP4pTf9/qeDWfZHK2SHJwcILmDmFsJUc3hl9TstCP94vqAmM/ly2WJEpIbQcDkB621THUuSRF9x1bTUiWFSMnezjQ92dNRKZqg1yoI6hJavkyrZ0fGXRUM2uTikFxwgBnpDO7+cZHFnk9JFHh3dc1TMgZnp+6fWMCx3drzRP9IS+rStXRDvZf2GJWPgLar76MPa60GXqt/hily2gCl2JGnwOpfFXs5rKJeVhEJnbD1JQJrSg01UGnry3LYOdmZyH+5NLwU92O+0u1fa9DCmsGKL24kl3GL6/vDxvSw62EOSn/kVIOMWWu+j8vPJHAgMBAAECggEAFO3csTYbagXhJezv3eX7TCSsAvFqu8RRlMf/tqM9BlQrZvst5tDXw5PyjW6I2ukBrrYJ+X6InGLBKshDR8TIszcizvXQhZdkAQPjSNscW6J06yz/tdJpKPpz0PzsCJkSwq1PpBtnSnxFAw9PRDqjw3b6q3SxPSokyAwmqQKR4zoV4gayX5H75xNs2wevVNEzTG/drdxbpREtj01h+2JijK81yHXirc1YexkjuNuv2aRAHwsXbMwfDBGz6vJjfDlrc6QYRS7988HcdIRkdGT6JgRFxIy0+CJ3MxPP/sq6TNTeO65klj9847Orb3SgH5E+eLaj0u7Y4fb2A9NXlP9IZQKBgQDsJKtdt3xKiPG/FUdpVZyDEKoeCsp38mWOf8EleUIppxET1gq84RRvw2OYJEMGxNhwDJRJFMyuZ163dNXJKFBZkBsMw5isAu4OjJfRoA1ZmfUwKcP2VMJUS3rLIjtVfv3ot7I2iI5kI08vEELuAe0NER40x2ipLU90LT/sgSm3kwKBgQC3IsS5IrhLIw/AV4CNf59K3j0z3uffEGi9IaeejRcTiHFdFfCvbqEbC1wLDVXhGoifzi1+QUrBUSI0nEJlslBtiPhnn4brabyYnReVEfD2u4GfPujica1zx6yO2kbSoXoo6YjMKhi2I1tc63S3ZaWTe7RaWjvaOScVg3wJVfsi/QKBgQC7L74fhckilDd9TvLSjqiIRHd1ZPxl5GGYebCzcdF+jw48eRj97DV0+p9CBMyU2wjumSoaXEB7pzkvl4+36xr2RAMNNScagyANrGjUJFkww5fWW+UYqMt6YnKt/y6lcQr4pFTCYbDttAeauPs1C5XLG9yj3cYbBO3Mm+nmIeTdvQKBgHO1xBY1mbvfq1Qb9V1yBXOId6MOc/K8q3DUktPa0XnF+9qUwj4V6DTuOHnDMz/HRAu0eYoMNu9uE+6pzEn1IFwU7t6KLPURGdhTaVMGwvkiAARd+0cYDD/bKWwY/iaXYFf5NjXJY1Oxg0hyfIxj7PoCbzGnUanP8qHlMbm0WbkBAoGAGcxO1ZfJMLddRlHctWlrLXe8DODpbHyVYDf/AqQbvV81j86JVMPO6QdryIUbN+z85NESrBOMAY2CZ+zhpVO1MJW/S1+PiRRF3Jqzj+u7+xOjF6JgZ5uHi8CRc7KES4kuw17ahF9Ldq3opvg5189vc2+RdT1P9okToMXX1td6/MI=';
+export class MaliMuhurSignerError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`[${code}] ${message}`);
+    this.code = code;
+    this.name = 'MaliMuhurSignerError';
+  }
+}
 
-export function buildMaliMuhurRsa2048AndX509Material(): {
+export interface MaliMuhurSigner {
+  readonly signerKind: 'PKCS11_HSM' | 'PEM_KEY';
+  readonly publicKeyPem: string;
+  readonly x509CertBase64: string;
+  signSha256(payload: Buffer): Buffer;
+}
+
+export interface Pkcs11BindingLike {
+  load(modulePath: string): void;
+  C_Initialize(): void;
+  C_Finalize(): void;
+  C_GetSlotList(tokenPresent: boolean): unknown[];
+  C_OpenSession(slot: unknown, flags: number): unknown;
+  C_Login(session: unknown, userType: number, pin: string): void;
+  C_FindObjectsInit(session: unknown, template: Array<{ type: number; value: unknown }>): void;
+  C_FindObjects(session: unknown, maxObjectCount: number): unknown[];
+  C_FindObjectsFinal(session: unknown): void;
+  C_SignInit(session: unknown, mechanism: { mechanism: number }, key: unknown): void;
+  C_Sign(session: unknown, input: Buffer, output: Buffer): Buffer;
+  C_Logout(session: unknown): void;
+  C_CloseSession(session: unknown): void;
+}
+
+export interface Pkcs11MaliMuhurSignerConfig {
+  readonly modulePath: string;
+  readonly slotIndex?: number | undefined;
+  readonly pin: string;
+  readonly keyLabel?: string | undefined;
+  readonly publicKeyPem?: string | undefined;
+  readonly x509CertBase64: string;
+  readonly pkcs11ModuleFactory?: (() => Pkcs11BindingLike) | undefined;
+}
+
+/**
+ * Hardware PKCS#11 Mali Mühür signer binding TÜBİTAK KamuSM Akis Smartcard / SoftHSMv2
+ * without exporting the private key out of the HSM token.
+ */
+export class Pkcs11MaliMuhurSigner implements MaliMuhurSigner {
+  readonly signerKind = 'PKCS11_HSM' as const;
+  readonly publicKeyPem: string;
+  readonly x509CertBase64: string;
+  private readonly modulePath: string;
+  private readonly slotIndex: number;
+  private readonly pin: string;
+  private readonly keyLabel: string | undefined;
+  private readonly pkcs11ModuleFactory: (() => Pkcs11BindingLike) | undefined;
+
+  constructor(config: Pkcs11MaliMuhurSignerConfig) {
+    if (!config.modulePath.trim() || !config.pin.trim() || !config.x509CertBase64.trim()) {
+      throw new MaliMuhurSignerError(
+        'MALI_MUHUR_PKCS11_CONFIG_INVALID',
+        'Pkcs11MaliMuhurSigner requires modulePath, pin, and x509CertBase64.',
+      );
+    }
+    this.modulePath = config.modulePath.trim();
+    this.slotIndex = config.slotIndex ?? 0;
+    this.pin = config.pin;
+    this.keyLabel = config.keyLabel?.trim();
+    this.x509CertBase64 = config.x509CertBase64.trim();
+    const extracted = extractPublicKeyFromX509CertBase64(this.x509CertBase64);
+    this.publicKeyPem =
+      config.publicKeyPem?.trim() ||
+      (extracted ? extracted.export({ type: 'spki', format: 'pem' }).toString() : '');
+    if (!this.publicKeyPem) {
+      throw new MaliMuhurSignerError(
+        'MALI_MUHUR_CERT_INVALID',
+        'Unable to extract SPKI public key from x509CertBase64.',
+      );
+    }
+    this.pkcs11ModuleFactory = config.pkcs11ModuleFactory;
+  }
+
+  private loadPkcs11(): Pkcs11BindingLike {
+    if (this.pkcs11ModuleFactory) {
+      return this.pkcs11ModuleFactory();
+    }
+    const req = createRequire(import.meta.url);
+    const mod = req('pkcs11js') as { PKCS11: new () => Pkcs11BindingLike };
+    return new mod.PKCS11();
+  }
+
+  signSha256(payload: Buffer): Buffer {
+    const pkcs11 = this.loadPkcs11();
+    pkcs11.load(this.modulePath);
+    pkcs11.C_Initialize();
+    let session: unknown;
+    try {
+      const slots = pkcs11.C_GetSlotList(true);
+      const slot = slots[this.slotIndex];
+      if (!slot) {
+        throw new MaliMuhurSignerError(
+          'MALI_MUHUR_PKCS11_SLOT_MISSING',
+          `PKCS#11 slot index ${this.slotIndex} not available.`,
+        );
+      }
+      // CKF_SERIAL_SESSION (0x04) | CKU_USER (1)
+      session = pkcs11.C_OpenSession(slot, 0x00000004);
+      pkcs11.C_Login(session, 1, this.pin);
+
+      // CKA_CLASS (0x00) = CKO_PRIVATE_KEY (3), CKA_SIGN (0x108) = true
+      const template: Array<{ type: number; value: unknown }> = [
+        { type: 0x00000000, value: 3 },
+        { type: 0x00000108, value: true },
+      ];
+      if (this.keyLabel) {
+        template.push({ type: 0x00000003, value: this.keyLabel });
+      }
+      pkcs11.C_FindObjectsInit(session, template);
+      const objs = pkcs11.C_FindObjects(session, 1);
+      pkcs11.C_FindObjectsFinal(session);
+      const privKey = objs[0];
+      if (!privKey) {
+        throw new MaliMuhurSignerError(
+          'MALI_MUHUR_PKCS11_KEY_NOT_FOUND',
+          'No Mali Muhur signing private key found in PKCS#11 HSM slot.',
+        );
+      }
+
+      // CKM_SHA256_RSA_PKCS = 0x00000040
+      pkcs11.C_SignInit(session, { mechanism: 0x00000040 }, privKey);
+      return pkcs11.C_Sign(session, payload, Buffer.alloc(512));
+    } finally {
+      if (session !== undefined) {
+        try {
+          pkcs11.C_Logout(session);
+        } catch {
+          // ignore logout errors during teardown
+        }
+        try {
+          pkcs11.C_CloseSession(session);
+        } catch {
+          // ignore close errors during teardown
+        }
+      }
+      try {
+        pkcs11.C_Finalize();
+      } catch {
+        // ignore finalize errors during teardown
+      }
+    }
+  }
+}
+
+export class PemMaliMuhurSigner implements MaliMuhurSigner {
+  readonly signerKind = 'PEM_KEY' as const;
+  readonly privateKeyPem: string;
+  readonly publicKeyPem: string;
+  readonly x509CertBase64: string;
+
+  constructor(material: {
+    readonly privateKeyPem: string;
+    readonly publicKeyPem: string;
+    readonly x509CertBase64: string;
+  }) {
+    this.privateKeyPem = material.privateKeyPem;
+    this.publicKeyPem = material.publicKeyPem;
+    this.x509CertBase64 = material.x509CertBase64;
+  }
+
+  signSha256(payload: Buffer): Buffer {
+    return crypto.sign('sha256', payload, this.privateKeyPem);
+  }
+}
+
+export function buildMaliMuhurRsa2048AndX509Material(config?: {
+  readonly privateKeyPem?: string | undefined;
+  readonly publicKeyPem?: string | undefined;
+}): {
   readonly privateKeyPem: string;
   readonly publicKeyPem: string;
   readonly x509CertBase64: string;
 } {
-  const envPrivPem = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']?.trim();
-  const envPubPem = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']?.trim();
+  const envPrivPem = (
+    config?.privateKeyPem ?? process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM']
+  )?.trim();
+  const envPubPem = (
+    config?.publicKeyPem ?? process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']
+  )?.trim();
 
-  let privateKey: string;
-  let publicKey: string;
-
-  if (envPrivPem && envPrivPem.includes('PRIVATE KEY')) {
-    privateKey = envPrivPem;
-    publicKey =
-      envPubPem && envPubPem.includes('PUBLIC KEY')
-        ? envPubPem
-        : crypto.createPublicKey(envPrivPem).export({ type: 'spki', format: 'pem' }).toString();
-  } else {
-    if (process.env['NODE_ENV'] === 'production') {
-      throw new Error(
-        'FATAL: PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM must be configured in NODE_ENV=production',
-      );
-    }
-    const devPrivKeyObj = crypto.createPrivateKey({
-      key: Buffer.from(DEV_STATIC_MALI_MUHUR_PKCS8_DER_B64, 'base64'),
-      format: 'der',
-      type: 'pkcs8',
-    });
-    privateKey = devPrivKeyObj.export({ type: 'pkcs8', format: 'pem' }).toString();
-    publicKey = crypto.createPublicKey(devPrivKeyObj).export({ type: 'spki', format: 'pem' }).toString();
+  if (!envPrivPem || !envPrivPem.includes('PRIVATE KEY')) {
+    throw new MaliMuhurSignerError(
+      'MALI_MUHUR_SIGNER_NOT_CONFIGURED',
+      'PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM (or PKCS#11 HSM signer) must be configured.',
+    );
   }
+
+  const privateKey = envPrivPem;
+  const publicKey =
+    envPubPem && envPubPem.includes('PUBLIC KEY')
+      ? envPubPem
+      : crypto.createPublicKey(envPrivPem).export({ type: 'spki', format: 'pem' }).toString();
 
   const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
 
@@ -770,7 +955,6 @@ export function buildMaliMuhurRsa2048AndX509Material(): {
   );
   const distinguishedName = encodeAsn1DerSequence(rdnCountry, rdnOrg, rdnCommonName);
 
-  // X.509 v3 explicit tag [0] INTEGER 2
   const versionExplicit = Buffer.from([0xa0, 0x03, 0x02, 0x01, 0x02]);
   const serialNumber = Buffer.from([0x02, 0x08, 0x01, 0x99, 0x90, 0x00, 0x11, 0x11, 0x20, 0x26]);
   const validity = encodeAsn1DerSequence(
@@ -805,11 +989,26 @@ export function buildMaliMuhurRsa2048AndX509Material(): {
   };
 }
 
-const MALI_MUHUR_KEY_MATERIAL = buildMaliMuhurRsa2048AndX509Material();
+/**
+ * Resolves the active Mali Mühür signer (PKCS#11 hardware HSM/smartcard first, then env PEM key).
+ * Fails closed with MALI_MUHUR_SIGNER_NOT_CONFIGURED when neither credential source is provided.
+ */
+export function resolveMaliMuhurSigner(): MaliMuhurSigner {
+  const pkcs11Lib = process.env['PANOPTESH_MALI_MUHUR_PKCS11_LIB']?.trim();
+  const pkcs11Pin = process.env['PANOPTESH_MALI_MUHUR_PKCS11_PIN']?.trim();
+  const pkcs11Cert = process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64']?.trim();
+  if (pkcs11Lib && pkcs11Pin && pkcs11Cert) {
+    return new Pkcs11MaliMuhurSigner({
+      modulePath: pkcs11Lib,
+      slotIndex: Number(process.env['PANOPTESH_MALI_MUHUR_PKCS11_SLOT'] ?? 0),
+      pin: pkcs11Pin,
+      keyLabel: process.env['PANOPTESH_MALI_MUHUR_PKCS11_LABEL'],
+      x509CertBase64: pkcs11Cert,
+    });
+  }
 
-export const MALI_MUHUR_RSA_PRIVATE_KEY_PEM: string = MALI_MUHUR_KEY_MATERIAL.privateKeyPem;
-export const MALI_MUHUR_RSA_PUBLIC_KEY_PEM: string = MALI_MUHUR_KEY_MATERIAL.publicKeyPem;
-export const MALI_MUHUR_X509_CERT_BASE64: string = MALI_MUHUR_KEY_MATERIAL.x509CertBase64;
+  return new PemMaliMuhurSigner(buildMaliMuhurRsa2048AndX509Material());
+}
 
 export interface UblTrXadesVerificationResult {
   readonly valid: boolean;
@@ -819,21 +1018,32 @@ export interface UblTrXadesVerificationResult {
 }
 
 /**
- * Verifies the UBL-TR 1.2.1 XAdES-BES asymmetric RSA-2048 digital signature and SHA-256 reference digests.
- * Returns `valid: false` if any character of the invoice XML payload, SignedProperties, or SignatureValue is tampered with.
+ * Verifies the UBL-TR 1.2.1 XAdES-BES asymmetric RSA-2048 digital signature and SHA-256 reference digests
+ * using structural XML DOM parsing + W3C Canonical XML (C14N) normalization (zero regex XML stripping).
  */
 export function verifyUblTrXadesBesSignature(
   ublXml: string,
   publicKeyPem?: string,
 ): UblTrXadesVerificationResult {
-  const signedInfoMatch = /<ds:SignedInfo>[\s\S]*?<\/ds:SignedInfo>/.exec(ublXml);
-  const sigValMatch = /<ds:SignatureValue>([^<]+)<\/ds:SignatureValue>/.exec(ublXml);
-  const x509Match = /<ds:X509Certificate>([^<]+)<\/ds:X509Certificate>/.exec(ublXml);
-  const signedPropsMatch = /<xades:SignedProperties\b[\s\S]*?<\/xades:SignedProperties>/.exec(ublXml);
+  const parsedRoot = parseXmlDocument(ublXml);
+  if (!parsedRoot) {
+    return {
+      valid: false,
+      algorithm: 'RSA-SHA256',
+      x509CertPresent: false,
+      digestVerified: false,
+    };
+  }
 
-  const x509CertPresent = Boolean(x509Match?.[1] && x509Match[1].trim().length > 64);
+  const signedInfoNode = findFirstElementByTag(parsedRoot, 'ds:SignedInfo');
+  const sigValNode = findFirstElementByTag(parsedRoot, 'ds:SignatureValue');
+  const x509Node = findFirstElementByTag(parsedRoot, 'ds:X509Certificate');
+  const signedPropsNode = findFirstElementByTag(parsedRoot, 'xades:SignedProperties');
 
-  if (!signedInfoMatch || !sigValMatch || !signedPropsMatch) {
+  const x509B64 = getElementTextContent(x509Node).trim();
+  const x509CertPresent = x509B64.length > 64;
+
+  if (!signedInfoNode || !sigValNode || !signedPropsNode) {
     return {
       valid: false,
       algorithm: 'RSA-SHA256',
@@ -842,20 +1052,20 @@ export function verifyUblTrXadesBesSignature(
     };
   }
 
-  const signedInfoXml = signedInfoMatch[0];
-  const sigValBase64 = sigValMatch[1]!.trim();
+  const refs = findElementsByTag(signedInfoNode, 'ds:Reference');
+  const invoiceRefNode = refs.find((r) => getElementAttr(r, 'URI') === '');
+  const signedPropsRefNode = refs.find(
+    (r) => getElementAttr(r, 'Type') === 'http://uri.etsi.org/01903#SignedProperties',
+  );
 
-  // Extract Reference URI="" digest and Reference Type="http://uri.etsi.org/01903#SignedProperties" digest
-  const invoiceRefMatch =
-    /<ds:Reference\s+URI="">[\s\S]*?<ds:DigestValue>([^<]+)<\/ds:DigestValue>[\s\S]*?<\/ds:Reference>/.exec(
-      signedInfoXml,
-    );
-  const signedPropsRefMatch =
-    /<ds:Reference\s+Type="http:\/\/uri\.etsi\.org\/01903#SignedProperties"\s+URI="#[^"]+">[\s\S]*?<ds:DigestValue>([^<]+)<\/ds:DigestValue>[\s\S]*?<\/ds:Reference>/.exec(
-      signedInfoXml,
-    );
+  const claimedInvoiceDigest = getElementTextContent(
+    invoiceRefNode ? findFirstElementByTag(invoiceRefNode, 'ds:DigestValue') : null,
+  ).trim();
+  const claimedSignedPropsDigest = getElementTextContent(
+    signedPropsRefNode ? findFirstElementByTag(signedPropsRefNode, 'ds:DigestValue') : null,
+  ).trim();
 
-  if (!invoiceRefMatch?.[1] || !signedPropsRefMatch?.[1]) {
+  if (!claimedInvoiceDigest || !claimedSignedPropsDigest) {
     return {
       valid: false,
       algorithm: 'RSA-SHA256',
@@ -864,41 +1074,44 @@ export function verifyUblTrXadesBesSignature(
     };
   }
 
-  const claimedInvoiceDigest = invoiceRefMatch[1].trim();
-  const claimedSignedPropsDigest = signedPropsRefMatch[1].trim();
-
-  // Recompute enveloped invoice body digest (with <ext:UBLExtensions>...</ext:UBLExtensions> stripped)
-  const envelopedInvoiceBodyXml = ublXml.replace(
-    /\s*<ext:UBLExtensions>[\s\S]*?<\/ext:UBLExtensions>/,
-    '',
+  const envelopedInvoiceC14n = canonicalizeXmlC14n(
+    parsedRoot,
+    new Set(['ext:UBLExtensions']),
   );
   const recomputedInvoiceDigest = crypto
     .createHash('sha256')
-    .update(envelopedInvoiceBodyXml, 'utf8')
+    .update(envelopedInvoiceC14n, 'utf8')
     .digest('base64');
 
+  const signedPropsC14n = canonicalizeXmlC14n(signedPropsNode);
   const recomputedSignedPropsDigest = crypto
     .createHash('sha256')
-    .update(signedPropsMatch[0], 'utf8')
+    .update(signedPropsC14n, 'utf8')
     .digest('base64');
 
   const digestVerified =
     recomputedInvoiceDigest === claimedInvoiceDigest &&
     recomputedSignedPropsDigest === claimedSignedPropsDigest;
 
+  const sigValBase64 = getElementTextContent(sigValNode).trim();
+  const signedInfoC14n = canonicalizeXmlC14n(signedInfoNode);
+
   let rsaSignatureVerified = false;
   try {
+    const envFallbackPubKey = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM']?.trim() || null;
     const resolvedPublicKey =
       publicKeyPem ??
-      (x509Match?.[1] ? extractPublicKeyFromX509CertBase64(x509Match[1]) : null) ??
-      MALI_MUHUR_RSA_PUBLIC_KEY_PEM;
+      (x509B64 ? extractPublicKeyFromX509CertBase64(x509B64) : null) ??
+      envFallbackPubKey;
 
-    rsaSignatureVerified = crypto.verify(
-      'sha256',
-      Buffer.from(signedInfoXml, 'utf8'),
-      resolvedPublicKey,
-      Buffer.from(sigValBase64, 'base64'),
-    );
+    if (resolvedPublicKey) {
+      rsaSignatureVerified = crypto.verify(
+        'sha256',
+        Buffer.from(signedInfoC14n, 'utf8'),
+        resolvedPublicKey,
+        Buffer.from(sigValBase64, 'base64'),
+      );
+    }
   } catch {
     rsaSignatureVerified = false;
   }
@@ -1178,19 +1391,25 @@ ${invoiceLinesXml}
   const invoiceOpenHeader = `<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#">`;
 
-  const envelopedInvoiceBodyXml = `${invoiceOpenHeader}\n${invoiceCoreFieldsXml}`;
+  const signer = input.signer ?? resolveMaliMuhurSigner();
+
+  const rawEnvelopedInvoiceBodyXml = `${invoiceOpenHeader}\n${invoiceCoreFieldsXml}`;
+  const parsedBodyRoot = parseXmlDocument(rawEnvelopedInvoiceBodyXml);
+  const envelopedInvoiceBodyC14n = parsedBodyRoot
+    ? canonicalizeXmlC14n(parsedBodyRoot)
+    : rawEnvelopedInvoiceBodyXml;
   const invoiceDigestBase64 = crypto
     .createHash('sha256')
-    .update(envelopedInvoiceBodyXml, 'utf8')
+    .update(envelopedInvoiceBodyC14n, 'utf8')
     .digest('base64');
 
   const signedPropsId = `XAdES-SignedProps-${input.invoiceRef}`;
   const certDigestBase64 = crypto
     .createHash('sha256')
-    .update(Buffer.from(MALI_MUHUR_X509_CERT_BASE64, 'base64'))
+    .update(Buffer.from(signer.x509CertBase64, 'base64'))
     .digest('base64');
 
-  const canonicalSignedPropsXml = `<xades:SignedProperties Id="${signedPropsId}">
+  const rawSignedPropsXml = `<xades:SignedProperties Id="${signedPropsId}">
                 <xades:SignedSignatureProperties>
                   <xades:SigningTime>${input.invoiceDate.toISOString()}</xades:SigningTime>
                   <xades:SigningCertificate>
@@ -1204,12 +1423,17 @@ ${invoiceLinesXml}
                 </xades:SignedSignatureProperties>
               </xades:SignedProperties>`;
 
+  const parsedSignedProps = parseXmlDocument(rawSignedPropsXml);
+  const canonicalSignedPropsXml = parsedSignedProps
+    ? canonicalizeXmlC14n(parsedSignedProps)
+    : rawSignedPropsXml;
+
   const signedPropsDigestBase64 = crypto
     .createHash('sha256')
     .update(canonicalSignedPropsXml, 'utf8')
     .digest('base64');
 
-  const canonicalSignedInfoXml = `<ds:SignedInfo>
+  const rawSignedInfoXml = `<ds:SignedInfo>
             <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
             <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
             <ds:Reference URI="">
@@ -1225,18 +1449,22 @@ ${invoiceLinesXml}
             </ds:Reference>
           </ds:SignedInfo>`;
 
-  const signatureValueBase64 = crypto
-    .sign('sha256', Buffer.from(canonicalSignedInfoXml, 'utf8'), MALI_MUHUR_RSA_PRIVATE_KEY_PEM)
+  const parsedSignedInfo = parseXmlDocument(rawSignedInfoXml);
+  const canonicalSignedInfoXml = parsedSignedInfo
+    ? canonicalizeXmlC14n(parsedSignedInfo)
+    : rawSignedInfoXml;
+
+  const signatureValueBase64 = signer
+    .signSha256(Buffer.from(canonicalSignedInfoXml, 'utf8'))
     .toString('base64');
 
-  const ublTrXmlSummary = `${invoiceOpenHeader}
-  <ext:UBLExtensions>
+  const ublTrXmlSummary = `${invoiceOpenHeader}<ext:UBLExtensions>
     <ext:UBLExtension>
       <ext:ExtensionContent>
         <ds:Signature Id="Signature_${input.invoiceRef}">
           ${canonicalSignedInfoXml}
           <ds:SignatureValue>${signatureValueBase64}</ds:SignatureValue>
-          <ds:KeyInfo><ds:X509Data><ds:X509Certificate>${MALI_MUHUR_X509_CERT_BASE64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
+          <ds:KeyInfo><ds:X509Data><ds:X509Certificate>${signer.x509CertBase64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>
           <ds:Object>
             <xades:QualifyingProperties Target="#Signature_${input.invoiceRef}">
               ${canonicalSignedPropsXml}
@@ -1245,8 +1473,7 @@ ${invoiceLinesXml}
         </ds:Signature>
       </ext:ExtensionContent>
     </ext:UBLExtension>
-  </ext:UBLExtensions>
-${invoiceCoreFieldsXml}`;
+  </ext:UBLExtensions>\n${invoiceCoreFieldsXml}`;
 
   return {
     lockedEttnUuid,
@@ -1345,8 +1572,9 @@ export class HttpGibSpecialIntegratorClient {
 
   constructor(config: HttpGibSpecialIntegratorClientConfig) {
     this.baseUrl = config.integratorBaseUrl.replace(/\/+$/, '');
-    if (config.bearerToken) {
-      this.authHeader = `Bearer ${config.bearerToken}`;
+    const bearer = config.bearerToken ?? process.env['PANOPTESH_GIB_BEARER_TOKEN']?.trim();
+    if (bearer) {
+      this.authHeader = `Bearer ${bearer}`;
     } else if (config.basicCredentials) {
       const encoded = Buffer.from(
         `${config.basicCredentials.username}:${config.basicCredentials.password}`,
@@ -1354,7 +1582,9 @@ export class HttpGibSpecialIntegratorClient {
       ).toString('base64');
       this.authHeader = `Basic ${encoded}`;
     } else {
-      this.authHeader = 'Bearer GIB_INTEGRATOR_DEFAULT_TOKEN';
+      throw new Error(
+        '[GIB_INTEGRATOR_CREDENTIALS_REQUIRED] HttpGibSpecialIntegratorClient requires bearerToken or basicCredentials.',
+      );
     }
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }

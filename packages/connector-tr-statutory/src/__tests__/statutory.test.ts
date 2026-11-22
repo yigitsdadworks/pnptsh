@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import crypto from 'node:crypto';
 import { Money, Decimal } from '@panoptesh/kernel';
+import {
+  generateSimulatorRsa2048AndX509Material,
+  buildRfc3161TimeStampRespCmsDer,
+} from '../../../../tools/hil-hardware-simulators/src/index.js';
 import {
   validateTcknChecksum,
   validatePassport,
@@ -16,8 +21,6 @@ import {
   buildFinalCheckoutInvoice,
   verifyUblTrXadesBesSignature,
   verifyUblTrXadesSignature,
-  MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
-  MALI_MUHUR_X509_CERT_BASE64,
   generateDevremulkCoolingOffGiderPusulasi,
   IysConsentManager,
   KbsWanTransmitter,
@@ -31,12 +34,41 @@ import {
   KamuSmTsaError,
   encodeRfc3161TimeStampReqDer,
   extractSha256DigestFromTimeStampReqDer,
-  buildRfc3161TimeStampRespCmsDer,
   verifyRfc3161TimestampTokenDer,
   buildMaliMuhurRsa2048AndX509Material,
+  Pkcs11MaliMuhurSigner,
+  MaliMuhurSignerError,
 } from '../index.js';
 
 describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', () => {
+  let testMaliMuhurMaterial: {
+    privateKeyPem: string;
+    publicKeyPem: string;
+    x509CertBase64: string;
+  };
+  let prevMaliMuhurPriv: string | undefined;
+  let prevMaliMuhurPub: string | undefined;
+
+  beforeAll(() => {
+    prevMaliMuhurPriv = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+    prevMaliMuhurPub = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
+    const simKeys = generateSimulatorRsa2048AndX509Material('Narven Test Mali Muhur');
+    process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = simKeys.privateKeyPem;
+    process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = simKeys.publicKeyPem;
+    testMaliMuhurMaterial = buildMaliMuhurRsa2048AndX509Material();
+  });
+
+  afterAll(() => {
+    if (prevMaliMuhurPriv === undefined) delete process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
+    else process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = prevMaliMuhurPriv;
+    if (prevMaliMuhurPub === undefined) delete process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
+    else process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = prevMaliMuhurPub;
+  });
+
+  const makeMockKbsTransmitter = (): KbsWanTransmitter => ({
+    transmitPrimary: vi.fn().mockResolvedValue({ acknowledged: true, statusCode: 'KBS_ACK_200' }),
+    transmitCellular4g: vi.fn().mockResolvedValue({ acknowledged: true, statusCode: 'KBS_4G_ACK_200' }),
+  });
   // ===========================================================================
   // 1. Dual KBS Routing, TCKN Checksum & Passport Validation
   // ===========================================================================
@@ -64,26 +96,31 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
     });
 
     it('routes guest notification to EGM Polis with EMNIYET_GENEL_MUDURLUGU tag', async () => {
-      const result = await submitDualKbsNotification({
-        jurisdiction: 'EGM_POLIS',
-        facilityCode: 'FAC-ANTALYA-01',
-        stayId: 'stay-egm-771',
-        roomNumber: '1042',
-        operationType: 'GIRIS',
-        notificationTimestamp: new Date('2026-11-12T14:30:00Z'),
-        guests: [
-          {
-            tcknOrPassport: '10000000146',
-            isTurkishCitizen: true,
-            firstName: 'Ahmet',
-            lastName: 'Yilmaz',
-            birthDate: new Date('1985-05-20'),
-            nationalityCode: 'TUR',
-            gender: 'M',
-          },
-        ],
-      });
+      const transmitter = makeMockKbsTransmitter();
+      const result = await submitDualKbsNotification(
+        {
+          jurisdiction: 'EGM_POLIS',
+          facilityCode: 'FAC-ANTALYA-01',
+          stayId: 'stay-egm-771',
+          roomNumber: '1042',
+          operationType: 'GIRIS',
+          notificationTimestamp: new Date('2026-11-12T14:30:00Z'),
+          guests: [
+            {
+              tcknOrPassport: '10000000146',
+              isTurkishCitizen: true,
+              firstName: 'Ahmet',
+              lastName: 'Yilmaz',
+              birthDate: new Date('1985-05-20'),
+              nationalityCode: 'TUR',
+              gender: 'M',
+            },
+          ],
+        },
+        transmitter,
+      );
 
+      expect(transmitter.transmitPrimary).toHaveBeenCalledTimes(1);
       expect(result.jurisdiction).toBe('EGM_POLIS');
       expect(result.kbsAuthority).toBe('EMNIYET_GENEL_MUDURLUGU');
       expect(result.xmlPayload).toContain('kbsAuthority="EMNIYET_GENEL_MUDURLUGU"');
@@ -93,56 +130,89 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
     });
 
     it('routes guest notification to Jandarma with JANDARMA_GENEL_KOMUTANLIGI tag', async () => {
-      const result = await submitDualKbsNotification({
-        jurisdiction: 'JANDARMA',
-        facilityCode: 'FAC-BODRUM-J02',
-        stayId: 'stay-jan-882',
-        roomNumber: 'Villa-7',
-        operationType: 'GIRIS',
-        notificationTimestamp: new Date('2026-11-12T15:00:00Z'),
-        guests: [
-          {
-            tcknOrPassport: 'P98765432',
-            isTurkishCitizen: false,
-            firstName: 'Hans',
-            lastName: 'Mueller',
-            birthDate: new Date('1978-08-14'),
-            nationalityCode: 'DEU',
-            gender: 'M',
-          },
-        ],
-      });
+      const transmitter = makeMockKbsTransmitter();
+      const result = await submitDualKbsNotification(
+        {
+          jurisdiction: 'JANDARMA',
+          facilityCode: 'FAC-BODRUM-J02',
+          stayId: 'stay-jan-882',
+          roomNumber: 'Villa-7',
+          operationType: 'GIRIS',
+          notificationTimestamp: new Date('2026-11-12T15:00:00Z'),
+          guests: [
+            {
+              tcknOrPassport: 'P98765432',
+              isTurkishCitizen: false,
+              firstName: 'Hans',
+              lastName: 'Mueller',
+              birthDate: new Date('1978-08-14'),
+              nationalityCode: 'DEU',
+              gender: 'M',
+            },
+          ],
+        },
+        transmitter,
+      );
 
+      expect(transmitter.transmitPrimary).toHaveBeenCalledTimes(1);
       expect(result.jurisdiction).toBe('JANDARMA');
       expect(result.kbsAuthority).toBe('JANDARMA_GENEL_KOMUTANLIGI');
       expect(result.xmlPayload).toContain('kbsAuthority="JANDARMA_GENEL_KOMUTANLIGI"');
       expect(result.xmlPayload).toContain('<KimlikTuru>YABANCI_PASAPORT</KimlikTuru>');
     });
 
-    it('enforces accompanied parent/guardian identity registration for minor guests', async () => {
+    it('enforces accompanied parent/guardian identity registration for minor guests and rejects omitted transmitter', async () => {
       await expect(
-        submitDualKbsNotification({
-          jurisdiction: 'EGM_POLIS',
-          facilityCode: 'FAC-01',
-          stayId: 'stay-minor-err',
-          roomNumber: '201',
-          operationType: 'GIRIS',
-          notificationTimestamp: new Date(),
-          guests: [
-            {
-              tcknOrPassport: '10000000146',
-              isTurkishCitizen: true,
-              firstName: 'Can',
-              lastName: 'Yilmaz',
-              birthDate: new Date('2018-06-15'),
-              nationalityCode: 'TUR',
-              gender: 'M',
-              isMinor: true,
-              // Missing parentTcknOrPassport
-            },
-          ],
-        }),
+        submitDualKbsNotification(
+          {
+            jurisdiction: 'EGM_POLIS',
+            facilityCode: 'FAC-01',
+            stayId: 'stay-minor-err',
+            roomNumber: '201',
+            operationType: 'GIRIS',
+            notificationTimestamp: new Date(),
+            guests: [
+              {
+                tcknOrPassport: '10000000146',
+                isTurkishCitizen: true,
+                firstName: 'Can',
+                lastName: 'Yilmaz',
+                birthDate: new Date('2018-06-15'),
+                nationalityCode: 'TUR',
+                gender: 'M',
+                isMinor: true,
+                // Missing parentTcknOrPassport
+              },
+            ],
+          },
+          makeMockKbsTransmitter(),
+        ),
       ).rejects.toThrow('Minor guest Can Yilmaz must have accompanied parent/guardian identity registered.');
+
+      await expect(
+        submitDualKbsNotification(
+          {
+            jurisdiction: 'EGM_POLIS',
+            facilityCode: 'FAC-01',
+            stayId: 'stay-no-tx',
+            roomNumber: '201',
+            operationType: 'GIRIS',
+            notificationTimestamp: new Date(),
+            guests: [
+              {
+                tcknOrPassport: '10000000146',
+                isTurkishCitizen: true,
+                firstName: 'Ahmet',
+                lastName: 'Yilmaz',
+                birthDate: new Date('1985-05-20'),
+                nationalityCode: 'TUR',
+                gender: 'M',
+              },
+            ],
+          },
+          undefined as unknown as KbsWanTransmitter,
+        ),
+      ).rejects.toThrow('KBS_TRANSMITTER_REQUIRED');
     });
   });
 
@@ -492,7 +562,7 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
 
       const xml = invoice.ublTrXmlSummary;
       expect(xml).toContain('<ds:Signature Id="Signature_INV-UBL-FULL-2026-01">');
-      expect(xml).toContain('<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>');
+      expect(xml).toContain('<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod>');
       expect(xml).toContain('<ds:DigestValue>');
       expect(xml).toContain('<xades:QualifyingProperties');
       expect(xml).toContain('<cac:Signature>');
@@ -526,6 +596,8 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
         primaryEndpointUrl: 'https://kbs-primary.egm.gov.tr/soap',
         cellular4gEndpointUrl: 'https://kbs-4g.egm.gov.tr/soap',
         facilityCode: 'NARVEN-BOLU-01',
+        operatorTckn: '10000000146',
+        operatorPassword: 'TEST_KBS_SOAP_PASSWORD',
         fetchImpl: mockFetch,
       });
 
@@ -703,8 +775,10 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       expect(verification.algorithm).toBe('RSA-SHA256');
       expect(verification.x509CertPresent).toBe(true);
       expect(verification.digestVerified).toBe(true);
-      expect(verifyUblTrXadesSignature(invoice.xmlPayload, MALI_MUHUR_RSA_PUBLIC_KEY_PEM)).toBe(true);
-      expect(invoice.xmlPayload).toContain(MALI_MUHUR_X509_CERT_BASE64);
+      expect(
+        verifyUblTrXadesSignature(invoice.xmlPayload, testMaliMuhurMaterial.publicKeyPem),
+      ).toBe(true);
+      expect(invoice.xmlPayload).toContain(testMaliMuhurMaterial.x509CertBase64);
 
       // Tampering with <cbc:PayableAmount> must invalidate digestVerified and valid
       const tamperedPayableXml = invoice.xmlPayload.replace(
@@ -762,19 +836,50 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
         roomNumber: 'Villa-12',
       });
 
+      const tsaSim = generateSimulatorRsa2048AndX509Material('Test Authority TSA');
       const cmsRespDer = buildRfc3161TimeStampRespCmsDer({
         sha256HashHex: log5651.chainedHash,
         genTime: log5651.timestampUtc,
+        signingMaterial: tsaSim,
       });
       const cmsHex = cmsRespDer.toString('hex');
       // Verify CMS SignedData OID 1.2.840.113549.1.7.2 & id-ct-TSTInfo OID 1.2.840.113549.1.9.16.1.4
       expect(cmsHex).toContain('06092a864886f70d010702');
       expect(cmsHex).toContain('060b2a864886f70d0109100104');
       const tokenB64 = cmsRespDer.toString('base64');
-      expect(verifyRfc3161TimestampTokenDer(tokenB64, log5651.chainedHash)).toBe(true);
-      expect(verifyRfc3161TimestampTokenDer(tokenB64, '0'.repeat(64))).toBe(false);
+      expect(
+        verifyRfc3161TimestampTokenDer(tokenB64, log5651.chainedHash, tsaSim.x509CertPem),
+      ).toBe(true);
+      expect(
+        verifyRfc3161TimestampTokenDer(tokenB64, '0'.repeat(64), tsaSim.x509CertPem),
+      ).toBe(false);
 
-      // 0-byte response MUST throw KamuSmTsaError (never silent wireDispatched: true fallback)
+      // Untrusted root cert or mismatched CN MUST reject
+      const rogueTsa = generateSimulatorRsa2048AndX509Material('Rogue Self-Signed TSA');
+      const rogueTokenB64 = buildRfc3161TimeStampRespCmsDer({
+        sha256HashHex: log5651.chainedHash,
+        signingMaterial: rogueTsa,
+      }).toString('base64');
+      expect(
+        verifyRfc3161TimestampTokenDer(rogueTokenB64, log5651.chainedHash, tsaSim.x509CertPem),
+      ).toBe(false);
+      expect(
+        verifyRfc3161TimestampTokenDer(rogueTokenB64, log5651.chainedHash, rogueTsa.x509CertPem, {
+          expectedTsaSubjectCn: 'TÜBİTAK',
+        }),
+      ).toBe(false);
+
+      // Default unreachable endpoint MUST throw (NEVER silently return wireDispatched: false self-signed fallback)
+      const failingDefaultTsaClient = new KamuSmTsaClient({
+        fetchImpl: vi.fn(async () => {
+          throw new Error('ECONNREFUSED zd.kamusm.gov.tr');
+        }) as unknown as typeof fetch,
+      });
+      await expect(failingDefaultTsaClient.timestampLaw5651Log(log5651)).rejects.toThrow(
+        'ECONNREFUSED',
+      );
+
+      // 0-byte response MUST throw KamuSmTsaError (never silent fallback)
       const emptyTsaClient = new KamuSmTsaClient({
         tsaEndpointUrl: 'http://127.0.0.1:19999/tsa',
         fetchImpl: vi.fn(async () => new Response(new Uint8Array(0), { status: 200 })) as unknown as typeof fetch,
@@ -815,19 +920,52 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       expect(jbsEnvelope).toContain('https://jbs.jandarma.gov.tr/JBS_Tesis_Servis');
       expect(jbsEnvelope).toContain('<kbs:KonaklamaBildirim>');
 
-      // Deterministic dev Mali Mühür keypair in non-prod & fatal guard in NODE_ENV=production
-      const devMatA = buildMaliMuhurRsa2048AndX509Material();
-      const devMatB = buildMaliMuhurRsa2048AndX509Material();
-      expect(devMatA.privateKeyPem).toBe(devMatB.privateKeyPem);
-      expect(devMatA.publicKeyPem).toBe(devMatB.publicKeyPem);
+      // Pkcs11MaliMuhurSigner HSM delegation test
+      const hsmKeys = generateSimulatorRsa2048AndX509Material('HSM Slot Signer');
+      const pkcs11Calls: string[] = [];
+      const hsmSigner = new Pkcs11MaliMuhurSigner({
+        modulePath: '/usr/lib/softhsm/libsofthsm2.so',
+        pin: '998877',
+        x509CertBase64: hsmKeys.x509CertBase64,
+        pkcs11ModuleFactory: () => ({
+          load: (m) => pkcs11Calls.push(`load:${m}`),
+          C_Initialize: () => pkcs11Calls.push('C_Initialize'),
+          C_Finalize: () => pkcs11Calls.push('C_Finalize'),
+          C_GetSlotList: () => ['slot0'],
+          C_OpenSession: () => 'sess0',
+          C_Login: (_s, _u, pin) => pkcs11Calls.push(`C_Login:${pin}`),
+          C_FindObjectsInit: () => {},
+          C_FindObjects: () => ['key0'],
+          C_FindObjectsFinal: () => {},
+          C_SignInit: () => pkcs11Calls.push('C_SignInit'),
+          C_Sign: (_s, input) => crypto.sign('sha256', input, hsmKeys.privateKeyPem),
+          C_Logout: () => pkcs11Calls.push('C_Logout'),
+          C_CloseSession: () => pkcs11Calls.push('C_CloseSession'),
+        }),
+      });
+      const hsmInvoice = buildFinalCheckoutInvoice({
+        invoiceRef: 'INV-PKCS11-HSM-01',
+        guestVknOrTckn: '3810012345',
+        invoiceDate: new Date('2026-11-18T10:00:00Z'),
+        grossAccommodationBaseMoney: Money.from('10000.00', 'TRY'),
+        statutoryKvRateDecimal: new Decimal('0.01'),
+        statutoryKdvRateDecimal: new Decimal('0.10'),
+        priorOkcReceipts: [],
+        signer: hsmSigner,
+      });
+      expect(verifyUblTrXadesBesSignature(hsmInvoice.xmlPayload).valid).toBe(true);
+      expect(pkcs11Calls).toContain('C_Login:998877');
+      expect(pkcs11Calls).toContain('C_SignInit');
 
+      // Always fail-closed with MALI_MUHUR_SIGNER_NOT_CONFIGURED (non-prod & prod alike) when key env missing
       const prevEnv = process.env['NODE_ENV'];
       const prevKey = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
-      process.env['NODE_ENV'] = 'production';
       delete process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
       try {
+        expect(() => buildMaliMuhurRsa2048AndX509Material()).toThrow(MaliMuhurSignerError);
+        process.env['NODE_ENV'] = 'production';
         expect(() => buildMaliMuhurRsa2048AndX509Material()).toThrow(
-          'PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM',
+          'MALI_MUHUR_SIGNER_NOT_CONFIGURED',
         );
       } finally {
         if (prevEnv === undefined) delete process.env['NODE_ENV'];

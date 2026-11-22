@@ -27,6 +27,13 @@ import {
   RationalShare,
   isValidTckn,
   verifySignedSessionToken,
+  verifyActorSessionSignature,
+  buildActorContextFromSessionPayload,
+  getStaffDirectoryMember,
+  PostgresStaffSessionStore,
+  signBridgeEventPayload,
+  can,
+  type ActorContext,
 } from '@panoptesh/kernel';
 import { compileStructuredPdf14Binary } from '@panoptesh/domain';
 import {
@@ -67,6 +74,7 @@ export interface CrossAppMutationPayload {
 
 export interface GuestOwnerSuperAppHardwareDaemons {
   readonly usbBridgeUrl?: string | undefined;
+  readonly hardwareServiceToken?: string | undefined;
   readonly pciVaultUrl?: string | undefined;
   readonly pciServiceToken?: string | undefined;
 }
@@ -75,6 +83,8 @@ export interface GuestOwnerSuperAppServerOptions {
   readonly tenantId?: string | undefined;
   readonly portalBridgeUrl?: string | undefined;
   readonly requireAuth?: boolean | undefined;
+  readonly sessionHmacSecret?: string | undefined;
+  readonly bridgeHmacSecret?: string | undefined;
   readonly pgDriver?: PostgresPoolSqlDriver | undefined;
   readonly pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
   readonly enablePostgresWriteThrough?: boolean | undefined;
@@ -192,25 +202,44 @@ async function persistThermalBathBookingTx(
   }
 }
 
-const SUPERAPP_SUBJECT_TOKEN_SECRET =
-  process.env['PANOPTESH_SESSION_HMAC_SECRET'] ??
-  createHash('sha256').update('PANOPTESH_NARVEN_SUPERAPP_SUBJECT_2026').digest('hex');
+function resolveSuperAppSubjectHmacSecret(overrideSecret?: string): string {
+  const configured =
+    overrideSecret !== undefined ? overrideSecret : process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+  if (!configured || configured.trim().length < 16) {
+    throw new Error(
+      'SUPERAPP_HMAC_SECRET_NOT_CONFIGURED: PANOPTESH_SESSION_HMAC_SECRET (>= 16 chars) required for guest/owner subject tokens',
+    );
+  }
+  return configured.trim();
+}
 
-export function mintGuestOrOwnerSubjectToken(subjectType: 'guest' | 'owner', subjectId: string): string {
+export function mintGuestOrOwnerSubjectToken(
+  subjectType: 'guest' | 'owner',
+  subjectId: string,
+  overrideSecret?: string,
+): string {
+  const secret = resolveSuperAppSubjectHmacSecret(overrideSecret);
   const payloadB64 = Buffer.from(JSON.stringify({ subjectType, subjectId }), 'utf8').toString('base64url');
-  const sigHex = createHmac('sha256', SUPERAPP_SUBJECT_TOKEN_SECRET).update(payloadB64).digest('hex');
+  const sigHex = createHmac('sha256', secret).update(payloadB64).digest('hex');
   return `${payloadB64}.${sigHex}`;
 }
 
 function verifyGuestOrOwnerSubjectToken(
   token: string,
   expectedType: 'guest' | 'owner',
+  overrideSecret?: string,
 ): { valid: boolean; subjectId?: string } {
   const parts = token.trim().split('.');
   if (parts.length !== 2) return { valid: false };
   const [payloadB64, sigHex] = parts;
   if (!payloadB64 || !sigHex || !/^[0-9a-f]{64}$/i.test(sigHex)) return { valid: false };
-  const expectedSigHex = createHmac('sha256', SUPERAPP_SUBJECT_TOKEN_SECRET).update(payloadB64).digest('hex');
+  let secret: string;
+  try {
+    secret = resolveSuperAppSubjectHmacSecret(overrideSecret);
+  } catch {
+    return { valid: false };
+  }
+  const expectedSigHex = createHmac('sha256', secret).update(payloadB64).digest('hex');
   try {
     if (!timingSafeEqual(Buffer.from(sigHex, 'hex'), Buffer.from(expectedSigHex, 'hex'))) {
       return { valid: false };
@@ -1398,19 +1427,65 @@ export function createGuestOwnerSuperAppServer(
 
     if (currentPortalBridgeUrl) {
       const targetUrl = `${currentPortalBridgeUrl.replace(/\/+$/, '')}/api/bridge/cross-app-event`;
+      const rawPayload = safeJsonStringify(event);
+      const bridgeSecret =
+        options?.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
+      const sigHeaders: Record<string, string> = bridgeSecret
+        ? { 'x-panoptesh-bridge-signature': signBridgeEventPayload(rawPayload, bridgeSecret) }
+        : {};
       await fetch(targetUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: safeJsonStringify(event),
+        headers: {
+          'content-type': 'application/json',
+          ...sigHeaders,
+        },
+        body: rawPayload,
       }).catch(() => {});
     }
   }
 
+  const pgSessionStore = new PostgresStaffSessionStore(pgDriver ?? getSharedPostgresPoolDriver());
+  const resolveAllowedCorsOrigin = (req: IncomingMessage): string | null => {
+    const origin = req.headers.origin;
+    if (!origin || typeof origin !== 'string') return null;
+    const configured = process.env['PANOPTESH_ALLOWED_ORIGINS']
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowed = new Set<string>(
+      configured && configured.length > 0
+        ? configured
+        : [
+            'http://127.0.0.1:4100',
+            'http://127.0.0.1:4101',
+            'http://127.0.0.1:4102',
+            'http://127.0.0.1:4103',
+            'http://localhost:4100',
+            'http://localhost:4101',
+            'http://localhost:4102',
+            'http://localhost:4103',
+          ],
+    );
+    if (req.headers.host) {
+      allowed.add(`http://${req.headers.host}`);
+      allowed.add(`https://${req.headers.host}`);
+    }
+    return allowed.has(origin) ? origin : null;
+  };
+
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    // 1. CORS Preflight & Base Headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    // 1. Strict Origin-Allowlisted CORS Headers
+    const allowedCorsOrigin = resolveAllowedCorsOrigin(req);
+    if (allowedCorsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedCorsOrigin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Vary', 'Origin');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', '*');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Session-Token, X-Actor-Context, X-Actor-Signature, X-Guest-Stay-Token, X-Owner-Deed-Token',
+    );
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -1424,44 +1499,93 @@ export function createGuestOwnerSuperAppServer(
       const tenantId = parsedUrl.searchParams.get('tenantId') || (req.headers['x-tenant-id'] as string) || defaultTenantId;
       const store = getLiveGuestOwnerSuperAppStore(tenantId);
 
-      // Auth & subject token verification
-      const rawCookie = String(req.headers['cookie'] ?? '');
-      const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
-      const sessionCandidate =
-        (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
-        (typeof req.headers['authorization'] === 'string'
-          ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
-          : '') ||
-        (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
-      const staffAuth = sessionCandidate ? verifySignedSessionToken(sessionCandidate) : { valid: false };
+      // Auth & subject token verification (unconditional on /api/*)
+      const sessionSecret = options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+      let staffActor: ActorContext | null = null;
+      let staffAuthValid = false;
+
+      const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
+      const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
+      if (actorCtxHdr && actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+        try {
+          const parsedActor = JSON.parse(actorCtxHdr) as ActorContext;
+          if (parsedActor && typeof parsedActor.id === 'string') {
+            staffActor = parsedActor;
+            staffAuthValid = true;
+          }
+        } catch {
+          staffAuthValid = false;
+        }
+      } else {
+        const rawCookie = String(req.headers['cookie'] ?? '');
+        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+        const sessionCandidate =
+          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+          (typeof req.headers['authorization'] === 'string'
+            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+            : '') ||
+          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+        const staffAuth = sessionCandidate
+          ? verifySignedSessionToken(sessionCandidate, sessionSecret)
+          : { valid: false };
+        if (staffAuth.valid && staffAuth.payload) {
+          const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
+          if (!revoked) {
+            const actorId = String(staffAuth.payload['actorId'] ?? '');
+            const member = actorId ? getStaffDirectoryMember(actorId) : undefined;
+            staffActor = buildActorContextFromSessionPayload(staffAuth.payload, member);
+            staffAuthValid = true;
+          }
+        }
+      }
 
       const rawGuestToken =
         typeof req.headers['x-guest-stay-token'] === 'string' ? req.headers['x-guest-stay-token'] : '';
       const guestTokenCheck = rawGuestToken
-        ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest')
+        ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest', sessionSecret)
         : { valid: false };
 
       const rawOwnerToken =
         typeof req.headers['x-owner-deed-token'] === 'string' ? req.headers['x-owner-deed-token'] : '';
       const ownerTokenCheck = rawOwnerToken
-        ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner')
+        ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner', sessionSecret)
         : { valid: false };
 
-      const enforceSuperAppAuth =
-        options?.requireAuth === true ||
-        req.headers['x-require-auth'] === 'true' ||
-        process.env['PANOPTESH_REQUIRE_AUTH'] === '1';
-      if (enforceSuperAppAuth && pathname.startsWith('/api/')) {
-        if (!staffAuth.valid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
+      if (pathname.startsWith('/api/')) {
+        if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'UNAUTHORIZED',
-              message: 'Valid panoptesh_session, x-guest-stay-token, or x-owner-deed-token required.',
+              message: 'Valid panoptesh_session, signed actor header, x-guest-stay-token, or x-owner-deed-token required.',
             }),
           );
           return;
+        }
+        if (staffAuthValid && staffActor) {
+          const requiredStaffAction =
+            pathname === '/api/superapp/mobile-checkin' || pathname === '/api/superapp/express-checkout'
+              ? 'FO_CHECKIN_EXECUTE'
+              : pathname === '/api/superapp/book-thermal-bath' || pathname === '/api/superapp/book-bath'
+                ? 'SPA_BOOKING_CREATE'
+                : pathname === '/api/superapp/rci-deposit' ||
+                    pathname === '/api/superapp/aidat-mahsup' ||
+                    pathname === '/api/superapp/assembly-vote'
+                  ? 'TS_AIDAT_READ'
+                  : 'FO_RESERVATION_READ';
+          const abac = can(staffActor, requiredStaffAction);
+          if (!abac.allowed) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: abac.reason,
+                requiredAction: requiredStaffAction,
+              }),
+            );
+            return;
+          }
         }
       }
 
@@ -1513,19 +1637,45 @@ export function createGuestOwnerSuperAppServer(
         await ensureSuperAppHydratedFromPostgres(tenantId);
       }
 
-      // 4. Live State JSON Telemetry (GET /api/superapp/live-state)
+      // 4. Live State JSON Telemetry (GET /api/superapp/live-state) — Strict Subject Scoping (Anti-IDOR)
       if (pathname === '/api/superapp/live-state' && req.method === 'GET') {
-        const scopedGuestId =
-          guestTokenCheck.subjectId ||
+        const requestedGuestId =
           parsedUrl.searchParams.get('guestId') ||
           (typeof req.headers['x-guest-id'] === 'string' ? req.headers['x-guest-id'] : '') ||
           undefined;
-        const scopedOwnerId =
-          ownerTokenCheck.subjectId ||
+        const requestedOwnerId =
           parsedUrl.searchParams.get('ownerId') ||
           (typeof req.headers['x-owner-id'] === 'string' ? req.headers['x-owner-id'] : '') ||
           undefined;
-        const isSubjectScoped = Boolean(scopedGuestId || scopedOwnerId);
+
+        if (!staffAuthValid) {
+          if (requestedGuestId && requestedGuestId !== guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUBJECT_IDOR_FORBIDDEN',
+                message: 'Caller token cannot query another guest reservationId.',
+              }),
+            );
+            return;
+          }
+          if (requestedOwnerId && requestedOwnerId !== ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_IDOR_FORBIDDEN',
+                message: 'Caller token cannot query another ownerId.',
+              }),
+            );
+            return;
+          }
+        }
+
+        const scopedGuestId = staffAuthValid ? requestedGuestId : guestTokenCheck.subjectId;
+        const scopedOwnerId = staffAuthValid ? requestedOwnerId : ownerTokenCheck.subjectId;
+        const isSubjectScoped = !staffAuthValid || Boolean(scopedGuestId || scopedOwnerId);
 
         const mobileCheckIns = isSubjectScoped
           ? store.mobileCheckIns
@@ -1547,6 +1697,54 @@ export function createGuestOwnerSuperAppServer(
             )
           : store.aidatMahsupStatements;
 
+        const assemblyBallots = isSubjectScoped
+          ? store.assemblyBallots.filter(
+              (b) => Boolean(scopedOwnerId) && b.voterOwnerId === scopedOwnerId,
+            )
+          : store.assemblyBallots;
+
+        const bathBookings = isSubjectScoped
+          ? store.bathBookings.filter(
+              (b) => Boolean(scopedGuestId) && b.reservationId === scopedGuestId,
+            )
+          : store.bathBookings;
+
+        const scopedFolioItems = isSubjectScoped
+          ? store.folioItems.filter(
+              (f) => Boolean(scopedGuestId) && f.reservationId === scopedGuestId,
+            )
+          : store.folioItems;
+
+        const ownsDefaultStay =
+          !isSubjectScoped ||
+          (Boolean(scopedGuestId) &&
+            store.mobileCheckIns.some((ci) => ci.reservationId === scopedGuestId));
+
+        const folioItems =
+          !isSubjectScoped
+            ? store.folioItems
+            : scopedFolioItems.length > 0
+              ? scopedFolioItems
+              : [];
+
+        const folioBalanceTry = !isSubjectScoped
+          ? store.folioBalanceTry
+          : ownsDefaultStay && scopedFolioItems.length > 0
+            ? scopedFolioItems
+                .reduce(
+                  (acc, item) => acc.add(Money.from(item.netAmountTry, 'TRY')),
+                  Money.zero('TRY'),
+                )
+                .amount.toFixed(2)
+            : '0.00';
+
+        const matchedCheckIn = scopedGuestId
+          ? mobileCheckIns.find((ci) => ci.reservationId === scopedGuestId)
+          : undefined;
+        const reservationStatus = !isSubjectScoped
+          ? store.reservationStatus
+          : (matchedCheckIn?.status ?? 'NONE');
+
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
@@ -1556,11 +1754,11 @@ export function createGuestOwnerSuperAppServer(
             mobileCheckIns,
             ownerTapuDeeds,
             aidatMahsupStatements,
-            assemblyBallots: store.assemblyBallots,
-            bathBookings: store.bathBookings,
-            folioBalanceTry: store.folioBalanceTry,
-            folioItems: store.folioItems,
-            reservationStatus: store.reservationStatus,
+            assemblyBallots,
+            bathBookings,
+            folioBalanceTry,
+            folioItems,
+            reservationStatus,
             ...(isSubjectScoped
               ? { scopedSubject: { guestId: scopedGuestId ?? null, ownerId: scopedOwnerId ?? null } }
               : {}),
@@ -1572,7 +1770,33 @@ export function createGuestOwnerSuperAppServer(
       // 5. POST /api/superapp/mobile-checkin
       if (pathname === '/api/superapp/mobile-checkin' && req.method === 'POST') {
         const body = await parseRequestBody(req);
-        const reservationId = String(body.reservationId || `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
+        if (!staffAuthValid) {
+          if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GUEST_STAY_TOKEN_REQUIRED',
+                message: 'Guest check-in requires a valid x-guest-stay-token or staff session.',
+              }),
+            );
+            return;
+          }
+          if (body.reservationId && String(body.reservationId) !== guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUBJECT_IDOR_FORBIDDEN',
+                message: 'Guest stay token reservationId does not match requested reservationId.',
+              }),
+            );
+            return;
+          }
+        }
+        const reservationId =
+          (!staffAuthValid && guestTokenCheck.subjectId) ||
+          String(body.reservationId || `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
         const guestName = String(body.guestName ?? '').trim();
         const unitNumber = String(body.unitNumber || body.roomNumber || 'Thermal Suite 402');
         const roomNumber = String(body.roomNumber || unitNumber);
@@ -1634,11 +1858,18 @@ export function createGuestOwnerSuperAppServer(
         if (usbBridgeUrl) {
           try {
             const validUntilIso = new Date(Date.now() + 3 * 86_400_000).toISOString();
+            const hwToken =
+              options?.hardwareDaemons?.hardwareServiceToken ??
+              process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] ??
+              '';
             const encodeRes = await fetch(
               `${usbBridgeUrl.replace(/\/+$/, '')}/api/usb/kale-encode`,
               {
                 method: 'POST',
-                headers: { 'content-type': 'application/json' },
+                headers: {
+                  'content-type': 'application/json',
+                  ...(hwToken ? { 'x-hardware-service-token': hwToken } : {}),
+                },
                 body: JSON.stringify({
                   encoderStationId: 'SUPERAPP_BLE_PROVISIONER',
                   stayId: reservationId,
@@ -1855,6 +2086,31 @@ export function createGuestOwnerSuperAppServer(
       // 6. POST /api/superapp/rci-deposit (Law 634 KMK Art. 59: >= 15 days)
       if (pathname === '/api/superapp/rci-deposit' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_DEED_TOKEN_REQUIRED',
+                message: 'RCI Spacebank deposit requires a verified x-owner-deed-token or staff session.',
+              }),
+            );
+            return;
+          }
+          const reqOwner = body.ownerId ?? body.ownerName;
+          if (reqOwner && String(reqOwner) !== ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_IDOR_FORBIDDEN',
+                message: 'Owner deed token subject does not match requested ownerId.',
+              }),
+            );
+            return;
+          }
+        }
         const rawDurationVal = body.periodDurationDays ?? body.periodDays;
         const rawDuration =
           rawDurationVal !== undefined
@@ -1876,7 +2132,21 @@ export function createGuestOwnerSuperAppServer(
         }
 
         const deedId = body.deedId ? String(body.deedId) : body.contractId ? String(body.contractId) : undefined;
-        const ownerId = String(body.ownerId || body.ownerName || 'OWNER-AYDIN-01');
+        const existingDeed = deedId ? store.ownerTapuDeeds.find((d) => d.deedId === deedId) : undefined;
+        if (!staffAuthValid && existingDeed && existingDeed.ownerId !== ownerTokenCheck.subjectId) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_IDOR_FORBIDDEN',
+              message: 'Cannot deposit a Tapu deed belonging to another co-owner.',
+            }),
+          );
+          return;
+        }
+        const ownerId =
+          (!staffAuthValid && ownerTokenCheck.subjectId) ||
+          String(body.ownerId || body.ownerName || 'OWNER-AYDIN-01');
         const unitNumber = String(body.unitNumber || 'VILLA-303');
         const annualPeriodNumber =
           body.annualPeriodNumber !== undefined
@@ -1885,7 +2155,6 @@ export function createGuestOwnerSuperAppServer(
               : parseInt(String(body.annualPeriodNumber), 10) || 10
             : 10;
 
-        const existingDeed = deedId ? store.ownerTapuDeeds.find((d) => d.deedId === deedId) : undefined;
         const deed: LiveOwnerTapuDeedRecord = existingDeed
           ? { ...existingDeed, rciSpacebankStatus: 'DEPOSITED_RCI' }
           : {
@@ -1995,8 +2264,34 @@ export function createGuestOwnerSuperAppServer(
       // 7. POST /api/superapp/aidat-mahsup (GVK Art. 70/94 Stopaj 041, VUK Art. 234 Gider Pusulası, KMK Art. 20 5%/mo Overdue Interest)
       if (pathname === '/api/superapp/aidat-mahsup' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_DEED_TOKEN_REQUIRED',
+                message: 'Aidat mahsup settlement requires a verified x-owner-deed-token or staff session.',
+              }),
+            );
+            return;
+          }
+          if (body.ownerId && String(body.ownerId) !== ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_IDOR_FORBIDDEN',
+                message: 'Owner deed token subject does not match requested ownerId.',
+              }),
+            );
+            return;
+          }
+        }
         const statementId = String(body.statementId || body.contractId || `MAHSUP-${Date.now()}`);
-        const ownerId = String(body.ownerId || 'OWNER-AYDIN-01');
+        const ownerId =
+          (!staffAuthValid && ownerTokenCheck.subjectId) ||
+          String(body.ownerId || 'OWNER-AYDIN-01');
         const unitCode = String(body.unitCode || body.unitNumber || 'VILLA-303');
 
         let grossOwnerShareMoney: Money;
@@ -2188,9 +2483,36 @@ export function createGuestOwnerSuperAppServer(
       // 8. POST /api/superapp/assembly-vote (Law 634 KMK Art. 31 Quorum & Caps)
       if (pathname === '/api/superapp/assembly-vote' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_DEED_TOKEN_REQUIRED',
+                message: 'General assembly voting requires a verified x-owner-deed-token or staff session.',
+              }),
+            );
+            return;
+          }
+          const reqVoterOwner = body.voterOwnerId ?? body.ownerId;
+          if (reqVoterOwner && String(reqVoterOwner) !== ownerTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'OWNER_IDOR_FORBIDDEN',
+                message: 'Owner deed token subject does not match requested voterOwnerId.',
+              }),
+            );
+            return;
+          }
+        }
         const ballotId = String(body.ballotId || `BAL-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
         const resolutionId = String(body.resolutionId || body.agendaItemId || 'AGENDA-2027-THERMAL-FACILITY');
-        const voterOwnerId = String(body.voterOwnerId || body.voterName || body.ownerId || 'OWNER-01');
+        const voterOwnerId =
+          (!staffAuthValid && ownerTokenCheck.subjectId) ||
+          String(body.voterOwnerId || body.voterName || body.ownerId || 'OWNER-01');
         const vote = (String(body.vote || 'KABUL').toUpperCase()) as 'KABUL' | 'RED' | 'CEKIMSER';
         const isBoardMember = body.isBoardMember === true || body.isBoardMember === 'true';
         const proxyRepresentativeId =
@@ -2393,6 +2715,34 @@ export function createGuestOwnerSuperAppServer(
       // 8a. POST /api/superapp/book-thermal-bath (Real 5D Thermal Family Bath Turnaround & Geothermal Concurrency Solver)
       if (pathname === '/api/superapp/book-thermal-bath' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GUEST_STAY_TOKEN_REQUIRED',
+                message: 'Thermal bath booking requires a valid x-guest-stay-token or staff session.',
+              }),
+            );
+            return;
+          }
+          const reqResId = body.reservationId ?? body.guestId;
+          if (reqResId && String(reqResId) !== guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUBJECT_IDOR_FORBIDDEN',
+                message: 'Guest stay token reservationId does not match requested reservationId.',
+              }),
+            );
+            return;
+          }
+        }
+        const scopedReservationId =
+          (!staffAuthValid && guestTokenCheck.subjectId) ||
+          (body.reservationId ? String(body.reservationId) : undefined);
         const bathSuiteId = String(body.bathSuiteId || body.slotId || body.facilityId || 'SLOT-BATH-10');
         const suiteName = String(body.suiteName || body.bathName || body.facilityName || 'Sultan Aile Banyosu #1');
         const slotWindow = String(body.slotWindow || body.slotTime || '10:00 - 11:30');
@@ -2455,6 +2805,7 @@ export function createGuestOwnerSuperAppServer(
         const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
 
         const folioLineItem: GuestFolioChargeItem = {
+          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
           date: new Date().toISOString().slice(0, 10),
           outlet: `${suiteName} (Folio Window 2)`,
           description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
@@ -2469,6 +2820,7 @@ export function createGuestOwnerSuperAppServer(
         );
         const bookingRecord: LiveThermalBathBookingRecord = {
           bookingId,
+          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
           bathSuiteId,
           suiteName,
           slotWindow,
@@ -2562,7 +2914,46 @@ export function createGuestOwnerSuperAppServer(
       // 8a-pdf. GET /api/superapp/documents/pdf (Official Binary PDF 1.4 Statement Downloads)
       if (pathname === '/api/superapp/documents/pdf' && req.method === 'GET') {
         const docType = (parsedUrl.searchParams.get('type') || 'GUEST_FOLIO').toUpperCase();
-        const pdfBuffer = buildSuperAppStatementPdf14(docType, store);
+        const isOwnerDoc =
+          docType === 'GIDER_PUSULASI_041' ||
+          docType === 'TAPU_DEED_SUMMARY' ||
+          docType === 'GENERAL_ASSEMBLY_BALLOT';
+        if (!staffAuthValid) {
+          if (isOwnerDoc && (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId)) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'OWNER_DEED_TOKEN_REQUIRED' }));
+            return;
+          }
+          if (!isOwnerDoc && (!guestTokenCheck.valid || !guestTokenCheck.subjectId)) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'GUEST_STAY_TOKEN_REQUIRED' }));
+            return;
+          }
+        }
+        const pdfStoreView: LiveGuestOwnerSuperAppStore = staffAuthValid
+          ? store
+          : {
+              ...store,
+              mobileCheckIns: store.mobileCheckIns.filter(
+                (ci) => Boolean(guestTokenCheck.subjectId) && ci.reservationId === guestTokenCheck.subjectId,
+              ),
+              ownerTapuDeeds: store.ownerTapuDeeds.filter(
+                (d) => Boolean(ownerTokenCheck.subjectId) && d.ownerId === ownerTokenCheck.subjectId,
+              ),
+              aidatMahsupStatements: store.aidatMahsupStatements.filter(
+                (s) => Boolean(ownerTokenCheck.subjectId) && s.ownerId === ownerTokenCheck.subjectId,
+              ),
+              assemblyBallots: store.assemblyBallots.filter(
+                (b) => Boolean(ownerTokenCheck.subjectId) && b.voterOwnerId === ownerTokenCheck.subjectId,
+              ),
+              bathBookings: store.bathBookings.filter(
+                (b) => Boolean(guestTokenCheck.subjectId) && b.reservationId === guestTokenCheck.subjectId,
+              ),
+              folioItems: store.folioItems.filter(
+                (f) => Boolean(guestTokenCheck.subjectId) && f.reservationId === guestTokenCheck.subjectId,
+              ),
+            };
+        const pdfBuffer = buildSuperAppStatementPdf14(docType, pdfStoreView);
         res.writeHead(200, {
           'Content-Type': 'application/pdf',
           'X-Panoptesh-Pdf-Encoding': 'WINANSI_TR_ISO8859_9_DIFFERENCES',
@@ -2576,6 +2967,34 @@ export function createGuestOwnerSuperAppServer(
       // 8b. POST /api/superapp/book-bath (APP-03 5D Thermal Spa & Family Bath Booker — Unified with 5D GiST & 4-Header Geothermal Concurrency Solver)
       if (pathname === '/api/superapp/book-bath' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GUEST_STAY_TOKEN_REQUIRED',
+                message: 'Thermal bath booking requires a valid x-guest-stay-token or staff session.',
+              }),
+            );
+            return;
+          }
+          const reqResId = body.reservationId ?? body.guestId;
+          if (reqResId && String(reqResId) !== guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUBJECT_IDOR_FORBIDDEN',
+                message: 'Guest stay token reservationId does not match requested reservationId.',
+              }),
+            );
+            return;
+          }
+        }
+        const scopedReservationId =
+          (!staffAuthValid && guestTokenCheck.subjectId) ||
+          (body.reservationId ? String(body.reservationId) : undefined);
         const bathSuiteId = String(
           body.bathSuiteId || body.slotId || body.facilityId || 'FAM-BATH-01',
         );
@@ -2645,6 +3064,7 @@ export function createGuestOwnerSuperAppServer(
         const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
 
         const folioLineItem: GuestFolioChargeItem = {
+          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
           date: new Date().toISOString().slice(0, 10),
           outlet: `${suiteName} (Folio Window 2)`,
           description: `5D Thermal Family Bath (${slotWindow}) + 25m Hydro-Sanitization Turnaround`,
@@ -2657,6 +3077,7 @@ export function createGuestOwnerSuperAppServer(
         const bookedAtIso = new Date().toISOString();
         const bookingRecord: LiveThermalBathBookingRecord = {
           bookingId,
+          ...(scopedReservationId ? { reservationId: scopedReservationId } : {}),
           bathSuiteId,
           suiteName,
           slotWindow,
@@ -2760,12 +3181,38 @@ export function createGuestOwnerSuperAppServer(
       // 8c. POST /api/superapp/express-checkout (APP-05 Multi-VKN Folio Express Checkout)
       if (pathname === '/api/superapp/express-checkout' && req.method === 'POST') {
         const body = await parseRequestBody(req);
+        if (!staffAuthValid) {
+          if (!guestTokenCheck.valid || !guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GUEST_STAY_TOKEN_REQUIRED',
+                message: 'Express checkout requires a valid x-guest-stay-token or staff session.',
+              }),
+            );
+            return;
+          }
+          if (body.reservationId && String(body.reservationId) !== guestTokenCheck.subjectId) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'SUBJECT_IDOR_FORBIDDEN',
+                message: 'Guest stay token reservationId does not match requested reservationId.',
+              }),
+            );
+            return;
+          }
+        }
         const folioId = String(body.folioId || 'FOLIO-NRV-402');
-        const reservationId = String(
-          body.reservationId ||
-            store.mobileCheckIns[store.mobileCheckIns.length - 1]?.reservationId ||
-            'RES-NRV-ARRIVAL-01',
-        );
+        const reservationId =
+          (!staffAuthValid && guestTokenCheck.subjectId) ||
+          String(
+            body.reservationId ||
+              store.mobileCheckIns[store.mobileCheckIns.length - 1]?.reservationId ||
+              'RES-NRV-ARRIVAL-01',
+          );
         const roomNumber = String(
           body.roomNumber ||
             store.mobileCheckIns[store.mobileCheckIns.length - 1]?.unitNumber ||
@@ -2853,7 +3300,7 @@ export function createGuestOwnerSuperAppServer(
         const pciServiceToken =
           options?.hardwareDaemons?.pciServiceToken ??
           process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ??
-          'panoptesh-internal-pci-service-token';
+          '';
 
         let vaultAuthResult:
           | {

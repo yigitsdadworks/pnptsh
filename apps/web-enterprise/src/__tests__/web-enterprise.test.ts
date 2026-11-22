@@ -33,7 +33,7 @@ describe('@panoptesh/web-enterprise', () => {
 
   beforeEach(() => {
     router = new EnterpriseWorkspaceRouter('WORKSTATION-DESK-01');
-    checkInController = new FrontDeskExpressCheckInController();
+    checkInController = new FrontDeskExpressCheckInController('test-web-enterprise-escrow-hmac-2026');
     execController = new ExecutiveGodViewAndFrontierController();
   });
 

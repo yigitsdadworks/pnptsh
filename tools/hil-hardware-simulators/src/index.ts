@@ -1136,3 +1136,6 @@ export class MockGmp3YnOkcFiscalTerminal {
     return reconcileOkcReceiptsOnFinalEFatura(reconInput);
   }
 }
+
+export * from './external-wire-mock.js';
+export * from './hardware-daemon-simulators.js';

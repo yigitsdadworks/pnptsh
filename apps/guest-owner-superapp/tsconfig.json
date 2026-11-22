@@ -4,9 +4,11 @@
     "noEmit": true,
     "paths": {
       "@panoptesh/ui": ["../../packages/ui/src/index.ts"],
+      "@panoptesh/kernel/testing": ["../../packages/kernel/src/testing/test-auth-helpers.ts"],
       "@panoptesh/kernel": ["../../packages/kernel/src/index.ts"],
       "@panoptesh/contracts": ["../../packages/contracts/src/index.ts"],
       "@panoptesh/domain": ["../../packages/domain/src/index.ts"],
+      "@panoptesh/db": ["../../packages/db/src/index.ts"],
       "zod": ["../../node_modules/.pnpm/node_modules/zod"],
       "decimal.js": ["../../node_modules/.pnpm/node_modules/decimal.js"]
     }

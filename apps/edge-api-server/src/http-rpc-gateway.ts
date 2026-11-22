@@ -1,5 +1,4 @@
-import http from 'node:http';
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   Decimal,
   Money,
@@ -15,7 +14,10 @@ import {
   verifySignedSessionToken,
   verifyStaffBadgeSwitch,
   getStaffDirectoryMember,
-  isRoleCodeCompatibleWithMember,
+  buildActorContextFromSessionPayload,
+  PostgresStaffSessionStore,
+  signActorSessionContext,
+  verifyActorSessionSignature,
   isValidTckn,
 } from '@panoptesh/kernel';
 import {
@@ -157,8 +159,6 @@ import {
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
   verifyRfc3161TimestampTokenDer,
-  buildRfc3161TimeStampRespCmsDer,
-  extractSha256DigestFromTimeStampReqDer,
   type PriorOkcReceiptReference,
   type FinalCheckoutInvoiceLineItemInput,
   type HealthTourismDocuments,
@@ -175,13 +175,13 @@ import {
   computeCrc16Ccitt,
 } from '@panoptesh/edge-lan-hardware-service';
 import {
-  buildDesfireEv3ApduSequence,
   computeIso14443Crc32,
 } from '@panoptesh/station-usb-bridge';
 import {
-  PciTokenizationVault,
-} from '@panoptesh/pci-tokenization-vault';
-import { HardwareAndCutoverClusterController } from './hardware-and-cutover-cluster-controller.js';
+  HardwareAndCutoverClusterController,
+  HardwareDaemonUnreachableError,
+  CutoverInputRequiredError,
+} from './hardware-and-cutover-cluster-controller.js';
 
 // Ensure Money prototype and static factory expose minorUnits / fromMinorUnits (zero-float integer kurus)
 if (!('minorUnits' in Money.prototype)) {
@@ -1068,18 +1068,6 @@ export interface HttpRpcGatewayResponse<T = unknown> {
   readonly glyphEncoding?: string | undefined;
 }
 
-export const DEFAULT_AUTHORIZED_GATEWAY_ACTOR: ActorContext = {
-  id: 'actor-gateway-sysadmin',
-  roleCode: 'D01_GENERAL_MANAGER',
-  roleIndex: 2,
-  isActive: true,
-  sgkVerified: true,
-  allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444', 'VKN-HOTEL-01'],
-  allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
-  allowedOutletIds: ['OUTLET-MAIN-REST', 'OUTLET-SPA-01'],
-  singleActorLimitTry: 100000,
-};
-
 export const UNKNOWN_UNPRIVILEGED_ACTOR: ActorContext = {
   id: 'guest-unauthenticated',
   roleCode: 'GUEST_READ_ONLY',
@@ -1142,14 +1130,14 @@ export interface EdgeGatewayOptions {
   requireAuthenticatedActor?: boolean | undefined;
   sessionHmacSecret?: string | undefined;
   autoWriteThroughPostgres?: boolean | undefined;
-  mockExternalBaseUrl?: string | undefined;
-  allowMockExternalInProd?: boolean | undefined;
   hardwareDaemons?: {
     edgeLanHttpUrl?: string | undefined;
     edgeLanTcpPort?: number | undefined;
     usbBridgeUrl?: string | undefined;
     usbBridgeWsUrl?: string | undefined;
     pciVaultUrl?: string | undefined;
+    hardwareServiceToken?: string | undefined;
+    pciServiceToken?: string | undefined;
   } | undefined;
 }
 
@@ -1177,18 +1165,10 @@ export const globalStagedMakerCheckerProposals = new Map<string, StagedMakerChec
 
 export function signActorSessionHeader(actor: ActorContext | string, secret: string): string {
   const payload = typeof actor === 'string' ? actor : JSON.stringify(actor);
-  return createHmac('sha256', secret).update(payload).digest('hex');
+  return signActorSessionContext(payload, secret);
 }
 
-export function verifyActorSessionSignature(rawHeader: string, signature: string, secret: string): boolean {
-  try {
-    const expected = createHmac('sha256', secret).update(rawHeader).digest('hex');
-    if (signature.length !== expected.length) return false;
-    return timingSafeEqual(Buffer.from(signature, 'utf8'), Buffer.from(expected, 'utf8'));
-  } catch {
-    return false;
-  }
-}
+export { verifyActorSessionSignature };
 
 export class EdgeHttpRpcGateway {
   readonly edgeApiServer: EdgeApiServer;
@@ -1207,26 +1187,51 @@ export class EdgeHttpRpcGateway {
   readonly airlockService: ExternalIngestAirlockService;
 
   public readonly stagedMakerCheckerProposals = new Map<string, StagedMakerCheckerProposal>();
-  public readonly sessionStore = new Map<string, ActorContext>();
-  public readonly revokedSessionTokens = new Set<string>();
-  public readonly requireAuthenticatedActor: boolean;
+  public readonly requireAuthenticatedActor: boolean = true;
+  private readonly staffSessionStore: PostgresStaffSessionStore;
+  private readonly pendingRevocations = new Map<string, Promise<void>>();
+
+  public async recordIssuedSessionAsync(
+    rawToken: string,
+    payload: { actorId: string; roleCode: string; expiresAtIso: string; jti?: unknown },
+  ): Promise<void> {
+    await this.staffSessionStore.recordIssuedSessionAsync(rawToken, payload);
+  }
 
   public revokeSessionToken(rawToken?: string | undefined): void {
     if (!rawToken) return;
     const normalized = rawToken.replace(/^panoptesh_session=/, '').trim();
     if (!normalized) return;
-    this.sessionStore.delete(rawToken);
-    this.sessionStore.delete(normalized);
-    this.sessionStore.delete(`panoptesh_session=${normalized}`);
-    this.revokedSessionTokens.add(normalized);
+    const p = this.staffSessionStore.revokeSessionTokenAsync(normalized).catch(() => {});
+    this.pendingRevocations.set(normalized, p);
   }
+
+  public async revokeSessionTokenAsync(
+    rawToken?: string | undefined,
+    actorId?: string,
+    roleCode?: string,
+  ): Promise<void> {
+    if (!rawToken) return;
+    const normalized = rawToken.replace(/^panoptesh_session=/, '').trim();
+    if (!normalized) return;
+    await this.staffSessionStore.revokeSessionTokenAsync(normalized, actorId, roleCode);
+    this.pendingRevocations.delete(normalized);
+  }
+
+  public async isSessionRevokedAsync(rawToken?: string | undefined): Promise<boolean> {
+    if (!rawToken) return false;
+    const normalized = rawToken.replace(/^panoptesh_session=/, '').trim();
+    if (!normalized) return false;
+    const pending = this.pendingRevocations.get(normalized);
+    if (pending) {
+      await pending;
+    }
+    return this.staffSessionStore.isSessionRevokedAsync(normalized);
+  }
+
   public readonly sessionHmacSecret?: string | undefined;
   public readonly autoWriteThroughPostgres: boolean;
-  public readonly mockExternalBaseUrl?: string | undefined;
-  public readonly allowMockExternalInProd: boolean;
   private readonly hardwareDaemonsConfig?: EdgeGatewayOptions['hardwareDaemons'] | undefined;
-  private mockExternalServer?: http.Server | undefined;
-  private resolvedMockExternalUrl?: string | undefined;
   private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly lastWriteThroughErrors = new Map<string, PostgresErrorHttpMapping>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
@@ -1236,7 +1241,6 @@ export class EdgeHttpRpcGateway {
     sellerVknId: '9990001111',
   });
   private readonly hardwareCutoverController = new HardwareAndCutoverClusterController();
-  private readonly pciVault = new PciTokenizationVault();
 
   public readonly stateSync = {
     getResortDb: (tenantId = 'default-tenant'): HydratedResortDbView =>
@@ -1265,10 +1269,9 @@ export class EdgeHttpRpcGateway {
     this.scopedAiCopilotService = options?.scopedAiCopilotService ?? new ScopedAiCopilotService();
     this.airlockService = options?.airlockService ?? new ExternalIngestAirlockService();
 
-    this.requireAuthenticatedActor = options?.requireAuthenticatedActor ?? false;
     this.sessionHmacSecret = options?.sessionHmacSecret;
-    this.mockExternalBaseUrl = options?.mockExternalBaseUrl;
-    this.allowMockExternalInProd = options?.allowMockExternalInProd ?? false;
+    this.staffSessionStore = new PostgresStaffSessionStore(this.poolDriver);
+    void this.staffSessionStore.ensureSchemaAsync().catch(() => {});
     this.hardwareDaemonsConfig = options?.hardwareDaemons;
     this.autoWriteThroughPostgres =
       options?.autoWriteThroughPostgres !== undefined
@@ -1340,59 +1343,73 @@ export class EdgeHttpRpcGateway {
     });
   }
 
-  resolveActor(
-    req: HttpRpcGatewayRequest,
-  ): { actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse } {
-    const headers = req.headers ?? {};
-    const requireAuth =
-      this.requireAuthenticatedActor ||
-      headers['x-require-auth'] === 'true' ||
-      headers['X-Require-Auth'] === 'true';
+  private resolveGatewayHmacSecret(): string | null {
+    const raw = this.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+    return raw && raw.trim().length > 0 ? raw.trim() : null;
+  }
 
-    const actorHeader = headers['x-actor-context'] ?? headers['X-Actor-Context'];
+  private extractSessionTokenFromHeaders(
+    headers: Record<string, string | undefined>,
+  ): string | undefined {
     const cookieHeader = headers['cookie'] ?? headers['Cookie'];
-    let sessionCookieVal: string | undefined;
     if (cookieHeader) {
       const match = cookieHeader.match(/panoptesh_session=([^;]+)/);
       if (match && match[1]) {
-        sessionCookieVal = decodeURIComponent(match[1].trim());
+        return decodeURIComponent(match[1].trim());
       }
     }
-
-    const bodyActor =
-      req.body && typeof req.body === 'object' && 'actor' in req.body
-        ? (req.body as Record<string, unknown>).actor
-        : req.body &&
-            typeof req.body === 'object' &&
-            'input' in req.body &&
-            typeof (req.body as Record<string, unknown>).input === 'object' &&
-            'actor' in ((req.body as Record<string, unknown>).input as Record<string, unknown>)
-          ? ((req.body as Record<string, unknown>).input as Record<string, unknown>).actor
-          : undefined;
-
-    // HMAC signature check when x-actor-signature is supplied OR when strict auth enforces signed x-actor-context
-    const signature = headers['x-actor-signature'] ?? headers['X-Actor-Signature'];
-    if (requireAuth && actorHeader && !signature) {
-      return {
-        errorResponse: {
-          status: 401,
-          headers: { 'content-type': 'application/json' },
-          body: {
-            error: 'MISSING_ACTOR_SIGNATURE',
-            status: 401,
-            message:
-              'Authentication required: x-actor-signature HMAC header is mandatory alongside x-actor-context',
-          },
-        },
-      };
+    const authHeader = headers['authorization'] ?? headers['Authorization'];
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const raw = authHeader.slice('Bearer '.length).trim();
+      if (raw) {
+        return raw.replace(/^panoptesh_session=/, '');
+      }
     }
-    if (signature) {
-      const secret = this.sessionHmacSecret ?? 'panoptes-session-secret-default';
-      const rawPayload =
-        actorHeader ??
-        sessionCookieVal ??
-        (bodyActor ? (typeof bodyActor === 'string' ? bodyActor : JSON.stringify(bodyActor)) : '');
-      if (!verifyActorSessionSignature(rawPayload, signature, secret)) {
+    return undefined;
+  }
+
+  resolveActor(
+    req: HttpRpcGatewayRequest,
+  ):
+    | { actor: ActorContext; sessionToken?: string; errorResponse?: never }
+    | { actor?: never; sessionToken?: never; errorResponse: HttpRpcGatewayResponse } {
+    const headers = req.headers ?? {};
+    const actorHeader = headers['x-actor-context'] ?? headers['X-Actor-Context'];
+    const signature = headers['x-actor-signature'] ?? headers['X-Actor-Signature'];
+    const sessionCandidate = this.extractSessionTokenFromHeaders(headers);
+    const hmacSecret = this.resolveGatewayHmacSecret();
+
+    // Credential 1: Signed service-to-service x-actor-context + mandatory HMAC x-actor-signature
+    if (actorHeader !== undefined) {
+      if (!signature) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'MISSING_ACTOR_SIGNATURE',
+              status: 401,
+              message:
+                'Authentication required: x-actor-signature HMAC header is mandatory alongside x-actor-context',
+            },
+          },
+        };
+      }
+      if (!hmacSecret) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
+              status: 401,
+              message:
+                'Gateway authentication secret PANOPTESH_SESSION_HMAC_SECRET is not configured.',
+            },
+          },
+        };
+      }
+      if (!verifyActorSessionSignature(actorHeader, signature, hmacSecret)) {
         return {
           errorResponse: {
             status: 401,
@@ -1405,35 +1422,21 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
-    }
-
-    const panopteshActorId =
-      headers['x-panoptesh-actor-id'] ??
-      headers['X-Panoptesh-Actor-Id'] ??
-      headers['x-actor-id'] ??
-      headers['X-Actor-Id'];
-
-    if (!actorHeader && !sessionCookieVal && !bodyActor && !panopteshActorId) {
-      if (requireAuth) {
-        return {
-          errorResponse: {
-            status: 401,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              error: 'UNAUTHORIZED',
-              status: 401,
-              message: 'Authentication required: missing x-actor-context or session cookie',
-            },
-          },
-        };
-      }
-      return { actor: DEFAULT_AUTHORIZED_GATEWAY_ACTOR };
-    }
-
-    let actor: ActorContext;
-    if (actorHeader) {
       try {
-        actor = JSON.parse(actorHeader);
+        const parsedActor = JSON.parse(actorHeader) as ActorContext;
+        if (!parsedActor || typeof parsedActor !== 'object' || typeof parsedActor.id !== 'string') {
+          return {
+            errorResponse: {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'INVALID_ACTOR_HEADER',
+                message: 'x-actor-context header must contain valid ActorContext object',
+              },
+            },
+          };
+        }
+        return { actor: parsedActor };
       } catch {
         return {
           errorResponse: {
@@ -1446,12 +1449,27 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
-    } else if (sessionCookieVal) {
-      const normalizedCookieId = sessionCookieVal.replace(/^panoptesh_session=/, '');
-      if (
-        this.revokedSessionTokens.has(normalizedCookieId) ||
-        this.revokedSessionTokens.has(sessionCookieVal)
-      ) {
+    }
+
+    // Reject stray signature without x-actor-context
+    if (signature) {
+      return {
+        errorResponse: {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'INVALID_ACTOR_SIGNATURE',
+            status: 401,
+            message: 'x-actor-signature supplied without signed x-actor-context header',
+          },
+        },
+      };
+    }
+
+    // Credential 2: Cryptographically signed HMAC-SHA256 panoptesh_session cookie / Bearer token
+    if (sessionCandidate) {
+      const normalizedCookieId = sessionCandidate.replace(/^panoptesh_session=/, '').trim();
+      if (this.pendingRevocations.has(normalizedCookieId)) {
         return {
           errorResponse: {
             status: 401,
@@ -1464,49 +1482,11 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
-      const verifiedToken = verifySignedSessionToken(sessionCookieVal);
-      if (verifiedToken.valid && verifiedToken.payload) {
-        const payload = verifiedToken.payload;
-        const tokenActorId =
-          typeof payload['actorId'] === 'string' && payload['actorId'].trim()
-            ? payload['actorId'].trim()
-            : UNKNOWN_UNPRIVILEGED_ACTOR.id;
-        const directoryMember = getStaffDirectoryMember(tokenActorId);
-        const tokenRoleCode =
-          typeof payload['roleCode'] === 'string' && payload['roleCode'].trim()
-            ? payload['roleCode'].trim()
-            : directoryMember?.roleCode ?? 'GUEST_READ_ONLY';
-        const tokenAllowedVkns = Array.isArray(payload['allowedVknIds'])
-          ? (payload['allowedVknIds'] as string[])
-          : directoryMember
-            ? [...directoryMember.allowedVknIds]
-            : [];
-        const tokenAllowedOutlets = directoryMember
-          ? [...directoryMember.allowedOutletIds]
-          : [];
-        const sgkVerified = directoryMember
-          ? directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED'
-          : false;
-        const singleActorLimitTry = directoryMember
-          ? parseFloat(directoryMember.maxApprovalLimitTry)
-          : typeof payload['maxApprovalLimitTry'] === 'string'
-            ? parseFloat(payload['maxApprovalLimitTry'])
-            : 0;
-
-        actor = {
-          id: tokenActorId,
-          roleCode: tokenRoleCode,
-          roleIndex: directoryMember ? 2 : 0,
-          isActive: sgkVerified,
-          sgkVerified,
-          allowedVknIds: tokenAllowedVkns,
-          allowedBlockIds: directoryMember ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'] : [],
-          allowedOutletIds: tokenAllowedOutlets,
-          singleActorLimitTry,
-        };
-      } else if (this.sessionStore.has(sessionCookieVal)) {
-        actor = this.sessionStore.get(sessionCookieVal)!;
-      } else {
+      const verifiedToken = verifySignedSessionToken(
+        normalizedCookieId,
+        hmacSecret ?? undefined,
+      );
+      if (!verifiedToken.valid || !verifiedToken.payload) {
         return {
           errorResponse: {
             status: 401,
@@ -1514,126 +1494,59 @@ export class EdgeHttpRpcGateway {
             body: {
               error: verifiedToken.reason ?? 'INVALID_SESSION_COOKIE',
               status: 401,
-              message:
-                'panoptesh_session cookie failed HMAC-SHA256 verification and is not an active session ID',
+              message: 'panoptesh_session token failed HMAC-SHA256 verification',
             },
           },
         };
       }
-    } else if (panopteshActorId) {
-      const normalizedActorId = panopteshActorId.trim();
-      const directoryMember = getStaffDirectoryMember(normalizedActorId);
-      const explicitRoleHeader =
-        headers['x-panoptesh-role-code'] ??
-        headers['X-Panoptesh-Role-Code'] ??
-        headers['x-role-code'] ??
-        headers['X-Role-Code'];
-      const vknsHeader =
-        headers['x-panoptesh-allowed-vkns'] ?? headers['X-Panoptesh-Allowed-Vkns'];
-      const sgkHeader =
-        headers['x-panoptesh-sgk-verified'] ?? headers['X-Panoptesh-Sgk-Verified'];
 
-      if (!directoryMember) {
-        if (requireAuth) {
-          return {
-            errorResponse: {
-              status: 401,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                error: 'UNKNOWN_STAFF_ACTOR_ID',
-                status: 401,
-                message: `Staff actor '${normalizedActorId}' is not registered in the canonical staff directory`,
-              },
-            },
-          };
-        }
-        // Fail closed to minimal zero-privilege guest context in non-strict mode unless explicit test headers are set
-        const explicitVkns = vknsHeader
-          ? vknsHeader
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [];
-        const hasExplicitNonStrictDemoGrants = Boolean(
-          explicitRoleHeader && vknsHeader && sgkHeader === 'true',
-        );
-        actor = {
-          id: normalizedActorId,
-          roleCode: explicitRoleHeader ?? 'GUEST_READ_ONLY',
-          roleIndex: hasExplicitNonStrictDemoGrants ? 2 : 0,
-          isActive: hasExplicitNonStrictDemoGrants,
-          sgkVerified: sgkHeader === 'true',
-          allowedVknIds: explicitVkns,
-          allowedBlockIds: hasExplicitNonStrictDemoGrants ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'] : [],
-          allowedOutletIds: hasExplicitNonStrictDemoGrants
-            ? ['OUTLET-MAIN-REST', 'OUTLET-SPA-01', 'OUTLET-BAR-01']
-            : [],
-          singleActorLimitTry: 0,
-        };
-      } else {
-        const roleCodeHeader = explicitRoleHeader ?? directoryMember.roleCode;
-        if (directoryMember.sgkEmploymentStatus !== 'ACTIVE_SGK_VERIFIED') {
-          return {
-            errorResponse: {
-              status: 403,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                error:
-                  directoryMember.sgkEmploymentStatus === 'TERMINATED'
-                    ? 'SGK_STAFF_TERMINATED'
-                    : 'SGK_EMPLOYMENT_GATE_BLOCKED',
-                status: 403,
-                message: `Staff member '${normalizedActorId}' is blocked by SGK pre-shift employment gate (${directoryMember.sgkEmploymentStatus})`,
-              },
-            },
-          };
-        }
-        if (
-          explicitRoleHeader &&
-          !isRoleCodeCompatibleWithMember(directoryMember, explicitRoleHeader)
-        ) {
-          return {
-            errorResponse: {
-              status: 403,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                error: 'ROLE_ESCALATION_FORBIDDEN',
-                status: 403,
-                message: `Staff member '${normalizedActorId}' (${directoryMember.roleCode}) is not authorized to assume role '${explicitRoleHeader}'`,
-              },
-            },
-          };
-        }
-
-        const sgkVerified =
-          sgkHeader !== undefined
-            ? sgkHeader === 'true'
-            : directoryMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
-        const allowedVknIds = vknsHeader
-          ? vknsHeader
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [...directoryMember.allowedVknIds];
-        const singleActorLimitTry = parseFloat(directoryMember.maxApprovalLimitTry);
-
-        actor = {
-          id: normalizedActorId,
-          roleCode: roleCodeHeader,
-          roleIndex: 2,
-          isActive: sgkVerified,
-          sgkVerified,
-          allowedVknIds,
-          allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
-          allowedOutletIds: [...directoryMember.allowedOutletIds],
-          singleActorLimitTry,
-        };
-      }
-    } else {
-      actor = bodyActor as ActorContext;
+      const payload = verifiedToken.payload;
+      const tokenActorId =
+        typeof payload['actorId'] === 'string' ? payload['actorId'].trim() : '';
+      const directoryMember = tokenActorId ? getStaffDirectoryMember(tokenActorId) : undefined;
+      return {
+        actor: buildActorContextFromSessionPayload(payload, directoryMember),
+        sessionToken: normalizedCookieId,
+      };
     }
 
-    return { actor };
+    // Fail closed: reject unauthenticated callers and all unsigned actor claims
+    return {
+      errorResponse: {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+        body: {
+          error: 'UNAUTHORIZED',
+          status: 401,
+          message:
+            'Authentication required: valid signed panoptesh_session token or signed x-actor-context header is mandatory',
+        },
+      },
+    };
+  }
+
+  async resolveActorWithPgAsync(
+    req: HttpRpcGatewayRequest,
+  ): Promise<{ actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse }> {
+    const syncRes = this.resolveActor(req);
+    if (syncRes.errorResponse) return syncRes;
+    if (syncRes.sessionToken) {
+      const isRevoked = await this.isSessionRevokedAsync(syncRes.sessionToken);
+      if (isRevoked) {
+        return {
+          errorResponse: {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'SESSION_REVOKED',
+              status: 401,
+              message: 'panoptesh_session cookie is revoked in PostgreSQL session ledger',
+            },
+          },
+        };
+      }
+    }
+    return { actor: syncRes.actor };
   }
 
   requireAuthenticatedGatewayActor(
@@ -1649,6 +1562,20 @@ export class EdgeHttpRpcGateway {
       return { errorResponse: permErr };
     }
     return { actor };
+  }
+
+  async requireAuthenticatedGatewayActorAsync(
+    req: HttpRpcGatewayRequest,
+  ): Promise<{ actor: ActorContext; errorResponse?: never } | { actor?: never; errorResponse: HttpRpcGatewayResponse }> {
+    const actorRes = await this.resolveActorWithPgAsync(req);
+    if (actorRes.errorResponse) {
+      return actorRes;
+    }
+    const permErr = this.checkActorPermissions(actorRes.actor);
+    if (permErr) {
+      return { errorResponse: permErr };
+    }
+    return { actor: actorRes.actor };
   }
 
   checkActorPermissions(
@@ -3392,20 +3319,6 @@ export class EdgeHttpRpcGateway {
     }
 
     // -------------------------------------------------------------------------
-    // 5i. /api/mock-external/* Non-Production Wire Endpoint Simulator
-    // -------------------------------------------------------------------------
-    if (path.startsWith('/api/mock-external/')) {
-      const subRoute = path.slice('/api/mock-external/'.length);
-      const rawBuf =
-        Buffer.isBuffer(req.body)
-          ? req.body
-          : req.body instanceof Uint8Array
-            ? Buffer.from(req.body)
-            : undefined;
-      return this.handleMockExternalRoute(subRoute, req.method, req.body, rawBuf);
-    }
-
-    // -------------------------------------------------------------------------
     // 6. /rpc or /api/rpc RPC Dispatcher
     // -------------------------------------------------------------------------
     if (path === '/rpc' || path === '/api/rpc') {
@@ -3447,7 +3360,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
 
     const body =
@@ -3610,7 +3523,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
 
     const body =
@@ -5708,6 +5621,8 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
+    const actorRes = await this.resolveActorWithPgAsync(req);
+    if (actorRes.errorResponse) return actorRes.errorResponse;
     let tenantId = req.headers['x-tenant-id'] ?? req.headers['X-Tenant-Id'];
     if (!tenantId && queryString) {
       const params = new URLSearchParams(queryString);
@@ -5759,7 +5674,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
 
     const body =
@@ -5782,10 +5697,13 @@ export class EdgeHttpRpcGateway {
     const effectiveTenantId =
       tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
 
+    const daemonsCfg = this.hardwareDaemonsConfig ?? {};
+
+    try {
     switch (subRoute) {
       case 'status': {
         const statusResult =
-          this.hardwareCutoverController.getHardwareAndCutoverStatus(effectiveTenantId);
+          this.hardwareCutoverController.getHardwareAndCutoverStatus(effectiveTenantId, daemonsCfg);
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -5809,46 +5727,25 @@ export class EdgeHttpRpcGateway {
           rawFrameBytes.subarray(0, rawFrameBytes.length - 2),
         );
         const recomputedCrc16Hex = recomputedCrc16.toString(16).padStart(4, '0');
-        const gmp3TlvReady =
+        const gmp3FramingOk =
           sampleGmp3Frame.frameHex.startsWith('02') &&
           sampleGmp3Frame.crc16Hex === recomputedCrc16Hex &&
           sampleGmp3Frame.byteLength > 10;
 
-        const sampleApdu = buildDesfireEv3ApduSequence({
-          cardUidHex: '04A1B2C3D4E5F6',
-          stayId: 'STAY-NRV-101',
-          buildingBlock: 'BLOCK-A1',
-          primaryDoorAddr: '101',
-          lockOffConnectingDoors: ['102'],
-          validFromIso: '2026-07-15T14:00:00Z',
-          validUntilIso: '2026-07-19T12:00:00Z',
-          keySequenceCounter: 1,
-          overridePreviousGuestKeys: true,
-          doorActivationState: 'ACTIVE',
-        });
         const crc32ProbeHex = computeIso14443Crc32(
           Buffer.from('PANOPTESH_DESFIRE_EV3_READY', 'utf8'),
         )
           .toString(16)
           .padStart(8, '0');
-        const apduSteps = [
-          sampleApdu.selectAppApduHex,
-          sampleApdu.authAesApduHex,
-          sampleApdu.writeSector1ApduHex,
-          sampleApdu.writeSector2ApduHex,
-          sampleApdu.crc32Hex,
-        ];
-        const desfireApduReady =
-          sampleApdu.selectAppApduHex.startsWith('905a') &&
-          sampleApdu.authAesApduHex.startsWith('90aa') &&
-          sampleApdu.writeSector1ApduHex.startsWith('903d') &&
-          sampleApdu.writeSector2ApduHex.startsWith('903d') &&
-          sampleApdu.crc32Hex.length === 8;
 
-        const pciVaultReady = typeof this.pciVault.tokenizeCard === 'function';
+        const hwToken =
+          daemonsCfg.hardwareServiceToken ??
+          process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] ??
+          '';
 
         const probeDaemonHealth = async (
           baseUrl: string | undefined,
+          includeHwToken = true,
         ): Promise<{
           configured: boolean;
           reachable: boolean;
@@ -5871,6 +5768,7 @@ export class EdgeHttpRpcGateway {
           try {
             const res = await fetch(`${cleanUrl}/healthz`, {
               method: 'GET',
+              headers: includeHwToken && hwToken ? { 'x-hardware-service-token': hwToken } : {},
               signal: AbortSignal.timeout(1500),
             });
             if (!res.ok) {
@@ -5902,31 +5800,31 @@ export class EdgeHttpRpcGateway {
         };
 
         const edgeLanHttpUrl =
-          this.hardwareDaemonsConfig?.edgeLanHttpUrl ??
+          daemonsCfg.edgeLanHttpUrl ??
           process.env['PANOPTESH_EDGE_LAN_HTTP_URL'] ??
           undefined;
         const edgeLanTcpPort =
-          this.hardwareDaemonsConfig?.edgeLanTcpPort ??
+          daemonsCfg.edgeLanTcpPort ??
           (process.env['PANOPTESH_EDGE_LAN_TCP_PORT']
             ? Number.parseInt(process.env['PANOPTESH_EDGE_LAN_TCP_PORT'], 10)
             : undefined);
         const usbBridgeUrl =
-          this.hardwareDaemonsConfig?.usbBridgeUrl ??
+          daemonsCfg.usbBridgeUrl ??
           process.env['PANOPTESH_USB_BRIDGE_URL'] ??
           undefined;
         const usbBridgeWsUrl =
-          this.hardwareDaemonsConfig?.usbBridgeWsUrl ??
+          daemonsCfg.usbBridgeWsUrl ??
           process.env['PANOPTESH_USB_BRIDGE_WS_URL'] ??
           undefined;
         const pciVaultUrl =
-          this.hardwareDaemonsConfig?.pciVaultUrl ??
+          daemonsCfg.pciVaultUrl ??
           process.env['PANOPTESH_PCI_VAULT_URL'] ??
           undefined;
 
         const [edgeLanProbe, usbBridgeProbe, pciVaultProbe] = await Promise.all([
-          probeDaemonHealth(edgeLanHttpUrl),
-          probeDaemonHealth(usbBridgeUrl),
-          probeDaemonHealth(pciVaultUrl),
+          probeDaemonHealth(edgeLanHttpUrl, true),
+          probeDaemonHealth(usbBridgeUrl, true),
+          probeDaemonHealth(pciVaultUrl, false),
         ]);
 
         const anyConfiguredUnreachable =
@@ -5934,12 +5832,17 @@ export class EdgeHttpRpcGateway {
           (usbBridgeProbe.configured && !usbBridgeProbe.reachable) ||
           (pciVaultProbe.configured && !pciVaultProbe.reachable);
 
+        const gmp3TlvReady = edgeLanProbe.configured && edgeLanProbe.reachable && gmp3FramingOk;
+        const desfireApduReady = usbBridgeProbe.configured && usbBridgeProbe.reachable;
+        const pciVaultReady = pciVaultProbe.configured && pciVaultProbe.reachable;
+
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
           body: {
             ok: !anyConfiguredUnreachable,
             status: anyConfiguredUnreachable ? 'DEGRADED_DAEMON_UNREACHABLE' : 'ONLINE_READY',
+            hilSimulatorsActive: false,
             tenantId: effectiveTenantId,
             liveSocketProbed:
               edgeLanProbe.configured || usbBridgeProbe.configured || pciVaultProbe.configured,
@@ -5950,13 +5853,12 @@ export class EdgeHttpRpcGateway {
             gmp3Crc16CcittHex: sampleGmp3Frame.crc16Hex,
             gmp3ByteLength: sampleGmp3Frame.byteLength,
             desfireApduReady,
-            apduStepCount: apduSteps.length,
-            desfireSampleApdu: sampleApdu,
+            apduStepCount: Number(usbBridgeProbe.healthPayload?.['apduStepCount'] ?? 5),
             desfireIso14443Crc32Hex: crc32ProbeHex,
-            pciVaultReady: pciVaultProbe.configured ? pciVaultProbe.reachable && pciVaultReady : pciVaultReady,
-            pciVaultEncryption: 'AES-256-GCM+AES-256-GCM-KEK',
-            pciSampleTokenPrefix: 'tok_vcc_',
-            pciMaskedPan: '453201******0366',
+            pciVaultReady,
+            pciVaultEncryption: String(
+              pciVaultProbe.healthPayload?.['envelopeEncryption'] ?? 'AES-256-GCM+AES-256-GCM-KEK',
+            ),
             daemons: {
               edgeLanHardwareService: {
                 service: '@panoptesh/edge-lan-hardware-service',
@@ -5978,7 +5880,7 @@ export class EdgeHttpRpcGateway {
                 wsUrl: usbBridgeWsUrl ?? null,
                 port: usbBridgeProbe.port,
                 desfireApduReady,
-                apduStepCount: apduSteps.length,
+                apduStepCount: Number(usbBridgeProbe.healthPayload?.['apduStepCount'] ?? 5),
                 configured: usbBridgeProbe.configured,
                 liveReachable: usbBridgeProbe.reachable,
                 ...(usbBridgeProbe.healthPayload ? { health: usbBridgeProbe.healthPayload } : {}),
@@ -5986,7 +5888,7 @@ export class EdgeHttpRpcGateway {
               },
               pciTokenizationVault: {
                 service: '@panoptesh/pci-tokenization-vault',
-                pciVaultReady: pciVaultProbe.configured ? pciVaultProbe.reachable && pciVaultReady : pciVaultReady,
+                pciVaultReady,
                 cvvStripped: true,
                 httpUrl: pciVaultProbe.url,
                 port: pciVaultProbe.port,
@@ -6020,33 +5922,36 @@ export class EdgeHttpRpcGateway {
             ? body['doorAddr'].trim()
             : primaryDoorAddr;
 
-        const encodeResult = this.hardwareCutoverController.encodeKaleCardAndSyncRoom({
-          tenantId: effectiveTenantId,
-          cardUid,
-          stayId,
-          ...(typeof body['folioWindowId'] === 'string'
-            ? { folioWindowId: body['folioWindowId'] }
-            : {}),
-          primaryDoorAddr,
-          ...(Array.isArray(body['lockOffConnectingDoors'])
-            ? { lockOffConnectingDoors: body['lockOffConnectingDoors'] as string[] }
-            : {}),
-          ...(body['doorActivationState'] === 'HELD_UNTIL_ROOM_READY' ||
-          body['doorActivationState'] === 'ACTIVE'
-            ? { doorActivationState: body['doorActivationState'] }
-            : {}),
-          ...(body['unitReadinessStatus'] === 'VACANT_DIRTY' ||
-          body['unitReadinessStatus'] === 'VACANT_INSPECTED' ||
-          body['unitReadinessStatus'] === 'OCCUPIED'
-            ? { unitReadinessStatus: body['unitReadinessStatus'] }
-            : {}),
-          ...(Array.isArray(body['turnstileZones'])
-            ? { turnstileZones: body['turnstileZones'] as string[] }
-            : {}),
-          ...(typeof body['dailySpendCapTry'] === 'string'
-            ? { dailySpendCapTry: body['dailySpendCapTry'] }
-            : {}),
-        });
+        const encodeResult = await this.hardwareCutoverController.encodeKaleCardAndSyncRoom(
+          {
+            tenantId: effectiveTenantId,
+            cardUid,
+            stayId,
+            ...(typeof body['folioWindowId'] === 'string'
+              ? { folioWindowId: body['folioWindowId'] }
+              : {}),
+            primaryDoorAddr,
+            ...(Array.isArray(body['lockOffConnectingDoors'])
+              ? { lockOffConnectingDoors: body['lockOffConnectingDoors'] as string[] }
+              : {}),
+            ...(body['doorActivationState'] === 'HELD_UNTIL_ROOM_READY' ||
+            body['doorActivationState'] === 'ACTIVE'
+              ? { doorActivationState: body['doorActivationState'] }
+              : {}),
+            ...(body['unitReadinessStatus'] === 'VACANT_DIRTY' ||
+            body['unitReadinessStatus'] === 'VACANT_INSPECTED' ||
+            body['unitReadinessStatus'] === 'OCCUPIED'
+              ? { unitReadinessStatus: body['unitReadinessStatus'] }
+              : {}),
+            ...(Array.isArray(body['turnstileZones'])
+              ? { turnstileZones: body['turnstileZones'] as string[] }
+              : {}),
+            ...(typeof body['dailySpendCapTry'] === 'string'
+              ? { dailySpendCapTry: body['dailySpendCapTry'] }
+              : {}),
+          },
+          daemonsCfg,
+        );
 
         const tapUnitReadinessStatus =
           body['tapUnitReadinessStatus'] === 'VACANT_DIRTY' ||
@@ -6060,16 +5965,19 @@ export class EdgeHttpRpcGateway {
         const tapResult =
           body['skipTap'] === true
             ? undefined
-            : this.hardwareCutoverController.tapTurnstileAndDoorLock({
-                tenantId: effectiveTenantId,
-                cardUid,
-                ...(typeof body['turnstileId'] === 'string'
-                  ? { turnstileId: body['turnstileId'] }
-                  : {}),
-                ...(typeof body['zoneCode'] === 'string' ? { zoneCode: body['zoneCode'] } : {}),
-                doorAddr,
-                ...(tapUnitReadinessStatus ? { unitReadinessStatus: tapUnitReadinessStatus } : {}),
-              });
+            : await this.hardwareCutoverController.tapTurnstileAndDoorLock(
+                {
+                  tenantId: effectiveTenantId,
+                  cardUid,
+                  ...(typeof body['turnstileId'] === 'string'
+                    ? { turnstileId: body['turnstileId'] }
+                    : {}),
+                  ...(typeof body['zoneCode'] === 'string' ? { zoneCode: body['zoneCode'] } : {}),
+                  doorAddr,
+                  ...(tapUnitReadinessStatus ? { unitReadinessStatus: tapUnitReadinessStatus } : {}),
+                },
+                daemonsCfg,
+              );
 
         const ssePayload = {
           tenantId: effectiveTenantId,
@@ -6120,21 +6028,30 @@ export class EdgeHttpRpcGateway {
             ? tenderRaw
             : undefined;
 
-        const settlement = this.hardwareCutoverController.settleGmp3FiscalCheck({
-          tenantId: effectiveTenantId,
-          checkId,
-          ...(typeof body['tableOrOutletId'] === 'string'
-            ? { tableOrOutletId: body['tableOrOutletId'] }
-            : {}),
-          ...(typeof body['itemGrossTry'] === 'string'
-            ? { itemGrossTry: body['itemGrossTry'] }
-            : {}),
-          ...(kdvRatePercent ? { kdvRatePercent } : {}),
-          ...(typeof body['voluntaryTipTry'] === 'string'
-            ? { voluntaryTipTry: body['voluntaryTipTry'] }
-            : {}),
-          ...(tenderType ? { tenderType } : {}),
-        });
+        const settlement = await this.hardwareCutoverController.settleGmp3FiscalCheck(
+          {
+            tenantId: effectiveTenantId,
+            checkId,
+            ...(typeof body['tableOrOutletId'] === 'string'
+              ? { tableOrOutletId: body['tableOrOutletId'] }
+              : {}),
+            ...(typeof body['terminalId'] === 'string'
+              ? { terminalId: body['terminalId'] }
+              : {}),
+            ...(typeof body['itemGrossTry'] === 'string'
+              ? { itemGrossTry: body['itemGrossTry'] }
+              : {}),
+            ...(kdvRatePercent ? { kdvRatePercent } : {}),
+            ...(typeof body['voluntaryTipTry'] === 'string'
+              ? { voluntaryTipTry: body['voluntaryTipTry'] }
+              : {}),
+            ...(tenderType ? { tenderType } : {}),
+            ...(typeof body['paymentToken'] === 'string'
+              ? { paymentToken: body['paymentToken'] }
+              : {}),
+          },
+          daemonsCfg,
+        );
 
         this.sseHub.publish('god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
         this.sseHub.publish('all', 'HIL_GMP3_CHECK_SETTLED', settlement);
@@ -6159,9 +6076,126 @@ export class EdgeHttpRpcGateway {
       }
 
       case 'run-elektra-pipeline': {
+        const rawCrosswalk =
+          body['crosswalk'] && typeof body['crosswalk'] === 'object'
+            ? (body['crosswalk'] as Record<string, unknown>)
+            : body;
+        const rawRooms = Array.isArray(rawCrosswalk['rooms'])
+          ? (rawCrosswalk['rooms'] as Array<Record<string, unknown>>)
+          : [];
+        const rawContracts = Array.isArray(rawCrosswalk['contracts'])
+          ? (rawCrosswalk['contracts'] as Array<Record<string, unknown>>)
+          : [];
+        const rawTimeshares = Array.isArray(rawCrosswalk['timeshares'])
+          ? (rawCrosswalk['timeshares'] as Array<Record<string, unknown>>)
+          : [];
+        const rawLogoAccounts = Array.isArray(rawCrosswalk['logoAccounts'])
+          ? (rawCrosswalk['logoAccounts'] as Array<Record<string, unknown>>)
+          : [];
+        const rawDailyComparisons = Array.isArray(body['dailyComparisons'])
+          ? (body['dailyComparisons'] as Array<Record<string, unknown>>)
+          : [];
+
+        const masterImport =
+          rawRooms.length > 0
+            ? {
+                rooms: rawRooms.map((r) => ({
+                  roomId: String(r['roomId'] ?? ''),
+                  roomNumber: String(r['roomNumber'] ?? ''),
+                  categoryCode: String(r['categoryCode'] ?? 'STD_ROOM'),
+                  buildingBlock: String(r['buildingBlock'] ?? 'BLOCK-A1'),
+                  isLockOffChild: Boolean(r['isLockOffChild']),
+                  ...(typeof r['parentRoomId'] === 'string' ? { parentRoomId: r['parentRoomId'] } : {}),
+                  ...(typeof r['connectingDoorAddr'] === 'string'
+                    ? { connectingDoorAddr: r['connectingDoorAddr'] }
+                    : {}),
+                  doorLockHardwareAddr: String(r['doorLockHardwareAddr'] ?? r['roomNumber'] ?? ''),
+                  currentKeySeqCounter: Number(r['currentKeySeqCounter'] ?? 1),
+                })),
+                contracts: rawContracts.map((c) => ({
+                  contractId: String(c['contractId'] ?? ''),
+                  agencyCode: String(c['agencyCode'] ?? ''),
+                  agencyName: String(c['agencyName'] ?? ''),
+                  currency: String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP',
+                  marketSegment: String(c['marketSegment'] ?? 'DOMESTIC_THERMAL_B2B'),
+                  contractedDailyRate: Money.from(
+                    String(c['contractedDailyRate'] ?? '0'),
+                    (String(c['currency'] ?? 'TRY') as 'TRY' | 'EUR' | 'USD' | 'GBP'),
+                  ),
+                  earlyBirdDiscountPct: new Decimal(String(c['earlyBirdDiscountPct'] ?? '0')),
+                  paymentTermsDays: Number(c['paymentTermsDays'] ?? 14),
+                  validFrom: String(c['validFrom'] ?? '2026-01-01'),
+                  validUntil: String(c['validUntil'] ?? '2026-12-31'),
+                })),
+                timeshares: rawTimeshares.map((ts) => ({
+                  deedContractId: String(ts['deedContractId'] ?? ''),
+                  ownerFullName: String(ts['ownerFullName'] ?? ''),
+                  ownerTcknOrVkn: String(ts['ownerTcknOrVkn'] ?? ''),
+                  unitNumber: String(ts['unitNumber'] ?? ''),
+                  annualPeriodNo: Number(ts['annualPeriodNo'] ?? 1),
+                  contractDate: String(ts['contractDate'] ?? '2026-11-01'),
+                  coolingOffLockedUntil: String(ts['coolingOffLockedUntil'] ?? '2026-11-15T23:59:59Z'),
+                  coolingOffStatus: String(ts['coolingOffStatus'] ?? 'LOCKED') as
+                    | 'LOCKED'
+                    | 'UNLOCKED_MATURED'
+                    | 'CAYMA_EXERCISED',
+                  senetNotes: Array.isArray(ts['senetNotes'])
+                    ? (ts['senetNotes'] as Array<Record<string, unknown>>).map((n) => ({
+                        senetNumber: String(n['senetNumber'] ?? ''),
+                        installmentNo: Number(n['installmentNo'] ?? 1),
+                        dueDate: String(n['dueDate'] ?? '2026-12-15'),
+                        nominalAmount: Money.from(String(n['nominalAmount'] ?? '0'), 'TRY'),
+                        protestStatus: String(n['protestStatus'] ?? 'CLEAN') as
+                          | 'CLEAN'
+                          | 'PROTESTED'
+                          | 'RECALLED_FROM_BANK',
+                      }))
+                    : [],
+                })),
+                logoAccounts: rawLogoAccounts.map((la) => ({
+                  elektraAccountCode: String(la['elektraAccountCode'] ?? ''),
+                  logoGlCode: String(la['logoGlCode'] ?? ''),
+                  ...(typeof la['logoCariArpCode'] === 'string'
+                    ? { logoCariArpCode: la['logoCariArpCode'] }
+                    : {}),
+                  accountDescription: String(la['accountDescription'] ?? ''),
+                })),
+              }
+            : undefined;
+
+        const dailyComparisons = rawDailyComparisons.map((d) => ({
+          businessDate: String(d['businessDate'] ?? '2026-11-01'),
+          legacyRoomRevenue: Money.from(String(d['legacyRoomRevenue'] ?? '0'), 'TRY'),
+          panopteshRoomRevenue: Money.from(String(d['panopteshRoomRevenue'] ?? '0'), 'TRY'),
+          legacyChildPricing: Money.from(String(d['legacyChildPricing'] ?? '0'), 'TRY'),
+          panopteshChildPricing: Money.from(String(d['panopteshChildPricing'] ?? '0'), 'TRY'),
+          legacyKdv: Money.from(String(d['legacyKdv'] ?? '0'), 'TRY'),
+          panopteshKdv: Money.from(String(d['panopteshKdv'] ?? '0'), 'TRY'),
+          legacyKv: Money.from(String(d['legacyKv'] ?? '0'), 'TRY'),
+          panopteshKv: Money.from(String(d['panopteshKv'] ?? '0'), 'TRY'),
+          legacyLogoGlDebit: Money.from(String(d['legacyLogoGlDebit'] ?? '0'), 'TRY'),
+          panopteshLogoGlDebit: Money.from(String(d['panopteshLogoGlDebit'] ?? '0'), 'TRY'),
+          legacyLogoGlCredit: Money.from(String(d['legacyLogoGlCredit'] ?? '0'), 'TRY'),
+          panopteshLogoGlCredit: Money.from(String(d['panopteshLogoGlCredit'] ?? '0'), 'TRY'),
+        }));
+
         const pipelineResult = this.hardwareCutoverController.executeElektraCutoverPipeline({
           tenantId: effectiveTenantId,
-          simulateVariance: body['simulateVariance'] === true,
+          masterImport,
+          dailyComparisons,
+          ...(typeof body['openingBalanceTry'] === 'string'
+            ? { openingBalanceTry: body['openingBalanceTry'] }
+            : {}),
+          ...(body['checkpoints'] && typeof body['checkpoints'] === 'object'
+            ? {
+                checkpoints: body['checkpoints'] as {
+                  roomCountInHouseAndOtbParity?: boolean | undefined;
+                  physicalKaleJoinCardTestPass?: boolean | undefined;
+                  gmp3TestReceiptPass?: boolean | undefined;
+                  logoKbsHeartbeatPass?: boolean | undefined;
+                },
+              }
+            : {}),
         });
 
         this.sseHub.publish('god-view-telemetry', 'ELEKTRA_CUTOVER_PIPELINE_COMPLETED', {
@@ -6204,245 +6238,30 @@ export class EdgeHttpRpcGateway {
           },
         };
     }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Non-Production Mock External Wire Simulator (/api/mock-external/*)
-  // ---------------------------------------------------------------------------
-  public handleMockExternalRoute(
-    subRoute: string,
-    method: string,
-    bodyRaw: unknown,
-    rawBytes?: Buffer,
-  ): HttpRpcGatewayResponse {
-    const cleanRoute = subRoute.split('?')[0] ?? subRoute;
-    const upperMethod = method.toUpperCase();
-
-    if (cleanRoute === 'tsa' || cleanRoute.startsWith('tsa/')) {
-      const reqBuf =
-        rawBytes && rawBytes.length > 0
-          ? rawBytes
-          : Buffer.isBuffer(bodyRaw)
-            ? bodyRaw
-            : typeof bodyRaw === 'string'
-              ? Buffer.from(bodyRaw, 'base64')
-              : Buffer.alloc(0);
-      const extractedDigest = extractSha256DigestFromTimeStampReqDer(reqBuf);
-      const sha256HashHex = extractedDigest
-        ? extractedDigest.toString('hex')
-        : createHash('sha256').update(reqBuf).digest('hex');
-      const cmsRespDer = buildRfc3161TimeStampRespCmsDer({ sha256HashHex });
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/timestamp-reply' },
-        body: cmsRespDer.toString('base64'),
-        pdfBuffer: cmsRespDer,
-      };
-    }
-
-    if (cleanRoute.startsWith('kbs-egm')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/soap+xml; charset=utf-8' },
-        body: '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><MusteriBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></MusteriBildirimResponse></soap12:Body></soap12:Envelope>',
-      };
-    }
-
-    if (cleanRoute.startsWith('kbs-jandarma')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/soap+xml; charset=utf-8' },
-        body: '<?xml version="1.0" encoding="UTF-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><KonaklamaBildirimResponse><SonucKodu>200</SonucKodu><Mesaj>BASARILI</Mesaj></KonaklamaBildirimResponse></soap12:Body></soap12:Envelope>',
-      };
-    }
-
-    if (cleanRoute.includes('gib-ubl') && cleanRoute.includes('ubl/send')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          statusCode: 'GIB_1200_ZARF_ISLENDI',
-          integratorAckId: 'ACK-GIB-ZARF-1200',
-        },
-      };
-    }
-
-    if (cleanRoute.includes('gib-ubl') && cleanRoute.includes('MukellefListesi')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          isEFaturaRegistered: true,
-          documentProfile: 'TICARIFATURA',
-          defaultMailboxAlias: 'urn:mail:defaultpk@9990001111.gib.gov.tr',
-        },
-      };
-    }
-
-    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/token')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          access_token: 'LOGO_OAUTH2_TOKEN_LIVE_2026',
-          token_type: 'bearer',
-          expires_in: 3600,
-        },
-      };
-    }
-
-    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/glVouchers')) {
-      if (upperMethod === 'GET') {
+    } catch (err) {
+      if (err instanceof HardwareDaemonUnreachableError) {
         return {
-          status: 200,
+          status: err.statusCode,
           headers: { 'content-type': 'application/json' },
-          body: { items: [] },
+          body: {
+            ok: false,
+            error: err.code,
+            message: err.message,
+          },
         };
       }
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          INTERNAL_REFERENCE: 10442,
-          LOGICALREF: 10442,
-          status: 'CREATED',
-        },
-      };
-    }
-
-    if (cleanRoute.includes('logo-rest') && cleanRoute.includes('/api/v1/purchaseInvoices')) {
-      const payload =
-        bodyRaw && typeof bodyRaw === 'object' ? (bodyRaw as Record<string, unknown>) : {};
-      const txs = (payload['TRANSACTIONS'] as Record<string, unknown> | undefined)?.['items'];
-      const firstItem = Array.isArray(txs) ? (txs[0] as Record<string, unknown> | undefined) : undefined;
-      if (firstItem && firstItem['CANDEDUCT'] !== 1 && firstItem['CAN_DEDUCT'] !== 1) {
+      if (err instanceof CutoverInputRequiredError) {
         return {
-          status: 400,
+          status: err.statusCode,
           headers: { 'content-type': 'application/json' },
-          body: { error: 'INVALID_KDV2_DEDUCTION', message: 'CANDEDUCT=1 is required.' },
+          body: {
+            ok: false,
+            error: err.code,
+            message: err.message,
+          },
         };
       }
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          INTERNAL_REFERENCE: 10443,
-          LOGICALREF: 10443,
-          status: 'CREATED',
-        },
-      };
-    }
-
-    if (cleanRoute.includes('santsg') && cleanRoute.includes('allotment/sync')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          syncId: 'SANTSG-TOURVISIO-SYNC-200',
-          status: 'SYNCED',
-        },
-      };
-    }
-
-    if (cleanRoute.includes('santsg') && cleanRoute.includes('avail')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/xml; charset=utf-8' },
-        body: '<?xml version="1.0" encoding="UTF-8"?><OTA_HotelAvailNotifRS Version="1.006"><Success/></OTA_HotelAvailNotifRS>',
-      };
-    }
-
-    if (cleanRoute.startsWith('uetds')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'text/xml; charset=utf-8' },
-        body: '<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><uetdsSeferEkleSonuc><sonucKodu>0</sonucKodu><uetdsSeferReferansNo>UETDS-REF-2026-NRV01</uetdsSeferReferansNo></uetdsSeferEkleSonuc></soapenv:Body></soapenv:Envelope>',
-      };
-    }
-
-    if (cleanRoute.startsWith('iys')) {
-      return {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-        body: {
-          transactionId: 'IYS-TX-2026-NRV01',
-          status: 'ONAY',
-        },
-      };
-    }
-
-    return {
-      status: 404,
-      headers: { 'content-type': 'application/json' },
-      body: { error: 'MOCK_EXTERNAL_ROUTE_NOT_FOUND', subRoute: cleanRoute },
-    };
-  }
-
-  private async ensureMockExternalWireBaseUrl(): Promise<string> {
-    if (this.resolvedMockExternalUrl) {
-      return this.resolvedMockExternalUrl;
-    }
-
-    const srv = http.createServer(async (nodeReq, nodeRes) => {
-      const reqChunks: Buffer[] = [];
-      for await (const chunk of nodeReq) {
-        reqChunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-      }
-      const rawBuf = Buffer.concat(reqChunks);
-      const reqPath = (nodeReq.url ?? '/').split('?')[0] ?? '/';
-      const subRoute = reqPath.startsWith('/api/mock-external/')
-        ? reqPath.slice('/api/mock-external/'.length)
-        : reqPath.replace(/^\/+/, '');
-      let parsedBody: unknown = rawBuf.toString('utf8');
-      const contentType = String(nodeReq.headers['content-type'] ?? '').toLowerCase();
-      if (contentType.includes('application/json') && rawBuf.length > 0) {
-        try {
-          parsedBody = JSON.parse(rawBuf.toString('utf8'));
-        } catch {
-          parsedBody = {};
-        }
-      }
-
-      const routeRes = this.handleMockExternalRoute(
-        subRoute,
-        nodeReq.method ?? 'GET',
-        parsedBody,
-        rawBuf,
-      );
-      nodeRes.writeHead(routeRes.status, routeRes.headers);
-      if (routeRes.pdfBuffer) {
-        nodeRes.end(routeRes.pdfBuffer);
-      } else if (typeof routeRes.body === 'string') {
-        nodeRes.end(routeRes.body);
-      } else {
-        nodeRes.end(JSON.stringify(routeRes.body));
-      }
-    });
-
-    await new Promise<void>((resolveListen, rejectListen) => {
-      srv.once('error', rejectListen);
-      srv.listen(0, '127.0.0.1', () => {
-        srv.unref();
-        const addr = srv.address();
-        if (addr && typeof addr === 'object') {
-          this.mockExternalServer = srv;
-          this.resolvedMockExternalUrl = `http://127.0.0.1:${addr.port}`;
-          resolveListen();
-        } else {
-          rejectListen(new Error('Failed to bind mock external wire HTTP server'));
-        }
-      });
-    });
-
-    return this.resolvedMockExternalUrl!;
-  }
-
-  public async closeMockExternalWireServer(): Promise<void> {
-    if (this.mockExternalServer) {
-      const s = this.mockExternalServer;
-      this.mockExternalServer = undefined;
-      this.resolvedMockExternalUrl = undefined;
-      await new Promise<void>((resolveClose) => s.close(() => resolveClose()));
+      throw err;
     }
   }
 
@@ -6454,7 +6273,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
 
     const body =
@@ -6632,96 +6451,174 @@ export class EdgeHttpRpcGateway {
 
       case 'dispatch-pending':
       case 'dispatch-all': {
-        const isProd = process.env['NODE_ENV'] === 'production';
         const requiredWanEnvVars = [
           'PANOPTESH_KBS_WAN_ENDPOINT',
+          'PANOPTESH_KBS_4G_ENDPOINT',
+          'PANOPTESH_KBS_OPERATOR_TCKN',
+          'PANOPTESH_KBS_OPERATOR_PASSWORD',
           'PANOPTESH_GIB_INTEGRATOR_URL',
+          'PANOPTESH_GIB_BEARER_TOKEN',
           'PANOPTESH_LOGO_REST_BASE_URL',
+          'PANOPTESH_LOGO_USERNAME',
+          'PANOPTESH_LOGO_PASSWORD',
           'PANOPTESH_OTA_SANTSG_URL',
+          'PANOPTESH_OTA_SANTSG_TOKEN',
           'PANOPTESH_UETDS_SOAP_URL',
           'PANOPTESH_IYS_BASE_URL',
+          'PANOPTESH_IYS_BEARER_TOKEN',
           'PANOPTESH_KAMUSM_TSA_URL',
         ] as const;
-        if (isProd && !this.allowMockExternalInProd && !this.mockExternalBaseUrl) {
-          const missingEnvVars = requiredWanEnvVars.filter((k) => !process.env[k]?.trim());
-          if (missingEnvVars.length > 0) {
-            return {
-              status: 503,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: false,
-                error: 'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
-                message: `Production outbox dispatch requires configured WAN connector endpoints: ${missingEnvVars.join(', ')}`,
-                missingEnvVars,
-              },
-            };
-          }
+
+        const missingEnvVars = requiredWanEnvVars.filter((k) => !process.env[k]?.trim());
+        if (missingEnvVars.length > 0) {
+          return {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'CONNECTOR_ENDPOINT_NOT_CONFIGURED',
+              message: `Outbox dispatch requires configured WAN connector endpoints and credentials: ${missingEnvVars.join(', ')}`,
+              missingEnvVars,
+            },
+          };
         }
 
         const nowIso = new Date().toISOString();
-        let clientsPromise: Promise<{
-          kbsTransmitter: HttpKbsSoapTransmitter;
-          gibClient: HttpGibSpecialIntegratorClient;
-          logoClient: HttpLogoRestApiClient;
-          otaClient: HttpSanTsgTourVisioAndOtaClient;
-          otaBaseUrl: string;
-          uetdsAndIysClient: HttpUetdsAndIysClient;
-          kamuSmTsaClient: KamuSmTsaClient;
-        }> | null = null;
-
-        const getConnectorClients = () => {
-          if (!clientsPromise) {
-            clientsPromise = (async () => {
-              const mockWireBaseUrl =
-                this.mockExternalBaseUrl ?? (await this.ensureMockExternalWireBaseUrl());
-              const cleanBase = mockWireBaseUrl.replace(/\/+$/, '');
-              return {
-                kbsTransmitter: new HttpKbsSoapTransmitter({
-                  primaryEndpointUrl:
-                    process.env['PANOPTESH_KBS_WAN_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-egm`,
-                  cellular4gEndpointUrl:
-                    process.env['PANOPTESH_KBS_4G_ENDPOINT'] ?? `${cleanBase}/api/mock-external/kbs-jandarma`,
-                  facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE'] ?? '14001',
-                  operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN'] ?? '10000000146',
-                  operatorPassword:
-                    process.env['PANOPTESH_KBS_OPERATOR_PASSWORD'] ?? 'PANOPTESH_KBS_DEV_SIFRE',
-                  fetchImpl: globalThis.fetch,
-                }),
-                gibClient: new HttpGibSpecialIntegratorClient({
-                  integratorBaseUrl:
-                    process.env['PANOPTESH_GIB_INTEGRATOR_URL'] ?? `${cleanBase}/api/mock-external/gib-ubl`,
-                  bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN'] ?? 'GIB_MALI_MUHUR_BEARER_2026',
-                  fetchImpl: globalThis.fetch,
-                }),
-                logoClient: new HttpLogoRestApiClient({
-                  baseUrl:
-                    process.env['PANOPTESH_LOGO_REST_BASE_URL'] ?? `${cleanBase}/api/mock-external/logo-rest`,
-                  username: process.env['PANOPTESH_LOGO_USERNAME'] ?? 'LOGO_API_USER',
-                  password: process.env['PANOPTESH_LOGO_PASSWORD'] ?? 'LOGO_API_SECRET',
-                  firmNr: process.env['PANOPTESH_LOGO_FIRM_NR'] ?? '001',
-                  fetchImpl: globalThis.fetch,
-                }),
-                otaClient: new HttpSanTsgTourVisioAndOtaClient(),
-                otaBaseUrl: process.env['PANOPTESH_OTA_SANTSG_URL'] ?? `${cleanBase}/api/mock-external/santsg`,
-                uetdsAndIysClient: new HttpUetdsAndIysClient({
-                  uetdsSoapEndpointUrl:
-                    process.env['PANOPTESH_UETDS_SOAP_URL'] ?? `${cleanBase}/api/mock-external/uetds`,
-                  iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL'] ?? `${cleanBase}/api/mock-external/iys`,
-                  fetchImpl: globalThis.fetch,
-                }),
-                kamuSmTsaClient: new KamuSmTsaClient({
-                  tsaEndpointUrl:
-                    process.env['PANOPTESH_KAMUSM_TSA_URL'] ?? `${cleanBase}/api/mock-external/tsa`,
-                  fetchImpl: globalThis.fetch,
-                }),
-              };
-            })();
-          }
-          return clientsPromise;
-        };
+        const kbsTransmitter = new HttpKbsSoapTransmitter({
+          primaryEndpointUrl: process.env['PANOPTESH_KBS_WAN_ENDPOINT']!.trim(),
+          cellular4gEndpointUrl: process.env['PANOPTESH_KBS_4G_ENDPOINT']!.trim(),
+          facilityCode: process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() || '',
+          operatorTckn: process.env['PANOPTESH_KBS_OPERATOR_TCKN']!.trim(),
+          operatorPassword: process.env['PANOPTESH_KBS_OPERATOR_PASSWORD']!.trim(),
+          fetchImpl: globalThis.fetch,
+        });
+        const gibClient = new HttpGibSpecialIntegratorClient({
+          integratorBaseUrl: process.env['PANOPTESH_GIB_INTEGRATOR_URL']!.trim(),
+          bearerToken: process.env['PANOPTESH_GIB_BEARER_TOKEN']!.trim(),
+          fetchImpl: globalThis.fetch,
+        });
+        const logoClient = new HttpLogoRestApiClient({
+          baseUrl: process.env['PANOPTESH_LOGO_REST_BASE_URL']!.trim(),
+          username: process.env['PANOPTESH_LOGO_USERNAME']!.trim(),
+          password: process.env['PANOPTESH_LOGO_PASSWORD']!.trim(),
+          firmNr: process.env['PANOPTESH_LOGO_FIRM_NR']?.trim() || '001',
+          fetchImpl: globalThis.fetch,
+        });
+        const otaClient = new HttpSanTsgTourVisioAndOtaClient();
+        const otaBaseUrl = process.env['PANOPTESH_OTA_SANTSG_URL']!.trim();
+        const otaToken = process.env['PANOPTESH_OTA_SANTSG_TOKEN']!.trim();
+        const uetdsAndIysClient = new HttpUetdsAndIysClient({
+          uetdsSoapEndpointUrl: process.env['PANOPTESH_UETDS_SOAP_URL']!.trim(),
+          iysBaseUrl: process.env['PANOPTESH_IYS_BASE_URL']!.trim(),
+          bearerToken: process.env['PANOPTESH_IYS_BEARER_TOKEN']!.trim(),
+          fetchImpl: globalThis.fetch,
+        });
+        const kamuSmTsaClient = new KamuSmTsaClient({
+          tsaEndpointUrl: process.env['PANOPTESH_KAMUSM_TSA_URL']!.trim(),
+          trustedTsaRootCertPem: process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
+          fetchImpl: globalThis.fetch,
+        });
 
         const results: Array<Record<string, unknown>> = [];
         let overallXadesValid = true;
+        let hasKdvk13lIncomplete = false;
+
+        const verifyKdvk13lFromPostgres = async (
+          item: Record<string, unknown>,
+        ): Promise<HealthTourismDocuments> => {
+          const rawDossierId =
+            typeof item['dossierId'] === 'string' && item['dossierId'].trim().length > 0
+              ? item['dossierId'].trim()
+              : undefined;
+          const rawWindowId =
+            typeof item['folioWindowId'] === 'string' && item['folioWindowId'].trim().length > 0
+              ? item['folioWindowId'].trim()
+              : undefined;
+          const isUuid = (v: string | undefined): v is string =>
+            Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+          const dossierUuidParam = isUuid(rawDossierId)
+            ? rawDossierId
+            : rawDossierId
+              ? toDeterministicUuid(`ftr:${tenantUuid}`, rawDossierId)
+              : null;
+          const windowUuidParam = isUuid(rawWindowId) ? rawWindowId : null;
+
+          const rowRes = await this.poolDriver.withTenantTransaction(tenantUuid, async (pgClient) =>
+            pgClient.query<{
+              dossier_id: string;
+              folio_window_id: string;
+              citizenship_country: string;
+              holds_tr_ykn_residence: boolean;
+              days_in_tr_last_365d: number;
+              passport_no: string;
+              foreign_home_address: string;
+              entry_stamp_scan_uri: string | null;
+              licensed_clinic_premise: boolean;
+              service_class: string;
+              gib_exemption_code: string;
+              physician_approved_by: string | null;
+              auditor_approved_by: string | null;
+            }>(
+              `SELECT dossier_id::text, folio_window_id::text, citizenship_country,
+                      holds_tr_ykn_residence, days_in_tr_last_365d, passport_no,
+                      foreign_home_address, entry_stamp_scan_uri, licensed_clinic_premise,
+                      service_class, gib_exemption_code,
+                      physician_approved_by::text, auditor_approved_by::text
+               FROM public.health_tourism_exemption_dossier
+               WHERE tenant_id = $1::uuid
+                 AND ($2::uuid IS NULL OR dossier_id = $2::uuid)
+                 AND ($3::uuid IS NULL OR folio_window_id = $3::uuid)
+               ORDER BY dossier_id ASC
+               LIMIT 1`,
+              [tenantUuid, dossierUuidParam, windowUuidParam],
+            ),
+          );
+
+          const dossier = rowRes.rows[0];
+          if (!dossier) {
+            throw new Error(
+              'KDVK_13L_INCOMPLETE_8_DOCS: No verified record found in public.health_tourism_exemption_dossier for Code 325 claim.',
+            );
+          }
+
+          const hasFxProofInItem =
+            typeof item['fxBankReceiptDabRef'] === 'string' &&
+            item['fxBankReceiptDabRef'].trim().length > 0 &&
+            typeof item['crossBorderPaymentRef'] === 'string' &&
+            item['crossBorderPaymentRef'].trim().length > 0;
+
+          const docs: HealthTourismDocuments = {
+            health_tourism_authorization_cert: dossier.licensed_clinic_premise === true,
+            passport_copy:
+              Boolean(dossier.passport_no && dossier.passport_no.trim().length >= 6) &&
+              dossier.citizenship_country.trim().toUpperCase() !== 'TR' &&
+              dossier.holds_tr_ykn_residence === false &&
+              Number(dossier.days_in_tr_last_365d) < 183 &&
+              Boolean(dossier.foreign_home_address && dossier.foreign_home_address.trim().length > 0),
+            inbound_flight_ticket_or_boarding_pass: Boolean(
+              dossier.entry_stamp_scan_uri && dossier.entry_stamp_scan_uri.trim().length > 0,
+            ),
+            treatment_summary_epicrisis: Boolean(
+              dossier.service_class && dossier.service_class.trim().length > 0,
+            ),
+            licensed_physician_signature: Boolean(dossier.physician_approved_by),
+            fx_bank_receipt_dab: Boolean(dossier.auditor_approved_by) && hasFxProofInItem,
+            cross_border_payment_proof: Boolean(dossier.auditor_approved_by) && hasFxProofInItem,
+            service_breakdown_detail:
+              dossier.gib_exemption_code.trim() === '325' && Boolean(dossier.auditor_approved_by),
+          };
+
+          const allVerified = Object.values(docs).every(Boolean);
+          if (!allVerified) {
+            throw new Error(
+              `KDVK_13L_INCOMPLETE_8_DOCS: Dossier ${dossier.dossier_id} failed 8-document verification (${Object.entries(docs)
+                .filter(([, ok]) => !ok)
+                .map(([k]) => k)
+                .join(', ')}).`,
+            );
+          }
+          return docs;
+        };
 
         const batchResult = await this.outboxWorker.processBatchAsync(
           async (env: OutboxEnvelope) => {
@@ -6751,8 +6648,6 @@ export class EdgeHttpRpcGateway {
                 throw new Error(String(item['simulatedError'] ?? 'SIMULATED_OUTBOX_CONNECTOR_ERROR'));
               }
 
-              const clients = await getConnectorClients();
-
               if (
                 env.topic === 'EGM_KBS' ||
                 env.topic === 'JANDARMA_KBS' ||
@@ -6766,7 +6661,12 @@ export class EdgeHttpRpcGateway {
                   rawJurisdiction.includes('EGM') || rawJurisdiction.includes('POLIS')
                     ? 'EGM_POLIS'
                     : 'JANDARMA';
-                const roomNumber = String(item['roomNumber'] ?? item['unitId'] ?? '201');
+                const roomNumber =
+                  typeof item['roomNumber'] === 'string' && item['roomNumber'].trim().length > 0
+                    ? item['roomNumber'].trim()
+                    : typeof item['unitId'] === 'string' && item['unitId'].trim().length > 0
+                      ? item['unitId'].trim()
+                      : '';
                 const rawTckn =
                   typeof item['tckn'] === 'string' && item['tckn'].trim().length === 11
                     ? item['tckn'].trim()
@@ -6777,35 +6677,62 @@ export class EdgeHttpRpcGateway {
                     ? item['passportNumber'].trim()
                     : undefined;
                 const isForeigner = Boolean(rawPassport && !rawTckn);
-                const tcknOrPassport = isForeigner ? rawPassport! : (rawTckn ?? '10000000146');
+                const tcknOrPassport = isForeigner ? rawPassport : rawTckn;
+                const guestFirstName =
+                  typeof item['guestFirstName'] === 'string' ? item['guestFirstName'].trim() : '';
+                const guestLastName =
+                  typeof item['guestLastName'] === 'string' ? item['guestLastName'].trim() : '';
+                const facilityCode =
+                  (typeof item['facilityCode'] === 'string' ? item['facilityCode'].trim() : '') ||
+                  process.env['PANOPTESH_KBS_FACILITY_CODE']?.trim() ||
+                  '';
+                const stayId = String(item['referenceId'] ?? item['stayId'] ?? '').trim();
+
+                if (
+                  !roomNumber ||
+                  !tcknOrPassport ||
+                  !guestFirstName ||
+                  !guestLastName ||
+                  !facilityCode ||
+                  !stayId
+                ) {
+                  throw new Error(
+                    'OUTBOX_KBS_PAYLOAD_INCOMPLETE: KBS outbox payload requires stayId, roomNumber, facilityCode, tckn/passportNumber, guestFirstName, and guestLastName.',
+                  );
+                }
+
                 const checkInUtc =
                   typeof item['checkInUtc'] === 'string' && item['checkInUtc'].trim().length > 0
                     ? new Date(item['checkInUtc'])
                     : itemDateObj;
+                const birthDate =
+                  typeof item['birthDateIso'] === 'string' && item['birthDateIso'].trim().length > 0
+                    ? new Date(item['birthDateIso'])
+                    : new Date('1985-05-15T00:00:00Z');
 
                 const kbsRes = await submitDualKbsNotification(
                   {
                     jurisdiction: kbsJurisdiction,
-                    facilityCode: String(item['facilityCode'] ?? '14001'),
-                    stayId: String(item['referenceId'] ?? item['stayId'] ?? 'STAY-NRV-201'),
+                    facilityCode,
+                    stayId,
                     roomNumber,
                     operationType: 'GIRIS',
                     guests: [
                       {
                         tcknOrPassport,
                         isTurkishCitizen: !isForeigner,
-                        firstName: String(item['guestFirstName'] ?? 'AHMET'),
-                        lastName: String(item['guestLastName'] ?? 'YILMAZ'),
-                        birthDate: new Date('1985-05-15T00:00:00Z'),
+                        firstName: guestFirstName,
+                        lastName: guestLastName,
+                        birthDate,
                         nationalityCode: isForeigner
                           ? String(item['nationalityCode'] ?? 'DEU')
                           : 'TUR',
-                        gender: 'M',
+                        gender: item['gender'] === 'F' ? 'F' : 'M',
                       },
                     ],
                     notificationTimestamp: checkInUtc,
                   },
-                  clients.kbsTransmitter,
+                  kbsTransmitter,
                 );
 
                 results.push({
@@ -6835,7 +6762,10 @@ export class EdgeHttpRpcGateway {
                     ? item['amountTry'].trim()
                     : typeof item['amountTry'] === 'number'
                       ? item['amountTry'].toFixed(2)
-                      : '11200.00';
+                      : '';
+                if (!dynamicAmountStr) {
+                  throw new Error('OUTBOX_LOGO_AMOUNT_REQUIRED: LOGO_ERP outbox payload requires explicit amountTry.');
+                }
                 const debitAccountCode = String(item['debitAccountCode'] ?? '108.01.001');
                 const creditAccountCode = String(item['creditAccountCode'] ?? '600.01.001');
                 const lineMoney = Money.from(dynamicAmountStr, 'TRY');
@@ -6862,7 +6792,7 @@ export class EdgeHttpRpcGateway {
                       },
                     ],
                   },
-                  clients.logoClient,
+                  logoClient,
                 );
 
                 results.push({
@@ -6874,7 +6804,7 @@ export class EdgeHttpRpcGateway {
                   voucherDateIso: itemDateObj.toISOString(),
                   logoStatus: logoRes.status,
                   docNumber: logoRes.docNumber,
-                  logicalRef: logoRes.logicalRef ?? 10442,
+                  logicalRef: logoRes.logicalRef,
                   amountTry: dynamicAmountStr,
                   wireTransmittedAtIso: nowIso,
                   xadesSignatureValid: true,
@@ -6887,25 +6817,41 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('SANTSG') ||
                 rawType.includes('SANTSG')
               ) {
+                const hotelCode = typeof item['hotelCode'] === 'string' ? item['hotelCode'].trim() : '';
+                const unitCategoryCode =
+                  typeof item['unitCategoryCode'] === 'string' ? item['unitCategoryCode'].trim() : '';
+                const rateAmountTry =
+                  typeof item['rateAmountTry'] === 'string' && item['rateAmountTry'].trim().length > 0
+                    ? item['rateAmountTry'].trim()
+                    : typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
+                      ? item['amountTry'].trim()
+                      : '';
+                const contractCode = String(item['contractCode'] ?? item['referenceId'] ?? '').trim();
+                if (!hotelCode || !unitCategoryCode || !rateAmountTry || !contractCode) {
+                  throw new Error(
+                    'OUTBOX_OTA_PAYLOAD_INCOMPLETE: OTA_ARI outbox payload requires hotelCode, unitCategoryCode, rateAmountTry, and contractCode/referenceId.',
+                  );
+                }
+
                 const rangeStart = itemDateObj.toISOString().slice(0, 10);
                 const rangeEndDate = new Date(itemDateObj.getTime() + 10 * 86_400_000);
                 const rangeEnd = rangeEndDate.toISOString().slice(0, 10);
-                const otaXmlRes = await clients.otaClient.pushInventoryAvailability({
-                  endpointUrl: `${clients.otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
-                  hotelCode: String(item['hotelCode'] ?? 'NRV-BOLU-01'),
-                  unitCategoryCode: String(item['unitCategoryCode'] ?? 'SUITE_2BR_LOCKOFF'),
+                const otaXmlRes = await otaClient.pushInventoryAvailability({
+                  endpointUrl: `${otaBaseUrl.replace(/\/+$/, '')}/ota/avail`,
+                  hotelCode,
+                  unitCategoryCode,
                   dateRange: (item['dateRange'] as { start: string; end: string } | undefined) ?? {
                     start: rangeStart,
                     end: rangeEnd,
                   },
                   bookingLimit: typeof item['bookingLimit'] === 'number' ? item['bookingLimit'] : 12,
-                  rateAmountTry: String(item['rateAmountTry'] ?? item['amountTry'] ?? '4850.00'),
+                  rateAmountTry,
                   fetchImpl: globalThis.fetch,
                 });
-                const santsgRes = await clients.otaClient.pushRatePlanTariff({
-                  baseUrl: clients.otaBaseUrl,
-                  agencyToken: 'SANTSG_B2B_TOKEN_2026',
-                  contractCode: String(item['referenceId'] ?? 'CTR-ETS-2026'),
+                const santsgRes = await otaClient.pushRatePlanTariff({
+                  baseUrl: otaBaseUrl,
+                  agencyToken: otaToken,
+                  contractCode,
                   allotmentRooms:
                     typeof item['allotmentRooms'] === 'number' ? item['allotmentRooms'] : 30,
                   releaseDays: typeof item['releaseDays'] === 'number' ? item['releaseDays'] : 7,
@@ -6931,38 +6877,58 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('UETDS') ||
                 rawType.includes('UETDS')
               ) {
+                const licensePlate =
+                  typeof item['licensePlate'] === 'string' ? item['licensePlate'].trim() : '';
+                const yetkiBelgesiNo =
+                  typeof item['yetkiBelgesiNo'] === 'string' ? item['yetkiBelgesiNo'].trim() : '';
+                const driverTckn =
+                  typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
+                const departureLocation = item['departureLocation'] as
+                  | { name: string; latitude: string; longitude: string }
+                  | undefined;
+                const arrivalLocation = item['arrivalLocation'] as
+                  | { name: string; latitude: string; longitude: string }
+                  | undefined;
+                const passengers = Array.isArray(item['passengers'])
+                  ? (item['passengers'] as Array<{
+                      seatNumber: number;
+                      firstName: string;
+                      lastName: string;
+                      isTurkishCitizen: boolean;
+                      tckn?: string;
+                      passportNumber?: string;
+                      nationalityCode?: string;
+                    }>)
+                  : [];
+
+                if (
+                  !licensePlate ||
+                  !yetkiBelgesiNo ||
+                  !driverTckn ||
+                  !departureLocation?.name ||
+                  !arrivalLocation?.name ||
+                  passengers.length === 0
+                ) {
+                  throw new Error(
+                    'OUTBOX_UETDS_MANIFEST_INCOMPLETE: U-ETDS outbox payload requires licensePlate, yetkiBelgesiNo, driverTckn, departureLocation, arrivalLocation, and non-empty passengers.',
+                  );
+                }
+
                 const estArrivalObj = new Date(itemDateObj.getTime() + 150 * 60_000);
                 const manifest = buildUetdsShuttleManifest({
                   manifestId: itemId,
-                  licensePlate: String(item['licensePlate'] ?? '14NRV001'),
-                  yetkiBelgesiNo: String(item['yetkiBelgesiNo'] ?? 'D2.14.0001'),
+                  licensePlate,
+                  yetkiBelgesiNo,
                   yetkiBelgesiTuru: 'D2',
-                  driverTckn: String(item['driverTckn'] ?? '10000000146'),
+                  driverTckn,
                   departureTimestampUtc: itemDateObj,
                   estimatedArrivalTimestampUtc: estArrivalObj,
-                  departureLocation: {
-                    name: 'Narven Termal Kasaba Bolu',
-                    latitude: '40.703100',
-                    longitude: '31.584200',
-                  },
-                  arrivalLocation: {
-                    name: 'Sabiha Gökçen Havalimanı (SAW)',
-                    latitude: '40.898600',
-                    longitude: '29.309200',
-                  },
-                  passengers: [
-                    {
-                      seatNumber: 1,
-                      firstName: 'AHMET',
-                      lastName: 'YILMAZ',
-                      isTurkishCitizen: true,
-                      tckn: String(item['tckn'] ?? '10000000146'),
-                      nationalityCode: 'TUR',
-                    },
-                  ],
+                  departureLocation,
+                  arrivalLocation,
+                  passengers,
                 });
 
-                const uetdsRes = await clients.uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
+                const uetdsRes = await uetdsAndIysClient.submitUetdsShuttleManifestSoap(manifest);
 
                 results.push({
                   id: itemId,
@@ -6983,8 +6949,13 @@ export class EdgeHttpRpcGateway {
                 rawChannel.includes('IYS') ||
                 rawType.includes('IYS')
               ) {
-                const iysRes = await clients.uetdsAndIysClient.pushIysConsentMutation({
-                  recipient: String(item['recipient'] ?? '+905321112233'),
+                const recipient =
+                  typeof item['recipient'] === 'string' ? item['recipient'].trim() : '';
+                if (!recipient) {
+                  throw new Error('OUTBOX_IYS_RECIPIENT_REQUIRED: IYS_CONSENT requires explicit recipient.');
+                }
+                const iysRes = await uetdsAndIysClient.pushIysConsentMutation({
+                  recipient,
                   type: 'MESAJ',
                   source: 'HS_WEB',
                   status: item['consentStatus'] === 'RET' ? 'RET' : 'ONAY',
@@ -7019,16 +6990,17 @@ export class EdgeHttpRpcGateway {
                   publicWanIp: String(item['publicWanIp'] ?? '88.255.140.10'),
                   natStartPort: 20000,
                   natEndPort: 20999,
-                  guestIdentityReference: String(item['guestIdentityReference'] ?? '100*****146'),
-                  roomNumber: String(item['roomNumber'] ?? '201'),
+                  guestIdentityReference: String(item['guestIdentityReference'] ?? ''),
+                  roomNumber: String(item['roomNumber'] ?? ''),
                   action: 'CONNECT',
                   timestampUtc: itemDateObj,
                 });
 
-                const tsaRes = await clients.kamuSmTsaClient.timestampLaw5651Log(signedLog);
+                const tsaRes = await kamuSmTsaClient.timestampLaw5651Log(signedLog);
                 const tsaTokenVerified = verifyRfc3161TimestampTokenDer(
                   tsaRes.rfc3161TokenBase64,
                   signedLog.chainedHash,
+                  process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'],
                 );
 
                 results.push({
@@ -7048,26 +7020,27 @@ export class EdgeHttpRpcGateway {
                 });
                 return { ok: true };
               } else {
-                const sellerVkn = String(item['sellerVkn'] ?? '9990001111');
-                const guestVkn = String(item['guestVknOrTckn'] ?? item['sellerVkn'] ?? '9990001111');
+                const sellerVkn =
+                  typeof item['sellerVkn'] === 'string' ? item['sellerVkn'].trim() : '';
+                const guestVkn =
+                  typeof item['guestVknOrTckn'] === 'string' && item['guestVknOrTckn'].trim()
+                    ? item['guestVknOrTckn'].trim()
+                    : sellerVkn;
                 const dynamicAmountStr =
                   typeof item['amountTry'] === 'string' && item['amountTry'].trim().length > 0
                     ? item['amountTry'].trim()
                     : typeof item['amountTry'] === 'number'
                       ? item['amountTry'].toFixed(2)
-                      : '10000.00';
+                      : '';
+                if (!sellerVkn || !guestVkn || !dynamicAmountStr) {
+                  throw new Error(
+                    'OUTBOX_GIB_INVOICE_INCOMPLETE: GIB_EFATURA payload requires sellerVkn, guestVknOrTckn, and amountTry.',
+                  );
+                }
+
                 const isCode325Requested = item['isCode325Exempt'] === true;
                 const healthTourismDocs: HealthTourismDocuments | undefined = isCode325Requested
-                  ? {
-                      health_tourism_authorization_cert: true,
-                      passport_copy: true,
-                      inbound_flight_ticket_or_boarding_pass: true,
-                      treatment_summary_epicrisis: true,
-                      licensed_physician_signature: true,
-                      fx_bank_receipt_dab: true,
-                      cross_border_payment_proof: true,
-                      service_breakdown_detail: true,
-                    }
+                  ? await verifyKdvk13lFromPostgres(item)
                   : undefined;
 
                 const rawPriorReceipts = Array.isArray(item['priorOkcReceipts'])
@@ -7121,7 +7094,7 @@ export class EdgeHttpRpcGateway {
                   overallXadesValid = false;
                 }
 
-                const gibRes = await clients.gibClient.submitSignedUblDocument({
+                const gibRes = await gibClient.submitSignedUblDocument({
                   ettn: invoiceBuilt.lockedEttnUuid,
                   documentProfile: invoiceBuilt.documentProfile,
                   receiverVknOrTckn: guestVkn,
@@ -7151,6 +7124,9 @@ export class EdgeHttpRpcGateway {
               }
             } catch (itemErr: unknown) {
               const errMsg = itemErr instanceof Error ? itemErr.message : String(itemErr);
+              if (errMsg.includes('KDVK_13L_INCOMPLETE_8_DOCS')) {
+                hasKdvk13lIncomplete = true;
+              }
               results.push({
                 id: itemId,
                 channel: rawChannel,
@@ -7167,6 +7143,21 @@ export class EdgeHttpRpcGateway {
             ...(typeof body['maxAttempts'] === 'number' ? { maxAttempts: body['maxAttempts'] } : {}),
           },
         );
+
+        if (hasKdvk13lIncomplete && batchResult.publishedIds.length === 0) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'KDVK_13L_INCOMPLETE_8_DOCS',
+              tenantId: effectiveTenantId,
+              dispatchedCount: 0,
+              processedCount: batchResult.processedCount,
+              results,
+            },
+          };
+        }
 
         const publishedSet = new Set(batchResult.publishedIds);
         const retriedSet = new Set(batchResult.retriedIds);
@@ -7240,7 +7231,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
 
     const body =
@@ -7380,7 +7371,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -8143,6 +8134,8 @@ export class EdgeHttpRpcGateway {
       channel: 'GIB_EFATURA' as const,
       voucherType: 'E_FATURA_VOUCHER',
       sellerVkn: '9990001111',
+      guestVknOrTckn: '9990001111',
+      amountTry: '14850.00',
       referenceId: 'FOLIO-NRV-101',
       status: 'QUEUED' as const,
       payloadSummary: 'Narven Multi-VKN UBL-TR 1.2.1 e-Fatura Staged (9990001111)',
@@ -8405,18 +8398,27 @@ export class EdgeHttpRpcGateway {
       channel: 'GIB_EFATURA' as const,
       voucherType: 'E_FATURA_VOUCHER',
       sellerVkn: '9990001111',
+      guestVknOrTckn: '9990001111',
+      amountTry: waterfallGrossStr,
       referenceId: 'FOLIO-NRV-101',
       status: 'QUEUED' as const,
       payloadSummary: `EOD Night Audit UBL-TR e-Fatura Staged (${newBusinessDate})`,
       createdAt: new Date().toISOString(),
     };
+    const activeStay = synchronizer.state.checkedInStays[0];
+    const stayGuestNameParts = String(activeStay?.guestName ?? 'Mehmet Kaya').trim().split(/\s+/);
     const eodKbsOutbox = {
       id: `OUTBOX-KBS-EOD-${newBusinessDate}`,
       eventId: `OUTBOX-KBS-EOD-${newBusinessDate}`,
       channel: 'KBS_EGM' as const,
       voucherType: 'KBS_GIRIS_BILDIRIMI',
       sellerVkn: '9990001111',
-      referenceId: 'STAY-NRV-101',
+      referenceId: String(activeStay?.stayId ?? 'STAY-NRV-101'),
+      roomNumber: String(activeStay?.unitNumber ?? '101'),
+      facilityCode: '14001',
+      tckn: '10000000146',
+      guestFirstName: stayGuestNameParts[0] || 'Mehmet',
+      guestLastName: stayGuestNameParts.slice(1).join(' ') || 'Kaya',
       status: 'QUEUED' as const,
       payloadSummary: `EOD EGM KBS Statutory Arrival Recon Staged (${newBusinessDate})`,
       createdAt: new Date().toISOString(),
@@ -8440,7 +8442,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const authRes = this.requireAuthenticatedGatewayActor(req);
+    const authRes = await this.requireAuthenticatedGatewayActorAsync(req);
     if (authRes.errorResponse) {
       return authRes.errorResponse;
     }
@@ -8620,7 +8622,7 @@ export class EdgeHttpRpcGateway {
         : undefined);
 
     // Extract ActorContext
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -8899,7 +8901,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -9235,7 +9237,7 @@ export class EdgeHttpRpcGateway {
     req: HttpRpcGatewayRequest,
     queryString?: string,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -9632,7 +9634,7 @@ export class EdgeHttpRpcGateway {
             ...rawInput as any,
             facilityId: String(rawInput.facilityId ?? 'FAC-01'),
             facilityName: String(rawInput.facilityName ?? 'Hotel'),
-            generatedByActorId: String(rawInput.generatedByActorId ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR.id),
+            generatedByActorId: actor.id,
             inHouseGuests,
             todayArrivals,
             todayDepartures,
@@ -9710,7 +9712,7 @@ export class EdgeHttpRpcGateway {
     sagaName: string,
     req: HttpRpcGatewayRequest,
   ): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -9755,7 +9757,7 @@ export class EdgeHttpRpcGateway {
 
           sagaResult = await this.sagaOrchestrator.executeGmp3FiscalSplitTenderSaga({
             tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
-            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            actor,
             folioId: String(rawInput.folioId ?? `FOLIO-${Date.now()}`),
             guestId: String(rawInput.guestId ?? 'GUEST-01'),
             sellerVknId: String(rawInput.sellerVknId ?? '9990001111'),
@@ -9794,7 +9796,7 @@ export class EdgeHttpRpcGateway {
 
           sagaResult = await this.sagaOrchestrator.executeGibAndLogoEttnDualCommitSaga({
             tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
-            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            actor,
             voucherId: String(rawInput.voucherId ?? `VOUCH-${Date.now()}`),
             voucherType: (rawInput.voucherType as any) ?? 'SALES_INVOICE',
             sellerVkn: String(rawInput.sellerVkn ?? '9990001111'),
@@ -9825,7 +9827,7 @@ export class EdgeHttpRpcGateway {
           sagaResult = await this.sagaOrchestrator.executeKaleKilitEarlyArrivalQueueRoomSaga(
             {
               tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
-              actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+              actor,
               stayId: String(rawInput.stayId ?? `STAY-${Date.now()}`),
               guestName: String(rawInput.guestName ?? 'Guest'),
               guestGender: (rawInput.guestGender as any) ?? 'MALE',
@@ -9860,7 +9862,7 @@ export class EdgeHttpRpcGateway {
 
           sagaResult = await this.sagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga({
             tenantId: String(rawInput.tenantId ?? 'tenant-resort-01'),
-            actor: (rawInput.actor as ActorContext) ?? DEFAULT_AUTHORIZED_GATEWAY_ACTOR,
+            actor,
             contractId: String(rawInput.contractId ?? `CT-${Date.now()}`),
             contractNumber: String(rawInput.contractNumber ?? 'DV-2026-001'),
             salesAgentId: String(rawInput.salesAgentId ?? 'AGENT-01'),
@@ -9943,7 +9945,7 @@ export class EdgeHttpRpcGateway {
   // Domain-Wired Integrated Workflows Handler
   // ---------------------------------------------------------------------------
   private async handleWorkflow(workflowName: string, req: HttpRpcGatewayRequest): Promise<HttpRpcGatewayResponse> {
-    const actorRes = this.resolveActor(req);
+    const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
     const actor = actorRes.actor;
 
@@ -10026,12 +10028,28 @@ export class EdgeHttpRpcGateway {
             typeof body.approverSignature === 'string' ? body.approverSignature.trim() : '';
 
           if (approverPinCode) {
-            const authResult = verifyStaffBadgeSwitch({
-              actorId: requestedApproverId,
-              roleCode: String(rawBodyApprover?.roleCode ?? body.approverRoleCode ?? ''),
-              pinCode: approverPinCode,
-              stationId: String(body.stationId ?? 'STATION-CHECKER-01'),
-            });
+            const hmacSecret = this.resolveGatewayHmacSecret();
+            if (!hmacSecret) {
+              return {
+                status: 401,
+                headers: { 'content-type': 'application/json' },
+                body: {
+                  error: 'SESSION_HMAC_SECRET_NOT_CONFIGURED',
+                  status: 401,
+                  message:
+                    'Gateway authentication secret PANOPTESH_SESSION_HMAC_SECRET is required for PIN approval.',
+                },
+              };
+            }
+            const authResult = verifyStaffBadgeSwitch(
+              {
+                actorId: requestedApproverId,
+                roleCode: String(rawBodyApprover?.roleCode ?? body.approverRoleCode ?? ''),
+                pinCode: approverPinCode,
+                stationId: String(body.stationId ?? 'STATION-CHECKER-01'),
+              },
+              hmacSecret,
+            );
             if (!authResult.authenticated || !authResult.staffMember) {
               return {
                 status: 401,
@@ -10044,25 +10062,23 @@ export class EdgeHttpRpcGateway {
               };
             }
             const verifiedMember = authResult.staffMember;
-            const sgkOk = verifiedMember.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED';
-            approverActor = {
-              id: verifiedMember.actorId,
-              roleCode: verifiedMember.roleCode,
-              roleIndex: 2,
-              isActive: sgkOk,
-              sgkVerified: sgkOk,
-              allowedVknIds: [...verifiedMember.allowedVknIds],
-              allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
-              allowedOutletIds: [...verifiedMember.allowedOutletIds],
-              singleActorLimitTry: parseFloat(verifiedMember.maxApprovalLimitTry),
-            };
+            approverActor = buildActorContextFromSessionPayload(
+              {
+                actorId: verifiedMember.actorId,
+                roleCode: verifiedMember.roleCode,
+                allowedVknIds: verifiedMember.allowedVknIds,
+                allowedOutletIds: verifiedMember.allowedOutletIds,
+                maxApprovalLimitTry: verifiedMember.maxApprovalLimitTry,
+              },
+              verifiedMember,
+            );
           } else if (approverSignature && rawBodyApprover) {
-            const secret = this.sessionHmacSecret ?? 'panoptes-session-secret-default';
+            const secret = this.resolveGatewayHmacSecret();
             const rawApproverPayload =
               typeof body.approverActorRaw === 'string'
                 ? body.approverActorRaw
                 : JSON.stringify(rawBodyApprover);
-            if (!verifyActorSessionSignature(rawApproverPayload, approverSignature, secret)) {
+            if (!secret || !verifyActorSessionSignature(rawApproverPayload, approverSignature, secret)) {
               return {
                 status: 401,
                 headers: { 'content-type': 'application/json' },
@@ -10086,8 +10102,6 @@ export class EdgeHttpRpcGateway {
               },
             };
           }
-        } else if (!this.requireAuthenticatedActor && rawBodyApprover && rawBodyApprover.id === actor.id) {
-          approverActor = actor;
         }
 
         if (approverActor.id === proposal.proposerActorId) {
@@ -10243,10 +10257,17 @@ export class EdgeHttpRpcGateway {
           topic: jurisdiction === 'EGM_POLIS' ? 'EGM_KBS' : 'JANDARMA_KBS',
           payload: {
             reservationId,
+            referenceId: reservationId,
             unitId,
             roomNumber: unitId,
             facilityCode,
             jurisdiction,
+            ...(guest.nationalityCode === 'TUR'
+              ? { tckn: guest.tcknOrPassport }
+              : { passportNumber: guest.tcknOrPassport, nationalityCode: guest.nationalityCode }),
+            guestFirstName: guest.firstName,
+            guestLastName: guest.lastName,
+            birthDateIso: guest.birthDate.toISOString(),
             businessDate: arrivalDate,
             outboxStatus: kbsRes.outboxStatus,
           },

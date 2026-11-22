@@ -18,6 +18,20 @@ import os from 'node:os';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { StaffIamAuthenticator } from '@panoptesh/kernel';
 import {
+  ensureTestAuthEnvironment,
+  TEST_ESCROW_HMAC_SECRET,
+  TEST_KALE_ENCODER_AES_HEX,
+  TEST_PCI_VAULT_KEK,
+  TEST_STAFF_PINS,
+} from '@panoptesh/kernel/testing';
+import {
+  Gmp3SimulatorTcpServer,
+  MockPcscCardReaderTransport,
+  MockVposAcquirerServer,
+  ModbusTurnstileSimulatorServer,
+} from '../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
+import { MockExternalWireClusterServer } from '../tools/hil-hardware-simulators/src/external-wire-mock.js';
+import {
   LivePostgresWriteThroughAdapter,
   clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
@@ -36,6 +50,7 @@ interface StartedAlphaCluster {
   readonly host: string;
   readonly tenantId: string;
   readonly seeded: boolean;
+  readonly adminSessionCookie?: string | null;
   readonly ports: {
     readonly portal: number;
     readonly posKds: number;
@@ -70,6 +85,19 @@ const startPanopteshAlphaCluster = rawStartPanopteshAlphaCluster as (options?: {
   host?: string;
   silent?: boolean;
   tenantId?: string;
+  sessionHmacSecret?: string;
+  bridgeHmacSecret?: string;
+  pciServiceToken?: string;
+  hardwareServiceToken?: string;
+  kaleMasterKeyHex?: string;
+  pciMasterKek?: string;
+  escrowHmacSecret?: string;
+  cardReaderTransport?: unknown;
+  gmp3TcpHost?: string;
+  gmp3TcpPort?: number;
+  modbusHost?: string;
+  modbusPort?: number;
+  vposConfig?: { gatewayUrl: string };
 }) => Promise<StartedAlphaCluster>;
 
 const stopPanopteshAlphaCluster = rawStopPanopteshAlphaCluster as (
@@ -109,8 +137,17 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
   let pageStaffPwa: Page;
   let pageGuestSuperApp: Page;
   let resolvedChromiumPath: string;
+  let gmp3Sim: Gmp3SimulatorTcpServer;
+  let modbusSim: ModbusTurnstileSimulatorServer;
+  let vposSim: MockVposAcquirerServer;
+  let simExternalCluster: MockExternalWireClusterServer;
+  let prevWireEnv: Record<string, string | undefined>;
+  let pciServiceToken: string;
 
   beforeAll(async () => {
+    const authEnv = ensureTestAuthEnvironment();
+    pciServiceToken = authEnv.pciServiceToken;
+
     resetAllLiveRouterState();
     resetLivePosKdsStore('default-tenant');
     resetLiveStaffMobileStore('default-tenant');
@@ -120,14 +157,39 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('TENANT_NARVEN_01');
     await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
 
-    // 1. Resolve centralized Chromium executable
+    // 1. Resolve centralized Chromium executable & boot HIL hardware/acquirer/external-wire protocol servers
     resolvedChromiumPath = resolveCentralChromiumExecutable();
     expect(fs.existsSync(resolvedChromiumPath)).toBe(true);
+
+    gmp3Sim = new Gmp3SimulatorTcpServer();
+    modbusSim = new ModbusTurnstileSimulatorServer();
+    vposSim = new MockVposAcquirerServer();
+    simExternalCluster = new MockExternalWireClusterServer();
+    const [gmp3Port, modbusPort, vposUrl] = await Promise.all([
+      gmp3Sim.start('127.0.0.1', 0),
+      modbusSim.start('127.0.0.1', 0),
+      vposSim.start('127.0.0.1', 0),
+      simExternalCluster.start(),
+    ]);
+    prevWireEnv = simExternalCluster.applyEnvOverrides();
 
     // 2. Boot full 4-App Panoptesh Alpha Cluster with Narven Thermal Town auto-seeding
     cluster = await startPanopteshAlphaCluster({
       useEphemeralPorts: true,
       autoSeedNarven: true,
+      sessionHmacSecret: authEnv.sessionHmacSecret,
+      bridgeHmacSecret: authEnv.bridgeHmacSecret,
+      pciServiceToken: authEnv.pciServiceToken,
+      hardwareServiceToken: authEnv.hardwareServiceToken,
+      kaleMasterKeyHex: TEST_KALE_ENCODER_AES_HEX,
+      pciMasterKek: TEST_PCI_VAULT_KEK,
+      escrowHmacSecret: TEST_ESCROW_HMAC_SECRET,
+      cardReaderTransport: new MockPcscCardReaderTransport(),
+      gmp3TcpHost: '127.0.0.1',
+      gmp3TcpPort: gmp3Port,
+      modbusHost: '127.0.0.1',
+      modbusPort,
+      vposConfig: { gatewayUrl: vposUrl },
     });
 
     // Register USR-EXEC-GM-01 in staff directory for badge switch verification
@@ -144,13 +206,25 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
       maxApprovalLimitTry: '1000000.00',
     });
 
-    // 3. Launch Headless Chromium and open 4 simultaneous Page tabs
+    // 3. Launch Headless Chromium, inject signed panoptesh_session cookie across all 4 app ports, and open 4 tabs
     browser = await chromium.launch({
       headless: true,
       executablePath: resolvedChromiumPath,
     });
 
     const context = await browser.newContext();
+    const rawCookieStr = (cluster.adminSessionCookie ?? '').split(';')[0] ?? '';
+    const eqIdx = rawCookieStr.indexOf('=');
+    const cookieVal = eqIdx >= 0 ? rawCookieStr.slice(eqIdx + 1) : '';
+    expect(cookieVal.length).toBeGreaterThan(10);
+    await context.addCookies([
+      {
+        name: 'panoptesh_session',
+        value: cookieVal,
+        domain: '127.0.0.1',
+        path: '/',
+      },
+    ]);
     [pagePortal, pagePosKds, pageStaffPwa, pageGuestSuperApp] = await Promise.all([
       context.newPage(),
       context.newPage(),
@@ -171,6 +245,15 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     }
     if (cluster) {
       await stopPanopteshAlphaCluster(cluster);
+    }
+    await Promise.all([
+      gmp3Sim?.stop().catch(() => {}),
+      modbusSim?.stop().catch(() => {}),
+      vposSim?.stop().catch(() => {}),
+      simExternalCluster?.close().catch(() => {}),
+    ]);
+    if (prevWireEnv) {
+      MockExternalWireClusterServer.restoreEnvOverrides(prevWireEnv);
     }
     resetAllLiveRouterState();
   });
@@ -522,11 +605,74 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
       });
 
       // 3C. ElektraWeb 3-Phase Cutover Pipeline
+      const days = Array.from({ length: 7 }, (_, i) => ({
+        businessDate: `2026-11-0${i + 1}`,
+        legacyRoomRevenue: '180000.00',
+        panopteshRoomRevenue: '180000.00',
+        legacyChildPricing: '12000.00',
+        panopteshChildPricing: '12000.00',
+        legacyKdv: '18000.00',
+        panopteshKdv: '18000.00',
+        legacyKv: '1800.00',
+        panopteshKv: '1800.00',
+        legacyLogoGlDebit: '199800.00',
+        panopteshLogoGlDebit: '199800.00',
+        legacyLogoGlCredit: '199800.00',
+        panopteshLogoGlCredit: '199800.00',
+      }));
       const cutoverRes = await fetch('/api/cutover/run-elektra-pipeline', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tenantId: 'default-tenant',
+          crosswalk: {
+            rooms: [
+              {
+                roomId: 'room-parent-204',
+                roomNumber: 'B-204',
+                categoryCode: 'SUITE_CONNECT',
+                buildingBlock: 'BLOCK-B2',
+                isLockOffChild: false,
+                doorLockHardwareAddr: 'B-204',
+                currentKeySeqCounter: 3,
+              },
+              {
+                roomId: 'room-child-204a',
+                roomNumber: 'B-204A',
+                categoryCode: 'STD_THERMAL',
+                buildingBlock: 'BLOCK-B2',
+                isLockOffChild: true,
+                parentRoomId: 'room-parent-204',
+                connectingDoorAddr: 'LOCKOFF-204-A',
+                doorLockHardwareAddr: 'B-204A',
+                currentKeySeqCounter: 3,
+              },
+            ],
+            contracts: [
+              {
+                contractId: 'B2B-ETS-01',
+                agencyCode: 'ETS_TUR',
+                agencyName: 'ETS Turizm A.Ş.',
+                currency: 'TRY',
+                marketSegment: 'DOMESTIC_THERMAL_B2B',
+                contractedDailyRate: '4250.00',
+                earlyBirdDiscountPct: '0.10',
+                paymentTermsDays: 14,
+                validFrom: '2026-01-01',
+                validUntil: '2026-12-31',
+              },
+            ],
+            timeshares: [],
+            logoAccounts: [
+              {
+                elektraAccountCode: 'ACC-ROOM',
+                logoGlCode: '600.01.001',
+                logoCariArpCode: '120.01.ETS',
+                accountDescription: 'Konaklama Gelirleri',
+              },
+            ],
+          },
+          dailyComparisons: days,
         }),
       });
 
@@ -540,14 +686,14 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
       };
     });
 
-    // Verify Kale Kilit 180ms turnstile write-back & DOOR_UNLOCKED
+    // Verify Kale Kilit APDU write-back over Modbus TCP & DOOR_UNLOCKED
     expect(hilAndCutoverResult.kaleStatus).toBe(200);
     const kaleData = hilAndCutoverResult.kaleBody as {
       turnstileResult: {
         accessGranted: boolean;
         kaleSectorWriteBack?: {
           doorActivationState: string;
-          writtenInMs: number;
+          rawPayloadHex?: string;
         };
       };
       doorResult: {
@@ -558,7 +704,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(kaleData.turnstileResult.accessGranted).toBe(true);
     expect(kaleData.turnstileResult.kaleSectorWriteBack).toBeDefined();
     expect(kaleData.turnstileResult.kaleSectorWriteBack?.doorActivationState).toBe('ACTIVE');
-    expect(kaleData.turnstileResult.kaleSectorWriteBack?.writtenInMs).toBe(180);
+    expect(kaleData.turnstileResult.kaleSectorWriteBack?.rawPayloadHex).toBeTruthy();
     expect(kaleData.doorResult.accessGranted).toBe(true);
     expect(kaleData.doorResult.reason).toBe('DOOR_UNLOCKED');
 
@@ -975,7 +1121,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(await pagePortal.locator('.tape-res-bar[draggable="true"]').count()).toBeGreaterThan(0);
     expect(await pagePortal.locator('[data-testid="tape-horizon-controls"]').count()).toBe(1);
 
-    const portalParityResults = await pagePortal.evaluate(async () => {
+    const portalParityResults = await pagePortal.evaluate(async (pins) => {
       // 1. POST /api/pms/tape-chart-move (move reservation to unit '102' and update dates)
       const moveRes = await fetch('/api/pms/tape-chart-move', {
         method: 'POST',
@@ -1018,14 +1164,13 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
       const pdfRes = await fetch('/documents/pdf-download?type=FOLIO_INVOICE&window=1');
       const pdfText = await pdfRes.text();
 
-      // 5. POST /api/session/switch-badge (valid PIN '1234' -> 200, invalid PIN '0000' -> 401)
+      // 5. POST /api/session/switch-badge (valid registered cashier PIN -> 200, invalid PIN '0000' -> 401, then switch back to GM for remaining E2E checks)
       const badgeOkRes = await fetch('/api/session/switch-badge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actorId: 'ACTOR-FO-CASHIER-01',
-          roleCode: 'D05_FRONT_DESK_CASHIER',
-          pinCode: '1234',
+          pinCode: pins.cashierPin,
           stationId: 'STATION-E2E-62',
         }),
       });
@@ -1034,8 +1179,16 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           actorId: 'ACTOR-FO-CASHIER-01',
-          roleCode: 'D05_FRONT_DESK_CASHIER',
           pinCode: '0000',
+          stationId: 'STATION-E2E-62',
+        }),
+      });
+      await fetch('/api/session/switch-badge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'ACTOR-GM-PORTAL-01',
+          pinCode: pins.gmPin,
           stationId: 'STATION-E2E-62',
         }),
       });
@@ -1060,6 +1213,9 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
         },
         badgeFailStatus: badgeFailRes.status,
       };
+    }, {
+      cashierPin: TEST_STAFF_PINS['ACTOR-FO-CASHIER-01']!,
+      gmPin: TEST_STAFF_PINS['ACTOR-GM-PORTAL-01']!,
     });
 
     expect(portalParityResults.moveStatus).toBe(200);
@@ -1197,20 +1353,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     const flushRes = await pagePortal.evaluate(async () => {
       const res = await fetch('/api/persistence/flush-to-postgres', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-actor-context': JSON.stringify({
-            id: 'ACTOR-GM-PORTAL-01',
-            roleCode: 'GENERAL_MANAGER',
-            roleIndex: 2,
-            isActive: true,
-            sgkVerified: true,
-            allowedVknIds: ['9990001111', '9990002222', '9990003333', '9990004444'],
-            allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2'],
-            allowedOutletIds: ['OUTLET-MAIN-REST'],
-            singleActorLimitTry: 1000000,
-          }),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tenantId: 'default-tenant',
           vknId: '9990001111',
@@ -1636,7 +1779,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(folioAndPortalPdfResults.pdfText).toContain('startxref');
 
     await pagePosKds.goto(`${posUrl}/pos`, { waitUntil: 'domcontentloaded' });
-    const posPdfAndVoidResults = await pagePosKds.evaluate(async () => {
+    const posPdfAndVoidResults = await pagePosKds.evaluate(async (supervisorPin) => {
       const adisyonRes = await fetch('/api/pos/adisyon-pdf?checkId=CHK-101');
       const adisyonText = await adisyonRes.text();
 
@@ -1649,6 +1792,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
           itemName: 'Kıymalı Narven Pidesi',
           amountTry: '250.00',
           operation: 'MANAGER_VOID',
+          managerActorId: 'ACTOR-POS-CAPTAIN-01',
           managerPin: '0000',
           reasonCode: 'UNAUTHORIZED_ATTEMPT',
         }),
@@ -1663,7 +1807,8 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
           itemName: 'Kıymalı Narven Pidesi',
           amountTry: '250.00',
           operation: 'MANAGER_VOID',
-          managerPin: '1234',
+          managerActorId: 'ACTOR-POS-CAPTAIN-01',
+          managerPin: supervisorPin,
           reasonCode: 'VIP_COMP_OR_KITCHEN_REFIRE',
         }),
       });
@@ -1676,7 +1821,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
         voidAcceptStatus: voidAcceptRes.status,
         voidAcceptBody: (await voidAcceptRes.json()) as { ok: boolean },
       };
-    });
+    }, TEST_STAFF_PINS['ACTOR-POS-CAPTAIN-01']!);
 
     expect(posPdfAndVoidResults.adisyonStatus).toBe(200);
     expect(posPdfAndVoidResults.adisyonText.startsWith('%PDF-1.4')).toBe(true);
@@ -1729,7 +1874,10 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(pciVaultUrl).toBeTruthy();
     const tokenizeRes = await fetch(`${pciVaultUrl}/api/pci/tokenize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'x-pci-service-token': pciServiceToken,
+      },
       body: JSON.stringify({
         pan: '4111111111111111',
         expiryMonth: 12,

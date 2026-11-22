@@ -1,6 +1,10 @@
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Money, Decimal } from '@panoptesh/kernel';
+import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+} from '@panoptesh/kernel/testing';
 import { InvalidStateTransitionError } from '@panoptesh/contracts';
 import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
 import {
@@ -627,11 +631,16 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
 
   describe('6. Wave 60 — Staff Mobile PWA CMMS Work-Order Builder & Effort-Credit Tracker', () => {
     it('renders staff-hk-credit-tracker and staff-cmms-defect-reporter on GET /hk and handles POST /api/staff/create-cmms-ticket', async () => {
+      const authEnv = ensureTestAuthEnvironment();
+      const gmCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+      const authJsonHeaders = { 'Content-Type': 'application/json', Cookie: gmCookie };
+
       await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-staff-test');
       resetLiveStaffMobileStore('wave60-staff-test');
       const bridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
       const server = createStaffMobilePwaServer({
         tenantId: 'wave60-staff-test',
+        sessionHmacSecret: authEnv.sessionHmacSecret,
         onCrossAppMutation: (evt) => {
           bridgeEvents.push({ eventType: evt.eventType, payload: evt.payload });
         },
@@ -656,7 +665,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
 
         const cmmsRes = await fetch(`${baseUrl}/api/staff/create-cmms-ticket`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             unitId: 'UNIT-304',
             roomNumber: 'Room 304 (Deluxe Thermal)',
@@ -697,7 +706,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
 
         const pmRes = await fetch(`${baseUrl}/api/staff/log-preventive-maintenance`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             assetId: 'ASSET-HEX-LOOP-B2',
             unitOrZoneId: 'Room 304 (Deluxe Thermal)',
@@ -740,7 +749,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         // 3. CMMS <-> HK Reclean Interlock: Room 304 has an open OOO_BLOCKING CMMS ticket -> must return 409 CMMS_HK_RECLEAN_INTERLOCK_ACTIVE when marking INSPECTED
         const blockedInspectRes = await fetch(`${baseUrl}/api/staff/hk-room-status`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             roomNumber: 'Room 304 (Deluxe Thermal)',
             hkCondition: 'INSPECTED',
@@ -758,7 +767,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         // Inspector override permits transition and records corridor timestamps + updates effort credits
         const overrideInspectRes = await fetch(`${baseUrl}/api/staff/hk-room-status`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             roomNumber: 'Room 304 (Deluxe Thermal)',
             hkCondition: 'INSPECTED',
@@ -781,10 +790,52 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         expect(overrideBody.room.inspectedAtIso).toBeDefined();
         expect(overrideBody.completedEffortCredits).toBeGreaterThanOrEqual(2.5);
 
-        // 4. Offline Outbox Sync API
+        // 4. Offline Outbox Sync API — per-mutation ABAC negative check for HK attendant + valid GM replay
+        const hkMaidCookie = mintSignedTestStaffSession(
+          {
+            actorId: 'ACTOR-HK-01',
+            roleCode: 'HK_MAID',
+            allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+          },
+          authEnv.sessionHmacSecret,
+        );
+        const forbiddenPoolOutbox = await fetch(`${baseUrl}/api/staff/offline-outbox-sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: hkMaidCookie },
+          body: JSON.stringify({
+            reconstructOffline: true,
+            mutations: [
+              {
+                id: 'MUT-FORBIDDEN-POOL',
+                idempotencyKey: 'IDEM-FORBIDDEN-POOL',
+                mutationType: 'POOL_TELEMETRY',
+                payload: { poolId: 'POOL-THERMAL-MAIN', phLevel: '7.2', tempCelsius: '38.0' },
+              },
+            ],
+          }),
+        });
+        expect(forbiddenPoolOutbox.status).toBe(403);
+
+        const forbiddenCmmsOutbox = await fetch(`${baseUrl}/api/staff/offline-outbox-sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: hkMaidCookie },
+          body: JSON.stringify({
+            reconstructOffline: true,
+            mutations: [
+              {
+                id: 'MUT-FORBIDDEN-CMMS',
+                idempotencyKey: 'IDEM-FORBIDDEN-CMMS',
+                mutationType: 'CMMS_DEFECT',
+                payload: { unitId: 'UNIT-305', description: 'Unauthorized CMMS offline' },
+              },
+            ],
+          }),
+        });
+        expect(forbiddenCmmsOutbox.status).toBe(403);
+
         const outboxRes = await fetch(`${baseUrl}/api/staff/offline-outbox-sync`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             reconstructOffline: true,
             mutations: [

@@ -1011,6 +1011,13 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           eventType: 'GIRIS',
           voucherType: 'GIRIS_BILDIRIMI',
           jurisdiction,
+          facilityCode,
+          referenceId: reservationId,
+          guestFirstName: firstName,
+          guestLastName: lastName,
+          ...(nationalityCode === 'TUR'
+            ? { tckn: resolvedDocNumber }
+            : { passportNumber: resolvedDocNumber, nationalityCode }),
           status: kbsResult.outboxStatus,
           reservationId,
           roomNumber,

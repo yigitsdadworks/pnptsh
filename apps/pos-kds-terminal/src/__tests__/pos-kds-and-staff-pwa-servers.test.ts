@@ -33,6 +33,13 @@ import { createHash, createHmac } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mintSignedSessionToken } from '@panoptesh/kernel';
 import {
+  ensureTestAuthEnvironment,
+  mintSignedTestStaffSession,
+  TEST_ESCROW_HMAC_SECRET,
+  TEST_STAFF_PINS,
+} from '@panoptesh/kernel/testing';
+import { Gmp3SimulatorTcpServer } from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
+import {
   clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
   PostgresPoolSqlDriver,
@@ -54,12 +61,32 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
   let staffServer: StaffMobilePwaServer;
   let staffBaseUrl: string;
+  let gmp3Server: Gmp3SimulatorTcpServer;
+  let gmp3Port: number;
+  let sessionHmacSecret: string;
+  let cookieHeader: { Cookie: string };
+  let authJsonHeaders: Record<string, string>;
 
   beforeAll(async () => {
+    const authEnv = ensureTestAuthEnvironment();
+    sessionHmacSecret = authEnv.sessionHmacSecret;
+    const gmCookie = mintSignedTestStaffSession({}, sessionHmacSecret);
+    cookieHeader = { Cookie: gmCookie };
+    authJsonHeaders = { 'Content-Type': 'application/json', Cookie: gmCookie };
+
+    gmp3Server = new Gmp3SimulatorTcpServer();
+    gmp3Port = await gmp3Server.start('127.0.0.1', 0);
+
     await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'test-tenant');
     // 1. Initialize & bind POS/KDS server
     resetLivePosKdsStore('test-tenant');
-    posServer = createPosKdsTerminalServer({ tenantId: 'test-tenant' });
+    posServer = createPosKdsTerminalServer({
+      tenantId: 'test-tenant',
+      sessionHmacSecret,
+      escrowHmacSecret: TEST_ESCROW_HMAC_SECRET,
+      gmp3Host: '127.0.0.1',
+      gmp3Port,
+    });
     await new Promise<void>((resolve) => {
       posServer.listen(0, '127.0.0.1', () => {
         const addr = posServer.address() as AddressInfo;
@@ -70,7 +97,10 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
     // 2. Initialize & bind Staff Mobile PWA server
     resetLiveStaffMobileStore('test-tenant');
-    staffServer = createStaffMobilePwaServer({ tenantId: 'test-tenant' });
+    staffServer = createStaffMobilePwaServer({
+      tenantId: 'test-tenant',
+      sessionHmacSecret,
+    });
     await new Promise<void>((resolve) => {
       staffServer.listen(0, '127.0.0.1', () => {
         const addr = staffServer.address() as AddressInfo;
@@ -87,6 +117,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     await new Promise<void>((resolve, reject) => {
       staffServer.close((err) => (err ? reject(err) : resolve()));
     });
+    await gmp3Server.stop();
   });
 
   // ==========================================================================
@@ -152,7 +183,9 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     });
 
     it('serves GET /api/pos/live-state returning current store snapshot', async () => {
-      const res = await fetch(`${posBaseUrl}/api/pos/live-state`);
+      const res = await fetch(`${posBaseUrl}/api/pos/live-state`, {
+        headers: cookieHeader,
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('application/json');
 
@@ -181,7 +214,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
       const res = await fetch(`${posBaseUrl}/api/pos/open-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify(checkPayload),
       });
 
@@ -210,7 +243,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
       const res = await fetch(`${posBaseUrl}/api/pos/fire-course`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify(firePayload),
       });
 
@@ -230,7 +263,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // 1. Settle CHK-LIVE-301 via ROOM_CHARGE
       const settleRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           checkId: 'CHK-LIVE-301',
           settlementType: 'ROOM_CHARGE',
@@ -248,7 +281,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // 2. Settle CHK-101 via OKC_FISCAL
       const okcRes = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           checkId: 'CHK-101',
           settlementType: 'SETTLED_OKC_FISCAL',
@@ -267,7 +300,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('handles POST /api/kds/bump-ticket and transitions ticket status to BUMPED', async () => {
       const bumpRes = await fetch(`${posBaseUrl}/api/kds/bump-ticket`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({ ticketId: 'TKT-LIVE-301' }),
       });
 
@@ -299,7 +332,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('executes POST /api/pos/split-check with Hamilton-Hare allocateKurusWaterfall (100.00 TRY -> 33.34, 33.33, 33.33) and serves GET /api/pos/adisyon-pdf', async () => {
       const splitRes = await fetch(`${posBaseUrl}/api/pos/split-check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           checkId: 'CHK-SPLIT-100',
           splitMode: 'EQUAL_N_WAYS',
@@ -322,7 +355,9 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(splitData.zeroResidualVerified).toBe(true);
       expect(splitData.subChecks.map((s) => s.amountTry)).toEqual(['33.34', '33.33', '33.33']);
 
-      const pdfRes = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-SPLIT-100`);
+      const pdfRes = await fetch(`${posBaseUrl}/api/pos/adisyon-pdf?checkId=CHK-SPLIT-100`, {
+        headers: cookieHeader,
+      });
       expect(pdfRes.status).toBe(200);
       expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
       expect(pdfRes.headers.get('x-panoptesh-pdf-encoding')).toBe(
@@ -413,7 +448,9 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     });
 
     it('serves GET /api/staff/live-state returning current store snapshot', async () => {
-      const res = await fetch(`${staffBaseUrl}/api/staff/live-state`);
+      const res = await fetch(`${staffBaseUrl}/api/staff/live-state`, {
+        headers: cookieHeader,
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('application/json');
 
@@ -434,7 +471,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('handles POST /api/staff/hk-room-status and marks room INSPECTED', async () => {
       const res = await fetch(`${staffBaseUrl}/api/staff/hk-room-status`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           roomNumber: 'Room 304 (Deluxe Thermal)',
           hkCondition: 'INSPECTED',
@@ -457,7 +494,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('handles POST /api/staff/minibar-post and appends consumption entry', async () => {
       const res = await fetch(`${staffBaseUrl}/api/staff/minibar-post`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           postingId: 'MB-POST-LIVE-99',
           roomNumber: 'Room 304 (Deluxe Thermal)',
@@ -481,7 +518,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // 1. Compliant reading: pH 7.30, Free Cl 1.80
       const compRes = await fetch(`${staffBaseUrl}/api/staff/pool-telemetry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           poolId: 'POOL-THERMAL-MAIN',
           freeChlorinePpm: '1.80',
@@ -503,7 +540,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // 2. Non-compliant reading: pH 8.40 (exceeds 7.8 MOH threshold)
       const nonCompRes = await fetch(`${staffBaseUrl}/api/staff/pool-telemetry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           poolId: 'POOL-SPA-KIDS',
           freeChlorinePpm: '1.50',
@@ -524,7 +561,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('handles POST /api/staff/valet-dispatch and updates valet status', async () => {
       const res = await fetch(`${staffBaseUrl}/api/staff/valet-dispatch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           ticketId: 'VALET-101',
           status: 'DELIVERED',
@@ -558,8 +595,8 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     });
   });
 
-  describe('SPOT 6 Hardening — Sister Apps (:4101 POS/KDS & :4102 Staff Mobile PWA)', () => {
-    it('6.1 removes pre-filled PIN 1234 in TouchPosTerminalScreen DOM, validates supervisor PIN via StaffIamAuthenticator, and enforces requireAuth on :4101 & :4102', async () => {
+  describe('SPOT 6 & 9 Hardening — Sister Apps (:4101 POS/KDS & :4102 Staff Mobile PWA)', () => {
+    it('6.1 removes pre-filled PIN in TouchPosTerminalScreen DOM, validates supervisor PIN via StaffIamAuthenticator, enforces unconditional auth & ABAC 403 on :4101 & :4102', async () => {
       const posHtml = await (await fetch(`${posBaseUrl}/pos`)).text();
       expect(posHtml).toContain('data-testid="pos-manager-pin-input"');
       expect(posHtml).not.toMatch(/data-testid="pos-manager-pin-input"[^>]*value="1234"/);
@@ -567,33 +604,72 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // Invalid PIN rejected (401)
       const badVoidRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           checkId: 'CHK-101',
           itemName: 'Kıymalı Narven Pidesi',
           deductedTry: '50.00',
+          managerActorId: 'ACTOR-POS-CAPTAIN-01',
           managerPin: '9999',
         }),
       });
       expect(badVoidRes.status).toBe(401);
 
-      // Authenticated supervisor PIN accepted via PBKDF2-SHA256 directory
+      // Authenticated registered supervisor PIN accepted via PBKDF2-SHA256 directory
       const goodVoidRes = await fetch(`${posBaseUrl}/api/pos/void-or-comp-item`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authJsonHeaders,
         body: JSON.stringify({
           checkId: 'CHK-101',
           itemName: 'Kıymalı Narven Pidesi',
           deductedTry: '50.00',
-          managerPin: '1234',
+          managerActorId: 'ACTOR-POS-CAPTAIN-01',
+          managerPin: TEST_STAFF_PINS['ACTOR-POS-CAPTAIN-01']!,
         }),
       });
       expect(goodVoidRes.status).toBe(200);
 
-      // Auth-enforced POS server (:4101)
+      // ABAC negative check on :4101 — HK attendant cannot settle POS check (403)
+      const hkCookie = mintSignedTestStaffSession(
+        {
+          actorId: 'ACTOR-HK-01',
+          roleCode: 'D07_HOUSEKEEPING_ATTENDANT',
+          allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+        },
+        sessionHmacSecret,
+      );
+      const hkPosForbidden = await fetch(`${posBaseUrl}/api/pos/settle-check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: hkCookie },
+        body: JSON.stringify({ checkId: 'CHK-101', settlementType: 'ROOM_CHARGE' }),
+      });
+      expect(hkPosForbidden.status).toBe(403);
+
+      // ABAC negative check on :4102 — Front-Desk Cashier cannot create CMMS defect ticket (403)
+      const cashierCookie = mintSignedTestStaffSession(
+        {
+          actorId: 'ACTOR-FO-CASHIER-01',
+          roleCode: 'FRONT_DESK_CASHIER',
+          allowedVknIds: ['9990001111', 'VKN-HOTEL-01'],
+        },
+        sessionHmacSecret,
+      );
+      const cashierStaffForbidden = await fetch(`${staffBaseUrl}/api/staff/create-cmms-ticket`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cashierCookie },
+        body: JSON.stringify({
+          unitId: 'UNIT-304',
+          roomNumber: 'Room 304',
+          defectCategory: 'HVAC_GEOTHERMAL',
+          description: 'Unauthorized role check',
+        }),
+      });
+      expect(cashierStaffForbidden.status).toBe(403);
+
+      // Auth-enforced POS server (:4101) — fail-closed even when requireAuth is omitted
       const authPosServer = createPosKdsTerminalServer({
         tenantId: 'auth-tenant',
-        requireAuth: true,
+        sessionHmacSecret,
       });
       await new Promise<void>((resolve) => authPosServer.listen(0, '127.0.0.1', () => resolve()));
       const authPosPort = (authPosServer.address() as AddressInfo).port;
@@ -601,15 +677,18 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         const unauthRes = await fetch(`http://127.0.0.1:${authPosPort}/api/pos/live-state`);
         expect(unauthRes.status).toBe(401);
 
-        const sessionCookie = mintSignedSessionToken({
-          actorId: 'ACTOR-POS-CAPTAIN-01',
-          roleCode: 'FB_OUTLET_CAPTAIN',
-          allowedVknIds: ['VKN_HOTEL_OPCO_01'],
-          stationId: 'POS-TERM-01',
-          issuedAtIso: new Date().toISOString(),
-          expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
-          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
-        });
+        const sessionCookie = mintSignedSessionToken(
+          {
+            actorId: 'ACTOR-POS-CAPTAIN-01',
+            roleCode: 'FB_OUTLET_CAPTAIN',
+            allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+            stationId: 'POS-TERM-01',
+            issuedAtIso: new Date().toISOString(),
+            expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+            authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+          },
+          sessionHmacSecret,
+        );
         const authedRes = await fetch(`http://127.0.0.1:${authPosPort}/api/pos/live-state`, {
           headers: { cookie: sessionCookie },
         });
@@ -623,7 +702,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       // Auth-enforced Staff PWA server (:4102)
       const authStaffServer = createStaffMobilePwaServer({
         tenantId: 'auth-tenant',
-        requireAuth: true,
+        sessionHmacSecret,
       });
       await new Promise<void>((resolve) => authStaffServer.listen(0, '127.0.0.1', () => resolve()));
       const authStaffPort = (authStaffServer.address() as AddressInfo).port;
@@ -631,15 +710,18 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         const unauthStaff = await fetch(`http://127.0.0.1:${authStaffPort}/api/staff/live-state`);
         expect(unauthStaff.status).toBe(401);
 
-        const sessionCookie = mintSignedSessionToken({
-          actorId: 'ACTOR-GM-PORTAL-01',
-          roleCode: 'GENERAL_MANAGER',
-          allowedVknIds: ['VKN_HOTEL_OPCO_01'],
-          stationId: 'STAFF-PWA-01',
-          issuedAtIso: new Date().toISOString(),
-          expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
-          authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
-        });
+        const sessionCookie = mintSignedSessionToken(
+          {
+            actorId: 'ACTOR-GM-PORTAL-01',
+            roleCode: 'GENERAL_MANAGER',
+            allowedVknIds: ['VKN_HOTEL_OPCO_01'],
+            stationId: 'STAFF-PWA-01',
+            issuedAtIso: new Date().toISOString(),
+            expiresAtIso: new Date(Date.now() + 3600_000).toISOString(),
+            authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+          },
+          sessionHmacSecret,
+        );
         const authedStaff = await fetch(`http://127.0.0.1:${authStaffPort}/api/staff/live-state`, {
           headers: { authorization: `Bearer ${sessionCookie}` },
         });
@@ -654,7 +736,13 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('6.2 wires POST /api/pos/settle-check via TouchPosTerminalController (TIP_LIABILITY separation, 250 TRY offline escrow cap, and BOM FEFO depletion)', async () => {
       await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'settle-tenant');
       resetLivePosKdsStore('settle-tenant');
-      const settleServer = createPosKdsTerminalServer({ tenantId: 'settle-tenant' });
+      const settleServer = createPosKdsTerminalServer({
+        tenantId: 'settle-tenant',
+        sessionHmacSecret,
+        escrowHmacSecret: TEST_ESCROW_HMAC_SECRET,
+        gmp3Host: '127.0.0.1',
+        gmp3Port,
+      });
       await new Promise<void>((resolve) => settleServer.listen(0, '127.0.0.1', () => resolve()));
       const port = (settleServer.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
@@ -663,7 +751,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 1. Open check with 1x Pide (250 TRY) and 1x Kuzu Incik (580 TRY) -> 830.00 TRY
         await fetch(`${base}/api/pos/open-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-620-TEST',
             items: [
@@ -690,7 +778,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 2. Tender mismatch (800 vs 830) must return 400 TENDER_BALANCE_ERROR
         const mismatchRes = await fetch(`${base}/api/pos/settle-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-620-TEST',
             tenders: [{ tenderType: 'CASH', amountTry: '800.00' }],
@@ -701,7 +789,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 3. Split tender + non-taxable TIP_LIABILITY (830 + 70 tip = 900 TRY) depletes BOM FEFO lots
         const okRes = await fetch(`${base}/api/pos/settle-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-620-TEST',
             settlementType: 'SETTLED_OKC_FISCAL',
@@ -734,7 +822,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 4. Offline wristband check > 250 TRY fails closed (422 EXCEEDS_OFFLINE_ESCROW_CAP)
         await fetch(`${base}/api/pos/open-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-OFFLINE-OVER',
             items: [
@@ -750,7 +838,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
           }),
         });
         const masterKey = createHash('sha256')
-          .update('PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026')
+          .update(TEST_ESCROW_HMAC_SECRET)
           .digest();
         const expiresAtIso = new Date(Date.now() + 3600_000).toISOString();
         const nonce = 'nonce-620';
@@ -759,7 +847,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
         const overCapRes = await fetch(`${base}/api/pos/settle-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-OFFLINE-OVER',
             tenderType: 'WRISTBAND',
@@ -789,7 +877,10 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     it('6.3 executes real mutations on /api/staff/offline-outbox-sync and creates P1 Legionella CMMS work order when hot-water loop < 50.0°C', async () => {
       await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'spot63-tenant');
       resetLiveStaffMobileStore('spot63-tenant');
-      const s = createStaffMobilePwaServer({ tenantId: 'spot63-tenant' });
+      const s = createStaffMobilePwaServer({
+        tenantId: 'spot63-tenant',
+        sessionHmacSecret,
+      });
       await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', () => resolve()));
       const port = (s.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}`;
@@ -798,7 +889,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 1. Offline outbox replay mutates store.roomTurnovers and store.minibarPostings
         const syncRes = await fetch(`${base}/api/staff/offline-outbox-sync`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             isOffline: true,
             drainOutbox: true,
@@ -839,7 +930,9 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         expect(syncJson.syncReport.syncedCount).toBe(2);
         expect(syncJson.syncReport.failedCount).toBe(0);
 
-        const stateAfterSync = (await (await fetch(`${base}/api/staff/live-state`)).json()) as {
+        const stateAfterSync = (await (
+          await fetch(`${base}/api/staff/live-state`, { headers: cookieHeader })
+        ).json()) as {
           roomTurnovers: Array<{ roomNumber: string; hkCondition: string }>;
           minibarPostings: Array<{ postingId: string; amountTryFormatted: string }>;
         };
@@ -854,7 +947,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         // 2. Geothermal hot water loop < 50.0°C creates emergency P1 Legionella CMMS work order
         const legRes = await fetch(`${base}/api/staff/pool-telemetry`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             loopId: 'LOOP-DHW-NORTH-01',
             poolName: 'North Villa Geothermal Hot Water Return',
@@ -877,7 +970,9 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         expect(legJson.compliant).toBe(false);
         expect(legJson.cmmsWorkOrder?.description).toContain('LEGIONELLA_THERMAL_SHOCK');
 
-        const stateAfterLeg = (await (await fetch(`${base}/api/staff/live-state`)).json()) as {
+        const stateAfterLeg = (await (
+          await fetch(`${base}/api/staff/live-state`, { headers: cookieHeader })
+        ).json()) as {
           cmmsWorkOrders: Array<{ workOrderId: string; description: string }>;
         };
         expect(
@@ -899,8 +994,16 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       resetLiveStaffMobileStore(durableTenant);
 
       // 1. Write POS & Staff mutations on Instance 1
-      const pos1 = createPosKdsTerminalServer({ tenantId: durableTenant });
-      const staff1 = createStaffMobilePwaServer({ tenantId: durableTenant });
+      const pos1 = createPosKdsTerminalServer({
+        tenantId: durableTenant,
+        sessionHmacSecret,
+        gmp3Host: '127.0.0.1',
+        gmp3Port,
+      });
+      const staff1 = createStaffMobilePwaServer({
+        tenantId: durableTenant,
+        sessionHmacSecret,
+      });
       await Promise.all([
         new Promise<void>((resolve) => pos1.listen(0, '127.0.0.1', () => resolve())),
         new Promise<void>((resolve) => staff1.listen(0, '127.0.0.1', () => resolve())),
@@ -911,7 +1014,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       try {
         const openRes = await fetch(`${pos1Url}/api/pos/open-check`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             checkId: 'CHK-DURABLE-777',
             tableCode: 'VIP Table 9',
@@ -923,7 +1026,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
         const hkRes = await fetch(`${staff1Url}/api/staff/hk-room-status`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authJsonHeaders,
           body: JSON.stringify({
             roomNumber: 'Room 304 (Deluxe Thermal)',
             hkCondition: 'INSPECTED',
@@ -944,8 +1047,16 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       resetLivePosKdsStore(durableTenant);
       resetLiveStaffMobileStore(durableTenant);
 
-      const pos2 = createPosKdsTerminalServer({ tenantId: durableTenant });
-      const staff2 = createStaffMobilePwaServer({ tenantId: durableTenant });
+      const pos2 = createPosKdsTerminalServer({
+        tenantId: durableTenant,
+        sessionHmacSecret,
+        gmp3Host: '127.0.0.1',
+        gmp3Port,
+      });
+      const staff2 = createStaffMobilePwaServer({
+        tenantId: durableTenant,
+        sessionHmacSecret,
+      });
       await Promise.all([
         new Promise<void>((resolve) => pos2.listen(0, '127.0.0.1', () => resolve())),
         new Promise<void>((resolve) => staff2.listen(0, '127.0.0.1', () => resolve())),
@@ -954,12 +1065,16 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       const staff2Url = `http://127.0.0.1:${(staff2.address() as AddressInfo).port}`;
 
       try {
-        const posState = (await (await fetch(`${pos2Url}/api/pos/live-state`)).json()) as {
+        const posState = (await (
+          await fetch(`${pos2Url}/api/pos/live-state`, { headers: cookieHeader })
+        ).json()) as {
           openChecks: Array<{ checkId: string; totalTryFormatted: string }>;
         };
         expect(posState.openChecks.some((c) => c.checkId === 'CHK-DURABLE-777')).toBe(true);
 
-        const staffState = (await (await fetch(`${staff2Url}/api/staff/live-state`)).json()) as {
+        const staffState = (await (
+          await fetch(`${staff2Url}/api/staff/live-state`, { headers: cookieHeader })
+        ).json()) as {
           roomTurnovers: Array<{ roomNumber: string; hkCondition: string }>;
           completedEffortCredits: number;
         };
@@ -977,8 +1092,18 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
       // 2. Unreachable PostgreSQL fails closed with 503 POSTGRES_PERSISTENCE_UNAVAILABLE (zero silent RAM fallback)
       const downDriver = new PostgresPoolSqlDriver({ host: '127.0.0.1', port: 59999 });
-      const posDown = createPosKdsTerminalServer({ tenantId: 'down-pos-tenant', pgDriver: downDriver });
-      const staffDown = createStaffMobilePwaServer({ tenantId: 'down-staff-tenant', pgDriver: downDriver });
+      const posDown = createPosKdsTerminalServer({
+        tenantId: 'down-pos-tenant',
+        pgDriver: downDriver,
+        sessionHmacSecret,
+        gmp3Host: '127.0.0.1',
+        gmp3Port,
+      });
+      const staffDown = createStaffMobilePwaServer({
+        tenantId: 'down-staff-tenant',
+        pgDriver: downDriver,
+        sessionHmacSecret,
+      });
       await Promise.all([
         new Promise<void>((resolve) => posDown.listen(0, '127.0.0.1', () => resolve())),
         new Promise<void>((resolve) => staffDown.listen(0, '127.0.0.1', () => resolve())),
@@ -988,7 +1113,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
           `http://127.0.0.1:${(posDown.address() as AddressInfo).port}/api/pos/open-check`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authJsonHeaders,
             body: JSON.stringify({ checkId: 'CHK-FAIL-503', itemName: 'Test', unitPriceTry: '100.00' }),
           },
         );
@@ -1001,7 +1126,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
           `http://127.0.0.1:${(staffDown.address() as AddressInfo).port}/api/staff/hk-room-status`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authJsonHeaders,
             body: JSON.stringify({ roomNumber: '101', hkCondition: 'INSPECTED' }),
           },
         );

@@ -384,6 +384,14 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
         };
         fs.writeFileSync(jsonPath, JSON.stringify(payload), 'utf8');
 
+        const missingRun = runElektraCutoverCli([]);
+        expect(missingRun.exitCode).toBe(2);
+        expect(missingRun.summary['error']).toBe('MISSING_CUTOVER_INPUT_FILE');
+
+        const demoRun = runElektraCutoverCli(['--demo-fixtures']);
+        expect(demoRun.exitCode).toBe(0);
+        expect(demoRun.summary['inputSource']).toBe('DEMO_FIXTURES');
+
         const okRun = runElektraCutoverCli([`--input=${jsonPath}`]);
         expect(okRun.exitCode).toBe(0);
         expect(okRun.summary['inputSource']).toBe(jsonPath);

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { ensureTestAuthEnvironment } from '@panoptesh/kernel/testing';
 import {
   h,
   Fragment,
@@ -344,6 +345,7 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     });
 
     it('executes express check-in workflow through ExpressCheckInScreenController', async () => {
+      ensureTestAuthEnvironment();
       const controller = new ExpressCheckInScreenController();
 
       const actor: ActorContext = {

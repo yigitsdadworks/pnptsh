@@ -12,6 +12,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      '@panoptesh/kernel/testing': path.resolve(__dirname, '../../packages/kernel/src/testing/test-auth-helpers.ts'),
       '@panoptesh/kernel': path.resolve(__dirname, '../../packages/kernel/src/index.ts'),
       '@panoptesh/contracts': path.resolve(__dirname, '../../packages/contracts/src/index.ts'),
       '@panoptesh/db': path.resolve(__dirname, '../../packages/db/src/index.ts'),

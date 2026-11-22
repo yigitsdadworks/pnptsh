@@ -1,10 +1,6 @@
 import { Decimal, toDecimal } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
-import {
-  MALI_MUHUR_RSA_PRIVATE_KEY_PEM,
-  MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
-  validateTcknChecksum,
-} from './index.js';
+import { validateTcknChecksum } from './index.js';
 
 // =============================================================================
 // Part A: Ministry of Transport U-ETDS Shuttle & Transfer Manifest Engine (GX-07)
@@ -534,7 +530,7 @@ export class HttpUetdsAndIysClient {
     this.iysBaseUrl = (config.iysBaseUrl ?? 'https://api.iys.org.tr').replace(/\/+$/, '');
     this.iysCode = config.iysCode ?? '990001';
     this.brandCode = config.brandCode ?? '880001';
-    this.bearerToken = config.bearerToken ?? 'IYS_DEFAULT_BEARER_TOKEN';
+    this.bearerToken = config.bearerToken ?? process.env['PANOPTESH_IYS_BEARER_TOKEN'] ?? '';
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }
 
@@ -608,6 +604,8 @@ ${innerXml}
 export interface KamuSmTsaClientConfig {
   readonly tsaEndpointUrl?: string | undefined;
   readonly tsaSecretKey?: string | undefined;
+  readonly trustedTsaRootCertPem?: string | undefined;
+  readonly expectedTsaSubjectCn?: string | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }
 
@@ -618,7 +616,7 @@ export interface Rfc3161TimestampResult {
   readonly rfc3161TokenBase64: string;
   readonly tsaSerial: string;
   readonly timestampedAtIso: string;
-  readonly wireDispatched: boolean;
+  readonly wireDispatched: true;
 }
 
 /**
@@ -698,29 +696,12 @@ export class KamuSmTsaError extends Error {
   }
 }
 
-function wrapDerTag(tag: number, body: Buffer): Buffer {
-  return Buffer.concat([Buffer.from([tag]), encodeDerLength(body.length), body]);
-}
-
-function wrapDerSet(body: Buffer): Buffer {
-  return wrapDerTag(0x31, body);
-}
-
-function wrapDerExplicitContext0(body: Buffer): Buffer {
-  return wrapDerTag(0xa0, body);
-}
-
-const OID_SHA256_BYTES = Buffer.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]);
-const OID_SHA256_WITH_RSA_BYTES = Buffer.from([
-  0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b,
-]);
 const OID_CMS_SIGNED_DATA_BYTES = Buffer.from([
   0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02,
 ]);
 const OID_TST_INFO_BYTES = Buffer.from([
   0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04,
 ]);
-const OID_TSA_POLICY_BYTES = Buffer.from([0x06, 0x05, 0x2b, 0x06, 0x01, 0x04, 0x01]);
 
 function readDerElementAt(
   buf: Buffer,
@@ -772,116 +753,18 @@ export function extractSha256DigestFromTimeStampReqDer(tsqDer: Buffer): Buffer |
 }
 
 /**
- * Encodes an RFC 3161 `TimeStampResp` wrapping CMS `ContentInfo` (`1.2.840.113549.1.7.2` `SignedData`),
- * encapsulated `id-ct-TSTInfo` (`1.2.840.113549.1.9.16.1.4`) with `messageImprint`, and RSA-2048 `SignerInfo`.
- */
-export function buildRfc3161TimeStampRespCmsDer(params: {
-  readonly sha256HashHex: string;
-  readonly genTime?: Date | undefined;
-  readonly serialBytes?: Buffer | undefined;
-}): Buffer {
-  const cleanedHex = params.sha256HashHex.trim();
-  const digestBuffer = /^[0-9a-fA-F]{64}$/.test(cleanedHex)
-    ? Buffer.from(cleanedHex, 'hex')
-    : crypto.createHash('sha256').update(cleanedHex, 'utf8').digest();
-
-  const sha256AlgIdDer = wrapDerSequence(Buffer.concat([OID_SHA256_BYTES, Buffer.from([0x05, 0x00])]));
-  const sha256WithRsaAlgIdDer = wrapDerSequence(
-    Buffer.concat([OID_SHA256_WITH_RSA_BYTES, Buffer.from([0x05, 0x00])]),
-  );
-  const messageImprintDer = wrapDerSequence(
-    Buffer.concat([sha256AlgIdDer, wrapDerOctetString(digestBuffer)]),
-  );
-
-  const rawSerial =
-    params.serialBytes && params.serialBytes.length > 0
-      ? params.serialBytes
-      : digestBuffer.subarray(0, 8);
-  const serialPositive =
-    (rawSerial[0]! & 0x80) !== 0 ? Buffer.concat([Buffer.from([0x00]), rawSerial]) : rawSerial;
-  const serialDer = wrapDerTag(0x02, serialPositive);
-
-  const genDate = params.genTime ?? new Date();
-  const genTimeStr =
-    genDate.getUTCFullYear().toString().padStart(4, '0') +
-    String(genDate.getUTCMonth() + 1).padStart(2, '0') +
-    String(genDate.getUTCDate()).padStart(2, '0') +
-    String(genDate.getUTCHours()).padStart(2, '0') +
-    String(genDate.getUTCMinutes()).padStart(2, '0') +
-    String(genDate.getUTCSeconds()).padStart(2, '0') +
-    'Z';
-  const genTimeDer = wrapDerTag(0x18, Buffer.from(genTimeStr, 'ascii'));
-
-  // TSTInfo ::= SEQUENCE { version INTEGER 1, policy TSAPolicyId, messageImprint, serialNumber, genTime }
-  const tstInfoDer = wrapDerSequence(
-    Buffer.concat([
-      Buffer.from([0x02, 0x01, 0x01]),
-      OID_TSA_POLICY_BYTES,
-      messageImprintDer,
-      serialDer,
-      genTimeDer,
-    ]),
-  );
-
-  // RSA-2048 SHA-256 signature directly over DER-encoded TSTInfo content
-  const rsaSignature = crypto.sign('sha256', tstInfoDer, MALI_MUHUR_RSA_PRIVATE_KEY_PEM);
-
-  const encapContentInfoDer = wrapDerSequence(
-    Buffer.concat([OID_TST_INFO_BYTES, wrapDerExplicitContext0(wrapDerOctetString(tstInfoDer))]),
-  );
-
-  // IssuerAndSerialNumber minimal DER placeholder for SignerIdentifier
-  const issuerNameDer = wrapDerSequence(
-    wrapDerSet(
-      wrapDerSequence(
-        Buffer.concat([
-          Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]),
-          wrapDerTag(0x0c, Buffer.from('TUBITAK KamuSM TSA 2026', 'utf8')),
-        ]),
-      ),
-    ),
-  );
-  const issuerAndSerialDer = wrapDerSequence(Buffer.concat([issuerNameDer, serialDer]));
-
-  const signerInfoDer = wrapDerSequence(
-    Buffer.concat([
-      Buffer.from([0x02, 0x01, 0x01]), // CMS SignerInfo v1
-      issuerAndSerialDer,
-      sha256AlgIdDer,
-      sha256WithRsaAlgIdDer,
-      wrapDerOctetString(rsaSignature),
-    ]),
-  );
-
-  const signedDataDer = wrapDerSequence(
-    Buffer.concat([
-      Buffer.from([0x02, 0x01, 0x03]), // SignedData version 3 for id-ct-TSTInfo encapContent
-      wrapDerSet(sha256AlgIdDer),
-      encapContentInfoDer,
-      wrapDerSet(signerInfoDer),
-    ]),
-  );
-
-  const contentInfoDer = wrapDerSequence(
-    Buffer.concat([OID_CMS_SIGNED_DATA_BYTES, wrapDerExplicitContext0(signedDataDer)]),
-  );
-
-  const statusGrantedDer = Buffer.from([0x30, 0x03, 0x02, 0x01, 0x00]);
-  return wrapDerSequence(Buffer.concat([statusGrantedDer, contentInfoDer]));
-}
-
-/**
- * Cryptographically verifies an RFC 3161 `TimeStampResp` ASN.1 DER token produced by `KamuSmTsaClient`
- * or an RFC 3161 TSA server:
+ * Cryptographically verifies an RFC 3161 `TimeStampResp` ASN.1 DER token produced by an RFC 3161 TSA server:
  * - Validates `TimeStampResp.status = 0 (granted)`
  * - Validates CMS `ContentInfo` (`1.2.840.113549.1.7.2` `SignedData`) wrapping `id-ct-TSTInfo` (`1.2.840.113549.1.9.16.1.4`)
  * - Validates `TSTInfo.messageImprint` SHA-256 digest matches `expectedSha256Hex`
- * - Validates RSA-2048 (`RSA-SHA256`) `SignerInfo` signature over extracted `TSTInfo` DER bytes
+ * - Validates embedded X.509 certificate chain against `trustedCertOrPubKeyPem` / `PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM`
+ *   (rejecting self-signed or CN-mismatched certificates) and verifies the `RSA-SHA256` signature over `TSTInfo`.
  */
 export function verifyRfc3161TimestampTokenDer(
   tokenBase64: string,
   expectedSha256Hex: string,
-  publicKeyPem?: string,
+  trustedCertOrPubKeyPem?: string,
+  options?: { readonly expectedTsaSubjectCn?: string | undefined },
 ): boolean {
   try {
     const cleanedHex = expectedSha256Hex.trim();
@@ -979,11 +862,29 @@ export function verifyRfc3161TimestampTokenDer(
       return false;
     }
 
-    // Walk remaining optional [0]/[1] sets until signerInfos SET (0x31)
+    // Walk optional [0] certificates SET and [1] crls until signerInfos SET (0x31)
+    const embeddedCerts: crypto.X509Certificate[] = [];
+    let signerInfoSigBytes: Buffer | null = null;
+
     while (sdCursor < sdEnd) {
       const nextEl = readDerElementAt(der, sdCursor);
       if (!nextEl) return false;
-      if (nextEl.tag === 0x31) {
+      if (nextEl.tag === 0xa0) {
+        let certCursor = sdCursor + nextEl.headerLen;
+        const certEnd = sdCursor + nextEl.totalLen;
+        while (certCursor < certEnd) {
+          const certEl = readDerElementAt(der, certCursor);
+          if (!certEl || certEl.tag !== 0x30) break;
+          try {
+            embeddedCerts.push(
+              new crypto.X509Certificate(der.subarray(certCursor, certCursor + certEl.totalLen)),
+            );
+          } catch {
+            return false;
+          }
+          certCursor += certEl.totalLen;
+        }
+      } else if (nextEl.tag === 0x31) {
         const signerInfoStart = sdCursor + nextEl.headerLen;
         const signerInfoEl = readDerElementAt(der, signerInfoStart);
         if (!signerInfoEl || signerInfoEl.tag !== 0x30) return false;
@@ -1001,17 +902,68 @@ export function verifyRfc3161TimestampTokenDer(
           }
           siCursor += fieldEl.totalLen;
         }
-        if (!lastOctetBytes || lastOctetBytes.length === 0) return false;
-        return crypto.verify(
-          'sha256',
-          tstInfoDer,
-          publicKeyPem ?? MALI_MUHUR_RSA_PUBLIC_KEY_PEM,
-          lastOctetBytes,
-        );
+        signerInfoSigBytes = lastOctetBytes;
+        break;
       }
       sdCursor += nextEl.totalLen;
     }
-    return false;
+
+    if (!signerInfoSigBytes || signerInfoSigBytes.length === 0) {
+      return false;
+    }
+
+    const trustedPem =
+      trustedCertOrPubKeyPem?.trim() ||
+      process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM']?.trim() ||
+      undefined;
+
+    let verifyKey: crypto.KeyObject | string | undefined;
+
+    if (embeddedCerts.length > 0) {
+      const leafCert = embeddedCerts[0]!;
+      if (options?.expectedTsaSubjectCn && !leafCert.subject.includes(options.expectedTsaSubjectCn)) {
+        return false;
+      }
+
+      if (trustedPem) {
+        if (trustedPem.includes('BEGIN CERTIFICATE')) {
+          const trustedRoot = new crypto.X509Certificate(trustedPem);
+          const sameCert = leafCert.raw.equals(trustedRoot.raw);
+          if (!sameCert) {
+            if (!leafCert.checkIssued(trustedRoot) || !leafCert.verify(trustedRoot.publicKey)) {
+              return false;
+            }
+          }
+        } else {
+          const trustedPubDer = crypto.createPublicKey(trustedPem).export({ type: 'spki', format: 'der' });
+          const leafPubDer = leafCert.publicKey.export({ type: 'spki', format: 'der' });
+          if (!trustedPubDer.equals(leafPubDer)) {
+            return false;
+          }
+        }
+      } else if (process.env['NODE_ENV'] === 'production') {
+        // Production MUST pin trusted KamuSM root/signing certificate
+        return false;
+      }
+
+      verifyKey = leafCert.publicKey;
+    } else if (trustedPem) {
+      if (trustedPem.includes('BEGIN CERTIFICATE')) {
+        const cert = new crypto.X509Certificate(trustedPem);
+        if (options?.expectedTsaSubjectCn && !cert.subject.includes(options.expectedTsaSubjectCn)) {
+          return false;
+        }
+        verifyKey = cert.publicKey;
+      } else {
+        verifyKey = trustedPem;
+      }
+    }
+
+    if (!verifyKey) {
+      return false;
+    }
+
+    return crypto.verify('sha256', tstInfoDer, verifyKey, signerInfoSigBytes);
   } catch {
     return false;
   }
@@ -1023,13 +975,19 @@ export function verifyRfc3161TimestampTokenDer(
 export class KamuSmTsaClient {
   private readonly tsaEndpointUrl: string;
   public readonly tsaSecretKey: string;
+  private readonly trustedTsaRootCertPem: string | undefined;
+  private readonly expectedTsaSubjectCn: string | undefined;
   private readonly fetchFn: typeof fetch | undefined;
-  private readonly hasCustomFetch: boolean;
 
   constructor(config: KamuSmTsaClientConfig = {}) {
-    this.tsaEndpointUrl = config.tsaEndpointUrl ?? 'http://zd.kamusm.gov.tr/tsa';
-    this.tsaSecretKey = config.tsaSecretKey ?? 'KAMUSM_RFC3161_DEFAULT_HSM_KEY_2026';
-    this.hasCustomFetch = typeof config.fetchImpl === 'function';
+    this.tsaEndpointUrl =
+      config.tsaEndpointUrl ??
+      process.env['PANOPTESH_KAMUSM_TSA_URL'] ??
+      'http://zd.kamusm.gov.tr/tsa';
+    this.tsaSecretKey = config.tsaSecretKey ?? process.env['PANOPTESH_KAMUSM_TSA_KEY'] ?? '';
+    this.trustedTsaRootCertPem =
+      config.trustedTsaRootCertPem ?? process.env['PANOPTESH_KAMUSM_TSA_ROOT_CERT_PEM'];
+    this.expectedTsaSubjectCn = config.expectedTsaSubjectCn;
     this.fetchFn =
       config.fetchImpl ??
       (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined);
@@ -1041,72 +999,59 @@ export class KamuSmTsaClient {
     const tsqDerBuffer = encodeRfc3161TimeStampReqDer(record.chainedHash);
     const tsqDerHex = tsqDerBuffer.toString('hex');
 
-    const localTokenBase64 = buildRfc3161TimeStampRespCmsDer({
-      sha256HashHex: record.chainedHash,
-      genTime: record.timestampUtc,
-    }).toString('base64');
+    if (!this.fetchFn) {
+      throw new KamuSmTsaError(
+        'TSA_TRANSPORT_MISSING',
+        'HTTP fetch transport required for RFC 3161 TSA submission.',
+      );
+    }
 
-    if (this.fetchFn) {
-      try {
-        const response = await this.fetchFn(this.tsaEndpointUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/timestamp-query',
-          },
-          body: new Uint8Array(tsqDerBuffer),
-        });
+    const response = await this.fetchFn(this.tsaEndpointUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/timestamp-query',
+      },
+      body: new Uint8Array(tsqDerBuffer),
+    });
 
-        if (!response.ok) {
-          throw new KamuSmTsaError(
-            'TSA_HTTP_ERROR',
-            `KamuSM TSA HTTP ${response.status} on ${this.tsaEndpointUrl}`,
-          );
-        }
+    if (!response.ok) {
+      throw new KamuSmTsaError(
+        'TSA_HTTP_ERROR',
+        `KamuSM TSA HTTP ${response.status} on ${this.tsaEndpointUrl}`,
+      );
+    }
 
-        const rawRespBuffer = Buffer.from(await response.arrayBuffer());
-        if (rawRespBuffer.length === 0) {
-          throw new KamuSmTsaError(
-            'EMPTY_TSA_RESPONSE',
-            `KamuSM TSA endpoint ${this.tsaEndpointUrl} returned 0 bytes (empty RFC 3161 response forbidden).`,
-          );
-        }
+    const rawRespBuffer = Buffer.from(await response.arrayBuffer());
+    if (rawRespBuffer.length === 0) {
+      throw new KamuSmTsaError(
+        'EMPTY_TSA_RESPONSE',
+        `KamuSM TSA endpoint ${this.tsaEndpointUrl} returned 0 bytes (empty RFC 3161 response forbidden).`,
+      );
+    }
 
-        const candidateBase64 = rawRespBuffer.toString('base64');
-        if (!verifyRfc3161TimestampTokenDer(candidateBase64, record.chainedHash)) {
-          throw new KamuSmTsaError(
-            'INVALID_TSA_RESPONSE',
-            `KamuSM TSA response from ${this.tsaEndpointUrl} failed CMS SignedData / TSTInfo DER verification.`,
-          );
-        }
-
-        return {
-          logId: record.logId,
-          chainedHash: record.chainedHash,
-          tsqDerHex,
-          rfc3161TokenBase64: candidateBase64,
-          tsaSerial,
-          timestampedAtIso,
-          wireDispatched: true,
-        };
-      } catch (err) {
-        if (
-          err instanceof KamuSmTsaError ||
-          this.hasCustomFetch ||
-          this.tsaEndpointUrl !== 'http://zd.kamusm.gov.tr/tsa'
-        ) {
-          throw err;
-        }
-      }
+    const candidateBase64 = rawRespBuffer.toString('base64');
+    if (
+      !verifyRfc3161TimestampTokenDer(
+        candidateBase64,
+        record.chainedHash,
+        this.trustedTsaRootCertPem,
+        { expectedTsaSubjectCn: this.expectedTsaSubjectCn },
+      )
+    ) {
+      throw new KamuSmTsaError(
+        'INVALID_TSA_RESPONSE',
+        `KamuSM TSA response from ${this.tsaEndpointUrl} failed CMS SignedData / TSTInfo / X.509 trust verification.`,
+      );
     }
 
     return {
       logId: record.logId,
       chainedHash: record.chainedHash,
       tsqDerHex,
-      rfc3161TokenBase64: localTokenBase64,
+      rfc3161TokenBase64: candidateBase64,
       tsaSerial,
       timestampedAtIso,
-      wireDispatched: false,
+      wireDispatched: true,
     };
   }
 }

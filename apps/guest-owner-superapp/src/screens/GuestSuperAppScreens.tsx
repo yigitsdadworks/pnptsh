@@ -34,6 +34,7 @@ export interface GuestBathSlotOption {
 }
 
 export interface GuestFolioChargeItem {
+  readonly reservationId?: string | undefined;
   readonly date: string;
   readonly outlet: string;
   readonly description: string;
@@ -215,6 +216,7 @@ export interface LiveAssemblyBallotRecord {
 
 export interface LiveThermalBathBookingRecord {
   readonly bookingId: string;
+  readonly reservationId?: string | undefined;
   readonly bathSuiteId: string;
   readonly suiteName: string;
   readonly slotWindow: string;

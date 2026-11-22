@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import crypto from 'node:crypto';
 import { Money } from '@panoptesh/kernel';
 import {
   buildMonotonicAriDeltaPush,
@@ -8,17 +9,43 @@ import {
   isolateVccToPciVault,
   detokenizeVccForAuthorizedCharge,
   validateLuhnChecksum,
-  vccVaultStorage,
-  VAULT_MASTER_KEK,
+  resolveOtaVaultMasterKek,
+  OtaVccVaultManager,
+  HttpPciVaultOtaVccClient,
+  PgOtaWebhookIdempotencyRepository,
+  BookingComOtaAdapter,
+  ExpediaEqcAdapter,
+  OtaChannelPollingCoordinator,
+  type OtaVccStorageStore,
+  type VccTokenRecord,
   evaluateVccChargeWindow,
   isCutoverNightWindow,
   InFlightHoldQueueManager,
   processInboundOtaReservationWebhook,
+  processInboundOtaReservationWebhookAsync,
   HttpSanTsgTourVisioAndOtaClient,
   OtaChannelCode,
 } from '../index.js';
 
 describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operator Connector', () => {
+  let prevKek: string | undefined;
+  const testVaultMap = new Map<string, VccTokenRecord>();
+  const testStore: OtaVccStorageStore = {
+    put: (rec) => {
+      testVaultMap.set(rec.vccToken, rec);
+    },
+    get: (token) => testVaultMap.get(token),
+  };
+
+  beforeAll(() => {
+    prevKek = process.env['PANOPTES_PCI_VAULT_KEK'];
+    process.env['PANOPTES_PCI_VAULT_KEK'] = `test-ota-vcc-kek-${crypto.randomBytes(16).toString('hex')}`;
+  });
+
+  afterAll(() => {
+    if (prevKek === undefined) delete process.env['PANOPTES_PCI_VAULT_KEK'];
+    else process.env['PANOPTES_PCI_VAULT_KEK'] = prevKek;
+  });
   // ===========================================================================
   // 1. Monotonic ARI Delta Push & Out-of-Order Webhook Rejection
   // ===========================================================================
@@ -218,13 +245,13 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       expect(evalValid.status).toBe('VCC_CHARGEABLE');
     });
 
-    it('creates an AES-256-GCM envelope on VccTokenRecord, stores in vccVaultStorage, and never leaks raw PAN or unsalted SHA-256', () => {
+    it('creates an AES-256-GCM envelope on VccTokenRecord, stores via OtaVccStorageStore, and never leaks raw PAN or unsalted SHA-256', () => {
       const rawPan = '4532998877665544';
       const actDate = new Date('2026-11-12T00:00:00Z');
       const expDate = new Date('2026-11-20T23:59:59Z');
       const authMoney = Money.from('25000.00', 'TRY');
 
-      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney, testStore);
 
       // Verify envelope exists
       expect(vcc.encryptedVaultEnvelope).toBeDefined();
@@ -239,8 +266,8 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
 
       // Token record does not leak raw PAN
       expect(JSON.stringify(vcc)).not.toContain(rawPan);
-      // Token is present in internal vault storage
-      expect(vccVaultStorage.has(vcc.vccToken)).toBe(true);
+      // Token is present in injected vault storage adapter
+      expect(testVaultMap.has(vcc.vccToken)).toBe(true);
     });
 
     it('detokenizes VCC and decrypts exact PAN inside activation window when charge <= authorized limit', () => {
@@ -249,13 +276,13 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       const expDate = new Date('2026-11-25T23:59:59Z');
       const authMoney = Money.from('10000.00', 'TRY');
 
-      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney, testStore);
 
       // Charge on Nov 15 for 8000.00 TRY (within window and <= 10000.00)
       const chargeDate = new Date('2026-11-15T12:00:00Z');
       const chargeMoney = Money.from('8000.00', 'TRY');
 
-      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, chargeDate, chargeMoney);
+      const result = detokenizeVccForAuthorizedCharge(vcc, chargeDate, chargeMoney);
       expect(result.allowed).toBe(true);
       expect(result.decryptedPan).toBe(rawPan);
     });
@@ -266,11 +293,11 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       const expDate = new Date('2026-11-25T23:59:59Z');
       const authMoney = Money.from('10000.00', 'TRY');
 
-      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney, testStore);
 
       // Attempt charge on Nov 12 (pre-activation)
       const earlyChargeDate = new Date('2026-11-12T12:00:00Z');
-      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, earlyChargeDate, authMoney);
+      const result = detokenizeVccForAuthorizedCharge(vcc, earlyChargeDate, authMoney);
 
       expect(result.allowed).toBe(false);
       expect(result.decryptedPan).toBeUndefined();
@@ -283,11 +310,11 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       const expDate = new Date('2026-11-10T23:59:59Z');
       const authMoney = Money.from('10000.00', 'TRY');
 
-      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney, testStore);
 
       // Attempt charge on Nov 15 (expired)
       const lateChargeDate = new Date('2026-11-15T12:00:00Z');
-      const result = detokenizeVccForAuthorizedCharge(vcc.vccToken, lateChargeDate, authMoney);
+      const result = detokenizeVccForAuthorizedCharge(vcc, lateChargeDate, authMoney);
 
       expect(result.allowed).toBe(false);
       expect(result.decryptedPan).toBeUndefined();
@@ -300,18 +327,18 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
       const expDate = new Date('2026-11-30T23:59:59Z');
       const authMoney = Money.from('5000.00', 'TRY');
 
-      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney);
+      const vcc = isolateVccToPciVault(rawPan, actDate, expDate, authMoney, testStore);
 
       // Exceeds amount: 5000.01 TRY
       const validDate = new Date('2026-11-15T12:00:00Z');
       const excessMoney = Money.from('5000.01', 'TRY');
-      const resExcess = detokenizeVccForAuthorizedCharge(vcc.vccToken, validDate, excessMoney);
+      const resExcess = detokenizeVccForAuthorizedCharge(vcc, validDate, excessMoney);
       expect(resExcess.allowed).toBe(false);
       expect(resExcess.reason).toContain('exceeds authorized amount');
 
       // Currency mismatch: 5000.00 EUR
       const mismatchCurrency = Money.from('5000.00', 'EUR');
-      const resMismatch = detokenizeVccForAuthorizedCharge(vcc.vccToken, validDate, mismatchCurrency);
+      const resMismatch = detokenizeVccForAuthorizedCharge(vcc, validDate, mismatchCurrency);
       expect(resMismatch.allowed).toBe(false);
       expect(resMismatch.reason).toContain('Currency mismatch');
     });
@@ -450,26 +477,160 @@ describe('@panoptesh/connector-ota-santsg: Channel Manager & SAN TSG Tour Operat
   });
 
   // ===========================================================================
-  // 7. HttpSanTsgTourVisioAndOtaClient & Deterministic VAULT_MASTER_KEK
+  // 7. Fail-Closed KEK, DB Idempotency, Booking/Expedia Adapters & Wire Clients
   // ===========================================================================
-  describe('7. HttpSanTsgTourVisioAndOtaClient & Deterministic KEK', () => {
-    it('derives deterministic 32-byte VAULT_MASTER_KEK via scryptSync and supports round-trip VCC decryption', () => {
-      expect(VAULT_MASTER_KEK).toBeInstanceOf(Buffer);
-      expect(VAULT_MASTER_KEK.byteLength).toBe(32);
+  describe('7. Fail-Closed KEK, Persistent Stores & Multi-Channel Adapters', () => {
+    it('derives 32-byte KEK from PANOPTES_PCI_VAULT_KEK, supports round-trip decryption, and fails closed when KEK missing', () => {
+      const derived = resolveOtaVaultMasterKek();
+      expect(derived).toBeInstanceOf(Buffer);
+      expect(derived.byteLength).toBe(32);
 
       const vcc = isolateVccToPciVault(
         '4532111122223333',
         new Date('2026-11-10T00:00:00Z'),
         new Date('2026-11-25T23:59:59Z'),
         Money.from('12500.00', 'TRY'),
+        testStore,
       );
       const detok = detokenizeVccForAuthorizedCharge(
-        vcc.vccToken,
+        vcc,
         new Date('2026-11-16T12:00:00Z'),
         Money.from('12500.00', 'TRY'),
       );
       expect(detok.allowed).toBe(true);
       expect(detok.decryptedPan).toBe('4532111122223333');
+
+      const saved = process.env['PANOPTES_PCI_VAULT_KEK'];
+      delete process.env['PANOPTES_PCI_VAULT_KEK'];
+      try {
+        expect(() => resolveOtaVaultMasterKek()).toThrow('OTA_PCI_VAULT_KEK_NOT_CONFIGURED');
+        expect(() => new OtaVccVaultManager({ store: testStore })).toThrow(
+          'OTA_PCI_VAULT_KEK_NOT_CONFIGURED',
+        );
+      } finally {
+        if (saved !== undefined) process.env['PANOPTES_PCI_VAULT_KEK'] = saved;
+      }
+    });
+
+    it('persists webhook idempotency via ON CONFLICT DO NOTHING, delegates to HttpPciVaultOtaVccClient, and coordinates Booking/Expedia ARI + polling', async () => {
+      const queries: string[] = [];
+      const seenKeys = new Set<string>();
+      const sqlDriver = {
+        withTenantTransaction: async <T>(
+          _tenantId: string,
+          fn: (c: { query: <R>(sql: string, params?: unknown[]) => Promise<{ rows: R[] }> }) => Promise<T>,
+        ) =>
+          fn({
+            query: async <R>(sql: string, params?: unknown[]) => {
+              queries.push(sql);
+              if (sql.includes('INSERT INTO public.external_ingest_source_config')) {
+                const k = String(params?.[1] ?? '');
+                if (seenKeys.has(k)) return { rows: [] as R[] };
+                seenKeys.add(k);
+                return { rows: [{ source_key: k }] as unknown as R[] };
+              }
+              return { rows: [{ mapping_id: 'map-1' }] as unknown as R[] };
+            },
+          }),
+      };
+
+      const idemRepo = new PgOtaWebhookIdempotencyRepository(
+        sqlDriver,
+        '00000000-0000-4000-8000-000000000001',
+      );
+      const webhookPayload = {
+        channelCode: 'BOOKING_COM' as const,
+        channelReservationId: 'BKG-PERSIST-01',
+        action: 'BOOKING_NEW' as const,
+        checkInDate: new Date('2026-11-20'),
+        checkOutDate: new Date('2026-11-24'),
+        roomTypeCode: 'STD_ROOM',
+        leadGuestName: 'Ece Demir',
+        adultGuestCount: 2,
+        childGuests: [],
+        totalGrossMoney: Money.from('14000.00', 'TRY'),
+        webhookReceivedAt: new Date('2026-11-12T10:00:00Z'),
+      };
+
+      const first = await processInboundOtaReservationWebhookAsync(webhookPayload, idemRepo);
+      const replay = await processInboundOtaReservationWebhookAsync(webhookPayload, idemRepo);
+      expect(first.isDuplicateReplay).toBe(false);
+      expect(replay.isDuplicateReplay).toBe(true);
+      expect(queries.some((q) => q.includes('ON CONFLICT (tenant_id, source_key) DO NOTHING'))).toBe(true);
+
+      const booking = new BookingComOtaAdapter();
+      const expedia = new ExpediaEqcAdapter();
+      const mockAdapterFetch = vi.fn(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/api/pci/tokenize')) {
+          return new Response(
+            JSON.stringify({ token: 'tok_vcc_remote_1234', cardBrand: 'VISA', last4Digits: '1234' }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ status: 'OK', reservations: [] }), { status: 200 });
+      }) as unknown as typeof fetch;
+
+      const pciClient = new HttpPciVaultOtaVccClient({
+        vaultBaseUrl: 'https://pci-vault.local',
+        serviceAuthToken: 'TEST_SVC_TOKEN',
+        fetchImpl: mockAdapterFetch,
+      });
+      const remoteTok = await pciClient.tokenizeVccInVault({
+        rawCardNumber: '4532111122221234',
+        vccActivationDate: new Date('2026-11-20'),
+        vccExpirationDate: new Date('2026-11-30'),
+        authorizedChargeMoney: Money.from('9000.00', 'TRY'),
+      });
+      expect(remoteTok.vccToken).toBe('tok_vcc_remote_1234');
+
+      const bRes = await booking.pushAvailabilityAndRateBxml({
+        baseUrl: 'https://supply-xml.booking.com',
+        hotelId: '100200',
+        roomId: 'RM1',
+        ratePlanId: 'RP1',
+        stayDate: '2026-11-20',
+        roomsToSell: 8,
+        singlePriceTry: '4000.00',
+        doublePriceTry: '4800.00',
+        username: 'buser',
+        password: 'bpw',
+        fetchImpl: mockAdapterFetch,
+      });
+      expect(bRes.ok).toBe(true);
+
+      const eRes = await expedia.pushAvailAndRatesJson({
+        baseUrl: 'https://services.expediapartnercentral.com',
+        propertyId: '99881',
+        roomTypeId: 'DLX',
+        ratePlanId: 'BAR',
+        stayDate: '2026-11-20',
+        totalInventoryAvailable: 6,
+        baseRateTry: '5200.00',
+        bearerToken: 'expedia_tok',
+        fetchImpl: mockAdapterFetch,
+      });
+      expect(eRes.ok).toBe(true);
+
+      const coord = new OtaChannelPollingCoordinator(
+        sqlDriver,
+        '00000000-0000-4000-8000-000000000001',
+      );
+      const persistSummary = await coord.persistPolledRatesAndAllotments([
+        {
+          channelCode: 'EXPEDIA',
+          stayDate: '2026-11-20',
+          categoryId: '00000000-0000-4000-8000-000000000010',
+          ratePlanId: '00000000-0000-4000-8000-000000000020',
+          doubleRateTry: '5200.00',
+          contractId: '00000000-0000-4000-8000-000000000030',
+          allotmentRooms: 10,
+        },
+      ]);
+      expect(persistSummary.updatedRateCells).toBe(1);
+      expect(persistSummary.updatedAllotments).toBe(1);
+      expect(queries.some((q) => q.includes('rms_daily_rate_restriction_grid'))).toBe(true);
+      expect(queries.some((q) => q.includes('b2b_allotment_daily_block'))).toBe(true);
     });
 
     it('dispatches OTA_HotelAvailNotifRQ + OTA_HotelRateAmountNotifRQ XML and SanTSG TourVisio allotment JSON over fetchImpl', async () => {

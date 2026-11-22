@@ -27,13 +27,24 @@ import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
 } from '@panoptesh/edge-api-server';
+import {
+  ensureTestAuthEnvironment,
+  getTestGmActor,
+  mintSignedTestStaffSession,
+} from '@panoptesh/kernel/testing';
 
 describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding', () => {
   let server: PanopteshPortalServer;
   let baseUrl: string;
+  let authCookie: string;
 
   beforeAll(async () => {
-    server = createPanopteshPortalServer();
+    const authEnv = ensureTestAuthEnvironment();
+    authCookie = mintSignedTestStaffSession({}, authEnv.sessionHmacSecret);
+    server = createPanopteshPortalServer({
+      sessionHmacSecret: authEnv.sessionHmacSecret,
+      bridgeHmacSecret: authEnv.bridgeHmacSecret,
+    });
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address() as AddressInfo;
@@ -57,7 +68,7 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
   // Test 1: Rendering PMS-01 includes workbench, interactive form, and revision badge
   // ==========================================================================
   it('1. renders PMS-01 with live workbench, interactive RPC form, and revision badge', () => {
-    const html = renderPortalDocumentHtml({ screenId: 'PMS-01' });
+    const html = renderPortalDocumentHtml({ screenId: 'PMS-01', actor: getTestGmActor() });
 
     expect(html).toContain('data-testid="portal-live-stateful-workbench"');
     expect(html).toContain('data-testid="portal-interactive-rpc-form"');
@@ -77,7 +88,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
   // ==========================================================================
   it('2. increments live revision and reflects mutation in subsequent GET /?screen=PMS-01 HTML', async () => {
     // Initial fetch to observe starting state
-    const initialRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+    const initialRes = await fetch(`${baseUrl}/?screen=PMS-01`, {
+      headers: { Cookie: authCookie },
+    });
     expect(initialRes.status).toBe(200);
     const initialHtml = await initialRes.text();
     expect(initialHtml).toContain('data-testid="live-state-revision-badge"');
@@ -97,7 +110,7 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
 
     const actionRes = await fetch(`${baseUrl}/api/screen-action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: authCookie },
       body: JSON.stringify(mutationPayload),
     });
 
@@ -112,7 +125,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
     expect(currentRevision).toBeGreaterThan(initialRevision);
 
     // Subsequent GET /?screen=PMS-01 must contain the mutated reservationId and updated badge
-    const subsequentRes = await fetch(`${baseUrl}/?screen=PMS-01`);
+    const subsequentRes = await fetch(`${baseUrl}/?screen=PMS-01`, {
+      headers: { Cookie: authCookie },
+    });
     expect(subsequentRes.status).toBe(200);
     const subsequentHtml = await subsequentRes.text();
 
@@ -139,7 +154,7 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
 
     const checkInRes = await fetch(`${baseUrl}/api/screen-action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: authCookie },
       body: JSON.stringify(checkInPayload),
     });
     expect(checkInRes.status).toBe(200);
@@ -147,13 +162,17 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
     expect(checkInData.ok).toBe(true);
 
     // Subsequent GET /?screen=PMS-05 (Folio Billing) must reflect the opened folio for RES-ARR-901
-    const folioRes = await fetch(`${baseUrl}/?screen=PMS-05`);
+    const folioRes = await fetch(`${baseUrl}/?screen=PMS-05`, {
+      headers: { Cookie: authCookie },
+    });
     expect(folioRes.status).toBe(200);
     const folioHtml = await folioRes.text();
     expect(folioHtml).toContain('FOL-RES-ARR-901');
 
     // Subsequent GET /?screen=EXEC-06A (Outbox) must reflect the statutory KBS GIRIS_BILDIRIMI event
-    const outboxRes = await fetch(`${baseUrl}/?screen=EXEC-06A`);
+    const outboxRes = await fetch(`${baseUrl}/?screen=EXEC-06A`, {
+      headers: { Cookie: authCookie },
+    });
     expect(outboxRes.status).toBe(200);
     const outboxHtml = await outboxRes.text();
     expect(outboxHtml).toContain('OUTBOX-KBS-RES-ARR-901');
@@ -171,7 +190,7 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
 
     const posRes = await fetch(`${baseUrl}/api/screen-action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: authCookie },
       body: JSON.stringify(posPayload),
     });
     expect(posRes.status).toBe(200);
@@ -179,7 +198,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
     expect(posData.ok).toBe(true);
 
     // Subsequent GET /?screen=PMS-05 must reflect the settled POS check line item
-    const updatedFolioRes = await fetch(`${baseUrl}/?screen=PMS-05`);
+    const updatedFolioRes = await fetch(`${baseUrl}/?screen=PMS-05`, {
+      headers: { Cookie: authCookie },
+    });
     expect(updatedFolioRes.status).toBe(200);
     const updatedFolioHtml = await updatedFolioRes.text();
     expect(updatedFolioHtml).toContain('CHK-DINING-707');
@@ -191,7 +212,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
   it('4. renders contextual drawer overlay when drawerId is provided or screen is a cataloged DRAWER', async () => {
     // 4A. Query param with drawer and entityId
     const drawerUrl = `${baseUrl}/?screen=PMS-01&drawer=PMS-02-RES&entityId=RES-1001`;
-    const drawerRes = await fetch(drawerUrl);
+    const drawerRes = await fetch(drawerUrl, {
+      headers: { Cookie: authCookie },
+    });
     expect(drawerRes.status).toBe(200);
     const drawerHtml = await drawerRes.text();
 
@@ -200,7 +223,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
     expect(drawerHtml).toContain('RES-1001');
 
     // 4B. Directly visiting a cataloged DRAWER screen (e.g. EXEC-06B)
-    const catalogDrawerRes = await fetch(`${baseUrl}/?screen=EXEC-06B`);
+    const catalogDrawerRes = await fetch(`${baseUrl}/?screen=EXEC-06B`, {
+      headers: { Cookie: authCookie },
+    });
     expect(catalogDrawerRes.status).toBe(200);
     const catalogDrawerHtml = await catalogDrawerRes.text();
 
@@ -212,7 +237,9 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
   // Test 5: GET /api/live-state Endpoint
   // ==========================================================================
   it('5. GET /api/live-state returns 200 OK with liveStateRevision and resortDbSummary', async () => {
-    const res = await fetch(`${baseUrl}/api/live-state`);
+    const res = await fetch(`${baseUrl}/api/live-state`, {
+      headers: { Cookie: authCookie },
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('application/json');
 
@@ -262,7 +289,7 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
 
     const badRes = await fetch(`${baseUrl}/api/screen-action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: authCookie },
       body: JSON.stringify({ screenCode: 'UNMAPPED-XYZ-999', actionType: 'MUTATION', payload: {} }),
     });
     expect(badRes.status).toBe(400);
