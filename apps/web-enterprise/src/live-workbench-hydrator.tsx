@@ -21,7 +21,8 @@ import {
   type CanonicalDomainRouterKey,
   type RpcExecutionContext,
 } from '@panoptesh/edge-api-server';
-import { type ActorContext } from '@panoptesh/kernel';
+import { executeCanonicalReportView } from '@panoptesh/domain';
+import { type ActorContext, Money } from '@panoptesh/kernel';
 
 // Ensure JSX Fragment is utilized
 void Fragment;
@@ -572,64 +573,159 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
   mutationProc: string;
 } {
   const norm = (screenCode ?? '').trim().toUpperCase();
+
+  if (/^RPT-(0[1-9]|[12]\d|3[0-2])$/.test(norm)) {
+    return {
+      router: 'folioBilling',
+      queryProc: 'executeCanonicalReportView',
+      mutationProc: 'postFolioCharge',
+    };
+  }
+
   switch (norm) {
+    // Dept 5: Front Office, Reception, Cashiering & Night Audit
     case 'PMS-01':
     case 'PMS-02':
+    case 'PMS-03-OUT':
       return { router: 'pmsTapeChart', queryProc: 'getTapeChartGrid', mutationProc: 'assignRoomAllocation' };
     case 'PMS-03':
     case 'PMS-04':
+    case 'PMS-16':
     case 'FO-01':
       return { router: 'frontDeskCheckIn', queryProc: 'getCheckedInStays', mutationProc: 'executeFrontDeskCheckIn' };
     case 'PMS-05':
+    case 'PMS-05A':
+    case 'PMS-05-HIST':
+    case 'PMS-05-SPL':
     case 'PMS-06':
+    case 'PMS-06-CLS':
       return { router: 'folioBilling', queryProc: 'getActiveFolios', mutationProc: 'postFolioCharge' };
     case 'PMS-07':
     case 'PMS-08':
+    case 'PMS-17':
       return { router: 'queueRoom', queryProc: 'getRoomQueueStatus', mutationProc: 'escalateQueuePriority' };
     case 'PMS-10':
+    case 'PMS-10-IA':
     case 'FIN-02':
       return { router: 'nightAudit', queryProc: 'getNightAuditChecklist', mutationProc: 'executeNightAuditRollover' };
+
+    // Dept 2: Revenue Management (RMS), Pricing & Physical Unit Topology
+    case 'PMS-01-CFG':
     case 'PMS-11':
     case 'PMS-12':
+    case 'PMS-12-RTE':
+    case 'PMS-12-POL':
+    case 'PMS-12-CAL':
+    case 'PMS-12-FC':
+    case 'PMS-12-GRP':
+    case 'PMS-12-PKG':
+    case 'PMS-12-AGE':
     case 'RMS-01':
     case 'RMS-02':
     case 'RMS-03':
       return { router: 'rmsRateGrid', queryProc: 'getDynamicRateGrid', mutationProc: 'updateRateHurdle' };
+
+    // Dept 3: Central Reservations (CRS), CRO & Voucher Inbox
     case 'CRS-01':
     case 'CRS-02':
+    case 'PMS-02-RES':
+    case 'PMS-02-DEP':
+    case 'PMS-02-WL':
+    case 'PMS-14-INB':
+    case 'PMS-15':
       return { router: 'reservationCrs', queryProc: 'getReservationsList', mutationProc: 'createReservationBooking' };
+
+    // Dept 6: Concierge, Guest Relations (CRM), Bell Desk, Valet & Transport
+    case 'PMS-09':
+    case 'GX-10':
+    case 'GX-11':
+    case 'GX-12':
+    case 'GX-13':
+    case 'OPS-03A':
+      return { router: 'queueRoom', queryProc: 'getRoomQueueStatus', mutationProc: 'escalateQueuePriority' };
+    case 'OPS-03B':
+      return { router: 'securityGateAnprMuster', queryProc: 'getEmergencyMusterRoll', mutationProc: 'logGateVehiclePassage' };
+
+    // Dept 4: Corporate Sales, B2B Tour Operators, Groups & MICE / Banquets
     case 'B2B-01':
     case 'B2B-02':
     case 'MICE-01':
     case 'MICE-02':
     case 'MICE-03':
+    case 'SLS-01':
+    case 'SLS-02':
+    case 'PMS-13A':
+    case 'PMS-13B':
+    case 'PMS-14A':
+    case 'PMS-14B':
+    case 'PMS-14C':
+    case 'PMS-14-SPO':
+    case 'PMS-14-CORP':
       return { router: 'b2bTourOperator', queryProc: 'getTourOperatorContracts', mutationProc: 'updateStopSaleRelease' };
+
+    // Dept 16: Operational Finance, City Ledger (AR), Kur Farkı & Cashier
     case 'FIN-01':
     case 'FIN-03':
+    case 'FIN-13':
+    case 'FIN-15':
+    case 'FIN-16':
+    case 'FIN-17':
       return { router: 'folioBilling', queryProc: 'getActiveFolios', mutationProc: 'postFolioCharge' };
     case 'FIN-04':
     case 'FIN-05':
     case 'FIN-06':
+    case 'FIN-12':
+    case 'FIN-12A':
       return { router: 'cityLedgerAr', queryProc: 'getCityLedgerBalances', mutationProc: 'generateBatchAgencyInvoice' };
     case 'FIN-07':
+    case 'FIN-07-KF':
     case 'FIN-08':
     case 'FIN-09':
     case 'FIN-10':
       return { router: 'kurFarkiSettlement', queryProc: 'calculateKurFarkiDrift', mutationProc: 'postKurFarkiInvoice' };
+
+    // Dept 1 & Statutory Integration Outbox
     case 'EXEC-06A':
     case 'EXEC-06B':
     case 'EXEC-10':
       return { router: 'logoAndGibOutbox', queryProc: 'getOutboxQueueStatus', mutationProc: 'retryFailedOutboxVoucher' };
+    case 'EXEC-03':
+    case 'EXEC-04A':
+    case 'EXEC-04B':
+    case 'EXEC-04C':
+    case 'EXEC-05':
+    case 'EXEC-11':
+    case 'EXEC-12':
+    case 'EXEC-13':
+    case 'EXEC-14':
+    case 'OPS-00':
+      return { router: 'execGovernanceMakerChecker', queryProc: 'getPendingMakerCheckerQueues', mutationProc: 'approveMakerCheckerProposal' };
+    case 'EXEC-01':
+    case 'EXEC-01A':
+    case 'EXEC-01B':
+    case 'EXEC-02':
+    case 'EXEC-07':
+    case 'EXEC-08':
+    case 'EXEC-09':
+    case 'RPT-STUDIO':
+      return { router: 'step7IntelligenceAndGodView', queryProc: 'getOmniscientGodViewFrame', mutationProc: 'triggerLayer2NightlySweep' };
+
+    // Dept 15: Timeshare (Devremülk), Vacation Club & HOA (Site Yönetimi)
     case 'TS-01':
     case 'TS-02':
     case 'TS-03':
+    case 'TS-13':
+    case 'TS-14':
       return { router: 'timeshareTourCark', queryProc: 'getCarkRotationStatus', mutationProc: 'assignTourToCarkRep' };
     case 'TS-04':
+    case 'TS-04-CAY':
     case 'TS-05':
     case 'TS-06':
     case 'TS-07':
+    case 'TS-08A':
       return { router: 'devremulkContractCayma', queryProc: 'getCaymaDossierStatus', mutationProc: 'processContractCaymaNotice' };
     case 'TS-08':
+    case 'TS-08B':
     case 'TS-09':
       return { router: 'hoaAidatAndAssembly', queryProc: 'getHoaBudgetTally', mutationProc: 'postMonthlyAidatAssessment' };
     case 'TS-10':
@@ -637,7 +733,10 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'TS-11':
     case 'TS-12':
       return { router: 'senetVault', queryProc: 'getSenetPortfolioOverview', mutationProc: 'registerSenetCollection' };
+
+    // Dept 9 & 10: Food & Beverage Service & Kitchen Production
     case 'FNB-01':
+    case 'FNB-01-PAY':
     case 'FNB-03':
     case 'FNB-05':
     case 'FNB-06':
@@ -645,28 +744,60 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'FNB-08':
     case 'FNB-09':
     case 'FNB-10':
+    case 'FNB-11':
+    case 'FNB-12':
+    case 'FNB-13':
       return { router: 'posTouchTerminal', queryProc: 'getOutletActiveChecks', mutationProc: 'closeAdisyonCheckToFolio' };
     case 'FNB-02':
     case 'FNB-04':
+    case 'FNB-14':
+    case 'WMS-07':
+    case 'WMS-10':
       return { router: 'kitchenCourseKds', queryProc: 'getKdsActiveOrders', mutationProc: 'bumpKdsTicketCourseState' };
+
+    // Dept 18: Guest Self-Service Channels & Digital Content Studio
     case 'APP-01':
     case 'APP-02':
     case 'APP-03':
     case 'APP-04':
+    case 'APP-05':
+    case 'APP-06':
+    case 'APP-08':
+    case 'CMS-01':
       return { router: 'wristbandWallet', queryProc: 'getWristbandBalance', mutationProc: 'topUpWristbandBalance' };
+
+    // Dept 14: Procurement, Central Warehouse (WMS), Receiving & Cost Control
     case 'WMS-02':
     case 'WMS-03':
+    case 'WMS-09B':
       return { router: 'blindReceivingThreeWayMatch', queryProc: 'getPendingPurchaseOrders', mutationProc: 'confirmBlindReceivingGoods' };
     case 'WMS-01':
+    case 'WMS-01A':
+    case 'WMS-01B':
     case 'WMS-04':
     case 'WMS-05':
     case 'WMS-06':
+    case 'WMS-08':
+    case 'WMS-09A':
+    case 'WMS-11':
+    case 'WMS-12':
+    case 'WMS-13':
       return { router: 'wmsFefoAndButchery', queryProc: 'getExpiringLotsReport', mutationProc: 'recordButcheryYieldBreakdown' };
+
+    // Dept 11 & 12: Thermal Spa, Private Baths & Medical FTR Clinic (13/l)
     case 'SPA-01':
     case 'SPA-02':
     case 'SPA-03':
+    case 'SPA-07':
+    case 'SPA-08':
+    case 'SPA-09':
+    case 'SPA-10':
+    case 'SPA-11':
+    case 'SPA-12':
+    case 'SPA-13':
       return { router: 'spaFiveDGrid', queryProc: 'getSpaAvailableSlots', mutationProc: 'bookSpaTreatment' };
     case 'SPA-04':
+    case 'SPA-04B':
     case 'MED-01':
     case 'MED-02':
     case 'MED-03':
@@ -675,10 +806,18 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'SPA-05':
     case 'SPA-06':
       return { router: 'aileBanyosuTurnaround', queryProc: 'getTurnaroundSchedule', mutationProc: 'completeBathCleaningTurnaround' };
+
+    // Dept 13: Recreation, Kids Club, Adventure Park & Kiosks
     case 'GX-01':
     case 'GX-02':
     case 'GX-03':
     case 'GX-04':
+    case 'GX-05':
+    case 'GX-06':
+    case 'GX-07':
+    case 'GX-09':
+    case 'GX-15':
+    case 'GX-16':
     case 'REC-01':
     case 'REC-02':
     case 'REC-03':
@@ -690,16 +829,26 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'KSK-03':
     case 'KSK-04':
       return { router: 'turnstileAndKidsClub', queryProc: 'getFacilityOccupancyRate', mutationProc: 'registerKidsClubCheckIn' };
+
+    // Dept 7: Housekeeping & Room Inventory
     case 'OPS-01':
     case 'OPS-02':
     case 'OPS-03':
     case 'OPS-04':
-      return { router: 'hkEffortCredit', queryProc: 'getHousekeeperWorkBoard', mutationProc: 'updateRoomHousekeepingStatus' };
-    case 'OPS-05':
     case 'OPS-06':
     case 'OPS-07':
     case 'OPS-08':
     case 'OPS-09':
+      return { router: 'hkEffortCredit', queryProc: 'getHousekeeperWorkBoard', mutationProc: 'updateRoomHousekeepingStatus' };
+
+    // Dept 8: Engineering, CMMS, Preventive Maintenance & Energy
+    case 'OPS-05':
+    case 'OPS-05-PM':
+    case 'OPS-05-LEG':
+    case 'OPS-05-NRG':
+    case 'OPS-05-PTW':
+    case 'OPS-05-FLT':
+    case 'OPS-05-GRD':
     case 'OPS-10':
     case 'ENG-01':
     case 'ENG-02':
@@ -709,38 +858,45 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'ENG-06':
     case 'ENG-07':
       return { router: 'cmmsAndLegionella', queryProc: 'getLegionellaTelemetry', mutationProc: 'createMaintenanceWorkOrder' };
+
+    // Dept 19: Security, Gate Control & Infirmary
     case 'SEC-01':
+    case 'SEC-01A':
     case 'SEC-02':
     case 'SEC-03':
     case 'SEC-04':
     case 'SEC-05':
+    case 'SEC-06':
       return { router: 'securityGateAnprMuster', queryProc: 'getEmergencyMusterRoll', mutationProc: 'logGateVehiclePassage' };
+
+    // Dept 17: Human Resources & Payroll
     case 'HR-01':
     case 'HR-02':
     case 'HR-03':
+    case 'HR-03A':
+    case 'HR-03B':
     case 'HR-04':
     case 'HR-05':
+    case 'HR-07':
+    case 'HR-08':
+    case 'HR-09':
+    case 'HR-10':
+    case 'HR-11':
+    case 'HR-12':
       return { router: 'hrDenklestirmeAndSgk', queryProc: 'getStaffDenklestirmeBalance', mutationProc: 'verifySgkShiftClockIn' };
-    case 'EXEC-03':
-    case 'EXEC-04A':
-    case 'EXEC-04B':
-    case 'EXEC-04C':
-    case 'EXEC-05':
-      return { router: 'execGovernanceMakerChecker', queryProc: 'getPendingMakerCheckerQueues', mutationProc: 'approveMakerCheckerProposal' };
-    case 'EXEC-01':
-    case 'EXEC-01A':
-    case 'EXEC-01B':
-    case 'EXEC-02':
-    case 'EXEC-07':
-    case 'EXEC-08':
-    case 'EXEC-09':
-    case 'RPT-STUDIO':
+
+    // Dept 20: Direct IBE Web Commerce, Extranet & Marketing
+    case 'WEB-01':
+    case 'WEB-02':
+    case 'WEB-03':
+    case 'MKT-01':
+    case 'MKT-02':
+    case 'MKT-03':
+    case 'MKT-04':
       return { router: 'step7IntelligenceAndGodView', queryProc: 'getOmniscientGodViewFrame', mutationProc: 'triggerLayer2NightlySweep' };
+
     default:
-      if (norm.startsWith('RPT-')) {
-        return { router: 'step7IntelligenceAndGodView', queryProc: 'getOmniscientGodViewFrame', mutationProc: 'triggerLayer2NightlySweep' };
-      }
-      return { router: 'pmsTapeChart', queryProc: 'getTapeChartGrid', mutationProc: 'assignRoomAllocation' };
+      throw new Error(`UNMAPPED_WORKSPACE_SCREEN: ${norm || '<EMPTY>'}`);
   }
 }
 
@@ -822,26 +978,73 @@ export function queryLiveScreenStateSnapshot(
     outboxEventsCount: synchronizer.state.liveOutboxItems.length,
   };
 
-  // Synchronously execute query handler if available
+  // Synchronously execute query handler (or canonical report engine for RPT-01..RPT-32)
   let liveRouterData: Record<string, unknown> = {};
-  const routerHandlers = DOMAIN_ROUTER_HANDLERS[actualRouter];
-  const queryHandler = routerHandlers?.[actualQueryProc];
-
-  if (typeof queryHandler === 'function') {
+  if (actualQueryProc === 'executeCanonicalReportView' && /^RPT-(0[1-9]|[12]\d|3[0-2])$/.test(resolvedScreenCode)) {
     try {
-      const ctx: RpcExecutionContext = {
-        rpcId: `q_${resolvedScreenCode}_${Date.now()}`,
-        router: actualRouter,
-        procedure: actualQueryProc,
-        callType: 'QUERY',
-        actor: actualActor,
-      };
-      const queryRes = queryHandler({ tenantId: actualTenantId, screenCode: resolvedScreenCode }, ctx);
-      if (queryRes && typeof queryRes === 'object') {
-        liveRouterData = { ...(queryRes as Record<string, unknown>) };
+      let folioDebit = Money.zero('TRY');
+      for (const f of synchronizer.state.liveFolios.values()) {
+        for (const w of f.windows ?? []) {
+          const parsed = Number(String(w.balanceTry ?? '0').replace(/,/g, ''));
+          if (Number.isFinite(parsed) && parsed > 0) {
+            folioDebit = folioDebit.add(Money.from(parsed.toFixed(2), 'TRY'));
+          }
+        }
       }
+      const totalRooms = Math.max(synchronizer.state.units.size, 1);
+      const reportExec = executeCanonicalReportView(resolvedScreenCode, {
+        tenantId: actualTenantId,
+        businessDate: synchronizer.state.businessDate ?? '2026-11-12',
+        liveState: {
+          physicalRoomsCount: totalRooms,
+          oooRoomsCount: 0,
+          oosRoomsCount: 0,
+          soldRoomNights: occupiedUnitsCount,
+          netRoomRevenueTry: folioDebit.amount.toFixed(2),
+          totalNetRevenueTry: folioDebit.amount.toFixed(2),
+          departmentalProfitTry: folioDebit.amount.toFixed(2),
+          undistributedOperatingExpensesTry: '0.00',
+          totalFolioDebitTry: folioDebit.amount.toFixed(2),
+          totalFolioCreditTry: folioDebit.amount.toFixed(2),
+          openPosChecksCount: synchronizer.state.livePosChecks.size,
+          spaAppointmentsCount: synchronizer.state.liveBookedAppointments.length,
+          electricityKwh: 0,
+          waterLiters: 0,
+          geothermalMwh: 0,
+        },
+      });
+      liveRouterData = {
+        reportCode: resolvedScreenCode,
+        familyCode: reportExec.reportCode,
+        familyName: reportExec.familyName,
+        departmentName: reportExec.departmentName,
+        reportRows: reportExec.rows,
+        summaryTotals: reportExec.summaryTotals,
+        generatedAtIso: reportExec.generatedAtIso,
+      };
     } catch {
-      // Fallback cleanly to synchronizer state
+      // Fall back to synchronizer collections below
+    }
+  } else {
+    const routerHandlers = DOMAIN_ROUTER_HANDLERS[actualRouter];
+    const queryHandler = routerHandlers?.[actualQueryProc];
+
+    if (typeof queryHandler === 'function') {
+      try {
+        const ctx: RpcExecutionContext = {
+          rpcId: `q_${resolvedScreenCode}_${Date.now()}`,
+          router: actualRouter,
+          procedure: actualQueryProc,
+          callType: 'QUERY',
+          actor: actualActor,
+        };
+        const queryRes = queryHandler({ tenantId: actualTenantId, screenCode: resolvedScreenCode }, ctx);
+        if (queryRes && typeof queryRes === 'object') {
+          liveRouterData = { ...(queryRes as Record<string, unknown>) };
+        }
+      } catch {
+        // Fallback cleanly to synchronizer state
+      }
     }
   }
 

@@ -16,6 +16,7 @@ import {
   verifyStaffBadgeSwitch,
   getStaffDirectoryMember,
   isRoleCodeCompatibleWithMember,
+  isValidTckn,
 } from '@panoptesh/kernel';
 import {
   assertValidTransition,
@@ -5125,7 +5126,7 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('PMS_FOLIO_PAYMENT_SETTLED', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             '9990001111',
             'pms.folioSettlePayment',
@@ -5230,7 +5231,7 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('PMS_FOLIO_VOID_REBATE_POSTED', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             '9990001111',
             'pms.folioVoidRebate',
@@ -8719,37 +8720,75 @@ export class EdgeHttpRpcGateway {
       ),
     );
 
+    const rpcEffectiveInput: Record<string, unknown> =
+      router === 'frontDeskCheckIn' &&
+      this.hardwareDaemonsConfig?.usbBridgeUrl &&
+      inputData['usbBridgeUrl'] === undefined
+        ? { ...inputData, usbBridgeUrl: this.hardwareDaemonsConfig.usbBridgeUrl }
+        : inputData;
+
     let rpcRes: EdgeRpcResponse<unknown>;
-    if (tenantId) {
-      rpcRes = await executePersistentRouterRpc(
-        {
+    try {
+      if (tenantId) {
+        rpcRes = await executePersistentRouterRpc(
+          {
+            router,
+            procedure,
+            callType,
+            actor,
+            tenantId,
+            permissionKey,
+            input: rpcEffectiveInput,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+            ...(scopeContext ? { scopeContext } : {}),
+          },
+          {
+            persistentStore: this.persistentStore,
+            idempotencyStore: this.edgeApiServer.idempotencyStore,
+            auditLedger: this.edgeApiServer.auditLedger,
+          },
+        );
+      } else {
+        rpcRes = await this.edgeApiServer.executeRpc({
           router,
           procedure,
           callType,
           actor,
-          tenantId,
           permissionKey,
-          input: inputData,
+          input: rpcEffectiveInput,
           ...(idempotencyKey ? { idempotencyKey } : {}),
           ...(scopeContext ? { scopeContext } : {}),
-        },
-        {
-          persistentStore: this.persistentStore,
-          idempotencyStore: this.edgeApiServer.idempotencyStore,
-          auditLedger: this.edgeApiServer.auditLedger,
-        },
-      );
-    } else {
-      rpcRes = await this.edgeApiServer.executeRpc({
-        router,
-        procedure,
-        callType,
-        actor,
-        permissionKey,
-        input: inputData,
-        ...(idempotencyKey ? { idempotencyKey } : {}),
-        ...(scopeContext ? { scopeContext } : {}),
-      });
+        });
+      }
+    } catch (rpcErr) {
+      const msg = (rpcErr as Error)?.message ?? String(rpcErr);
+      if (msg.includes('VALIDATION_ERROR')) {
+        return {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'VALIDATION_ERROR',
+            status: 400,
+            message: msg,
+          },
+        };
+      }
+      if (
+        msg.includes('TRIAL_BALANCE_IMBALANCE') ||
+        (rpcErr as { name?: string })?.name === 'UnbalancedVoucherError' ||
+        msg.includes('Unbalanced')
+      ) {
+        return {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            error: 'TRIAL_BALANCE_IMBALANCE',
+            status: 409,
+            message: msg,
+          },
+        };
+      }
+      throw rpcErr;
     }
 
     if (!rpcRes.success) {
@@ -9734,6 +9773,17 @@ export class EdgeHttpRpcGateway {
         case 'gib-logo-ettn':
         case 'gib-logo-ettn-saga': {
           const totalAmount = parseMoneyInput(rawInput.totalAmount);
+          const rawBuyerTaxId = typeof rawInput.buyerVknOrTckn === 'string' ? rawInput.buyerVknOrTckn.trim() : '';
+          if (!rawBuyerTaxId) {
+            return {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                error: 'VALIDATION_ERROR',
+                message: 'buyerVknOrTckn is strictly required for gib-logo-ettn saga',
+              },
+            };
+          }
           const taxBreakdown = Array.isArray(rawInput.taxBreakdown)
             ? rawInput.taxBreakdown.map((t: any) => ({
                 vatRatePercent: typeof t.vatRatePercent === 'number' ? t.vatRatePercent : 10,
@@ -9748,7 +9798,7 @@ export class EdgeHttpRpcGateway {
             voucherId: String(rawInput.voucherId ?? `VOUCH-${Date.now()}`),
             voucherType: (rawInput.voucherType as any) ?? 'SALES_INVOICE',
             sellerVkn: String(rawInput.sellerVkn ?? '9990001111'),
-            buyerVknOrTckn: String(rawInput.buyerVknOrTckn ?? '12345678901'),
+            buyerVknOrTckn: rawBuyerTaxId,
             totalAmount,
             taxBreakdown,
             date: rawInput.date instanceof Date ? rawInput.date : new Date(String(rawInput.date ?? '2026-11-12')),
@@ -10116,14 +10166,44 @@ export class EdgeHttpRpcGateway {
         const jurisdiction = (body.jurisdiction as 'EGM_POLIS' | 'JANDARMA') ?? 'EGM_POLIS';
         const facilityCode = String(body.facilityCode ?? '14001');
 
-        const guestRaw = (body.guest as Record<string, unknown>) ?? {};
+        const guestRaw = (body.guest as Record<string, unknown> | undefined) ?? {};
+        const guestDocNumber = String(guestRaw.tcknOrPassport ?? '').trim();
+        const guestFirstName = String(guestRaw.firstName ?? '').trim();
+        const guestLastName = String(guestRaw.lastName ?? '').trim();
+        const guestNationality = String(guestRaw.nationalityCode ?? 'TUR').trim().toUpperCase();
+
+        if (!guestDocNumber || !guestFirstName || !guestLastName) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: 'guest.firstName, guest.lastName, and guest.tcknOrPassport are strictly required for express-checkin',
+            },
+          };
+        }
+        if (guestNationality === 'TUR' && /^\d{11}$/.test(guestDocNumber) && !isValidTckn(guestDocNumber)) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              error: 'VALIDATION_ERROR',
+              message: `Invalid Turkish TCKN checksum '${guestDocNumber}'`,
+            },
+          };
+        }
+
         const guest = {
-          tcknOrPassport: String(guestRaw.tcknOrPassport ?? '12345678901'),
-          nationalityCode: String(guestRaw.nationalityCode ?? 'TUR'),
-          firstName: String(guestRaw.firstName ?? 'AHMET'),
-          lastName: String(guestRaw.lastName ?? 'YILMAZ'),
-          fatherName: String(guestRaw.fatherName ?? 'MEHMET'),
-          motherName: String(guestRaw.motherName ?? 'FATMA'),
+          tcknOrPassport: guestDocNumber,
+          nationalityCode: guestNationality,
+          firstName: guestFirstName,
+          lastName: guestLastName,
+          ...(typeof guestRaw.fatherName === 'string' && guestRaw.fatherName.trim()
+            ? { fatherName: guestRaw.fatherName.trim() }
+            : {}),
+          ...(typeof guestRaw.motherName === 'string' && guestRaw.motherName.trim()
+            ? { motherName: guestRaw.motherName.trim() }
+            : {}),
           birthDate: guestRaw.birthDate ? new Date(String(guestRaw.birthDate)) : new Date('1985-05-15'),
         };
 

@@ -748,7 +748,7 @@ export class LivePostgresWriteThroughAdapter {
     const policyUuid = toDeterministicUuid(`pol:${tenantUuid}`, 'POL-FLEX-7D');
     const defaultRatePlanUuid = toDeterministicUuid(`rp:${tenantUuid}`, 'BAR_STANDARD');
     const defaultGuestProfileUuid = toDeterministicUuid(`profile:${tenantUuid}`, 'GUEST-DEFAULT');
-    const defaultUnitUuid = toDeterministicUuid(`unit:${tenantUuid}`, 'UNIT-DEFAULT-101');
+    const defaultUnitUuid = toDeterministicUuid(`unit:${tenantUuid}`, '101');
     const defaultPluUuid = toDeterministicUuid(`plu:${tenantUuid}`, 'PLU-FNB-001');
     const defaultCabinUuid = toDeterministicUuid(`cabin:${tenantUuid}`, 'CAB-THERMAL-01');
 
@@ -869,7 +869,16 @@ export class LivePostgresWriteThroughAdapter {
 
     // 6. public.physical_unit (always ensure default unit + all rooms in envelope)
     const unitCodeToUuid = new Map<string, string>();
+    const unitUuidToNumber = new Map<string, string>();
     const seenUnitNumbers = new Set<string>();
+
+    const unitRefSql = (uuid: string): string => {
+      const unitNo = unitUuidToNumber.get(uuid);
+      if (unitNo) {
+        return `(SELECT pu.unit_id FROM public.physical_unit pu WHERE pu.tenant_id = '${tenantUuid}'::uuid AND pu.unit_number = ${escapeSqlLiteral(unitNo)} LIMIT 1)`;
+      }
+      return `'${uuid}'::uuid`;
+    };
 
     const toUniqueUnitNumber = (raw: string): string => {
       const t = raw.trim();
@@ -896,6 +905,7 @@ export class LivePostgresWriteThroughAdapter {
       const unitUuid = toDeterministicUuid(`unit:${tenantUuid}`, cleanUnitNo);
       unitCodeToUuid.set(cleanUnitNo, unitUuid);
       unitCodeToUuid.set(unitBusinessId, unitUuid);
+      unitUuidToNumber.set(unitUuid, cleanUnitNo);
       const catCode = seenCategoryCodes.has(categoryCodeRaw) ? categoryCodeRaw : 'STD';
       const catUuid = toDeterministicUuid(`cat:${tenantUuid}`, catCode);
       const foStatus = foStatusRaw.trim().slice(0, 32) || 'VACANT';
@@ -1136,7 +1146,7 @@ export class LivePostgresWriteThroughAdapter {
           ${escapeSqlLiteral(pnrCode)},
           '${profileUuid}'::uuid,
           '${defaultCategoryUuid}'::uuid,
-          '${assignedUnitUuid}'::uuid,
+          ${unitRefSql(assignedUnitUuid)},
           '${defaultRatePlanUuid}'::uuid,
           '${packageUuid}'::uuid,
           'DIRECT',
@@ -1144,7 +1154,7 @@ export class LivePostgresWriteThroughAdapter {
           '${departureDate}'::date,
           ${escapeSqlLiteral(resStatus)}
         )
-        ON CONFLICT (tenant_id, pnr_code) DO UPDATE SET
+        ON CONFLICT (reservation_id) DO UPDATE SET
           assigned_unit_id = EXCLUDED.assigned_unit_id,
           arrival_date = EXCLUDED.arrival_date,
           departure_date = EXCLUDED.departure_date,
@@ -1166,7 +1176,7 @@ export class LivePostgresWriteThroughAdapter {
           'PNR-DEFAULT-1',
           '${defaultGuestProfileUuid}'::uuid,
           '${defaultCategoryUuid}'::uuid,
-          '${resolveUnitUuid(undefined)}'::uuid,
+          ${unitRefSql(resolveUnitUuid(undefined))},
           '${defaultRatePlanUuid}'::uuid,
           '${packageUuid}'::uuid,
           'DIRECT',
@@ -1385,7 +1395,7 @@ export class LivePostgresWriteThroughAdapter {
           '${stayUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${vknUuid}'::uuid,
-          '${stayUnitUuid}'::uuid,
+          ${unitRefSql(stayUnitUuid)},
           '${arrivalDate}'::date,
           '${departureDate}'::date,
           '${linkedResUuid}'::uuid,
@@ -1417,7 +1427,7 @@ export class LivePostgresWriteThroughAdapter {
           '${firstStayUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${vknUuid}'::uuid,
-          '${childUnitUuid}'::uuid,
+          ${unitRefSql(childUnitUuid)},
           '2026-01-01'::date,
           '2026-01-02'::date,
           '${firstResUuid}'::uuid,
@@ -1634,7 +1644,7 @@ export class LivePostgresWriteThroughAdapter {
           '${hkTaskUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${vknUuid}'::uuid,
-          '${hkUnitUuid}'::uuid,
+          ${unitRefSql(hkUnitUuid)},
           '${businessDate}'::date,
           'CHECKOUT_TURNOVER',
           ${creditsDec}::numeric(5,2),
@@ -1824,7 +1834,7 @@ export class LivePostgresWriteThroughAdapter {
           '${vknUuid}'::uuid,
           ${escapeSqlLiteral(contractCode)},
           'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
-          '${unitUuid}'::uuid,
+          ${unitRefSql(unitUuid)},
           ${(idx % 50) + 1},
           ${periodNights},
           '${defaultGuestProfileUuid}'::uuid,
@@ -2380,7 +2390,7 @@ export class LivePostgresWriteThroughAdapter {
           '${woUuid}'::uuid,
           '${tenantUuid}'::uuid,
           '${vknUuid}'::uuid,
-          '${unitUuid}'::uuid,
+          ${unitRefSql(unitUuid)},
           ${escapeSqlLiteral(priority)},
           ${escapeSqlLiteral(holdClass)},
           '${staffUserUuid}'::uuid,

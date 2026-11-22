@@ -371,14 +371,26 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
 
   if (rows.length === 0) {
     rows.push({
-      rowId: 'FTR-DOS-801',
-      patientName: 'Hans Gruber',
-      roomAndPassport: 'Room 1402 | DE9872145 (Foreign Non-Resident <180d)',
-      protocolAndFacility: 'M54.5 Lumbar Balneotherapy & Peloid Cure (MoH Clinic License VKN 9990002222)',
-      unbundledAmountTry: '18500.00 TRY (0% KDV Code 325)',
-      gateStatus: '8/8_STATUTORY_GATES_PASSED',
+      rowId: 'UNSEEDED-EMPTY',
+      patientName: 'No live 13/l dossiers hydrated',
+      roomAndPassport: 'Awaiting SQL health_tourism_exemption_dossier rows',
+      protocolAndFacility: 'CLINIC_LOCAL_DOSSIER_ONLY | FHIR_DISCONNECTED',
+      unbundledAmountTry: '0.00 TRY',
+      gateStatus: 'EMPTY_DOSSIER_LIST',
     });
   }
+
+  const rawLiveCheckObj = (
+    liveState && typeof liveState === 'object' ? liveState : {}
+  ) as Record<string, unknown>;
+  const fhirUrl =
+    (typeof rawLiveCheckObj['fhirEndpointUrl'] === 'string' && rawLiveCheckObj['fhirEndpointUrl'].trim()) ||
+    process.env['PANOPTESH_MOH_USS_FHIR_URL']?.trim() ||
+    '';
+  const fhirConnected = Boolean(rawLiveCheckObj['fhirConnected'] === true && fhirUrl.length > 0);
+  const fhirStatusBadge = fhirConnected
+    ? `HL7 FHIR R4: CONNECTED (${fhirUrl})`
+    : 'CLINIC_LOCAL_DOSSIER_ONLY | FHIR_DISCONNECTED';
 
   return (
     <section
@@ -393,14 +405,14 @@ function renderMed01Live13lDossierGrid(liveState: unknown): VNode {
       >
         <div>
           <span className="font-bold text-teal-300 block">
-            Ministry of Health (T.C. Sağlık Bakanlığı) HBYS / USS / USHAŞ HL7 FHIR R4 Bridge — Kaplıcalar Yönetmeliği Balneotherapy &amp; Peloid Mud Cure
+            Ministry of Health (T.C. Sağlık Bakanlığı) HBYS / USS / USHAŞ Bridge — Kaplıcalar Yönetmeliği Balneotherapy &amp; Peloid Mud Cure
           </span>
           <span className="text-[11px] text-slate-300">
-            FTR Specialist Physician Prescription Tracking • 38°C Thermal Hydrotherapy &amp; 42°C Peloidoterapi • KDVK Art. 13/l (Code 325) 0% KDV Unbundling
+            FTR Specialist Physician Prescription Tracking • Thermal Hydrotherapy &amp; Peloidoterapi • KDVK Art. 13/l (Code 325) 0% KDV Unbundling
           </span>
         </div>
-        <span className="px-2.5 py-1 rounded bg-teal-950 text-teal-300 border border-teal-700 font-bold text-[11px]">
-          HL7 FHIR R4: CONNECTED_ACK (VKN 9990002222)
+        <span className="px-2.5 py-1 rounded bg-slate-950 text-amber-300 border border-amber-700 font-bold text-[11px]">
+          {fhirStatusBadge}
         </span>
       </div>
 
@@ -737,7 +749,7 @@ export interface MedicalFtrAndHealthTourismScreenProps {
 export const DEFAULT_FTR_PRESCRIPTIONS: readonly FtrCurePrescription[] = [
   {
     id: 'RX-FTR-2026-041',
-    guestName: 'Hans Gruber',
+    guestName: 'Lukas Weber',
     roomNumber: '1402',
     diagnosis: 'Lumbar Spondylosis & Discopathy (M47.8)',
     therapyProtocol: 'Thermal Balneotherapy (38°C Mineral Pool) + Radon Inhalation + Peloid Mud Bath (42°C)',
@@ -776,7 +788,7 @@ export const DEFAULT_FTR_PRESCRIPTIONS: readonly FtrCurePrescription[] = [
 export const DEFAULT_HEALTH_TOURISM_AUDITS: readonly HealthTourismKdvAudit[] = [
   {
     auditId: 'HT-AUDIT-2026-089',
-    guestName: 'Hans Gruber',
+    guestName: 'Lukas Weber',
     passportNumber: 'DE9872145',
     nationality: 'Germany (DEU)',
     visaBorderEntryVerified: true,
@@ -889,8 +901,8 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               <span className="w-2 h-2 rounded-full bg-teal-400 inline-block animate-pulse"></span>
               MoH Accreditation: AKR-SAGTUR-2026-8812
             </span>
-            <span className="bg-blue-950 text-blue-300 border border-blue-700 text-xs font-mono px-3 py-1.5 rounded">
-              USHAŞ Web-Portal: Connected Live
+            <span className="bg-slate-900 text-amber-300 border border-amber-700 text-xs font-mono px-3 py-1.5 rounded">
+              CLINIC_LOCAL_DOSSIER_ONLY | FHIR_DISCONNECTED
             </span>
           </div>
         </div>
@@ -916,7 +928,7 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               USHAŞ / E-Nabız Sync
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              REGISTERED_ACK (Live)
+              FHIR_DISCONNECTED
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               MoH Permit: AKR-SAGTUR-2026-8812
@@ -927,18 +939,18 @@ export const MedicalFtrAndHealthTourismScreen: FC<MedicalFtrAndHealthTourismScre
               KDVK Art. 13/l Unbundling
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              18,500.00 TRY (0% KDV)
+              {audits[0]?.unbundledMedicalCureFormatted ?? '0.00 TRY'} (0% KDV)
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              8 / 8 Statutory Audit Gates Passed
+              {audits.length} Statutory Dossier(s) Loaded
             </span>
           </div>
           <div className="bg-slate-900 border border-slate-700 rounded p-3">
             <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              MoH HBYS HL7/FHIR &amp; Peloid Cure
+              MoH HBYS Local Dossier Mode
             </span>
             <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              42.0°C Peloid | HL7 FHIR R4
+              CLINIC_LOCAL_DOSSIER_ONLY
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               Kaplıcalar Yönetmeliği &amp; Code 325 Verified

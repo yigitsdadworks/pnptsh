@@ -17,9 +17,12 @@ import type { AddressInfo } from 'node:net';
 import {
   renderPortalDocumentHtml,
   createPanopteshPortalServer,
+  resolveDefaultRpcForScreen,
+  queryLiveScreenStateSnapshot,
   type PanopteshPortalServer,
   type ScreenActionResponse,
 } from '../portal-server.js';
+import { SCREEN_CATALOGUE } from '@panoptesh/contracts';
 import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
@@ -128,7 +131,8 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
       payload: {
         reservationId: 'RES-ARR-901',
         assignedUnitId: 'UNIT-STD-101',
-        guestFullName: 'Ali Kaya',
+        guestFullName: 'Kerem Kaya',
+        tcknOrPassport: '24681357994',
         jurisdiction: 'EGM_POLIS',
       },
     };
@@ -233,5 +237,37 @@ describe('Wave 22: Live Stateful Workbench Hydrator & Interactive Form Binding',
 
     expect(data.resortDbSummary).toBeDefined();
     expect(data.resortDbSummary.departments).toBeDefined();
+  });
+
+  it('6. explicitly maps 100% of 192 SCREEN_CATALOGUE screens + RPT-01..32 and rejects unknown screens cleanly', async () => {
+    for (const screen of SCREEN_CATALOGUE) {
+      const mapped = resolveDefaultRpcForScreen(screen.code);
+      expect(mapped.router).toBeTruthy();
+      expect(mapped.queryProc).toBeTruthy();
+      expect(mapped.mutationProc).toBeTruthy();
+    }
+
+    for (let i = 1; i <= 32; i++) {
+      const rptCode = `RPT-${String(i).padStart(2, '0')}`;
+      const mapped = resolveDefaultRpcForScreen(rptCode);
+      expect(mapped.queryProc).toBe('executeCanonicalReportView');
+    }
+
+    const rptSnap = queryLiveScreenStateSnapshot('RPT-01');
+    expect(rptSnap.queryProcedure).toBe('executeCanonicalReportView');
+    expect(rptSnap.liveRouterData['reportCode']).toBe('RPT-01');
+    expect(Array.isArray(rptSnap.liveRouterData['reportRows'])).toBe(true);
+
+    expect(() => resolveDefaultRpcForScreen('UNMAPPED-XYZ-999')).toThrow(/UNMAPPED_WORKSPACE_SCREEN/);
+
+    const badRes = await fetch(`${baseUrl}/api/screen-action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screenCode: 'UNMAPPED-XYZ-999', actionType: 'MUTATION', payload: {} }),
+    });
+    expect(badRes.status).toBe(400);
+    const badJson = (await badRes.json()) as { ok: boolean; error: string };
+    expect(badJson.ok).toBe(false);
+    expect(badJson.error).toBe('UNMAPPED_WORKSPACE_SCREEN');
   });
 });

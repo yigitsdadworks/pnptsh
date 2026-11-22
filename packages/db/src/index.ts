@@ -19,5 +19,6 @@ export * from './kvkk-crypto-shredder-and-outbox-worker.js';
 export * from './live-postgres-write-through-adapter.js';
 export * from './pg-pool-driver.js';
 export * from './live-report-sql-hydrator.js';
+export * from './sister-app-pg-helper.js';
 
 

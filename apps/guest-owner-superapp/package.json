@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
     "@panoptesh/domain": "workspace:*",
     "@panoptesh/kernel": "workspace:*",
     "@panoptesh/ui": "workspace:*",
@@ -18,6 +19,8 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@panoptesh/pci-tokenization-vault": "workspace:*",
+    "@panoptesh/station-usb-bridge": "workspace:*",
     "@types/node": "^22.13.4",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8"

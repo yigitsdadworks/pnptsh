@@ -166,8 +166,8 @@ export interface LiveMobileCheckInRecord {
   readonly reservationId: string;
   readonly guestName: string;
   readonly unitNumber: string;
-  readonly bleKeyTokenId: string;
-  status: 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
+  readonly bleKeyTokenId: string | null;
+  status: 'PENDING_FRONT_DESK_ENCODER' | 'CHECKED_IN_BLE_ISSUED' | 'CHECKED_OUT_EXPRESS';
   readonly checkInTimeIso?: string | undefined;
   checkOutTimeIso?: string | undefined;
 }
@@ -272,8 +272,8 @@ function createInitialStore(tenantId: string): LiveGuestOwnerSuperAppStore {
         reservationId: 'RES-88219-IREM',
         guestName: 'Prof. Dr. İrem Çelik',
         unitNumber: 'Thermal Suite 402',
-        bleKeyTokenId: 'BLE-KALE-402-SEED-9A1F',
-        status: 'CHECKED_IN_BLE_ISSUED',
+        bleKeyTokenId: null,
+        status: 'PENDING_FRONT_DESK_ENCODER',
         checkInTimeIso: '2026-11-12T14:00:00.000Z',
       },
     ],
@@ -445,7 +445,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
   const effectiveFolioCharges = folioCharges ?? store.folioItems ?? DEFAULT_FOLIO_CHARGES;
   const effectiveFolioBalanceTry = folioBalanceTry ?? folioOutstandingBalanceTry ?? store.folioBalanceTry ?? '4050.00';
   const latestCheckIn = store.mobileCheckIns[store.mobileCheckIns.length - 1];
-  const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'BLE-KALE-402-SEED-9A1F';
+  const activeBleToken = bleKeyToken ?? latestCheckIn?.bleKeyTokenId ?? 'PENDING_FRONT_DESK_ENCODER';
   const latestMahsup = store.aidatMahsupStatements[store.aidatMahsupStatements.length - 1];
   const effectiveStopajWithholdingTry =
     rentalPayout.stopajWithholdingTry ??
@@ -1304,7 +1304,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                           class="font-mono badge-token"
                           data-testid={`live-ble-token-${ci.reservationId}`}
                         >
-                          BLE: {ci.bleKeyTokenId}
+                          BLE: {ci.bleKeyTokenId ?? 'PENDING_FRONT_DESK_ENCODER'}
                         </span>
                       </div>
                     </div>

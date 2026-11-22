@@ -268,8 +268,8 @@ export interface KbsGuestIdentity {
   readonly tcknOrPassport: string;
   readonly firstName: string;
   readonly lastName: string;
-  readonly fatherName: string;
-  readonly motherName: string;
+  readonly fatherName?: string | undefined;
+  readonly motherName?: string | undefined;
   readonly birthDate: Date;
   readonly nationalityCode: string; // ISO 3166-1 alpha-3, e.g. "TUR", "DEU"
 }
@@ -316,10 +316,10 @@ export function buildDualJurisdictionKbsPayload(input: KbsDispatchInput): KbsDis
     return `    <KimlikBilgisi>
       <KimlikNo>${escapeXml(g.tcknOrPassport)}</KimlikNo>
       <Uyruk>${escapeXml(g.nationalityCode)}</Uyruk>
-      <Adi>${escapeXml(g.firstName.toUpperCase())}</Adi>
-      <Soyadi>${escapeXml(g.lastName.toUpperCase())}</Soyadi>
-      <BabaAdi>${escapeXml(g.fatherName.toUpperCase())}</BabaAdi>
-      <AnaAdi>${escapeXml(g.motherName.toUpperCase())}</AnaAdi>
+      <Adi>${escapeXml((g.firstName ?? '').toUpperCase())}</Adi>
+      <Soyadi>${escapeXml((g.lastName ?? '').toUpperCase())}</Soyadi>
+      <BabaAdi>${escapeXml((g.fatherName ?? '').toUpperCase())}</BabaAdi>
+      <AnaAdi>${escapeXml((g.motherName ?? '').toUpperCase())}</AnaAdi>
       <DogumTarihi>${escapeXml(g.birthDate.toISOString().slice(0, 10))}</DogumTarihi>
       <KimlikTuru>${isTurkish ? 'TC_KIMLIK_KARTI' : 'YABANCI_PASAPORT'}</KimlikTuru>
     </KimlikBilgisi>`;

@@ -213,6 +213,7 @@ describe('Wave 25: Live Portal Server & 192-Screen Competitor Parity Audit Suite
             reservationId: 'RES-TAPE-101',
             assignedUnitId: 'UNIT-STD-101',
             guestFullName: 'Ahmet Yilmaz',
+            tcknOrPassport: '24681357994',
             jurisdiction: 'EGM_POLIS',
           },
         }),

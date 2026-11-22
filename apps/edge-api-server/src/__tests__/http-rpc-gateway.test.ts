@@ -142,6 +142,8 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
           input: {
             reservationId: 'RES-901',
             roomNumber: 'ROOM-101',
+            guestName: 'Kerem Kaya',
+            tcknOrPassport: '24681357994',
           },
         },
       });
@@ -171,6 +173,8 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
           input: {
             reservationId: 'RES-902',
             roomNumber: 'ROOM-102',
+            guestName: 'Fatma Sahin',
+            tcknOrPassport: '37412895436',
           },
         },
       });
@@ -189,6 +193,8 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
           input: {
             reservationId: 'RES-902',
             roomNumber: 'ROOM-102',
+            guestName: 'Fatma Sahin',
+            tcknOrPassport: '37412895436',
           },
         },
       });
@@ -291,9 +297,9 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
           jurisdiction: 'JANDARMA',
           facilityCode: '14008921',
           guest: {
-            tcknOrPassport: '12345678901',
+            tcknOrPassport: '24681357994',
             nationalityCode: 'TUR',
-            firstName: 'Ali',
+            firstName: 'Kerem',
             lastName: 'Kaya',
             fatherName: 'Hasan',
             motherName: 'Ayşe',
@@ -313,9 +319,29 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
       const kbs = body.kbsSubmission as Record<string, unknown>;
       expect(kbs.jurisdiction).toBe('JANDARMA');
       expect(kbs.xmlPayload).toContain('<TesisKodu>14008921</TesisKodu>');
-      expect(kbs.xmlPayload).toContain('<Adi>ALI</Adi>');
+      expect(kbs.xmlPayload).toContain('<Adi>KEREM</Adi>');
       expect(kbs.xmlPayload).toContain('<Soyadi>KAYA</Soyadi>');
       expect(broadcastReceived).toBe(true);
+
+      // Invalid Turkish TCKN or missing guest identity must reject with 400 VALIDATION_ERROR
+      const badRes = await gateway.handleRpcRequest({
+        method: 'POST',
+        path: '/workflows/express-checkin',
+        headers: {},
+        body: {
+          unitId: 'UNIT-101',
+          reservationId: 'RES-BAD-TCKN',
+          hkConditionStatus: 'INSPECTED',
+          guest: {
+            tcknOrPassport: '12345678901',
+            nationalityCode: 'TUR',
+            firstName: 'Bad',
+            lastName: 'Guest',
+          },
+        },
+      });
+      expect(badRes.status).toBe(400);
+      expect((badRes.body as Record<string, unknown>).error).toBe('VALIDATION_ERROR');
     });
 
     it('workflows/express-checkin rejects check-in with 422 when housekeeping condition is not INSPECTED and not Queue-Room held', async () => {
@@ -329,7 +355,7 @@ describe('Wave 5 Part B: EdgeHttpRpcGateway & Domain Integration', () => {
           hkConditionStatus: 'DIRTY', // Hard guard violation
           isQueueRoomHeld: false,
           guest: {
-            tcknOrPassport: '12345678901',
+            tcknOrPassport: '37412895436',
             nationalityCode: 'TUR',
             firstName: 'Can',
             lastName: 'Demir',

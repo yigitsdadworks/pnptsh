@@ -12,6 +12,7 @@
  */
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { URL } from 'node:url';
 import {
   Money,
@@ -23,7 +24,19 @@ import {
   verifySignedSessionToken,
 } from '@panoptesh/kernel';
 import { executeFefoLotPick, type InventoryLot } from '@panoptesh/domain';
-import { LivePostgresWriteThroughAdapter } from '@panoptesh/db';
+import {
+  LivePostgresWriteThroughAdapter,
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+  ensureSisterAppBaselineTx,
+  ensureSisterAppSnapshotTableAsync,
+  saveSisterAppStateSnapshotTx,
+  loadSisterAppStateSnapshotAsync,
+  insertBalancedFolioDoubleEntryTx,
+  recordAuditTrailEventTx,
+  isPgConnectivityError,
+  type PostgresPoolSqlDriver,
+} from '@panoptesh/db';
 import {
   h,
   Fragment,
@@ -37,6 +50,7 @@ import {
   TouchPosTerminalScreen,
   CoursePacedKdsScreen,
   getLivePosKdsStore,
+  type LivePosKdsStore,
   type LivePosCheck,
   type LivePosCheckItem,
   type LivePosSubCheck,
@@ -221,6 +235,7 @@ export interface PosKdsServerOptions {
   portalBridgeUrl?: string | undefined;
   requireAuth?: boolean | undefined;
   escrowHmacSecret?: string | undefined;
+  pgDriver?: PostgresPoolSqlDriver | undefined;
   pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
   enablePostgresWriteThrough?: boolean | undefined;
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
@@ -776,12 +791,71 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     'POS-TERM-01',
     options?.escrowHmacSecret ?? 'PANOPTESH_NARVEN_OFFLINE_ESCROW_MASTER_KEY_2026',
   );
+  const pgPersistenceEnabled = options?.enablePostgresWriteThrough !== false;
+  const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
+    ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
+    : undefined;
   const pgWriteThrough =
     options?.pgAdapter ??
-    (options?.enablePostgresWriteThrough === true ||
-    (process.env['PANOPTESH_AUTO_PG_WRITE_THROUGH'] === 'true' && Boolean(process.env['DATABASE_URL']))
-      ? new LivePostgresWriteThroughAdapter()
-      : undefined);
+    (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
+
+  let pgHydratedOnce = false;
+  let pgHydratePromise: Promise<void> | null = null;
+
+  async function ensurePosHydratedFromPostgres(): Promise<void> {
+    if (!pgDriver || pgHydratedOnce) return;
+    if (!pgHydratePromise) {
+      pgHydratePromise = (async () => {
+        const store = getLivePosKdsStore(tenantId);
+        const sisterSnap = await loadSisterAppStateSnapshotAsync<LivePosKdsStore>(
+          pgDriver,
+          tenantId,
+          'pos-kds',
+        );
+        if (sisterSnap && sisterSnap.state && sisterSnap.revision >= store.revision) {
+          store.openChecks = Array.isArray(sisterSnap.state.openChecks)
+            ? sisterSnap.state.openChecks
+            : store.openChecks;
+          store.checks = store.openChecks;
+          store.kdsTickets = Array.isArray(sisterSnap.state.kdsTickets)
+            ? sisterSnap.state.kdsTickets
+            : store.kdsTickets;
+          store.tickets = store.kdsTickets;
+          if (Array.isArray(sisterSnap.state.fefoLots)) {
+            store.fefoLots = sisterSnap.state.fefoLots;
+          }
+          if (Array.isArray(sisterSnap.state.bomDepletions)) {
+            store.bomDepletions = sisterSnap.state.bomDepletions;
+          }
+          if (sisterSnap.state.lastSplitResult) {
+            store.lastSplitResult = sisterSnap.state.lastSplitResult;
+          }
+          store.revision = Math.max(store.revision, sisterSnap.revision);
+        } else if (pgWriteThrough) {
+          const gwSnap = await pgWriteThrough
+            .loadTenantSnapshotFromPostgresAsync(tenantId)
+            .catch((err) => {
+              if (isPgConnectivityError(err)) throw err;
+              return null;
+            });
+          if (gwSnap && gwSnap.revision > store.revision) {
+            if (Array.isArray(gwSnap.posChecks) && gwSnap.posChecks.length > 0) {
+              store.openChecks = gwSnap.posChecks as unknown as LivePosCheck[];
+              store.checks = store.openChecks;
+            }
+            if (Array.isArray(gwSnap.kdsTickets) && gwSnap.kdsTickets.length > 0) {
+              store.kdsTickets = gwSnap.kdsTickets as unknown as LiveKdsTicket[];
+              store.tickets = store.kdsTickets;
+            }
+          }
+        }
+        pgHydratedOnce = true;
+      })().finally(() => {
+        pgHydratePromise = null;
+      });
+    }
+    await pgHydratePromise;
+  }
 
   async function emitCrossAppBridgeEvent(
     eventType: string,
@@ -895,6 +969,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         });
         res.end(SW_SCRIPT);
         return;
+      }
+
+      if (pgDriver && pathname !== '/api/bridge/configure' && pathname !== '/api/bridge/events') {
+        await ensurePosHydratedFromPostgres();
       }
 
       // 3. Live State JSON Telemetry API
@@ -1124,7 +1202,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             totalTryFormatted: totalMoney.format(),
             items: mergedItems,
           };
-          store.openChecks[existingIdx] = check;
         } else {
           const totalMoney = computeCheckTotalMoney(items, [], fallbackTotalFormatted);
           check = {
@@ -1138,10 +1215,145 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             totalTryFormatted: totalMoney.format(),
             items,
           };
-          store.openChecks.push(check);
         }
 
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const tableUuid = toDeterministicUuid(`pos_table:${baseline.tenantUuid}`, check.tableCode);
+            const tableNumber = check.tableCode.slice(0, 16) || 'T-01';
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, check.checkId);
+
+            await client.query(
+              `INSERT INTO public.pos_dining_table (
+                 table_id, tenant_id, profit_center_id, table_number, max_seats, table_state
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'OCCUPIED')
+               ON CONFLICT (table_id) DO UPDATE SET
+                 table_state = 'OCCUPIED'`,
+              [tableUuid, baseline.tenantUuid, baseline.profitCenterUuid, tableNumber, Math.max(1, check.covers)],
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
+                 table_id, folio_window_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid, $8::date, $9)
+               ON CONFLICT (pos_check_id) DO UPDATE SET
+                 table_id = EXCLUDED.table_id,
+                 guest_cover_count = EXCLUDED.guest_cover_count`,
+              [
+                posCheckUuid,
+                baseline.tenantUuid,
+                baseline.profitCenterUuid,
+                baseline.vknUuid,
+                baseline.staffUserUuid,
+                tableUuid,
+                baseline.folioWindowUuid,
+                '2026-11-12',
+                Math.max(1, check.covers),
+              ],
+            );
+
+            const itemsToPersist: readonly LivePosCheckItem[] =
+              items.length > 0
+                ? items
+                : [
+                    {
+                      lineId: `L-${check.checkId}-BASE`,
+                      code: 'PLU-FNB-001',
+                      name: String(body['itemName'] || `Adisyon ${check.checkId}`),
+                      quantity: 1,
+                      unitPriceTry: check.totalTry ?? '350.00',
+                      grossTry: check.totalTryFormatted,
+                      kdvPercent: 10,
+                    },
+                  ];
+
+            for (let idx = 0; idx < itemsToPersist.length; idx++) {
+              const it = itemsToPersist[idx]!;
+              const pluCode = String(
+                it.code ||
+                  `PLU-${String(it.name || 'ITEM')
+                    .replace(/[^A-Za-z0-9]/g, '')
+                    .slice(0, 12)
+                    .toUpperCase() || idx + 1}`,
+              ).slice(0, 24);
+              const pluUuid = toDeterministicUuid(`plu:${baseline.tenantUuid}`, pluCode);
+              const unitPriceDec = parseCleanMoneyAmount(it.unitPriceTry, '250.00').amount.toFixed(2);
+              const grossDec = parseCleanMoneyAmount(it.grossTry, unitPriceDec).amount.toFixed(2);
+
+              const pluRes = await client.query<{ plu_id: string }>(
+                `INSERT INTO public.pos_menu_plu_item (
+                   plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try, is_alcoholic_beverage
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'HOT_LINE', $6::numeric(18,2), $7)
+                 ON CONFLICT (tenant_id, plu_code) DO UPDATE SET
+                   item_name_tr = EXCLUDED.item_name_tr
+                 RETURNING plu_id::text`,
+                [
+                  pluUuid,
+                  baseline.tenantUuid,
+                  baseline.profitCenterUuid,
+                  pluCode,
+                  it.name,
+                  unitPriceDec,
+                  it.kdvPercent === 20,
+                ],
+              );
+              const resolvedPluId = pluRes.rows[0]?.plu_id ?? baseline.pluUuid;
+              const lineUuid = toDeterministicUuid(
+                `pos_line:${baseline.tenantUuid}`,
+                `${check.checkId}:${it.lineId || idx}`,
+              );
+
+              await client.query(
+                `INSERT INTO public.pos_check_line (
+                   check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id,
+                   seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, 1, $7::numeric(10,3), $8::numeric(18,2), $9::numeric(18,2), $10::jsonb)
+                 ON CONFLICT (check_line_id) DO NOTHING`,
+                [
+                  lineUuid,
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  posCheckUuid,
+                  resolvedPluId,
+                  Math.max(1, it.seatNumber ?? 1),
+                  Number(it.quantity || 1).toFixed(3),
+                  unitPriceDec,
+                  grossDec,
+                  JSON.stringify(it.modifiers ?? []),
+                ],
+              );
+            }
+
+            if (existingIdx >= 0) {
+              store.openChecks[existingIdx] = check;
+            } else {
+              store.openChecks.push(check);
+            }
+            store.checks = store.openChecks;
+            store.revision = nextRevision;
+
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          if (existingIdx >= 0) {
+            store.openChecks[existingIdx] = check;
+          } else {
+            store.openChecks.push(check);
+          }
+          store.checks = store.openChecks;
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent('POS_CHECK_OPENED', {
           checkId: check.checkId,
@@ -1194,33 +1406,95 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const existingIdx = store.kdsTickets.findIndex((t) => t.ticketId === ticketId);
-        let ticket: LiveKdsTicket;
-        if (existingIdx >= 0) {
-          ticket = {
-            ...store.kdsTickets[existingIdx]!,
-            status: 'FIRED',
-            items: items.length > 0 ? items : store.kdsTickets[existingIdx]!.items,
-          };
-          store.kdsTickets[existingIdx] = ticket;
+        const nowIso = new Date().toISOString();
+        const ticket: LiveKdsTicket =
+          existingIdx >= 0
+            ? {
+                ...store.kdsTickets[existingIdx]!,
+                status: 'FIRED',
+                firedAtIso: store.kdsTickets[existingIdx]!.firedAtIso ?? nowIso,
+                items: items.length > 0 ? items : store.kdsTickets[existingIdx]!.items,
+              }
+            : {
+                ticketId,
+                checkId,
+                tableCode,
+                courseNumber,
+                station,
+                status: 'FIRED',
+                firedAtIso: nowIso,
+                items,
+              };
+
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+            const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticketId);
+            const stationCode = station.slice(0, 24) || 'KDS-HOT-LINE';
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2)
+               ON CONFLICT (pos_check_id) DO NOTHING`,
+              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, '2026-11-12'],
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_check_line (
+                 check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 250.00, 250.00)
+               ON CONFLICT (check_line_id) DO NOTHING`,
+              [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, Math.max(1, courseNumber)],
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_kds_ticket_state (
+                 check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, fired_at
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'FIRED', now())
+               ON CONFLICT (check_line_id) DO UPDATE SET
+                 kds_station_code = EXCLUDED.kds_station_code,
+                 kds_status = 'FIRED',
+                 fired_at = COALESCE(public.pos_kds_ticket_state.fired_at, now())`,
+              [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, stationCode],
+            );
+
+            if (existingIdx >= 0) {
+              store.kdsTickets[existingIdx] = ticket;
+            } else {
+              store.kdsTickets.push(ticket);
+            }
+            store.tickets = store.kdsTickets;
+            const chk = store.openChecks.find((c) => c.checkId === checkId);
+            if (chk && chk.status === 'OPEN') {
+              chk.status = 'FIRED';
+            }
+            store.revision = nextRevision;
+
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
         } else {
-          ticket = {
-            ticketId,
-            checkId,
-            tableCode,
-            courseNumber,
-            station,
-            status: 'FIRED',
-            items,
-          };
-          store.kdsTickets.push(ticket);
+          if (existingIdx >= 0) {
+            store.kdsTickets[existingIdx] = ticket;
+          } else {
+            store.kdsTickets.push(ticket);
+          }
+          store.tickets = store.kdsTickets;
+          const chk = store.openChecks.find((c) => c.checkId === checkId);
+          if (chk && chk.status === 'OPEN') {
+            chk.status = 'FIRED';
+          }
+          store.revision = nextRevision;
         }
-
-        const chk = store.openChecks.find((c) => c.checkId === checkId);
-        if (chk && chk.status === 'OPEN') {
-          chk.status = 'FIRED';
-        }
-
-        store.revision += 1;
 
         await emitCrossAppBridgeEvent('POS_COURSE_FIRED', {
           checkId: ticket.checkId,
@@ -1477,9 +1751,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           return;
         }
 
-        // Apply settlement state to live POS store
+        // Compute settlement & FEFO deductions BEFORE applying to RAM so PG failure leaves RAM untouched
         const settledTryFormatted = settlementResult.grandTotalPaid.format();
-        let chk: LivePosCheck;
         const settlementSummary = {
           settlementMode: settlementResult.settlementMode,
           totalTaxableGrossTry: settlementResult.totalTaxableGross.amount.toFixed(2),
@@ -1492,36 +1765,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           settledAtUtc: settlementResult.settledAtUtc,
         };
 
-        if (!existingChk) {
-          chk = {
-            checkId,
-            tableCode,
-            outletCode,
-            sellerVkn,
-            covers: 2,
-            status: newStatus,
-            totalTry: settlementResult.grandTotalPaid.amount.toFixed(2),
-            totalTryFormatted: body['settledTryFormatted'] ? String(body['settledTryFormatted']) : settledTryFormatted,
-            items: [...candidateItems],
-            lastSettlement: settlementSummary,
-          };
-          store.openChecks.push(chk);
-        } else {
-          existingChk.status = newStatus;
-          existingChk.totalTry = settlementResult.grandTotalPaid.amount.toFixed(2);
-          existingChk.totalTryFormatted = body['settledTryFormatted']
-            ? String(body['settledTryFormatted'])
-            : settledTryFormatted;
-          existingChk.lastSettlement = settlementSummary;
-          chk = existingChk;
-        }
-
-        // Recipe BOM FEFO Ingredient Depletion
-        if (!store.fefoLots) store.fefoLots = [];
-        if (!store.bomDepletions) store.bomDepletions = [];
+        const currentFefoLots = Array.isArray(store.fefoLots) ? store.fefoLots : [];
+        const lotQuantityUpdates = new Map<string, string>();
         const bomDepleted: LivePosBomDepletionRecord[] = [];
-        const itemsForBom = chk.items.length > 0
-          ? chk.items
+        const itemsForBom = candidateItems.length > 0
+          ? candidateItems
           : [{ lineId: `L-${checkId}`, name: String(body['itemName'] || `Adisyon ${checkId}`), quantity: 1, unitPriceTry: '350.00', grossTry: settledTryFormatted, kdvPercent: 10 }];
 
         for (const item of itemsForBom) {
@@ -1529,13 +1777,16 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           for (const spec of specs) {
             const totalQtyDec = toDecimal(spec.qtyPerPortion).times(Math.max(1, item.quantity || 1));
             const requestedQty = Quantity.from(totalQtyDec, spec.unit);
-            const matchingStoreLots = store.fefoLots.filter((lot) => lot.skuCode === spec.skuCode);
+            const matchingStoreLots = currentFefoLots.filter((lot) => lot.skuCode === spec.skuCode);
             if (matchingStoreLots.length === 0) continue;
 
             const domainLots: InventoryLot[] = matchingStoreLots.map((lot) => ({
               lotId: lot.lotId,
               skuCode: lot.skuCode,
-              quantityOnHand: Quantity.from(toDecimal(lot.quantityOnHand), lot.unit),
+              quantityOnHand: Quantity.from(
+                toDecimal(lotQuantityUpdates.get(lot.lotId) ?? lot.quantityOnHand),
+                lot.unit,
+              ),
               expiryDate: new Date(lot.expiryDateIso),
               receivedDate: new Date(lot.receivedDateIso),
               unitCostPrice: Money.from(lot.unitCostTry, 'TRY'),
@@ -1543,17 +1794,18 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
             const pickResult = executeFefoLotPick(requestedQty, domainLots);
             for (const picked of pickResult.pickedLots) {
-              const targetLot = store.fefoLots.find((l) => l.lotId === picked.lotId);
+              const targetLot = currentFefoLots.find((l) => l.lotId === picked.lotId);
               if (targetLot) {
+                const baseQty = lotQuantityUpdates.get(picked.lotId) ?? targetLot.quantityOnHand;
                 const remainingDec = Decimal.max(
                   0,
-                  toDecimal(targetLot.quantityOnHand).minus(picked.quantityPicked.amount),
+                  toDecimal(baseQty).minus(picked.quantityPicked.amount),
                 );
-                targetLot.quantityOnHand = remainingDec.toFixed(3);
+                lotQuantityUpdates.set(picked.lotId, remainingDec.toFixed(3));
               }
               const depletionRec: LivePosBomDepletionRecord = {
-                depletionId: `BOM-${checkId}-${picked.lotId}-${store.bomDepletions.length + 1}`,
-                checkId: chk.checkId,
+                depletionId: `BOM-${checkId}-${picked.lotId}-${(store.bomDepletions?.length ?? 0) + bomDepleted.length + 1}`,
+                checkId,
                 itemName: item.name,
                 skuCode: spec.skuCode,
                 lotId: picked.lotId,
@@ -1562,40 +1814,219 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 movingWeightedAverageCostTry: pickResult.movingWeightedAverageCost.amount.toFixed(2),
                 recordedAtIso: settlementResult.settledAtUtc,
               };
-              store.bomDepletions.push(depletionRec);
               bomDepleted.push(depletionRec);
             }
           }
         }
 
-        store.revision += 1;
-
-        if (pgWriteThrough) {
-          try {
-            await pgWriteThrough.persistTenantSnapshotToPostgresAsync({
-              tenantId,
-              vknId: sellerVkn,
-              revision: store.revision,
-              lastMutationProcedure: 'posTouchTerminal.settlePosCheck',
-              savedAtIso: settlementResult.settledAtUtc,
-              rooms: [],
-              reservations: [],
-              stays: [],
-              folios: [],
-              posChecks: store.openChecks,
-              kdsTickets: store.kdsTickets,
-              hkTasks: [],
-              spaAppointments: [],
-              devremulkContracts: [],
-              outboxEvents: [],
-              nightAuditRuns: [],
-              wmsStockLots: store.fefoLots,
-            });
-          } catch (pgErr: unknown) {
-            if (options?.pgAdapter || options?.enablePostgresWriteThrough === true) {
-              throw pgErr;
+        const nextTotalTryFormatted = body['settledTryFormatted']
+          ? String(body['settledTryFormatted'])
+          : settledTryFormatted;
+        const candidateChk: LivePosCheck = existingChk
+          ? {
+              ...existingChk,
+              status: newStatus,
+              totalTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+              totalTryFormatted: nextTotalTryFormatted,
+              lastSettlement: settlementSummary,
             }
+          : {
+              checkId,
+              tableCode,
+              outletCode,
+              sellerVkn,
+              covers: 2,
+              status: newStatus,
+              totalTry: settlementResult.grandTotalPaid.amount.toFixed(2),
+              totalTryFormatted: nextTotalTryFormatted,
+              items: [...candidateItems],
+              lastSettlement: settlementSummary,
+            };
+
+        const applySettleMemoryState = (): void => {
+          if (!store.fefoLots) store.fefoLots = [];
+          if (!store.bomDepletions) store.bomDepletions = [];
+          for (const [lotId, qty] of lotQuantityUpdates.entries()) {
+            const target = store.fefoLots.find((l) => l.lotId === lotId);
+            if (target) target.quantityOnHand = qty;
           }
+          store.bomDepletions.push(...bomDepleted);
+          if (existingIdx >= 0) {
+            store.openChecks[existingIdx] = candidateChk;
+          } else {
+            store.openChecks.push(candidateChk);
+          }
+          store.checks = store.openChecks;
+          store.revision += 1;
+        };
+
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, candidateChk.checkId);
+            const okcReceiptNo = settlementSummary.fiscalReceiptNumber
+              ? settlementSummary.fiscalReceiptNumber.slice(0, 32)
+              : null;
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, folio_window_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, $8)
+               ON CONFLICT (pos_check_id) DO NOTHING`,
+              [
+                posCheckUuid,
+                baseline.tenantUuid,
+                baseline.profitCenterUuid,
+                baseline.vknUuid,
+                baseline.staffUserUuid,
+                baseline.folioWindowUuid,
+                '2026-11-12',
+                Math.max(1, candidateChk.covers),
+              ],
+            );
+
+            await client.query(
+              `UPDATE public.pos_check_header
+               SET closed_at = now(),
+                   settlement_tender = $2,
+                   voluntary_tip_amt_try = $3::numeric(18,2),
+                   gmp3_okc_receipt_no = COALESCE($4, gmp3_okc_receipt_no)
+               WHERE pos_check_id = $1::uuid`,
+              [
+                posCheckUuid,
+                newStatus.slice(0, 32),
+                settlementSummary.tipLiabilityTry,
+                okcReceiptNo,
+              ],
+            );
+
+            for (const dep of bomDepleted) {
+              const skuUuid = toDeterministicUuid(`sku:${baseline.tenantUuid}`, dep.skuCode);
+              const skuRes = await client.query<{ sku_id: string }>(
+                `INSERT INTO public.wms_sku_master (
+                   sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
+                   moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
+                 ) VALUES ($1::uuid, $2::uuid, $3, $4, $5, $5, $5, $6::numeric(18,4), '150.01.001', '740.01.001')
+                 ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
+                   moving_weighted_avg_try = EXCLUDED.moving_weighted_avg_try
+                 RETURNING sku_id::text`,
+                [
+                  skuUuid,
+                  baseline.tenantUuid,
+                  dep.skuCode.slice(0, 32),
+                  dep.itemName,
+                  dep.unit.slice(0, 12) || 'KG',
+                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                ],
+              );
+              const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
+              const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, dep.lotId);
+              const updatedLotQty = Number(lotQuantityUpdates.get(dep.lotId) ?? '50.000').toFixed(4);
+              await client.query(
+                `INSERT INTO public.wms_depot_physical_lot (
+                   lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
+                   received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', '2026-11-12'::date, '2026-12-31'::date, $6::numeric(18,4), $7::numeric(18,4))
+                 ON CONFLICT (lot_id) DO UPDATE SET
+                   qty_on_hand_stock_uom = EXCLUDED.qty_on_hand_stock_uom`,
+                [
+                  lotUuid,
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  baseline.depotUuid,
+                  resolvedSkuId,
+                  updatedLotQty,
+                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                ],
+              );
+              const negQty = `-${Math.abs(Number(dep.depletedQty || '0')).toFixed(4)}`;
+              await client.query(
+                `INSERT INTO public.wms_stock_movement_ledger (
+                   movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
+                   qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'POS_BOM_DEPLETION', $6::numeric(18,4), $7::numeric(18,4), $8::numeric(18,4), $8::numeric(18,4), $9::date)`,
+                [
+                  randomUUID(),
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  lotUuid,
+                  resolvedSkuId,
+                  negQty,
+                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                  Math.abs(Number(dep.depletedQty || '0')).toFixed(4),
+                  '2026-11-12',
+                ],
+              );
+            }
+
+            if (newStatus === 'SETTLED_ROOM_CHARGE') {
+              const grossNum = Math.max(0, Number(settlementSummary.totalTaxableGrossTry));
+              const kdvNum = Math.min(grossNum, Math.max(0, Number(settlementSummary.totalKdvTry)));
+              const netNum = Math.max(0, grossNum - kdvNum);
+              if (grossNum > 0) {
+                await insertBalancedFolioDoubleEntryTx(client, baseline, {
+                  businessDate: '2026-11-12',
+                  netAmountTry: netNum.toFixed(2),
+                  kdvRatePct: 10,
+                  kdvAmountTry: kdvNum.toFixed(2),
+                  grossAmountTry: grossNum.toFixed(2),
+                  debitLeg: {
+                    trxCode: 'POS_ROOM_CHARGE',
+                    usaliScheduleCode: 'SCH-AR-GUEST',
+                    logoGlAccountCode: '120.01.001',
+                    transactionGroup: 'RECEIVABLE',
+                    isRevenue: false,
+                  },
+                  creditLeg: {
+                    trxCode: 'FNB_POS_REV',
+                    usaliScheduleCode: 'SCH-02-FNB',
+                    logoGlAccountCode: '600.02.001',
+                    transactionGroup: 'FNB_REVENUE',
+                    isRevenue: true,
+                  },
+                });
+              }
+            }
+
+            applySettleMemoryState();
+            store.revision = nextRevision;
+
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          applySettleMemoryState();
+          store.revision = nextRevision;
+        }
+
+        const chk = candidateChk;
+        if (options?.pgAdapter && pgWriteThrough) {
+          await pgWriteThrough.persistTenantSnapshotToPostgresAsync({
+            tenantId,
+            vknId: sellerVkn,
+            revision: store.revision,
+            lastMutationProcedure: 'posTouchTerminal.settlePosCheck',
+            savedAtIso: settlementResult.settledAtUtc,
+            rooms: [],
+            reservations: [],
+            stays: [],
+            folios: [],
+            posChecks: store.openChecks,
+            kdsTickets: store.kdsTickets,
+            hkTasks: [],
+            spaAppointments: [],
+            devremulkContracts: [],
+            outboxEvents: [],
+            nightAuditRuns: [],
+            wmsStockLots: store.fefoLots,
+          });
         }
 
         await emitCrossAppBridgeEvent('POS_CHECK_SETTLED', {
@@ -1686,33 +2117,97 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           amountTryFormatted: share.format(),
         }));
 
-        if (chk) {
-          chk.splitMode = splitMode;
-          chk.subChecks = subChecks;
-        } else {
-          chk = {
+        const nextRevision = store.revision + 1;
+        const applySplitMemory = (): void => {
+          if (chk) {
+            chk.splitMode = splitMode;
+            chk.subChecks = subChecks;
+          } else {
+            chk = {
+              checkId,
+              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
+              sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+              covers: subChecks.length,
+              status: 'OPEN',
+              totalTryFormatted: originalMoney.format(),
+              items: [],
+              splitMode,
+              subChecks,
+            };
+            store.openChecks.push(chk);
+          }
+          store.checks = store.openChecks;
+          store.lastSplitResult = {
             checkId,
-            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
-            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
-            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
-            covers: subChecks.length,
-            status: 'OPEN',
-            totalTryFormatted: originalMoney.format(),
-            items: [],
             splitMode,
+            originalTotalTry: originalMoney.amount.toFixed(2),
             subChecks,
+            zeroResidualVerified,
           };
-          store.openChecks.push(chk);
-        }
-
-        store.lastSplitResult = {
-          checkId,
-          splitMode,
-          originalTotalTry: originalMoney.amount.toFixed(2),
-          subChecks,
-          zeroResidualVerified,
+          store.revision = nextRevision;
         };
-        store.revision += 1;
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, folio_window_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, $8)
+               ON CONFLICT (pos_check_id) DO UPDATE SET
+                 guest_cover_count = EXCLUDED.guest_cover_count`,
+              [
+                posCheckUuid,
+                baseline.tenantUuid,
+                baseline.profitCenterUuid,
+                baseline.vknUuid,
+                baseline.staffUserUuid,
+                baseline.folioWindowUuid,
+                '2026-11-12',
+                Math.max(1, subChecks.length),
+              ],
+            );
+
+            for (const sub of subChecks) {
+              const splitLineUuid = toDeterministicUuid(
+                `pos_split_line:${baseline.tenantUuid}`,
+                sub.subCheckId,
+              );
+              await client.query(
+                `INSERT INTO public.pos_check_line (
+                   check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id,
+                   seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb
+                 ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, 1, 1.000, $7::numeric(18,2), $7::numeric(18,2), $8::jsonb)
+                 ON CONFLICT (check_line_id) DO NOTHING`,
+                [
+                  splitLineUuid,
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  posCheckUuid,
+                  baseline.pluUuid,
+                  Math.max(1, sub.shareIndex),
+                  sub.amountTry,
+                  JSON.stringify([`SPLIT_${splitMode}`, sub.subCheckId]),
+                ],
+              );
+            }
+
+            applySplitMemory();
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          applySplitMemory();
+        }
 
         await emitCrossAppBridgeEvent('POS_CHECK_SPLIT', {
           checkId,
@@ -1774,25 +2269,9 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           ? (body['modifiers'] as unknown[]).map((m) => String(m))
           : [];
 
-        let chk = store.openChecks.find((c) => c.checkId === checkId);
-        if (!chk) {
-          chk = {
-            checkId,
-            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
-            outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
-            sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
-            covers: 4,
-            status: 'OPEN',
-            totalTry: '900.00',
-            totalTryFormatted: '900.00 TRY',
-            items: [],
-            voidCompEntries: [],
-          };
-          store.openChecks.push(chk);
-        }
-
+        let existingChk = store.openChecks.find((c) => c.checkId === checkId);
         const currentTotalStr =
-          String(chk.totalTry || chk.totalTryFormatted || '900.00')
+          String(existingChk?.totalTry || existingChk?.totalTryFormatted || '900.00')
             .replace(/[^0-9.-]/g, '')
             .trim() || '900.00';
         const currentTotalMoney = Money.from(currentTotalStr, 'TRY');
@@ -1801,9 +2280,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             ? currentTotalMoney.subtract(deductedMoney)
             : Money.zero('TRY');
         const newCheckTotalTry = updatedTotalMoney.amount.toFixed(2);
-
-        chk.totalTry = newCheckTotalTry;
-        chk.totalTryFormatted = updatedTotalMoney.format();
 
         const auditEntry: LivePosVoidCompEntry = {
           auditId: `VOID-${Date.now().toString(36).toUpperCase()}`,
@@ -1816,11 +2292,123 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
           modifiers,
           recordedAtIso: new Date().toISOString(),
         };
-        if (!Array.isArray(chk.voidCompEntries)) {
-          chk.voidCompEntries = [];
+
+        const applyVoidMemory = (): void => {
+          if (!existingChk) {
+            existingChk = {
+              checkId,
+              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              outletCode: String(body['outletCode'] || 'OUTLET_FNB_BAR_01'),
+              sellerVkn: String(body['sellerVkn'] || 'VKN_HOTEL_OPCO_01'),
+              covers: 4,
+              status: 'OPEN',
+              totalTry: newCheckTotalTry,
+              totalTryFormatted: updatedTotalMoney.format(),
+              items: [],
+              voidCompEntries: [auditEntry],
+            };
+            store.openChecks.push(existingChk);
+          } else {
+            existingChk.totalTry = newCheckTotalTry;
+            existingChk.totalTryFormatted = updatedTotalMoney.format();
+            if (!Array.isArray(existingChk.voidCompEntries)) {
+              existingChk.voidCompEntries = [];
+            }
+            existingChk.voidCompEntries.push(auditEntry);
+          }
+          store.checks = store.openChecks;
+          store.revision += 1;
+        };
+
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, checkId);
+            const originalLineUuid = toDeterministicUuid(
+              `pos_line:${baseline.tenantUuid}`,
+              `${checkId}:${existingChk?.items[0]?.lineId ?? '0'}`,
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, folio_window_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, 4)
+               ON CONFLICT (pos_check_id) DO NOTHING`,
+              [
+                posCheckUuid,
+                baseline.tenantUuid,
+                baseline.profitCenterUuid,
+                baseline.vknUuid,
+                baseline.staffUserUuid,
+                baseline.folioWindowUuid,
+                '2026-11-12',
+              ],
+            );
+
+            // Append-only negative reversal line (NEVER UPDATE/DELETE existing pos_check_line rows)
+            const negPayable = `-${Math.abs(Number(deductedTry)).toFixed(2)}`;
+            await client.query(
+              `INSERT INTO public.pos_check_line (
+                 check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id,
+                 seat_no, course_no, quantity, unit_price_try, net_payable_try, modifiers_jsonb,
+                 reverses_check_line_id, void_classification, void_reason_code, void_authorizer_id
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, 1, -1.000, $7::numeric(18,2), $8::numeric(18,2), $9::jsonb, $10::uuid, $11, $12, $13::uuid)`,
+              [
+                randomUUID(),
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                posCheckUuid,
+                baseline.pluUuid,
+                Math.max(1, seatNumber),
+                deductedTry,
+                negPayable,
+                JSON.stringify(modifiers),
+                originalLineUuid,
+                operation.slice(0, 24),
+                reasonCode.slice(0, 32),
+                baseline.staffUserUuid,
+              ],
+            );
+
+            await recordAuditTrailEventTx(client, {
+              tenantUuid: baseline.tenantUuid,
+              vknUuid: baseline.vknUuid,
+              actorUserUuid: baseline.staffUserUuid,
+              departmentCode: 'FNB',
+              screenCode: 'FNB-01',
+              actionType: operation,
+              aggregateType: 'POS_CHECK',
+              aggregateUuid: posCheckUuid,
+              payload: {
+                checkId,
+                itemCode: itemCode ?? null,
+                itemName,
+                deductedTry,
+                newCheckTotalTry,
+                seatNumber,
+                modifiers,
+                verifiedActorId: pinCheck.verifiedActorId ?? null,
+              },
+              reasonCode,
+            });
+
+            applyVoidMemory();
+            store.revision = nextRevision;
+
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          applyVoidMemory();
+          store.revision = nextRevision;
         }
-        chk.voidCompEntries.push(auditEntry);
-        store.revision += 1;
 
         await emitCrossAppBridgeEvent('POS_ITEM_VOIDED_OR_COMPED', {
           checkId,
@@ -1891,31 +2479,96 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const ticketId = String(body['ticketId'] || store.kdsTickets[0]?.ticketId || 'TKT-101');
         const nowIso = new Date().toISOString();
 
-        let ticket = store.kdsTickets.find((t) => t.ticketId === ticketId);
-        if (!ticket) {
-          ticket = {
-            ticketId,
-            checkId: String(body['checkId'] || 'CHK-101'),
-            tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
-            courseNumber: 1,
-            station: String(body['station'] || 'KDS-HOT-LINE'),
-            status: 'BUMPED',
-            items: [],
-            firedAtIso: nowIso,
-            prepStartedAtIso: nowIso,
-            expoReadyAtIso: nowIso,
-            tableDeliveredAtIso: nowIso,
-          };
-          store.kdsTickets.push(ticket);
-        } else {
-          if (!ticket.firedAtIso) ticket.firedAtIso = nowIso;
-          if (!ticket.prepStartedAtIso) ticket.prepStartedAtIso = nowIso;
-          if (!ticket.expoReadyAtIso) ticket.expoReadyAtIso = nowIso;
-          ticket.tableDeliveredAtIso = nowIso;
-          ticket.status = 'BUMPED';
-        }
+        const existingTicket = store.kdsTickets.find((t) => t.ticketId === ticketId);
+        const ticket: LiveKdsTicket = existingTicket
+          ? {
+              ...existingTicket,
+              firedAtIso: existingTicket.firedAtIso ?? nowIso,
+              prepStartedAtIso: existingTicket.prepStartedAtIso ?? nowIso,
+              expoReadyAtIso: existingTicket.expoReadyAtIso ?? nowIso,
+              tableDeliveredAtIso: nowIso,
+              status: 'BUMPED',
+            }
+          : {
+              ticketId,
+              checkId: String(body['checkId'] || 'CHK-101'),
+              tableCode: String(body['tableCode'] || 'Table 14 (Terrace)'),
+              courseNumber: 1,
+              station: String(body['station'] || 'KDS-HOT-LINE'),
+              status: 'BUMPED',
+              items: [],
+              firedAtIso: nowIso,
+              prepStartedAtIso: nowIso,
+              expoReadyAtIso: nowIso,
+              tableDeliveredAtIso: nowIso,
+            };
 
-        store.revision += 1;
+        const applyBumpMemory = (): void => {
+          const idx = store.kdsTickets.findIndex((t) => t.ticketId === ticketId);
+          if (idx >= 0) {
+            store.kdsTickets[idx] = ticket;
+          } else {
+            store.kdsTickets.push(ticket);
+          }
+          store.tickets = store.kdsTickets;
+          store.revision += 1;
+        };
+
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
+            const posCheckUuid = toDeterministicUuid(`pos_check:${baseline.tenantUuid}`, ticket.checkId);
+            const kdsLineUuid = toDeterministicUuid(`kds_line:${baseline.tenantUuid}`, ticket.ticketId);
+            const stationCode = ticket.station.slice(0, 24) || 'KDS-HOT-LINE';
+
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id, business_date, guest_cover_count
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 2)
+               ON CONFLICT (pos_check_id) DO NOTHING`,
+              [posCheckUuid, baseline.tenantUuid, baseline.profitCenterUuid, baseline.vknUuid, baseline.staffUserUuid, '2026-11-12'],
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_check_line (
+                 check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, seat_no, course_no, quantity, unit_price_try, net_payable_try
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6, 1.000, 250.00, 250.00)
+               ON CONFLICT (check_line_id) DO NOTHING`,
+              [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, posCheckUuid, baseline.pluUuid, Math.max(1, ticket.courseNumber)],
+            );
+
+            await client.query(
+              `INSERT INTO public.pos_kds_ticket_state (
+                 check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status,
+                 fired_at, bumped_at, expo_ready_at, table_delivered_at, bumped_ready_at, delivered_at
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'BUMPED', now(), now(), now(), now(), now(), now())
+               ON CONFLICT (check_line_id) DO UPDATE SET
+                 kds_status = 'BUMPED',
+                 bumped_at = now(),
+                 expo_ready_at = COALESCE(public.pos_kds_ticket_state.expo_ready_at, now()),
+                 table_delivered_at = now(),
+                 bumped_ready_at = now(),
+                 delivered_at = now()`,
+              [kdsLineUuid, baseline.tenantUuid, baseline.vknUuid, stationCode],
+            );
+
+            applyBumpMemory();
+            store.revision = nextRevision;
+
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'pos-kds',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          applyBumpMemory();
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent('KDS_TICKET_BUMPED', {
           ticketId: ticket.ticketId,
@@ -2089,8 +2742,19 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       res.end(JSON.stringify({ error: 'Not Found', pathname }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
+      if (isPgConnectivityError(err)) {
+        res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+            message,
+          }),
+        );
+        return;
+      }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Internal Server Error', message }));
+      res.end(JSON.stringify({ ok: false, error: 'Internal Server Error', message }));
     }
   });
 

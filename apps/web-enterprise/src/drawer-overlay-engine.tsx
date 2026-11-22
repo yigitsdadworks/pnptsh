@@ -21,11 +21,243 @@
 
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import { SCREEN_CATALOGUE, type ScreenDefinition } from '@panoptesh/contracts';
+import { z } from 'zod';
 import {
   getInteractiveFieldsForRouter,
   resolveDefaultRpcForScreen,
   type InteractiveFormField,
 } from './live-workbench-hydrator.js';
+
+// ============================================================================
+// Strict Domain-Typed Drawer Zod Schemas (Financial & Statutory Drawers)
+// ============================================================================
+
+const tryAmountStringSchema = z
+  .string()
+  .trim()
+  .regex(/^\d+(\.\d{1,2})?$/, 'Amount must be a non-negative decimal TRY string');
+
+const folioFinancialDrawerSchema = z
+  .object({
+    folioId: z.string().trim().min(1),
+    sourceWindowNumber: z.coerce.number().int().min(1).max(4).optional(),
+    targetWindowNumber: z.coerce.number().int().min(1).max(4).optional(),
+    windowNumber: z.coerce.number().int().min(1).max(4).optional(),
+    amountTry: tryAmountStringSchema.optional(),
+    transferAmountTry: tryAmountStringSchema.optional(),
+    splitPercent: z.coerce.number().min(0).max(100).optional(),
+    tenderType: z.string().trim().min(1).optional(),
+    reasonCode: z.string().trim().min(1).optional(),
+    entryId: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const cashierShiftClosureDrawerSchema = z
+  .object({
+    cashierShiftId: z.string().trim().min(1),
+    okcTerminalId: z.string().trim().min(1),
+    shiftClosureAction: z.enum(['Z_REPORT_BLIND_DROP', 'X_INTERIM_READ', 'SAFE_ENVELOPE_SEAL']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const kurFarkiDrawerSchema = z
+  .object({
+    folioId: z.string().trim().min(1),
+    baseFxRate: z.coerce.number().positive(),
+    settlementFxRate: z.coerce.number().positive(),
+    baseFxAmount: z.coerce.number().positive(),
+    currencyCode: z.enum(['EUR', 'USD', 'GBP']).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const caymaContractDrawerSchema = z
+  .object({
+    contractId: z.string().trim().min(1),
+    postmarkDate: z.string().trim().min(8).optional(),
+    cancellationReason: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const senetCollectionDrawerSchema = z
+  .object({
+    noteId: z.string().trim().min(1),
+    actionMode: z.enum(['RECORD_COLLECTION', 'FILE_NOTARY_PROTEST']).optional(),
+    amountTry: tryAmountStringSchema.optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const hoaAssemblyVoteDrawerSchema = z
+  .object({
+    resolutionId: z.string().trim().min(1),
+    arsaPayiWeight: z
+      .string()
+      .trim()
+      .regex(/^\d+\/\d+$/, 'Arsa payı must use numerator/denominator format (e.g. 120/24000)'),
+    ballotChoice: z.enum(['FOR', 'AGAINST', 'ABSTAIN']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const timeshareTourDrawerSchema = z
+  .object({
+    tourId: z.string().trim().min(1),
+    guestFullName: z.string().trim().min(1).optional(),
+    carkRepId: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const medical13lDossierDrawerSchema = z
+  .object({
+    hasPassportBioScan: z.enum(['true', 'false']),
+    hasMinistryLicensedClinicPlan: z.enum(['true', 'false']),
+    hasPhysicianOrderAndIcd10: z.enum(['true', 'false']),
+    hasFxPaymentProof: z.enum(['true', 'false']),
+    daysInTurkeyLast12Months: z.coerce.number().int().min(0).max(180),
+    folioWindowNumber: z.enum(['1', '2', '3']),
+    reservationId: z.string().trim().min(1).optional(),
+    patientFullName: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const makerCheckerGovernanceDrawerSchema = z
+  .object({
+    proposalId: z.string().trim().min(1),
+    decision: z.enum(['APPROVED', 'REJECTED']).optional(),
+    targetActionCode: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const outboxRetryDrawerSchema = z
+  .object({
+    outboxId: z.string().trim().min(1),
+    targetSystem: z.enum(['KBS_SOAP', 'GIB_UBL_TR', 'LOGO_REST', 'SANTSG_OTA']).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const wmsReceivingDrawerSchema = z
+  .object({
+    poNumber: z.string().trim().min(1),
+    supplierVkn: z.string().trim().regex(/^\d{10,11}$/).optional(),
+    receivedQty: z.coerce.number().positive(),
+    skuCode: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const wmsInventoryLotDrawerSchema = z
+  .object({
+    lotId: z.string().trim().min(1),
+    skuCode: z.string().trim().min(1).optional(),
+    quantityToDeplete: z.coerce.number().positive(),
+    reasonCode: z.string().trim().min(1).optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+export const STRICT_DOMAIN_DRAWER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
+  'PMS-05': folioFinancialDrawerSchema,
+  'PMS-05-SPL': folioFinancialDrawerSchema,
+  'PMS-05-HIST': folioFinancialDrawerSchema,
+  'PMS-06': cashierShiftClosureDrawerSchema,
+  'FIN-03': folioFinancialDrawerSchema,
+  'FIN-13': folioFinancialDrawerSchema,
+  'FIN-15': folioFinancialDrawerSchema,
+  'FIN-16': folioFinancialDrawerSchema,
+  'FIN-07-KF': kurFarkiDrawerSchema,
+  'TS-04-CAY': caymaContractDrawerSchema,
+  'TS-07': caymaContractDrawerSchema,
+  'TS-11': senetCollectionDrawerSchema,
+  'TS-12': hoaAssemblyVoteDrawerSchema,
+  'TS-13': timeshareTourDrawerSchema,
+  'TS-14': timeshareTourDrawerSchema,
+  'SPA-04': medical13lDossierDrawerSchema,
+  'SPA-04B': medical13lDossierDrawerSchema,
+  'MED-01': medical13lDossierDrawerSchema,
+  'MED-02': medical13lDossierDrawerSchema,
+  'MED-03': medical13lDossierDrawerSchema,
+  'MED-04': medical13lDossierDrawerSchema,
+  'EXEC-03': makerCheckerGovernanceDrawerSchema,
+  'EXEC-13': makerCheckerGovernanceDrawerSchema,
+  'EXEC-06B': outboxRetryDrawerSchema,
+  'WMS-09B': wmsReceivingDrawerSchema,
+  'WMS-09A': wmsInventoryLotDrawerSchema,
+  'WMS-12': wmsInventoryLotDrawerSchema,
+  'WMS-13': wmsInventoryLotDrawerSchema,
+};
+
+const GENERIC_INSPECTOR_KEYS = new Set([
+  'operationalNote',
+  'operationalAmount',
+  'operationalStatus',
+  'parentWorkspace',
+  'targetRouter',
+  'targetProcedure',
+]);
+
+export function isStrictDomainDrawer(screenCode: string): boolean {
+  const norm = (screenCode ?? '').trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(STRICT_DOMAIN_DRAWER_SCHEMAS, norm);
+}
+
+export function validateDrawerDomainPayload(
+  screenCode: string,
+  rawPayload: Record<string, unknown>,
+):
+  | { readonly valid: true; readonly sanitizedPayload: Record<string, unknown> }
+  | { readonly valid: false; readonly error: string } {
+  const norm = (screenCode ?? '').trim().toUpperCase();
+  const strictSchema = STRICT_DOMAIN_DRAWER_SCHEMAS[norm];
+
+  // Always strip generic form routing metadata before RPC dispatch
+  const strippedPayload: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawPayload ?? {})) {
+    if (k === 'parentWorkspace' || k === 'targetRouter' || k === 'targetProcedure') {
+      continue;
+    }
+    strippedPayload[k] = v;
+  }
+
+  if (!strictSchema) {
+    const cleanNonStrict: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(strippedPayload)) {
+      if (!GENERIC_INSPECTOR_KEYS.has(k)) {
+        cleanNonStrict[k] = v;
+      }
+    }
+    return { valid: true, sanitizedPayload: cleanNonStrict };
+  }
+
+  if ('operationalNote' in strippedPayload || 'operationalAmount' in strippedPayload) {
+    return {
+      valid: false,
+      error: `Drawer ${norm} enforces strict domain schema and rejects generic catch-all fields (operationalNote/operationalAmount)`,
+    };
+  }
+
+  delete strippedPayload['operationalStatus'];
+  const parsed = strictSchema.safeParse(strippedPayload);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    return {
+      valid: false,
+      error: `VALIDATION_ERROR [${norm}]: ${firstIssue?.path.join('.') || 'payload'} ${firstIssue?.message ?? 'invalid schema'}`,
+    };
+  }
+
+  return {
+    valid: true,
+    sanitizedPayload: parsed.data as Record<string, unknown>,
+  };
+}
 
 // Ensure JSX Fragment is actively utilized
 void Fragment;
@@ -459,6 +691,17 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
     context.workspaceScreenId,
   )}`;
   const displayEntityId = context.entityId || 'LIVE-CTX-01';
+  const activeCodeNorm = (context.activeDrawerId ?? '').trim().toUpperCase();
+  const isStrictFinancialOrStatutory = isStrictDomainDrawer(activeCodeNorm);
+  const strictOverlayFields = isStrictFinancialOrStatutory
+    ? getDrawerDomainFields(
+        activeCodeNorm,
+        resolveDrawerScreenToRpc(activeCodeNorm).router,
+        resolveDrawerScreenToRpc(activeCodeNorm).procedure,
+        displayEntityId,
+        context.activeDrawerDef,
+      )
+    : [];
 
   return (
     <aside
@@ -533,41 +776,74 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
                   class="drawer-input-control"
                 />
               </div>
-              <div class="drawer-field-group">
-                <label for="drawer-note-input">Operational Remarks / Note:</label>
-                <input
-                  id="drawer-note-input"
-                  type="text"
-                  name="operationalNote"
-                  data-testid="drawer-note-input"
-                  placeholder="Operational remark, override note, or dispatch ticket..."
-                  class="drawer-input-control"
-                />
-              </div>
-              <div class="drawer-field-group">
-                <label for="drawer-amount-input">Adjustment / Amount:</label>
-                <input
-                  id="drawer-amount-input"
-                  type="text"
-                  name="operationalAmount"
-                  data-testid="drawer-amount-input"
-                  placeholder="0.00 TRY / units"
-                  class="drawer-input-control"
-                />
-              </div>
-              <div class="drawer-field-group">
-                <label for="drawer-status-select">Status:</label>
-                <select
-                  id="drawer-status-select"
-                  name="operationalStatus"
-                  data-testid="drawer-status-select"
-                  class="drawer-select-control"
-                >
-                  <option value="CONFIRMED" selected>CONFIRMED</option>
-                  <option value="APPLIED">APPLIED</option>
-                  <option value="PENDING_REVIEW">PENDING_REVIEW</option>
-                </select>
-              </div>
+              {isStrictFinancialOrStatutory ? (
+                strictOverlayFields.map((field) => (
+                  <div key={field.name} class="drawer-field-group" data-testid={`drawer-strict-field-${field.name}`}>
+                    <label for={`drawer-overlay-field-${field.name}`}>{field.label}:</label>
+                    {field.type === 'select' && field.options ? (
+                      <select
+                        id={`drawer-overlay-field-${field.name}`}
+                        name={field.name}
+                        data-testid={`drawer-input-${field.name}`}
+                        class="drawer-select-control"
+                      >
+                        {field.options.map((opt) => (
+                          <option key={opt} value={opt} selected={opt === field.defaultValue}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={`drawer-overlay-field-${field.name}`}
+                        type="text"
+                        name={field.name}
+                        data-testid={`drawer-input-${field.name}`}
+                        value={field.defaultValue}
+                        class="drawer-input-control"
+                      />
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div class="drawer-conditional-fields">
+                  <div class="drawer-field-group">
+                    <label for="drawer-note-input">Operational Remarks / Note:</label>
+                    <input
+                      id="drawer-note-input"
+                      type="text"
+                      name="operationalNote"
+                      data-testid="drawer-note-input"
+                      placeholder="Operational remark, override note, or dispatch ticket..."
+                      class="drawer-input-control"
+                    />
+                  </div>
+                  <div class="drawer-field-group">
+                    <label for="drawer-amount-input">Adjustment / Amount:</label>
+                    <input
+                      id="drawer-amount-input"
+                      type="text"
+                      name="operationalAmount"
+                      data-testid="drawer-amount-input"
+                      placeholder="0.00 TRY / units"
+                      class="drawer-input-control"
+                    />
+                  </div>
+                  <div class="drawer-field-group">
+                    <label for="drawer-status-select">Status:</label>
+                    <select
+                      id="drawer-status-select"
+                      name="operationalStatus"
+                      data-testid="drawer-status-select"
+                      class="drawer-select-control"
+                    >
+                      <option value="CONFIRMED" selected>CONFIRMED</option>
+                      <option value="APPLIED">APPLIED</option>
+                      <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+                    </select>
+                  </div>
+                </div>
+              )}
               <button
                 type="submit"
                 data-rpc-action="true"
@@ -655,6 +931,30 @@ export function getDrawerDomainFields(
         { name: 'dailySpendLimitTry', label: 'Daily Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
       );
       break;
+    case 'PMS-05':
+    case 'PMS-05-SPL':
+    case 'PMS-05-HIST':
+    case 'FIN-03':
+    case 'FIN-13':
+    case 'FIN-15':
+    case 'FIN-16':
+      extraFields.push(
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOL-001' },
+        { name: 'sourceWindowNumber', label: 'Source Folio Window', type: 'select', defaultValue: '1', options: ['1', '2', '3', '4'] },
+        { name: 'targetWindowNumber', label: 'Target Folio Window', type: 'select', defaultValue: '2', options: ['1', '2', '3', '4'] },
+        { name: 'amountTry', label: 'Amount (TRY)', type: 'text', defaultValue: '750.00' },
+        { name: 'reasonCode', label: 'Statutory / Audit Reason Code', type: 'text', defaultValue: 'TARIFF_SPLIT_VERIFIED' },
+      );
+      break;
+    case 'FIN-07-KF':
+      extraFields.push(
+        { name: 'folioId', label: 'Folio ID', type: 'text', defaultValue: 'FOL-001' },
+        { name: 'currencyCode', label: 'FX Currency', type: 'select', defaultValue: 'EUR', options: ['EUR', 'USD', 'GBP'] },
+        { name: 'baseFxRate', label: 'Contract TCMB FX Rate', type: 'text', defaultValue: '36.40' },
+        { name: 'settlementFxRate', label: 'Settlement TCMB FX Rate', type: 'text', defaultValue: '37.15' },
+        { name: 'baseFxAmount', label: 'FX Principal Amount', type: 'text', defaultValue: '1000.00' },
+      );
+      break;
     case 'PMS-06':
       extraFields.push(
         { name: 'cashierShiftId', label: 'Cashier Shift ID', type: 'text', defaultValue: 'SHIFT-FO-AM-01' },
@@ -666,6 +966,59 @@ export function getDrawerDomainFields(
           defaultValue: 'Z_REPORT_BLIND_DROP',
           options: ['Z_REPORT_BLIND_DROP', 'X_INTERIM_READ', 'SAFE_ENVELOPE_SEAL'],
         },
+      );
+      break;
+    case 'TS-04-CAY':
+    case 'TS-07':
+      extraFields.push(
+        { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: 'DEV-2026-001' },
+        { name: 'postmarkDate', label: 'Notary / Postmark Date (ISO)', type: 'text', defaultValue: '2026-11-12' },
+        { name: 'cancellationReason', label: 'TKHK Art. 50 Statutory Basis', type: 'text', defaultValue: 'WITHIN_14_DAY_CAYMA' },
+      );
+      break;
+    case 'TS-11':
+      extraFields.push(
+        { name: 'noteId', label: 'Promissory Senet ID', type: 'text', defaultValue: 'SNT-2026-001' },
+        { name: 'actionMode', label: 'Senet Vault Action', type: 'select', defaultValue: 'RECORD_COLLECTION', options: ['RECORD_COLLECTION', 'FILE_NOTARY_PROTEST'] },
+        { name: 'amountTry', label: 'Principal Face Value (TRY)', type: 'text', defaultValue: '15000.00' },
+      );
+      break;
+    case 'TS-13':
+    case 'TS-14':
+      extraFields.push(
+        { name: 'tourId', label: 'OPC Tour ID', type: 'text', defaultValue: 'TOUR-2026-101' },
+        { name: 'carkRepId', label: 'Sales Rep ID (Çark)', type: 'text', defaultValue: 'REP-CARK-01' },
+      );
+      break;
+    case 'EXEC-03':
+    case 'EXEC-13':
+      extraFields.push(
+        { name: 'proposalId', label: 'Maker-Checker Proposal ID', type: 'text', defaultValue: 'PROP-MC-001' },
+        { name: 'decision', label: 'Governance Decision', type: 'select', defaultValue: 'APPROVED', options: ['APPROVED', 'REJECTED'] },
+        { name: 'targetActionCode', label: 'Statutory Action Code', type: 'text', defaultValue: 'FIN_REBATE_POST' },
+      );
+      break;
+    case 'EXEC-06B':
+      extraFields.push(
+        { name: 'outboxId', label: 'Transactional Outbox Event ID', type: 'text', defaultValue: 'OB-GIB-001' },
+        { name: 'targetSystem', label: 'Statutory Integrator Target', type: 'select', defaultValue: 'GIB_UBL_TR', options: ['GIB_UBL_TR', 'LOGO_REST', 'KBS_SOAP', 'SANTSG_OTA'] },
+      );
+      break;
+    case 'WMS-09B':
+      extraFields.push(
+        { name: 'poNumber', label: 'Purchase Order Number', type: 'text', defaultValue: 'PO-2026-881' },
+        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: 'SKU-BOLU-MANDA-SUTU' },
+        { name: 'receivedQty', label: 'Blind-Counted Quantity', type: 'text', defaultValue: '24' },
+      );
+      break;
+    case 'WMS-09A':
+    case 'WMS-12':
+    case 'WMS-13':
+      extraFields.push(
+        { name: 'lotId', label: 'FEFO Lot ID', type: 'text', defaultValue: 'LOT-DAIRY-401' },
+        { name: 'skuCode', label: 'SKU Code', type: 'text', defaultValue: 'SKU-BOLU-MANDA-SUTU' },
+        { name: 'quantityToDeplete', label: 'Quantity Delta (Stock UoM)', type: 'text', defaultValue: '5' },
+        { name: 'reasonCode', label: 'Write-Off / Cycle Count Reason', type: 'text', defaultValue: 'CYCLE_COUNT_ADJUSTMENT' },
       );
       break;
     case 'SPA-04':
@@ -782,9 +1135,20 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
   procedure,
 }) => {
   const normCode = drawerCode.trim().toUpperCase();
-  const resolvedRpc = resolveScreenToRpc(normCode);
-  const effectiveRouter = router || resolvedRpc.router;
-  const effectiveProcedure = procedure || resolvedRpc.procedure;
+  const isStrictDrawer = isStrictDomainDrawer(normCode);
+  let effectiveRouter = router;
+  let effectiveProcedure = procedure;
+  if (!effectiveRouter || !effectiveProcedure) {
+    try {
+      const resolvedRpc = resolveScreenToRpc(normCode);
+      effectiveRouter = effectiveRouter || resolvedRpc.router;
+      effectiveProcedure = effectiveProcedure || resolvedRpc.procedure;
+    } catch {
+      const parentRpc = resolveScreenToRpc(parentWorkspaceId);
+      effectiveRouter = effectiveRouter || parentRpc.router;
+      effectiveProcedure = effectiveProcedure || parentRpc.procedure;
+    }
+  }
   const drawerDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === normCode);
   const parentDef = SCREEN_CATALOGUE.find((s) => s.code.toUpperCase() === parentWorkspaceId.toUpperCase());
   const siblingDrawers = getDrawersForWorkspace(parentWorkspaceId);
@@ -891,43 +1255,47 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
           </div>
         ))}
 
-        <div class="drawer-sheet-field">
-          <label class="drawer-sheet-label" for="drawer-sheet-note">Operational Remark / Instruction</label>
-          <input
-            id="drawer-sheet-note"
-            type="text"
-            name="operationalNote"
-            data-testid="drawer-sheet-note-input"
-            value={`${drawerDef?.name ?? normCode} — Confirmed`}
-            class="drawer-sheet-input"
-          />
-        </div>
+        {!isStrictDrawer && (
+          <div class="drawer-conditional-fields">
+            <div class="drawer-sheet-field">
+              <label class="drawer-sheet-label" for="drawer-sheet-note">Operational Remark / Instruction</label>
+              <input
+                id="drawer-sheet-note"
+                type="text"
+                name="operationalNote"
+                data-testid="drawer-sheet-note-input"
+                value={`${drawerDef?.name ?? normCode} — Confirmed`}
+                class="drawer-sheet-input"
+              />
+            </div>
 
-        <div class="drawer-sheet-field">
-          <label class="drawer-sheet-label" for="drawer-sheet-amount">Adjustment / Amount (TRY)</label>
-          <input
-            id="drawer-sheet-amount"
-            type="text"
-            name="operationalAmount"
-            data-testid="drawer-sheet-amount-input"
-            value="0.00"
-            class="drawer-sheet-input"
-          />
-        </div>
+            <div class="drawer-sheet-field">
+              <label class="drawer-sheet-label" for="drawer-sheet-amount">Adjustment / Amount (TRY)</label>
+              <input
+                id="drawer-sheet-amount"
+                type="text"
+                name="operationalAmount"
+                data-testid="drawer-sheet-amount-input"
+                value="0.00"
+                class="drawer-sheet-input"
+              />
+            </div>
 
-        <div class="drawer-sheet-field">
-          <label class="drawer-sheet-label" for="drawer-sheet-status">Execution Status</label>
-          <select
-            id="drawer-sheet-status"
-            name="operationalStatus"
-            data-testid="drawer-sheet-status-select"
-            class="drawer-sheet-select"
-          >
-            <option value="CONFIRMED" selected>CONFIRMED</option>
-            <option value="APPLIED">APPLIED</option>
-            <option value="PENDING_REVIEW">PENDING_REVIEW</option>
-          </select>
-        </div>
+            <div class="drawer-sheet-field">
+              <label class="drawer-sheet-label" for="drawer-sheet-status">Execution Status</label>
+              <select
+                id="drawer-sheet-status"
+                name="operationalStatus"
+                data-testid="drawer-sheet-status-select"
+                class="drawer-sheet-select"
+              >
+                <option value="CONFIRMED" selected>CONFIRMED</option>
+                <option value="APPLIED">APPLIED</option>
+                <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+              </select>
+            </div>
+          </div>
+        )}
 
         <div class="drawer-sheet-actions">
           <button

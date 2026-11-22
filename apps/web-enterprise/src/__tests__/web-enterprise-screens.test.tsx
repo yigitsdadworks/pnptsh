@@ -15,7 +15,6 @@ import {
   NWindowFolioScreen,
   NightAuditScreen,
   DEFAULT_TAPE_CHART_ROOMS,
-  DEFAULT_TAX_WATERFALL,
   CANONICAL_NIGHT_AUDIT_STAGES,
 } from '../screens/PMSScreens.js';
 import {
@@ -94,7 +93,12 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
   // ==========================================================================
   describe('PMS-01 TapeChartScreen', () => {
     it('renders 500+ unit virtualized lock-off tape chart & room rack with WAN lease badge', () => {
-      const tree = <TapeChartScreen />;
+      const leaseExpiryIso = new Date(Date.now() + 718 * 60_000 + 30_000).toISOString();
+      const tree = (
+        <TapeChartScreen
+          liveState={{ leaseExpiresAt: leaseExpiryIso, pendingOutboxTxCount: 2 }}
+        />
+      );
       const html = renderToHtml(tree);
 
       expect(html).toContain('data-testid="pms-01-tape-chart"');
@@ -107,7 +111,10 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       const leaseBadge = queryByTestId(tree, 'wan-lease-badge');
       expect(leaseBadge).toBeDefined();
       expect(getTextContent(leaseBadge)).toContain('WAN Lease: LEASE_HOLDER_EDGE');
-      expect(getTextContent(leaseBadge)).toContain('718m remaining');
+      expect(getTextContent(leaseBadge)).toMatch(/\d+m remaining\).*Outbox Sync: 2 tx pending/);
+
+      const emptyTree = <TapeChartScreen initialRooms={[]} />;
+      expect(renderToHtml(emptyTree)).toContain('No lock-off pairs configured');
     });
 
     it('renders Lock-Off DAG parent/child connector brackets', () => {
@@ -380,9 +387,99 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
   // 3. NWindowFolioScreen (PMS-05)
   // ==========================================================================
   describe('PMS-05 NWindowFolioScreen', () => {
+    const testFolioWindows = [
+      {
+        windowId: 1,
+        windowLabel: 'Window 1: Accommodation & Package F&B',
+        assignedSellerVkn: 'VKN_HOTEL_OPCO_01',
+        assignedSellerTitle: 'Narven Otelcilik A.Ş.',
+      },
+      {
+        windowId: 2,
+        windowLabel: 'Window 2: Timeshare HOA & Dues',
+        assignedSellerVkn: 'VKN_HOA_DEVREMULK_02',
+        assignedSellerTitle: 'Narven Termal Devremülk İşletme Koop.',
+      },
+      {
+        windowId: 3,
+        windowLabel: 'Window 3: Thermal Clinic & Health Tourism',
+        assignedSellerVkn: 'VKN_CLINIC_HEALTH_03',
+        assignedSellerTitle: 'Narven Termal Sağlık ve Medikal Ltd.',
+      },
+      {
+        windowId: 4,
+        windowLabel: 'Window 4: Retail & External Outlets',
+        assignedSellerVkn: 'VKN_RETAIL_OUTLETS_04',
+        assignedSellerTitle: 'Narven Ticari İşletmeler A.Ş.',
+      },
+    ];
+
+    const testFoliosLiveState = {
+      folios: [
+        {
+          folioId: 'FOL-TEST-1',
+          windows: [
+            {
+              windowNumber: 1,
+              purpose: 'Accommodation & Package F&B',
+              sellerVkn: 'VKN_HOTEL_OPCO_01',
+              sellerTitle: 'Narven Otelcilik A.Ş.',
+              balanceTry: '14616.00',
+              lineItems: [
+                { postingDate: '2026-11-12', code: 'RM-101', description: 'Thermal Suite Nightly Tariff', amountTry: '9600.00' },
+                { postingDate: '2026-11-12', code: 'PKG-FB', description: 'Full-Board Thermal Buffet', amountTry: '3450.00' },
+                { postingDate: '2026-11-12', code: 'TAX-KV', description: 'Konaklama Vergisi + KDV (%10)', amountTry: '1566.00' },
+              ],
+            },
+            {
+              windowNumber: 2,
+              purpose: 'Timeshare HOA & Dues',
+              sellerVkn: 'VKN_HOA_DEVREMULK_02',
+              sellerTitle: 'Narven Termal Devremülk İşletme Koop.',
+              balanceTry: '3500.00',
+              lineItems: [
+                { postingDate: '2026-11-12', code: 'HOA-P28', description: 'Period 28 Annual Maintenance Dues', amountTry: '2850.00' },
+                { postingDate: '2026-11-12', code: 'UTIL-MTR', description: 'Sub-Meter Thermal Heating Share', amountTry: '650.00' },
+              ],
+            },
+            {
+              windowNumber: 3,
+              purpose: 'Thermal Clinic & Health Tourism',
+              sellerVkn: 'VKN_CLINIC_HEALTH_03',
+              sellerTitle: 'Narven Termal Sağlık ve Medikal Ltd.',
+              balanceTry: '4200.00',
+              lineItems: [
+                { postingDate: '2026-11-12', code: 'FTR-BAL', description: 'Balneotherapy & Peloid Cure (KDV 13/l)', amountTry: '2800.00' },
+                { postingDate: '2026-11-12', code: 'MED-HYD', description: 'Physician Hydrotherapy Consultation', amountTry: '1400.00' },
+              ],
+            },
+            {
+              windowNumber: 4,
+              purpose: 'Retail & External Outlets',
+              sellerVkn: 'VKN_RETAIL_OUTLETS_04',
+              sellerTitle: 'Narven Ticari İşletmeler A.Ş.',
+              balanceTry: '1850.00',
+              lineItems: [
+                { postingDate: '2026-11-12', code: 'POS-CHK', description: 'Anatolian Grill A-La-Carte Adisyon', amountTry: '1250.00' },
+                { postingDate: '2026-11-12', code: 'SPA-RET', description: 'Organic Thermal Mineral Retail Kit', amountTry: '600.00' },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    it('renders empty state instead of fake 14,616.00 fixtures when live folios are empty', () => {
+      const emptyTree = <NWindowFolioScreen liveState={{ folios: [] }} />;
+      const emptyHtml = renderToHtml(emptyTree);
+      expect(emptyHtml).toContain('data-testid="pms-05-empty-windows"');
+      expect(emptyHtml).not.toContain('14616.00');
+      expect(emptyHtml).not.toContain('Narven Otelcilik A.Ş.');
+    });
+
     it('renders 1 Window = 1 Seller VKN headers and GİB e-Fatura readiness badge', () => {
       const onSelectWinMock = vi.fn();
-      const tree = <NWindowFolioScreen onSelectWindow={onSelectWinMock} />;
+      const tree = <NWindowFolioScreen windows={testFolioWindows} onSelectWindow={onSelectWinMock} />;
       const html = renderToHtml(tree);
 
       expect(html).toContain('data-testid="pms-05-folio-studio"');
@@ -413,9 +510,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     });
 
     it('renders exact 8-Step Turkish Hospitality Tax Waterfall breakdown as exact decimal strings', () => {
-      expect(DEFAULT_TAX_WATERFALL.grandTotal).toBe('14616.00');
       const tree = (
         <NWindowFolioScreen
+          windows={testFolioWindows}
           taxWaterfall={{
             grossAmount: '14500.00',
             discountAmount: '1450.00',
@@ -454,7 +551,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     it('renders Split / Transfer line buttons, Download PDF Invoice window buttons, and merges live posted/transferred line items into window tables', () => {
       const tree = (
         <NWindowFolioScreen
+          windows={testFolioWindows}
           liveState={{
+            ...testFoliosLiveState,
             postedLineItems: [
               {
                 lineId: 'SPLIT-WIN2-001',
@@ -499,7 +598,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     it('reduces Window 1 balance from 14,616.00 TRY to 5016.00 TRY and increases Window 2 balance from 3,500.00 TRY to 13100.00 TRY when RM-101 (9,600.00 TRY) is transferred from Window 1 to Window 2', () => {
       const tree = (
         <NWindowFolioScreen
+          windows={testFolioWindows}
           liveState={{
+            ...testFoliosLiveState,
             postedLineItems: [
               {
                 entryId: 'RM-101',
@@ -524,7 +625,7 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
 
       const win1Table = queryByTestId(tree, 'folio-window-table-1');
       expect(win1Table).toBeDefined();
-      expect(getTextContent(win1Table)).not.toContain('9,600.00');
+      expect(getTextContent(win1Table)).not.toContain('9600.00');
       expect(getTextContent(win1Table)).toContain('PKG-FB');
       expect(getTextContent(win1Table)).toContain('TAX-KV');
 
@@ -541,7 +642,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     it('reduces Window 1 balance down to 0.00 TRY when a PAYMENT line of -5016.00 is posted after RM-101 transfer and renders Same-VKN Payer Routing & Cashier Settlement bars', () => {
       const tree = (
         <NWindowFolioScreen
+          windows={testFolioWindows}
           liveState={{
+            ...testFoliosLiveState,
             postedLineItems: [
               {
                 entryId: 'RM-101',
@@ -733,6 +836,12 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
 
       // 5. Stage 12 Merkle seal must NEVER display the empty-string SHA-256 constant
       expect(html).not.toContain('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+
+      // 6. Unhydrated Night Audit renders UNVERIFIED trial balance & never renders hardcoded fake counts/SQLite strings
+      expect(html).toContain('FIN-02 TRIAL BALANCE: UNVERIFIED');
+      expect(html).not.toContain('482 occupied');
+      expect(html).not.toContain('1,248 registered guests');
+      expect(html).not.toContain('SQLite emergency packs');
     });
   });
 
@@ -1005,6 +1114,13 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
   // 8. MultiVknFinanceAndGibScreen (FIN-01 & FIN-03)
   // ==========================================================================
   describe('FIN-01 & FIN-03 MultiVknFinanceAndGibScreen', () => {
+    it('computes 0.00 TRY consolidated metrics when unseeded instead of fake 249,800,000.00 TRY', () => {
+      const emptyHtml = renderToHtml(<MultiVknFinanceAndGibScreen />);
+      expect(emptyHtml).toContain('0.00 TRY Variance');
+      expect(emptyHtml).not.toContain('249,800,000.00 TRY');
+      expect(emptyHtml).not.toContain('403,150,000.00 TRY');
+    });
+
     it('renders Multi-VKN Consolidated Ledger with Narven entities and elimination badge', () => {
       const onSelectEntityMock = vi.fn();
       const onRetryMock = vi.fn();
@@ -1261,6 +1377,8 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       const html = renderToHtml(tree);
       expect(html).toContain('data-testid="step6-report-studio"');
       expect(html).toContain('data-testid="report-sha256-pill"');
+      expect(html).toContain('data-testid="rpt-studio-live-preview-table"');
+      expect(html).not.toContain('384,200.00 TRY');
 
       // Verify SHA-256 Signature Verification Pill
       const sha256Pill = queryByTestId(tree, 'report-sha256-pill');
@@ -1579,7 +1697,9 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
       // FTR Cure Scheduler assertions
       const grid = queryByTestId(tree, 'ftr-cure-schedule-grid');
       expect(grid).toBeDefined();
-      expect(getTextContent(grid)).toContain('Hans Gruber');
+      expect(getTextContent(grid)).toContain('Lukas Weber');
+      expect(html).not.toContain('HL7 FHIR R4: CONNECTED_ACK');
+      expect(html).toContain('CLINIC_LOCAL_DOSSIER_ONLY | FHIR_DISCONNECTED');
       expect(getTextContent(grid)).toContain('RX-FTR-2026-041');
       expect(getTextContent(grid)).toContain('Lumbar Spondylosis');
       expect(getTextContent(grid)).toContain('Thermal Balneotherapy');

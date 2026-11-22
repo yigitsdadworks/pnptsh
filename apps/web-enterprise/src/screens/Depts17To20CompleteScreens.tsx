@@ -1068,7 +1068,7 @@ const RPT_FAMILY_SPECIALIZATIONS: Readonly<Record<string, RptFamilySpecializatio
     ledgerDomain: 'MANAGER_FLASH_KPI',
     signatureRowId: 'RPT-01-FLASH',
     signatureEntityLabel: 'Manager Flash — Occ %, ADR, RevPAR, TRevPAR & GOPPAR Actual vs Budget',
-    signatureMetricDetail: 'Occ 88.4% | ADR 4,850.00 TRY | RevPAR 4,287.40 TRY | 249,800,000.00 TRY',
+    signatureMetricDetail: 'Live SQL / Ledger Hydrated Executive Flash KPIs (USALI 12th Ed.)',
   },
   'RPT-02': {
     title: 'Supervisor PIN Overrides, Policy Toggles & Maker-Checker Security Audit',
@@ -1296,7 +1296,7 @@ function getRptFamilySpecialization(normCode: string): RptFamilySpecialization {
       ledgerDomain: 'USALI_CONSOLIDATED',
       signatureRowId: `${normCode}-SUMMARY`,
       signatureEntityLabel: `Panoptesh Campus Consolidated Report Summary (${normCode})`,
-      signatureMetricDetail: '249,800,000.00 TRY Consolidated Group Revenue',
+      signatureMetricDetail: 'USALI 12th Ed. Consolidated Report Family Summary (SQL Hydrated)',
     }
   );
 }
@@ -1471,7 +1471,7 @@ export function renderLiveDept17To20OperationalSection(
         'RPT-FLASH-01',
         'USALI_CONSOLIDATED',
         'Panoptesh Campus Daily Flash & Trial Balance Summary',
-        '249,800,000.00 TRY Consolidated Group Revenue',
+        `Folios: ${liveFolios.length} | Rooms: ${liveRooms.length} | Checks: ${livePosChecks.length}`,
         'SHA256_VERIFIED',
       );
     }
@@ -3930,7 +3930,7 @@ export const Med01InfirmaryTriageAndNarcoticsSafeScreen: FC = () => {
               <tbody className="divide-y divide-slate-800">
                 <tr>
                   <td className="py-1.5 font-mono font-bold text-slate-100">REV-2026-101</td>
-                  <td className="py-1.5">Hans Gruber (Rm 304)</td>
+                  <td className="py-1.5">Lukas Weber (Rm 304)</td>
                   <td className="py-1.5">Thermal Pool Deck Slip &amp; Ankle Sprain</td>
                   <td className="py-1.5 font-mono text-amber-300">SEC06-TUT-882</td>
                 </tr>

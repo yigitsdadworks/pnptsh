@@ -173,14 +173,24 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           alias: 'checkInGuest',
           callType: 'MUTATION',
           expectedCanonical: 'executeFrontDeskCheckIn',
-          input: { reservationId: 'RES-901', roomNumber: 'ROOM-101' },
+          input: {
+            reservationId: 'RES-901',
+            roomNumber: 'ROOM-101',
+            guestName: 'Kerem Kaya',
+            tcknOrPassport: '24681357994',
+          },
         },
         {
           router: 'frontDeskCheckIn',
           alias: 'executeQuickCheckIn',
           callType: 'MUTATION',
           expectedCanonical: 'executeFrontDeskCheckIn',
-          input: { reservationId: 'RES-902', roomNumber: 'ROOM-102' },
+          input: {
+            reservationId: 'RES-902',
+            roomNumber: 'ROOM-102',
+            guestName: 'Fatma Sahin',
+            tcknOrPassport: '37412895436',
+          },
         },
         {
           router: 'pmsTapeChart',
@@ -200,15 +210,15 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           router: 'folioBilling',
           alias: 'splitTransferWindow',
           callType: 'MUTATION',
-          expectedCanonical: 'postFolioCharge',
-          input: { folioId: 'FOL-001', amountTry: '2500.00' },
+          expectedCanonical: 'splitTransferFolioLine',
+          input: { folioId: 'FOL-001', amountTry: '2500.00', sourceWindow: 1, targetWindow: 2, splitPercent: 50 },
         },
         {
           router: 'folioBilling',
           alias: 'splitTransferFolioLine',
           callType: 'MUTATION',
-          expectedCanonical: 'postFolioCharge',
-          input: { folioId: 'FOL-001', amountTry: '1750.00' },
+          expectedCanonical: 'splitTransferFolioLine',
+          input: { folioId: 'FOL-001', amountTry: '1750.00', sourceWindow: 1, targetWindow: 2, splitPercent: 40 },
         },
         {
           router: 'nightAudit',
@@ -228,9 +238,9 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
         {
           router: 'wmsFefoAndButchery',
           alias: 'depleteFefoLot',
-          callType: 'QUERY',
-          expectedCanonical: 'getExpiringLotsReport',
-          input: {},
+          callType: 'MUTATION',
+          expectedCanonical: 'depleteFefoLot',
+          input: { lotId: 'LOT-BEEF-01', quantityToDeplete: 5 },
         },
         {
           router: 'wmsFefoAndButchery',
@@ -259,6 +269,30 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
         const data = response.data as Record<string, unknown>;
         expect(data['echoInput']).toBeUndefined();
         expect(data['echoed']).toBeUndefined();
+
+        if (item.alias === 'splitTransferWindow' || item.alias === 'splitTransferFolioLine') {
+          expect(data['actionType']).toBe('SPLIT_TRANSFER');
+          expect(data['kurusLeakage']).toBe(0);
+          expect(String(data['sourceDeltaTry'])).toMatch(/^-/);
+          expect(String(data['targetDeltaTry'])).toMatch(/^\+/);
+          const windows = data['windows'] as Array<Record<string, unknown>>;
+          expect(Array.isArray(windows)).toBe(true);
+          const w1 = windows.find((w) => Number(w['windowNumber']) === 1);
+          const w2 = windows.find((w) => Number(w['windowNumber']) === 2);
+          expect(w1).toBeDefined();
+          expect(w2).toBeDefined();
+          // Verify total FOL-001 balance (8500 + 640 = 9140.00) remained strictly conserved across both sequential splits!
+          const sumWins = Number(w1?.['balanceTry']) + Number(w2?.['balanceTry']);
+          expect(sumWins.toFixed(2)).toBe('9140.00');
+        }
+
+        if (item.alias === 'depleteFefoLot') {
+          expect(data['fefoOrderEnforced']).toBe(true);
+          expect(Number(data['depletedQuantity'])).toBe(5);
+          expect(Number(data['remainingQuantityOnHand'])).toBeLessThan(Number(data['previousQuantityOnHand'] ?? 45));
+          const domainResult = data['domainResult'] as Record<string, unknown>;
+          expect(Number(domainResult?.['depletedQuantity'])).toBe(5);
+        }
       }
     });
 
@@ -286,36 +320,40 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
       actor: authorizedGmActor,
     };
 
-    it('rejects executeQuickCheckIn when reservation currentStatus is CHECKED_OUT', () => {
+    it('rejects executeQuickCheckIn when reservation currentStatus is CHECKED_OUT', async () => {
       const handler = DOMAIN_ROUTER_HANDLERS.frontDeskCheckIn['executeQuickCheckIn'];
       expect(handler).toBeDefined();
 
-      expect(() =>
+      await expect(
         handler!(
           {
             reservationId: 'RES-CHECKED-OUT',
             currentStatus: 'CHECKED_OUT',
             roomNumber: 'ROOM-101',
+            guestName: 'Kerem Kaya',
+            tcknOrPassport: '24681357994',
           },
           execCtx,
         ),
-      ).toThrow(/Cannot transition reservation from "CHECKED_OUT" to "CHECKED_IN"/i);
+      ).rejects.toThrow(/Cannot transition reservation from "CHECKED_OUT" to "CHECKED_IN"/i);
     });
 
-    it('rejects executeQuickCheckIn when reservation currentStatus is CANCELLED', () => {
+    it('rejects executeQuickCheckIn when reservation currentStatus is CANCELLED', async () => {
       const handler = DOMAIN_ROUTER_HANDLERS.frontDeskCheckIn['executeQuickCheckIn'];
       expect(handler).toBeDefined();
 
-      expect(() =>
+      await expect(
         handler!(
           {
             reservationId: 'RES-CANCELLED',
             currentStatus: 'CANCELLED',
             roomNumber: 'ROOM-101',
+            guestName: 'Kerem Kaya',
+            tcknOrPassport: '24681357994',
           },
           execCtx,
         ),
-      ).toThrow(/Cannot transition reservation from "CANCELLED" to "CHECKED_IN"/i);
+      ).rejects.toThrow(/Cannot transition reservation from "CANCELLED" to "CHECKED_IN"/i);
     });
 
     it('succeeds executeQuickCheckIn when reservation currentStatus is CONFIRMED', async () => {
@@ -327,13 +365,18 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           reservationId: 'RES-VALID-CONFIRMED',
           currentStatus: 'CONFIRMED',
           roomNumber: 'ROOM-101',
+          guestName: 'Kerem Kaya',
+          tcknOrPassport: '24681357994',
         },
         execCtx,
       );
 
       expect(result).toBeDefined();
       expect(result['occupancyStatus']).toBe('OCCUPIED');
-      expect(result['keycardEncoded']).toBe(true);
+      expect(result['keycardEncoded']).toBe(false);
+      expect((result['domainResult'] as Record<string, unknown>)['keycardPayload']).toMatchObject({
+        encodingStatus: 'PENDING_USB_ENCODER',
+      });
     });
 
     it('rejects postFolioCharge / splitTransferFolioLine when folio currentStatus is CLOSED_LOCKED', () => {
@@ -418,6 +461,7 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           reservationId: 'RES-OZKAN-01',
           roomNumber: 'ROOM-305',
           guestName: 'Mehmet Ozkan',
+          tcknOrPassport: '24681357994',
           jurisdiction: 'JANDARMA',
           facilityCode: '14008921',
         },
@@ -451,6 +495,7 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           reservationId: 'RES-OZKAN-02',
           roomNumber: 'ROOM-306',
           primaryGuestName: 'Ayse Demir',
+          tcknOrPassport: '37412895436',
           jurisdiction: 'EGM_POLIS',
         },
       });
@@ -492,6 +537,7 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           roomNumber: 'ROOM-101',
           unitId: 'UNIT-STD-101',
           guestName: 'Zeynep Kaya',
+          tcknOrPassport: '11111111110',
           currentStatus: 'CONFIRMED',
           hkConditionStatus: 'INSPECTED',
         },

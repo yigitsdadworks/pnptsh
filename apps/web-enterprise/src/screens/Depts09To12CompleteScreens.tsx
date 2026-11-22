@@ -1744,7 +1744,7 @@ export function renderLiveDept09To12OperationalSection(
     if (seenMedIds.has(dossierId)) continue;
     seenMedIds.add(dossierId);
 
-    const guestName = String(r.guestName ?? r.guestFullName ?? 'Hans Gruber');
+    const guestName = String(r.guestName ?? r.guestFullName ?? 'Foreign Clinical Patient');
     const roomNum = String(r.roomNumber ?? r.assignedUnitId ?? r.unitId ?? '1402');
     const passport = String(r.passportNumber ?? r.passportCountry ?? r.nationality ?? 'DE');
     const protocol = String(
@@ -1786,12 +1786,12 @@ export function renderLiveDept09To12OperationalSection(
 
   if (medRows.length === 0) {
     medRows.push({
-      rowKey: 'default-med-dos-801',
-      dossierId: 'FTR-DOS-801',
-      guestAndPassport: 'Hans Gruber (Room 1402 | Country: DE | Non-Resident <180d)',
-      prescriptionProtocol: 'M54.5 Peloid Mud 42°C + TENS L4-L5 (Dr. Selim Arslan)',
-      window3UnbundledTry: '32000.00 TRY (0% KDV Code 325)',
-      status: '8/8_CHECKPOINTS_VERIFIED',
+      rowKey: 'empty-med-dossiers',
+      dossierId: 'UNSEEDED-EMPTY',
+      guestAndPassport: 'No foreign clinical patients hydrated',
+      prescriptionProtocol: 'Awaiting health_tourism_exemption_dossier records',
+      window3UnbundledTry: '0.00 TRY',
+      status: 'CLINIC_LOCAL_DOSSIER_ONLY',
     });
   }
 
@@ -4041,7 +4041,7 @@ export const Spa03PhysioHydroExecutionScreen: FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-700/50">
             <tr>
-              <td className="py-2 font-bold text-slate-200">Hans Gruber (1402)</td>
+              <td className="py-2 font-bold text-slate-200">Lukas Weber (1402)</td>
               <td className="py-2 font-mono">10:00 TRT</td>
               <td className="py-2 font-mono text-slate-300">Peloid Mud 42°C + TENS L4-L5</td>
               <td className="py-2 font-mono text-emerald-400">BP 122/80 | HR 72</td>
@@ -4213,7 +4213,7 @@ export const Spa04BForeignPatientGopDrawer: FC = () => {
             <tr>
               <td className="py-2 font-mono font-bold text-slate-100">GOP-2026-104</td>
               <td className="py-2 font-bold text-slate-200">AXA Assistance Deutschland</td>
-              <td className="py-2">Hans Gruber</td>
+              <td className="py-2">Lukas Weber</td>
               <td className="py-2 font-mono text-emerald-400 font-bold">8000.00 EUR</td>
               <td className="py-2 font-mono text-amber-300">10% Co-Pay</td>
               <td className="py-2"><span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-100 font-bold">BILLING STAGED</span></td>

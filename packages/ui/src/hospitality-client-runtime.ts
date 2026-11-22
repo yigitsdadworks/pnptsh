@@ -2822,19 +2822,24 @@ export function getHospitalityInteractiveClientScript(
       var guestName = ds.guestName || 'Prof. Dr. İrem Çelik';
       var unitNumber = ds.unitNumber || 'Thermal Suite 402';
 
-      var statusPill = document.querySelector('#ble-key-status-pill, [data-testid="ble-key-status-pill"], .status-pill');
-      if (statusPill) {
-        statusPill.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
-        statusPill.style.background = '#142F2B';
-        statusPill.style.color = '#76D1AE';
-      }
-      bleBtn.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
-
       postJson('/api/superapp/mobile-checkin', {
         reservationId: resId,
         guestName: guestName,
-        unitNumber: unitNumber
-      }).then(function() {
+        unitNumber: unitNumber,
+        tckn: ds.tckn || undefined
+      }).then(function(res) {
+        var bData = (res && res.data) || {};
+        if (!res || !res.ok || bData.ok === false) {
+          toast('Digital BLE Key Rejected', (bData && (bData.message || bData.error)) || 'KBS identity verification or USB encoder required.', 'error');
+          return;
+        }
+        var statusPill = document.querySelector('#ble-key-status-pill, [data-testid="ble-key-status-pill"], .status-pill');
+        if (statusPill) {
+          statusPill.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
+          statusPill.style.background = '#142F2B';
+          statusPill.style.color = '#76D1AE';
+        }
+        bleBtn.textContent = 'UNLOCKED — KAPI AÇILDI (39.8°C)';
         toast('Kale Kilit BLE v5.2 Digital Key Active — Door Unlocked', unitNumber + ' (' + guestName + ') unlocked via BLE v5.2 proximity key.', 'success');
       });
       return;
@@ -2877,14 +2882,20 @@ export function getHospitalityInteractiveClientScript(
     if (checkoutBtn) {
       ev.preventDefault();
       var cds = checkoutBtn.dataset || {};
+      var tokenEl = document.querySelector('#express-checkout-payment-token');
       postJson('/api/superapp/express-checkout', {
         reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
         roomNumber: cds.roomNumber || 'Thermal Suite 402',
         guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
         paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
+        paymentToken: cds.paymentToken || (tokenEl && tokenEl.value) || '',
         requestEArsivInvoice: true
       }).then(function(res) {
         var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Valid PCI vault token required.', 'error');
+          return;
+        }
         var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
         var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');

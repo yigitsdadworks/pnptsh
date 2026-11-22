@@ -2,6 +2,14 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { Money, Decimal, RationalShare } from '@panoptesh/kernel';
 import {
+  clearTestTenantOperationalStateAsync,
+  getSharedPostgresPoolDriver,
+} from '@panoptesh/db';
+import {
+  startPciTokenizationVaultDaemon,
+  type PciTokenizationVaultDaemonHandle,
+} from '@panoptesh/pci-tokenization-vault';
+import {
   DirectCommissionFreeIbeController,
   DevremulkOwnerPortalController,
   InStayGuestWalletAndSpaController,
@@ -620,9 +628,15 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
   describe('4. Wave 60 Real 5D Thermal Bath Solver & Official PDF 1.4 Statement Downloads', () => {
     let server: GuestOwnerSuperAppServer;
     let baseUrl: string;
+    let pciVaultHandle: PciTokenizationVaultDaemonHandle;
 
     beforeAll(async () => {
-      server = createGuestOwnerSuperAppServer({ tenantId: 'wave60-tenant' });
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-tenant');
+      pciVaultHandle = await startPciTokenizationVaultDaemon({ host: '127.0.0.1', port: 0 });
+      server = createGuestOwnerSuperAppServer({
+        tenantId: 'wave60-tenant',
+        hardwareDaemons: { pciVaultUrl: pciVaultHandle.url },
+      });
       await new Promise<void>((resolvePromise) => {
         server.listen(0, '127.0.0.1', () => {
           const addr = server.address() as AddressInfo;
@@ -636,9 +650,12 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       await new Promise<void>((resolvePromise, reject) => {
         server.close((err) => (err ? reject(err) : resolvePromise()));
       });
+      await pciVaultHandle.stop();
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-tenant');
     });
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-tenant');
       resetLiveGuestOwnerSuperAppStore('wave60-tenant');
     });
 
@@ -756,7 +773,21 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(initialLive.folioBalanceTry).toBe('4050.00');
       const initialItemsCount = initialLive.folioItems.length;
 
-      // Execute Express Checkout
+      // Tokenize card via PCI Vault and execute Express Checkout
+      const tokRes = await fetch(`${pciVaultHandle.url}/api/pci/tokenize`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          pan: '4111111111111111',
+          expiryMonth: 12,
+          expiryYear: 2028,
+          cvv: '123',
+          isVirtualCreditCard: false,
+        }),
+      });
+      expect(tokRes.status).toBe(200);
+      const { token: paymentToken } = (await tokRes.json()) as { token: string };
+
       const checkoutRes = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=wave60-tenant`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -765,6 +796,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
           roomNumber: 'Thermal Suite 402',
           guestName: 'Prof. Dr. İrem Çelik',
           paymentMethod: 'SAVED_VCC_TOKEN',
+          paymentToken,
           requestEArsivInvoice: true,
         }),
       });
@@ -806,7 +838,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(afterLive.reservationStatus).toBe('CHECKED_OUT_EXPRESS');
       expect(afterLive.folioItems.length).toBe(initialItemsCount + 1);
       const lastItem = afterLive.folioItems[afterLive.folioItems.length - 1]!;
-      expect(lastItem.description).toBe('1-Click Express Checkout Settlement (SAVED_VCC_TOKEN)');
+      expect(lastItem.description).toMatch(/^1-Click Express Checkout Settlement \(SAVED_VCC_TOKEN · Auth .+\)$/);
       expect(lastItem.amountTry).toBe('-4050.00');
 
       // Verify subsequent GET / renders 0.00 TRY and the settlement receipt from server state
@@ -814,7 +846,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       const getHtml = await getHtmlRes.text();
       expect(getHtml).toContain('Balance: 0.00 TRY');
       expect(getHtml).toContain('data-testid="folio-total-value">0.00 TRY</span>');
-      expect(getHtml).toContain('1-Click Express Checkout Settlement (SAVED_VCC_TOKEN)');
+      expect(getHtml).toContain('1-Click Express Checkout Settlement (SAVED_VCC_TOKEN');
       expect(getHtml).toContain('-4050.00 TRY');
 
       // Verify bridge event SUPERAPP_EXPRESS_CHECKOUT_COMPLETED emitted

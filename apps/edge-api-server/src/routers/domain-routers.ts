@@ -10,14 +10,16 @@ import {
   attachDomainRouterHandlers,
   resolveCanonicalProcedureName,
   PROCEDURE_ALIASES,
-  COMMON_PROCEDURE_ALIASES,
+  NON_SHADOWED_ALIASES,
   DOMAIN_ROUTER_HANDLERS,
 } from './domain-router-handlers.js';
+import { PROCEDURE_CANONICAL_MAP } from './canonical-procedure-map.js';
 
 export {
   resolveCanonicalProcedureName,
   PROCEDURE_ALIASES,
-  COMMON_PROCEDURE_ALIASES,
+  NON_SHADOWED_ALIASES,
+  PROCEDURE_CANONICAL_MAP,
 };
 
 // =============================================================================

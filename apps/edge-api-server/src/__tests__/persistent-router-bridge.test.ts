@@ -111,6 +111,13 @@ describe('Wave 17B: Persistent Router Bridge & 4 Durable Recovery Sagas', () => 
                 testEcho: true,
                 routerName: routerKey,
                 procedureName: procName,
+                ...(routerKey === 'frontDeskCheckIn' && isMutation
+                  ? {
+                      reservationId: 'RES-901',
+                      guestName: 'Kerem Kaya',
+                      tcknOrPassport: '24681357994',
+                    }
+                  : {}),
               },
             },
             { persistentStore: store },

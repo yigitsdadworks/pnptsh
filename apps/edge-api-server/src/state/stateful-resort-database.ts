@@ -708,7 +708,7 @@ export class StatefulResortOperationalDatabase {
       folioId: 'FOLIO-1001-W1',
       windowNo: 1,
       stayId: 'STAY-5001',
-      vknOrTckn: '12345678901',
+      vknOrTckn: '24681357994',
       payerName: 'Ahmet Yilmaz (B2B Accommodation)',
       balanceTryString: '0.00',
       lineItems: [],
@@ -719,7 +719,7 @@ export class StatefulResortOperationalDatabase {
       folioId: 'FOLIO-1001-W2',
       windowNo: 2,
       stayId: 'STAY-5001',
-      vknOrTckn: '12345678901',
+      vknOrTckn: '24681357994',
       payerName: 'Ahmet Yilmaz (Guest Extras)',
       balanceTryString: '0.00',
       lineItems: [],
@@ -905,7 +905,7 @@ export class StatefulResortOperationalDatabase {
 
     this.ftrDossiers.set('FTR-DOS-801', {
       dossierId: 'FTR-DOS-801',
-      guestName: 'Hans Gruber',
+      guestName: 'Lukas Weber',
       passportCountry: 'DEU',
       ministryLicenseVerified: true,
       nonResidentVerified: true,
@@ -920,7 +920,7 @@ export class StatefulResortOperationalDatabase {
     if (this.tenantId !== 'TENANT-TEST-RESORT') {
       this.ftrDossiers.set('DOS-13L-001', {
         dossierId: 'DOS-13L-001',
-        guestName: 'Hans Gruber',
+        guestName: 'Lukas Weber',
         passportCountry: 'DEU',
         ministryLicenseVerified: true,
         nonResidentVerified: true,

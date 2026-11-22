@@ -168,7 +168,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
         actor: authorizedGm,
         permissionKey: 'FO_CHECKIN_EXECUTE',
         scopeContext: { vknId: '9990001111' },
-        input: { reservationId: 'RES-LEGIT-01' },
+        input: { reservationId: 'RES-LEGIT-01', guestName: 'Test Guest', tcknOrPassport: '24681357994' },
       };
 
       const resMatch = await engine.dispatch(matchRequest);
@@ -183,7 +183,7 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
         idempotencyKey: `idem-omit-${Date.now()}`,
         actor: authorizedGm,
         scopeContext: { vknId: '9990001111' },
-        input: { reservationId: 'RES-LEGIT-02' },
+        input: { reservationId: 'RES-LEGIT-02', guestName: 'Test Guest 2', tcknOrPassport: '24681357994' },
       };
 
       const resOmit = await engine.dispatch(omittedRequest);
@@ -463,7 +463,11 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
           }),
         },
         body: {
-          input: { reservationId: 'RES-HIGH-VAL-101' },
+          input: {
+            reservationId: 'RES-HIGH-VAL-101',
+            guestName: 'Kerem Demir',
+            tcknOrPassport: '24681357994',
+          },
         },
       });
 

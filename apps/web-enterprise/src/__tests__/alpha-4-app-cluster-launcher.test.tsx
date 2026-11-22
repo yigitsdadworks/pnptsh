@@ -1,9 +1,13 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type http from 'node:http';
 import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
 } from '@panoptesh/edge-api-server';
+import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
+import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
+import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
 // @ts-expect-error — Root ESM .mjs cluster launcher script outside package rootDir
 import { startPanopteshAlphaCluster as rawStartPanopteshAlphaCluster, stopPanopteshAlphaCluster as rawStopPanopteshAlphaCluster } from '../../../../scripts/start-alpha-cluster.mjs';
 
@@ -59,12 +63,24 @@ const stopPanopteshAlphaCluster = rawStopPanopteshAlphaCluster as (
 describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite Operational E2E', () => {
   let activeCluster: StartedAlphaCluster | null = null;
 
+  beforeEach(async () => {
+    resetAllLiveRouterState();
+    resetLivePosKdsStore('default-tenant');
+    resetLiveStaffMobileStore('default-tenant');
+    resetLiveGuestOwnerSuperAppStore('default-tenant');
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
+  });
+
   afterEach(async () => {
     if (activeCluster) {
       await stopPanopteshAlphaCluster(activeCluster);
       activeCluster = null;
     }
     resetAllLiveRouterState();
+    resetLivePosKdsStore('default-tenant');
+    resetLiveStaffMobileStore('default-tenant');
+    resetLiveGuestOwnerSuperAppStore('default-tenant');
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
   });
 
   it('1. Boots all 4 HTTP/PWA servers simultaneously on independent ephemeral ports with autoSeedNarven enabled', async () => {
@@ -267,6 +283,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
         body: JSON.stringify({
           reservationId: 'RES-NRV-CROSS-501',
           guestName: 'Doç. Dr. Kerem Aydın',
+          tckn: '24681357994',
           unitNumber: 'Thermal Villa 501',
         }),
       },
@@ -283,7 +300,7 @@ describe('Wave 40 (Plan 15): Unified 4-App Alpha Cluster Launcher & Cross-Suite 
     expect(checkInData.ok).toBe(true);
     expect(checkInData.checkIn.reservationId).toBe('RES-NRV-CROSS-501');
     expect(checkInData.checkIn.status).toBe('CHECKED_IN_BLE_ISSUED');
-    expect(checkInData.checkIn.bleKeyTokenId).toContain('BLE-KALE-');
+    expect(checkInData.checkIn.bleKeyTokenId).toMatch(/^KALE-DESFIRE-/);
 
     // Step B: Maid marks room INSPECTED on Staff Mobile PWA
     const hkRes = await fetch(`${activeCluster.urls.staffPwa}/api/staff/hk-room-status`, {

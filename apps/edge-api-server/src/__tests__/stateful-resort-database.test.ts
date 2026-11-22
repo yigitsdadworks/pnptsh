@@ -116,7 +116,7 @@ describe('StatefulResortOperationalDatabase & Cross-Department Ripple Engine', (
       expect(db.aileBanyosuSuites.has('BATH-SUITE-02')).toBe(true);
 
       const ftrDossier = db.ftrDossiers.get('FTR-DOS-801')!;
-      expect(ftrDossier.guestName).toBe('Hans Gruber');
+      expect(ftrDossier.guestName).toBe('Lukas Weber');
       expect(ftrDossier.passportCountry).toBe('DEU');
       expect(ftrDossier.kdvk13lExemptApproved).toBe(true);
     });

@@ -9,6 +9,7 @@ import {
 import {
   executeAll20HospitalityModels,
   runNightlyAiLayer2Sweep,
+  runNightlyAiLayer2SweepAsync,
   solveM01DemandQuantileForecast,
   solveM02DynamicBarElasticityHurdle,
   solveM03OverbookingBinomialRisk,
@@ -33,6 +34,7 @@ import {
   computeHawkesIntensity,
   MODEL_REGISTRY_M01_TO_M20,
 } from '../solvers/hospitality-models-m01-to-m20.js';
+import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 
 describe('REM-09 Plan 07: Multi-Night Bipartite Max-Flow LockOffDagSolver & All 20 Hospitality Models (M01..M20)', () => {
   // ===========================================================================
@@ -440,6 +442,39 @@ describe('REM-09 Plan 07: Multi-Night Bipartite Max-Flow LockOffDagSolver & All 
       expect(m01Def?.name).toContain('Demand Quantile Forecast');
       expect(m14Def?.name).toContain('Heat-Exchanger Weibull Reliability');
       expect(m19Def?.name).toContain('Benford');
+    });
+
+    it('hydrates from PostgreSQL and persists staged M01..M20 recommendations + PROPOSAL_STAGED into ai_recommendation & ai_action_proposal', async () => {
+      const tenantId = 'default-tenant';
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const res = await runNightlyAiLayer2SweepAsync({
+        propertyId: 'PROP-BOLU-01',
+        tenantId,
+        adminPolicyToggles: { AI_LAYER2_NIGHTLY_SWEEP: 'ENABLED' },
+        opcTours: [
+          {
+            tourId: 'TOUR-PG-SWEEP-01',
+            primaryRepId: 'REP-AYSE',
+            carkSequenceNo: 1,
+            proposedCloserRepId: 'REP-MEHMET',
+          },
+        ],
+        executeAll20Models: true,
+      });
+
+      expect(res.status).toBe('COMPLETED');
+      expect(res.persistedRecommendationsCount).toBeGreaterThanOrEqual(1);
+      expect(res.persistedProposalsCount).toBeGreaterThanOrEqual(1);
+
+      const propRows = await getSharedPostgresPoolDriver().withTenantTransaction(tenantUuid, (client) =>
+        client.query<{ approval_status: string; tool_or_job_name: string }>(
+          `SELECT approval_status, tool_or_job_name
+           FROM public.ai_action_proposal
+           WHERE tenant_id = $1::uuid AND source_layer = 'AI_LAYER_2_SWEEP'`,
+          [tenantUuid],
+        ),
+      );
+      expect(propRows.rows.some((r) => r.approval_status === 'PROPOSAL_STAGED')).toBe(true);
     });
   });
 });

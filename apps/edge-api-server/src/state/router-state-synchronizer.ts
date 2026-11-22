@@ -1,5 +1,7 @@
 import { Money, toDecimal, allocateKurusWaterfall } from '@panoptesh/kernel';
 import type { CanonicalDomainRouterKey, RpcExecutionContext } from '../routers/domain-routers.js';
+import { PROCEDURE_CANONICAL_MAP } from '../routers/canonical-procedure-map.js';
+export { PROCEDURE_CANONICAL_MAP };
 import {
   getStatefulResortDatabase,
   resetStatefulResortDatabases,
@@ -47,74 +49,8 @@ function parseMoneySafe(val: unknown, defaultCurrency = 'TRY'): Money {
 }
 
 // =============================================================================
-// Canonical Procedure Aliases Mapping
+// Canonical Procedure Map Imported from Single Source (routers/canonical-procedure-map)
 // =============================================================================
-
-export const PROCEDURE_CANONICAL_MAP: Readonly<Record<string, string>> = {
-  executeQuickCheckIn: 'executeFrontDeskCheckIn',
-  checkIn: 'executeFrontDeskCheckIn',
-  assignRoomAndEncodeKey: 'executeFrontDeskCheckIn',
-  moveOrResizeTapeChartReservation: 'moveOrResizeTapeChartReservation',
-  updateGuestProfile: 'updateGuestProfile',
-  splitTransferFolioLine: 'splitTransferFolioLine',
-  splitTransferWindow: 'splitTransferFolioLine',
-  settleFolioPayment: 'settleFolioPayment',
-  voidOrRebateFolioLine: 'voidOrRebateFolioLine',
-  getFolioWindows: 'getGuestFolioBalance',
-  postFolioChargeWithWaterfall: 'postFolioCharge',
-  getNightAuditChecklist: 'getNightAuditReadiness',
-  executeNightAuditClosure: 'executeNightAuditRollover',
-  resolveNightAuditException: 'resolveNightAuditException',
-  getRateHurdleMatrix: 'getDynamicRateGrid',
-  publishRateAndRestrictionUpdate: 'updateRateHurdle',
-  getTourOperatorContracts: 'getAgencyAllotmentStatus',
-  verifyAgencyProformaFiyatKontrol: 'verifyAgencyProformaFiyatKontrol',
-  postBatchAgencyInvoice: 'generateBatchAgencyInvoice',
-  previewThreeDateFxSplit: 'calculateKurFarkiDrift',
-  postKurFarkiAdjustment: 'postKurFarkiInvoice',
-  getLogoOutboxStatus: 'getOutboxQueueStatus',
-  dispatchLogoRestVoucherBatch: 'retryFailedOutboxVoucher',
-  getOpcTourFunnel: 'getCarkRotationStatus',
-  issueOpcTourGiftVoucher: 'assignTourToCarkRep',
-  getDevremulkContractStatus: 'getCaymaDossierStatus',
-  exerciseStatutoryCoolingOffCancellation: 'processContractCaymaNotice',
-  getPromissorySenetSchedule: 'getSenetPortfolioOverview',
-  recordSenetCollectionOrProtest: 'registerSenetCollection',
-  getHoaAidatLedger: 'getHoaBudgetTally',
-  castGeneralAssemblyArsaPayiVote: 'castGeneralAssemblyArsaPayiVote',
-  getRentalPoolPayoutPreview: 'getRentalPoolPerformance',
-  executeRentalPoolMahsupOffset: 'executeAidatMahsupOffset',
-  getOpenPosChecks: 'getOutletActiveChecks',
-  settlePosCheckWithSplit: 'closeAdisyonCheckToFolio',
-  getActiveKdsStationTickets: 'getKdsActiveOrders',
-  bumpKdsTicketCourseState: 'advanceCourseFiring',
-  getWristbandBalanceAndLimits: 'getWristbandBalance',
-  chargeOrTopUpWristband: 'topUpWristbandBalance',
-  getFefoLotInventory: 'getExpiringLotsReport',
-  executeButcheryYieldBreakdown: 'recordButcheryYieldBreakdown',
-  getBlindDockDeliveries: 'getPendingPurchaseOrders',
-  verifyThreeWayPurchaseMatch: 'confirmBlindReceivingGoods',
-  getFiveDSpaSchedule: 'getSpaAvailableSlots',
-  bookFiveDSpaAppointment: 'bookSpaTreatment',
-  getFamilyBathSuiteStatus: 'getTurnaroundSchedule',
-  completeBathHydroSanitization: 'completeBathCleaningTurnaround',
-  getFtrCurePrescriptions: 'getHealthTourismDossier',
-  validateHealthTourismKdvExemption: 'approveKdvk13lExemption',
-  getTurnstileAndKidsCustodyState: 'getFacilityOccupancyRate',
-  verifyKidsClubDualCustodianRelease: 'registerKidsClubCheckIn',
-  getHkEffortCreditBoard: 'getHousekeeperWorkBoard',
-  transitionRoomCleaningStage: 'updateRoomHousekeepingStatus',
-  getCmmsWorkOrdersAndLoops: 'getLegionellaTelemetry',
-  triggerLegionellaThermalFlushOrOooLock: 'createMaintenanceWorkOrder',
-  getGateAnprAndMusterStatus: 'getEmergencyMusterRoll',
-  recordAnprEntryOrMusterRollCall: 'logGateVehiclePassage',
-  getShiftRosterAndDenklestirme: 'getStaffDenklestirmeBalance',
-  verifyPreShiftSgkAndClockIn: 'verifySgkShiftClockIn',
-  getPendingMakerCheckerQueue: 'getPendingMakerCheckerQueues',
-  decideMakerCheckerProposal: 'approveMakerCheckerProposal',
-  getGodViewAndThreeMarginSnapshot: 'getOmniscientGodViewFrame',
-  stageScopedCopilotOrFrontierExport: 'triggerLayer2NightlySweep',
-};
 
 export const CANONICAL_MUTATIONS = new Set<string>([
   'assignRoomAllocation',
@@ -564,8 +500,8 @@ export class TenantLiveRouterState {
     this.liveReservations.set('RES-901', {
       reservationId: 'RES-901',
       pnr: 'PNR-RES-901',
-      guestName: 'Ali Kaya',
-      guestFullName: 'Ali Kaya',
+      guestName: 'Kerem Kaya',
+      guestFullName: 'Kerem Kaya',
       categoryCode: 'STD_ROOM_A',
       roomCategoryCode: 'STD_ROOM_A',
       assignedUnitId: 'UNIT-STD-101',
@@ -620,7 +556,7 @@ export class TenantLiveRouterState {
     this.arrivals.push(
       {
         reservationId: 'RES-901',
-        guestName: 'Ali Kaya',
+        guestName: 'Kerem Kaya',
         roomNumber: 'ROOM-101',
         vipTier: 'VIP_1',
         hkConditionStatus: 'INSPECTED',
@@ -1485,10 +1421,19 @@ export class StatefulRouterSynchronizer {
         ) {
           const resId = (input['reservationId'] as string) ?? (baseResponse['reservationId'] as string) ?? 'RES-901';
           const roomNumber = (input['roomNumber'] as string) ?? (baseResponse['roomNumber'] as string) ?? 'ROOM-101';
-          const guestName = (input['guestName'] as string) ?? (baseResponse['guestName'] as string) ?? 'Ali Kaya';
 
           // Mark reservation checked in
           const res = this.state.liveReservations.get(resId);
+          const guestName =
+            (input['guestName'] as string | undefined) ??
+            (input['primaryGuestName'] as string | undefined) ??
+            (input['guestFullName'] as string | undefined) ??
+            (baseResponse['guestName'] as string | undefined) ??
+            (res?.['guestName'] as string | undefined) ??
+            (res?.['guestFullName'] as string | undefined);
+          if (!guestName || guestName.trim().length === 0) {
+            throw new Error('VALIDATION_ERROR: guestName is required for front-desk check-in');
+          }
           if (res) {
             res['reservationStatus'] = 'CHECKED_IN';
           }

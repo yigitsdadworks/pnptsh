@@ -99,6 +99,7 @@ export {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
   renderLiveDomainRecordsTable,
+  resolveDefaultRpcForScreen,
   type LiveScreenStateSnapshot,
   type LiveDepartmentSummary,
   type InteractiveFormField,
@@ -106,6 +107,7 @@ export {
 import {
   LiveStatefulScreenWorkbench,
   queryLiveScreenStateSnapshot,
+  resolveDefaultRpcForScreen,
   type LiveScreenStateSnapshot,
 } from './live-workbench-hydrator.js';
 
@@ -136,6 +138,8 @@ import {
   WorkspaceQuickDrawersStrip,
   ContextualDrawerOverlayContent,
   getDrawersForWorkspace,
+  isStrictDomainDrawer,
+  validateDrawerDomainPayload,
 } from './drawer-overlay-engine.js';
 
 // Dedicated screens from sister apps
@@ -313,233 +317,8 @@ export function resolveScreenToRpc(
   actionType: 'QUERY' | 'MUTATION' = 'MUTATION',
 ): ResolvedScreenRpc {
   const normId = (screenCode ?? '').trim().toUpperCase();
-
-  let router: CanonicalDomainRouterKey | undefined;
-
-  switch (normId) {
-    case 'PMS-01':
-    case 'PMS-02':
-      router = 'pmsTapeChart';
-      break;
-    case 'PMS-03':
-    case 'PMS-04':
-    case 'FO-01':
-      router = 'frontDeskCheckIn';
-      break;
-    case 'PMS-05':
-    case 'PMS-06':
-    case 'FIN-01':
-    case 'FIN-02':
-    case 'FIN-03':
-      router = 'folioBilling';
-      break;
-    case 'PMS-07':
-    case 'PMS-08':
-      router = 'queueRoom';
-      break;
-    case 'PMS-10':
-      router = 'nightAudit';
-      break;
-    case 'PMS-11':
-    case 'PMS-12':
-    case 'RMS-01':
-    case 'RMS-02':
-    case 'RMS-03':
-      router = 'rmsRateGrid';
-      break;
-    case 'CRS-01':
-    case 'CRS-02':
-      router = 'reservationCrs';
-      break;
-    case 'B2B-01':
-    case 'B2B-02':
-    case 'MICE-01':
-    case 'MICE-02':
-    case 'MICE-03':
-      router = 'b2bTourOperator';
-      break;
-    case 'FIN-04':
-    case 'FIN-05':
-    case 'FIN-06':
-      router = 'cityLedgerAr';
-      break;
-    case 'FIN-07':
-    case 'FIN-08':
-    case 'FIN-09':
-    case 'FIN-10':
-      router = 'kurFarkiSettlement';
-      break;
-    case 'EXEC-06A':
-    case 'EXEC-06B':
-    case 'EXEC-10':
-      router = 'logoAndGibOutbox';
-      break;
-    case 'TS-01':
-    case 'TS-02':
-    case 'TS-03':
-      router = 'timeshareTourCark';
-      break;
-    case 'TS-04':
-    case 'TS-05':
-    case 'TS-06':
-    case 'TS-07':
-      router = 'devremulkContractCayma';
-      break;
-    case 'TS-08':
-    case 'TS-09':
-      router = 'hoaAidatAndAssembly';
-      break;
-    case 'TS-10':
-      router = 'rentalPoolMahsup';
-      break;
-    case 'TS-11':
-    case 'TS-12':
-      router = 'senetVault';
-      break;
-    case 'FNB-01':
-    case 'FNB-03':
-    case 'FNB-05':
-    case 'FNB-06':
-    case 'FNB-07':
-    case 'FNB-08':
-    case 'FNB-09':
-    case 'FNB-10':
-      router = 'posTouchTerminal';
-      break;
-    case 'FNB-02':
-    case 'FNB-04':
-      router = 'kitchenCourseKds';
-      break;
-    case 'APP-01':
-    case 'APP-02':
-    case 'APP-03':
-    case 'APP-04':
-      router = 'wristbandWallet';
-      break;
-    case 'WMS-02':
-    case 'WMS-03':
-      router = 'blindReceivingThreeWayMatch';
-      break;
-    case 'WMS-01':
-    case 'WMS-04':
-    case 'WMS-05':
-    case 'WMS-06':
-      router = 'wmsFefoAndButchery';
-      break;
-    case 'SPA-01':
-    case 'SPA-02':
-    case 'SPA-03':
-      router = 'spaFiveDGrid';
-      break;
-    case 'SPA-04':
-    case 'MED-01':
-    case 'MED-02':
-    case 'MED-03':
-    case 'MED-04':
-      router = 'ftrClinic13l';
-      break;
-    case 'SPA-05':
-    case 'SPA-06':
-      router = 'aileBanyosuTurnaround';
-      break;
-    case 'GX-01':
-    case 'GX-02':
-    case 'GX-03':
-    case 'GX-04':
-    case 'REC-01':
-    case 'REC-02':
-    case 'REC-03':
-    case 'REC-04':
-    case 'REC-05':
-    case 'REC-06':
-    case 'KSK-01':
-    case 'KSK-02':
-    case 'KSK-03':
-    case 'KSK-04':
-      router = 'turnstileAndKidsClub';
-      break;
-    case 'OPS-01':
-    case 'OPS-02':
-    case 'OPS-03':
-    case 'OPS-04':
-      router = 'hkEffortCredit';
-      break;
-    case 'OPS-05':
-    case 'OPS-06':
-    case 'OPS-07':
-    case 'OPS-08':
-    case 'OPS-09':
-    case 'OPS-10':
-    case 'ENG-01':
-    case 'ENG-02':
-    case 'ENG-03':
-    case 'ENG-04':
-    case 'ENG-05':
-    case 'ENG-06':
-    case 'ENG-07':
-      router = 'cmmsAndLegionella';
-      break;
-    case 'SEC-01':
-    case 'SEC-02':
-    case 'SEC-03':
-    case 'SEC-04':
-    case 'SEC-05':
-      router = 'securityGateAnprMuster';
-      break;
-    case 'HR-01':
-    case 'HR-02':
-    case 'HR-03':
-    case 'HR-04':
-    case 'HR-05':
-      router = 'hrDenklestirmeAndSgk';
-      break;
-    case 'EXEC-03':
-    case 'EXEC-04A':
-    case 'EXEC-04B':
-    case 'EXEC-04C':
-    case 'EXEC-05':
-      router = 'execGovernanceMakerChecker';
-      break;
-    case 'EXEC-01A':
-    case 'EXEC-01B':
-    case 'EXEC-02':
-    case 'EXEC-07':
-    case 'EXEC-08':
-    case 'EXEC-09':
-      router = 'step7IntelligenceAndGodView';
-      break;
-  }
-
-  if (!router) {
-    const screenDef = SCREEN_CATALOGUE.find((s) => s.code === normId);
-    if (screenDef) {
-      const deptMap: Record<number, CanonicalDomainRouterKey> = {
-        1: 'execGovernanceMakerChecker',
-        2: 'rmsRateGrid',
-        3: 'reservationCrs',
-        4: 'b2bTourOperator',
-        5: 'pmsTapeChart',
-        6: 'queueRoom',
-        7: 'hkEffortCredit',
-        8: 'cmmsAndLegionella',
-        9: 'posTouchTerminal',
-        10: 'kitchenCourseKds',
-        11: 'spaFiveDGrid',
-        12: 'ftrClinic13l',
-        13: 'turnstileAndKidsClub',
-        14: 'wmsFefoAndButchery',
-        15: 'devremulkContractCayma',
-        16: 'cityLedgerAr',
-        17: 'hrDenklestirmeAndSgk',
-        18: 'wristbandWallet',
-        19: 'securityGateAnprMuster',
-        20: 'step7IntelligenceAndGodView',
-      };
-      router = deptMap[screenDef.departmentNo] ?? 'pmsTapeChart';
-    } else {
-      router = 'pmsTapeChart';
-    }
-  }
+  const mapped = resolveDefaultRpcForScreen(normId);
+  const router = mapped.router;
 
   const routerMeta = DOMAIN_ROUTER_REGISTRY[router];
   const procs = Object.values(routerMeta.procedures);
@@ -550,7 +329,10 @@ export function resolveScreenToRpc(
 
   return {
     router,
-    procedure: targetProc?.procedureName ?? 'defaultAction',
+    procedure:
+      actionType === 'QUERY' && mapped.queryProc === 'executeCanonicalReportView'
+        ? 'executeCanonicalReportView'
+        : targetProc?.procedureName ?? (actionType === 'QUERY' ? mapped.queryProc : mapped.mutationProc),
   };
 }
 
@@ -630,7 +412,14 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
   const activeVNode = resolveDedicatedScreenVNode(activeScreenId, activeSuite, actor, tenantId);
   const screenRpc = resolveScreenToRpc(activeScreenId || 'PMS-01', 'MUTATION');
-  const drawerRpc = resolveScreenToRpc(effectiveDrawerCode || 'PMS-01', 'MUTATION');
+  let drawerRpc = screenRpc;
+  if (isDrawerScreen && effectiveDrawerCode) {
+    try {
+      drawerRpc = resolveScreenToRpc(effectiveDrawerCode, 'MUTATION');
+    } catch {
+      drawerRpc = resolveScreenToRpc(parentWorkspaceId || 'PMS-01', 'MUTATION');
+    }
+  }
   const linkedDrawers = getDrawersForWorkspace(parentWorkspaceId);
 
   return (
@@ -4428,14 +4217,63 @@ export function createPanopteshPortalServer(
           ((body?.actionType as string | undefined)?.toUpperCase() === 'QUERY'
             ? 'QUERY'
             : 'MUTATION') as 'QUERY' | 'MUTATION';
-        const payload = (body?.payload as Record<string, unknown> | undefined) ?? {};
+        const rawPayload = (body?.payload as Record<string, unknown> | undefined) ?? {};
+        const isDrawerPayload =
+          SCREEN_CATALOGUE.some(
+            (s) => s.code.toUpperCase() === screenCode && s.type === 'DRAWER',
+          ) ||
+          Object.prototype.hasOwnProperty.call(DRAWER_TO_PARENT_WORKSPACE_MAP, screenCode) ||
+          Boolean(body?.parentWorkspace || rawPayload['parentWorkspace']);
+
+        let payload = rawPayload;
+        if (actionType === 'MUTATION' && isDrawerPayload && isStrictDomainDrawer(screenCode)) {
+          const validation = validateDrawerDomainPayload(screenCode, rawPayload);
+          if (!validation.valid) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'VALIDATION_ERROR',
+                message: validation.error,
+              }),
+            );
+            return;
+          }
+          payload = validation.sanitizedPayload;
+        } else if (actionType === 'MUTATION' && isDrawerPayload) {
+          payload = validateDrawerDomainPayload(screenCode, rawPayload).valid
+            ? (validateDrawerDomainPayload(screenCode, rawPayload) as {
+                readonly valid: true;
+                readonly sanitizedPayload: Record<string, unknown>;
+              }).sanitizedPayload
+            : rawPayload;
+        }
+
         const idempotencyKey =
           (body?.idempotencyKey as string | undefined) ||
           (actionType === 'MUTATION'
             ? `idemp_${screenCode}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
             : undefined);
 
-        const { router, procedure } = resolveScreenToRpc(screenCode, actionType);
+        let router: CanonicalDomainRouterKey;
+        let procedure: string;
+        try {
+          const resolved = resolveScreenToRpc(screenCode, actionType);
+          router = resolved.router;
+          procedure = resolved.procedure;
+        } catch (err) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'UNMAPPED_WORKSPACE_SCREEN',
+              message: err instanceof Error ? err.message : `Unmapped screenCode: ${screenCode}`,
+            }),
+          );
+          return;
+        }
 
         const gwRes = await gateway.handleRpcRequest({
           method: 'POST',
@@ -5449,201 +5287,21 @@ export function createPanopteshPortalServer(
               rows,
             },
           };
-        } else if (gwRes.status === 404 && pmsSubpath === 'folio-settle-payment') {
-          const synchronizer = getRouterStateSynchronizer(tenantId);
-          const payloadObj =
-            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-          const rawFolioId = String(payloadObj['folioId'] ?? 'FOL-001');
-          const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
-          const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
-          const tenderType = String(payloadObj['tenderType'] ?? 'CASH_TRY');
-          const fxCurrency = payloadObj['fxCurrency'] ? String(payloadObj['fxCurrency']) : undefined;
-          const fxAmount = payloadObj['fxAmount'] ? String(payloadObj['fxAmount']) : undefined;
-          const tcmbExchangeRate = payloadObj['tcmbExchangeRate']
-            ? String(payloadObj['tcmbExchangeRate'])
-            : undefined;
-          const cariAccountCode = payloadObj['cariAccountCode']
-            ? String(payloadObj['cariAccountCode'])
-            : undefined;
-
-          const paymentMoney =
-            fxCurrency && fxAmount && tcmbExchangeRate
-              ? parseMoneyAmountSafe(fxAmount).multiply(tcmbExchangeRate)
-              : parseMoneyAmountSafe(payloadObj['amountTry'] ?? '0.00');
-
-          const folio =
-            synchronizer.state.liveFolios.get(folioId) ??
-            synchronizer.state.liveFolios.get('FOL-001');
-          let updatedWinBalanceStr = '0.00';
-          let winStatus = 'SETTLED_ZERO_BALANCE';
-
-          if (folio) {
-            const win = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0];
-            if (win) {
-              const oldWinMoney = parseMoneyAmountSafe(win.balanceTry);
-              const newWinMoney =
-                oldWinMoney.toKurus() >= paymentMoney.toKurus()
-                  ? oldWinMoney.subtract(paymentMoney)
-                  : Money.zero('TRY');
-              win.balanceTry = newWinMoney.toJSON().amount;
-              updatedWinBalanceStr = win.balanceTry;
-              winStatus = newWinMoney.isZero() ? 'SETTLED_ZERO_BALANCE' : 'OPEN';
-              (win as Record<string, unknown>)['status'] = winStatus;
-            }
-            let recomputedTotal = Money.zero('TRY');
-            for (const w of folio.windows) {
-              recomputedTotal = recomputedTotal.add(parseMoneyAmountSafe(w.balanceTry));
-            }
-            folio.totalBalanceMoney = recomputedTotal;
-          }
-
-          const paymentLine = {
-            entryId: `PMT-${tenderType}-${Date.now()}`,
-            lineId: `PMT-${tenderType}-${Date.now()}`,
-            code: `PMT-${tenderType}`,
-            folioId,
-            windowNumber,
-            tenderType,
-            lineType: 'PAYMENT',
-            amountTry: `-${paymentMoney.toJSON().amount}`,
-            description: `Payment Settlement (${tenderType}${cariAccountCode ? ' · ' + cariAccountCode : ''})`,
-            postingDate: synchronizer.state.businessDate || '2026-11-12',
-          };
-          synchronizer.state.livePostedLineItems.push(paymentLine);
-          if (folio) {
-            folio.lineItems.push(paymentLine);
-          }
-          if (tenderType === 'CITY_LEDGER_CARI') {
-            synchronizer.state.liveArInvoices.push({
-              invoiceId: `AR-FOLIO-${folioId}-W${windowNumber}`,
-              folioId,
-              windowNumber,
-              cariAccountCode: cariAccountCode ?? 'CARI-B2B-DEFAULT',
-              amountTry: paymentMoney.toJSON().amount,
-              status: 'OPEN_RECEIVABLE',
-            });
-          }
-          synchronizer.state.liveStateRevision += 1;
-          gwRes = {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: true,
-              folioId,
-              windowNumber,
-              tenderType,
-              settledAmountTry: paymentMoney.toJSON().amount,
-              updatedWindowBalanceTry: updatedWinBalanceStr,
-              status: winStatus,
-              paymentLine,
-              liveStateRevision: synchronizer.liveStateRevision,
-            },
-          };
-        } else if (gwRes.status === 404 && pmsSubpath === 'folio-void-rebate') {
-          const synchronizer = getRouterStateSynchronizer(tenantId);
-          const payloadObj =
-            typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
-          const reasonCode = String(payloadObj['reasonCode'] ?? '').trim();
-          if (!reasonCode) {
-            gwRes = {
-              status: 400,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: false,
-                error: 'AUDIT_REASON_CODE_REQUIRED',
-              },
-            };
-          } else {
-            const rawFolioId = String(payloadObj['folioId'] ?? 'FOL-001');
-            const folioId = rawFolioId === 'FOLIO-1001' ? 'FOL-001' : rawFolioId;
-            const windowNumber = parseInt(String(payloadObj['windowNumber'] ?? '1'), 10) || 1;
-            const entryId = String(payloadObj['entryId'] ?? 'RM-101');
-            const operation = String(payloadObj['operation'] ?? 'VOID_LINE');
-            const voidMoney = parseMoneyAmountSafe(
-              payloadObj['rebateAmountTry'] ?? payloadObj['amountTry'] ?? '1566.00',
-            );
-
-            const folio =
-              synchronizer.state.liveFolios.get(folioId) ??
-              synchronizer.state.liveFolios.get('FOL-001');
-            let updatedWinBalanceStr = '0.00';
-
-            if (folio) {
-              const win = folio.windows.find((w) => w.windowNumber === windowNumber) ?? folio.windows[0];
-              if (win) {
-                const oldWinMoney = parseMoneyAmountSafe(win.balanceTry);
-                const newWinMoney =
-                  oldWinMoney.toKurus() >= voidMoney.toKurus()
-                    ? oldWinMoney.subtract(voidMoney)
-                    : Money.zero('TRY');
-                win.balanceTry = newWinMoney.toJSON().amount;
-                updatedWinBalanceStr = win.balanceTry;
-              }
-              let recomputedTotal = Money.zero('TRY');
-              for (const w of folio.windows) {
-                recomputedTotal = recomputedTotal.add(parseMoneyAmountSafe(w.balanceTry));
-              }
-              folio.totalBalanceMoney = recomputedTotal;
-            }
-
-            const voidLine = {
-              entryId,
-              lineId: `VOID-${entryId}-${Date.now()}`,
-              code: `VOID-${entryId}`,
-              folioId,
-              windowNumber,
-              operation,
-              reasonCode,
-              lineType: 'VOID_REBATE',
-              amountTry: `-${voidMoney.toJSON().amount}`,
-              description: `${operation} (${entryId} · ${reasonCode})`,
-              postingDate: synchronizer.state.businessDate || '2026-11-12',
-            };
-            synchronizer.state.livePostedLineItems.push(voidLine);
-            if (folio) {
-              folio.lineItems.push(voidLine);
-            }
-            synchronizer.state.liveStateRevision += 1;
-            gwRes = {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-              body: {
-                ok: true,
-                folioId,
-                windowNumber,
-                entryId,
-                operation,
-                reasonCode,
-                rebatedAmountTry: voidMoney.toJSON().amount,
-                updatedWindowBalanceTry: updatedWinBalanceStr,
-                voidLine,
-                liveStateRevision: synchronizer.liveStateRevision,
-              },
-            };
-          }
         }
 
         const seqId = wsSeqCounter++;
-        const sseEventName =
-          pmsSubpath === 'tape-chart-move'
-            ? 'PMS_TAPE_CHART_MOVED'
-            : pmsSubpath === 'tape-chart-grid'
-              ? 'PMS_TAPE_CHART_GRID_FETCHED'
-              : pmsSubpath === 'look-to-book-quote'
-                ? 'PMS_LOOK_TO_BOOK_QUOTED'
-                : pmsSubpath === 'group-rooming-import'
-                  ? 'PMS_GROUP_ROOMING_IMPORTED'
-                  : pmsSubpath === 'night-audit-action'
-                    ? 'NIGHT_AUDIT_UPDATED'
-                    : pmsSubpath === 'folio-split-transfer'
-                      ? 'PMS_FOLIO_SPLIT_TRANSFERRED'
-                      : pmsSubpath === 'folio-settle-payment'
-                        ? 'PMS_FOLIO_PAYMENT_SETTLED'
-                        : pmsSubpath === 'folio-void-rebate'
-                          ? 'PMS_FOLIO_VOID_REBATED'
-                          : pmsSubpath === 'guest-profile-update'
-                            ? 'PMS_GUEST_PROFILE_UPDATED'
-                            : 'PMS_MUTATION_EXECUTED';
+        const pmsSseEventBySubpath: Readonly<Record<string, string>> = {
+          'tape-chart-move': 'PMS_TAPE_CHART_MOVED',
+          'tape-chart-grid': 'PMS_TAPE_CHART_GRID_FETCHED',
+          'look-to-book-quote': 'PMS_LOOK_TO_BOOK_QUOTED',
+          'group-rooming-import': 'PMS_GROUP_ROOMING_IMPORTED',
+          'night-audit-action': 'NIGHT_AUDIT_UPDATED',
+          'folio-split-transfer': 'PMS_FOLIO_SPLIT_TRANSFERRED',
+          'folio-settle-payment': 'PMS_FOLIO_PAYMENT_SETTLED',
+          'folio-void-rebate': 'PMS_FOLIO_VOID_REBATED',
+          'guest-profile-update': 'PMS_GUEST_PROFILE_UPDATED',
+        };
+        const sseEventName = pmsSseEventBySubpath[pmsSubpath] ?? 'PMS_MUTATION_EXECUTED';
 
         const ssePayload = {
           ws_seq_id: seqId,

@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
 import {
   createPosKdsTerminalServer,
   resetLivePosKdsStore,
@@ -12,6 +13,7 @@ describe('Wave 60 — POS Interactive Floorplan, Zero-Residual Split-Check & Fis
   const emittedBridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
 
   beforeAll(async () => {
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-pos-test');
     resetLivePosKdsStore('wave60-pos-test');
     posServer = createPosKdsTerminalServer({
       tenantId: 'wave60-pos-test',

@@ -688,7 +688,7 @@ describe('Live PostgreSQL `panoptesh_test` & Playwright Chromium E2E Suite', () 
             buildingBlockId: 'BLOCK-A1',
             jurisdiction: 'EGM_POLIS',
             guest: {
-              tcknOrPassport: '12345678901',
+              tcknOrPassport: '24681357994',
               nationalityCode: 'TUR',
               firstName: 'MUSTAFA',
               lastName: 'KAYA',

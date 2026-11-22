@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@panoptesh/contracts": "workspace:*",
+    "@panoptesh/db": "workspace:*",
     "@panoptesh/domain": "workspace:*",
     "@panoptesh/kernel": "workspace:*",
     "@panoptesh/ui": "workspace:*",

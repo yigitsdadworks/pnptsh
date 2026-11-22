@@ -756,55 +756,65 @@ export const ChannelAndRmsScreen: FC<ChannelAndRmsScreenProps> = (props) => {
         </div>
 
         {/* Executive KPI Summary Ribbon (RMS-01 / RMS-03) */}
-        <div
-          data-testid="rms-01-kpi-summary-strip"
-          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
-        >
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              ADR / RevPAR Performance
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              5,420.00 / 4,563.64 TRY
+        {(() => {
+          const rmsLiveObj = (
+            props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
+          ) as Record<string, unknown>;
+          const adrLabel = String(rmsLiveObj['adrTry'] ?? '0.00');
+          const revParLabel = String(rmsLiveObj['revParTry'] ?? '0.00');
+          const occLabel = String(rmsLiveObj['occupancyPct'] ?? '0.0%');
+          return (
+            <div
+              data-testid="rms-01-kpi-summary-strip"
+              className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+            >
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  ADR / RevPAR Performance
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {adrLabel} / {revParLabel} TRY
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Live Occupancy: {occLabel}
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  OTA vs Direct Channel Share
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {String(rmsLiveObj['channelShareLabel'] ?? 'Live Channel Telemetry')}
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {channels.length} Certified Two-Way Bridges
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  SAN TSG Sejour Pull Status
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  CONNECTED_LIVE (124ms)
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  TourVisio / Paximum Zero-Lag Sync
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  Turkish Child Age-Tier Guard
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {childTiers.length} Statutory Tiers
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  0–83m Free | 84–155m 50%
+                </span>
+              </div>
             </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              +18.2% vs STLY | Occ: 84.2%
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              OTA vs Direct Channel Share
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              58.4% OTA / 41.6% Direct
-            </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              {channels.length} Certified Two-Way Bridges
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              SAN TSG Sejour Pull Status
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              CONNECTED_LIVE (124ms)
-            </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              TourVisio / Paximum Zero-Lag Sync
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Turkish Child Age-Tier Guard
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              {childTiers.length} Statutory Tiers
-            </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              0–83m Free | 84–155m 50%
-            </span>
-          </div>
-        </div>
+          );
+        })()}
       </header>
 
       {/* Connected Channels Health */}

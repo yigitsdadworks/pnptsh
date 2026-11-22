@@ -1018,6 +1018,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
       reservationId: resId,
       roomNumber: 'ROOM-101',
       guestName: 'Zeynep Acar',
+      tcknOrPassport: '24681357994',
       jurisdiction: 'EGM_POLIS',
     }, '');
     expect(checkInOut['occupancyStatus']).toBe('OCCUPIED');

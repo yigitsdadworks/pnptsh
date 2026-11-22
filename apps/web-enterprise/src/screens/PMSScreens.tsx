@@ -8,7 +8,8 @@ import {
   type FolioWindowDefinition,
 } from '@panoptesh/ui';
 import { type NightAuditStage } from '@panoptesh/contracts';
-import { Decimal, Money, toDecimal, computeEightStepHospitalityWaterfall, computeMerkleRoot } from '@panoptesh/kernel';
+import { Decimal, Money, toDecimal, computeEightStepHospitalityWaterfall, computeMerkleRoot, resolveStatutoryKonaklamaTaxRate } from '@panoptesh/kernel';
+import { evaluateOccupancyChildPricing, type RatePlanChildPricingConfig } from '@panoptesh/domain';
 import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
@@ -79,6 +80,8 @@ export interface TapeChartScreenProps {
   selectedRoomNumber?: string;
   leaseStatus?: WanPartitionLeaseStatus;
   leaseExpiresUtc?: string;
+  leaseRemainingMinutes?: number;
+  pendingOutboxTxCount?: number;
   isWanPartitioned?: boolean;
   onSelectRoom?: (roomNumber: string) => void;
   onToggleLockOff?: (parentRoom: string, childRoom: string) => void;
@@ -397,11 +400,106 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     }
   }
 
-  // Group rooms with lock-off connections to render DAG brackets
-  const lockOffPairs = [
-    { parent: '101', child: '102', isBlocked: false, desc: 'Block A1: Independent or Combined Sale' },
-    { parent: '201', child: '202', isBlocked: true, desc: 'Block A2: Parent 201 Occupied (Child 202 Blocked)' },
-  ];
+  // Group rooms with lock-off connections dynamically from live units / DAG edges
+  const roomByCode = new Map<string, TapeChartUnitRow>();
+  for (const r of rooms) {
+    roomByCode.set(normalizeUnitCodeHelper(r.unitCode) || r.unitCode, r);
+  }
+  const lockOffPairs: Array<{ parent: string; child: string; isBlocked: boolean; desc: string }> = [];
+  const seenLockOffKeys = new Set<string>();
+
+  for (const r of rooms) {
+    const parentCode = normalizeUnitCodeHelper(r.unitCode) || r.unitCode;
+    const loc = r.lockOffConnection;
+    if (loc && loc.parentUnitCode === parentCode && Array.isArray(loc.childUnitCodes)) {
+      for (const rawChild of loc.childUnitCodes) {
+        const childCode = normalizeUnitCodeHelper(rawChild) || rawChild;
+        const pairKey = `${parentCode}->${childCode}`;
+        if (!childCode || seenLockOffKeys.has(pairKey)) continue;
+        seenLockOffKeys.add(pairKey);
+        const childRoom = roomByCode.get(childCode);
+        const isParentOccupied =
+          r.foStatus === 'OCCUPIED_STAYOVER' ||
+          (r.foStatus as string) === 'OCCUPIED' ||
+          r.foStatus === 'DUE_IN' ||
+          r.foStatus === 'DUE_OUT';
+        const isChildBlockedByStatus =
+          (childRoom?.foStatus as string | undefined) === 'LOCKED_BY_PARENT' ||
+          Boolean(loc.isChildLocked);
+        const isBlocked = isParentOccupied || Boolean(isChildBlockedByStatus);
+        lockOffPairs.push({
+          parent: parentCode,
+          child: childCode,
+          isBlocked,
+          desc: isBlocked
+            ? `${r.buildingBlock}: Parent ${parentCode} Occupied (Child ${childCode} Blocked)`
+            : `${r.buildingBlock}: Independent or Combined Sale`,
+        });
+      }
+    }
+  }
+
+  if (!props.initialRooms && synchronizer?.state?.units instanceof Map) {
+    for (const liveUnit of synchronizer.state.units.values()) {
+      const u = liveUnit as Record<string, unknown>;
+      const role = String(u['role'] ?? '');
+      const childIds = Array.isArray(u['childUnitIds']) ? (u['childUnitIds'] as unknown[]) : [];
+      if (role === 'PARENT_COMPOSITE' && childIds.length > 0) {
+        const parentCode =
+          normalizeUnitCodeHelper(String(u['unitNumber'] ?? u['unitId'] ?? '')) ||
+          String(u['unitNumber'] ?? u['unitId'] ?? '');
+        if (!parentCode) continue;
+        const parentFo = String(u['foOccupancyStatus'] ?? 'VACANT');
+        const parentRoom = roomByCode.get(parentCode);
+        for (const rawChildId of childIds) {
+          const childCode = normalizeUnitCodeHelper(String(rawChildId)) || String(rawChildId);
+          const pairKey = `${parentCode}->${childCode}`;
+          if (!childCode || seenLockOffKeys.has(pairKey)) continue;
+          seenLockOffKeys.add(pairKey);
+          const childRoom = roomByCode.get(childCode);
+          const isParentOccupied =
+            parentFo === 'OCCUPIED' ||
+            parentFo === 'OCCUPIED_STAYOVER' ||
+            parentFo === 'DUE_IN' ||
+            parentFo === 'RESERVED' ||
+            parentRoom?.foStatus === 'OCCUPIED_STAYOVER';
+          const isBlocked =
+            isParentOccupied || (childRoom?.foStatus as string | undefined) === 'LOCKED_BY_PARENT';
+          lockOffPairs.push({
+            parent: parentCode,
+            child: childCode,
+            isBlocked,
+            desc: isBlocked
+              ? `Live DAG: Parent ${parentCode} Occupied (Child ${childCode} Blocked)`
+              : 'Live DAG: Independent or Combined Sale',
+          });
+        }
+      }
+    }
+  }
+
+  const rawLeaseExpiry =
+    props.leaseExpiresUtc ??
+    (typeof liveStateObj['leaseExpiresAt'] === 'string' ? liveStateObj['leaseExpiresAt'] : undefined) ??
+    (typeof liveRouterDataObj['leaseExpiresAt'] === 'string' ? liveRouterDataObj['leaseExpiresAt'] : undefined);
+  const computedLeaseMinutes =
+    rawLeaseExpiry && Number.isFinite(Date.parse(rawLeaseExpiry))
+      ? Math.max(0, Math.floor((Date.parse(rawLeaseExpiry) - Date.now()) / 60000))
+      : typeof liveStateObj['leaseRemainingMinutes'] === 'number'
+        ? Math.max(0, Math.floor(liveStateObj['leaseRemainingMinutes']))
+        : 0;
+  const leaseRemainingMin = props.leaseRemainingMinutes ?? computedLeaseMinutes;
+  const pendingOutboxTx =
+    props.pendingOutboxTxCount ??
+    Number(
+      liveStateObj['pendingOutboxTxCount'] ??
+        (Array.isArray(synchronizer?.state?.liveOutboxItems)
+          ? synchronizer.state.liveOutboxItems.filter((item: Record<string, unknown>) => {
+              const st = String(item['status'] ?? item['deliveryStatus'] ?? 'PENDING').toUpperCase();
+              return st === 'PENDING' || st === 'QUEUED' || st === 'RETRY_SCHEDULED';
+            }).length
+          : 0),
+    );
 
   // Dynamic Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
   const rawHorizonStart =
@@ -1039,7 +1137,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           >
             <span className="lease-icon">● </span>
             <span className="lease-text">
-              WAN Lease: {leaseStatus} | Campus Edge Autonomy Active (718m remaining) | Outbox Sync: 0 tx pending
+              WAN Lease: {leaseStatus} | Campus Edge Autonomy ({leaseRemainingMin}m remaining) | Outbox Sync: {pendingOutboxTx} tx pending
             </span>
           </div>
         </header>
@@ -1219,29 +1317,35 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             </button>
           </div>
           <div className="lockoff-brackets-grid">
-            {lockOffPairs.map((pair) => (
-              <div
-                key={`${pair.parent}-${pair.child}`}
-                data-testid={`lockoff-connector-${pair.parent}-${pair.child}`}
-                className={`lockoff-bracket-card ${pair.isBlocked ? 'bracket-blocked' : 'bracket-open'}`}
-              >
-                <div className="bracket-bracket">
-                  <span className="bracket-left">[</span>
-                  <span className="bracket-nodes">
-                    Unit {pair.parent} (Parent Master) ↔ Unit {pair.child} (Child Studio)
-                  </span>
-                  <span className="bracket-right">]</span>
-                </div>
-                <div className="bracket-status">
-                  {pair.isBlocked ? (
-                    <span className="status-blocked">LOCKED: Child {pair.child} blocked by active Parent reservation</span>
-                  ) : (
-                    <span className="status-open">READY: Uncoupled, available for independent or joint booking</span>
-                  )}
-                </div>
-                <small className="bracket-notes">{pair.desc}</small>
+            {lockOffPairs.length === 0 ? (
+              <div data-testid="lockoff-empty-state" className="lockoff-empty-state">
+                No lock-off pairs configured
               </div>
-            ))}
+            ) : (
+              lockOffPairs.map((pair) => (
+                <div
+                  key={`${pair.parent}-${pair.child}`}
+                  data-testid={`lockoff-connector-${pair.parent}-${pair.child}`}
+                  className={`lockoff-bracket-card ${pair.isBlocked ? 'bracket-blocked' : 'bracket-open'}`}
+                >
+                  <div className="bracket-bracket">
+                    <span className="bracket-left">[</span>
+                    <span className="bracket-nodes">
+                      Unit {pair.parent} (Parent Master) ↔ Unit {pair.child} (Child Studio)
+                    </span>
+                    <span className="bracket-right">]</span>
+                  </div>
+                  <div className="bracket-status">
+                    {pair.isBlocked ? (
+                      <span className="status-blocked">LOCKED: Child {pair.child} blocked by active Parent reservation</span>
+                    ) : (
+                      <span className="status-open">READY: Uncoupled, available for independent or joint booking</span>
+                    )}
+                  </div>
+                  <small className="bracket-notes">{pair.desc}</small>
+                </div>
+              ))
+            )}
           </div>
         </section>
 
@@ -1558,12 +1662,67 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
     'Hypoallergenic Pillow · Thermal Balneotherapy Welcome Kit';
   const activeProfileDoc = latestProfileMutatedItem?.tcknOrPassport ?? documentMasked;
 
+  const rawAdultTariffStr = String(
+    (liveStateObj['selectedRatePlan'] as Record<string, unknown> | undefined)?.['adultBaseRateTry'] ??
+      liveStateObj['adultBaseRateTry'] ??
+      '4850.00',
+  );
+  const adultBaseMoney = safeMoneyFromStr(rawAdultTariffStr, 'TRY');
+  const effectiveAdultBaseMoney = adultBaseMoney.isZero()
+    ? Money.from(toDecimal('4850.00'), 'TRY')
+    : adultBaseMoney;
+  const childPricingConfig: RatePlanChildPricingConfig = {
+    ratePlanCode: String(
+      (liveStateObj['selectedRatePlan'] as Record<string, unknown> | undefined)?.['ratePlanCode'] ??
+        'BAR_THERMAL_STD',
+    ),
+    ageReferenceRule: 'ARRIVAL_DATE',
+    childOrderingRule: 'YOUNGEST_FIRST',
+    singleAdultOverride: false,
+    adultBaseRate: effectiveAdultBaseMoney,
+    brackets: [
+      { bracketCode: 'INFANT', minMonths: 0, maxMonths: 23, discountPercent: 1.0 },
+      { bracketCode: 'TODDLER', minMonths: 24, maxMonths: 71, discountPercent: 1.0 },
+      { bracketCode: 'JUNIOR', minMonths: 72, maxMonths: 143, discountPercent: 0.5 },
+      { bracketCode: 'TEEN_ADULT', minMonths: 144, maxMonths: 215, discountPercent: 0.0 },
+    ],
+  };
+  const pricingStayDate = '2026-11-12';
+  const evaluateTierAmount = (childDobIso: string): string => {
+    const evalRes = evaluateOccupancyChildPricing(childPricingConfig, {
+      stayDate: pricingStayDate,
+      arrivalDate: pricingStayDate,
+      bookingDate: '2026-10-01',
+      adultCount: 2,
+      children: [{ guestId: `tier-${childDobIso}`, birthDate: childDobIso }],
+    });
+    return `${formatDecimalTryDisplay(evalRes.totalChildSupplementsMoney.amount)} TRY`;
+  };
   const childCohortsTable = [
-    { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: '0.00 TRY' },
-    { cohort: 'TODDLER (24–71m)', range: '24 – 71 Completed Months', multiplier: '0% First Child Free', amountTry: '0.00 TRY' },
-    { cohort: 'JUNIOR (72–143m)', range: '72 – 143 Completed Months', multiplier: '50% Junior Supplement', amountTry: '2,425.00 TRY' },
-    { cohort: 'TEEN / ADULT (144–215m+)', range: '144 – 215+ Completed Months', multiplier: '100% Full Adult Tariff', amountTry: '4,850.00 TRY' },
+    { cohort: 'INFANT (0–23m)', range: '0 – 23 Completed Months', multiplier: '0% (100% Free Statutory)', amountTry: evaluateTierAmount('2025-11-01') },
+    { cohort: 'TODDLER (24–71m)', range: '24 – 71 Completed Months', multiplier: '0% First Child Free', amountTry: evaluateTierAmount('2022-11-01') },
+    { cohort: 'JUNIOR (72–143m)', range: '72 – 143 Completed Months', multiplier: '50% Junior Supplement', amountTry: evaluateTierAmount('2017-11-01') },
+    { cohort: 'TEEN / ADULT (144–215m+)', range: '144 – 215+ Completed Months', multiplier: '100% Full Adult Tariff', amountTry: evaluateTierAmount('2012-11-01') },
   ];
+
+  const kbsQueuedAtIso =
+    (typeof liveStateObj['kbsQueuedAtIso'] === 'string' && liveStateObj['kbsQueuedAtIso']) ||
+    (Array.isArray(synchronizer?.state?.checkedInStays) && synchronizer.state.checkedInStays[0]
+      ? String((synchronizer.state.checkedInStays[0] as Record<string, unknown>)['checkInAt'] ?? '')
+      : '');
+  const kbsElapsedSeconds =
+    typeof liveStateObj['kbsElapsedSeconds'] === 'number'
+      ? Math.max(0, Math.floor(liveStateObj['kbsElapsedSeconds']))
+      : kbsQueuedAtIso && Number.isFinite(Date.parse(kbsQueuedAtIso))
+        ? Math.max(0, Math.floor((Date.now() - Date.parse(kbsQueuedAtIso)) / 1000))
+        : 0;
+  const kbsStatusStr = String(kbsStatus ?? '');
+  const kbsGateBadgeStatus =
+    kbsStatusStr === 'DISPATCHED_JANDARMA' || kbsStatusStr === 'DISPATCHED_EGM' || kbsStatusStr === 'ACK_ACCEPTED'
+      ? 'DISPATCHED'
+      : kbsElapsedSeconds > 0
+        ? 'ARMED'
+        : 'STANDBY';
 
   return (
     <div data-testid="pms-03-express-checkin" className="express-checkin-container pms-screen">
@@ -1606,7 +1765,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
             <span>KBS STATUTORY STATUS: {kbsStatus} (JANDARMA DUAL-OUTBOX)</span>
           </div>
           <span data-testid="kbs-countdown-pill" className="kbs-countdown-badge font-mono text-xs px-2.5 py-1 rounded bg-slate-900 text-slate-200 border border-slate-700">
-            EGM Polis / Jandarma KBS &lt;20s Statutory Gate: 14s Elapsed (ARMED)
+            EGM Polis / Jandarma KBS &lt;20s Statutory Gate: {kbsElapsedSeconds}s Elapsed ({kbsGateBadgeStatus})
           </span>
         </div>
 
@@ -1972,80 +2131,6 @@ export interface NWindowFolioScreenProps {
   tenantId?: string;
 }
 
-export const DEFAULT_FOLIO_WINDOWS: readonly FolioWindowDefinition[] = [
-  {
-    windowId: 1,
-    windowLabel: 'Window 1: Accommodation & Package F&B',
-    assignedSellerVkn: 'VKN_HOTEL_OPCO_01',
-    assignedSellerTitle: 'Narven Otelcilik A.Ş.',
-  },
-  {
-    windowId: 2,
-    windowLabel: 'Window 2: Timeshare HOA & Dues',
-    assignedSellerVkn: 'VKN_HOA_DEVREMULK_02',
-    assignedSellerTitle: 'Narven Termal Devremülk İşletme Koop.',
-  },
-  {
-    windowId: 3,
-    windowLabel: 'Window 3: Thermal Clinic & Health Tourism',
-    assignedSellerVkn: 'VKN_CLINIC_HEALTH_03',
-    assignedSellerTitle: 'Narven Termal Sağlık ve Medikal Ltd.',
-  },
-  {
-    windowId: 4,
-    windowLabel: 'Window 4: Retail & External Outlets',
-    assignedSellerVkn: 'VKN_RETAIL_OUTLETS_04',
-    assignedSellerTitle: 'Narven Ticari İşletmeler A.Ş.',
-  },
-];
-
-export const DEFAULT_TAX_WATERFALL: FolioTaxWaterfallView = {
-  grossAmount: '14500.00',
-  discountAmount: '1450.00',
-  netTaxableBase: '13050.00',
-  accommodationTax2Pct: '261.00',
-  vatAmount: '1305.00',
-  grandTotal: '14616.00',
-};
-
-const WINDOW_ITEMIZED_LINES: Record<
-  number,
-  {
-    subtotalTry: string;
-    lines: Array<{ date: string; code: string; desc: string; amountTry: string }>;
-  }
-> = {
-  1: {
-    subtotalTry: '14,616.00 TRY',
-    lines: [
-      { date: '2026-11-12', code: 'RM-101', desc: 'Thermal Suite Nightly Tariff', amountTry: '9,600.00' },
-      { date: '2026-11-12', code: 'PKG-FB', desc: 'Full-Board Thermal Buffet', amountTry: '3,450.00' },
-      { date: '2026-11-12', code: 'TAX-KV', desc: 'Konaklama Vergisi (%2) + KDV (%10)', amountTry: '1,566.00' },
-    ],
-  },
-  2: {
-    subtotalTry: '3,500.00 TRY',
-    lines: [
-      { date: '2026-11-12', code: 'HOA-P28', desc: 'Period 28 Annual Maintenance Dues', amountTry: '2,850.00' },
-      { date: '2026-11-12', code: 'UTIL-MTR', desc: 'Sub-Meter Thermal Heating Share', amountTry: '650.00' },
-    ],
-  },
-  3: {
-    subtotalTry: '4,200.00 TRY',
-    lines: [
-      { date: '2026-11-12', code: 'FTR-BAL', desc: 'Balneotherapy & Peloid Cure (KDV 13/l)', amountTry: '2,800.00' },
-      { date: '2026-11-12', code: 'MED-HYD', desc: 'Physician Hydrotherapy Consultation', amountTry: '1,400.00' },
-    ],
-  },
-  4: {
-    subtotalTry: '1,850.00 TRY',
-    lines: [
-      { date: '2026-11-12', code: 'POS-CHK', desc: 'Anatolian Grill A-La-Carte Adisyon', amountTry: '1,250.00' },
-      { date: '2026-11-12', code: 'SPA-RET', desc: 'Organic Thermal Mineral Retail Kit', amountTry: '600.00' },
-    ],
-  },
-};
-
 export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   const tenantId = props.tenantId ?? 'default-tenant';
   let synchronizer: any = null;
@@ -2057,9 +2142,15 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     // Edge server fallback
   }
 
-  const windows = props.windows ?? DEFAULT_FOLIO_WINDOWS;
   const activeWinId = props.activeWindowId ?? 1;
-  let waterfall = props.taxWaterfall ?? DEFAULT_TAX_WATERFALL;
+  let waterfall: FolioTaxWaterfallView = props.taxWaterfall ?? {
+    grossAmount: '0.00',
+    discountAmount: '0.00',
+    netTaxableBase: '0.00',
+    accommodationTax2Pct: '0.00',
+    vatAmount: '0.00',
+    grandTotal: '0.00',
+  };
 
   const handleWindowClick = (winId: number) => {
     if (props.onSelectWindow) {
@@ -2074,24 +2165,61 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       windowNumber: number;
       purpose: string;
       sellerVkn: string;
+      sellerTitle: string;
       balanceTry: string;
     }>;
     totalBalance: string;
     lineItemsCount: number;
   }> = [];
+  const liveWindowSeedLinesByWin = new Map<
+    number,
+    Array<{ date: string; code: string; desc: string; amountTry: string }>
+  >();
 
   const normalizeSubWindow = (w: any, fallbackIdx: number) => {
     const windowNumber = w?.windowNumber ?? w?.windowNo ?? w?.windowId ?? fallbackIdx + 1;
-    const purpose = String(w?.purpose ?? w?.windowCode ?? w?.payerName ?? '').trim();
-    const sellerVkn = String(w?.sellerVkn ?? w?.sellerVknId ?? w?.vknOrTckn ?? '').trim();
+    const purpose = String(w?.purpose ?? w?.windowCode ?? w?.windowLabel ?? w?.payerName ?? '').trim();
+    const sellerVkn = String(
+      w?.sellerVkn ?? w?.sellerVknId ?? w?.assignedSellerVkn ?? w?.vknOrTckn ?? '',
+    ).trim();
+    const sellerTitle = String(
+      w?.sellerTitle ?? w?.assignedSellerTitle ?? sellerVkn ?? '',
+    ).trim();
     const balanceTry =
       typeof w?.balanceMoney?.format === 'function'
         ? w.balanceMoney.format()
         : String(w?.balanceTry ?? w?.balanceTryString ?? '0.00 TRY').trim();
-    return { windowNumber, purpose, sellerVkn, balanceTry };
+    if (Array.isArray(w?.lineItems)) {
+      const targetList = liveWindowSeedLinesByWin.get(windowNumber) ?? [];
+      for (const li of w.lineItems) {
+        if (li && typeof li === 'object') {
+          const code = String(li['code'] ?? li['entryId'] ?? li['lineId'] ?? `WIN${windowNumber}-LINE`);
+          if (!targetList.some((existing) => existing.code === code)) {
+            targetList.push({
+              date: String(li['postingDate'] ?? li['date'] ?? '2026-11-12').slice(0, 10),
+              code,
+              desc: String(li['description'] ?? li['desc'] ?? 'Folio Charge'),
+              amountTry: String(li['amountTry'] ?? li['grossAmountTry'] ?? '0.00'),
+            });
+          }
+        }
+      }
+      liveWindowSeedLinesByWin.set(windowNumber, targetList);
+    }
+    return { windowNumber, purpose, sellerVkn, sellerTitle, balanceTry };
   };
 
-  if (synchronizer?.state?.liveFolios) {
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const hasExplicitLiveFoliosProp =
+    Object.prototype.hasOwnProperty.call(liveStateObj, 'folios') ||
+    Object.prototype.hasOwnProperty.call(liveStateObj, 'liveFolios');
+
+  if (!hasExplicitLiveFoliosProp && synchronizer?.state?.liveFolios) {
     for (const [folioId, f] of synchronizer.state.liveFolios.entries()) {
       const balanceStr =
         typeof f.totalBalanceMoney?.format === 'function'
@@ -2108,7 +2236,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       });
     }
   }
-  if (resortDb?.folioWindows) {
+  if (!hasExplicitLiveFoliosProp && resortDb?.folioWindows) {
     for (const [winId, w] of resortDb.folioWindows.entries()) {
       const fid = w.folioId ?? winId;
       if (!liveFoliosList.some((f) => f.id === fid)) {
@@ -2154,19 +2282,12 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
     }
   };
 
-  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
-    ? (props.liveState as Record<string, unknown>)
-    : {}) as Record<string, unknown>;
-  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
-    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
-    : {}) as Record<string, unknown>;
-
-  if (synchronizer?.state?.livePostedLineItems) {
+  if (!hasExplicitLiveFoliosProp && synchronizer?.state?.livePostedLineItems) {
     for (const item of synchronizer.state.livePostedLineItems) {
       pushUniquePosting(item as Record<string, unknown>);
     }
   }
-  if (resortDb?.folioLedgerEntries) {
+  if (!hasExplicitLiveFoliosProp && resortDb?.folioLedgerEntries) {
     for (const entry of resortDb.folioLedgerEntries) {
       pushUniquePosting(entry as unknown as Record<string, unknown>);
     }
@@ -2244,6 +2365,19 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       }
     }
   }
+
+  const activeFolio =
+    liveFoliosList.find((f) => f.id === 'FOL-001') ?? liveFoliosList[0];
+  const derivedWindows: FolioWindowDefinition[] =
+    hasExplicitLiveFoliosProp && liveFoliosList.length === 0
+      ? []
+      : (activeFolio?.windows ?? []).map((w) => ({
+          windowId: w.windowNumber,
+          windowLabel: `Window ${w.windowNumber}: ${w.purpose}`,
+          assignedSellerVkn: w.sellerVkn,
+          assignedSellerTitle: w.sellerTitle || w.sellerVkn,
+        }));
+  const windows: readonly FolioWindowDefinition[] = props.windows ?? derivedWindows;
 
   return (
     <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen">
@@ -2334,12 +2468,20 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
       </header>
 
       {/* 4 Folio Windows with Legal Entity VKN Headers & Itemized Posting Ledger Lines */}
+      {windows.length === 0 && (
+        <div
+          data-testid="pms-05-empty-windows"
+          className="p-4 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-slate-300"
+        >
+          No active folio windows hydrated from PostgreSQL.
+        </div>
+      )}
       <section className="folio-windows-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {windows.map((win) => {
           const isActive = win.windowId === activeWinId;
-          const ledgerData = WINDOW_ITEMIZED_LINES[win.windowId] ?? WINDOW_ITEMIZED_LINES[1]!;
+          const seedLines = liveWindowSeedLinesByWin.get(win.windowId) ?? [];
 
-          // Merge canonical lines + live posted/split/transferred line items for this window
+          // Merge live folio window lines + live posted/split/transferred line items for this window
           const mergedWindowLines: Array<{
             date: string;
             code: string;
@@ -2347,12 +2489,13 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             total: string;
             displayAmount: string;
             isLive?: boolean;
-          }> = ledgerData.lines.map((line) => ({
+          }> = seedLines.map((line) => ({
             date: line.date,
             code: line.code,
             description: line.desc,
             total: line.amountTry.replace(/,/g, ''),
             displayAmount: line.amountTry,
+            isLive: true,
           }));
 
           let hasLiveItemsInWin = false;
@@ -2490,7 +2633,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                   parsedSrcWin === 0 &&
                   lineType !== 'TRANSFER_IN' &&
                   lineType !== 'SPLIT_TRANSFER' &&
-                  ledgerData.lines.some((bl) => bl.code === code || bl.code === normCode);
+                  seedLines.some((bl) => bl.code === code || bl.code === normCode);
                 if (!isUntransferredBaselineDup) {
                   const moneyObj = safeMoneyFromStr(rawAmtStr, 'TRY');
                   const exactAmt = moneyObj.toJSON().amount;
@@ -2522,9 +2665,15 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               hasLiveItemsInWin = true;
             }
           }
-          const dynamicSubtotalStr = hasLiveItemsInWin
-            ? computedWinMoney.format()
-            : ledgerData.subtotalTry;
+          const matchingSubWin = activeFolio?.windows.find(
+            (sw) => sw.windowNumber === win.windowId,
+          );
+          const dynamicSubtotalStr =
+            mergedWindowLines.length > 0
+              ? computedWinMoney.format()
+              : matchingSubWin?.balanceTry
+                ? safeMoneyFromStr(matchingSubWin.balanceTry, 'TRY').format()
+                : '0.00 TRY';
 
           if (isActive && !props.taxWaterfall && hasLiveItemsInWin) {
             let liveNetBaseMoney = Money.zero('TRY');
@@ -2787,7 +2936,20 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               </tr>
               <tr data-testid="waterfall-step-6">
                 <td>Step 6</td>
-                <td>Accommodation Tax (Konaklama Vergisi %2)</td>
+                <td>
+                  Accommodation Tax (Konaklama Vergisi %
+                  {Number(waterfall.netTaxableBase) > 0 &&
+                  Math.abs(
+                    Number(waterfall.accommodationTax2Pct) / Number(waterfall.netTaxableBase) - 0.02,
+                  ) < 0.002
+                    ? '2'
+                    : resolveStatutoryKonaklamaTaxRate(
+                        synchronizer?.state?.businessDate ?? '2026-11-12',
+                      )
+                        .times(100)
+                        .toString()}
+                  )
+                </td>
                 <td>Law 7194 (calculated on net base, non-compounded)</td>
                 <td className="font-mono text-amber">{waterfall.accommodationTax2Pct}</td>
               </tr>
@@ -2846,109 +3008,104 @@ export const CANONICAL_NIGHT_AUDIT_STAGES: readonly NightAuditStageRowData[] = [
     stageKey: 'PREFLIGHT_CHECK',
     stageTitle: '1. Preflight System Health & Lock Check',
     description: 'Verifies campus network, database replication lag, and operator terminal locks.',
-    status: 'COMPLETED',
-    proofNote: 'DB replication lag: 0 ms | All 192 terminals quiescent',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 2,
     stageKey: 'SHIFT_CLOSURE_GATE',
     stageTitle: '2. Front Desk & Outlet Shift Closure Gate',
     description: 'Enforces SGK shift handovers and closes open cashier drawers.',
-    status: 'COMPLETED',
-    proofNote: '8 of 8 cashiers balanced and signed off',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 3,
     stageKey: 'POS_Z_BATCH_RECON',
     stageTitle: '3. GMP-3 YN ÖKC POS Z-Report Reconciliation',
     description: 'Pulls physical EFT-POS batches and reconciles bank authorization slip totals.',
-    status: 'COMPLETED',
-    proofNote: '14 POS terminals balanced, Z-reports archived',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 4,
     stageKey: 'ROOM_AND_PACKAGE_POSTING',
     stageTitle: '4. Room, Package & Board Allowance Automatic Posting',
     description: 'Posts daily room rates, F&B package allowances, and thermal spa credits.',
-    status: 'COMPLETED',
-    proofNote: '482 occupied rooms posted successfully',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 5,
     stageKey: 'BREAKAGE_SWEEP',
     stageTitle: '5. Package Breakage & Unclaimed Allowance Sweep',
     description: 'Sweeps unused daily package allowances into breakage revenue ledger.',
-    status: 'COMPLETED',
-    proofNote: '142 unused breakfast/spa allowances swept',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 6,
     stageKey: 'KUR_FARKI_ACCRUAL',
     stageTitle: '6. FX Daily Kur Farkı Accrual (TCMB Midpoint Revaluation)',
     description: 'Revalues EUR/USD foreign currency folio balances against TCMB daily rate.',
-    status: 'COMPLETED',
-    proofNote: 'TCMB 15:30 bulletin parity applied to all foreign currency folios',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 7,
     stageKey: 'TRIAL_BALANCE_PROOF',
     stageTitle: '7. FIN-02 Triple-Ledger Trial Balance Proof',
     description: 'Computes sum(Debits) - sum(Credits) across all subledgers; must equal 0.00 TRY.',
-    status: 'COMPLETED',
-    proofNote: 'Exact Bit-Level Invariant: 0.00 TRY residual imbalance verified',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 8,
     stageKey: 'BUSINESS_DATE_ROLLOVER',
     stageTitle: '8. Business Date Midnight Rollover (Zero-Downtime Ring Swap)',
     description: 'Advances hotel operational date by +1 day without disconnecting active sessions.',
-    status: 'COMPLETED',
-    proofNote: 'Rollover from 2026-11-12 to 2026-11-13 atomic swap complete',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 9,
     stageKey: 'KBS_NIGHT_RECON',
     stageTitle: '9. Dual KBS Statutory Guest Police / Gendarme Night Recon',
     description: 'Reconciles active in-house guest roster with statutory EGM/Jandarma portal logs.',
-    status: 'COMPLETED',
-    proofNote: '100% parity: 1,248 registered guests match KBS central outbox',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 10,
     stageKey: 'LOGO_OUTBOX_DISPATCH',
     stageTitle: '10. Logo Enterprise REST API Daily Outbox Dispatch',
     description: 'Batches daily journal vouchers and transmits to Logo Tiger/J-Guar ERP.',
-    status: 'COMPLETED',
-    proofNote: 'Voucher XML generated and signed with E-Mühür',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 11,
     stageKey: 'DOWNTIME_PACK_GENERATION',
     stageTitle: '11. Emergency Downtime Offline Pack Generation',
-    description: 'Exports offline in-house guest list, room rack, and emergency fire evacuation reports.',
-    status: 'COMPLETED',
-    proofNote: 'Encrypted PDF & SQLite emergency packs distributed to local edge nodes',
+    description: 'Exports AES-256-GCM encrypted JSON + WinAnsi PDF Six-Pack emergency continuity reports.',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 12,
     stageKey: 'MERKLE_ANCHOR_SEAL',
     stageTitle: '12. Merkle Root Hash Ledger Anchor Seal',
     description: 'Computes SHA-256 Merkle root across all daily transactions and anchors seal.',
-    status: 'COMPLETED',
-    proofNote: `Root hash: ${computeMerkleRoot([
-      'STAGE:PREFLIGHT_CHECK',
-      'STAGE:TRIAL_BALANCE_PROOF:0.00',
-      'STAGE:BUSINESS_DATE_ROLLOVER',
-      'STAGE:KBS_NIGHT_RECON',
-    ])}`,
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
   {
     stageNumber: 13,
     stageKey: 'COMPLETED',
     stageTitle: '13. Night Audit Pipeline Final Closure & Morning Unlock',
     description: 'Unlocks morning shift check-ins, departures, and breakfast turnstiles.',
-    status: 'COMPLETED',
-    proofNote: 'All systems open for day shift operations',
+    status: 'PENDING',
+    proofNote: 'Awaiting live Night Audit execution',
   },
 ];
 
@@ -2965,11 +3122,54 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     // Edge server fallback
   }
 
+  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
+    ? (props.liveState as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
+    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const lastClosureObj = (liveStateObj['lastNightAuditClosure'] ??
+    liveStateObj['nightAuditRun'] ??
+    synchronizer?.state?.lastNightAuditClosure ??
+    null) as Record<string, unknown> | null;
   const businessDate = props.businessDate ?? synchronizer?.state?.businessDate ?? '2026-11-12';
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
-  const imbalance = props.trialBalanceImbalance ?? '0.00';
-  const baseStages = props.stages ?? CANONICAL_NIGHT_AUDIT_STAGES;
+  const rawLiveImbalance =
+    props.trialBalanceImbalance ??
+    (typeof liveStateObj['trialBalanceImbalance'] === 'string'
+      ? liveStateObj['trialBalanceImbalance']
+      : undefined) ??
+    (typeof lastClosureObj?.['trialBalanceVarianceTry'] === 'string'
+      ? lastClosureObj['trialBalanceVarianceTry']
+      : undefined);
+  const imbalance = rawLiveImbalance ?? 'UNVERIFIED';
+  const hasHydratedClosure = Boolean(
+    lastClosureObj && (lastClosureObj['completedAt'] || lastClosureObj['isBalanced'] !== undefined),
+  );
+  const hydratedLiveStages: NightAuditStageRowData[] = hasHydratedClosure
+    ? CANONICAL_NIGHT_AUDIT_STAGES.map((st) => {
+        let proofNote = `Verified at ${String(lastClosureObj?.['completedAt'] ?? businessDate)}`;
+        if (st.stageKey === 'TRIAL_BALANCE_PROOF') {
+          proofNote = `PostgreSQL folio_ledger_entry variance: ${String(
+            lastClosureObj?.['trialBalanceVarianceTry'] ?? imbalance,
+          )} TRY`;
+        } else if (st.stageKey === 'BUSINESS_DATE_ROLLOVER') {
+          proofNote = `Rollover ${String(lastClosureObj?.['previousBusinessDate'] ?? businessDate)} -> ${String(
+            lastClosureObj?.['newBusinessDate'] ?? businessDate,
+          )} complete`;
+        } else if (st.stageKey === 'DOWNTIME_PACK_GENERATION') {
+          proofNote = 'AES-256-GCM Encrypted JSON + WinAnsi PDF Six-Pack emergency bundle generated';
+        }
+        return {
+          ...st,
+          status: 'COMPLETED',
+          proofNote,
+        };
+      })
+    : [...CANONICAL_NIGHT_AUDIT_STAGES];
+  const baseStages = props.stages ?? hydratedLiveStages;
   const isRunning = props.isRunning ?? false;
 
   const merkleLeaves: string[] = [
@@ -3049,13 +3249,6 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
       targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
     },
   ];
-
-  const liveStateObj = (props.liveState && typeof props.liveState === 'object'
-    ? (props.liveState as Record<string, unknown>)
-    : {}) as Record<string, unknown>;
-  const liveRouterDataObj = (liveStateObj['liveRouterData'] && typeof liveStateObj['liveRouterData'] === 'object'
-    ? (liveStateObj['liveRouterData'] as Record<string, unknown>)
-    : {}) as Record<string, unknown>;
 
   const upsertPreviewStay = (s: Record<string, unknown>, idx: number) => {
     const stayKey = String(s['stayId'] ?? s['reservationId'] ?? s['id'] ?? `STAY-LIVE-${idx + 1}`);
@@ -3309,12 +3502,19 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           )}
         </div>
 
-        {/* 0.00 TRY Trial Balance Verification Badge */}
-        <div data-testid="trial-balance-badge" className="trial-balance-badge badge-balanced">
+        {/* FIN-02 Trial Balance Verification Badge */}
+        <div
+          data-testid="trial-balance-badge"
+          className={`trial-balance-badge ${imbalance === '0.00' ? 'badge-balanced' : 'badge-warning'}`}
+        >
           <span data-testid="fin-02-trial-balance-badge" className="flex items-center gap-2">
             <span className="balance-icon font-mono font-bold">[FIN-02] </span>
             <span>
-              FIN-02 TRIAL BALANCE: {imbalance} TRY Imbalance — ZERO VARIANCE INVARIANT ENFORCED (Debits === Credits)
+              {imbalance === 'UNVERIFIED'
+                ? 'FIN-02 TRIAL BALANCE: UNVERIFIED — Awaiting PostgreSQL folio_ledger_entry Proof'
+                : imbalance === '0.00'
+                  ? `FIN-02 TRIAL BALANCE: ${imbalance} TRY Imbalance — ZERO VARIANCE INVARIANT ENFORCED (Debits === Credits)`
+                  : `FIN-02 TRIAL BALANCE: ${imbalance} TRY Imbalance — LEDGER MISMATCH DETECTED`}
             </span>
           </span>
         </div>

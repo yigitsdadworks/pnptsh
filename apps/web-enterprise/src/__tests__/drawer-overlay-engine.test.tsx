@@ -28,6 +28,9 @@ import {
   resolveWorkspaceAndDrawerContext,
   WorkspaceQuickDrawersStrip,
   ContextualDrawerSlideOverOverlay,
+  ContextualDrawerOverlayContent,
+  isStrictDomainDrawer,
+  validateDrawerDomainPayload,
   type WorkspaceAndDrawerContext,
 } from '../drawer-overlay-engine.js';
 
@@ -340,6 +343,59 @@ describe('Wave 22: Slide-Over Contextual Drawer Overlay Engine & 63-Drawer Mappi
       expect(html).toContain('data-testid="portal-drawer-content-body"');
       expect(html).toContain('data-testid="live-wristband-encoder-content"');
       expect(html).toContain('RFID Wristband Encoder &amp; Key Issuer');
+    });
+
+    it('renders domain-typed Zod form fields (without generic operationalNote/operationalAmount) for financial/statutory drawers', () => {
+      const strictCtx = resolveWorkspaceAndDrawerContext({
+        screenId: 'PMS-05',
+        drawerId: 'PMS-05-SPL',
+        entityId: 'FOL-001',
+      });
+      const overlayHtml = renderToHtml(
+        <ContextualDrawerSlideOverOverlay
+          context={strictCtx}
+          drawerContentVNode={
+            <ContextualDrawerOverlayContent drawerCode="PMS-05-SPL" parentWorkspaceId="PMS-05" entityId="FOL-001" />
+          }
+        />,
+      );
+
+      expect(isStrictDomainDrawer('PMS-05-SPL')).toBe(true);
+      expect(overlayHtml).toContain('name="folioId"');
+      expect(overlayHtml).toContain('name="amountTry"');
+      expect(overlayHtml).not.toContain('name="operationalNote"');
+      expect(overlayHtml).not.toContain('name="operationalAmount"');
+      expect(overlayHtml).not.toContain('name="operationalStatus"');
+
+      // Validate strict Zod schema enforcement
+      const rejectedCatchAll = validateDrawerDomainPayload('PMS-05-SPL', {
+        folioId: 'FOL-001',
+        operationalAmount: '500.00',
+      });
+      expect(rejectedCatchAll.valid).toBe(false);
+
+      const rejected13l = validateDrawerDomainPayload('SPA-04', {
+        hasPassportBioScan: 'true',
+        hasMinistryLicensedClinicPlan: 'true',
+        hasPhysicianOrderAndIcd10: 'true',
+        hasFxPaymentProof: 'true',
+        daysInTurkeyLast12Months: '220', // Exceeds max 180 residency threshold
+        folioWindowNumber: '3',
+      });
+      expect(rejected13l.valid).toBe(false);
+
+      const acceptedValid = validateDrawerDomainPayload('PMS-05-SPL', {
+        folioId: 'FOL-001',
+        sourceWindowNumber: '1',
+        targetWindowNumber: '2',
+        amountTry: '750.00',
+        parentWorkspace: 'PMS-05',
+      });
+      expect(acceptedValid.valid).toBe(true);
+      if (acceptedValid.valid) {
+        expect(acceptedValid.sanitizedPayload['folioId']).toBe('FOL-001');
+        expect(acceptedValid.sanitizedPayload['parentWorkspace']).toBeUndefined();
+      }
     });
   });
 });

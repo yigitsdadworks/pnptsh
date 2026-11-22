@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Money, Decimal } from '@panoptesh/kernel';
 import { InvalidStateTransitionError } from '@panoptesh/contracts';
+import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
 import {
   OfflinePwaMutationOutbox,
   HousekeepingMaidTaskController,
@@ -626,6 +627,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
 
   describe('6. Wave 60 — Staff Mobile PWA CMMS Work-Order Builder & Effort-Credit Tracker', () => {
     it('renders staff-hk-credit-tracker and staff-cmms-defect-reporter on GET /hk and handles POST /api/staff/create-cmms-ticket', async () => {
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'wave60-staff-test');
       resetLiveStaffMobileStore('wave60-staff-test');
       const bridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
       const server = createStaffMobilePwaServer({
@@ -649,7 +651,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         expect(hkRes.status).toBe(200);
         const hkHtml = await hkRes.text();
         expect(hkHtml).toContain('data-testid="staff-hk-credit-tracker"');
-        expect(hkHtml).toContain('14.5 / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied');
+        expect(hkHtml).toContain('0.0 / 16.0 Credits — 2.5x Lock-Off Villa Multiplier Applied');
         expect(hkHtml).toContain('data-testid="staff-cmms-defect-reporter"');
 
         const cmmsRes = await fetch(`${baseUrl}/api/staff/create-cmms-ticket`, {
@@ -777,7 +779,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
         };
         expect(overrideBody.ok).toBe(true);
         expect(overrideBody.room.inspectedAtIso).toBeDefined();
-        expect(overrideBody.completedEffortCredits).toBeGreaterThanOrEqual(14.5);
+        expect(overrideBody.completedEffortCredits).toBeGreaterThanOrEqual(2.5);
 
         // 4. Offline Outbox Sync API
         const outboxRes = await fetch(`${baseUrl}/api/staff/offline-outbox-sync`, {

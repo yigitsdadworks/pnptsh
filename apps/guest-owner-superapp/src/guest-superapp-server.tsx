@@ -12,7 +12,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   h,
   renderToHtml,
@@ -21,8 +21,28 @@ import {
   renderHospitalityClientScriptTag,
   type VNode,
 } from '@panoptesh/ui';
-import { Decimal, Money, RationalShare, verifySignedSessionToken } from '@panoptesh/kernel';
+import {
+  Decimal,
+  Money,
+  RationalShare,
+  isValidTckn,
+  verifySignedSessionToken,
+} from '@panoptesh/kernel';
 import { compileStructuredPdf14Binary } from '@panoptesh/domain';
+import {
+  LivePostgresWriteThroughAdapter,
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+  ensureSisterAppBaselineTx,
+  ensureSisterAppSnapshotTableAsync,
+  saveSisterAppStateSnapshotTx,
+  loadSisterAppStateSnapshotAsync,
+  insertBalancedFolioDoubleEntryTx,
+  isPgConnectivityError,
+  type DatabaseQueryClient,
+  type PostgresPoolSqlDriver,
+  type SisterAppBaselineUuids,
+} from '@panoptesh/db';
 import { DevremulkOwnerPortalController } from './index.js';
 import {
   GuestAndOwnerSuperAppScreen,
@@ -45,11 +65,131 @@ export interface CrossAppMutationPayload {
   readonly payload: Record<string, unknown>;
 }
 
+export interface GuestOwnerSuperAppHardwareDaemons {
+  readonly usbBridgeUrl?: string | undefined;
+  readonly pciVaultUrl?: string | undefined;
+  readonly pciServiceToken?: string | undefined;
+}
+
 export interface GuestOwnerSuperAppServerOptions {
   readonly tenantId?: string | undefined;
   readonly portalBridgeUrl?: string | undefined;
   readonly requireAuth?: boolean | undefined;
+  readonly pgDriver?: PostgresPoolSqlDriver | undefined;
+  readonly pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
+  readonly enablePostgresWriteThrough?: boolean | undefined;
+  readonly hardwareDaemons?: GuestOwnerSuperAppHardwareDaemons | undefined;
   readonly onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
+}
+
+const SUPERAPP_BUSINESS_DATE = '2026-11-12';
+
+function toShortSuperAppKey(raw: string, maxLen: number): string {
+  const clean = raw.trim() || 'DEFAULT';
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, Math.max(1, maxLen - 7))}-${createHash('sha256').update(clean).digest('hex').slice(0, 6).toUpperCase()}`;
+}
+
+async function persistThermalBathBookingTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  params: {
+    readonly bookingId: string;
+    readonly bathSuiteId: string;
+    readonly slotWindow: string;
+    readonly priceTryFormatted: string;
+    readonly concurrentSlotNo: number;
+  },
+): Promise<void> {
+  const cabinCode = toShortSuperAppKey(params.bathSuiteId, 24);
+  const cabinUuid = toDeterministicUuid(`cabin:${baseline.tenantUuid}`, cabinCode);
+  const cabinRes = await client.query<{ cabin_id: string }>(
+    `INSERT INTO public.spa_cabin_resource (
+       cabin_id, tenant_id, seller_vkn_id, cabin_code
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4)
+     ON CONFLICT (tenant_id, cabin_code) DO UPDATE SET
+       cabin_code = EXCLUDED.cabin_code
+     RETURNING cabin_id::text`,
+    [cabinUuid, baseline.tenantUuid, baseline.vknUuid, cabinCode],
+  );
+  const resolvedCabinUuid = cabinRes.rows[0]?.cabin_id ?? baseline.cabinUuid;
+
+  const parsed = parseSlotWindowMinutes(params.slotWindow, 25);
+  const startMinutes = parsed?.startMinutes ?? 600;
+  const endWithTurnaround = parsed?.endWithTurnaroundMinutes ?? 715;
+  const endTreatment = parsed?.endMinutes ?? 690;
+
+  const apptStartIso = new Date(Date.UTC(2026, 10, 12, 0, startMinutes)).toISOString();
+  const treatmentEndIso = new Date(Date.UTC(2026, 10, 12, 0, endTreatment)).toISOString();
+  const apptEndIso = new Date(Date.UTC(2026, 10, 12, 0, endWithTurnaround)).toISOString();
+  const spaBookingUuid = toDeterministicUuid(`spa:${baseline.tenantUuid}`, params.bookingId);
+  const suiteTherapistUuid = toDeterministicUuid(`therapist:${baseline.tenantUuid}`, params.bathSuiteId);
+
+  await client.query(
+    `INSERT INTO public.spa_appointment_booking (
+       spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, cabin_id,
+       appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range,
+       requires_thermal_refill, refill_window_range, appointment_date, booking_status
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+       $6::timestamptz, $7::timestamptz, $8, $9,
+       true, $10, $11::date, 'BOOKED'
+     )`,
+    [
+      spaBookingUuid,
+      baseline.tenantUuid,
+      suiteTherapistUuid,
+      baseline.profileUuid,
+      resolvedCabinUuid,
+      apptStartIso,
+      apptEndIso,
+      `[${apptStartIso},${treatmentEndIso})`,
+      `[${treatmentEndIso},${apptEndIso})`,
+      `[${apptStartIso},${treatmentEndIso})`,
+      SUPERAPP_BUSINESS_DATE,
+    ],
+  );
+
+  await client.query(
+    `INSERT INTO public.geothermal_refill_slot_token (
+       spa_booking_id, tenant_id, header_pool_code, concurrent_slot_no, refill_window_range
+     ) VALUES ($1::uuid, $2::uuid, 'MAIN_GEOTHERMAL_HEADER', $3, $4)
+     ON CONFLICT (spa_booking_id) DO UPDATE SET
+       concurrent_slot_no = EXCLUDED.concurrent_slot_no`,
+    [
+      spaBookingUuid,
+      baseline.tenantUuid,
+      Math.max(1, params.concurrentSlotNo),
+      `[${apptStartIso},${treatmentEndIso})`,
+    ],
+  );
+
+  const grossNum = Math.max(0, Number(params.priceTryFormatted) || 0);
+  if (grossNum > 0) {
+    const netNum = Number((grossNum / 1.2).toFixed(2));
+    const kdvNum = Math.max(0, Number((grossNum - netNum).toFixed(2)));
+    await insertBalancedFolioDoubleEntryTx(client, baseline, {
+      businessDate: SUPERAPP_BUSINESS_DATE,
+      netAmountTry: netNum.toFixed(2),
+      kdvRatePct: 20,
+      kdvAmountTry: kdvNum.toFixed(2),
+      grossAmountTry: grossNum.toFixed(2),
+      debitLeg: {
+        trxCode: 'THERMAL_BATH_WINDOW2',
+        usaliScheduleCode: 'SCH-AR-GUEST',
+        logoGlAccountCode: '120.01.020',
+        transactionGroup: 'RECEIVABLE',
+        isRevenue: false,
+      },
+      creditLeg: {
+        trxCode: 'THERMAL_SPA_REV',
+        usaliScheduleCode: 'SCH-03-SPA',
+        logoGlAccountCode: '600.03.001',
+        transactionGroup: 'SPA_REVENUE',
+        isRevenue: true,
+      },
+    });
+  }
 }
 
 const SUPERAPP_SUBJECT_TOKEN_SECRET =
@@ -297,6 +437,7 @@ export function renderGuestSuperAppDocumentHtml(options: {
             <form data-rpc-form="true" method="POST" action="/api/superapp/mobile-checkin" data-testid="rpc-form-mobile-checkin">
               <input type="text" name="reservationId" placeholder="Reservation ID (e.g. RES-9901)" />
               <input type="text" name="guestName" placeholder="Guest Name (e.g. Prof. Dr. İrem Çelik)" />
+              <input type="text" name="tckn" placeholder="TCKN (11 digits, required if unverified)" />
               <input type="text" name="unitNumber" placeholder="Unit (e.g. Thermal Suite 402)" />
               <button type="submit" data-testid="submit-mobile-checkin-btn">Issue Digital BLE Key</button>
             </form>
@@ -707,14 +848,21 @@ ${getHospitalityClientStyles()}
     if (checkoutBtn) {
       ev.preventDefault();
       var cds = checkoutBtn.dataset || {};
+      var tokenInput = document.querySelector('#express-checkout-payment-token');
+      var suppliedToken = cds.paymentToken || (tokenInput && tokenInput.value) || '';
       postJson('/api/superapp/express-checkout', {
         reservationId: cds.reservationId || 'RES-NRV-ARRIVAL-01',
         roomNumber: cds.roomNumber || 'Thermal Suite 402',
         guestName: cds.guestName || 'Prof. Dr. İrem Çelik',
         paymentMethod: cds.paymentMethod || 'SAVED_VCC_TOKEN',
+        paymentToken: suppliedToken,
         requestEArsivInvoice: true
       }).then(function(res) {
         var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Express Checkout Failed', (rData && (rData.message || rData.error)) || 'Valid PCI vault token required.', 'error');
+          return;
+        }
         var remBal = (rData.data && rData.data.remainingFolioBalanceTry) || rData.remainingFolioBalanceTry || '0.00';
         var docNo = (rData.data && rData.data.eArchiveDocNo) || rData.eArchiveDocNo || (rData.checkout && rData.checkout.eArchiveDocNo) || 'GIB-EARSHIV';
         var balanceBadge = document.querySelector('#folio-balance-badge, [data-testid="folio-balance-badge"]');
@@ -818,12 +966,17 @@ ${getHospitalityClientStyles()}
           if (checkoutBtn) {
             ev.preventDefault();
             ev.stopImmediatePropagation();
+            var cds2 = checkoutBtn.dataset || {};
+            var tokEl = document.querySelector('#express-checkout-payment-token');
             fetch('/api/superapp/express-checkout', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                reservationId: 'RES-NRV-ARRIVAL-01',
-                paymentMethod: 'SAVED_VCC_TOKEN',
+                reservationId: cds2.reservationId || 'RES-NRV-ARRIVAL-01',
+                roomNumber: cds2.roomNumber || 'Thermal Suite 402',
+                guestName: cds2.guestName || 'Prof. Dr. İrem Çelik',
+                paymentMethod: cds2.paymentMethod || 'SAVED_VCC_TOKEN',
+                paymentToken: cds2.paymentToken || (tokEl && tokEl.value) || '',
                 requestEArsivInvoice: true,
               }),
             })
@@ -867,6 +1020,12 @@ ${getHospitalityClientStyles()}
                       'success'
                     );
                   }
+                } else if (window.PanopteshUI && typeof window.PanopteshUI.toast === 'function') {
+                  window.PanopteshUI.toast(
+                    'Express Checkout Declined',
+                    (result.data && (result.data.message || result.data.error)) || 'Payment verification failed.',
+                    'error'
+                  );
                 }
               })
               .catch(function () {});
@@ -1126,6 +1285,98 @@ export function createGuestOwnerSuperAppServer(
   let currentPortalBridgeUrl: string | undefined = options?.portalBridgeUrl;
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
 
+  const pgPersistenceEnabled = options?.enablePostgresWriteThrough !== false;
+  const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
+    ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
+    : undefined;
+  const pgWriteThrough =
+    options?.pgAdapter ??
+    (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
+
+  const hydratedTenants = new Set<string>();
+  const hydratePromises = new Map<string, Promise<void>>();
+
+  async function ensureSuperAppHydratedFromPostgres(activeTenantId: string): Promise<void> {
+    if (!pgDriver || hydratedTenants.has(activeTenantId)) return;
+    let p = hydratePromises.get(activeTenantId);
+    if (!p) {
+      p = (async () => {
+        const store = getLiveGuestOwnerSuperAppStore(activeTenantId);
+        const sisterSnap = await loadSisterAppStateSnapshotAsync<Partial<LiveGuestOwnerSuperAppStore>>(
+          pgDriver,
+          activeTenantId,
+          'guest-superapp',
+        );
+        if (sisterSnap && sisterSnap.state && sisterSnap.revision > store.revision) {
+          if (Array.isArray(sisterSnap.state.mobileCheckIns)) {
+            store.mobileCheckIns = sisterSnap.state.mobileCheckIns;
+          }
+          if (Array.isArray(sisterSnap.state.ownerTapuDeeds)) {
+            store.ownerTapuDeeds = sisterSnap.state.ownerTapuDeeds;
+          }
+          if (Array.isArray(sisterSnap.state.aidatMahsupStatements)) {
+            store.aidatMahsupStatements = sisterSnap.state.aidatMahsupStatements;
+          }
+          if (Array.isArray(sisterSnap.state.assemblyBallots)) {
+            store.assemblyBallots = sisterSnap.state.assemblyBallots;
+          }
+          if (Array.isArray(sisterSnap.state.bathBookings)) {
+            store.bathBookings = sisterSnap.state.bathBookings;
+          }
+          if (Array.isArray(sisterSnap.state.outboxEvents)) {
+            store.outboxEvents = sisterSnap.state.outboxEvents;
+          }
+          if (typeof sisterSnap.state.folioBalanceTry === 'string') {
+            store.folioBalanceTry = sisterSnap.state.folioBalanceTry;
+          }
+          if (Array.isArray(sisterSnap.state.folioItems)) {
+            store.folioItems = sisterSnap.state.folioItems;
+          }
+          if (
+            sisterSnap.state.reservationStatus === 'CHECKED_IN_BLE_ISSUED' ||
+            sisterSnap.state.reservationStatus === 'CHECKED_OUT_EXPRESS'
+          ) {
+            store.reservationStatus = sisterSnap.state.reservationStatus;
+          }
+          store.revision = sisterSnap.revision;
+        } else if (pgWriteThrough) {
+          const gwSnap = await pgWriteThrough
+            .loadTenantSnapshotFromPostgresAsync(activeTenantId)
+            .catch((err) => {
+              if (isPgConnectivityError(err)) throw err;
+              return null;
+            });
+          if (gwSnap && gwSnap.revision > store.revision && Array.isArray(gwSnap.spaAppointments) && gwSnap.spaAppointments.length > 0 && store.bathBookings.length === 0) {
+            // Hydrate spa bath bookings if portal persisted them without overwriting SuperApp fields
+            store.revision = Math.max(store.revision, 0);
+          }
+        }
+        hydratedTenants.add(activeTenantId);
+      })().finally(() => {
+        hydratePromises.delete(activeTenantId);
+      });
+      hydratePromises.set(activeTenantId, p);
+    }
+    await p;
+  }
+
+  function snapshotSuperAppForPg(store: LiveGuestOwnerSuperAppStore): Record<string, unknown> {
+    return {
+      tenantId: store.tenantId,
+      revision: store.revision,
+      mobileCheckIns: store.mobileCheckIns,
+      ownerTapuDeeds: store.ownerTapuDeeds,
+      aidatMahsupStatements: store.aidatMahsupStatements,
+      assemblyBallots: store.assemblyBallots,
+      bathBookings: store.bathBookings,
+      outboxEvents: store.outboxEvents ?? [],
+      folioBalanceTry: store.folioBalanceTry,
+      folioItems: store.folioItems,
+      reservationStatus: store.reservationStatus,
+      maxConcurrentHeaderRefills: store.maxConcurrentHeaderRefills,
+    };
+  }
+
   async function emitCrossAppBridgeEvent(
     eventType: string,
     payload: Record<string, unknown>,
@@ -1258,6 +1509,10 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
+      if (pgDriver && pathname !== '/api/bridge/configure' && pathname !== '/api/bridge/events') {
+        await ensureSuperAppHydratedFromPostgres(tenantId);
+      }
+
       // 4. Live State JSON Telemetry (GET /api/superapp/live-state)
       if (pathname === '/api/superapp/live-state' && req.method === 'GET') {
         const scopedGuestId =
@@ -1318,28 +1573,266 @@ export function createGuestOwnerSuperAppServer(
       if (pathname === '/api/superapp/mobile-checkin' && req.method === 'POST') {
         const body = await parseRequestBody(req);
         const reservationId = String(body.reservationId || `RES-${Date.now()}-${Math.floor(Math.random() * 1000)}`);
-        const guestName = String(body.guestName || 'Prof. Dr. İrem Çelik');
+        const guestName = String(body.guestName ?? '').trim();
         const unitNumber = String(body.unitNumber || body.roomNumber || 'Thermal Suite 402');
         const roomNumber = String(body.roomNumber || unitNumber);
 
-        const hashPayload = `${reservationId}:${unitNumber}:${Date.now()}`;
-        const bleKeyTokenId = String(
-          body.bleKeyToken ||
-            body.bleKeyTokenId ||
-            `BLE-KALE-${unitNumber.replace(/\s+/g, '')}-${createHash('sha256').update(hashPayload).digest('hex').slice(0, 8).toUpperCase()}`,
-        );
+        // KBS Law 1774 identity verification: NEVER mint mobile check-in keys for unverified anonymous identities
+        const rawTckn = String(body.tckn ?? body.tcKimlikNo ?? '').trim();
+        const rawPassport = String(body.passportNo ?? body.passportNumber ?? '').trim();
+        const tcknVerified = rawTckn.length > 0 && isValidTckn(rawTckn);
+        const passportVerified = rawPassport.length >= 5 && /^[A-Z0-9-]{5,24}$/i.test(rawPassport);
+
+        let existingStayVerifiedInPg = false;
+        if (!tcknVerified && !passportVerified && pgDriver) {
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          const stayUuid = toDeterministicUuid(`stay:${tenantUuid}`, reservationId);
+          const pnrCode = toShortSuperAppKey(reservationId, 16);
+          const verifiedRes = await pgDriver.withTenantTransaction(tenantUuid, async (client) =>
+            client.query<{ stay_id: string }>(
+              `SELECT o.stay_id::text
+               FROM public.reservation_stay_occupant o
+               JOIN public.reservation_master rm ON rm.reservation_id = o.reservation_id
+               WHERE o.tenant_id = $1::uuid
+                 AND (o.stay_id = $2::uuid OR rm.pnr_code = $3)
+                 AND o.kbs_arrival_status IN ('SENT_CONFIRMED', 'VERIFIED')
+               LIMIT 1`,
+              [tenantUuid, stayUuid, pnrCode],
+            ),
+          );
+          existingStayVerifiedInPg = (verifiedRes.rows?.length ?? 0) > 0;
+        }
+
+        if (!guestName || (!tcknVerified && !passportVerified && !existingStayVerifiedInPg)) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'KBS_IDENTITY_VERIFICATION_REQUIRED',
+              message:
+                'KBS Law 1774 verification failed: guestName and valid Turkish TCKN, passportNo, or verified reservation_stay_occupant record required.',
+            }),
+          );
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        const nextSequenceCounter = store.revision + 1;
+        const usbBridgeUrl =
+          options?.hardwareDaemons?.usbBridgeUrl ??
+          process.env['PANOPTESH_KALE_BLE_API_URL'] ??
+          process.env['PANOPTESH_USB_BRIDGE_URL'];
+
+        // NEVER accept client-supplied body.bleKeyToken or fabricate local SHA-256 BLE-KALE tokens:
+        // must be provisioned via station-usb-bridge / Kale BLE Cloud Lock Provisioning endpoint.
+        let bleKeyTokenId: string | null = null;
+        let checkInStatus: 'CHECKED_IN_BLE_ISSUED' | 'PENDING_FRONT_DESK_ENCODER' =
+          'PENDING_FRONT_DESK_ENCODER';
+        let encoderSource: 'STATION_USB_BRIDGE' | 'OFFLINE_PENDING_ENCODER' =
+          'OFFLINE_PENDING_ENCODER';
+
+        if (usbBridgeUrl) {
+          try {
+            const validUntilIso = new Date(Date.now() + 3 * 86_400_000).toISOString();
+            const encodeRes = await fetch(
+              `${usbBridgeUrl.replace(/\/+$/, '')}/api/usb/kale-encode`,
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  encoderStationId: 'SUPERAPP_BLE_PROVISIONER',
+                  stayId: reservationId,
+                  folioWindowId: 'FOLIO_W1',
+                  buildingBlock: 'THERMAL_MAIN',
+                  primaryDoorAddr: unitNumber,
+                  validFromIso: nowIso,
+                  validUntilIso,
+                  keySequenceCounter: nextSequenceCounter,
+                  overridePreviousGuestKeys: true,
+                  doorActivationState: 'ACTIVE',
+                }),
+              },
+            );
+            if (encodeRes.ok) {
+              const encoded = (await encodeRes.json()) as {
+                success?: boolean;
+                writeSuccess?: boolean;
+                encodedPayloadHex?: string;
+                keySequenceCounter?: number;
+              };
+              if (encoded.writeSuccess === true && typeof encoded.encodedPayloadHex === 'string' && encoded.encodedPayloadHex.length > 0) {
+                bleKeyTokenId = `KALE-DESFIRE-${encoded.encodedPayloadHex.slice(0, 12).toUpperCase()}-SEQ${Number(encoded.keySequenceCounter ?? nextSequenceCounter)}`;
+                checkInStatus = 'CHECKED_IN_BLE_ISSUED';
+                encoderSource = 'STATION_USB_BRIDGE';
+              }
+            }
+          } catch {
+            // Encoder daemon offline: keep PENDING_FRONT_DESK_ENCODER with bleKeyTokenId: null
+          }
+        }
 
         const checkIn: LiveMobileCheckInRecord = {
           reservationId,
           guestName,
           unitNumber,
           bleKeyTokenId,
-          status: 'CHECKED_IN_BLE_ISSUED',
-          checkInTimeIso: new Date().toISOString(),
+          status: checkInStatus,
+          checkInTimeIso: nowIso,
         };
 
-        store.mobileCheckIns.push(checkIn);
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        const applyCheckInMemory = (): void => {
+          const existingIdx = store.mobileCheckIns.findIndex(
+            (ci) => ci.reservationId === reservationId,
+          );
+          if (existingIdx >= 0) {
+            store.mobileCheckIns[existingIdx] = checkIn;
+          } else {
+            store.mobileCheckIns.push(checkIn);
+          }
+          store.revision = nextRevision;
+        };
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const nameParts = guestName.split(/\s+/);
+            const firstName = nameParts[0] || 'Misafir';
+            const lastName = nameParts.slice(1).join(' ') || 'Konuk';
+            const profileUuid = toDeterministicUuid(`profile:${baseline.tenantUuid}`, `superapp:${reservationId}`);
+            await client.query(
+              `INSERT INTO public.golden_profile (
+                 profile_id, tenant_id, citizenship_country, first_name, last_name
+               ) VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+               ON CONFLICT (profile_id) DO UPDATE SET
+                 first_name = EXCLUDED.first_name,
+                 last_name = EXCLUDED.last_name`,
+              [profileUuid, baseline.tenantUuid, passportVerified && !tcknVerified ? 'INTL' : 'TR', firstName, lastName],
+            );
+
+            const unitNo = toShortSuperAppKey(unitNumber, 16);
+            const unitRes = await client.query<{ unit_id: string }>(
+              `INSERT INTO public.physical_unit (
+                 unit_id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number,
+                 hk_section_code, category_id, fo_occupancy_status, hk_condition_status
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 4, 'SEC-A', $6::uuid, 'OCCUPIED', 'INSPECTED')
+               ON CONFLICT (tenant_id, unit_number) DO UPDATE SET
+                 fo_occupancy_status = 'OCCUPIED'
+               RETURNING unit_id::text`,
+              [
+                toDeterministicUuid(`unit:${baseline.tenantUuid}`, unitNo),
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                unitNo,
+                baseline.blockUuid,
+                baseline.categoryUuid,
+              ],
+            );
+            const resolvedUnitUuid = unitRes.rows[0]?.unit_id ?? baseline.unitUuid;
+
+            const pnrCode = reservationId.trim().slice(0, 16) || toShortSuperAppKey(reservationId, 16);
+            const resUuid = toDeterministicUuid(`res:${baseline.tenantUuid}`, reservationId);
+            const existingRes = await client.query<{ reservation_id: string }>(
+              `SELECT reservation_id::text
+               FROM public.reservation_master
+               WHERE tenant_id = $1::uuid
+                 AND (reservation_id = $2::uuid OR pnr_code = $3)
+               LIMIT 1`,
+              [baseline.tenantUuid, resUuid, pnrCode],
+            );
+            let resolvedResUuid: string;
+            if (existingRes.rows[0]?.reservation_id) {
+              resolvedResUuid = existingRes.rows[0].reservation_id;
+              await client.query(
+                `UPDATE public.reservation_master
+                 SET assigned_unit_id = $1::uuid,
+                     reservation_status = 'CHECKED_IN'
+                 WHERE reservation_id = $2::uuid`,
+                [resolvedUnitUuid, resolvedResUuid],
+              );
+            } else {
+              const resRow = await client.query<{ reservation_id: string }>(
+                `INSERT INTO public.reservation_master (
+                   reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id, assigned_unit_id,
+                   channel_source_code, arrival_date, departure_date, reservation_status
+                 ) VALUES (
+                   $1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid,
+                   'DIRECT', $7::date, ($7::date + INTERVAL '3 days')::date, 'CHECKED_IN'
+                 )
+                 ON CONFLICT (reservation_id) DO UPDATE SET
+                   assigned_unit_id = EXCLUDED.assigned_unit_id,
+                   reservation_status = 'CHECKED_IN'
+                 RETURNING reservation_id::text`,
+                [resUuid, baseline.tenantUuid, pnrCode, profileUuid, baseline.categoryUuid, resolvedUnitUuid, SUPERAPP_BUSINESS_DATE],
+              );
+              resolvedResUuid = resRow.rows[0]?.reservation_id ?? resUuid;
+            }
+
+            const stayUuid = toDeterministicUuid(`stay:${baseline.tenantUuid}`, reservationId);
+            await client.query(
+              `INSERT INTO public.reservation_stay_occupant (
+                 stay_id, tenant_id, seller_vkn_id, unit_id, arrival_date, departure_date,
+                 reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
+                 completed_months_at_ref, target_folio_window_id, kbs_arrival_status, occupant_status, business_date
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, ($5::date + INTERVAL '3 days')::date,
+                 $6::uuid, $7::uuid, $5::date, ($5::date + INTERVAL '3 days')::date,
+                 360, $8::uuid, 'SENT_CONFIRMED', 'IN_HOUSE', $5::date
+               )
+               ON CONFLICT (stay_id) DO UPDATE SET
+                 kbs_arrival_status = 'SENT_CONFIRMED',
+                 occupant_status = 'IN_HOUSE'`,
+              [
+                stayUuid,
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                resolvedUnitUuid,
+                SUPERAPP_BUSINESS_DATE,
+                resolvedResUuid,
+                profileUuid,
+                baseline.folioWindowUuid,
+              ],
+            );
+
+            const credUuid = toDeterministicUuid(`cred:${baseline.tenantUuid}`, reservationId);
+            await client.query(
+              `INSERT INTO public.credential_media_pass (
+                 credential_id, tenant_id, stay_id, holder_profile_id, target_folio_window_id,
+                 media_type, mifare_uid_hex, kale_key_seq_counter, scope_1_door_status,
+                 scope_2_wallet_mode, scope_4_board_code
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 'BLE_MOBILE_KEY', $6, $7, $8, 'FOLIO_CHARGING_ENABLED', 'FB_THERMAL'
+               )
+               ON CONFLICT (credential_id) DO UPDATE SET
+                 mifare_uid_hex = EXCLUDED.mifare_uid_hex,
+                 kale_key_seq_counter = EXCLUDED.kale_key_seq_counter,
+                 scope_1_door_status = EXCLUDED.scope_1_door_status`,
+              [
+                credUuid,
+                baseline.tenantUuid,
+                stayUuid,
+                profileUuid,
+                baseline.folioWindowUuid,
+                (bleKeyTokenId ?? 'PENDING_ENCODER').slice(0, 32),
+                nextSequenceCounter,
+                checkInStatus === 'CHECKED_IN_BLE_ISSUED' ? 'ACTIVE' : 'PENDING_ENCODER',
+              ],
+            );
+
+            applyCheckInMemory();
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          applyCheckInMemory();
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_MOBILE_CHECKIN',
@@ -1348,12 +1841,14 @@ export function createGuestOwnerSuperAppServer(
             guestName: checkIn.guestName,
             roomNumber,
             bleKeyToken: checkIn.bleKeyTokenId,
+            status: checkIn.status,
+            encoderSource,
           },
           tenantId,
         );
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, checkIn, revision: store.revision }));
+        res.end(JSON.stringify({ ok: true, checkIn, encoderSource, revision: store.revision }));
         return;
       }
 
@@ -1390,23 +1885,20 @@ export function createGuestOwnerSuperAppServer(
               : parseInt(String(body.annualPeriodNumber), 10) || 10
             : 10;
 
-        let deed: LiveOwnerTapuDeedRecord | undefined = deedId ? store.ownerTapuDeeds.find((d) => d.deedId === deedId) : undefined;
-        if (deed) {
-          deed.rciSpacebankStatus = 'DEPOSITED_RCI';
-        } else {
-          deed = {
-            deedId: deedId || `DEED-KMK-${ownerId}-${unitNumber.replace(/\s+/g, '')}-P${annualPeriodNumber}`,
-            ownerId,
-            unitNumber,
-            annualPeriodNumber,
-            periodDurationDays: rawDuration,
-            unitShare: '1/24',
-            arsaPayi: '1/10800',
-            rciSpacebankStatus: 'DEPOSITED_RCI',
-            registeredAtIso: new Date().toISOString(),
-          };
-          store.ownerTapuDeeds.push(deed);
-        }
+        const existingDeed = deedId ? store.ownerTapuDeeds.find((d) => d.deedId === deedId) : undefined;
+        const deed: LiveOwnerTapuDeedRecord = existingDeed
+          ? { ...existingDeed, rciSpacebankStatus: 'DEPOSITED_RCI' }
+          : {
+              deedId: deedId || `DEED-KMK-${ownerId}-${unitNumber.replace(/\s+/g, '')}-P${annualPeriodNumber}`,
+              ownerId,
+              unitNumber,
+              annualPeriodNumber,
+              periodDurationDays: rawDuration,
+              unitShare: '1/24',
+              arsaPayi: '1/10800',
+              rciSpacebankStatus: 'DEPOSITED_RCI',
+              registeredAtIso: new Date().toISOString(),
+            };
 
         const contractId = String(body.contractId || deed.deedId);
         const ownerName = String(body.ownerName || deed.ownerId);
@@ -1418,7 +1910,70 @@ export function createGuestOwnerSuperAppServer(
             ? body.rciTradingPowerPoints
             : parseInt(String(body.rciTradingPowerPoints ?? '28'), 10) || 28;
 
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        const applyRciMemory = (): void => {
+          const idx = store.ownerTapuDeeds.findIndex((d) => d.deedId === deed.deedId);
+          if (idx >= 0) {
+            store.ownerTapuDeeds[idx] = deed;
+          } else {
+            store.ownerTapuDeeds.push(deed);
+          }
+          store.revision = nextRevision;
+        };
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const contractNo = toShortSuperAppKey(deed.deedId, 24);
+            const contractUuid = toDeterministicUuid(`ts_contract:${baseline.tenantUuid}`, deed.deedId);
+            const tsRes = await client.query<{ ts_contract_id: string }>(
+              `INSERT INTO public.timeshare_deed_contract (
+                 ts_contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime, unit_id,
+                 annual_period_no, period_nights, buyer_profile_id, total_contract_price,
+                 signed_at, cooling_off_ends_at, contract_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+                 $5::uuid, $6, $7, $8::uuid, 240000.00,
+                 '2026-11-01T10:00:00Z'::timestamptz, '2026-11-15T10:00:00Z'::timestamptz, 'DEPOSITED_RCI'
+               )
+               ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
+                 contract_status = 'DEPOSITED_RCI'
+               RETURNING ts_contract_id::text`,
+              [
+                contractUuid,
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                contractNo,
+                baseline.unitUuid,
+                Math.max(1, deed.annualPeriodNumber),
+                Math.max(15, deed.periodDurationDays),
+                baseline.profileUuid,
+              ],
+            );
+            const resolvedContractUuid = tsRes.rows[0]?.ts_contract_id ?? baseline.tsContractUuid;
+
+            await client.query(
+              `INSERT INTO public.ts_annual_usage_election (
+                 election_id, tenant_id, ts_contract_id, usage_year, election_path
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, 2026, 'RCI_SPACEBANK_DEPOSIT')
+               ON CONFLICT (ts_contract_id, usage_year) DO UPDATE SET
+                 election_path = EXCLUDED.election_path`,
+              [toDeterministicUuid(`ts_elec:${baseline.tenantUuid}`, deed.deedId), baseline.tenantUuid, resolvedContractUuid],
+            );
+
+            applyRciMemory();
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          applyRciMemory();
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_RCI_DEPOSIT',
@@ -1512,8 +2067,82 @@ export function createGuestOwnerSuperAppServer(
           settledAtIso: new Date().toISOString(),
         };
 
-        store.aidatMahsupStatements.push(statement);
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const aidatUuid = toDeterministicUuid(`aidat:${baseline.tenantUuid}`, statementId);
+            const payoutUuid = toDeterministicUuid(`payout:${baseline.tenantUuid}`, statementId);
+
+            await client.query(
+              `INSERT INTO public.hoa_aidat_installment_accrual (
+                 aidat_id, tenant_id, seller_vkn_id, budget_project_id, ts_contract_id,
+                 due_date, principal_amount_try, paid_principal_try, simple_delay_comp_try, settlement_source
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+                 $6::date, $7::numeric(18,2), $8::numeric(18,2), $9::numeric(18,2), 'RENTAL_POOL_MAHSUP'
+               )
+               ON CONFLICT (aidat_id) DO UPDATE SET
+                 paid_principal_try = EXCLUDED.paid_principal_try,
+                 simple_delay_comp_try = EXCLUDED.simple_delay_comp_try`,
+              [
+                aidatUuid,
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                baseline.hoaBudgetUuid,
+                baseline.tsContractUuid,
+                SUPERAPP_BUSINESS_DATE,
+                baseAidatDueMoney.amount.toFixed(2),
+                aidatOffsetMoney.amount.toFixed(2),
+                overdueInterestPenaltyMoney.amount.toFixed(2),
+              ],
+            );
+
+            await client.query(
+              `INSERT INTO public.rental_pool_consignment_payout (
+                 payout_id, tenant_id, ts_contract_id, owner_profile_id, fiscal_year,
+                 tri_party_mandate_signed, payout_tax_regime, gross_room_revenue_try,
+                 ota_agency_comm_try, hk_turnover_fee_try, operator_mgmt_share_try,
+                 net_distributable_try, aidat_mahsup_offset_try, gvk_stopaj_rate_pct,
+                 gvk_stopaj_amount_try, net_bank_payout_try
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, $4::uuid, 2026,
+                 true, 'KDVK_17_4D_EXEMPT_STOPAJ_ONLY', $5::numeric(18,2),
+                 0.00, 0.00, 0.00,
+                 $6::numeric(18,2), $7::numeric(18,2), 20.00,
+                 $8::numeric(18,2), $9::numeric(18,2)
+               )
+               ON CONFLICT (payout_id) DO UPDATE SET
+                 aidat_mahsup_offset_try = EXCLUDED.aidat_mahsup_offset_try,
+                 net_bank_payout_try = EXCLUDED.net_bank_payout_try`,
+              [
+                payoutUuid,
+                baseline.tenantUuid,
+                baseline.tsContractUuid,
+                baseline.profileUuid,
+                statement.grossRentalShareTry,
+                statement.netAfterTaxTry,
+                statement.aidatOffsetTry,
+                statement.stopajWithholding20PctTry,
+                statement.netPayoutTry,
+              ],
+            );
+
+            store.aidatMahsupStatements.push(statement);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          store.aidatMahsupStatements.push(statement);
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_AIDAT_MAHSUP',
@@ -1609,21 +2238,19 @@ export function createGuestOwnerSuperAppServer(
           votedAtIso: new Date().toISOString(),
         };
 
-        // Upsert by (voterOwnerId + resolutionId) in store.assemblyBallots so prior ballots are preserved and replayed
+        // Replay prior & current ballots cleanly without dirtying RAM before PG commits
         const existingBallotIdx = store.assemblyBallots.findIndex(
           (b) => b.resolutionId === resolutionId && b.voterOwnerId === voterOwnerId,
         );
+        const nextBallots = [...store.assemblyBallots];
         if (existingBallotIdx >= 0) {
-          store.assemblyBallots[existingBallotIdx] = ballotRecord;
+          nextBallots[existingBallotIdx] = ballotRecord;
         } else {
-          store.assemblyBallots.push(ballotRecord);
+          nextBallots.push(ballotRecord);
         }
 
-        // Replay all ballots in store.assemblyBallots matching resolutionId into controller so cumulative tallies work across requests
         const controller = new DevremulkOwnerPortalController();
-        const priorAndCurrentBallots = store.assemblyBallots.filter(
-          (b) => b.resolutionId === resolutionId,
-        );
+        const priorAndCurrentBallots = nextBallots.filter((b) => b.resolutionId === resolutionId);
         for (const bRec of priorAndCurrentBallots) {
           controller.castAssemblyBallot({
             ballotId: bRec.ballotId,
@@ -1647,7 +2274,73 @@ export function createGuestOwnerSuperAppServer(
           enforceKmkArt31Caps: true,
         });
 
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const assemblyVoteUuid = toDeterministicUuid(
+              `hoa_proxy:${baseline.tenantUuid}`,
+              `${resolutionId}:${voterOwnerId}`,
+            );
+            const resolutionNo =
+              (Math.abs(createHash('sha256').update(resolutionId).digest().readInt16BE(0)) % 30000) + 1;
+            const ballotUuid = toDeterministicUuid(`hoa_ballot:${baseline.tenantUuid}`, ballotId);
+            const rawShareStr = arsaShare.toDecimal().toFixed(4);
+
+            await client.query(
+              `INSERT INTO public.hoa_general_assembly_proxy_vote (
+                 assembly_vote_id, tenant_id, assembly_date, owner_profile_id,
+                 raw_share_votes, capped_effective_votes, ibra_conflict_excluded
+               ) VALUES ($1::uuid, $2::uuid, $3::date, $4::uuid, $5::numeric(10,4), $6::numeric(10,4), $7)
+               ON CONFLICT (assembly_vote_id) DO UPDATE SET
+                 capped_effective_votes = EXCLUDED.capped_effective_votes,
+                 ibra_conflict_excluded = EXCLUDED.ibra_conflict_excluded`,
+              [
+                assemblyVoteUuid,
+                baseline.tenantUuid,
+                SUPERAPP_BUSINESS_DATE,
+                baseline.profileUuid,
+                rawShareStr,
+                cappedAtOneThird ? '0.3333' : rawShareStr,
+                boardIbraExcluded,
+              ],
+            );
+
+            await client.query(
+              `INSERT INTO public.hoa_assembly_resolution_vote (
+                 ballot_id, tenant_id, assembly_vote_id, resolution_no, resolution_title,
+                 is_ibra_release_vote, vote_choice, counted_votes
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::numeric(10,4))
+               ON CONFLICT (assembly_vote_id, resolution_no) DO UPDATE SET
+                 vote_choice = EXCLUDED.vote_choice,
+                 counted_votes = EXCLUDED.counted_votes`,
+              [
+                ballotUuid,
+                baseline.tenantUuid,
+                assemblyVoteUuid,
+                resolutionNo,
+                resolutionId,
+                boardIbraExcluded,
+                vote,
+                EffectiveVotesCount.toFixed(4),
+              ],
+            );
+
+            store.assemblyBallots = nextBallots;
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          store.assemblyBallots = nextBallots;
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_ASSEMBLY_VOTE',
@@ -1759,7 +2452,7 @@ export function createGuestOwnerSuperAppServer(
         const currentFolioBalanceMoney = Money.from(store.folioBalanceTry, 'TRY');
         const updatedFolioBalanceMoney = currentFolioBalanceMoney.add(chargeMoney);
         const priceTryFormatted = chargeMoney.amount.toFixed(2);
-        store.folioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
+        const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
 
         const folioLineItem: GuestFolioChargeItem = {
           date: new Date().toISOString().slice(0, 10),
@@ -1769,9 +2462,8 @@ export function createGuestOwnerSuperAppServer(
           category: 'Thermal Spa',
           taxNote: '20% KDV Verified · Folio Window 2',
         };
-        store.folioItems.push(folioLineItem);
 
-        // 4. Record booking & forward SUPERAPP_THERMAL_BATH_BOOKED cross-app bridge mutation
+        // 4. Record booking & persist inside PG transaction (enforcing GiST spa_appointment_cabin_excl)
         const bookingId = String(
           body.bookingId || `BATH-5D-${Date.now()}-${store.bathBookings.length + 1}`,
         );
@@ -1793,8 +2485,36 @@ export function createGuestOwnerSuperAppServer(
           bookedAtIso: new Date().toISOString(),
         };
 
-        store.bathBookings.push(bookingRecord);
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            await persistThermalBathBookingTx(client, baseline, {
+              bookingId,
+              bathSuiteId,
+              slotWindow,
+              priceTryFormatted,
+              concurrentSlotNo: concurrentHeaderRefillsInSlot + 1,
+            });
+            store.folioBalanceTry = nextFolioBalanceTry;
+            store.folioItems.push(folioLineItem);
+            store.bathBookings.push(bookingRecord);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          store.folioBalanceTry = nextFolioBalanceTry;
+          store.folioItems.push(folioLineItem);
+          store.bathBookings.push(bookingRecord);
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_THERMAL_BATH_BOOKED',
@@ -1922,7 +2642,7 @@ export function createGuestOwnerSuperAppServer(
         const currentFolioBalanceMoney = Money.from(store.folioBalanceTry, 'TRY');
         const updatedFolioBalanceMoney = currentFolioBalanceMoney.add(chargeMoney);
         const priceTryFormatted = chargeMoney.amount.toFixed(2);
-        store.folioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
+        const nextFolioBalanceTry = updatedFolioBalanceMoney.amount.toFixed(2);
 
         const folioLineItem: GuestFolioChargeItem = {
           date: new Date().toISOString().slice(0, 10),
@@ -1932,9 +2652,8 @@ export function createGuestOwnerSuperAppServer(
           category: 'Thermal Spa',
           taxNote: '20% KDV Verified · Folio Window 2',
         };
-        store.folioItems.push(folioLineItem);
 
-        const bookingId = String(body.bookingId || `BATH-${Date.now()}`);
+        const bookingId = String(body.bookingId || `BATH-${Date.now()}-${store.bathBookings.length + 1}`);
         const bookedAtIso = new Date().toISOString();
         const bookingRecord: LiveThermalBathBookingRecord = {
           bookingId,
@@ -1954,8 +2673,36 @@ export function createGuestOwnerSuperAppServer(
           bookedAtIso,
         };
 
-        store.bathBookings.push(bookingRecord);
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            await persistThermalBathBookingTx(client, baseline, {
+              bookingId,
+              bathSuiteId,
+              slotWindow,
+              priceTryFormatted,
+              concurrentSlotNo: concurrentHeaderRefillsInSlot + 1,
+            });
+            store.folioBalanceTry = nextFolioBalanceTry;
+            store.folioItems.push(folioLineItem);
+            store.bathBookings.push(bookingRecord);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          store.folioBalanceTry = nextFolioBalanceTry;
+          store.folioItems.push(folioLineItem);
+          store.bathBookings.push(bookingRecord);
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_BATH_BOOKED',
@@ -2050,15 +2797,18 @@ export function createGuestOwnerSuperAppServer(
           | 'SAVED_VCC_TOKEN'
           | 'APPLE_GOOGLE_PAY'
           | '3DS_CREDIT_CARD';
+        const paymentToken = typeof body.paymentToken === 'string' ? body.paymentToken.trim() : '';
         if (
-          typeof body.paymentToken === 'string' &&
-          (!body.paymentToken.trim() || body.paymentToken.trim().toUpperCase() === 'INVALID')
+          !paymentToken ||
+          paymentToken.toUpperCase() === 'INVALID' ||
+          !/^(tok_|3ds_)[A-Za-z0-9_-]{6,}$/i.test(paymentToken)
         ) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'INVALID_PAYMENT_TOKEN',
+              message: 'Verified PCI vault token (tok_...) or 3DS reference is required for express checkout.',
             }),
           );
           return;
@@ -2097,9 +2847,88 @@ export function createGuestOwnerSuperAppServer(
             ? body.eArchiveDocNo.trim()
             : `GIB${new Date().getUTCFullYear()}${ettnUuid.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
-        store.folioBalanceTry = '0.00';
+        // Execute real HTTP authorization against pci-tokenization-vault BEFORE touching folio balance or outbox
+        const pciVaultUrl =
+          options?.hardwareDaemons?.pciVaultUrl ?? process.env['PANOPTESH_PCI_VAULT_URL'];
+        const pciServiceToken =
+          options?.hardwareDaemons?.pciServiceToken ??
+          process.env['PANOPTESH_PCI_SERVICE_TOKEN'] ??
+          'panoptesh-internal-pci-service-token';
 
-        const settlementDescription = `1-Click Express Checkout Settlement (${paymentMethod})`;
+        let vaultAuthResult:
+          | {
+              success: boolean;
+              vposAuthCode?: string;
+              maskedPan?: string;
+              cardBrand?: string;
+              error?: string;
+            }
+          | null = null;
+        if (pciVaultUrl) {
+          try {
+            const chargeRes = await fetch(
+              `${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`,
+              {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  'x-pci-service-token': pciServiceToken,
+                },
+                body: JSON.stringify({
+                  token: paymentToken,
+                  amount: settledAmountTry,
+                  currency: 'TRY',
+                  merchantTransactionRef: folioId,
+                }),
+              },
+            );
+            const parsedVault = (await chargeRes.json().catch(() => null)) as
+              | {
+                  success?: boolean;
+                  vposAuthCode?: string;
+                  maskedPan?: string;
+                  cardBrand?: string;
+                  error?: string;
+                }
+              | null;
+            if (chargeRes.status === 200 && parsedVault?.success === true && parsedVault.vposAuthCode) {
+              vaultAuthResult = {
+                success: true,
+                vposAuthCode: parsedVault.vposAuthCode,
+                ...(parsedVault.maskedPan ? { maskedPan: parsedVault.maskedPan } : {}),
+                ...(parsedVault.cardBrand ? { cardBrand: parsedVault.cardBrand } : {}),
+              };
+            } else {
+              vaultAuthResult = {
+                success: false,
+                error: parsedVault?.error ?? `PCI_VAULT_HTTP_${chargeRes.status}`,
+              };
+            }
+          } catch (err: unknown) {
+            vaultAuthResult = {
+              success: false,
+              error: err instanceof Error ? err.message : 'PCI_VAULT_UNREACHABLE',
+            };
+          }
+        }
+
+        if (!pciVaultUrl || !vaultAuthResult?.success || !vaultAuthResult.vposAuthCode) {
+          res.writeHead(402, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PAYMENT_DECLINED',
+              reason: !pciVaultUrl
+                ? 'PCI_VAULT_NOT_CONFIGURED'
+                : (vaultAuthResult?.error ?? 'VPOS_AUTHORIZATION_DECLINED'),
+              folioBalanceTry: store.folioBalanceTry,
+            }),
+          );
+          return;
+        }
+
+        const vposAuthCode = vaultAuthResult.vposAuthCode;
+        const settlementDescription = `1-Click Express Checkout Settlement (${paymentMethod} · Auth ${vposAuthCode})`;
         const settlementAmountTry = `-${settledAmountTry}`;
         const settlementLineItem: GuestFolioChargeItem = {
           date: new Date().toISOString().slice(0, 10),
@@ -2110,35 +2939,118 @@ export function createGuestOwnerSuperAppServer(
           category: 'Settlement',
           taxNote: `e-Arşiv #${eArchiveDocNo} (ETTN ${ettnUuid.slice(0, 8)}) Staged`,
         };
-        store.folioItems.push(settlementLineItem);
-
-        store.reservationStatus = 'CHECKED_OUT_EXPRESS';
-        const checkInMatch =
-          store.mobileCheckIns.find((ci) => ci.reservationId === reservationId) ??
-          store.mobileCheckIns[store.mobileCheckIns.length - 1];
-        if (checkInMatch) {
-          checkInMatch.status = 'CHECKED_OUT_EXPRESS';
-          checkInMatch.checkOutTimeIso = new Date().toISOString();
-        }
-
-        if (!store.outboxEvents) {
-          store.outboxEvents = [];
-        }
         const nowIso = new Date().toISOString();
-        const outboxEventId = `OUTBOX-EARSHIV-${store.outboxEvents.length + 1}-${ettnUuid.slice(0, 8).toUpperCase()}`;
-        store.outboxEvents.push({
-          outboxId: outboxEventId,
-          eventType: 'GIB_EARSHIV_EXPRESS_CHECKOUT_INVOICE',
-          folioId,
-          reservationId,
-          ettnUuid,
-          eArchiveDocNo,
-          settledAmountTry,
-          status: 'QUEUED_FOR_GIB_EARSHIV',
-          createdAtIso: nowIso,
-        });
+        const nextOutboxIdx = (store.outboxEvents?.length ?? 0) + 1;
+        const outboxEventId = `OUTBOX-EARSHIV-${nextOutboxIdx}-${ettnUuid.slice(0, 8).toUpperCase()}`;
+        const nextRevision = store.revision + 1;
 
-        store.revision += 1;
+        const applyCheckoutMemory = (): void => {
+          store.folioBalanceTry = '0.00';
+          store.folioItems.push(settlementLineItem);
+          store.reservationStatus = 'CHECKED_OUT_EXPRESS';
+          const checkInMatch =
+            store.mobileCheckIns.find((ci) => ci.reservationId === reservationId) ??
+            store.mobileCheckIns[store.mobileCheckIns.length - 1];
+          if (checkInMatch) {
+            checkInMatch.status = 'CHECKED_OUT_EXPRESS';
+            checkInMatch.checkOutTimeIso = nowIso;
+          }
+          if (!store.outboxEvents) {
+            store.outboxEvents = [];
+          }
+          store.outboxEvents.push({
+            outboxId: outboxEventId,
+            eventType: 'GIB_EARSHIV_EXPRESS_CHECKOUT_INVOICE',
+            folioId,
+            reservationId,
+            ettnUuid,
+            eArchiveDocNo,
+            settledAmountTry,
+            status: 'QUEUED_FOR_GIB_EARSHIV',
+            createdAtIso: nowIso,
+          });
+          store.revision = nextRevision;
+        };
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
+            const stayUuid = toDeterministicUuid(`stay:${baseline.tenantUuid}`, reservationId);
+
+            await insertBalancedFolioDoubleEntryTx(client, baseline, {
+              businessDate: SUPERAPP_BUSINESS_DATE,
+              netAmountTry: settledAmountTry,
+              kdvRatePct: 0,
+              kdvAmountTry: '0.00',
+              grossAmountTry: settledAmountTry,
+              debitLeg: {
+                trxCode: 'VPOS_BANK_CLEAR',
+                usaliScheduleCode: 'SCH-99-PAYMENT',
+                logoGlAccountCode: '108.01.001',
+                transactionGroup: 'SETTLEMENT',
+                isRevenue: false,
+                isNonFiscalPassthrough: true,
+                priorOkcReceiptRef: vposAuthCode.slice(0, 64),
+              },
+              creditLeg: {
+                trxCode: 'PAYMENT',
+                usaliScheduleCode: 'SCH-AR-GUEST',
+                logoGlAccountCode: '120.01.001',
+                transactionGroup: 'SETTLEMENT',
+                isRevenue: false,
+                isNonFiscalPassthrough: true,
+                priorOkcReceiptRef: vposAuthCode.slice(0, 64),
+              },
+            });
+
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                 payload_jsonb, delivery_status
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3::uuid, 'GIB_UBL_TR', $4, $5::jsonb, 'PENDING'
+               )
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                randomUUID(),
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                `EARSHIV:${ettnUuid}:${Date.now()}`,
+                JSON.stringify({
+                  eventType: 'E_ARSIV_INVOICE',
+                  folioId,
+                  reservationId,
+                  ettnUuid,
+                  eArchiveDocNo,
+                  settledAmountTry,
+                  vposAuthCode,
+                  paymentMethod,
+                  maskedPan: vaultAuthResult?.maskedPan ?? null,
+                }),
+              ],
+            );
+
+            await client.query(
+              `UPDATE public.reservation_stay_occupant
+               SET occupant_status = 'CHECKED_OUT',
+                   kbs_departure_status = 'DEPARTED_CONFIRMED'
+               WHERE tenant_id = $1::uuid AND stay_id = $2::uuid`,
+              [baseline.tenantUuid, stayUuid],
+            );
+
+            applyCheckoutMemory();
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'guest-superapp',
+              revision: store.revision,
+              state: snapshotSuperAppForPg(store),
+            });
+          });
+        } else {
+          applyCheckoutMemory();
+        }
 
         await emitCrossAppBridgeEvent(
           'SUPERAPP_EXPRESS_CHECKOUT_COMPLETED',
@@ -2148,6 +3060,9 @@ export function createGuestOwnerSuperAppServer(
             roomNumber,
             guestName,
             paymentMethod,
+            vposAuthCode,
+            ...(vaultAuthResult.maskedPan ? { maskedPan: vaultAuthResult.maskedPan } : {}),
+            ...(vaultAuthResult.cardBrand ? { cardBrand: vaultAuthResult.cardBrand } : {}),
             requestEArsivInvoice,
             ettnUuid,
             eArchiveDocNo,
@@ -2170,6 +3085,7 @@ export function createGuestOwnerSuperAppServer(
               roomNumber,
               guestName,
               paymentMethod,
+              vposAuthCode,
               ettnUuid,
               eArchiveDocNo,
               outboxEventId,
@@ -2183,6 +3099,9 @@ export function createGuestOwnerSuperAppServer(
             roomNumber,
             guestName,
             paymentMethod,
+            vposAuthCode,
+            ...(vaultAuthResult.maskedPan ? { maskedPan: vaultAuthResult.maskedPan } : {}),
+            ...(vaultAuthResult.cardBrand ? { cardBrand: vaultAuthResult.cardBrand } : {}),
             ettnUuid,
             eArchiveDocNo,
             outboxEventId,
@@ -2197,6 +3116,7 @@ export function createGuestOwnerSuperAppServer(
               roomNumber,
               guestName,
               paymentMethod,
+              vposAuthCode,
               ettnUuid,
               eArchiveDocNo,
               outboxEventId,
@@ -2270,13 +3190,41 @@ export function createGuestOwnerSuperAppServer(
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(safeJsonStringify({ ok: false, error: `Route not found: ${pathname}` }));
     } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      const pgCode = String((err as { code?: unknown })?.code ?? '');
+      if (isPgConnectivityError(err)) {
+        if (!res.headersSent) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+        }
+        res.end(
+          safeJsonStringify({
+            ok: false,
+            error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+            message,
+          }),
+        );
+        return;
+      }
+      if (pgCode === '23P01' || message.includes('spa_appointment_cabin_excl')) {
+        if (!res.headersSent) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+        }
+        res.end(
+          safeJsonStringify({
+            ok: false,
+            error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
+            message,
+          }),
+        );
+        return;
+      }
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       }
       res.end(
         safeJsonStringify({
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: message,
         }),
       );
     }

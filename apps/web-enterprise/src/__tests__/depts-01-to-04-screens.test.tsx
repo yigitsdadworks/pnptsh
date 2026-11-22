@@ -176,7 +176,22 @@ describe('Depts 01 to 04 Complete Screen Suite (45 Canonical Screens)', () => {
 
   describe('Department 01 (19 Screens: EXEC-01A..14, OPS-00)', () => {
     it('renders EXEC-01A Morning Flash with Actual vs Budget vs STLY and KPI metrics', () => {
-      const vnode = <Exec01AMorningFlashScreen />;
+      const emptyHtml = renderToHtml(<Exec01AMorningFlashScreen />);
+      expect(emptyHtml).toContain('0.0%');
+      expect(emptyHtml).not.toContain('84.2%');
+      expect(emptyHtml).not.toContain('249,800,000.00');
+
+      const vnode = (
+        <Exec01AMorningFlashScreen
+          liveState={{
+            occupancyPct: '84.2%',
+            adrTry: '4850.00 TRY',
+            revParTry: '4083.70 TRY',
+            tRevParTry: '7420.00 TRY',
+            gopParTry: '3580.00 TRY',
+          }}
+        />
+      );
       const html = renderToHtml(vnode);
       expect(html).toContain('data-testid="screen-EXEC-01A"');
       expect(html).toContain('Occupancy');

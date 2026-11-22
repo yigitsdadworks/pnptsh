@@ -33,6 +33,11 @@ import { createHash, createHmac } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mintSignedSessionToken } from '@panoptesh/kernel';
 import {
+  clearTestTenantOperationalStateAsync,
+  getSharedPostgresPoolDriver,
+  PostgresPoolSqlDriver,
+} from '@panoptesh/db';
+import {
   createPosKdsTerminalServer,
   resetLivePosKdsStore,
   type PosKdsTerminalServer,
@@ -51,6 +56,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
   let staffBaseUrl: string;
 
   beforeAll(async () => {
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'test-tenant');
     // 1. Initialize & bind POS/KDS server
     resetLivePosKdsStore('test-tenant');
     posServer = createPosKdsTerminalServer({ tenantId: 'test-tenant' });
@@ -646,6 +652,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     });
 
     it('6.2 wires POST /api/pos/settle-check via TouchPosTerminalController (TIP_LIABILITY separation, 250 TRY offline escrow cap, and BOM FEFO depletion)', async () => {
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'settle-tenant');
       resetLivePosKdsStore('settle-tenant');
       const settleServer = createPosKdsTerminalServer({ tenantId: 'settle-tenant' });
       await new Promise<void>((resolve) => settleServer.listen(0, '127.0.0.1', () => resolve()));
@@ -780,6 +787,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
     });
 
     it('6.3 executes real mutations on /api/staff/offline-outbox-sync and creates P1 Legionella CMMS work order when hot-water loop < 50.0°C', async () => {
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'spot63-tenant');
       resetLiveStaffMobileStore('spot63-tenant');
       const s = createStaffMobilePwaServer({ tenantId: 'spot63-tenant' });
       await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', () => resolve()));
@@ -881,6 +889,132 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
         await new Promise<void>((resolve, reject) =>
           s.close((err) => (err ? reject(err) : resolve())),
         );
+      }
+    });
+
+    it('6.4 persists :4101 POS/KDS & :4102 Staff PWA state in PostgreSQL across server restarts and fails closed (503 POSTGRES_PERSISTENCE_UNAVAILABLE) when DB is unreachable', async () => {
+      const durableTenant = 'spot6a-durable-tenant';
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), durableTenant);
+      resetLivePosKdsStore(durableTenant);
+      resetLiveStaffMobileStore(durableTenant);
+
+      // 1. Write POS & Staff mutations on Instance 1
+      const pos1 = createPosKdsTerminalServer({ tenantId: durableTenant });
+      const staff1 = createStaffMobilePwaServer({ tenantId: durableTenant });
+      await Promise.all([
+        new Promise<void>((resolve) => pos1.listen(0, '127.0.0.1', () => resolve())),
+        new Promise<void>((resolve) => staff1.listen(0, '127.0.0.1', () => resolve())),
+      ]);
+      const pos1Url = `http://127.0.0.1:${(pos1.address() as AddressInfo).port}`;
+      const staff1Url = `http://127.0.0.1:${(staff1.address() as AddressInfo).port}`;
+
+      try {
+        const openRes = await fetch(`${pos1Url}/api/pos/open-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            checkId: 'CHK-DURABLE-777',
+            tableCode: 'VIP Table 9',
+            itemName: 'Kuzu İncik',
+            unitPriceTry: '580.00',
+          }),
+        });
+        expect(openRes.status).toBe(200);
+
+        const hkRes = await fetch(`${staff1Url}/api/staff/hk-room-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomNumber: 'Room 304 (Deluxe Thermal)',
+            hkCondition: 'INSPECTED',
+            effortCredits: 2.5,
+          }),
+        });
+        expect(hkRes.status).toBe(200);
+        const hkBody = (await hkRes.json()) as { completedEffortCredits: number };
+        expect(hkBody.completedEffortCredits).toBe(2.5);
+      } finally {
+        await Promise.all([
+          new Promise<void>((resolve, reject) => pos1.close((err) => (err ? reject(err) : resolve()))),
+          new Promise<void>((resolve, reject) => staff1.close((err) => (err ? reject(err) : resolve()))),
+        ]);
+      }
+
+      // Wipe RAM stores to simulate process restart, then boot Instance 2
+      resetLivePosKdsStore(durableTenant);
+      resetLiveStaffMobileStore(durableTenant);
+
+      const pos2 = createPosKdsTerminalServer({ tenantId: durableTenant });
+      const staff2 = createStaffMobilePwaServer({ tenantId: durableTenant });
+      await Promise.all([
+        new Promise<void>((resolve) => pos2.listen(0, '127.0.0.1', () => resolve())),
+        new Promise<void>((resolve) => staff2.listen(0, '127.0.0.1', () => resolve())),
+      ]);
+      const pos2Url = `http://127.0.0.1:${(pos2.address() as AddressInfo).port}`;
+      const staff2Url = `http://127.0.0.1:${(staff2.address() as AddressInfo).port}`;
+
+      try {
+        const posState = (await (await fetch(`${pos2Url}/api/pos/live-state`)).json()) as {
+          openChecks: Array<{ checkId: string; totalTryFormatted: string }>;
+        };
+        expect(posState.openChecks.some((c) => c.checkId === 'CHK-DURABLE-777')).toBe(true);
+
+        const staffState = (await (await fetch(`${staff2Url}/api/staff/live-state`)).json()) as {
+          roomTurnovers: Array<{ roomNumber: string; hkCondition: string }>;
+          completedEffortCredits: number;
+        };
+        expect(
+          staffState.roomTurnovers.find((r) => r.roomNumber === 'Room 304 (Deluxe Thermal)')
+            ?.hkCondition,
+        ).toBe('INSPECTED');
+        expect(staffState.completedEffortCredits).toBe(2.5);
+      } finally {
+        await Promise.all([
+          new Promise<void>((resolve, reject) => pos2.close((err) => (err ? reject(err) : resolve()))),
+          new Promise<void>((resolve, reject) => staff2.close((err) => (err ? reject(err) : resolve()))),
+        ]);
+      }
+
+      // 2. Unreachable PostgreSQL fails closed with 503 POSTGRES_PERSISTENCE_UNAVAILABLE (zero silent RAM fallback)
+      const downDriver = new PostgresPoolSqlDriver({ host: '127.0.0.1', port: 59999 });
+      const posDown = createPosKdsTerminalServer({ tenantId: 'down-pos-tenant', pgDriver: downDriver });
+      const staffDown = createStaffMobilePwaServer({ tenantId: 'down-staff-tenant', pgDriver: downDriver });
+      await Promise.all([
+        new Promise<void>((resolve) => posDown.listen(0, '127.0.0.1', () => resolve())),
+        new Promise<void>((resolve) => staffDown.listen(0, '127.0.0.1', () => resolve())),
+      ]);
+      try {
+        const posFailRes = await fetch(
+          `http://127.0.0.1:${(posDown.address() as AddressInfo).port}/api/pos/open-check`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ checkId: 'CHK-FAIL-503', itemName: 'Test', unitPriceTry: '100.00' }),
+          },
+        );
+        expect(posFailRes.status).toBe(503);
+        const posFailBody = (await posFailRes.json()) as { ok: boolean; error: string };
+        expect(posFailBody.ok).toBe(false);
+        expect(posFailBody.error).toBe('POSTGRES_PERSISTENCE_UNAVAILABLE');
+
+        const staffFailRes = await fetch(
+          `http://127.0.0.1:${(staffDown.address() as AddressInfo).port}/api/staff/hk-room-status`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roomNumber: '101', hkCondition: 'INSPECTED' }),
+          },
+        );
+        expect(staffFailRes.status).toBe(503);
+        const staffFailBody = (await staffFailRes.json()) as { ok: boolean; error: string };
+        expect(staffFailBody.ok).toBe(false);
+        expect(staffFailBody.error).toBe('POSTGRES_PERSISTENCE_UNAVAILABLE');
+      } finally {
+        await Promise.all([
+          new Promise<void>((resolve, reject) => posDown.close((err) => (err ? reject(err) : resolve()))),
+          new Promise<void>((resolve, reject) => staffDown.close((err) => (err ? reject(err) : resolve()))),
+        ]);
+        await downDriver.close();
       }
     });
   });

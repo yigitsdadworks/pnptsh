@@ -767,7 +767,24 @@ const CanonicalScreenFooter: FC<{ departmentNumber: number; screenCode: string }
 // ============================================================================
 
 // 1. EXEC-01A: Executive Morning Flash & Daily Comparison Dashboard
-export const Exec01AMorningFlashScreen: FC = () => {
+export interface Exec01AMorningFlashScreenProps {
+  readonly liveState?: unknown;
+}
+
+export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (props) => {
+  const liveObj = (
+    props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
+  ) as Record<string, unknown>;
+  const occupancyPct = String(liveObj['occupancyPct'] ?? '0.0%');
+  const adrTry = String(liveObj['adrTry'] ?? '0.00 TRY');
+  const revParTry = String(liveObj['revParTry'] ?? '0.00 TRY');
+  const tRevParTry = String(liveObj['tRevParTry'] ?? '0.00 TRY');
+  const gopParTry = String(liveObj['gopParTry'] ?? '0.00 TRY');
+  const roomsRevTry = String(liveObj['roomsRevenueTry'] ?? '0.00 TRY');
+  const fnbRevTry = String(liveObj['fnbRevenueTry'] ?? '0.00 TRY');
+  const spaRevTry = String(liveObj['spaRevenueTry'] ?? '0.00 TRY');
+  const ancRevTry = String(liveObj['ancillaryRevenueTry'] ?? '0.00 TRY');
+
   return (
     <div data-testid="screen-EXEC-01A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">
       <CanonicalScreenHeader
@@ -784,27 +801,27 @@ export const Exec01AMorningFlashScreen: FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">Occupancy</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">84.2%</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">{occupancyPct}</div>
           <div className="text-xs text-slate-400 mt-1">Budget: 82.0% | STLY: 79.5%</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">ADR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">4850.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">{adrTry}</div>
           <div className="text-xs text-slate-400 mt-1">Budget: 4600.00 TRY | STLY: 3950.00 TRY</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">RevPAR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">4083.70 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">{revParTry}</div>
           <div className="text-xs text-slate-400 mt-1">Budget: 3772.00 TRY | STLY: 3140.25 TRY</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">TRevPAR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">7420.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">{tRevParTry}</div>
           <div className="text-xs text-slate-400 mt-1">Budget: 6900.00 TRY | STLY: 5820.00 TRY</div>
         </div>
         <div className="p-4 bg-slate-800 rounded border border-slate-700">
           <div className="text-xs text-slate-400 uppercase font-semibold">GOPPAR</div>
-          <div className="text-2xl font-bold text-slate-100 mt-1">3580.00 TRY</div>
+          <div className="text-2xl font-bold text-slate-100 mt-1">{gopParTry}</div>
           <div className="text-xs text-slate-400 mt-1">Budget: 3300.00 TRY | STLY: 2750.00 TRY</div>
         </div>
       </div>
@@ -824,28 +841,28 @@ export const Exec01AMorningFlashScreen: FC = () => {
           <tbody>
             <tr className="border-b border-slate-700/50">
               <td className="py-2 font-medium">Rooms (Konaklama)</td>
-              <td className="py-2 font-mono">2041850.00 TRY</td>
+              <td className="py-2 font-mono">{roomsRevTry}</td>
               <td className="py-2 font-mono">1886000.00 TRY</td>
               <td className="py-2 font-mono">1570125.00 TRY</td>
               <td className="py-2 text-emerald-400 font-semibold">+8.26%</td>
             </tr>
             <tr className="border-b border-slate-700/50">
               <td className="py-2 font-medium">Food & Beverage (F&B)</td>
-              <td className="py-2 font-mono">1185400.00 TRY</td>
+              <td className="py-2 font-mono">{fnbRevTry}</td>
               <td className="py-2 font-mono">1100000.00 TRY</td>
               <td className="py-2 font-mono">920000.00 TRY</td>
               <td className="py-2 text-emerald-400 font-semibold">+7.76%</td>
             </tr>
             <tr className="border-b border-slate-700/50">
               <td className="py-2 font-medium">Thermal Cure & Spa Wellness</td>
-              <td className="py-2 font-mono">380500.00 TRY</td>
+              <td className="py-2 font-mono">{spaRevTry}</td>
               <td className="py-2 font-mono">360000.00 TRY</td>
               <td className="py-2 font-mono">310000.00 TRY</td>
               <td className="py-2 text-emerald-400 font-semibold">+5.69%</td>
             </tr>
             <tr>
               <td className="py-2 font-medium">Ancillary & Recreation</td>
-              <td className="py-2 font-mono">102250.00 TRY</td>
+              <td className="py-2 font-mono">{ancRevTry}</td>
               <td className="py-2 font-mono">94000.00 TRY</td>
               <td className="py-2 font-mono">80000.00 TRY</td>
               <td className="py-2 text-emerald-400 font-semibold">+8.78%</td>
@@ -892,8 +909,8 @@ export const Exec01AMorningFlashScreen: FC = () => {
               name="occSensitivity"
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
             >
-              <option value="BUDGET">Base Budget Target (82.0% Occ)</option>
-              <option value="ACTUAL">Yesterday Actual Close (84.2% Occ)</option>
+              <option value="BUDGET">Base Budget Target</option>
+              <option value="ACTUAL">Yesterday Actual Close ({occupancyPct} Occ)</option>
               <option value="STRETCH">High Demand Stretch (+5.0% Occ)</option>
             </select>
           </div>

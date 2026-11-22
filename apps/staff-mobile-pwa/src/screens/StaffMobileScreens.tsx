@@ -492,9 +492,7 @@ export const MaidRoomTurnoverScreen: FC<MaidRoomTurnoverScreenProps> = ({
   const effectiveEarnedCredits =
     typeof liveStore.completedEffortCredits === 'number'
       ? liveStore.completedEffortCredits
-      : completedTurnoversCredits > 0
-        ? 14.5 + completedTurnoversCredits
-        : 14.5;
+      : completedTurnoversCredits;
 
   return (
     <div data-testid="ops-02-maid-turnover" class="maid-turnover-container">

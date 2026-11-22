@@ -171,7 +171,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
           voucherId: 'VOUCH-INV-504-TIMEOUT',
           voucherType: 'SALES_INVOICE',
           sellerVkn: '9990001111',
-          buyerVknOrTckn: '12345678901',
+          buyerVknOrTckn: '24681357994',
           totalAmount,
           taxBreakdown: [
             { vatRatePercent: 10, baseAmount, taxAmount },
@@ -209,7 +209,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
           voucherId: 'VOUCH-PRIOR-OCT-LOCKED',
           voucherType: 'GL_VOUCHER',
           sellerVkn: '9990001111',
-          buyerVknOrTckn: '12345678901',
+          buyerVknOrTckn: '24681357994',
           date: '2026-10-15',
           companyLockedUntilDate: '2026-10-31',
           simulatePeriodLocked: true,
@@ -360,6 +360,8 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
           input: {
             reservationId: 'RES-PHASE2-101',
             roomNumber: 'ROOM-101',
+            guestName: 'Kerem Demir',
+            tcknOrPassport: '24681357994',
           },
         },
       });
@@ -390,6 +392,8 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
           input: {
             reservationId: 'RES-PHASE2-101',
             roomNumber: 'ROOM-101',
+            guestName: 'Kerem Demir',
+            tcknOrPassport: '24681357994',
           },
         },
       });

@@ -27,13 +27,39 @@ import {
   type GuestOwnerSuperAppServer,
 } from '../index.js';
 import { mintSignedSessionToken } from '@panoptesh/kernel';
+import {
+  clearTestTenantOperationalStateAsync,
+  getSharedPostgresPoolDriver,
+  PostgresPoolSqlDriver,
+} from '@panoptesh/db';
+import {
+  startPciTokenizationVaultDaemon,
+  type PciTokenizationVaultDaemonHandle,
+} from '@panoptesh/pci-tokenization-vault';
+import {
+  startStationUsbBridgeDaemon,
+  type StationUsbBridgeDaemonHandle,
+} from '@panoptesh/station-usb-bridge';
 
 describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperApp Server', () => {
   let server: GuestOwnerSuperAppServer;
   let baseUrl: string;
+  let usbBridgeHandle: StationUsbBridgeDaemonHandle;
+  let pciVaultHandle: PciTokenizationVaultDaemonHandle;
 
   beforeAll(async () => {
-    server = createGuestOwnerSuperAppServer({ tenantId: 'test-tenant' });
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'test-tenant', 'guest-superapp');
+    [usbBridgeHandle, pciVaultHandle] = await Promise.all([
+      startStationUsbBridgeDaemon({ host: '127.0.0.1', port: 0 }),
+      startPciTokenizationVaultDaemon({ host: '127.0.0.1', port: 0 }),
+    ]);
+    server = createGuestOwnerSuperAppServer({
+      tenantId: 'test-tenant',
+      hardwareDaemons: {
+        usbBridgeUrl: usbBridgeHandle.url,
+        pciVaultUrl: pciVaultHandle.url,
+      },
+    });
     await new Promise<void>((resolvePromise) => {
       server.listen(0, '127.0.0.1', () => {
         const addr = server.address() as AddressInfo;
@@ -47,9 +73,11 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     await new Promise<void>((resolvePromise, reject) => {
       server.close((err) => (err ? reject(err) : resolvePromise()));
     });
+    await Promise.all([usbBridgeHandle.stop(), pciVaultHandle.stop()]);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'test-tenant', 'guest-superapp');
     resetLiveGuestOwnerSuperAppStore('test-tenant');
   });
 
@@ -139,13 +167,28 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   // 2. Interactive Workstation RPC Endpoints & Live HTML SSR Sync
   // ==========================================================================
 
-  it('6. POST /api/superapp/mobile-checkin registers check-in, issues BLE key, increments revision, and updates GET / HTML', async () => {
+  it('6. POST /api/superapp/mobile-checkin enforces KBS identity verification, issues hardware-encoded BLE key via station-usb-bridge, increments revision, and updates GET / HTML', async () => {
+    // Missing TCKN/passport for unverified stay must reject with 400 KBS_IDENTITY_VERIFICATION_REQUIRED
+    const unverifiedRes = await fetch(`${baseUrl}/api/superapp/mobile-checkin?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reservationId: 'RES-VIP-UNVERIFIED',
+        guestName: 'Anonymous Guest',
+        unitNumber: 'Villa Deluxe 108',
+      }),
+    });
+    expect(unverifiedRes.status).toBe(400);
+    const unverifiedJson = (await unverifiedRes.json()) as { ok: boolean; error: string };
+    expect(unverifiedJson.error).toBe('KBS_IDENTITY_VERIFICATION_REQUIRED');
+
     const postRes = await fetch(`${baseUrl}/api/superapp/mobile-checkin?tenantId=test-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         reservationId: 'RES-VIP-994',
         guestName: 'Av. Mehmet Ali Kaya',
+        tckn: '24681357994',
         unitNumber: 'Villa Deluxe 108',
       }),
     });
@@ -153,6 +196,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(postRes.status).toBe(200);
     const postJson = (await postRes.json()) as {
       ok: boolean;
+      encoderSource: string;
       checkIn: {
         reservationId: string;
         guestName: string;
@@ -164,11 +208,12 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     };
 
     expect(postJson.ok).toBe(true);
+    expect(postJson.encoderSource).toBe('STATION_USB_BRIDGE');
     expect(postJson.checkIn.reservationId).toBe('RES-VIP-994');
     expect(postJson.checkIn.guestName).toBe('Av. Mehmet Ali Kaya');
     expect(postJson.checkIn.unitNumber).toBe('Villa Deluxe 108');
     expect(postJson.checkIn.status).toBe('CHECKED_IN_BLE_ISSUED');
-    expect(postJson.checkIn.bleKeyTokenId).toMatch(/^BLE-KALE-/);
+    expect(postJson.checkIn.bleKeyTokenId).toMatch(/^KALE-DESFIRE-/);
     expect(postJson.revision).toBe(1);
 
     // Verify GET / HTML renders new check-in within data-testid="superapp-live-domain-records"
@@ -636,7 +681,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     });
     expect(bClear.status).toBe(200);
 
-    // 2. Express checkout validates payment, queues outbox, and issues deterministic UUID ETTN + dynamic eArchiveDocNo
+    // 2. Express checkout validates payment token, authorizes against PCI Vault, queues outbox, and issues deterministic UUID ETTN + dynamic eArchiveDocNo
     const badPay = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -644,7 +689,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     });
     expect(badPay.status).toBe(400);
 
-    const okCheckout = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
+    const missingTok = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -653,13 +698,42 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
         paymentMethod: 'SAVED_VCC_TOKEN',
       }),
     });
+    expect(missingTok.status).toBe(400);
+    expect(((await missingTok.json()) as { error: string }).error).toBe('INVALID_PAYMENT_TOKEN');
+
+    const tokRes = await fetch(`${pciVaultHandle.url}/api/pci/tokenize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        pan: '4111111111111111',
+        expiryMonth: 12,
+        expiryYear: 2028,
+        cvv: '123',
+        isVirtualCreditCard: false,
+      }),
+    });
+    expect(tokRes.status).toBe(200);
+    const { token: paymentToken } = (await tokRes.json()) as { token: string };
+
+    const okCheckout = await fetch(`${baseUrl}/api/superapp/express-checkout?tenantId=test-tenant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folioId: 'FOLIO-TEST-640',
+        reservationId: 'RES-TEST-640',
+        paymentMethod: 'SAVED_VCC_TOKEN',
+        paymentToken,
+      }),
+    });
     expect(okCheckout.status).toBe(200);
     const coJson = (await okCheckout.json()) as {
       ok: boolean;
       ettnUuid: string;
       eArchiveDocNo: string;
+      vposAuthCode: string;
       outboxQueued: boolean;
     };
+    expect(coJson.vposAuthCode).toBeTruthy();
     expect(coJson.ettnUuid).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
@@ -673,5 +747,133 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(ownerHtml).toContain('-30000.00 TRY');
     expect(ownerHtml).toContain('-20% GVK Art. 94 Stopaj (Code 041):');
     expect(ownerHtml).toContain('-14000.00 TRY');
+  });
+
+  it('15. SPOT 6A/6B persists check-ins, GiST thermal bookings, and express-checkout settlements in PostgreSQL across restart, denies settlement when PCI Vault is offline (402), and returns 503 when PostgreSQL is unreachable', async () => {
+    const durableTenant = 'spot6b-durable-tenant';
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), durableTenant);
+    resetLiveGuestOwnerSuperAppStore(durableTenant);
+
+    // 1. Offline USB bridge falls back safely to PENDING_FRONT_DESK_ENCODER (bleKeyTokenId: null) — never local SHA-256 BLE-KALE
+    const noHardwareServer = createGuestOwnerSuperAppServer({ tenantId: durableTenant });
+    await new Promise<void>((r) => noHardwareServer.listen(0, '127.0.0.1', () => r()));
+    const noHwUrl = `http://127.0.0.1:${(noHardwareServer.address() as AddressInfo).port}`;
+
+    try {
+      const pendingRes = await fetch(`${noHwUrl}/api/superapp/mobile-checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-PENDING-ENC-01',
+          guestName: 'Dr. Selin Demir',
+          tckn: '24681357994',
+          unitNumber: 'Suite 404',
+        }),
+      });
+      expect(pendingRes.status).toBe(200);
+      const pendingJson = (await pendingRes.json()) as {
+        encoderSource: string;
+        checkIn: { status: string; bleKeyTokenId: string | null };
+      };
+      expect(pendingJson.encoderSource).toBe('OFFLINE_PENDING_ENCODER');
+      expect(pendingJson.checkIn.status).toBe('PENDING_FRONT_DESK_ENCODER');
+      expect(pendingJson.checkIn.bleKeyTokenId).toBeNull();
+
+      // Missing/offline PCI Vault rejects express checkout with 402 and preserves folio balance
+      const declinedCheckout = await fetch(`${noHwUrl}/api/superapp/express-checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-PENDING-ENC-01',
+          paymentMethod: 'SAVED_VCC_TOKEN',
+          paymentToken: 'tok_pan_offline_vault_test_01',
+        }),
+      });
+      expect(declinedCheckout.status).toBe(402);
+      const declinedJson = (await declinedCheckout.json()) as { error: string; reason: string };
+      expect(declinedJson.error).toBe('PAYMENT_DECLINED');
+      expect(declinedJson.reason).toBe('PCI_VAULT_NOT_CONFIGURED');
+
+      // Book a thermal slot and confirm it persists into PostgreSQL GiST table
+      const bathRes = await fetch(`${noHwUrl}/api/superapp/book-thermal-bath`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bathSuiteId: 'SLOT-PG-PERSIST-01',
+          suiteName: 'Sultan Aile Banyosu #PG',
+          slotWindow: '15:00 - 16:30',
+          priceTry: '1200.00',
+        }),
+      });
+      expect(bathRes.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolvePromise, reject) =>
+        noHardwareServer.close((err) => (err ? reject(err) : resolvePromise())),
+      );
+    }
+
+    // 2. Clear RAM and verify new server hydrates state + enforces 409 GiST exclusion from PG
+    resetLiveGuestOwnerSuperAppStore(durableTenant);
+    const restartedServer = createGuestOwnerSuperAppServer({ tenantId: durableTenant });
+    await new Promise<void>((r) => restartedServer.listen(0, '127.0.0.1', () => r()));
+    const restartedUrl = `http://127.0.0.1:${(restartedServer.address() as AddressInfo).port}`;
+
+    try {
+      const liveAfterRestart = (await (
+        await fetch(`${restartedUrl}/api/superapp/live-state`)
+      ).json()) as {
+        mobileCheckIns: Array<{ reservationId: string }>;
+        folioBalanceTry: string;
+      };
+      expect(liveAfterRestart.mobileCheckIns.some((m) => m.reservationId === 'RES-PENDING-ENC-01')).toBe(true);
+      expect(liveAfterRestart.folioBalanceTry).toBe('5250.00');
+
+      const dupSlotAfterRestart = await fetch(`${restartedUrl}/api/superapp/book-thermal-bath`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bathSuiteId: 'SLOT-PG-PERSIST-01',
+          slotWindow: '15:00 - 16:30',
+          priceTry: '1200.00',
+        }),
+      });
+      expect(dupSlotAfterRestart.status).toBe(409);
+    } finally {
+      await new Promise<void>((resolvePromise, reject) =>
+        restartedServer.close((err) => (err ? reject(err) : resolvePromise())),
+      );
+      await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), durableTenant);
+    }
+
+    // 3. Dead PostgreSQL returns 503 POSTGRES_PERSISTENCE_UNAVAILABLE
+    const deadDriver = new PostgresPoolSqlDriver({
+      connectionString: 'postgres://postgres:postgres@127.0.0.1:59999/panoptesh_test',
+    });
+    const deadServer = createGuestOwnerSuperAppServer({
+      tenantId: 'spot6b-dead-pg',
+      pgDriver: deadDriver,
+    });
+    await new Promise<void>((r) => deadServer.listen(0, '127.0.0.1', () => r()));
+    const deadUrl = `http://127.0.0.1:${(deadServer.address() as AddressInfo).port}`;
+
+    try {
+      const deadRes = await fetch(`${deadUrl}/api/superapp/mobile-checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationId: 'RES-DEAD-PG-01',
+          guestName: 'Test Guest',
+          tckn: '24681357994',
+          unitNumber: 'Suite 404',
+        }),
+      });
+      expect(deadRes.status).toBe(503);
+      expect(((await deadRes.json()) as { error: string }).error).toBe('POSTGRES_PERSISTENCE_UNAVAILABLE');
+    } finally {
+      await new Promise<void>((resolvePromise, reject) =>
+        deadServer.close((err) => (err ? reject(err) : resolvePromise())),
+      );
+      await deadDriver.close().catch(() => {});
+    }
   });
 });

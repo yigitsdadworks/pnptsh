@@ -311,7 +311,7 @@ export interface GeothermalTelemetry {
   readonly domesticHotWaterLoopTemp: string;
   readonly autoFlushActive: boolean;
   readonly targetDisinfectionTemp: string;
-  readonly systemStatus: 'HEALTHY' | 'ALERT_AUTO_FLUSH' | 'CALIBRATING';
+  readonly systemStatus: 'HEALTHY' | 'ALERT_AUTO_FLUSH' | 'CALIBRATING' | 'TELEMETRY_OFFLINE';
 }
 
 export interface CmmsAndUtilityPlantScreenProps {
@@ -401,13 +401,13 @@ export const DEFAULT_HAKEDIS_LIST: readonly SubcontractorHakedis[] = [
   },
 ];
 
-export const DEFAULT_GEOTHERMAL_TELEMETRY: GeothermalTelemetry = {
-  primarySupplyTemp: '78.4°C',
-  exchangerDeltaT: '28.2°C',
-  domesticHotWaterLoopTemp: '48.6°C',
-  autoFlushActive: true,
+export const OFFLINE_GEOTHERMAL_TELEMETRY: GeothermalTelemetry = {
+  primarySupplyTemp: 'TELEMETRY_OFFLINE',
+  exchangerDeltaT: 'TELEMETRY_OFFLINE',
+  domesticHotWaterLoopTemp: 'TELEMETRY_OFFLINE',
+  autoFlushActive: false,
   targetDisinfectionTemp: '65.0°C',
-  systemStatus: 'ALERT_AUTO_FLUSH',
+  systemStatus: 'TELEMETRY_OFFLINE',
 };
 
 export const DEFAULT_LOCKED_ROOMS: readonly string[] = ['Unit 402', 'Unit 308'];
@@ -475,7 +475,25 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
   });
   const workOrders = mergedWorkOrders;
   const hakedisList = props.hakedisList ?? DEFAULT_HAKEDIS_LIST;
-  const telemetry = props.telemetry ?? DEFAULT_GEOTHERMAL_TELEMETRY;
+  const liveTelemetryRaw = (
+    rawLive['geothermalTelemetry'] && typeof rawLive['geothermalTelemetry'] === 'object'
+      ? (rawLive['geothermalTelemetry'] as Partial<GeothermalTelemetry>)
+      : null
+  );
+  const telemetry: GeothermalTelemetry =
+    props.telemetry ??
+    (liveTelemetryRaw
+      ? {
+          primarySupplyTemp: String(liveTelemetryRaw.primarySupplyTemp ?? 'TELEMETRY_OFFLINE'),
+          exchangerDeltaT: String(liveTelemetryRaw.exchangerDeltaT ?? 'TELEMETRY_OFFLINE'),
+          domesticHotWaterLoopTemp: String(
+            liveTelemetryRaw.domesticHotWaterLoopTemp ?? 'TELEMETRY_OFFLINE',
+          ),
+          autoFlushActive: Boolean(liveTelemetryRaw.autoFlushActive),
+          targetDisinfectionTemp: String(liveTelemetryRaw.targetDisinfectionTemp ?? '65.0°C'),
+          systemStatus: liveTelemetryRaw.systemStatus ?? 'HEALTHY',
+        }
+      : OFFLINE_GEOTHERMAL_TELEMETRY);
   const isRoomLocked = props.isRoomLocked ?? true;
   const lockedUnits = props.lockedRoomUnits ?? DEFAULT_LOCKED_ROOMS;
 
@@ -538,7 +556,11 @@ export const CmmsAndUtilityPlantScreen: FC<CmmsAndUtilityPlantScreenProps> = (pr
               <div className="font-bold text-base flex items-center gap-2">
                 <span>ENG-05: Geothermal Heat-Exchanger &amp; Legionella Telemetry</span>
                 <span className="bg-rose-900 border border-rose-600 text-rose-100 text-[11px] font-mono px-2 py-0.5 rounded uppercase">
-                  {telemetry.autoFlushActive ? 'AUTO-FLUSH ACTIVE (< 50°C)' : 'LOOP NORMAL'}
+                  {telemetry.systemStatus === 'TELEMETRY_OFFLINE'
+                    ? 'TELEMETRY_OFFLINE (NO BMS RELAY)'
+                    : telemetry.autoFlushActive
+                      ? 'AUTO-FLUSH ACTIVE (< 50°C)'
+                      : 'LOOP NORMAL'}
                 </span>
               </div>
               <div className="text-xs text-rose-300 font-mono mt-1">
@@ -2253,12 +2275,23 @@ export class CmmsAndUtilityController {
     return this.autoFlushActive;
   }
 
-  triggerAutoFlush(): { status: string; loopTemp: string; targetTemp: string; timestamp: string } {
-    this.autoFlushActive = true;
+  triggerAutoFlush(): {
+    status: string;
+    loopTemp: string;
+    targetTemp: string;
+    hardwareRelayDispatched: boolean;
+    timestamp: string;
+  } {
+    const hasRelayEndpoint = Boolean(
+      process.env['PANOPTESH_HARDWARE_DAEMON_URL']?.trim() ||
+        process.env['PANOPTESH_MODBUS_BMS_URL']?.trim(),
+    );
+    this.autoFlushActive = hasRelayEndpoint;
     return {
-      status: 'AUTO_FLUSH_TRIGGERED',
-      loopTemp: '48.6°C',
+      status: hasRelayEndpoint ? 'AUTO_FLUSH_TRIGGERED' : 'TELEMETRY_OFFLINE_RELAY_UNCONFIGURED',
+      loopTemp: hasRelayEndpoint ? '48.6°C' : 'TELEMETRY_OFFLINE',
       targetTemp: '65.0°C',
+      hardwareRelayDispatched: hasRelayEndpoint,
       timestamp: new Date().toISOString(),
     };
   }

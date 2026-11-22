@@ -16,7 +16,7 @@ import {
   TwoTierPolicyGovernanceScreen,
   DEFAULT_WORK_ORDERS,
   DEFAULT_HAKEDIS_LIST,
-  DEFAULT_GEOTHERMAL_TELEMETRY,
+  OFFLINE_GEOTHERMAL_TELEMETRY,
   DEFAULT_LINEN_BATCHES,
   DEFAULT_PAR_LEVELS,
   DEFAULT_DEMIRBAS_AUDITS,
@@ -42,7 +42,20 @@ describe('Wave 11: CMMS Engineering, Laundry, Security & Policy Governance Scree
   // ==========================================================================
   describe('ENG-01..08 CmmsAndUtilityPlantScreen', () => {
     it('renders CMMS work order board, bidirectional OOO room-lock interlock, and legionella telemetry', () => {
-      const tree = <CmmsAndUtilityPlantScreen />;
+      const offlineTree = <CmmsAndUtilityPlantScreen />;
+      const offlineHtml = renderToHtml(offlineTree);
+      expect(offlineHtml).toContain('TELEMETRY_OFFLINE');
+      expect(OFFLINE_GEOTHERMAL_TELEMETRY.systemStatus).toBe('TELEMETRY_OFFLINE');
+
+      const liveTelemetry = {
+        primarySupplyTemp: '78.4°C',
+        exchangerDeltaT: '28.2°C',
+        domesticHotWaterLoopTemp: '48.6°C',
+        autoFlushActive: true,
+        targetDisinfectionTemp: '65.0°C',
+        systemStatus: 'ALERT_AUTO_FLUSH' as const,
+      };
+      const tree = <CmmsAndUtilityPlantScreen telemetry={liveTelemetry} />;
       const html = renderToHtml(tree);
 
       expect(html).toContain('data-testid="eng-01-cmms-board"');
@@ -63,7 +76,7 @@ describe('Wave 11: CMMS Engineering, Laundry, Security & Policy Governance Scree
       expect(getTextContent(legionellaPill)).toContain('ENG-05: Geothermal Heat-Exchanger & Legionella Telemetry');
       expect(getTextContent(legionellaPill)).toContain('48.6°C');
       expect(getTextContent(legionellaPill)).toContain('AUTO-FLUSH ACTIVE (< 50°C)');
-      expect(DEFAULT_GEOTHERMAL_TELEMETRY.targetDisinfectionTemp).toBe('65.0°C');
+      expect(liveTelemetry.targetDisinfectionTemp).toBe('65.0°C');
     });
 
     it('renders all work orders with priorities, assigned technicians, and statuses', () => {
@@ -132,11 +145,11 @@ describe('Wave 11: CMMS Engineering, Laundry, Security & Policy Governance Scree
       expect(controller.isRoomLockEngaged()).toBe(false);
       expect(controller.toggleRoomLock()).toBe(true);
 
-      expect(controller.isAutoFlushActive()).toBe(true);
       const flushResult = controller.triggerAutoFlush();
-      expect(flushResult.status).toBe('AUTO_FLUSH_TRIGGERED');
-      expect(flushResult.loopTemp).toBe('48.6°C');
+      expect(flushResult.status).toBe('TELEMETRY_OFFLINE_RELAY_UNCONFIGURED');
+      expect(flushResult.loopTemp).toBe('TELEMETRY_OFFLINE');
       expect(flushResult.targetTemp).toBe('65.0°C');
+      expect(flushResult.hardwareRelayDispatched).toBe(false);
 
       const initialWos = controller.getWorkOrders();
       expect(initialWos.length).toBe(DEFAULT_WORK_ORDERS.length);

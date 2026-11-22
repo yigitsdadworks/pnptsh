@@ -415,7 +415,7 @@ describe('Depts 09 to 12 Complete Screen Suite (31 Canonical Screens)', () => {
       const vnode = <Spa03PhysioHydroExecutionScreen />;
       const html = renderToHtml(vnode);
       expect(html).toContain('data-testid="screen-SPA-03"');
-      expect(html).toContain('Hans Gruber (1402)');
+      expect(html).toContain('Lukas Weber (1402)');
       expect(html).toContain('Peloid Mud 42°C + TENS L4-L5');
       expect(html).toContain('BP 122/80 | HR 72');
     });

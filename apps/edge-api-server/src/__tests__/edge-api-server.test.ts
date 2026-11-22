@@ -937,34 +937,85 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       expect(waterfall.step5NetAccommodationBase).toBe('7200.00 TRY');
     });
 
-    it('executes frontDeskCheckIn handlers returning Kale keycard and dual KBS XML payloads', async () => {
-      const checkInReq: EdgeRpcRequest = {
-        router: 'frontDeskCheckIn',
-        procedure: 'executeFrontDeskCheckIn',
-        callType: 'MUTATION',
-        idempotencyKey: `idem-fo-checkin-${Date.now()}`,
-        actor: authorizedGmActor,
-        permissionKey: 'FO_CHECKIN_EXECUTE',
-        scopeContext: { vknId: 'VKN-HOTEL-01' },
-        input: {
-          reservationId: 'RES-KBS-771',
-          roomNumber: 'ROOM-201',
-          jurisdiction: 'JANDARMA',
-          facilityCode: '14008921',
-          tcknOrPassport: '12345678901',
-        },
-      };
-      const checkInRes = await executeEdgeRpcCall(checkInReq, { idempotencyStore, auditLedger });
-      expect(checkInRes.success).toBe(true);
-      const data = checkInRes.data as Record<string, unknown>;
-      expect(data.occupancyStatus).toBe('OCCUPIED');
-      expect(data.keycardEncoded).toBe(true);
-      const domainResult = data.domainResult as Record<string, unknown>;
-      const keycard = domainResult.keycardPayload as Record<string, unknown>;
-      expect(keycard.encodingStatus).toBe('ENCODED_SUCCESS');
-      const kbs = domainResult.kbsSubmission as Record<string, unknown>;
-      expect(kbs.xmlPayload).toContain('<TesisKodu>14008921</TesisKodu>');
-      expect(kbs.xmlPayload).toContain('<Adi>ALI</Adi>');
+    it('executes frontDeskCheckIn handlers returning Kale keycard via USB bridge and dual KBS XML payloads', async () => {
+      const http = await import('node:http');
+      const usbServer = http.createServer((req, res) => {
+        if (req.method === 'POST' && req.url === '/api/usb/kale-encode') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              success: true,
+              cardUid: 'DESFIRE-EV3-LIVE-9901',
+              keySequenceCounter: 2,
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((resolve) => usbServer.listen(0, '127.0.0.1', resolve));
+      const usbAddr = usbServer.address() as import('node:net').AddressInfo;
+      const usbBridgeUrl = `http://127.0.0.1:${usbAddr.port}`;
+
+      try {
+        const checkInReq: EdgeRpcRequest = {
+          router: 'frontDeskCheckIn',
+          procedure: 'executeFrontDeskCheckIn',
+          callType: 'MUTATION',
+          idempotencyKey: `idem-fo-checkin-${Date.now()}`,
+          actor: authorizedGmActor,
+          permissionKey: 'FO_CHECKIN_EXECUTE',
+          scopeContext: { vknId: 'VKN-HOTEL-01' },
+          input: {
+            reservationId: 'RES-KBS-771',
+            roomNumber: 'ROOM-201',
+            guestName: 'Kerem Demir',
+            jurisdiction: 'JANDARMA',
+            facilityCode: '14008921',
+            tcknOrPassport: '24681357994',
+            usbBridgeUrl,
+          },
+        };
+        const checkInRes = await executeEdgeRpcCall(checkInReq, { idempotencyStore, auditLedger });
+        expect(checkInRes.success).toBe(true);
+        const data = checkInRes.data as Record<string, unknown>;
+        expect(data.occupancyStatus).toBe('OCCUPIED');
+        expect(data.keycardEncoded).toBe(true);
+        const domainResult = data.domainResult as Record<string, unknown>;
+        const keycard = domainResult.keycardPayload as Record<string, unknown>;
+        expect(keycard.encodingStatus).toBe('ENCODED_SUCCESS');
+        expect(keycard.cardUid).toBe('DESFIRE-EV3-LIVE-9901');
+        const kbs = domainResult.kbsSubmission as Record<string, unknown>;
+        expect(kbs.xmlPayload).toContain('<TesisKodu>14008921</TesisKodu>');
+        expect(kbs.xmlPayload).toContain('<Adi>KEREM</Adi>');
+
+        // When USB encoder bridge is unconfigured/offline, returns PENDING_USB_ENCODER (503) instead of fabricating KALE_*
+        const offlineRes = await executeEdgeRpcCall(
+          {
+            ...checkInReq,
+            idempotencyKey: `idem-fo-checkin-offline-${Date.now()}`,
+            input: {
+              reservationId: 'RES-KBS-772',
+              roomNumber: 'ROOM-202',
+              guestName: 'Selin Demir',
+              jurisdiction: 'EGM_POLIS',
+              facilityCode: '14008921',
+              tcknOrPassport: '37412895436',
+            },
+          },
+          { idempotencyStore, auditLedger },
+        );
+        const offlineData = offlineRes.data as Record<string, unknown>;
+        expect(offlineData.keycardEncoded).toBe(false);
+        const offlineKc = (offlineData.domainResult as Record<string, unknown>)
+          .keycardPayload as Record<string, unknown>;
+        expect(offlineKc.encodingStatus).toBe('PENDING_USB_ENCODER');
+        expect(offlineKc.encoderHttpStatus).toBe(503);
+        expect(offlineKc.cardUid).toBeNull();
+      } finally {
+        await new Promise<void>((resolve) => usbServer.close(() => resolve()));
+      }
     });
 
     it('executes folioBilling handlers returning multi-window balances and 8-step hospitality waterfall', async () => {

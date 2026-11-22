@@ -1,10 +1,14 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import http from 'node:http';
 import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
 } from '@panoptesh/edge-api-server';
+import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
+import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
+import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
 import type { CrossAppJournalEntry } from '../portal-server.js';
 // @ts-expect-error — Root ESM .mjs cluster launcher script outside package rootDir
 import { startPanopteshAlphaCluster as rawStartPanopteshAlphaCluster, stopPanopteshAlphaCluster as rawStopPanopteshAlphaCluster } from '../../../../scripts/start-alpha-cluster.mjs';
@@ -58,12 +62,24 @@ interface BridgeEventsResponse {
 describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <-> :4102 <-> :4103', () => {
   let activeCluster: StartedAlphaCluster | null = null;
 
+  beforeEach(async () => {
+    resetAllLiveRouterState();
+    resetLivePosKdsStore('default-tenant');
+    resetLiveStaffMobileStore('default-tenant');
+    resetLiveGuestOwnerSuperAppStore('default-tenant');
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
+  });
+
   afterEach(async () => {
     if (activeCluster) {
       await stopPanopteshAlphaCluster(activeCluster);
       activeCluster = null;
     }
     resetAllLiveRouterState();
+    resetLivePosKdsStore('default-tenant');
+    resetLiveStaffMobileStore('default-tenant');
+    resetLiveGuestOwnerSuperAppStore('default-tenant');
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
   });
 
   it('1. Initial Cluster Seed Bridge: verifies GET /api/bridge/events on Portal already contains bridged events from pos-kds-terminal, staff-mobile-pwa, and guest-owner-superapp emitted during cluster startup seeding', async () => {
@@ -315,6 +331,7 @@ describe('Wave 42 (Plan 17): Cross-App Real-Time Bridge Across :4100 <-> :4101 <
         body: JSON.stringify({
           reservationId: 'RES-NRV-ARRIVAL-01',
           guestName: 'Prof. Dr. İrem Çelik',
+          tckn: '24681357994',
           unitNumber: 'Thermal Suite 402',
         }),
       },

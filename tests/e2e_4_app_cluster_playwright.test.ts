@@ -17,7 +17,14 @@ import path from 'node:path';
 import os from 'node:os';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { StaffIamAuthenticator } from '@panoptesh/kernel';
-import { LivePostgresWriteThroughAdapter } from '@panoptesh/db';
+import {
+  LivePostgresWriteThroughAdapter,
+  clearTestTenantOperationalStateAsync,
+  getSharedPostgresPoolDriver,
+} from '@panoptesh/db';
+import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
+import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
+import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
 import {
   resetAllLiveRouterState,
   resetSynchronizer,
@@ -48,6 +55,11 @@ interface StartedAlphaCluster {
     readonly guestSuperApp: http.Server;
   };
   readonly seedSummary: Record<string, unknown>;
+  readonly hardwareDaemons?: {
+    readonly pciTokenizationVault?: {
+      readonly url: string | null;
+    };
+  };
   stop(): Promise<void>;
   close(): Promise<void>;
 }
@@ -100,9 +112,13 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
 
   beforeAll(async () => {
     resetAllLiveRouterState();
+    resetLivePosKdsStore('default-tenant');
+    resetLiveStaffMobileStore('default-tenant');
+    resetLiveGuestOwnerSuperAppStore('default-tenant');
     const pgBootstrap = new LivePostgresWriteThroughAdapter();
     await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('default-tenant');
     await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('TENANT_NARVEN_01');
+    await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
 
     // 1. Resolve centralized Chromium executable
     resolvedChromiumPath = resolveCentralChromiumExecutable();
@@ -276,6 +292,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
         body: JSON.stringify({
           reservationId: 'RES-NRV-ARRIVAL-01',
           guestName: 'Prof. Dr. İrem Çelik',
+          tckn: '24681357994',
           unitNumber: 'Thermal Suite 402',
         }),
       });
@@ -1708,8 +1725,24 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     expect(staffPmResult.body.ok).toBe(true);
     expect(staffPmResult.body.demirbasVerified).toBe(true);
 
+    const pciVaultUrl = cluster.hardwareDaemons?.pciTokenizationVault?.url;
+    expect(pciVaultUrl).toBeTruthy();
+    const tokenizeRes = await fetch(`${pciVaultUrl}/api/pci/tokenize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        pan: '4111111111111111',
+        expiryMonth: 12,
+        expiryYear: 2028,
+        cvv: '123',
+        isVirtualCreditCard: false,
+      }),
+    });
+    expect(tokenizeRes.status).toBe(200);
+    const { token: expressCheckoutPaymentToken } = (await tokenizeRes.json()) as { token: string };
+
     await pageGuestSuperApp.goto(`${superAppUrl}/`, { waitUntil: 'domcontentloaded' });
-    const superAppCheckoutResult = await pageGuestSuperApp.evaluate(async () => {
+    const superAppCheckoutResult = await pageGuestSuperApp.evaluate(async (paymentToken) => {
       const res = await fetch('/api/superapp/express-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1718,6 +1751,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
           roomNumber: 'Thermal Suite 402',
           guestName: 'Prof. Dr. İrem Çelik',
           paymentMethod: 'SAVED_VCC_TOKEN',
+          paymentToken,
           requestEArsivInvoice: true,
         }),
       });
@@ -1729,7 +1763,7 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
           data?: { remainingFolioBalanceTry?: string };
         },
       };
-    });
+    }, expressCheckoutPaymentToken);
     expect(superAppCheckoutResult.status).toBe(200);
     expect(superAppCheckoutResult.body.ok).toBe(true);
     const remainingBalance =

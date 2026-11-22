@@ -156,6 +156,8 @@ describe('Wave 21B: 31-Router Stateful Synchronizer & Live Mutation Binding', ()
     const checkInRes = await callRpc('frontDeskCheckIn', 'executeFrontDeskCheckIn', 'MUTATION', {
       reservationId: createdResId,
       roomNumber: 'ROOM-101',
+      guestName: 'Deniz Arslan',
+      tcknOrPassport: '37412895436',
       jurisdiction: 'JANDARMA',
       facilityCode: '14008921',
     });
@@ -318,7 +320,14 @@ describe('Wave 21B: 31-Router Stateful Synchronizer & Live Mutation Binding', ()
         rKey,
         mutationProc[0],
         'MUTATION',
-        { testRipple: true, router: rKey, procedure: mutationProc[0] },
+        {
+          testRipple: true,
+          router: rKey,
+          procedure: mutationProc[0],
+          ...(rKey === 'frontDeskCheckIn'
+            ? { guestName: 'Test Ripple Guest', tcknOrPassport: '24681357994' }
+            : {}),
+        },
       );
 
       expect(mutRes.liveStateRevision, `${rKey}.${mutationProc[0]} must increment liveStateRevision`).toBe(expectedRevision);

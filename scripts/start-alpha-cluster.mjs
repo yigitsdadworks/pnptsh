@@ -219,7 +219,11 @@ export async function startPanopteshAlphaCluster(options = {}) {
 
   const posKdsServer = createPosKdsTerminalServer({ tenantId, portalBridgeUrl });
   const staffPwaServer = createStaffMobilePwaServer({ tenantId, portalBridgeUrl });
-  const guestSuperAppServer = createGuestOwnerSuperAppServer({ tenantId, portalBridgeUrl });
+  const guestSuperAppServer = createGuestOwnerSuperAppServer({
+    tenantId,
+    portalBridgeUrl,
+    hardwareDaemons: daemonUrlConfig,
+  });
 
   const [posKdsPort, staffPwaPort, guestSuperAppPort] = await Promise.all([
     listenServer(posKdsServer, targetPorts.posKds, host),
@@ -339,6 +343,7 @@ export async function startPanopteshAlphaCluster(options = {}) {
       body: JSON.stringify({
         reservationId: 'RES-NRV-ARRIVAL-01',
         guestName: 'Prof. Dr. İrem Çelik',
+        tckn: '24681357994',
         unitNumber: 'Thermal Suite 402',
       }),
     });

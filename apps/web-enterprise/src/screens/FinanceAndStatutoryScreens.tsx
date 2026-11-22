@@ -1,9 +1,32 @@
 import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
 import { REPORT_CATALOGUE, type ReportFamilyDefinition } from '@panoptesh/contracts';
+import { Money, toDecimal } from '@panoptesh/kernel';
+import { executeCanonicalReportFamily, type LiveResortReportDataSource } from '@panoptesh/domain';
 import {
   getRouterStateSynchronizer,
   getDefaultStatefulResortDb,
 } from '@panoptesh/edge-api-server';
+
+function parseFormattedTryMoney(raw: unknown): Money {
+  if (raw instanceof Money) return raw;
+  const cleaned = String(raw ?? '0')
+    .replace(/,/g, '')
+    .replace(/\s*TRY/i, '')
+    .trim();
+  const safe = /^-?\d+(?:\.\d+)?$/.test(cleaned) ? cleaned : '0';
+  try {
+    return Money.from(toDecimal(safe), 'TRY');
+  } catch {
+    return Money.zero('TRY');
+  }
+}
+
+function formatTryCurrency(m: Money): string {
+  const raw = m.amount.toFixed(2);
+  const [intPart = '0', decPart = '00'] = raw.split('.');
+  const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${withCommas}.${decPart} TRY`;
+}
 
 export { Fragment, type VNode };
 
@@ -183,12 +206,17 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
     // Edge fallback
   }
 
-  const entities = props.entities ?? DEFAULT_MULTI_VKN_ENTITIES;
-  const eliminations = props.eliminations ?? DEFAULT_INTERCOMPANY_ELIMINATIONS;
-  const baseGibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
-  const activeVkn = props.selectedVkn ?? '6290541234';
-
   const rawLive = (props.liveState && typeof props.liveState === 'object' ? props.liveState : {}) as Record<string, unknown>;
+  const entities: readonly MultiVknEntityLedger[] =
+    props.entities ??
+    (Array.isArray(rawLive['entities']) ? (rawLive['entities'] as readonly MultiVknEntityLedger[]) : []);
+  const eliminations: readonly IntercompanyEliminationEntry[] =
+    props.eliminations ??
+    (Array.isArray(rawLive['eliminations'])
+      ? (rawLive['eliminations'] as readonly IntercompanyEliminationEntry[])
+      : []);
+  const baseGibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
+  const activeVkn = props.selectedVkn ?? entities[0]?.vkn ?? '6290541234';
   const liveRevision = String(rawLive['revision'] ?? rawLive['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1);
   const businessDate = String(rawLive['businessDate'] ?? synchronizer?.state?.businessDate ?? '2026-11-12');
   void resortDb;
@@ -289,49 +317,76 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
         </div>
 
         {/* Executive KPI Summary Ribbon (FIN-01 / FIN-03) */}
-        <div
-          data-testid="fin-01-kpi-summary-strip"
-          className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
-        >
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Consolidated Multi-VKN Revenue
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">249,800,000.00 TRY</div>
-            <span className="text-[11px] font-mono text-slate-400">
-              {entities.length} Active Group VKN Ledgers
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Inter-Company 136/336 Zero-Balance Proof
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">0.00 TRY Variance</div>
-            <span className="text-[11px] font-mono text-slate-400">
-              {eliminations.length} / {eliminations.length} Pairs Balanced
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              GİB UBL-TR 1.2.1 Queue Health
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">
-              {gibDocs.length} Envelopes Staged
+        {(() => {
+          let totalRevMoney = Money.zero('TRY');
+          let totalEquityMoney = Money.zero('TRY');
+          for (const ent of entities) {
+            totalRevMoney = totalRevMoney.add(parseFormattedTryMoney(ent.revenueFormatted));
+            totalEquityMoney = totalEquityMoney.add(parseFormattedTryMoney(ent.equityFormatted));
+          }
+          if (entities.length === 0 && synchronizer?.state?.liveFolios instanceof Map) {
+            for (const f of synchronizer.state.liveFolios.values()) {
+              if (f?.totalBalanceMoney instanceof Money) {
+                totalRevMoney = totalRevMoney.add(f.totalBalanceMoney);
+              }
+            }
+          }
+          let totalElimVarMoney = Money.zero('TRY');
+          for (const el of eliminations) {
+            totalElimVarMoney = totalElimVarMoney.add(parseFormattedTryMoney(el.varianceFormatted));
+          }
+          return (
+            <div
+              data-testid="fin-01-kpi-summary-strip"
+              className="kpi-summary-strip grid grid-cols-4 gap-3 my-4"
+            >
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  Consolidated Multi-VKN Revenue
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {formatTryCurrency(totalRevMoney)}
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {entities.length} Active Group VKN Ledgers
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  Inter-Company 136/336 Zero-Balance Proof
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {totalElimVarMoney.amount.toFixed(2)} TRY Variance
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {eliminations.length} / {eliminations.length} Pairs Balanced
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  GİB UBL-TR 1.2.1 Queue Health
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {gibDocs.length} Envelopes Staged
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  e-Fatura / e-Arşiv / e-İrsaliye UUIDv4
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-700 rounded p-3">
+                <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
+                  Consolidated Group Equity
+                </span>
+                <div className="text-slate-100 text-lg font-bold font-mono mt-1">
+                  {formatTryCurrency(totalEquityMoney)}
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Selected VKN: {activeVkn}
+                </span>
+              </div>
             </div>
-            <span className="text-[11px] font-mono text-slate-400">
-              e-Fatura / e-Arşiv / e-İrsaliye UUIDv4
-            </span>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded p-3">
-            <span className="text-slate-400 text-xs uppercase tracking-wider font-mono block">
-              Consolidated Group Equity
-            </span>
-            <div className="text-slate-100 text-lg font-bold font-mono mt-1">403,150,000.00 TRY</div>
-            <span className="text-[11px] font-mono text-slate-400">
-              Selected VKN: {activeVkn}
-            </span>
-          </div>
-        </div>
+          );
+        })()}
       </header>
 
       {/* Multi-VKN Entities Grid */}
@@ -1384,60 +1439,143 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
               </div>
             </div>
 
-            {/* Synthetic Data Table Preview */}
-            <div className="data-preview-section">
-              <h3 className="text-xs font-bold uppercase text-slate-400 mb-2">
-                Live Data Preview: {activeView}
-              </h3>
-              <div className="overflow-x-auto rounded border border-slate-800">
-                <table className="w-full text-left text-xs font-mono bg-slate-950">
-                  <thead className="bg-slate-800 text-slate-300 border-b border-slate-700">
-                    <tr>
-                      <th className="p-2.5">Dimension / Metric</th>
-                      <th className="p-2.5 text-right">Actual Today</th>
-                      <th className="p-2.5 text-right">MTD Actual</th>
-                      <th className="p-2.5 text-right">Budget</th>
-                      <th className="p-2.5 text-right">STLY</th>
-                      <th className="p-2.5 text-center">Variance %</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800 text-slate-300">
-                    <tr className="hover:bg-slate-900">
-                      <td className="p-2.5 font-sans font-semibold text-white">Occupancy (Occ %)</td>
-                      <td className="p-2.5 text-right text-slate-100">84.2%</td>
-                      <td className="p-2.5 text-right">81.6%</td>
-                      <td className="p-2.5 text-right text-slate-400">78.0%</td>
-                      <td className="p-2.5 text-right text-slate-400">76.5%</td>
-                      <td className="p-2.5 text-center text-emerald-300 font-bold">+6.2%</td>
-                    </tr>
-                    <tr className="hover:bg-slate-900">
-                      <td className="p-2.5 font-sans font-semibold text-white">Average Daily Rate (ADR)</td>
-                      <td className="p-2.5 text-right text-slate-100">5,420.00 TRY</td>
-                      <td className="p-2.5 text-right">5,280.00 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">4,950.00 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">4,120.00 TRY</td>
-                      <td className="p-2.5 text-center text-emerald-300 font-bold">+9.5%</td>
-                    </tr>
-                    <tr className="hover:bg-slate-900">
-                      <td className="p-2.5 font-sans font-semibold text-white">RevPAR</td>
-                      <td className="p-2.5 text-right text-slate-100">4,563.64 TRY</td>
-                      <td className="p-2.5 text-right">4,308.48 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">3,861.00 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">3,151.80 TRY</td>
-                      <td className="p-2.5 text-center text-emerald-300 font-bold">+18.2%</td>
-                    </tr>
-                    <tr className="hover:bg-slate-900">
-                      <td className="p-2.5 font-sans font-semibold text-white">Total F&B Revenue</td>
-                      <td className="p-2.5 text-right text-slate-100">384,200.00 TRY</td>
-                      <td className="p-2.5 text-right">3,980,100.00 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">3,600,000.00 TRY</td>
-                      <td className="p-2.5 text-right text-slate-400">2,950,000.00 TRY</td>
-                      <td className="p-2.5 text-center text-emerald-300 font-bold">+10.5%</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            {/* Live Engine Data Table Preview */}
+            {(() => {
+              const liveSrcObj = (
+                props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
+              ) as Record<string, unknown>;
+              const syncFolios = synchronizer?.state?.liveFolios;
+              let sumFolioMoney = Money.zero('TRY');
+              if (syncFolios instanceof Map) {
+                for (const f of syncFolios.values()) {
+                  if (f?.totalBalanceMoney instanceof Money) {
+                    sumFolioMoney = sumFolioMoney.add(f.totalBalanceMoney);
+                  }
+                }
+              }
+              const explicitReportLive = (
+                liveSrcObj['reportDataSource'] && typeof liveSrcObj['reportDataSource'] === 'object'
+                  ? liveSrcObj['reportDataSource']
+                  : null
+              ) as Partial<LiveResortReportDataSource> | null;
+              const liveReportSource: LiveResortReportDataSource = {
+                physicalRoomsCount: Number(
+                  explicitReportLive?.physicalRoomsCount ?? liveSrcObj['physicalRoomsCount'] ?? 0,
+                ),
+                oooRoomsCount: Number(
+                  explicitReportLive?.oooRoomsCount ?? liveSrcObj['oooRoomsCount'] ?? 0,
+                ),
+                oosRoomsCount: Number(
+                  explicitReportLive?.oosRoomsCount ?? liveSrcObj['oosRoomsCount'] ?? 0,
+                ),
+                soldRoomNights: Number(
+                  explicitReportLive?.soldRoomNights ?? liveSrcObj['soldRoomNights'] ?? 0,
+                ),
+                netRoomRevenueTry:
+                  explicitReportLive?.netRoomRevenueTry ??
+                  (typeof liveSrcObj['netRoomRevenueTry'] === 'string'
+                    ? liveSrcObj['netRoomRevenueTry']
+                    : sumFolioMoney.amount.toFixed(2)),
+                totalNetRevenueTry:
+                  explicitReportLive?.totalNetRevenueTry ??
+                  (typeof liveSrcObj['totalNetRevenueTry'] === 'string'
+                    ? liveSrcObj['totalNetRevenueTry']
+                    : sumFolioMoney.amount.toFixed(2)),
+                departmentalProfitTry:
+                  explicitReportLive?.departmentalProfitTry ??
+                  (typeof liveSrcObj['departmentalProfitTry'] === 'string'
+                    ? liveSrcObj['departmentalProfitTry']
+                    : '0.00'),
+                undistributedOperatingExpensesTry:
+                  explicitReportLive?.undistributedOperatingExpensesTry ??
+                  (typeof liveSrcObj['undistributedOperatingExpensesTry'] === 'string'
+                    ? liveSrcObj['undistributedOperatingExpensesTry']
+                    : '0.00'),
+                totalFolioDebitTry:
+                  explicitReportLive?.totalFolioDebitTry ??
+                  (typeof liveSrcObj['totalFolioDebitTry'] === 'string'
+                    ? liveSrcObj['totalFolioDebitTry']
+                    : sumFolioMoney.amount.toFixed(2)),
+                totalFolioCreditTry:
+                  explicitReportLive?.totalFolioCreditTry ??
+                  (typeof liveSrcObj['totalFolioCreditTry'] === 'string'
+                    ? liveSrcObj['totalFolioCreditTry']
+                    : sumFolioMoney.amount.toFixed(2)),
+                electricityKwh: Number(
+                  explicitReportLive?.electricityKwh ?? liveSrcObj['electricityKwh'] ?? 0,
+                ),
+                waterLiters: Number(
+                  explicitReportLive?.waterLiters ?? liveSrcObj['waterLiters'] ?? 0,
+                ),
+                geothermalMwh: Number(
+                  explicitReportLive?.geothermalMwh ?? liveSrcObj['geothermalMwh'] ?? 0,
+                ),
+                ...(explicitReportLive?.historicalDailyRows
+                  ? { historicalDailyRows: explicitReportLive.historicalDailyRows }
+                  : {}),
+                ...(explicitReportLive?.forecastHorizonRows
+                  ? { forecastHorizonRows: explicitReportLive.forecastHorizonRows }
+                  : {}),
+                ...(explicitReportLive?.segmentMixRows
+                  ? { segmentMixRows: explicitReportLive.segmentMixRows }
+                  : {}),
+                ...(explicitReportLive?.auditTrailRows
+                  ? { auditTrailRows: explicitReportLive.auditTrailRows }
+                  : {}),
+              };
+              const executedReport = executeCanonicalReportFamily(activeCode, {
+                tenantId,
+                businessDate,
+                sellerVknId: '9990001111',
+                viewName: activeView,
+                liveState: liveReportSource,
+              });
+              return (
+                <div className="data-preview-section">
+                  <h3 className="text-xs font-bold uppercase text-slate-400 mb-2">
+                    Live Data Preview: {executedReport.selectedViewName}
+                  </h3>
+                  <div className="overflow-x-auto rounded border border-slate-800">
+                    <table
+                      data-testid="rpt-studio-live-preview-table"
+                      className="w-full text-left text-xs font-mono bg-slate-950"
+                    >
+                      <thead className="bg-slate-800 text-slate-300 border-b border-slate-700">
+                        <tr>
+                          {executedReport.columns.map((col) => (
+                            <th key={col.key} className="p-2.5">
+                              {col.label}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800 text-slate-300">
+                        {executedReport.rows.length > 0 ? (
+                          executedReport.rows.map((row, rIdx) => (
+                            <tr key={rIdx} className="hover:bg-slate-900">
+                              {executedReport.columns.map((col) => (
+                                <td key={col.key} className="p-2.5 text-slate-100">
+                                  {String(row[col.key] ?? '—')}
+                                </td>
+                              ))}
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td
+                              colSpan={Math.max(1, executedReport.columns.length)}
+                              className="p-3 text-center text-slate-400"
+                            >
+                              No live SQL report rows hydrated for {activeCode} ({executedReport.selectedViewName}).
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="canvas-footer text-xs text-slate-500 pt-4 mt-4 border-t border-slate-800 flex justify-between">

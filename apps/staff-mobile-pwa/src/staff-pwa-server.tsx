@@ -13,8 +13,23 @@
  */
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
 import { URL } from 'node:url';
 import { Decimal, verifySignedSessionToken } from '@panoptesh/kernel';
+import {
+  LivePostgresWriteThroughAdapter,
+  getSharedPostgresPoolDriver,
+  toDeterministicUuid,
+  ensureSisterAppBaselineTx,
+  ensureSisterAppSnapshotTableAsync,
+  saveSisterAppStateSnapshotTx,
+  loadSisterAppStateSnapshotAsync,
+  insertBalancedFolioDoubleEntryTx,
+  isPgConnectivityError,
+  type DatabaseQueryClient,
+  type PostgresPoolSqlDriver,
+  type SisterAppBaselineUuids,
+} from '@panoptesh/db';
 import {
   h,
   Fragment,
@@ -28,6 +43,7 @@ import {
   MaidRoomTurnoverScreen,
   ValetAndPoolPlantScreen,
   getLiveStaffMobileStore,
+  type LiveStaffMobileStore,
   type LiveRoomTurnover,
   type LiveMinibarPosting,
   type LivePoolReading,
@@ -66,7 +82,347 @@ export interface StaffPwaServerOptions {
   tenantId?: string;
   portalBridgeUrl?: string | undefined;
   requireAuth?: boolean | undefined;
+  pgDriver?: PostgresPoolSqlDriver | undefined;
+  pgAdapter?: LivePostgresWriteThroughAdapter | undefined;
+  enablePostgresWriteThrough?: boolean | undefined;
   onCrossAppMutation?: ((event: CrossAppMutationPayload) => void | Promise<void>) | undefined;
+}
+
+const STAFF_BUSINESS_DATE = '2026-11-12';
+
+function toShortUnitNumberKey(roomLabel: string): string {
+  const trimmed = roomLabel.trim() || '101';
+  if (trimmed.length <= 16) return trimmed;
+  return `U-${createHash('sha256').update(trimmed).digest('hex').slice(0, 12).toUpperCase()}`;
+}
+
+async function upsertPhysicalUnitTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  roomLabel: string,
+  hkCondition?: string,
+): Promise<string> {
+  const unitNo = toShortUnitNumberKey(roomLabel);
+  const unitUuid = toDeterministicUuid(`unit:${baseline.tenantUuid}`, unitNo);
+  const hkStatus = (hkCondition || 'INSPECTED').slice(0, 32);
+  const unitRes = await client.query<{ unit_id: string }>(
+    `INSERT INTO public.physical_unit (
+       unit_id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number,
+       hk_section_code, category_id, fo_occupancy_status, hk_condition_status
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 3, 'SEC-A', $6::uuid, 'VACANT', $7)
+     ON CONFLICT (tenant_id, unit_number) DO UPDATE SET
+       hk_condition_status = COALESCE($8, public.physical_unit.hk_condition_status)
+     RETURNING unit_id::text`,
+    [
+      unitUuid,
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      unitNo,
+      baseline.blockUuid,
+      baseline.categoryUuid,
+      hkStatus,
+      hkCondition ? hkStatus : null,
+    ],
+  );
+  return unitRes.rows[0]?.unit_id ?? baseline.unitUuid;
+}
+
+async function queryLiveEarnedEffortCreditsTx(
+  client: DatabaseQueryClient,
+  tenantUuid: string,
+  businessDate = STAFF_BUSINESS_DATE,
+): Promise<number> {
+  const creditsRes = await client.query<{ total_credits: string }>(
+    `SELECT COALESCE(
+       SUM(effort_credits) FILTER (
+         WHERE task_status IN ('CLEAN', 'INSPECTED') AND business_date = $2::date
+       ),
+       0
+     )::numeric(8,2)::text AS total_credits
+     FROM public.hk_room_cleaning_task
+     WHERE tenant_id = $1::uuid`,
+    [tenantUuid, businessDate],
+  );
+  return Number(creditsRes.rows[0]?.total_credits ?? '0');
+}
+
+async function persistHkTurnoverTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  room: LiveRoomTurnover,
+  queueOrder = 1,
+): Promise<void> {
+  const resolvedUnitId = await upsertPhysicalUnitTx(client, baseline, room.roomNumber, room.hkCondition);
+  const hkTaskUuid = toDeterministicUuid(`hk:${baseline.tenantUuid}`, room.roomNumber);
+  const isSuite = room.isLockOffVilla === true || /suite|villa|thermal|lock-off|deluxe/i.test(room.roomNumber);
+  const effortCredits = typeof room.effortCredits === 'number' ? room.effortCredits : isSuite ? 2.5 : 1.0;
+
+  await client.query(
+    `INSERT INTO public.hk_room_cleaning_task (
+       hk_task_id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id,
+       task_type, effort_credits, queue_position_order, task_status,
+       clean_started_at, clean_done_at, inspected_at
+     ) VALUES (
+       $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::uuid,
+       'CHECKOUT_TURNOVER', $7::numeric(5,2), $8, $9,
+       $10::timestamptz, $11::timestamptz, $12::timestamptz
+     )
+     ON CONFLICT (hk_task_id) DO UPDATE SET
+       unit_id = EXCLUDED.unit_id,
+       effort_credits = EXCLUDED.effort_credits,
+       task_status = EXCLUDED.task_status,
+       clean_started_at = COALESCE(EXCLUDED.clean_started_at, public.hk_room_cleaning_task.clean_started_at),
+       clean_done_at = COALESCE(EXCLUDED.clean_done_at, public.hk_room_cleaning_task.clean_done_at),
+       inspected_at = COALESCE(EXCLUDED.inspected_at, public.hk_room_cleaning_task.inspected_at)`,
+    [
+      hkTaskUuid,
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      resolvedUnitId,
+      STAFF_BUSINESS_DATE,
+      baseline.staffUserUuid,
+      effortCredits.toFixed(2),
+      Math.max(1, queueOrder),
+      room.hkCondition.slice(0, 24),
+      room.cleanStartedAtIso ?? null,
+      room.cleanDoneAtIso ?? null,
+      room.inspectedAtIso ?? null,
+    ],
+  );
+}
+
+async function persistMinibarPostTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  posting: LiveMinibarPosting,
+  quantity = 1,
+): Promise<void> {
+  const unitId = await upsertPhysicalUnitTx(client, baseline, posting.roomNumber);
+  const cleanGross = Math.max(
+    0,
+    parseFloat(String(posting.amountTryFormatted).replace(/[^0-9.-]/g, '').trim() || '45.00') || 45.0,
+  );
+  const kdvRatePct = (/water|su|soda|juice|tea/i.test(posting.itemCode) ? 10 : 20) as 10 | 20;
+  const kdvDivisor = 1 + kdvRatePct / 100;
+  const netNum = Math.max(0, Number((cleanGross / kdvDivisor).toFixed(2)));
+  const kdvNum = Math.max(0, Number((cleanGross - netNum).toFixed(2)));
+
+  await insertBalancedFolioDoubleEntryTx(client, baseline, {
+    businessDate: STAFF_BUSINESS_DATE,
+    netAmountTry: netNum.toFixed(2),
+    kdvRatePct,
+    kdvAmountTry: kdvNum.toFixed(2),
+    grossAmountTry: cleanGross.toFixed(2),
+    unitId,
+    debitLeg: {
+      trxCode: 'MINIBAR_AR',
+      usaliScheduleCode: 'SCH-AR-GUEST',
+      logoGlAccountCode: '120.01.010',
+      transactionGroup: 'RECEIVABLE',
+      isRevenue: false,
+    },
+    creditLeg: {
+      trxCode: 'MINIBAR',
+      usaliScheduleCode: 'SCH-02-MINIBAR',
+      logoGlAccountCode: '600.02.010',
+      transactionGroup: 'FNB_REVENUE',
+      isRevenue: true,
+    },
+  });
+
+  const skuCode = posting.itemCode.slice(0, 32) || 'MB-ITEM';
+  const skuRes = await client.query<{ sku_id: string }>(
+    `INSERT INTO public.wms_sku_master (
+       sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
+       moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
+     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', 15.0000, '150.02.001', '740.02.001')
+     ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
+       sku_name_tr = EXCLUDED.sku_name_tr
+     RETURNING sku_id::text`,
+    [toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode), baseline.tenantUuid, skuCode, skuCode],
+  );
+  const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
+  const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, `MB-${skuCode}`);
+  await client.query(
+    `INSERT INTO public.wms_depot_physical_lot (
+       lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
+       received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, '2026-12-31'::date, 250.0000, 15.0000)
+     ON CONFLICT (lot_id) DO NOTHING`,
+    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
+  );
+
+  const safeQty = Math.max(1, Math.abs(quantity));
+  await client.query(
+    `INSERT INTO public.wms_stock_movement_ledger (
+       movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
+       qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'MINIBAR_ISSUE', $6::numeric(18,4), 15.0000, $7::numeric(18,4), $7::numeric(18,4), $8::date)`,
+    [
+      randomUUID(),
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      lotUuid,
+      resolvedSkuId,
+      (-safeQty).toFixed(4),
+      safeQty.toFixed(4),
+      STAFF_BUSINESS_DATE,
+    ],
+  );
+}
+
+async function persistCmmsWorkOrderTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  wo: LiveCmmsWorkOrder,
+): Promise<void> {
+  const unitId = await upsertPhysicalUnitTx(client, baseline, wo.roomNumber || wo.unitId);
+  const woUuid = toDeterministicUuid(`cmms_wo:${baseline.tenantUuid}`, wo.workOrderId);
+  const priority = wo.severity === 'OOO_BLOCKING' || wo.severity === 'URGENT' ? 'P1' : 'P3';
+  const holdClass = wo.severity === 'OOO_BLOCKING' ? 'OOO_BLOCK' : 'SAFETY_LOCK';
+
+  await client.query(
+    `INSERT INTO public.cmms_engineering_work_order (
+       wo_id, tenant_id, seller_vkn_id, unit_id, asset_qr_code,
+       wo_priority, hold_classification, assigned_tech_user_id, wo_status
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8::uuid, $9)
+     ON CONFLICT (wo_id) DO UPDATE SET
+       wo_status = EXCLUDED.wo_status,
+       wo_priority = EXCLUDED.wo_priority`,
+    [
+      woUuid,
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      unitId,
+      wo.workOrderId.slice(0, 32),
+      priority,
+      holdClass,
+      baseline.staffUserUuid,
+      wo.status.slice(0, 24),
+    ],
+  );
+}
+
+async function persistPoolTelemetryTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  reading: LivePoolReading,
+  legionellaChecked: boolean,
+  legionellaWorkOrder?: LiveCmmsWorkOrder,
+): Promise<void> {
+  const tempNum = Number(String(reading.tempCelsius).replace(/[^0-9.-]/g, '').trim() || '38.5');
+  const phNum = Number(String(reading.phLevel).replace(/[^0-9.-]/g, '').trim() || '7.4');
+  const clNum = Number(String(reading.freeChlorinePpm).replace(/[^0-9.-]/g, '').trim() || '1.5');
+
+  await client.query(
+    `INSERT INTO public.pool_thermal_water_quality_log (
+       water_log_id, tenant_id, seller_vkn_id, basin_code, basin_regime_type,
+       water_temp_celsius, ph_value, free_chlorine_ppm, tested_by_user_id
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::numeric(5,2), $7::numeric(4,2), $8::numeric(5,2), $9::uuid)`,
+    [
+      randomUUID(),
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      reading.poolId.slice(0, 24),
+      legionellaChecked ? 'HOT_WATER_LOOP' : 'THERMAL_POOL',
+      tempNum.toFixed(2),
+      phNum.toFixed(2),
+      clNum.toFixed(2),
+      baseline.staffUserUuid,
+    ],
+  );
+
+  if (legionellaWorkOrder) {
+    await persistCmmsWorkOrderTx(client, baseline, legionellaWorkOrder);
+  }
+}
+
+async function persistValetDispatchTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  ticket: LiveValetTicket,
+): Promise<void> {
+  const valetUuid = toDeterministicUuid(`valet:${baseline.tenantUuid}`, ticket.ticketId);
+  await client.query(
+    `INSERT INTO public.valet_vehicle_custody (
+       valet_ticket_id, tenant_id, reservation_id, license_plate,
+       parking_bay_code, key_safe_hook_no, valet_status
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'BAY-A01', 1, $5)
+     ON CONFLICT (valet_ticket_id) DO UPDATE SET
+       license_plate = EXCLUDED.license_plate,
+       valet_status = EXCLUDED.valet_status`,
+    [
+      valetUuid,
+      baseline.tenantUuid,
+      baseline.resUuid,
+      ticket.plateNumber.slice(0, 20) || '34 VR 8812',
+      ticket.status.slice(0, 24),
+    ],
+  );
+}
+
+async function persistPreventiveMaintenanceTx(
+  client: DatabaseQueryClient,
+  baseline: SisterAppBaselineUuids,
+  pmLog: LivePreventiveMaintenanceLog,
+): Promise<void> {
+  const engUuid = toDeterministicUuid(`eng_log:${baseline.tenantUuid}`, pmLog.logId);
+  await client.query(
+    `INSERT INTO public.engineering_legionella_and_energy_log (
+       eng_log_id, tenant_id, seller_vkn_id, business_date, loop_type, loop_code, recorded_at
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::date, $5, $6, now())
+     ON CONFLICT (eng_log_id) DO UPDATE SET
+       loop_type = EXCLUDED.loop_type,
+       loop_code = EXCLUDED.loop_code`,
+    [
+      engUuid,
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      STAFF_BUSINESS_DATE,
+      pmLog.taskType.slice(0, 32),
+      pmLog.assetId.slice(0, 32),
+    ],
+  );
+
+  const skuCode = pmLog.sparePartSku.slice(0, 32) || 'SPARE-PART-01';
+  const skuRes = await client.query<{ sku_id: string }>(
+    `INSERT INTO public.wms_sku_master (
+       sku_id, tenant_id, sku_code, sku_name_tr, purchasing_uom, stocking_uom, recipe_uom,
+       moving_weighted_avg_try, logo_inventory_gl_code, logo_cogs_gl_code
+     ) VALUES ($1::uuid, $2::uuid, $3, $4, 'UNIT', 'UNIT', 'UNIT', 120.0000, '150.03.001', '740.03.001')
+     ON CONFLICT (tenant_id, sku_code) DO UPDATE SET
+       sku_name_tr = EXCLUDED.sku_name_tr
+     RETURNING sku_id::text`,
+    [toDeterministicUuid(`sku:${baseline.tenantUuid}`, skuCode), baseline.tenantUuid, skuCode, skuCode],
+  );
+  const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
+  const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, `SPARE-${skuCode}`);
+  await client.query(
+    `INSERT INTO public.wms_depot_physical_lot (
+       lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
+       received_date, expiry_date_skt, qty_on_hand_stock_uom, lot_purchase_unit_cost
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '00000000000000', $6::date, '2027-12-31'::date, 100.0000, 120.0000)
+     ON CONFLICT (lot_id) DO NOTHING`,
+    [lotUuid, baseline.tenantUuid, baseline.vknUuid, baseline.depotUuid, resolvedSkuId, STAFF_BUSINESS_DATE],
+  );
+
+  const qtyUsed = Math.max(1, Math.abs(pmLog.sparePartQtyUsed || 1));
+  await client.query(
+    `INSERT INTO public.wms_stock_movement_ledger (
+       movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,
+       qty_delta_stock_uom, weighted_avg_unit_cost, actual_consumption_qty, theoretical_recipe_qty, business_date
+     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'PM_SPARE_PART_ISSUE', $6::numeric(18,4), 120.0000, $7::numeric(18,4), $7::numeric(18,4), $8::date)`,
+    [
+      randomUUID(),
+      baseline.tenantUuid,
+      baseline.vknUuid,
+      lotUuid,
+      resolvedSkuId,
+      (-qtyUsed).toFixed(4),
+      qtyUsed.toFixed(4),
+      STAFF_BUSINESS_DATE,
+    ],
+  );
 }
 
 const SW_SCRIPT = `
@@ -579,6 +935,79 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   const bridgeEventsEmitted: CrossAppMutationPayload[] = [];
   const pwaOutbox = new OfflinePwaMutationOutbox(true);
   const cmmsController = new CmmsAndLegionellaFieldController();
+  const pgPersistenceEnabled = options?.enablePostgresWriteThrough !== false;
+  const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
+    ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
+    : undefined;
+  const pgWriteThrough =
+    options?.pgAdapter ??
+    (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
+
+  let pgHydratedOnce = false;
+  let pgHydratePromise: Promise<void> | null = null;
+
+  async function ensureStaffHydratedFromPostgres(): Promise<void> {
+    if (!pgDriver || pgHydratedOnce) return;
+    if (!pgHydratePromise) {
+      pgHydratePromise = (async () => {
+        const store = getLiveStaffMobileStore(tenantId);
+        const sisterSnap = await loadSisterAppStateSnapshotAsync<LiveStaffMobileStore>(
+          pgDriver,
+          tenantId,
+          'staff-pwa',
+        );
+        if (sisterSnap && sisterSnap.state && sisterSnap.revision >= store.revision) {
+          if (Array.isArray(sisterSnap.state.roomTurnovers)) {
+            store.roomTurnovers = sisterSnap.state.roomTurnovers;
+          }
+          if (Array.isArray(sisterSnap.state.minibarPostings)) {
+            store.minibarPostings = sisterSnap.state.minibarPostings;
+          }
+          if (Array.isArray(sisterSnap.state.poolReadings)) {
+            store.poolReadings = sisterSnap.state.poolReadings;
+          }
+          if (Array.isArray(sisterSnap.state.valetTickets)) {
+            store.valetTickets = sisterSnap.state.valetTickets;
+          }
+          if (Array.isArray(sisterSnap.state.cmmsWorkOrders)) {
+            store.cmmsWorkOrders = sisterSnap.state.cmmsWorkOrders;
+          }
+          if (Array.isArray(sisterSnap.state.preventiveMaintenanceLogs)) {
+            store.preventiveMaintenanceLogs = sisterSnap.state.preventiveMaintenanceLogs;
+          }
+          if (typeof sisterSnap.state.offlineQueueCount === 'number') {
+            store.offlineQueueCount = sisterSnap.state.offlineQueueCount;
+          }
+          store.revision = Math.max(store.revision, sisterSnap.revision);
+        } else if (pgWriteThrough) {
+          const gwSnap = await pgWriteThrough
+            .loadTenantSnapshotFromPostgresAsync(tenantId)
+            .catch((err) => {
+              if (isPgConnectivityError(err)) throw err;
+              return null;
+            });
+          if (gwSnap && gwSnap.revision > store.revision && Array.isArray(gwSnap.hkTasks) && gwSnap.hkTasks.length > 0) {
+            store.roomTurnovers = gwSnap.hkTasks.map((t, i) => ({
+              roomNumber: String((t as Record<string, unknown>)['roomNumber'] ?? (t as Record<string, unknown>)['unitId'] ?? `Room ${i + 1}`),
+              blockCode: 'BLOCK-B2',
+              hkCondition: String((t as Record<string, unknown>)['cleaningStage'] ?? 'DIRTY') as StaffHkCondition,
+              assignedMaidId: String((t as Record<string, unknown>)['attendantId'] ?? 'HK-MAID-12'),
+              linenKitScanned: true,
+            }));
+          }
+        }
+        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+        const dbCredits = await pgDriver.withTenantTransaction(tenantUuid, async (client) =>
+          queryLiveEarnedEffortCreditsTx(client, tenantUuid),
+        );
+        store.completedEffortCredits = dbCredits;
+        pgHydratedOnce = true;
+      })().finally(() => {
+        pgHydratePromise = null;
+      });
+    }
+    await pgHydratePromise;
+  }
 
   function evaluateAndRecordPoolOrLoopTelemetry(
     body: Record<string, unknown>,
@@ -817,9 +1246,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
+      if (pgDriver && pathname !== '/api/bridge/configure' && pathname !== '/api/bridge/events') {
+        await ensureStaffHydratedFromPostgres();
+      }
+
       // 3. Live State JSON Telemetry API
       if (pathname === '/api/staff/live-state' && method === 'GET') {
         const store = getLiveStaffMobileStore(tenantId);
+        if (pgDriver) {
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          store.completedEffortCredits = await pgDriver.withTenantTransaction(
+            tenantUuid,
+            async (client) => queryLiveEarnedEffortCreditsTx(client, tenantUuid),
+          );
+        }
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-cache',
@@ -875,6 +1315,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
 
         const queuedBridgeEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
+        const queuedPgOps: Array<
+          (client: DatabaseQueryClient, baseline: SisterAppBaselineUuids) => Promise<void>
+        > = [];
+        const preSyncSnapshot = structuredClone({
+          roomTurnovers: store.roomTurnovers,
+          minibarPostings: store.minibarPostings,
+          poolReadings: store.poolReadings,
+          valetTickets: store.valetTickets,
+          cmmsWorkOrders: store.cmmsWorkOrders,
+          completedEffortCredits: store.completedEffortCredits,
+          offlineQueueCount: store.offlineQueueCount,
+          revision: store.revision,
+        });
+
         const applyOutboxMutationToStore = (
           mutation: PwaMutation,
         ): { success: boolean; message?: string } => {
@@ -916,21 +1370,27 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             }
 
             const existingRoomIdx = store.roomTurnovers.findIndex((r) => r.roomNumber === roomNumber);
+            const updatedRoom: LiveRoomTurnover =
+              existingRoomIdx >= 0
+                ? {
+                    ...store.roomTurnovers[existingRoomIdx]!,
+                    hkCondition: mappedCond,
+                    assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+                  }
+                : {
+                    roomNumber,
+                    blockCode: String(p['blockCode'] || 'BLOCK-B2'),
+                    hkCondition: mappedCond,
+                    assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+                    linenKitScanned: p['linenKitScanned'] !== false,
+                  };
             if (existingRoomIdx >= 0) {
-              store.roomTurnovers[existingRoomIdx] = {
-                ...store.roomTurnovers[existingRoomIdx]!,
-                hkCondition: mappedCond,
-                assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
-              };
+              store.roomTurnovers[existingRoomIdx] = updatedRoom;
             } else {
-              store.roomTurnovers.push({
-                roomNumber,
-                blockCode: String(p['blockCode'] || 'BLOCK-B2'),
-                hkCondition: mappedCond,
-                assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
-                linenKitScanned: p['linenKitScanned'] !== false,
-              });
+              store.roomTurnovers.push(updatedRoom);
             }
+            const queueOrder = Math.max(1, existingRoomIdx >= 0 ? existingRoomIdx + 1 : store.roomTurnovers.length);
+            queuedPgOps.push((client, baseline) => persistHkTurnoverTx(client, baseline, updatedRoom, queueOrder));
             queuedBridgeEvents.push({
               eventType: 'STAFF_HK_ROOM_STATUS_CHANGED',
               payload: {
@@ -954,6 +1414,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               amountTryFormatted: rawAmt.toUpperCase().includes('TRY') ? rawAmt : `${rawAmt} TRY`,
             };
             store.minibarPostings.push(posting);
+            const mbQty = typeof p['quantity'] === 'number' ? p['quantity'] : 1;
+            queuedPgOps.push((client, baseline) => persistMinibarPostTx(client, baseline, posting, mbQty));
             queuedBridgeEvents.push({
               eventType: 'STAFF_MINIBAR_POSTED',
               payload: { ...posting, reconstructed: mutation.isReconstructed },
@@ -966,6 +1428,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               p,
               store,
               mutation.actorId || 'TECH-POOL-01',
+            );
+            queuedPgOps.push((client, baseline) =>
+              persistPoolTelemetryTx(
+                client,
+                baseline,
+                evalRes.reading,
+                evalRes.legionellaChecked,
+                evalRes.legionellaWorkOrder,
+              ),
             );
             queuedBridgeEvents.push({
               eventType: 'STAFF_POOL_TELEMETRY_RECORDED',
@@ -1030,6 +1501,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             } else {
               store.cmmsWorkOrders.push(wo);
             }
+            queuedPgOps.push((client, baseline) => persistCmmsWorkOrderTx(client, baseline, wo));
             queuedBridgeEvents.push({
               eventType: 'STAFF_CMMS_WORK_ORDER_CREATED',
               payload: { ...wo },
@@ -1055,6 +1527,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             } else {
               store.valetTickets.push(ticket);
             }
+            queuedPgOps.push((client, baseline) => persistValetDispatchTx(client, baseline, ticket));
             queuedBridgeEvents.push({
               eventType: 'STAFF_VALET_DISPATCHED',
               payload: { ...ticket },
@@ -1077,11 +1550,53 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         };
 
         const syncReport = pwaOutbox.syncOutbox(applyOutboxMutationToStore);
+        store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
+        store.revision += 1;
+
+        if (pgDriver) {
+          try {
+            await ensureSisterAppSnapshotTableAsync(pgDriver);
+            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+              for (const op of queuedPgOps) {
+                await op(client, baseline);
+              }
+              store.completedEffortCredits = await queryLiveEarnedEffortCreditsTx(
+                client,
+                baseline.tenantUuid,
+              );
+              await saveSisterAppStateSnapshotTx(client, {
+                tenantId,
+                appId: 'staff-pwa',
+                revision: store.revision,
+                state: store,
+              });
+            });
+          } catch (pgErr: unknown) {
+            store.roomTurnovers = preSyncSnapshot.roomTurnovers;
+            store.minibarPostings = preSyncSnapshot.minibarPostings;
+            store.poolReadings = preSyncSnapshot.poolReadings;
+            store.valetTickets = preSyncSnapshot.valetTickets;
+            store.cmmsWorkOrders = preSyncSnapshot.cmmsWorkOrders;
+            if (preSyncSnapshot.completedEffortCredits !== undefined) {
+              store.completedEffortCredits = preSyncSnapshot.completedEffortCredits;
+            } else {
+              delete store.completedEffortCredits;
+            }
+            if (preSyncSnapshot.offlineQueueCount !== undefined) {
+              store.offlineQueueCount = preSyncSnapshot.offlineQueueCount;
+            } else {
+              delete store.offlineQueueCount;
+            }
+            store.revision = preSyncSnapshot.revision;
+            throw pgErr;
+          }
+        }
+
         for (const ev of queuedBridgeEvents) {
           await emitCrossAppBridgeEvent(ev.eventType, ev.payload);
         }
-        store.offlineQueueCount = pwaOutbox.getPendingMutations().length;
-        store.revision += 1;
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
@@ -1197,7 +1712,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 }
               : {}),
           };
-          store.roomTurnovers[existingIdx] = room;
         } else {
           room = {
             roomNumber,
@@ -1212,27 +1726,60 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             ...(hkCondition === 'CLEAN' || isInspecting ? { cleanDoneAtIso: nowIso } : {}),
             ...(isInspecting ? { inspectedAtIso: nowIso } : {}),
           };
-          store.roomTurnovers.push(room);
         }
 
-        // Recompute cumulative completedEffortCredits across store.roomTurnovers
-        let cumulativeCredits = 0;
-        for (const rt of store.roomTurnovers) {
-          const rtIsSuite =
-            rt.isLockOffVilla === true ||
-            /suite|villa|thermal|lock-off|deluxe/i.test(rt.roomNumber);
-          const rtWeight = typeof rt.effortCredits === 'number' ? rt.effortCredits : rtIsSuite ? 2.5 : 1.0;
-          if (rt.hkCondition === 'INSPECTED' || rt.hkCondition === 'CLEAN') {
-            cumulativeCredits += rtWeight;
+        const nextRevision = store.revision + 1;
+        const queueOrder = Math.max(1, existingIdx >= 0 ? existingIdx + 1 : store.roomTurnovers.length + 1);
+        const applyHkMemoryState = (earnedCredits: number): void => {
+          if (existingIdx >= 0) {
+            store.roomTurnovers[existingIdx] = room;
+          } else {
+            store.roomTurnovers.push(room);
           }
+          store.completedEffortCredits = earnedCredits;
+          store.revision = nextRevision;
+        };
+
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            await persistHkTurnoverTx(client, baseline, room, queueOrder);
+            const earnedFromSql = await queryLiveEarnedEffortCreditsTx(
+              client,
+              baseline.tenantUuid,
+              STAFF_BUSINESS_DATE,
+            );
+            applyHkMemoryState(earnedFromSql);
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'staff-pwa',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          const nextRooms =
+            existingIdx >= 0
+              ? store.roomTurnovers.map((r, i) => (i === existingIdx ? room : r))
+              : [...store.roomTurnovers, room];
+          let cumulativeCredits = 0;
+          for (const rt of nextRooms) {
+            const rtIsSuite =
+              rt.isLockOffVilla === true ||
+              /suite|villa|thermal|lock-off|deluxe/i.test(rt.roomNumber);
+            const rtWeight = typeof rt.effortCredits === 'number' ? rt.effortCredits : rtIsSuite ? 2.5 : 1.0;
+            if (rt.hkCondition === 'INSPECTED' || rt.hkCondition === 'CLEAN') {
+              cumulativeCredits += rtWeight;
+            }
+          }
+          applyHkMemoryState(cumulativeCredits);
         }
-        store.completedEffortCredits = cumulativeCredits > 0 ? 12.0 + cumulativeCredits : 14.5;
 
         const attendantName = String(
           body['attendantName'] || room.assignedMaidId || 'Ayşe Yılmaz (HK-MAID-12)',
         );
-
-        store.revision += 1;
 
         await emitCrossAppBridgeEvent('STAFF_HK_ROOM_STATUS_CHANGED', {
           unitId,
@@ -1292,9 +1839,27 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           itemCode,
           amountTryFormatted,
         };
-        store.minibarPostings.push(posting);
+        const nextRevision = store.revision + 1;
 
-        store.revision += 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            await persistMinibarPostTx(client, baseline, posting, quantity);
+            store.minibarPostings.push(posting);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'staff-pwa',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          store.minibarPostings.push(posting);
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent('STAFF_MINIBAR_POSTED', {
           postingId: posting.postingId,
@@ -1314,6 +1879,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       if (pathname === '/api/staff/pool-telemetry' && method === 'POST') {
         const body = await parseRequestBody(req);
         const store = getLiveStaffMobileStore(tenantId);
+        const prePoolSnapshot = structuredClone({
+          poolReadings: store.poolReadings,
+          cmmsWorkOrders: store.cmmsWorkOrders,
+          revision: store.revision,
+        });
         const evalRes = evaluateAndRecordPoolOrLoopTelemetry(
           body,
           store,
@@ -1321,6 +1891,34 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         );
 
         store.revision += 1;
+
+        if (pgDriver) {
+          try {
+            await ensureSisterAppSnapshotTableAsync(pgDriver);
+            const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+              await persistPoolTelemetryTx(
+                client,
+                baseline,
+                evalRes.reading,
+                evalRes.legionellaChecked,
+                evalRes.legionellaWorkOrder,
+              );
+              await saveSisterAppStateSnapshotTx(client, {
+                tenantId,
+                appId: 'staff-pwa',
+                revision: store.revision,
+                state: store,
+              });
+            });
+          } catch (pgErr: unknown) {
+            store.poolReadings = prePoolSnapshot.poolReadings;
+            store.cmmsWorkOrders = prePoolSnapshot.cmmsWorkOrders;
+            store.revision = prePoolSnapshot.revision;
+            throw pgErr;
+          }
+        }
 
         await emitCrossAppBridgeEvent('STAFF_POOL_TELEMETRY_RECORDED', {
           poolId: evalRes.reading.poolId,
@@ -1387,24 +1985,47 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const roomNumber = String(body['roomNumber'] || '304');
 
         const existingIdx = store.valetTickets.findIndex((v) => v.ticketId === ticketId);
-        let ticket: LiveValetTicket;
-        if (existingIdx >= 0) {
-          ticket = {
-            ...store.valetTickets[existingIdx]!,
-            status,
-            plateNumber: plateNumber ?? store.valetTickets[existingIdx]!.plateNumber,
-          };
-          store.valetTickets[existingIdx] = ticket;
-        } else {
-          ticket = {
-            ticketId,
-            plateNumber: plateNumber ?? '34 VR 8812',
-            status,
-          };
-          store.valetTickets.push(ticket);
-        }
+        const ticket: LiveValetTicket =
+          existingIdx >= 0
+            ? {
+                ...store.valetTickets[existingIdx]!,
+                status,
+                plateNumber: plateNumber ?? store.valetTickets[existingIdx]!.plateNumber,
+              }
+            : {
+                ticketId,
+                plateNumber: plateNumber ?? '34 VR 8812',
+                status,
+              };
 
-        store.revision += 1;
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            await persistValetDispatchTx(client, baseline, ticket);
+            if (existingIdx >= 0) {
+              store.valetTickets[existingIdx] = ticket;
+            } else {
+              store.valetTickets.push(ticket);
+            }
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'staff-pwa',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          if (existingIdx >= 0) {
+            store.valetTickets[existingIdx] = ticket;
+          } else {
+            store.valetTickets.push(ticket);
+          }
+          store.revision = nextRevision;
+        }
 
         await emitCrossAppBridgeEvent('STAFF_VALET_DISPATCHED', {
           ticketId: ticket.ticketId,
@@ -1462,11 +2083,32 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           createdAtIso: new Date().toISOString(),
         };
 
-        if (!Array.isArray(store.cmmsWorkOrders)) {
-          store.cmmsWorkOrders = [];
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            await persistCmmsWorkOrderTx(client, baseline, workOrder);
+            if (!Array.isArray(store.cmmsWorkOrders)) {
+              store.cmmsWorkOrders = [];
+            }
+            store.cmmsWorkOrders.push(workOrder);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'staff-pwa',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          if (!Array.isArray(store.cmmsWorkOrders)) {
+            store.cmmsWorkOrders = [];
+          }
+          store.cmmsWorkOrders.push(workOrder);
+          store.revision = nextRevision;
         }
-        store.cmmsWorkOrders.push(workOrder);
-        store.revision += 1;
 
         await emitCrossAppBridgeEvent('STAFF_CMMS_WORK_ORDER_CREATED', {
           workOrderId: workOrder.workOrderId,
@@ -1542,11 +2184,32 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           loggedAtIso: new Date().toISOString(),
         };
 
-        if (!Array.isArray(store.preventiveMaintenanceLogs)) {
-          store.preventiveMaintenanceLogs = [];
+        const nextRevision = store.revision + 1;
+        if (pgDriver) {
+          await ensureSisterAppSnapshotTableAsync(pgDriver);
+          const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
+          await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
+            await persistPreventiveMaintenanceTx(client, baseline, pmLog);
+            if (!Array.isArray(store.preventiveMaintenanceLogs)) {
+              store.preventiveMaintenanceLogs = [];
+            }
+            store.preventiveMaintenanceLogs.push(pmLog);
+            store.revision = nextRevision;
+            await saveSisterAppStateSnapshotTx(client, {
+              tenantId,
+              appId: 'staff-pwa',
+              revision: store.revision,
+              state: store,
+            });
+          });
+        } else {
+          if (!Array.isArray(store.preventiveMaintenanceLogs)) {
+            store.preventiveMaintenanceLogs = [];
+          }
+          store.preventiveMaintenanceLogs.push(pmLog);
+          store.revision = nextRevision;
         }
-        store.preventiveMaintenanceLogs.push(pmLog);
-        store.revision += 1;
 
         await emitCrossAppBridgeEvent('STAFF_PREVENTIVE_MAINTENANCE_LOGGED', {
           logId: pmLog.logId,
@@ -1731,8 +2394,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
       res.end(JSON.stringify({ error: 'Not Found', pathname }));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
+      if (isPgConnectivityError(err)) {
+        res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: 'POSTGRES_PERSISTENCE_UNAVAILABLE',
+            message,
+          }),
+        );
+        return;
+      }
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Internal Server Error', message }));
+      res.end(JSON.stringify({ ok: false, error: 'Internal Server Error', message }));
     }
   });
 
