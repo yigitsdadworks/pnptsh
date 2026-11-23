@@ -103,7 +103,16 @@ export class LiveReportSqlHydrator {
     tenantUuid: string,
     businessDate: string,
   ): Promise<LiveResortReportSqlSnapshot> {
-    const runQueries = async (client: DatabaseQueryClient): Promise<LiveResortReportSqlSnapshot> => {
+    const runQueries = async (rawClient: DatabaseQueryClient): Promise<LiveResortReportSqlSnapshot> => {
+      // Serialize all queries on a single pg.Client to prevent pg@9.0 concurrent-client warnings
+      let queryChain: Promise<unknown> = Promise.resolve();
+      const client: DatabaseQueryClient = {
+        query<T = unknown>(sql: string, params?: unknown[]) {
+          const next = queryChain.then(() => rawClient.query<T>(sql, params));
+          queryChain = next.catch(() => undefined);
+          return next;
+        },
+      };
       const [
         unitsRes,
         folioRes,

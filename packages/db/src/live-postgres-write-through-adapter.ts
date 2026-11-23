@@ -622,61 +622,89 @@ export class LivePostgresWriteThroughAdapter {
       }
       const businessDate = campusRes.rows[0]?.current_business_date ?? new Date().toISOString().slice(0, 10);
 
-      const [unitsRes, resRes, staysRes, foliosRes, hkRes, outboxRes, auditRes] = await Promise.all([
-        client.query<Record<string, unknown>>(
-          `SELECT unit_id AS "unitId", unit_number AS "unitNumber", floor_number AS "floorNumber",
-                  fo_occupancy_status AS "foOccupancyStatus", hk_condition_status AS "hkConditionStatus",
-                  kale_lock_is_online AS "kaleLockIsOnline"
-           FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY unit_number ASC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT reservation_id AS "reservationId", pnr_code AS "pnrCode",
-                  assigned_unit_id AS "assignedUnitId", arrival_date::text AS "arrivalDate",
-                  departure_date::text AS "departureDate", reservation_status AS "reservationStatus",
-                  reservation_status AS "status"
-           FROM public.reservation_master WHERE tenant_id = $1::uuid ORDER BY arrival_date DESC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT stay_id AS "stayId", unit_id AS "unitId", reservation_id AS "reservationId",
-                  arrival_date::text AS "arrivalDate", departure_date::text AS "departureDate",
-                  occupant_status AS "occupantStatus"
-           FROM public.reservation_stay_occupant WHERE tenant_id = $1::uuid ORDER BY arrival_date DESC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT folio_window_id AS "folioWindowId", reservation_id AS "reservationId",
-                  window_number AS "windowNumber", seller_vkn_id AS "sellerVknId",
-                  window_status AS "windowStatus"
-           FROM public.folio_window WHERE tenant_id = $1::uuid ORDER BY window_number ASC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT hk_task_id AS "hkTaskId", unit_id AS "unitId", business_date::text AS "businessDate",
-                  task_type AS "taskType", effort_credits::text AS "effortCredits",
-                  task_status AS "taskStatus"
-           FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid ORDER BY queued_at DESC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT outbox_id AS "outboxId", target_system AS "targetSystem",
-                  idempotency_key AS "idempotencyKey", delivery_status AS "deliveryStatus",
-                  retry_count AS "retryCount", payload_jsonb AS "payload",
-                  created_at::text AS "createdAt"
-           FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid ORDER BY created_at DESC`,
-          [tenantUuid],
-        ),
-        client.query<Record<string, unknown>>(
-          `SELECT audit_run_id AS "auditRunId", business_date_closed::text AS "businessDateClosed",
-                  guest_ledger_balance::text AS "guestLedgerBalance",
-                  city_ledger_balance::text AS "cityLedgerBalance",
-                  deposit_ledger_balance::text AS "depositLedgerBalance",
-                  logo_mahsup_pushed AS "logoMahsupPushed"
-           FROM public.night_audit_run_log WHERE tenant_id = $1::uuid ORDER BY business_date_closed DESC`,
-          [tenantUuid],
-        ),
-      ]);
+      const unitsRes = await client.query<Record<string, unknown>>(
+        `SELECT unit_id AS "unitId", unit_number AS "unitNumber", floor_number AS "floorNumber",
+                fo_occupancy_status AS "foOccupancyStatus", hk_condition_status AS "hkConditionStatus",
+                kale_lock_is_online AS "kaleLockIsOnline"
+         FROM public.physical_unit WHERE tenant_id = $1::uuid ORDER BY unit_number ASC`,
+        [tenantUuid],
+      );
+      const resRes = await client.query<Record<string, unknown>>(
+        `SELECT reservation_id AS "reservationId", pnr_code AS "pnrCode",
+                assigned_unit_id AS "assignedUnitId", arrival_date::text AS "arrivalDate",
+                departure_date::text AS "departureDate", reservation_status AS "reservationStatus",
+                reservation_status AS "status"
+         FROM public.reservation_master WHERE tenant_id = $1::uuid ORDER BY arrival_date DESC`,
+        [tenantUuid],
+      );
+      const staysRes = await client.query<Record<string, unknown>>(
+        `SELECT stay_id AS "stayId", unit_id AS "unitId", reservation_id AS "reservationId",
+                arrival_date::text AS "arrivalDate", departure_date::text AS "departureDate",
+                occupant_status AS "occupantStatus"
+         FROM public.reservation_stay_occupant WHERE tenant_id = $1::uuid ORDER BY arrival_date DESC`,
+        [tenantUuid],
+      );
+      const foliosRes = await client.query<Record<string, unknown>>(
+        `SELECT folio_window_id AS "folioWindowId", reservation_id AS "reservationId",
+                window_number AS "windowNumber", seller_vkn_id AS "sellerVknId",
+                window_status AS "windowStatus"
+         FROM public.folio_window WHERE tenant_id = $1::uuid ORDER BY window_number ASC`,
+        [tenantUuid],
+      );
+      const posChecksRes = await client.query<Record<string, unknown>>(
+        `SELECT pos_check_id AS "checkId", profit_center_id AS "profitCenterId",
+                seller_vkn_id AS "sellerVknId", business_date::text AS "businessDate",
+                guest_cover_count AS "guestCoverCount", settlement_tender AS "settlementTender",
+                e_adisyon_ettn_uuid AS "eAdisyonEttnUuid"
+         FROM public.pos_check_header WHERE tenant_id = $1::uuid ORDER BY opened_at DESC`,
+        [tenantUuid],
+      );
+      const kdsTicketsRes = await client.query<Record<string, unknown>>(
+        `SELECT check_line_id AS "ticketId", kds_station_code AS "kdsStationCode",
+                kds_status AS "courseState", fired_at::text AS "firedAt"
+         FROM public.pos_kds_ticket_state WHERE tenant_id = $1::uuid ORDER BY fired_at DESC NULLS LAST`,
+        [tenantUuid],
+      );
+      const hkRes = await client.query<Record<string, unknown>>(
+        `SELECT hk_task_id AS "hkTaskId", unit_id AS "unitId", business_date::text AS "businessDate",
+                task_type AS "taskType", effort_credits::text AS "effortCredits",
+                task_status AS "taskStatus"
+         FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid ORDER BY queued_at DESC`,
+        [tenantUuid],
+      );
+      const spaRes = await client.query<Record<string, unknown>>(
+        `SELECT spa_booking_id AS "bookingId", therapist_user_id AS "therapistUserId",
+                guest_profile_id AS "guestProfileId", cabin_id AS "cabinId",
+                appointment_start_ts::text AS "startAt", appointment_end_ts::text AS "endAt",
+                booking_status AS "status"
+         FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid ORDER BY appointment_start_ts DESC`,
+        [tenantUuid],
+      );
+      const tsRes = await client.query<Record<string, unknown>>(
+        `SELECT ts_contract_id AS "contractId", contract_no AS "contractNo",
+                unit_id AS "unitId", buyer_profile_id AS "buyerProfileId",
+                total_contract_price::text AS "totalContractPrice",
+                contract_status AS "status"
+         FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid ORDER BY signed_at DESC`,
+        [tenantUuid],
+      );
+      const outboxRes = await client.query<Record<string, unknown>>(
+        `SELECT outbox_id AS "outboxId", target_system AS "targetSystem",
+                idempotency_key AS "idempotencyKey", delivery_status AS "deliveryStatus",
+                retry_count AS "retryCount", payload_jsonb AS "payload",
+                created_at::text AS "createdAt"
+         FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid ORDER BY created_at DESC`,
+        [tenantUuid],
+      );
+      const auditRes = await client.query<Record<string, unknown>>(
+        `SELECT audit_run_id AS "auditRunId", business_date_closed::text AS "businessDateClosed",
+                guest_ledger_balance::text AS "guestLedgerBalance",
+                city_ledger_balance::text AS "cityLedgerBalance",
+                deposit_ledger_balance::text AS "depositLedgerBalance",
+                logo_mahsup_pushed AS "logoMahsupPushed"
+         FROM public.night_audit_run_log WHERE tenant_id = $1::uuid ORDER BY business_date_closed DESC`,
+        [tenantUuid],
+      );
 
       return {
         businessDate,
@@ -684,7 +712,11 @@ export class LivePostgresWriteThroughAdapter {
         reservations: resRes.rows,
         stays: staysRes.rows,
         folios: foliosRes.rows,
+        posChecks: posChecksRes.rows,
+        kdsTickets: kdsTicketsRes.rows,
         hkTasks: hkRes.rows,
+        spaAppointments: spaRes.rows,
+        devremulkContracts: tsRes.rows,
         outboxEvents: outboxRes.rows,
         nightAuditRuns: auditRes.rows,
       };
@@ -710,11 +742,11 @@ export class LivePostgresWriteThroughAdapter {
       reservations: campusAndRows.reservations,
       stays: campusAndRows.stays,
       folios: campusAndRows.folios,
-      posChecks: [],
-      kdsTickets: [],
+      posChecks: campusAndRows.posChecks,
+      kdsTickets: campusAndRows.kdsTickets,
       hkTasks: campusAndRows.hkTasks,
-      spaAppointments: [],
-      devremulkContracts: [],
+      spaAppointments: campusAndRows.spaAppointments,
+      devremulkContracts: campusAndRows.devremulkContracts,
       outboxEvents: campusAndRows.outboxEvents,
       nightAuditRuns: campusAndRows.nightAuditRuns,
     };

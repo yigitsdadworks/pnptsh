@@ -149,6 +149,10 @@ import {
   type OutboxTopic,
 } from '@panoptesh/db';
 import {
+  createCanonicalRepositoryBundle,
+  type CanonicalRepositoryBundle,
+} from './persistence/canonical-repository-registry.js';
+import {
   HttpKbsSoapTransmitter,
   HttpGibSpecialIntegratorClient,
   HttpUetdsAndIysClient,
@@ -1237,6 +1241,11 @@ export class EdgeHttpRpcGateway {
   private readonly autoWriteThroughTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly lastWriteThroughErrors = new Map<string, PostgresErrorHttpMapping>();
   private readonly pgWriteThrough = new LivePostgresWriteThroughAdapter();
+  private readonly canonicalRepos: CanonicalRepositoryBundle = createCanonicalRepositoryBundle();
+
+  public getCanonicalRepositories(): CanonicalRepositoryBundle {
+    return this.canonicalRepos;
+  }
   private readonly poolDriver: PostgresPoolSqlDriver = getSharedPostgresPoolDriver();
   private readonly outboxWorker = new TransactionalOutboxWorker({
     driver: this.poolDriver,
