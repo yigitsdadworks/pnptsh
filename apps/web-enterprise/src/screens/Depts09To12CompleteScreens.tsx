@@ -183,6 +183,64 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Fire / Bump KDS Course
           </button>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-spa5d-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="spa5dBooking" />
+          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
+            <input
+              type="text"
+              name="cabinCode"
+              defaultValue="SUITE-TH-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="book-5d-spa-slot"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Book 5D Thermal Spa Slot
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-ftr325-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="ftrClinic13l" />
+          <input type="hidden" name="procedure" value="approveKdvk13lExemption" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Code 325 Dossier ID</label>
+            <input
+              type="text"
+              name="dossierId"
+              defaultValue="FTR-325-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="verify-seal-kdv-325"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Verify &amp; Seal KDV Code 325
+          </button>
+        </form>
         </div>
       )}
 
@@ -312,6 +370,64 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Fire / Bump KDS Course
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-spa5d-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="spa5dBooking" />
+          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
+            <input
+              type="text"
+              name="cabinCode"
+              defaultValue="SUITE-TH-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="book-5d-spa-slot"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Book 5D Thermal Spa Slot
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-ftr325-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="ftrClinic13l" />
+          <input type="hidden" name="procedure" value="approveKdvk13lExemption" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Code 325 Dossier ID</label>
+            <input
+              type="text"
+              name="dossierId"
+              defaultValue="FTR-325-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="verify-seal-kdv-325"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Verify &amp; Seal KDV Code 325
           </button>
         </form>
         </div>
@@ -458,6 +574,64 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Fire / Bump KDS Course
           </button>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-spa5d-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="spa5dBooking" />
+          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
+            <input
+              type="text"
+              name="cabinCode"
+              defaultValue="SUITE-TH-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="book-5d-spa-slot"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Book 5D Thermal Spa Slot
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-ftr325-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="ftrClinic13l" />
+          <input type="hidden" name="procedure" value="approveKdvk13lExemption" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Code 325 Dossier ID</label>
+            <input
+              type="text"
+              name="dossierId"
+              defaultValue="FTR-325-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="verify-seal-kdv-325"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Verify &amp; Seal KDV Code 325
+          </button>
+        </form>
         </div>
       )}
 
@@ -598,6 +772,64 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Fire / Bump KDS Course
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-spa5d-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="spa5dBooking" />
+          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
+            <input
+              type="text"
+              name="cabinCode"
+              defaultValue="SUITE-TH-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="book-5d-spa-slot"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Book 5D Thermal Spa Slot
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-ftr325-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="ftrClinic13l" />
+          <input type="hidden" name="procedure" value="approveKdvk13lExemption" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Code 325 Dossier ID</label>
+            <input
+              type="text"
+              name="dossierId"
+              defaultValue="FTR-325-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="verify-seal-kdv-325"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Verify &amp; Seal KDV Code 325
           </button>
         </form>
         </div>

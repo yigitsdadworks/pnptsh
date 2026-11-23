@@ -151,6 +151,64 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           </button>
         </form>
 
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-fefo-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="wmsFefoAndButchery" />
+          <input type="hidden" name="procedure" value="depleteFefoLot" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">FEFO Lot / SKU</label>
+            <input
+              type="text"
+              name="skuCode"
+              defaultValue="SKU-BEEF-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="execute-fefo-pick"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Execute FEFO Lot Pick
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-cayma-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="devremulkCayma" />
+          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
+            <input
+              type="text"
+              name="contractNo"
+              defaultValue="TS-KMK-2026-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="process-tkhk-cayma"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Process TKHK Art. 50 Cayma
+          </button>
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
           <a
@@ -287,6 +345,64 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Confirm Blind Receiving Slip
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-fefo-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="wmsFefoAndButchery" />
+          <input type="hidden" name="procedure" value="depleteFefoLot" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">FEFO Lot / SKU</label>
+            <input
+              type="text"
+              name="skuCode"
+              defaultValue="SKU-BEEF-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="execute-fefo-pick"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Execute FEFO Lot Pick
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-cayma-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="devremulkCayma" />
+          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
+            <input
+              type="text"
+              name="contractNo"
+              defaultValue="TS-KMK-2026-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="process-tkhk-cayma"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Process TKHK Art. 50 Cayma
           </button>
         </form>
 
@@ -438,6 +554,64 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Confirm Blind Receiving Slip
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-fefo-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="wmsFefoAndButchery" />
+          <input type="hidden" name="procedure" value="depleteFefoLot" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">FEFO Lot / SKU</label>
+            <input
+              type="text"
+              name="skuCode"
+              defaultValue="SKU-BEEF-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="execute-fefo-pick"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Execute FEFO Lot Pick
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-cayma-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="devremulkCayma" />
+          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
+            <input
+              type="text"
+              name="contractNo"
+              defaultValue="TS-KMK-2026-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="process-tkhk-cayma"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Process TKHK Art. 50 Cayma
           </button>
         </form>
 

@@ -184,6 +184,64 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
             Cast KMK Art. 31 Arsa Payı Vote
           </button>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-sgk-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="hrDenklestirmeAndSgk" />
+          <input type="hidden" name="procedure" value="verifySgkShiftClockIn" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Staff Badge / SGK ID</label>
+            <input
+              type="text"
+              name="employeeCode"
+              defaultValue="EMP-SGK-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="verify-sgk-clock-in"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Verify SGK Pre-Shift Clock-In
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-muster-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="securityGateAnprMuster" />
+          <input type="hidden" name="procedure" value="getEmergencyMusterRoll" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Muster Zone</label>
+            <input
+              type="text"
+              name="campusZone"
+              defaultValue="ZONE-ALL-BLOCKS"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="trigger-emergency-muster-roll"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Trigger Emergency Muster Roll
+          </button>
+        </form>
       </div>
     );
   }

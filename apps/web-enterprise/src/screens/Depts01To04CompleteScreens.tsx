@@ -135,6 +135,64 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           </button>
         </form>
 
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-revenue-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="revenueAndRates" />
+          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
+            <input
+              type="text"
+              name="ratePlanCode"
+              defaultValue="BAR-DIRECT-TRY"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-stop-sale"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Toggle Channel Stop-Sale
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-b2b-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>
+            <input
+              type="text"
+              name="proformaRef"
+              defaultValue="PROFORMA-B2B-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="run-fiyat-kontrol-audit"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Run Fiyat Kontrol Audit
+          </button>
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
           <a
@@ -289,6 +347,64 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Replay Failed Outbox Payloads
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-revenue-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="revenueAndRates" />
+          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
+            <input
+              type="text"
+              name="ratePlanCode"
+              defaultValue="BAR-DIRECT-TRY"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-stop-sale"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Toggle Channel Stop-Sale
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-b2b-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>
+            <input
+              type="text"
+              name="proformaRef"
+              defaultValue="PROFORMA-B2B-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="run-fiyat-kontrol-audit"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Run Fiyat Kontrol Audit
           </button>
         </form>
 
@@ -458,6 +574,64 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
           >
             Replay Failed Outbox Payloads
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-revenue-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="revenueAndRates" />
+          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
+            <input
+              type="text"
+              name="ratePlanCode"
+              defaultValue="BAR-DIRECT-TRY"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-stop-sale"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Toggle Channel Stop-Sale
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-b2b-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>
+            <input
+              type="text"
+              name="proformaRef"
+              defaultValue="PROFORMA-B2B-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="run-fiyat-kontrol-audit"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Run Fiyat Kontrol Audit
           </button>
         </form>
 

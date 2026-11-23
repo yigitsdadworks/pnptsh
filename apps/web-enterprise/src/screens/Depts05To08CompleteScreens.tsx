@@ -163,6 +163,64 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
           </button>
         </form>
 
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`tertiary-form-checkin-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="frontOffice" />
+          <input type="hidden" name="procedure" value="executeFrontDeskCheckIn" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Arrival PNR</label>
+            <input
+              type="text"
+              name="reservationId"
+              defaultValue="RES-ARR-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="complete-express-checkin"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Complete Express Check-In
+          </button>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`quaternary-form-cmms-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="cmmsAndLegionella" />
+          <input type="hidden" name="procedure" value="createMaintenanceWorkOrder" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Asset / Room Fault</label>
+            <input
+              type="text"
+              name="assetCode"
+              defaultValue="VALVE-TH-101"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dispatch-cmms-engineer"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Dispatch CMMS Engineer
+          </button>
+        </form>
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-700/60">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-slate-400">Contextual Drawers:</span>
