@@ -16,6 +16,8 @@
  * - Universal Event Delegation for all `[data-action]`, `[data-has-onclick="true"]`, and `form[data-rpc-form="true"]` elements.
  */
 
+import { UI_ACTION_RPC_REGISTRY } from './ui-action-registry.js';
+
 export type HospitalityAppSuite =
   | 'web-enterprise'
   | 'pos-kds'
@@ -577,14 +579,25 @@ export function getHospitalityInteractiveClientScript(
     openModal({
       title: 'Room ' + roomNumber + ' — Reservation & Front Desk Actions',
       subtitle: 'Stay Status: ' + foStatus + ' · Housekeeping: ' + hkStatus,
-      bodyHtml: bodyHtml,
+      bodyHtml: bodyHtml + '<div class="field-row" style="margin-top:8px"><label for="room-modal-tckn">TCKN / Passport (KBS Required)</label><input id="room-modal-tckn" data-modal-field="tcknOrPassport" type="text" placeholder="11-digit TCKN or Passport No" required /></div>',
       primaryLabel: 'Complete Check-In & Issue Key',
-      onConfirm: function() {
+      onConfirm: function(modalCard) {
+        var tcknInput = modalCard && modalCard.querySelector('[data-modal-field="tcknOrPassport"]');
+        var tcknVal = tcknInput && tcknInput.value ? String(tcknInput.value).trim() : '';
+        if (!tcknVal) {
+          toast('KBS Identity Required', 'TCKN or Passport number is mandatory for front-desk check-in.', 'error');
+          return;
+        }
         postJson('/api/screen-action', {
           screenCode: 'PMS-03',
           actionType: 'MUTATION',
-          payload: { reservationId: reservationId, roomNumber: unitCode, guestName: guestName }
-        }).then(function() {
+          payload: { reservationId: reservationId, roomNumber: unitCode, guestName: guestName, tcknOrPassport: tcknVal }
+        }).then(function(res) {
+          var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast('Check-In Rejected', String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))), 'error');
+            return;
+          }
           if (sourceEl) {
             sourceEl.setAttribute('data-fo-status', 'OCCUPIED_STAYOVER');
           }
@@ -1875,13 +1888,13 @@ export function getHospitalityInteractiveClientScript(
           var fallbackRemKurus = 0;
           if (modeVal === 'SPLIT_BY_PERCENT') {
             if (sourceRow && sourceRowKurus > 0 && sourceRowKurus === rawInputKurus) {
-              fallbackXferKurus = Math.round((sourceRowKurus * pctVal) / 100);
+              fallbackXferKurus = Number((BigInt(sourceRowKurus) * BigInt(Math.trunc(pctVal)) + 50n) / 100n);
               fallbackRemKurus = sourceRowKurus - fallbackXferKurus;
             } else if (sourceRow && sourceRowKurus > rawInputKurus) {
               fallbackXferKurus = rawInputKurus;
               fallbackRemKurus = sourceRowKurus - rawInputKurus;
             } else {
-              fallbackXferKurus = Math.round((rawInputKurus * pctVal) / 100);
+              fallbackXferKurus = Number((BigInt(rawInputKurus) * BigInt(Math.trunc(pctVal)) + 50n) / 100n);
               fallbackRemKurus = rawInputKurus - fallbackXferKurus;
             }
           } else if (modeVal === 'SPLIT_BY_EXACT_TRY') {
@@ -2077,7 +2090,7 @@ export function getHospitalityInteractiveClientScript(
           var fxK = parseKurusFromStr((fxInput && fxInput.value) || fxAmount);
           var r4 = parseRate4FromStr((rateInput && rateInput.value) || tcmbExchangeRate);
           if ((tVal === 'FX_CASH' || tVal === 'FX_CURRENCY_TCMB') && fxK > 0 && r4 > 0 && amtInput) {
-            amtInput.value = formatKurusToStr(Math.round((fxK * r4) / 10000));
+            amtInput.value = formatKurusToStr(Number((BigInt(fxK) * BigInt(r4) + 5000n) / 10000n));
           }
         };
         if (fxInput && typeof fxInput.addEventListener === 'function') {
@@ -2102,7 +2115,7 @@ export function getHospitalityInteractiveClientScript(
         var fxKurus = parseKurusFromStr(fxAmtVal);
         var rateScaled4 = parseRate4FromStr(tcmbVal);
         if ((tenderVal === 'FX_CASH' || tenderVal === 'FX_CURRENCY_TCMB') && fxKurus > 0 && rateScaled4 > 0) {
-          amtVal = formatKurusToStr(Math.round((fxKurus * rateScaled4) / 10000));
+          amtVal = formatKurusToStr(Number((BigInt(fxKurus) * BigInt(rateScaled4) + 5000n) / 10000n));
         }
 
         postJson('/api/pms/folio-settle-payment', {
@@ -3212,6 +3225,38 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
+    // 10C-0. PMS-03 Optical MRZ Passport/TCKK Autofill Scan
+    var mrzAutofillBtn = target.closest('[data-action="mrz-autofill-scan"], [data-testid="mrz-autofill-btn"]');
+    if (mrzAutofillBtn) {
+      ev.preventDefault();
+      var mrzForm = mrzAutofillBtn.closest('form') || document;
+      var mrzLinesEl = mrzForm.querySelector('[name="mrzLines"], [data-field="mrzLines"]');
+      var rawLines = mrzLinesEl && mrzLinesEl.value ? String(mrzLinesEl.value).split(/\\r?\\n/).filter(Boolean) : undefined;
+      postJson('/api/usb/mrz-scan', rawLines && rawLines.length > 0 ? { lines: rawLines } : {}).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast(
+            'Optical MRZ Scanner Unavailable',
+            String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : '503'))),
+            'error'
+          );
+          return;
+        }
+        var parsed = rData.parsed || rData;
+        var setField = function(selectors, val) {
+          if (!val) return;
+          var el = mrzForm.querySelector(selectors);
+          if (el) el.value = String(val);
+        };
+        setField('[name="guestName"], [name="fullName"]', parsed.fullName || ((parsed.givenNames || '') + ' ' + (parsed.surname || '')).trim());
+        setField('[name="tcknOrPassport"], [name="documentNumber"]', parsed.tckn || parsed.documentNumber);
+        setField('[name="nationality"]', parsed.nationality);
+        setField('[name="birthDate"]', parsed.birthDate);
+        toast('ICAO 9303 MRZ Autofill Complete', 'Identity fields populated from optical MRZ scan.', 'success');
+      });
+      return;
+    }
+
     // 10C-1. PMS-03 Encode Kale Kilit Smart Card & Trigger Queue-Room Ready SMS
     var encodeKaleBtn = target.closest('[data-action="encode-kale-keycard"]');
     if (encodeKaleBtn) {
@@ -3226,6 +3271,15 @@ export function getHospitalityInteractiveClientScript(
         skipTap: true
       }).then(function(res) {
         var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          encodeKaleBtn.setAttribute('data-encoded', 'false');
+          toast(
+            'Kale Keycard Encoder Error',
+            String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : '503'))),
+            'error'
+          );
+          return;
+        }
         encodeKaleBtn.textContent = 'Kale Keycard Encoded (Unit #' + ekRoom + ')';
         encodeKaleBtn.setAttribute('data-encoded', 'true');
         toast(
@@ -3368,7 +3422,7 @@ export function getHospitalityInteractiveClientScript(
       ev.preventDefault();
       var nads = nightAuditBtn.dataset || {};
       var naActionAttr = nightAuditBtn.getAttribute('data-action') || '';
-      var naActionType = nads.actionType || 'RUN_FULL_AUDIT_CLOSURE';
+      var naActionType = nads.actionType || 'EXECUTE_EOD_ROLLOVER';
       if (naActionAttr === 'night-audit-resolve-discrepancy') {
         naActionType = 'RESOLVE_DISCREPANCY';
       } else if (naActionAttr === 'night-audit-process-noshow') {
@@ -3383,8 +3437,9 @@ export function getHospitalityInteractiveClientScript(
         targetId: naTargetId,
         resolutionChoice: naChoice
       }).then(function(res) {
-        if (res && res.data && res.data.ok === false) {
-          toast('Night Audit Pre-Flight Gate', String(res.data.message || res.data.reason || 'Pre-flight exception open'), 'warning');
+        if (!res || !res.ok || (res.data && res.data.ok === false)) {
+          var errMsg = (res && res.data && (res.data.message || res.data.reason || res.data.error)) || ('HTTP ' + (res && res.status ? res.status : 'ERROR'));
+          toast('Night Audit Pre-Flight Gate', String(errMsg), 'warning');
         } else {
           toast('Night Audit Action Processed', naActionType + (naTargetId ? ' (' + naTargetId + ')' : '') + ' completed.', 'success');
         }
@@ -3517,23 +3572,41 @@ export function getHospitalityInteractiveClientScript(
       return;
     }
 
-    // 12. Universal Fallback for any [data-has-onclick="true"], [data-action], or .btn (excluding navigation links & form submit buttons)
-    var genericBtn = target.closest('[data-has-onclick="true"], [data-action], button.btn');
-    if (genericBtn) {
-      if (genericBtn.tagName === 'A' && genericBtn.getAttribute('href')) {
+    // 11C. Registered UI Action Dispatcher (explicit canonical-procedure-map lookup)
+    // 12. Fail-Closed Unregistered Action Guard (zero silent generic mutation fallback)
+    var REGISTERED_UI_ACTIONS = ${JSON.stringify(UI_ACTION_RPC_REGISTRY)};
+    var actionBtn = target.closest('[data-has-onclick="true"], [data-action], button.btn');
+    if (actionBtn) {
+      if (actionBtn.tagName === 'A' && actionBtn.getAttribute('href')) {
         return;
       }
-      if (genericBtn.type === 'submit' && genericBtn.closest('form')) {
+      if (actionBtn.type === 'submit' && actionBtn.closest('form')) {
         return;
       }
       ev.preventDefault();
-      var gds = genericBtn.dataset || {};
+      var gds = actionBtn.dataset || {};
       var screenCode = gds.screenCode || detectActiveScreenCode();
-      var label = (genericBtn.textContent || gds.action || 'Screen Action').trim().slice(0, 60);
+      var actionName = (gds.action || '').trim();
+      var label = (actionBtn.textContent || actionName || 'Screen Action').trim().slice(0, 60);
+      var registeredTarget = actionName && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, actionName)
+        ? REGISTERED_UI_ACTIONS[actionName]
+        : null;
+
+      if (!registeredTarget) {
+        actionBtn.setAttribute('data-last-action-status', 'UNREGISTERED_UI_ACTION');
+        toast(
+          'UNREGISTERED_UI_ACTION',
+          'Action "' + (actionName || label) + '" on ' + screenCode + ' is not registered in UI_ACTION_RPC_REGISTRY.',
+          'error'
+        );
+        return;
+      }
 
       var harvestedPayload = {
-        buttonAction: gds.action || label,
-        testId: genericBtn.getAttribute('data-testid') || undefined
+        buttonAction: actionName,
+        targetRouter: registeredTarget.router,
+        targetProcedure: registeredTarget.procedure,
+        testId: actionBtn.getAttribute('data-testid') || undefined
       };
       var dsKeys = Object.keys(gds);
       for (var dIdx = 0; dIdx < dsKeys.length; dIdx++) {
@@ -3543,7 +3616,7 @@ export function getHospitalityInteractiveClientScript(
         }
       }
 
-      var container = genericBtn.closest('form, .p-3, .p-4, section, .dept-screen-wrapper');
+      var container = actionBtn.closest('form, .p-3, .p-4, section, .dept-screen-wrapper');
       if (container && typeof container.querySelectorAll === 'function') {
         var controls = container.querySelectorAll('input, select, textarea');
         for (var cIdx = 0; cIdx < controls.length; cIdx++) {
@@ -3564,18 +3637,22 @@ export function getHospitalityInteractiveClientScript(
 
       postJson('/api/screen-action', {
         screenCode: screenCode,
-        actionType: 'MUTATION',
+        actionType: registeredTarget.actionType,
         payload: harvestedPayload
       }).then(function(res) {
         if (res.ok && !(res.data && res.data.ok === false)) {
-          genericBtn.setAttribute('data-last-action-status', 'COMMITTED');
-          toast(screenCode + ' Action Executed', label + ' completed via Edge RPC.', 'success');
+          actionBtn.setAttribute('data-last-action-status', 'COMMITTED');
+          toast(
+            screenCode + ' Action Executed',
+            label + ' completed via ' + registeredTarget.router + '.' + registeredTarget.procedure + '.',
+            'success'
+          );
           refreshLiveStateInDom();
         } else {
           var errText =
             (res.data && (res.data.message || res.data.error)) ||
             ('HTTP ' + (res.status || 500));
-          genericBtn.setAttribute('data-last-action-status', 'FAILED');
+          actionBtn.setAttribute('data-last-action-status', 'FAILED');
           toast(screenCode + ' Action Failed', label + ' rejected: ' + String(errText), 'error');
         }
       });
@@ -3591,13 +3668,26 @@ export function getHospitalityInteractiveClientScript(
     }
 
     var formData = new FormData(form);
-    var payload = {};
+    var fields = {};
     formData.forEach(function(val, key) {
-      payload[key] = val;
+      fields[key] = val;
     });
 
-    var actionUrl = form.getAttribute('action') || window.location.pathname;
-    postJson(actionUrl, payload).then(function(res) {
+    var explicitAction = form.getAttribute('action');
+    var screenCode =
+      form.getAttribute('data-screen-code') ||
+      (fields.screenCode ? String(fields.screenCode) : '') ||
+      getCurrentScreenCode();
+    var actionUrl = explicitAction && explicitAction.trim() ? explicitAction.trim() : '/api/screen-action';
+    var requestBody =
+      actionUrl === '/api/screen-action' || actionUrl.indexOf('/api/screen-action') === 0
+        ? {
+            screenCode: screenCode,
+            actionType: form.getAttribute('data-action-type') || 'MUTATION',
+            payload: fields
+          }
+        : fields;
+    postJson(actionUrl, requestBody).then(function(res) {
       if (res.ok) {
         toast('Changes Saved', 'Live workspace state updated via ' + actionUrl + '.', 'success');
         setTimeout(function() {

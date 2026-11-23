@@ -31,6 +31,8 @@ import {
   ContextualDrawerOverlayContent,
   isStrictDomainDrawer,
   validateDrawerDomainPayload,
+  getDrawerDomainFields,
+  resolveDrawerScreenToRpc,
   type WorkspaceAndDrawerContext,
 } from '../drawer-overlay-engine.js';
 
@@ -327,14 +329,17 @@ describe('Wave 22: Slide-Over Contextual Drawer Overlay Engine & 63-Drawer Mappi
       expect(html).toContain('href="/?app=web-enterprise&amp;screen=PMS-01"');
       expect(html).toContain('Close Drawer (Esc)');
 
-      // Interactive RPC Mutation Form
+      // Interactive RPC Mutation Form (strict domain fields — zero generic catch-all inputs)
       expect(html).toContain('data-rpc-form="true"');
       expect(html).toContain('data-testid="drawer-interactive-rpc-form"');
       expect(html).toContain('data-screen-code="PMS-04"');
       expect(html).toContain('data-testid="drawer-entity-input"');
-      expect(html).toContain('data-testid="drawer-note-input"');
-      expect(html).toContain('data-testid="drawer-amount-input"');
-      expect(html).toContain('data-testid="drawer-status-select"');
+      expect(html).toContain('name="wristbandUid"');
+      expect(html).toContain('name="topUpAmountTry"');
+      expect(html).toContain('name="offlineCapTry"');
+      expect(html).not.toContain('name="operationalNote"');
+      expect(html).not.toContain('name="operationalAmount"');
+      expect(html).not.toContain('name="operationalStatus"');
       expect(html).toContain('data-rpc-action="true"');
       expect(html).toContain('data-testid="drawer-submit-mutation-btn"');
       expect(html).toContain('⚡ Apply Drawer Mutation &amp; Sync Parent Workspace');
@@ -395,6 +400,141 @@ describe('Wave 22: Slide-Over Contextual Drawer Overlay Engine & 63-Drawer Mappi
       if (acceptedValid.valid) {
         expect(acceptedValid.sanitizedPayload['folioId']).toBe('FOL-001');
         expect(acceptedValid.sanitizedPayload['parentWorkspace']).toBeUndefined();
+      }
+    });
+
+    it('Batch A1: validates all 12 Revenue, Pricing, Reservations & Sales strict drawers accept rendered defaults and reject invalid/catch-all payloads', () => {
+      const batchA1Codes = [
+        'PMS-12-RTE',
+        'PMS-12-POL',
+        'PMS-12-CAL',
+        'PMS-12-GRP',
+        'PMS-12-AGE',
+        'PMS-02-DEP',
+        'PMS-02-WL',
+        'PMS-14B',
+        'PMS-14C',
+        'PMS-14-SPO',
+        'PMS-14-CORP',
+        'SLS-02',
+      ];
+
+      for (const code of batchA1Codes) {
+        expect(isStrictDomainDrawer(code)).toBe(true);
+
+        // Must reject empty payload and catch-all operationalNote
+        expect(validateDrawerDomainPayload(code, {}).valid).toBe(false);
+        expect(
+          validateDrawerDomainPayload(code, { operationalNote: 'catch-all', operationalAmount: '10.00' }).valid,
+        ).toBe(false);
+
+        // Must accept exact rendered default fields from getDrawerDomainFields
+        const rpc = resolveDrawerScreenToRpc(code);
+        const fields = getDrawerDomainFields(code, rpc.router, rpc.procedure, 'TEST-ENT-01');
+        expect(fields.length).toBeGreaterThanOrEqual(4);
+        const defaultPayload: Record<string, unknown> = { entityId: 'TEST-ENT-01' };
+        for (const f of fields) {
+          defaultPayload[f.name] = f.defaultValue;
+        }
+        const validated = validateDrawerDomainPayload(code, defaultPayload);
+        expect(validated.valid).toBe(true);
+      }
+    });
+
+    it('Batch A2: validates all 8 Front Office, Guest Experience & Housekeeping strict drawers accept rendered defaults and reject invalid/catch-all payloads', () => {
+      const batchA2Codes = [
+        'PMS-04',
+        'PMS-16',
+        'GX-12',
+        'GX-13',
+        'OPS-06',
+        'OPS-07',
+        'OPS-08',
+        'OPS-09',
+      ];
+
+      for (const code of batchA2Codes) {
+        expect(isStrictDomainDrawer(code)).toBe(true);
+        expect(validateDrawerDomainPayload(code, {}).valid).toBe(false);
+        expect(
+          validateDrawerDomainPayload(code, { operationalNote: 'catch-all', operationalAmount: '10.00' }).valid,
+        ).toBe(false);
+
+        const rpc = resolveDrawerScreenToRpc(code);
+        const fields = getDrawerDomainFields(code, rpc.router, rpc.procedure, 'TEST-ENT-02');
+        expect(fields.length).toBeGreaterThanOrEqual(4);
+        const defaultPayload: Record<string, unknown> = { entityId: 'TEST-ENT-02' };
+        for (const f of fields) {
+          defaultPayload[f.name] = f.defaultValue;
+        }
+        const validated = validateDrawerDomainPayload(code, defaultPayload);
+        expect(validated.valid).toBe(true);
+      }
+    });
+
+    it('Batch A3: validates all 12 Engineering, F&B, Spa & Recreation strict drawers accept rendered defaults and reject invalid/catch-all payloads', () => {
+      const batchA3Codes = [
+        'OPS-05-LEG',
+        'OPS-05-PTW',
+        'OPS-05-FLT',
+        'OPS-05-GRD',
+        'FNB-12',
+        'SPA-08',
+        'SPA-09',
+        'SPA-11',
+        'SPA-12',
+        'SPA-13',
+        'GX-15',
+        'GX-16',
+      ];
+
+      for (const code of batchA3Codes) {
+        expect(isStrictDomainDrawer(code)).toBe(true);
+        expect(validateDrawerDomainPayload(code, {}).valid).toBe(false);
+        expect(
+          validateDrawerDomainPayload(code, { operationalNote: 'catch-all', operationalAmount: '10.00' }).valid,
+        ).toBe(false);
+
+        const rpc = resolveDrawerScreenToRpc(code);
+        const fields = getDrawerDomainFields(code, rpc.router, rpc.procedure, 'TEST-ENT-03');
+        expect(fields.length).toBeGreaterThanOrEqual(4);
+        const defaultPayload: Record<string, unknown> = { entityId: 'TEST-ENT-03' };
+        for (const f of fields) {
+          defaultPayload[f.name] = f.defaultValue;
+        }
+        const validated = validateDrawerDomainPayload(code, defaultPayload);
+        expect(validated.valid).toBe(true);
+      }
+    });
+
+    it('Batch A4 (63/63 Complete Coverage): every DRAWER screen in SCREEN_CATALOGUE is strictly Zod-schematized, rejects catch-all fields, and accepts its rendered domain defaults', () => {
+      const all63Drawers = SCREEN_CATALOGUE.filter((s) => s.type === 'DRAWER');
+      expect(all63Drawers.length).toBe(63);
+
+      for (const drawer of all63Drawers) {
+        const code = drawer.code.toUpperCase();
+        expect(isStrictDomainDrawer(code), `Drawer ${code} missing from STRICT_DOMAIN_DRAWER_SCHEMAS`).toBe(true);
+
+        // Must reject empty payload and catch-all fields
+        expect(validateDrawerDomainPayload(code, {}).valid, `Drawer ${code} must reject empty payload`).toBe(false);
+        expect(
+          validateDrawerDomainPayload(code, { operationalNote: 'catch-all', operationalAmount: '10.00' }).valid,
+          `Drawer ${code} must reject catch-all operationalNote/operationalAmount`,
+        ).toBe(false);
+
+        // Must accept its exact rendered domain field defaults
+        const rpc = resolveDrawerScreenToRpc(code);
+        const fields = getDrawerDomainFields(code, rpc.router, rpc.procedure, 'TEST-ENT-63', drawer);
+        expect(fields.length, `Drawer ${code} must render at least 2 typed domain fields`).toBeGreaterThanOrEqual(2);
+        const defaultPayload: Record<string, unknown> = { entityId: 'TEST-ENT-63' };
+        for (const f of fields) {
+          defaultPayload[f.name] = f.defaultValue;
+        }
+        const validated = validateDrawerDomainPayload(code, defaultPayload);
+        expect(
+          validated.valid,
+          `Drawer ${code} default fields failed strict Zod validation: ${validated.valid ? '' : validated.error}`,
+        ).toBe(true);
       }
     });
   });

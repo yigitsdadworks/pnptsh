@@ -163,6 +163,452 @@ const wmsInventoryLotDrawerSchema = z
   })
   .strict();
 
+// --- Batch A1: Revenue, Pricing, Reservations & Sales Drawers (12) ---
+
+const isoDateStringSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}/, 'Date must be an ISO-8601 date string (YYYY-MM-DD)');
+
+const ratePlanDrawerSchema = z
+  .object({
+    ratePlanCode: z.string().trim().min(1),
+    baseCurrency: z.enum(['TRY', 'EUR', 'USD', 'GBP']),
+    derivedOffsetPct: z.coerce.number().min(-90).max(300),
+    isDayUse: z.enum(['true', 'false']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const cancellationPolicyDrawerSchema = z
+  .object({
+    policyCode: z.string().trim().min(1),
+    freeCancelHoursBeforeArrival: z.coerce.number().int().min(0).max(720),
+    depositPct: z.coerce.number().min(0).max(100),
+    noShowPenaltyNights: z.coerce.number().int().min(0).max(14),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const seasonCalendarDrawerSchema = z
+  .object({
+    seasonCode: z.string().trim().min(1),
+    startDate: isoDateStringSchema,
+    endDate: isoDateStringSchema,
+    demandMultiplier: z.coerce.number().min(0.5).max(5.0),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const groupDisplacementDrawerSchema = z
+  .object({
+    groupId: z.string().trim().min(1),
+    requestedRooms: z.coerce.number().int().min(1).max(1000),
+    offeredAdrTry: tryAmountStringSchema,
+    displacedTransientAdrTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const childAgeBracketDrawerSchema = z
+  .object({
+    minCompletedMonths: z.coerce.number().int().min(0).max(215),
+    maxCompletedMonths: z.coerce.number().int().min(0).max(215),
+    supplementTry: tryAmountStringSchema,
+    discountPct: z.coerce.number().min(0).max(100),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const advanceDepositDrawerSchema = z
+  .object({
+    reservationId: z.string().trim().min(1),
+    expectedDepositTry: tryAmountStringSchema,
+    bankWireRef: z.string().trim().min(1),
+    matchStatus: z.enum(['MATCHED', 'PARTIAL_WIRE', 'PENDING_SWIFT', 'DISPUTED']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const waitlistResolverDrawerSchema = z
+  .object({
+    reservationId: z.string().trim().min(1),
+    resolutionAction: z.enum(['PROMOTE_TO_CONFIRMED', 'EXTEND_OPTION_HOLD', 'MERGE_DUPLICATE', 'RELEASE_WAITLIST']),
+    optionExpiresAt: isoDateStringSchema,
+    mergeTargetId: z.string().trim().optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const tourOperatorAllotmentDrawerSchema = z
+  .object({
+    agencyCariCode: z.string().trim().min(1),
+    allotmentRooms: z.coerce.number().int().min(0).max(500),
+    releaseDays: z.coerce.number().int().min(0).max(180),
+    cutoffDate: isoDateStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const earlyBookingBurnDownDrawerSchema = z
+  .object({
+    contractCode: z.string().trim().min(1),
+    ebPrepaymentTry: tryAmountStringSchema,
+    burnDownDate: isoDateStringSchema,
+    allocationNotes: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const spoBroadcasterDrawerSchema = z
+  .object({
+    spoCode: z.string().trim().min(1),
+    channelCodes: z.string().trim().min(1),
+    actionMode: z.enum(['PUBLISH_SPO', 'STOP_SALE', 'RELEASE_ALLOTMENT']),
+    effectiveFrom: isoDateStringSchema,
+    effectiveTo: isoDateStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const corporateRateDrawerSchema = z
+  .object({
+    corpCariCode: z.string().trim().min(1),
+    rateType: z.enum(['LRA', 'NLRA']),
+    contractedAdrTry: tryAmountStringSchema,
+    roomNightsCommitment: z.coerce.number().int().min(1).max(50000),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const banquetFloorOpsDrawerSchema = z
+  .object({
+    beoNumber: z.string().trim().min(1),
+    actualCountedPax: z.coerce.number().int().min(1).max(5000),
+    casualStaffCount: z.coerce.number().int().min(0).max(500),
+    banquetCheckAmountTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+// --- Batch A2: Front Office, Guest Experience & Housekeeping Drawers (8) ---
+
+const wristbandEncoderDrawerSchema = z
+  .object({
+    stayId: z.string().trim().min(1),
+    wristbandUid: z.string().trim().min(4),
+    topUpAmountTry: tryAmountStringSchema,
+    offlineCapTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const regCardQueueRoomDrawerSchema = z
+  .object({
+    reservationId: z.string().trim().min(1),
+    tcknOrPassport: z.string().trim().min(5),
+    kvkkConsentSigned: z.enum(['true', 'false']),
+    queuePriority: z.enum(['VIP_RUSH', 'EARLY_ARRIVAL', 'STANDARD', 'GROUP_BLOCK']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const lostAndFoundDrawerSchema = z
+  .object({
+    itemBarcode: z.string().trim().min(1),
+    foundUnitNumber: z.string().trim().min(1),
+    custodyAction: z.enum(['LOG_FOUND', 'CLAIM_VERIFIED', 'DISPATCH_COURIER', 'DISPOSED_EXPIRED']),
+    courierTrackingNo: z.string().trim().optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const vipAmenityOrderDrawerSchema = z
+  .object({
+    stayId: z.string().trim().min(1),
+    amenityPackageCode: z.string().trim().min(1),
+    deliveryTimeIso: isoDateStringSchema,
+    vipTier: z.enum(['VIP1_ROYAL', 'VIP2_HONEYMOON', 'VIP3_BIRTHDAY', 'VIP4_REPEAT']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const guestLaundryDrawerSchema = z
+  .object({
+    stayId: z.string().trim().min(1),
+    serviceType: z.enum(['EXPRESS_3H', 'SAME_DAY_PRESS', 'DRY_CLEANING', 'STANDARD_WASH']),
+    pieceCount: z.coerce.number().int().min(1).max(200),
+    chargeTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const deepCleanRotationDrawerSchema = z
+  .object({
+    unitNumber: z.string().trim().min(1),
+    rotationType: z.enum(['DEEP_CLEAN', 'MATTRESS_TURN', 'TURNDOWN_SERVICE', 'THERMAL_SANITIZE']),
+    scheduledDate: isoDateStringSchema,
+    assignedAttendantId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const guestLoanCustodyDrawerSchema = z
+  .object({
+    stayId: z.string().trim().min(1),
+    loanItemBarcode: z.string().trim().min(1),
+    itemCategory: z.enum(['BABY_CRIB', 'STROLLER', 'WHEELCHAIR', 'ADAPTER_KIT', 'EXTRA_BED']),
+    depositHoldTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const hkSectionConfigDrawerSchema = z
+  .object({
+    sectionCode: z.string().trim().min(1),
+    stayoverCredits: z.coerce.number().min(0.5).max(10),
+    checkoutCredits: z.coerce.number().min(0.5).max(10),
+    shiftCapCredits: z.coerce.number().min(5).max(40),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+// --- Batch A3: Engineering, F&B, Spa & Recreation Drawers (12) ---
+
+const legionellaSafetyDrawerSchema = z
+  .object({
+    loopCode: z.string().trim().min(1),
+    boilerTempC: z.coerce.number().min(40).max(95),
+    returnTempC: z.coerce.number().min(30).max(85),
+    legionellaCfuL: z.coerce.number().int().min(0).max(100000),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const permitToWorkDrawerSchema = z
+  .object({
+    workOrderId: z.string().trim().min(1),
+    ptwPermitType: z.enum(['HOT_WORK', 'HIGH_VOLTAGE', 'CONFINED_SPACE', 'WORKING_AT_HEIGHT']),
+    contractorVkn: z.string().trim().regex(/^\d{10,11}$/, 'Contractor VKN/TCKN must be 10 or 11 digits'),
+    safetyOfficerId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const fleetMaintenanceDrawerSchema = z
+  .object({
+    vehiclePlate: z.string().trim().min(4),
+    odometerKm: z.coerce.number().int().min(0).max(2000000),
+    maintenanceType: z.enum(['PERIODIC_SERVICE', 'BRAKE_SAFETY', 'BATTERY_PACK', 'D2_INSPECTION']),
+    d2CertValidUntil: isoDateStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const groundsPestControlDrawerSchema = z
+  .object({
+    campusZoneCode: z.string().trim().min(1),
+    treatmentType: z.enum(['IRRIGATION_CYCLE', 'IPM_PEST_CONTROL', 'FOREST_FIREBREAK', 'TURF_FERTILIZE']),
+    chemicalBatchNo: z.string().trim().min(1),
+    scheduledDate: isoDateStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const fnbOutletEodDrawerSchema = z
+  .object({
+    outletCode: z.string().trim().min(1),
+    zReportNumber: z.string().trim().min(1),
+    voidReasonCode: z.enum(['NONE', 'GUEST_CHANGED_MIND', 'KITCHEN_86', 'DUPLICATE_FIRE', 'IKRAM_COMP']),
+    ikramTargetDeptNo: z.coerce.number().int().min(1).max(20),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const poolWaterQualityDrawerSchema = z
+  .object({
+    basinCode: z.string().trim().min(1),
+    phValue: z.coerce.number().min(6.0).max(8.5),
+    freeChlorinePpm: z.coerce.number().min(0).max(10),
+    waterTempC: z.coerce.number().min(10).max(50),
+    lifeguardId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const wellnessCureProgressDrawerSchema = z
+  .object({
+    dossierId: z.string().trim().min(1),
+    completedSessions: z.coerce.number().int().min(0).max(100),
+    remainingSessions: z.coerce.number().int().min(0).max(100),
+    therapistId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const localClubMembershipDrawerSchema = z
+  .object({
+    memberProfileId: z.string().trim().min(1),
+    membershipTier: z.enum(['THERMAL_GOLD', 'FITNESS_SILVER', 'FAMILY_PLATINUM', 'DAY_PASS_BUNDLE']),
+    validUntilDate: isoDateStringSchema,
+    monthlyFeeTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const spaHealthIntakeDrawerSchema = z
+  .object({
+    guestProfileId: z.string().trim().min(1),
+    bpSystolicMmhg: z.coerce.number().int().min(70).max(240),
+    contraindicationFlags: z.enum(['NONE', 'HYPERTENSION', 'PREGNANCY', 'CARDIAC_PACEMAKER', 'ACUTE_INFLAMMATION']),
+    consentSigned: z.enum(['true', 'false']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const spaServiceMenuDrawerSchema = z
+  .object({
+    serviceCode: z.string().trim().min(1),
+    durationMinutes: z.coerce.number().int().min(15).max(360),
+    turnaroundBufferMins: z.coerce.number().int().min(5).max(90),
+    priceTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const sportsCourtBookingDrawerSchema = z
+  .object({
+    facilityCode: z.string().trim().min(1),
+    slotStartIso: isoDateStringSchema,
+    participantCount: z.coerce.number().int().min(1).max(60),
+    instructorId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const babysittingConsoleDrawerSchema = z
+  .object({
+    childProfileId: z.string().trim().min(1),
+    ageMonths: z.coerce.number().int().min(3).max(180),
+    guardianProfileId: z.string().trim().min(1),
+    waiverSigned: z.enum(['true', 'false']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+// --- Batch A4: HR, Mobile/Kiosk, Security & B2B Portal Drawers (12) ---
+
+const usaliFteLaborDrawerSchema = z
+  .object({
+    departmentNo: z.coerce.number().int().min(1).max(20),
+    periodMonth: z.string().trim().regex(/^\d{4}-\d{2}$/, 'Period month must be YYYY-MM'),
+    actualFte: z.coerce.number().min(0).max(2000),
+    laborCostTry: tryAmountStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const personnelFileZimmetDrawerSchema = z
+  .object({
+    employeeId: z.string().trim().min(1),
+    sgkBildirgeNo: z.string().trim().min(1),
+    workPermitExpiresOn: isoDateStringSchema,
+    zimmetItemCode: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const annualLeaveERaporDrawerSchema = z
+  .object({
+    employeeId: z.string().trim().min(1),
+    leaveType: z.enum(['ANNUAL_LEAVE', 'SHIFT_OFF_DENKLESTIRME', 'SICK_E_RAPOR', 'UNPAID_LEAVE']),
+    startDate: isoDateStringSchema,
+    endDate: isoDateStringSchema,
+    eRaporRef: z.string().trim().optional(),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const essLmsTrainingDrawerSchema = z
+  .object({
+    employeeId: z.string().trim().min(1),
+    courseCode: z.string().trim().min(1),
+    completionScorePct: z.coerce.number().min(0).max(100),
+    certifiedAtIso: isoDateStringSchema,
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const employeeExitClearanceDrawerSchema = z
+  .object({
+    employeeId: z.string().trim().min(1),
+    terminationDate: isoDateStringSchema,
+    badgeRevoked: z.enum(['true', 'false']),
+    assetsCleared: z.enum(['true', 'false']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const mobileExpressCheckoutDrawerSchema = z
+  .object({
+    stayId: z.string().trim().min(1),
+    folioSettled: z.enum(['true', 'false']),
+    eInvoiceEmail: z.string().trim().email(),
+    npsScore: z.coerce.number().int().min(0).max(10),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const kioskSmartTvDrawerSchema = z
+  .object({
+    kioskId: z.string().trim().min(1),
+    deviceMode: z.enum(['CHECKIN_KIOSK', 'SMART_TV_GUEST_HUB', 'MAINTENANCE_LOCK']),
+    cardDispenserStock: z.coerce.number().int().min(0).max(1000),
+    onlineStatus: z.enum(['ONLINE', 'DEGRADED', 'OFFLINE']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const guardTourPatrolDrawerSchema = z
+  .object({
+    guardEmployeeId: z.string().trim().min(1),
+    checkpointQrCode: z.string().trim().min(1),
+    campusZoneCode: z.string().trim().min(1),
+    incidentFlag: z.enum(['NONE', 'DOOR_AJAR', 'PERIMETER_ALERT', 'MEDICAL_ASSIST']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const masterKeyCustodyDrawerSchema = z
+  .object({
+    masterKeyCode: z.string().trim().min(1),
+    custodianEmployeeId: z.string().trim().min(1),
+    actionType: z.enum(['CHECK_OUT_KEY', 'RETURN_KEY', 'EMERGENCY_OVERRIDE_AUDIT']),
+    shiftAuditNote: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const safeDepositBoxDrawerSchema = z
+  .object({
+    boxNumber: z.string().trim().min(1),
+    stayId: z.string().trim().min(1),
+    custodyEvent: z.enum(['ASSIGN_BOX', 'DUAL_KEY_ACCESS', 'CLOSE_RELEASE']),
+    witnessStaffId: z.string().trim().min(1),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+const b2bExtranetPcoDrawerSchema = z
+  .object({
+    agencyOrPcoCode: z.string().trim().min(1),
+    groupCode: z.string().trim().min(1),
+    roomingListCount: z.coerce.number().int().min(1).max(2000),
+    approvalStatus: z.enum(['PENDING_REVIEW', 'APPROVED_SYNCED', 'REJECTED_CAPACITY']),
+    entityId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
 export const STRICT_DOMAIN_DRAWER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   'PMS-05': folioFinancialDrawerSchema,
   'PMS-05-SPL': folioFinancialDrawerSchema,
@@ -192,6 +638,54 @@ export const STRICT_DOMAIN_DRAWER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>
   'WMS-09A': wmsInventoryLotDrawerSchema,
   'WMS-12': wmsInventoryLotDrawerSchema,
   'WMS-13': wmsInventoryLotDrawerSchema,
+  // Batch A1 (12 Drawers)
+  'PMS-12-RTE': ratePlanDrawerSchema,
+  'PMS-12-POL': cancellationPolicyDrawerSchema,
+  'PMS-12-CAL': seasonCalendarDrawerSchema,
+  'PMS-12-GRP': groupDisplacementDrawerSchema,
+  'PMS-12-AGE': childAgeBracketDrawerSchema,
+  'PMS-02-DEP': advanceDepositDrawerSchema,
+  'PMS-02-WL': waitlistResolverDrawerSchema,
+  'PMS-14B': tourOperatorAllotmentDrawerSchema,
+  'PMS-14C': earlyBookingBurnDownDrawerSchema,
+  'PMS-14-SPO': spoBroadcasterDrawerSchema,
+  'PMS-14-CORP': corporateRateDrawerSchema,
+  'SLS-02': banquetFloorOpsDrawerSchema,
+  // Batch A2 (8 Drawers)
+  'PMS-04': wristbandEncoderDrawerSchema,
+  'PMS-16': regCardQueueRoomDrawerSchema,
+  'GX-12': lostAndFoundDrawerSchema,
+  'GX-13': vipAmenityOrderDrawerSchema,
+  'OPS-06': guestLaundryDrawerSchema,
+  'OPS-07': deepCleanRotationDrawerSchema,
+  'OPS-08': guestLoanCustodyDrawerSchema,
+  'OPS-09': hkSectionConfigDrawerSchema,
+  // Batch A3 (12 Drawers)
+  'OPS-05-LEG': legionellaSafetyDrawerSchema,
+  'OPS-05-PTW': permitToWorkDrawerSchema,
+  'OPS-05-FLT': fleetMaintenanceDrawerSchema,
+  'OPS-05-GRD': groundsPestControlDrawerSchema,
+  'FNB-12': fnbOutletEodDrawerSchema,
+  'SPA-08': poolWaterQualityDrawerSchema,
+  'SPA-09': wellnessCureProgressDrawerSchema,
+  'SPA-11': localClubMembershipDrawerSchema,
+  'SPA-12': spaHealthIntakeDrawerSchema,
+  'SPA-13': spaServiceMenuDrawerSchema,
+  'GX-15': sportsCourtBookingDrawerSchema,
+  'GX-16': babysittingConsoleDrawerSchema,
+  // Batch A4 (12 Drawers — completing 63/63 strict coverage)
+  'HR-03B': usaliFteLaborDrawerSchema,
+  'HR-10': personnelFileZimmetDrawerSchema,
+  'HR-11': annualLeaveERaporDrawerSchema,
+  'HR-12': essLmsTrainingDrawerSchema,
+  'HR-08': employeeExitClearanceDrawerSchema,
+  'APP-08': mobileExpressCheckoutDrawerSchema,
+  'KSK-01': kioskSmartTvDrawerSchema,
+  'SEC-02': guardTourPatrolDrawerSchema,
+  'SEC-04': masterKeyCustodyDrawerSchema,
+  'SEC-06': safeDepositBoxDrawerSchema,
+  'WEB-02': b2bExtranetPcoDrawerSchema,
+  'WEB-03': b2bExtranetPcoDrawerSchema,
 };
 
 const GENERIC_INSPECTOR_KEYS = new Set([
@@ -692,16 +1186,14 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
   )}`;
   const displayEntityId = context.entityId || 'LIVE-CTX-01';
   const activeCodeNorm = (context.activeDrawerId ?? '').trim().toUpperCase();
-  const isStrictFinancialOrStatutory = isStrictDomainDrawer(activeCodeNorm);
-  const strictOverlayFields = isStrictFinancialOrStatutory
-    ? getDrawerDomainFields(
-        activeCodeNorm,
-        resolveDrawerScreenToRpc(activeCodeNorm).router,
-        resolveDrawerScreenToRpc(activeCodeNorm).procedure,
-        displayEntityId,
-        context.activeDrawerDef,
-      )
-    : [];
+  const activeRpc = resolveDrawerScreenToRpc(activeCodeNorm);
+  const strictOverlayFields = getDrawerDomainFields(
+    activeCodeNorm,
+    activeRpc.router,
+    activeRpc.procedure,
+    displayEntityId,
+    context.activeDrawerDef,
+  );
 
   return (
     <aside
@@ -776,74 +1268,34 @@ export const ContextualDrawerSlideOverOverlay: FC<ContextualDrawerSlideOverOverl
                   class="drawer-input-control"
                 />
               </div>
-              {isStrictFinancialOrStatutory ? (
-                strictOverlayFields.map((field) => (
-                  <div key={field.name} class="drawer-field-group" data-testid={`drawer-strict-field-${field.name}`}>
-                    <label for={`drawer-overlay-field-${field.name}`}>{field.label}:</label>
-                    {field.type === 'select' && field.options ? (
-                      <select
-                        id={`drawer-overlay-field-${field.name}`}
-                        name={field.name}
-                        data-testid={`drawer-input-${field.name}`}
-                        class="drawer-select-control"
-                      >
-                        {field.options.map((opt) => (
-                          <option key={opt} value={opt} selected={opt === field.defaultValue}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={`drawer-overlay-field-${field.name}`}
-                        type="text"
-                        name={field.name}
-                        data-testid={`drawer-input-${field.name}`}
-                        value={field.defaultValue}
-                        class="drawer-input-control"
-                      />
-                    )}
-                  </div>
-                ))
-              ) : (
-                <div class="drawer-conditional-fields">
-                  <div class="drawer-field-group">
-                    <label for="drawer-note-input">Operational Remarks / Note:</label>
-                    <input
-                      id="drawer-note-input"
-                      type="text"
-                      name="operationalNote"
-                      data-testid="drawer-note-input"
-                      placeholder="Operational remark, override note, or dispatch ticket..."
-                      class="drawer-input-control"
-                    />
-                  </div>
-                  <div class="drawer-field-group">
-                    <label for="drawer-amount-input">Adjustment / Amount:</label>
-                    <input
-                      id="drawer-amount-input"
-                      type="text"
-                      name="operationalAmount"
-                      data-testid="drawer-amount-input"
-                      placeholder="0.00 TRY / units"
-                      class="drawer-input-control"
-                    />
-                  </div>
-                  <div class="drawer-field-group">
-                    <label for="drawer-status-select">Status:</label>
+              {strictOverlayFields.map((field) => (
+                <div key={field.name} class="drawer-field-group" data-testid={`drawer-strict-field-${field.name}`}>
+                  <label for={`drawer-overlay-field-${field.name}`}>{field.label}:</label>
+                  {field.type === 'select' && field.options ? (
                     <select
-                      id="drawer-status-select"
-                      name="operationalStatus"
-                      data-testid="drawer-status-select"
+                      id={`drawer-overlay-field-${field.name}`}
+                      name={field.name}
+                      data-testid={`drawer-input-${field.name}`}
                       class="drawer-select-control"
                     >
-                      <option value="CONFIRMED" selected>CONFIRMED</option>
-                      <option value="APPLIED">APPLIED</option>
-                      <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+                      {field.options.map((opt) => (
+                        <option key={opt} value={opt} selected={opt === field.defaultValue}>
+                          {opt}
+                        </option>
+                      ))}
                     </select>
-                  </div>
+                  ) : (
+                    <input
+                      id={`drawer-overlay-field-${field.name}`}
+                      type="text"
+                      name={field.name}
+                      data-testid={`drawer-input-${field.name}`}
+                      value={field.defaultValue}
+                      class="drawer-input-control"
+                    />
+                  )}
                 </div>
-              )}
+              ))}
               <button
                 type="submit"
                 data-rpc-action="true"
@@ -926,9 +1378,102 @@ export function getDrawerDomainFields(
   switch (normCode) {
     case 'PMS-04':
       extraFields.push(
-        { name: 'wristbandUid', label: 'MIFARE Wristband UID', type: 'text', defaultValue: 'WB-MIFARE-304' },
-        { name: 'topUpAmountTry', label: 'Top-Up Amount (TRY)', type: 'text', defaultValue: '1500.00' },
-        { name: 'dailySpendLimitTry', label: 'Daily Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'wristbandUid', label: 'MIFARE DESFire Wristband UID', type: 'text', defaultValue: 'WB-MIFARE-304' },
+        { name: 'topUpAmountTry', label: 'Cashless Top-Up Amount (TRY)', type: 'text', defaultValue: '1500.00' },
+        { name: 'offlineCapTry', label: 'Offline Sector Spend Cap (TRY)', type: 'text', defaultValue: '2500.00' },
+      );
+      break;
+    case 'PMS-16':
+      extraFields.push(
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1016' },
+        { name: 'tcknOrPassport', label: 'TCKN / Passport Number', type: 'text', defaultValue: '10000000146' },
+        { name: 'kvkkConsentSigned', label: 'KVKK Registration Signature Captured', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+        {
+          name: 'queuePriority',
+          label: 'Queue-Room Priority Tier',
+          type: 'select',
+          defaultValue: 'EARLY_ARRIVAL',
+          options: ['VIP_RUSH', 'EARLY_ARRIVAL', 'STANDARD', 'GROUP_BLOCK'],
+        },
+      );
+      break;
+    case 'GX-12':
+      extraFields.push(
+        { name: 'itemBarcode', label: 'Lost & Found Item Barcode', type: 'text', defaultValue: 'LF-2026-0881' },
+        { name: 'foundUnitNumber', label: 'Found Unit / Area Code', type: 'text', defaultValue: '304' },
+        {
+          name: 'custodyAction',
+          label: 'Chain-of-Custody Action',
+          type: 'select',
+          defaultValue: 'LOG_FOUND',
+          options: ['LOG_FOUND', 'CLAIM_VERIFIED', 'DISPATCH_COURIER', 'DISPOSED_EXPIRED'],
+        },
+        { name: 'courierTrackingNo', label: 'Courier Tracking Number (Optional)', type: 'text', defaultValue: '' },
+      );
+      break;
+    case 'GX-13':
+      extraFields.push(
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'amenityPackageCode', label: 'VIP Amenity Package Code', type: 'text', defaultValue: 'VIP-FRUIT-SPARKLING' },
+        { name: 'deliveryTimeIso', label: 'Scheduled Delivery Date/Time', type: 'text', defaultValue: '2026-11-23T15:00:00Z' },
+        {
+          name: 'vipTier',
+          label: 'VIP / Occasion Tier',
+          type: 'select',
+          defaultValue: 'VIP2_HONEYMOON',
+          options: ['VIP1_ROYAL', 'VIP2_HONEYMOON', 'VIP3_BIRTHDAY', 'VIP4_REPEAT'],
+        },
+      );
+      break;
+    case 'OPS-06':
+      extraFields.push(
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        {
+          name: 'serviceType',
+          label: 'Laundry / Valet Service Type',
+          type: 'select',
+          defaultValue: 'EXPRESS_3H',
+          options: ['EXPRESS_3H', 'SAME_DAY_PRESS', 'DRY_CLEANING', 'STANDARD_WASH'],
+        },
+        { name: 'pieceCount', label: 'Garment Piece Count', type: 'text', defaultValue: '4' },
+        { name: 'chargeTry', label: 'Folio Laundry Charge (TRY)', type: 'text', defaultValue: '850.00' },
+      );
+      break;
+    case 'OPS-07':
+      extraFields.push(
+        { name: 'unitNumber', label: 'Unit Number', type: 'text', defaultValue: '205' },
+        {
+          name: 'rotationType',
+          label: 'Deep-Clean / Rotation Protocol',
+          type: 'select',
+          defaultValue: 'DEEP_CLEAN',
+          options: ['DEEP_CLEAN', 'MATTRESS_TURN', 'TURNDOWN_SERVICE', 'THERMAL_SANITIZE'],
+        },
+        { name: 'scheduledDate', label: 'Scheduled Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-24' },
+        { name: 'assignedAttendantId', label: 'Assigned HK Attendant ID', type: 'text', defaultValue: 'HK-ATT-12' },
+      );
+      break;
+    case 'OPS-08':
+      extraFields.push(
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'loanItemBarcode', label: 'Loan Equipment Barcode', type: 'text', defaultValue: 'LOAN-CRIB-04' },
+        {
+          name: 'itemCategory',
+          label: 'Loan Equipment Category',
+          type: 'select',
+          defaultValue: 'BABY_CRIB',
+          options: ['BABY_CRIB', 'STROLLER', 'WHEELCHAIR', 'ADAPTER_KIT', 'EXTRA_BED'],
+        },
+        { name: 'depositHoldTry', label: 'Refundable Custody Deposit (TRY)', type: 'text', defaultValue: '500.00' },
+      );
+      break;
+    case 'OPS-09':
+      extraFields.push(
+        { name: 'sectionCode', label: 'Housekeeping Section Code', type: 'text', defaultValue: 'SEC-BLOCK-A-F2' },
+        { name: 'stayoverCredits', label: 'Stayover Effort Credits', type: 'text', defaultValue: '1.0' },
+        { name: 'checkoutCredits', label: 'Checkout Effort Credits', type: 'text', defaultValue: '1.5' },
+        { name: 'shiftCapCredits', label: 'Shift Credit Cap (Law 4857)', type: 'text', defaultValue: '16' },
       );
       break;
     case 'PMS-05':
@@ -1069,46 +1614,391 @@ export function getDrawerDomainFields(
         },
       );
       break;
-    case 'HR-02':
+    // --- Batch A4: HR, Mobile/Kiosk, Security & B2B Portal Drawers (12) ---
     case 'HR-03B':
+      extraFields.push(
+        { name: 'departmentNo', label: 'USALI Department # (1–20)', type: 'text', defaultValue: '5' },
+        { name: 'periodMonth', label: 'Payroll Period (YYYY-MM)', type: 'text', defaultValue: '2026-11' },
+        { name: 'actualFte', label: 'Actual Departmental FTE', type: 'text', defaultValue: '28.5' },
+        { name: 'laborCostTry', label: 'Total Labor Cost (TRY)', type: 'text', defaultValue: '1425000.00' },
+      );
+      break;
     case 'HR-10':
+      extraFields.push(
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
+        { name: 'sgkBildirgeNo', label: 'SGK İşe Giriş Bildirge No', type: 'text', defaultValue: 'SGK-2026-88412' },
+        { name: 'workPermitExpiresOn', label: 'Work Permit Expiry (YYYY-MM-DD)', type: 'text', defaultValue: '2027-10-15' },
+        { name: 'zimmetItemCode', label: 'Uniform / Equipment Zimmet Code', type: 'text', defaultValue: 'ZIM-UNIF-FO-M' },
+      );
+      break;
     case 'HR-11':
+      extraFields.push(
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
+        {
+          name: 'leaveType',
+          label: 'Leave / e-Rapor Category',
+          type: 'select',
+          defaultValue: 'ANNUAL_LEAVE',
+          options: ['ANNUAL_LEAVE', 'SHIFT_OFF_DENKLESTIRME', 'SICK_E_RAPOR', 'UNPAID_LEAVE'],
+        },
+        { name: 'startDate', label: 'Leave Start Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-01' },
+        { name: 'endDate', label: 'Leave End Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-05' },
+        { name: 'eRaporRef', label: 'SGK e-Rapor Reference (Optional)', type: 'text', defaultValue: '' },
+      );
+      break;
     case 'HR-12':
+      extraFields.push(
+        { name: 'employeeId', label: 'Employee ID', type: 'text', defaultValue: 'EMP-FO-019' },
+        { name: 'courseCode', label: 'ISG / KVKK Micro-Training Code', type: 'text', defaultValue: 'LMS-KVKK-2026' },
+        { name: 'completionScorePct', label: 'Assessment Score (%)', type: 'text', defaultValue: '95' },
+        { name: 'certifiedAtIso', label: 'Certification Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-23' },
+      );
+      break;
     case 'HR-08':
       extraFields.push(
-        { name: 'denklestirmeCarryoverHours', label: 'Law 4857 Art. 63 Denkleştirme Bank (Hrs)', type: 'text', defaultValue: '18.5' },
-        { name: 'restingGapHours', label: 'Inter-Shift Rest Gap (Min 11h)', type: 'text', defaultValue: '12.0' },
+        { name: 'employeeId', label: 'Exiting Employee ID', type: 'text', defaultValue: 'EMP-SEASON-088' },
+        { name: 'terminationDate', label: 'Termination / Exit Date', type: 'text', defaultValue: '2026-11-30' },
+        { name: 'badgeRevoked', label: 'RFID Badge & POS PIN Revoked', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+        { name: 'assetsCleared', label: 'Zimmet & Lojman Bed Cleared', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+      );
+      break;
+    case 'APP-08':
+      extraFields.push(
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        { name: 'folioSettled', label: 'Folio Zero-Balance Settled', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+        { name: 'eInvoiceEmail', label: 'e-Arşiv / e-Fatura Delivery Email', type: 'text', defaultValue: 'guest@example.com' },
+        { name: 'npsScore', label: 'Post-Stay NPS Score (0–10)', type: 'text', defaultValue: '9' },
+      );
+      break;
+    case 'KSK-01':
+      extraFields.push(
+        { name: 'kioskId', label: 'Kiosk / Smart TV Node ID', type: 'text', defaultValue: 'KSK-LOBBY-01' },
+        {
+          name: 'deviceMode',
+          label: 'Terminal Operating Mode',
+          type: 'select',
+          defaultValue: 'CHECKIN_KIOSK',
+          options: ['CHECKIN_KIOSK', 'SMART_TV_GUEST_HUB', 'MAINTENANCE_LOCK'],
+        },
+        { name: 'cardDispenserStock', label: 'Blank Keycard Hopper Stock', type: 'text', defaultValue: '120' },
+        { name: 'onlineStatus', label: 'Hardware Heartbeat Status', type: 'select', defaultValue: 'ONLINE', options: ['ONLINE', 'DEGRADED', 'OFFLINE'] },
       );
       break;
     case 'SEC-02':
-    case 'SEC-04':
-    case 'SEC-06':
       extraFields.push(
-        { name: 'visitorTcknOrPlate', label: 'Contractor ID / Vehicle Plate', type: 'text', defaultValue: '34-NRV-2026' },
+        { name: 'guardEmployeeId', label: 'Security Guard Employee ID', type: 'text', defaultValue: 'EMP-SEC-04' },
+        { name: 'checkpointQrCode', label: 'NFC / QR Patrol Checkpoint Code', type: 'text', defaultValue: 'CHK-NORTH-GATE-01' },
+        { name: 'campusZoneCode', label: 'Campus Security Zone', type: 'text', defaultValue: 'ZONE-PERIMETER-N' },
         {
-          name: 'custodyBadgeAction',
-          label: 'Gate Custody Status',
+          name: 'incidentFlag',
+          label: 'Patrol Incident Flag',
           type: 'select',
-          defaultValue: 'ID_ESCROWED_BADGE_ISSUED',
-          options: ['ID_ESCROWED_BADGE_ISSUED', 'ESCORT_ASSIGNED', 'GATE_CHECKOUT_RELEASED'],
+          defaultValue: 'NONE',
+          options: ['NONE', 'DOOR_AJAR', 'PERIMETER_ALERT', 'MEDICAL_ASSIST'],
         },
       );
       break;
+    case 'SEC-04':
+      extraFields.push(
+        { name: 'masterKeyCode', label: 'Physical Master Key Code', type: 'text', defaultValue: 'MK-GRAND-MASTER-01' },
+        { name: 'custodianEmployeeId', label: 'Custodian Staff ID', type: 'text', defaultValue: 'EMP-MOD-01' },
+        {
+          name: 'actionType',
+          label: 'Master Key Custody Event',
+          type: 'select',
+          defaultValue: 'CHECK_OUT_KEY',
+          options: ['CHECK_OUT_KEY', 'RETURN_KEY', 'EMERGENCY_OVERRIDE_AUDIT'],
+        },
+        { name: 'shiftAuditNote', label: 'Shift Handover Audit Note', type: 'text', defaultValue: 'Signed out for night audit sweep' },
+      );
+      break;
+    case 'SEC-06':
+      extraFields.push(
+        { name: 'boxNumber', label: 'Safe-Deposit Box Number', type: 'text', defaultValue: 'SDB-VAULT-014' },
+        { name: 'stayId', label: 'Stay ID', type: 'text', defaultValue: 'STAY-2026-101' },
+        {
+          name: 'custodyEvent',
+          label: 'Vault Custody Action',
+          type: 'select',
+          defaultValue: 'ASSIGN_BOX',
+          options: ['ASSIGN_BOX', 'DUAL_KEY_ACCESS', 'CLOSE_RELEASE'],
+        },
+        { name: 'witnessStaffId', label: 'Dual-Key Witness Staff ID', type: 'text', defaultValue: 'EMP-FO-SUP-02' },
+      );
+      break;
+    case 'WEB-02':
+    case 'WEB-03':
+      extraFields.push(
+        { name: 'agencyOrPcoCode', label: 'Agency / PCO Cari Code', type: 'text', defaultValue: 'PCO-ANKARA-MED26' },
+        { name: 'groupCode', label: 'Congress / Allotment Group Code', type: 'text', defaultValue: 'GRP-MED-2026' },
+        { name: 'roomingListCount', label: 'Uploaded Rooming-List Pax', type: 'text', defaultValue: '84' },
+        {
+          name: 'approvalStatus',
+          label: 'Extranet Approval Status',
+          type: 'select',
+          defaultValue: 'APPROVED_SYNCED',
+          options: ['PENDING_REVIEW', 'APPROVED_SYNCED', 'REJECTED_CAPACITY'],
+        },
+      );
+      break;
+    // --- Batch A3: Engineering, F&B, Spa & Recreation Drawers (12) ---
     case 'OPS-05-LEG':
       extraFields.push(
-        { name: 'loopId', label: 'Thermal Return Loop ID', type: 'text', defaultValue: 'THERMAL-LOOP-NORTH-01' },
-        { name: 'returnTempCelsius', label: 'Return Loop Temperature (°C >= 55°C)', type: 'text', defaultValue: '56.8' },
+        { name: 'loopCode', label: 'Thermal Return Loop Code', type: 'text', defaultValue: 'THERMAL-LOOP-NORTH-01' },
+        { name: 'boilerTempC', label: 'Boiler Supply Temp (°C >= 60°C)', type: 'text', defaultValue: '64.5' },
+        { name: 'returnTempC', label: 'Return Loop Temp (°C >= 55°C)', type: 'text', defaultValue: '56.8' },
+        { name: 'legionellaCfuL', label: 'Lab Legionella Count (CFU/L)', type: 'text', defaultValue: '0' },
+      );
+      break;
+    case 'OPS-05-PTW':
+      extraFields.push(
+        { name: 'workOrderId', label: 'CMMS Work Order ID', type: 'text', defaultValue: 'WO-2026-4102' },
         {
-          name: 'pasteurizationMode',
-          label: 'Legionella Thermal Flush Protocol',
+          name: 'ptwPermitType',
+          label: 'Permit-to-Work Safety Class',
           type: 'select',
-          defaultValue: '70C_PASTEURIZATION_SHOCK',
-          options: ['70C_PASTEURIZATION_SHOCK', '55C_CONTINUOUS_GUARD', 'BIOCIDE_DOSING_HOLD'],
+          defaultValue: 'HOT_WORK',
+          options: ['HOT_WORK', 'HIGH_VOLTAGE', 'CONFINED_SPACE', 'WORKING_AT_HEIGHT'],
         },
+        { name: 'contractorVkn', label: 'Subcontractor Tax ID (VKN)', type: 'text', defaultValue: '1234567890' },
+        { name: 'safetyOfficerId', label: 'ISG Safety Officer ID', type: 'text', defaultValue: 'ISG-OFF-03' },
+      );
+      break;
+    case 'OPS-05-FLT':
+      extraFields.push(
+        { name: 'vehiclePlate', label: 'Resort Vehicle / Shuttle Plate', type: 'text', defaultValue: '14-NRV-012' },
+        { name: 'odometerKm', label: 'Odometer Reading (km)', type: 'text', defaultValue: '48200' },
+        {
+          name: 'maintenanceType',
+          label: 'Fleet Maintenance Type',
+          type: 'select',
+          defaultValue: 'PERIODIC_SERVICE',
+          options: ['PERIODIC_SERVICE', 'BRAKE_SAFETY', 'BATTERY_PACK', 'D2_INSPECTION'],
+        },
+        { name: 'd2CertValidUntil', label: 'D2 Passenger Cert Expiry (YYYY-MM-DD)', type: 'text', defaultValue: '2027-06-30' },
+      );
+      break;
+    case 'OPS-05-GRD':
+      extraFields.push(
+        { name: 'campusZoneCode', label: 'Campus Forest / Grounds Zone', type: 'text', defaultValue: 'ZONE-NORTH-PINE' },
+        {
+          name: 'treatmentType',
+          label: 'Grounds / Pest Treatment',
+          type: 'select',
+          defaultValue: 'IPM_PEST_CONTROL',
+          options: ['IRRIGATION_CYCLE', 'IPM_PEST_CONTROL', 'FOREST_FIREBREAK', 'TURF_FERTILIZE'],
+        },
+        { name: 'chemicalBatchNo', label: 'Ministry-Approved Batch No', type: 'text', defaultValue: 'BIO-BATCH-2026-09' },
+        { name: 'scheduledDate', label: 'Scheduled Execution Date', type: 'text', defaultValue: '2026-11-25' },
+      );
+      break;
+    case 'FNB-12':
+      extraFields.push(
+        { name: 'outletCode', label: 'POS Outlet Code', type: 'text', defaultValue: 'OUTLET-MAIN-REST' },
+        { name: 'zReportNumber', label: 'GMP-3 ÖKC Z-Report Number', type: 'text', defaultValue: 'Z-2026-1123' },
+        {
+          name: 'voidReasonCode',
+          label: 'Void / Comp Audit Reason',
+          type: 'select',
+          defaultValue: 'NONE',
+          options: ['NONE', 'GUEST_CHANGED_MIND', 'KITCHEN_86', 'DUPLICATE_FIRE', 'IKRAM_COMP'],
+        },
+        { name: 'ikramTargetDeptNo', label: 'Internal Consumption Dept # (1–20)', type: 'text', defaultValue: '1' },
+      );
+      break;
+    case 'SPA-08':
+      extraFields.push(
+        { name: 'basinCode', label: 'Thermal Pool / Basin Code', type: 'text', defaultValue: 'POOL-THERMAL-INDOOR-01' },
+        { name: 'phValue', label: 'Water pH (6.5–7.8)', type: 'text', defaultValue: '7.2' },
+        { name: 'freeChlorinePpm', label: 'Free Chlorine (ppm)', type: 'text', defaultValue: '1.4' },
+        { name: 'waterTempC', label: 'Water Temperature (°C)', type: 'text', defaultValue: '38.5' },
+        { name: 'lifeguardId', label: 'Certified Lifeguard ID', type: 'text', defaultValue: 'LG-CERT-07' },
+      );
+      break;
+    case 'SPA-09':
+      extraFields.push(
+        { name: 'dossierId', label: 'Wellness / Cure Dossier ID', type: 'text', defaultValue: 'CURE-2026-309' },
+        { name: 'completedSessions', label: 'Completed Cure Sessions', type: 'text', defaultValue: '4' },
+        { name: 'remainingSessions', label: 'Remaining Cure Sessions', type: 'text', defaultValue: '6' },
+        { name: 'therapistId', label: 'Lead Therapist ID', type: 'text', defaultValue: 'THER-FTR-04' },
+      );
+      break;
+    case 'SPA-11':
+      extraFields.push(
+        { name: 'memberProfileId', label: 'Local Member Profile ID', type: 'text', defaultValue: 'MEM-BOLU-0412' },
+        {
+          name: 'membershipTier',
+          label: 'Health-Club Membership Tier',
+          type: 'select',
+          defaultValue: 'THERMAL_GOLD',
+          options: ['THERMAL_GOLD', 'FITNESS_SILVER', 'FAMILY_PLATINUM', 'DAY_PASS_BUNDLE'],
+        },
+        { name: 'validUntilDate', label: 'Valid Until (YYYY-MM-DD)', type: 'text', defaultValue: '2027-11-23' },
+        { name: 'monthlyFeeTry', label: 'Monthly Membership Fee (TRY)', type: 'text', defaultValue: '4500.00' },
+      );
+      break;
+    case 'SPA-12':
+      extraFields.push(
+        { name: 'guestProfileId', label: 'Guest Profile ID', type: 'text', defaultValue: 'PROF-GUEST-882' },
+        { name: 'bpSystolicMmhg', label: 'Systolic Blood Pressure (mmHg)', type: 'text', defaultValue: '122' },
+        {
+          name: 'contraindicationFlags',
+          label: 'Thermal Contraindication Screening',
+          type: 'select',
+          defaultValue: 'NONE',
+          options: ['NONE', 'HYPERTENSION', 'PREGNANCY', 'CARDIAC_PACEMAKER', 'ACUTE_INFLAMMATION'],
+        },
+        { name: 'consentSigned', label: 'Digital Health Intake Signed', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+      );
+      break;
+    case 'SPA-13':
+      extraFields.push(
+        { name: 'serviceCode', label: 'Spa Treatment Service Code', type: 'text', defaultValue: 'SPA-HAMAM-KESE-60' },
+        { name: 'durationMinutes', label: 'Treatment Duration (Minutes)', type: 'text', defaultValue: '60' },
+        { name: 'turnaroundBufferMins', label: 'Cabin Sanitization Buffer (Mins)', type: 'text', defaultValue: '15' },
+        { name: 'priceTry', label: 'Published Tariff (TRY)', type: 'text', defaultValue: '3200.00' },
+      );
+      break;
+    case 'GX-15':
+      extraFields.push(
+        { name: 'facilityCode', label: 'Court / Activity Facility Code', type: 'text', defaultValue: 'COURT-TENNIS-01' },
+        { name: 'slotStartIso', label: 'Slot Start Timestamp (ISO)', type: 'text', defaultValue: '2026-11-24T10:00:00Z' },
+        { name: 'participantCount', label: 'Participant Count', type: 'text', defaultValue: '4' },
+        { name: 'instructorId', label: 'Sports Instructor ID', type: 'text', defaultValue: 'INST-REC-02' },
+      );
+      break;
+    case 'GX-16':
+      extraFields.push(
+        { name: 'childProfileId', label: 'Child Guest Profile ID', type: 'text', defaultValue: 'PROF-CHILD-501' },
+        { name: 'ageMonths', label: 'Child Completed Months', type: 'text', defaultValue: '48' },
+        { name: 'guardianProfileId', label: 'Verified Guardian Profile ID', type: 'text', defaultValue: 'PROF-GUEST-500' },
+        { name: 'waiverSigned', label: 'Childcare Liability Waiver Signed', type: 'select', defaultValue: 'true', options: ['true', 'false'] },
+      );
+      break;
+    // --- Batch A1: Revenue, Pricing, Reservations & Sales Drawers (12) ---
+    case 'PMS-12-RTE':
+      extraFields.push(
+        { name: 'ratePlanCode', label: 'Rate Plan Code', type: 'text', defaultValue: 'BAR-THERMAL-HB' },
+        { name: 'baseCurrency', label: 'Base Currency', type: 'select', defaultValue: 'TRY', options: ['TRY', 'EUR', 'USD', 'GBP'] },
+        { name: 'derivedOffsetPct', label: 'Derived Offset (%)', type: 'text', defaultValue: '0' },
+        { name: 'isDayUse', label: 'Day-Use Tariff', type: 'select', defaultValue: 'false', options: ['false', 'true'] },
+      );
+      break;
+    case 'PMS-12-POL':
+      extraFields.push(
+        { name: 'policyCode', label: 'Cancellation & Deposit Policy Code', type: 'text', defaultValue: 'FLEX-48H-DEP20' },
+        { name: 'freeCancelHoursBeforeArrival', label: 'Free Cancel Window (Hours)', type: 'text', defaultValue: '48' },
+        { name: 'depositPct', label: 'Advance Deposit (%)', type: 'text', defaultValue: '20' },
+        { name: 'noShowPenaltyNights', label: 'No-Show Penalty (Nights)', type: 'text', defaultValue: '1' },
+      );
+      break;
+    case 'PMS-12-CAL':
+      extraFields.push(
+        { name: 'seasonCode', label: 'Season / Demand Event Code', type: 'text', defaultValue: 'HIGH-WINTER-2026' },
+        { name: 'startDate', label: 'Start Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-20' },
+        { name: 'endDate', label: 'End Date (YYYY-MM-DD)', type: 'text', defaultValue: '2027-01-10' },
+        { name: 'demandMultiplier', label: 'Demand Multiplier (0.50–5.00)', type: 'text', defaultValue: '1.35' },
+      );
+      break;
+    case 'PMS-12-GRP':
+      extraFields.push(
+        { name: 'groupId', label: 'Group Block ID', type: 'text', defaultValue: 'GRP-CONGRESS-2026' },
+        { name: 'requestedRooms', label: 'Requested Room-Nights', type: 'text', defaultValue: '45' },
+        { name: 'offeredAdrTry', label: 'Offered Group ADR (TRY)', type: 'text', defaultValue: '6200.00' },
+        { name: 'displacedTransientAdrTry', label: 'Displaced Transient ADR (TRY)', type: 'text', defaultValue: '7400.00' },
+      );
+      break;
+    case 'PMS-12-AGE':
+      extraFields.push(
+        { name: 'minCompletedMonths', label: 'Min Child Completed Months (0–215)', type: 'text', defaultValue: '72' },
+        { name: 'maxCompletedMonths', label: 'Max Child Completed Months (0–215)', type: 'text', defaultValue: '143' },
+        { name: 'supplementTry', label: 'Family Supplement (TRY)', type: 'text', defaultValue: '1250.00' },
+        { name: 'discountPct', label: 'Child Tariff Discount (%)', type: 'text', defaultValue: '50' },
+      );
+      break;
+    case 'PMS-02-DEP':
+      extraFields.push(
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1001' },
+        { name: 'expectedDepositTry', label: 'Expected Deposit (TRY)', type: 'text', defaultValue: '8500.00' },
+        { name: 'bankWireRef', label: 'Bank Wire / SWIFT Reference', type: 'text', defaultValue: 'SWIFT-GAR-20261123' },
+        {
+          name: 'matchStatus',
+          label: 'Wire Match Status',
+          type: 'select',
+          defaultValue: 'MATCHED',
+          options: ['MATCHED', 'PARTIAL_WIRE', 'PENDING_SWIFT', 'DISPUTED'],
+        },
+      );
+      break;
+    case 'PMS-02-WL':
+      extraFields.push(
+        { name: 'reservationId', label: 'Reservation ID', type: 'text', defaultValue: 'RES-2026-1002' },
+        {
+          name: 'resolutionAction',
+          label: 'Waitlist / Option Resolution',
+          type: 'select',
+          defaultValue: 'PROMOTE_TO_CONFIRMED',
+          options: ['PROMOTE_TO_CONFIRMED', 'EXTEND_OPTION_HOLD', 'MERGE_DUPLICATE', 'RELEASE_WAITLIST'],
+        },
+        { name: 'optionExpiresAt', label: 'Option Expiry Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-30' },
+        { name: 'mergeTargetId', label: 'Duplicate Merge Target ID (Optional)', type: 'text', defaultValue: '' },
+      );
+      break;
+    case 'PMS-14B':
+      extraFields.push(
+        { name: 'agencyCariCode', label: 'Tour Operator Cari Code', type: 'text', defaultValue: 'CARI-ETS-001' },
+        { name: 'allotmentRooms', label: 'Daily Allotment Rooms', type: 'text', defaultValue: '20' },
+        { name: 'releaseDays', label: 'Release Period (Days)', type: 'text', defaultValue: '7' },
+        { name: 'cutoffDate', label: 'Allotment Cutoff Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-01' },
+      );
+      break;
+    case 'PMS-14C':
+      extraFields.push(
+        { name: 'contractCode', label: 'Early Booking Contract Code', type: 'text', defaultValue: 'EB-2026-WINTER-01' },
+        { name: 'ebPrepaymentTry', label: 'EB Prepayment Amount (TRY)', type: 'text', defaultValue: '250000.00' },
+        { name: 'burnDownDate', label: 'Burn-Down Ledger Date (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-23' },
+        { name: 'allocationNotes', label: 'Allocation & Reconciliation Notes', type: 'text', defaultValue: 'Verified against B2B cash pool' },
+      );
+      break;
+    case 'PMS-14-SPO':
+      extraFields.push(
+        { name: 'spoCode', label: 'SPO / Stop-Sale Code', type: 'text', defaultValue: 'SPO-THERMAL-NOV26' },
+        { name: 'channelCodes', label: 'Target Distribution Channels', type: 'text', defaultValue: 'BOOKING,EXPEDIA,SANTSG' },
+        {
+          name: 'actionMode',
+          label: 'Broadcast Action Mode',
+          type: 'select',
+          defaultValue: 'PUBLISH_SPO',
+          options: ['PUBLISH_SPO', 'STOP_SALE', 'RELEASE_ALLOTMENT'],
+        },
+        { name: 'effectiveFrom', label: 'Effective From (YYYY-MM-DD)', type: 'text', defaultValue: '2026-11-24' },
+        { name: 'effectiveTo', label: 'Effective To (YYYY-MM-DD)', type: 'text', defaultValue: '2026-12-15' },
+      );
+      break;
+    case 'PMS-14-CORP':
+      extraFields.push(
+        { name: 'corpCariCode', label: 'Corporate Cari Code', type: 'text', defaultValue: 'CARI-CORP-ASELSAN' },
+        { name: 'rateType', label: 'Rate Availability Type', type: 'select', defaultValue: 'LRA', options: ['LRA', 'NLRA'] },
+        { name: 'contractedAdrTry', label: 'Contracted Corporate ADR (TRY)', type: 'text', defaultValue: '5400.00' },
+        { name: 'roomNightsCommitment', label: 'Annual Room-Nights Commitment', type: 'text', defaultValue: '300' },
+      );
+      break;
+    case 'SLS-02':
+      extraFields.push(
+        { name: 'beoNumber', label: 'Banquet Event Order (BEO) Number', type: 'text', defaultValue: 'BEO-2026-0412' },
+        { name: 'actualCountedPax', label: 'Actual Counted Pax', type: 'text', defaultValue: '180' },
+        { name: 'casualStaffCount', label: 'Casual Banquet Staff Count', type: 'text', defaultValue: '14' },
+        { name: 'banquetCheckAmountTry', label: 'Banquet Check Total (TRY)', type: 'text', defaultValue: '145000.00' },
       );
       break;
     default:
       break;
+  }
+
+  // Strict domain drawers render their exact Zod-matched domain fields so form submission
+  // never leaks unrelated router fields that would fail .strict() schema validation.
+  if (extraFields.length > 0 && isStrictDomainDrawer(normCode)) {
+    return extraFields;
   }
 
   const seen = new Set<string>();
@@ -1135,7 +2025,6 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
   procedure,
 }) => {
   const normCode = drawerCode.trim().toUpperCase();
-  const isStrictDrawer = isStrictDomainDrawer(normCode);
   let effectiveRouter = router;
   let effectiveProcedure = procedure;
   if (!effectiveRouter || !effectiveProcedure) {
@@ -1254,48 +2143,6 @@ export const ContextualDrawerOverlayContent: FC<ContextualDrawerOverlayContentPr
             )}
           </div>
         ))}
-
-        {!isStrictDrawer && (
-          <div class="drawer-conditional-fields">
-            <div class="drawer-sheet-field">
-              <label class="drawer-sheet-label" for="drawer-sheet-note">Operational Remark / Instruction</label>
-              <input
-                id="drawer-sheet-note"
-                type="text"
-                name="operationalNote"
-                data-testid="drawer-sheet-note-input"
-                value={`${drawerDef?.name ?? normCode} — Confirmed`}
-                class="drawer-sheet-input"
-              />
-            </div>
-
-            <div class="drawer-sheet-field">
-              <label class="drawer-sheet-label" for="drawer-sheet-amount">Adjustment / Amount (TRY)</label>
-              <input
-                id="drawer-sheet-amount"
-                type="text"
-                name="operationalAmount"
-                data-testid="drawer-sheet-amount-input"
-                value="0.00"
-                class="drawer-sheet-input"
-              />
-            </div>
-
-            <div class="drawer-sheet-field">
-              <label class="drawer-sheet-label" for="drawer-sheet-status">Execution Status</label>
-              <select
-                id="drawer-sheet-status"
-                name="operationalStatus"
-                data-testid="drawer-sheet-status-select"
-                class="drawer-sheet-select"
-              >
-                <option value="CONFIRMED" selected>CONFIRMED</option>
-                <option value="APPLIED">APPLIED</option>
-                <option value="PENDING_REVIEW">PENDING_REVIEW</option>
-              </select>
-            </div>
-          </div>
-        )}
 
         <div class="drawer-sheet-actions">
           <button

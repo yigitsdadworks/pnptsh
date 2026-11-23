@@ -24,7 +24,7 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { h, Fragment, type VNode, type FC } from '@panoptesh/ui';
+import { h, Fragment, UI_ACTION_RPC_REGISTRY, type VNode, type FC } from '@panoptesh/ui';
 import {
   SCREEN_CATALOGUE,
   REPORT_CATALOGUE,
@@ -2228,53 +2228,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       }
     });
 
-    // Client-side RPC Mutation Form Submit Handler & Button Binding
-    document.addEventListener('submit', function(e) {
-      var form = e.target && e.target.closest('form[data-rpc-form]');
-      if (form) {
-        e.preventDefault();
-        var screenCode = form.getAttribute('data-screen-code') || 'PMS-01';
-        var inputs = form.querySelectorAll('input, select');
-        var payload = {};
-        for (var i = 0; i < inputs.length; i++) {
-          var inp = inputs[i];
-          var name = inp.getAttribute('name');
-          if (name && name !== 'screenCode' && name !== 'router' && name !== 'procedure') {
-            payload[name] = inp.value;
-          }
-        }
-        fetch('/api/screen-action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            screenCode: screenCode,
-            actionType: 'MUTATION',
-            payload: payload
-          })
-        }).then(function(r) { return r.json(); }).then(function(data) {
-          if (data.ok) {
-            fetch('/api/live-state')
-              .then(function(lr) { return lr.json(); })
-              .then(function(state) {
-                var badges = document.querySelectorAll('[data-testid="live-workbench-revision-badge"], [data-testid="live-state-revision-badge"]');
-                if (state && typeof state.liveStateRevision !== 'undefined') {
-                  for (var b = 0; b < badges.length; b++) {
-                    badges[b].textContent = 'Revision #' + state.liveStateRevision;
-                  }
-                }
-              })
-              .catch(function() {})
-              .finally(function() {
-                window.location.reload();
-              });
-          } else {
-            alert('RPC Mutation Error: ' + (data.error || 'Failed'));
-          }
-        }).catch(function(err) {
-          console.error('Mutation dispatch error:', err);
-        });
-      }
-    });
+    // Form submission for form[data-rpc-form="true"] is handled uniformly by hospitality-client-runtime.ts
   </script>
   ${renderHospitalityClientScriptTag('web-enterprise')}
 </body>
@@ -4446,9 +4400,21 @@ export function createPanopteshPortalServer(
         let router: CanonicalDomainRouterKey;
         let procedure: string;
         try {
-          const resolved = resolveScreenToRpc(screenCode, actionType);
-          router = resolved.router;
-          procedure = resolved.procedure;
+          const buttonActionKey =
+            typeof payload['buttonAction'] === 'string' ? payload['buttonAction'].trim() : '';
+          const registeredUiTarget =
+            buttonActionKey &&
+            Object.prototype.hasOwnProperty.call(UI_ACTION_RPC_REGISTRY, buttonActionKey)
+              ? UI_ACTION_RPC_REGISTRY[buttonActionKey]
+              : undefined;
+          if (registeredUiTarget) {
+            router = registeredUiTarget.router as CanonicalDomainRouterKey;
+            procedure = registeredUiTarget.procedure;
+          } else {
+            const resolved = resolveScreenToRpc(screenCode, actionType);
+            router = resolved.router;
+            procedure = resolved.procedure;
+          }
         } catch (err) {
           res.statusCode = 400;
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -5064,6 +5030,7 @@ export function createPanopteshPortalServer(
         pathname.startsWith('/api/hardware/') ||
         pathname.startsWith('/api/v1/hardware/') ||
         pathname.startsWith('/hardware/') ||
+        pathname.startsWith('/api/usb/') ||
         pathname.startsWith('/api/cutover/') ||
         pathname.startsWith('/api/v1/cutover/') ||
         pathname.startsWith('/cutover/')
@@ -5361,38 +5328,7 @@ export function createPanopteshPortalServer(
           const bookingsSource: TapeBookingEntry[] =
             liveBookingMap.size > 0
               ? Array.from(liveBookingMap.values())
-              : [
-                  {
-                    unitCode: '101',
-                    resId: 'RES-NRV-EARLY-101',
-                    guestName: 'Kaan Demir',
-                    checkInDate: '2026-07-14',
-                    checkOutDate: '2026-07-15',
-                    statusClass: 'status-checked-in',
-                    barLabel: 'Kaan Demir · RES-NRV-EARLY-101',
-                    metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-                  },
-                  {
-                    unitCode: '101',
-                    resId: 'RES-NRV-ARRIVAL-01',
-                    guestName: 'Prof. Dr. İrem Çelik',
-                    checkInDate: '2026-07-15',
-                    checkOutDate: '2026-07-19',
-                    statusClass: 'status-checked-in',
-                    barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
-                    metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-                  },
-                  {
-                    unitCode: '102',
-                    resId: 'RES-1002',
-                    guestName: 'Dr. Selin Kaya',
-                    checkInDate: '2026-07-16',
-                    checkOutDate: '2026-07-20',
-                    statusClass: 'status-confirmed',
-                    barLabel: 'Dr. Selin Kaya · RES-1002',
-                    metaLabel: '1A · Cure HB · 3,600 TRY',
-                  },
-                ];
+              : [];
           const unitSet = new Set<string>();
           if (resortDb?.units instanceof Map) {
             for (const u of resortDb.units.values()) {
@@ -5411,10 +5347,7 @@ export function createPanopteshPortalServer(
           for (const b of bookingsSource) {
             unitSet.add(b.unitCode);
           }
-          const unitCodes =
-            unitSet.size > 0
-              ? Array.from(unitSet).sort()
-              : ['101', '102', '103', '201', '202', '301', '302', '401'];
+          const unitCodes = Array.from(unitSet).sort();
           const sellableUnits = unitCodes.filter((uc) => {
             const liveU =
               synchronizer.state.units.get(uc) ??
