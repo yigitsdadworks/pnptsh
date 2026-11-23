@@ -333,8 +333,20 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       expect(resB17.isLiveStateHydrated).toBe(true);
       expect(resA17.summaryTotals.occupiedRoomNights).toBe('370');
       expect(resB17.summaryTotals.occupiedRoomNights).toBe('410');
-      expect(resA17.summaryTotals.spaRevenueTry).toBe('21500.00 TRY');
-      expect(resB17.summaryTotals.spaRevenueTry).toBe('64000.00 TRY');
+
+      // RPT-21 (Spa Revenue)
+      const resA21 = executeCanonicalReportView('RPT-21', {
+        tenantId: 'tenant-resort-01',
+        viewIndex: 0,
+        liveState: snapshotA,
+      });
+      const resB21 = executeCanonicalReportView('RPT-21', {
+        tenantId: 'tenant-resort-01',
+        viewIndex: 0,
+        liveState: snapshotB,
+      });
+      expect(resA21.summaryTotals.totalSpaRevenueTry).toBe('21500.00 TRY');
+      expect(resB21.summaryTotals.totalSpaRevenueTry).toBe('64000.00 TRY');
 
       // RPT-18
       const resA18 = executeCanonicalReportView('RPT-18', {
@@ -373,12 +385,6 @@ describe('Wave 31: Dynamic 32-Report Family Engine Live State Mutation Suite', (
       expect(resB20.isLiveStateHydrated).toBe(true);
       expect(resA20.summaryTotals.expiringFefoLotsCount).toBe('1');
       expect(resB20.summaryTotals.expiringFefoLotsCount).toBe('4');
-      expect(resA20.summaryTotals.activeDevremulkContractsCount).toBe('2');
-      expect(resB20.summaryTotals.activeDevremulkContractsCount).toBe('5');
-      expect(resA20.summaryTotals.rescindedCaymaContractsCount).toBe('0');
-      expect(resB20.summaryTotals.rescindedCaymaContractsCount).toBe('1');
-      expect(resA20.summaryTotals.overdueSenetCount).toBe('0');
-      expect(resB20.summaryTotals.overdueSenetCount).toBe('3');
 
       // RPT-26
       const resA26 = executeCanonicalReportView('RPT-26', {

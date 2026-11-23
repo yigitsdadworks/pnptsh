@@ -48,13 +48,16 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
   };
   let prevMaliMuhurPriv: string | undefined;
   let prevMaliMuhurPub: string | undefined;
+  let prevMaliMuhurCert: string | undefined;
 
   beforeAll(() => {
     prevMaliMuhurPriv = process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'];
     prevMaliMuhurPub = process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
+    prevMaliMuhurCert = process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'];
     const simKeys = generateSimulatorRsa2048AndX509Material('Narven Test Mali Muhur');
     process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = simKeys.privateKeyPem;
     process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = simKeys.publicKeyPem;
+    process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'] = simKeys.x509CertBase64;
     testMaliMuhurMaterial = buildMaliMuhurRsa2048AndX509Material();
   });
 
@@ -63,6 +66,8 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
     else process.env['PANOPTESH_MALI_MUHUR_PRIVATE_KEY_PEM'] = prevMaliMuhurPriv;
     if (prevMaliMuhurPub === undefined) delete process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'];
     else process.env['PANOPTESH_MALI_MUHUR_PUBLIC_KEY_PEM'] = prevMaliMuhurPub;
+    if (prevMaliMuhurCert === undefined) delete process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'];
+    else process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64'] = prevMaliMuhurCert;
   });
 
   const makeMockKbsTransmitter = (): KbsWanTransmitter => ({
@@ -705,6 +710,7 @@ describe('@panoptesh/connector-tr-statutory: KBS, UBL-TR 1.2 & İYS Connector', 
       const uetdsIysClient = new HttpUetdsAndIysClient({
         iysCode: '112233',
         brandCode: '445566',
+        bearerToken: 'test-iys-bearer-token',
         fetchImpl: mockFetch,
       });
 

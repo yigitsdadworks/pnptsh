@@ -1152,7 +1152,8 @@ describe('Enterprise UI Components Suite', () => {
 
     it('5.2 SPOT 5 client script sets data-last-action-status=FAILED and error toast when /api/screen-action rejects', () => {
       const script = getHospitalityInteractiveClientScript();
-      expect(script).toContain("genericBtn.setAttribute('data-last-action-status', 'FAILED')");
+      expect(script).toContain("actionBtn.setAttribute('data-last-action-status', 'FAILED')");
+      expect(script).toContain("actionBtn.setAttribute('data-last-action-status', 'UNREGISTERED_UI_ACTION')");
       expect(script).toContain("Action Failed', label + ' rejected: ' + String(errText), 'error')");
       expect(script).not.toContain("Command Dispatched', label + ' executed.', 'info'");
     });

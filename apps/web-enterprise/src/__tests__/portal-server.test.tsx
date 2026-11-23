@@ -892,6 +892,23 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
       expect(data.error).toBe('MISSING_SCREEN_CODE');
     });
 
+    it('POST /api/usb/mrz-scan forwards cleanly to /api/v1/hardware/mrz-scan (never mangled to rz-scan 404)', async () => {
+      const res = await fetch(`${baseUrl}/api/usb/mrz-scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+        body: JSON.stringify({
+          mrzLines: [
+            'P<TURYILMAZ<<AHMET<<<<<<<<<<<<<<<<<<<<<<<<<<',
+            'U123456789TUR8805152M300515212345678901<<<04',
+          ],
+        }),
+      });
+
+      expect(res.status).not.toBe(404);
+      const data = (await res.json()) as Record<string, unknown>;
+      expect(data.error).not.toBe('HARDWARE_ENDPOINT_NOT_FOUND');
+    });
+
     it('GET /api/events returns SSE replay buffer with Last-Event-ID support on kds-station-events and pms-tape-chart', async () => {
       // 1. Snapshot with full buffer
       const resFull = await fetch(`${baseUrl}/api/events?topic=kds-station-events&snapshot=true`, {

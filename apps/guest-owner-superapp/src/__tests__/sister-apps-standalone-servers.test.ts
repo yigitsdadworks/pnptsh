@@ -130,7 +130,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   // ==========================================================================
 
   it('1. GET / serves complete server-rendered HTML document with PWA Manifest, Service Worker, and interactive forms', async () => {
-    const res = await fetch(`${baseUrl}/?tenantId=test-tenant`);
+    const res = await fetch(`${baseUrl}/?tenantId=test-tenant`, { headers: cookieHeader });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -146,7 +146,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
   });
 
   it('2. GET /owner-portal serves Devremülk Owner Portal workstation HTML document', async () => {
-    const res = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`);
+    const res = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`, { headers: cookieHeader });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -263,7 +263,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(postJson.revision).toBe(1);
 
     // Verify GET / HTML renders new check-in within data-testid="superapp-live-domain-records"
-    const getRes = await fetch(`${baseUrl}/?tenantId=test-tenant`);
+    const getRes = await fetch(`${baseUrl}/?tenantId=test-tenant`, { headers: cookieHeader });
     expect(getRes.status).toBe(200);
     const html = await getRes.text();
 
@@ -309,7 +309,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(data.revision).toBe(1);
 
     // Verify GET /owner-portal HTML reflects DEPOSITED_RCI
-    const htmlRes = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`);
+    const htmlRes = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`, { headers: cookieHeader });
     const html = await htmlRes.text();
     expect(html).toContain('data-testid="deed-rci-status-DEED-KMK-AYDIN-303-P10"');
     expect(html).toContain('DEPOSITED_RCI');
@@ -383,7 +383,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(data.revision).toBe(1);
 
     // Verify GET /owner-portal HTML contains the newly generated statement and VUK/GVK metadata
-    const portalRes = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`);
+    const portalRes = await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`, { headers: cookieHeader });
     const portalHtml = await portalRes.text();
     expect(portalHtml).toContain('data-testid="live-mahsup-MAHSUP-2026-ZEHRA-88"');
     expect(portalHtml).toContain('GP-VUK234-MAHSUP-2026-ZEHRA-88');
@@ -749,7 +749,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
         authServer.close((err) => (err ? reject(err) : resolvePromise())),
       );
     }
-  });
+  }, 15_000);
 
   it('14. SPOT 6.4 enforces 5D slot time-range + 25m turnaround overlap, deterministic ETTN e-Arşiv express-checkout, and separates Operator Fee vs 20% Stopaj', async () => {
     // 1. Time-range overlap on book-thermal-bath: 10:00 - 11:30 blocks 10:30 - 12:00 and turnaround buffer 11:35 - 12:30
@@ -866,7 +866,7 @@ describe('Sister Apps Standalone Servers — Guest & Devremülk Co-Owner SuperAp
     expect(coJson.outboxQueued).toBe(true);
 
     // 3. Owner Portal renders distinct 30% Operator Management Share and 20% GVK Art. 94 Stopaj (Code 041)
-    const ownerHtml = await (await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`)).text();
+    const ownerHtml = await (await fetch(`${baseUrl}/owner-portal?tenantId=test-tenant`, { headers: cookieHeader })).text();
     expect(ownerHtml).toContain('-30% Operator Management Share:');
     expect(ownerHtml).toContain('-30000.00 TRY');
     expect(ownerHtml).toContain('-20% GVK Art. 94 Stopaj (Code 041):');

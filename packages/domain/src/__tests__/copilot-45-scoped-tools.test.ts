@@ -79,7 +79,7 @@ describe('Wave 20A: 45 Scoped AI Layer 1 Copilot Tools & 30 ai_ro_* Views', () =
     it('ensures every canonicalReadSql includes tenant_id predicate and targets strictly ai_ro_* views', () => {
       for (const tool of COPILOT_45_SCOPED_TOOLS_CATALOGUE) {
         expect(tool.canonicalReadSql).toContain("WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid");
-        expect(tool.canonicalReadSql).toContain('SELECT id, tenant_id, seller_vkn_id, created_at FROM');
+        expect(tool.canonicalReadSql).toMatch(/SELECT id, tenant_id, seller_vkn_id, .*created_at FROM/);
         expect(tool.canonicalReadSql).toMatch(/FROM\s+ai_ro_[a-z0-9_]+/);
         expect(CANONICAL_30_AI_RO_VIEWS).toContain(tool.backingAiRoViewName);
       }

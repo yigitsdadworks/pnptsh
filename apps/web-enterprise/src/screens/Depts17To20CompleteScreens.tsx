@@ -155,6 +155,35 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
             ↗ Global HR-01 HR-10
           </a>
         </div>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept17-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="hoaAidatAndAssembly" />
+          <input type="hidden" name="procedure" value="castGeneralAssemblyArsaPayiVote" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Assembly Motion ID</label>
+            <input
+              type="text"
+              name="motionId"
+              defaultValue="KMK-ART31-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="cast-kmk-art31-vote"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Cast KMK Art. 31 Arsa Payı Vote
+          </button>
+        </form>
       </div>
     );
   }

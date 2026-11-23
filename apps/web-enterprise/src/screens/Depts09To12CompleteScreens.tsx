@@ -42,6 +42,7 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
       </div>
 
       {departmentNumber === 9 && (
+        <div className="space-y-3">
         <form
           data-rpc-form="true"
           data-screen-code={screenCode}
@@ -153,9 +154,40 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             </div>
           </div>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept09-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="kdsKitchen" />
+          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
+            <input
+              type="text"
+              name="ticketId"
+              defaultValue="KDS-TICKET-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="bump-kds-course"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Fire / Bump KDS Course
+          </button>
+        </form>
+        </div>
       )}
 
       {departmentNumber === 10 && (
+        <div className="space-y-3">
         <form
           data-rpc-form="true"
           data-screen-code={screenCode}
@@ -253,9 +285,40 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             </div>
           </div>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept09-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="kdsKitchen" />
+          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
+            <input
+              type="text"
+              name="ticketId"
+              defaultValue="KDS-TICKET-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="bump-kds-course"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Fire / Bump KDS Course
+          </button>
+        </form>
+        </div>
       )}
 
       {departmentNumber === 11 && (
+        <div className="space-y-3">
         <form
           data-rpc-form="true"
           data-screen-code={screenCode}
@@ -366,9 +429,40 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             </div>
           </div>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept09-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="kdsKitchen" />
+          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
+            <input
+              type="text"
+              name="ticketId"
+              defaultValue="KDS-TICKET-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="bump-kds-course"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Fire / Bump KDS Course
+          </button>
+        </form>
+        </div>
       )}
 
       {departmentNumber === 12 && (
+        <div className="space-y-3">
         <form
           data-rpc-form="true"
           data-screen-code={screenCode}
@@ -477,6 +571,36 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             </div>
           </div>
         </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept09-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
+        >
+          <input type="hidden" name="router" value="kdsKitchen" />
+          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
+            <input
+              type="text"
+              name="ticketId"
+              defaultValue="KDS-TICKET-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="bump-kds-course"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Fire / Bump KDS Course
+          </button>
+        </form>
+        </div>
       )}
     </div>
   );

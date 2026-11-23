@@ -106,6 +106,35 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           </div>
         </form>
 
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept01-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="logoAndGibOutbox" />
+          <input type="hidden" name="procedure" value="retryFailedOutboxVoucher" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Outbox Batch ID</label>
+            <input
+              type="text"
+              name="outboxBatchId"
+              defaultValue="OBX-GIB-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-replay-failed-payloads"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Replay Failed Outbox Payloads
+          </button>
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
           <a
@@ -232,6 +261,35 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               Publish RMS Rate &amp; Hurdle Update ({screenCode})
             </button>
           </div>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept01-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="logoAndGibOutbox" />
+          <input type="hidden" name="procedure" value="retryFailedOutboxVoucher" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Outbox Batch ID</label>
+            <input
+              type="text"
+              name="outboxBatchId"
+              defaultValue="OBX-GIB-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-replay-failed-payloads"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Replay Failed Outbox Payloads
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
@@ -372,6 +430,35 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               Create Guaranteed CRS Reservation &amp; Lock Inventory ({screenCode})
             </button>
           </div>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept01-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="logoAndGibOutbox" />
+          <input type="hidden" name="procedure" value="retryFailedOutboxVoucher" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">Outbox Batch ID</label>
+            <input
+              type="text"
+              name="outboxBatchId"
+              defaultValue="OBX-GIB-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="dept-action-replay-failed-payloads"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Replay Failed Outbox Payloads
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">

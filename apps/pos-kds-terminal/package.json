@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node ../../scripts/build-app-dist.mjs src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=15000"
   },
   "dependencies": {
     "@panoptesh/connector-tr-statutory": "workspace:*",

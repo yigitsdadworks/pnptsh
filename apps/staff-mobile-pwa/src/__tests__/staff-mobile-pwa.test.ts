@@ -656,7 +656,7 @@ describe('apps/staff-mobile-pwa — Offline Field Staff PWA Suite', () => {
       });
 
       try {
-        const hkRes = await fetch(`${baseUrl}/hk`);
+        const hkRes = await fetch(`${baseUrl}/hk`, { headers: authJsonHeaders });
         expect(hkRes.status).toBe(200);
         const hkHtml = await hkRes.text();
         expect(hkHtml).toContain('data-testid="staff-hk-credit-tracker"');

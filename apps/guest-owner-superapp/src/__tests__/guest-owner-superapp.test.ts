@@ -783,7 +783,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true);
 
       // Verify SSR HTML renders PDF download buttons and book-bath-slot action
-      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`, { headers: cookieHeader });
       const html = await htmlRes.text();
       expect(html).toContain('data-testid="superapp-download-folio-pdf"');
       expect(html).toContain('data-testid="superapp-download-gider-pusulasi-pdf"');
@@ -877,7 +877,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(lastItem.amountTry).toBe('-4050.00');
 
       // Verify subsequent GET / renders 0.00 TRY and the settlement receipt from server state
-      const getHtmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const getHtmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`, { headers: cookieHeader });
       const getHtml = await getHtmlRes.text();
       expect(getHtml).toContain('Balance: 0.00 TRY');
       expect(getHtml).toContain('data-testid="folio-total-value">0.00 TRY</span>');
@@ -895,7 +895,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
     });
 
     it('renders client script binding express-checkout-btn to /api/superapp/express-checkout and book-slot-btn- strictly to /api/superapp/book-thermal-bath (never /api/superapp/mobile-checkin)', async () => {
-      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`);
+      const htmlRes = await fetch(`${baseUrl}/?tenantId=wave60-tenant`, { headers: cookieHeader });
       const html = await htmlRes.text();
 
       expect(html).toContain('/api/superapp/express-checkout');

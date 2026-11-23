@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node ../../scripts/build-app-dist.mjs src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --fileParallelism=false",
     "start:portal": "npx tsx src/start-portal.ts"
   },
   "dependencies": {

@@ -570,7 +570,7 @@ export class LivePostgresWriteThroughAdapter {
                $5::uuid, 1, $6, 1, 24, 1, 24000, $7::uuid, true,
                'TRY', $8::numeric, NOW(), true, NOW() + interval '14 days', true, $9, $10::date
              )
-             ON CONFLICT (ts_contract_id) DO UPDATE SET
+             ON CONFLICT (tenant_id, contract_no) DO UPDATE SET
                contract_status = EXCLUDED.contract_status`,
             [tsUuid, tenantUuid, vknUuid, safeContractNo, unitUuid, nights, defaultProfileId, priceStr, tsStatus, businessDate],
           );

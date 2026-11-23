@@ -250,6 +250,12 @@ const zeroMatchGates = [
     ],
   },
   {
+    id: 'R7.BUG2',
+    desc: 'Zero tenantCode.slice(0, 32) overflow against public.resort_tenant_campus.campus_code VARCHAR(24)',
+    pattern: String.raw`tenantCode\.slice\(0,\s*32\)`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src/live-postgres-write-through-adapter.ts')],
+  },
+  {
     id: 'R7.STAT1',
     desc: 'Zero synthetic RPT-20..24 placeholders, hand-interpolated e-Adisyon XML, or synthetic e-Adisyon/e-İrsaliye fallbacks',
     pattern: String.raw`exemptKdv325RevenueTry:\s*'0\.00 TRY'|countryOfResidence:\s*'INTL'|yieldRatioPct:\s*'100\.00%'|kumanyaBoxIssued:\s*'STANDARD'|threeQuoteNpvSavingsTry:\s*'0\.00 TRY'|<Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2"|driverTckn.*\?\?\s*'00000000000'|tableCode.*\?\?\s*'TABLE-01'`,
@@ -356,6 +362,13 @@ const minCountGates = [
       path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
     ],
     min: 2,
+  },
+  {
+    id: 'R7.BUG3',
+    desc: 'Explicit /api/usb/ pathname slicing in portal-server.tsx (>= 1)',
+    pattern: String.raw`pathname\.startsWith\('/api/usb/'\)`,
+    roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')],
+    min: 1,
   },
 ];
 

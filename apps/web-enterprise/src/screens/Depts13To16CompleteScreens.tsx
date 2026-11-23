@@ -122,6 +122,35 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           </div>
         </form>
 
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept13-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="purchasingBlindReceiving" />
+          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
+            <input
+              type="text"
+              name="poNumber"
+              defaultValue="PO-WMS-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="confirm-blind-receiving"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Confirm Blind Receiving Slip
+          </button>
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
           <a
@@ -230,6 +259,35 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               ⚡ Commit WMS FEFO / Blind Receiving Match ({screenCode})
             </button>
           </div>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept13-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="purchasingBlindReceiving" />
+          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
+            <input
+              type="text"
+              name="poNumber"
+              defaultValue="PO-WMS-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="confirm-blind-receiving"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Confirm Blind Receiving Slip
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
@@ -352,6 +410,35 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
               ⚡ Execute Devremülk / Senet / HOA Statutory RPC ({screenCode})
             </button>
           </div>
+        </form>
+
+        <form
+          action="/api/screen-action"
+          data-rpc-form="true"
+          data-screen-code={screenCode}
+          data-testid={`secondary-form-dept13-${screenCode}`}
+          className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
+        >
+          <input type="hidden" name="router" value="purchasingBlindReceiving" />
+          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <div>
+            <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
+            <input
+              type="text"
+              name="poNumber"
+              defaultValue="PO-WMS-01"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            data-rpc-action="true"
+            data-screen-code={screenCode}
+            data-action="confirm-blind-receiving"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium"
+          >
+            Confirm Blind Receiving Slip
+          </button>
         </form>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
