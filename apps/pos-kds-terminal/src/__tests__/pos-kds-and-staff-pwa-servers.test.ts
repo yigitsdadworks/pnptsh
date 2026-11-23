@@ -125,7 +125,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
   // ==========================================================================
   describe('Part A: createPosKdsTerminalServer()', () => {
     it('serves GET /pos and GET / with server-rendered HTML, live checks, and SW script', async () => {
-      const res = await fetch(`${posBaseUrl}/pos`);
+      const res = await fetch(`${posBaseUrl}/pos`, { headers: cookieHeader });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -139,14 +139,14 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(html).toContain('Touch POS');
 
       // GET / serves the same default POS view
-      const rootRes = await fetch(`${posBaseUrl}/`);
+      const rootRes = await fetch(`${posBaseUrl}/`, { headers: cookieHeader });
       expect(rootRes.status).toBe(200);
       const rootHtml = await rootRes.text();
       expect(rootHtml).toContain('data-testid="fnb-01-pos-terminal"');
     });
 
     it('serves GET /kds with server-rendered CoursePacedKdsScreen and bump form', async () => {
-      const res = await fetch(`${posBaseUrl}/kds`);
+      const res = await fetch(`${posBaseUrl}/kds`, { headers: cookieHeader });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -316,14 +316,14 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
     it('verifies that subsequent GET /pos and GET /kds HTML documents reflect mutated checks and tickets', async () => {
       // 1. Subsequent GET /pos HTML must contain the settled check and item name
-      const posRes = await fetch(`${posBaseUrl}/pos`);
+      const posRes = await fetch(`${posBaseUrl}/pos`, { headers: cookieHeader });
       const posHtml = await posRes.text();
       expect(posHtml).toContain('CHK-LIVE-301');
       expect(posHtml).toContain('Kuzu Gerdan (Braised Neck)');
       expect(posHtml).toContain('SETTLED_ROOM_CHARGE');
 
       // 2. Subsequent GET /kds HTML must contain the bumped ticket
-      const kdsRes = await fetch(`${posBaseUrl}/kds`);
+      const kdsRes = await fetch(`${posBaseUrl}/kds`, { headers: cookieHeader });
       const kdsHtml = await kdsRes.text();
       expect(kdsHtml).toContain('TKT-LIVE-301');
       expect(kdsHtml).toContain('BUMPED');
@@ -367,7 +367,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(pdfText).toContain('%PDF-1.4');
       expect(pdfText).toContain('WINANSI_TR_ISO8859_9_DIFFERENCES');
 
-      const posResAfterSplit = await fetch(`${posBaseUrl}/pos`);
+      const posResAfterSplit = await fetch(`${posBaseUrl}/pos`, { headers: cookieHeader });
       const posHtmlAfterSplit = await posResAfterSplit.text();
       expect(posHtmlAfterSplit).toContain('data-testid="pos-interactive-floorplan"');
       expect(posHtmlAfterSplit).toContain('data-table-select="TBL-12"');
@@ -384,7 +384,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
   // ==========================================================================
   describe('Part B: createStaffMobilePwaServer()', () => {
     it('serves GET /hk and GET / with server-rendered MaidRoomTurnoverScreen and live turnovers', async () => {
-      const res = await fetch(`${staffBaseUrl}/hk`);
+      const res = await fetch(`${staffBaseUrl}/hk`, { headers: cookieHeader });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -398,14 +398,14 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(html).toContain('Housekeeping &amp; Turnover');
 
       // GET / serves the same default HK view
-      const rootRes = await fetch(`${staffBaseUrl}/`);
+      const rootRes = await fetch(`${staffBaseUrl}/`, { headers: cookieHeader });
       expect(rootRes.status).toBe(200);
       const rootHtml = await rootRes.text();
       expect(rootHtml).toContain('data-testid="ops-02-maid-turnover"');
     });
 
     it('serves GET /valet and GET /pool-plant with server-rendered ValetAndPoolPlantScreen', async () => {
-      const res = await fetch(`${staffBaseUrl}/valet`);
+      const res = await fetch(`${staffBaseUrl}/valet`, { headers: cookieHeader });
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
 
@@ -418,7 +418,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
       expect(html).toContain('/sw.js');
 
       // GET /pool-plant alias
-      const poolRes = await fetch(`${staffBaseUrl}/pool-plant`);
+      const poolRes = await fetch(`${staffBaseUrl}/pool-plant`, { headers: cookieHeader });
       expect(poolRes.status).toBe(200);
       const poolHtml = await poolRes.text();
       expect(poolHtml).toContain('data-testid="ops-05-pool-telemetry"');
@@ -580,14 +580,14 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
     it('verifies that subsequent GET /hk and GET /valet HTML documents reflect mutated staff records', async () => {
       // 1. Subsequent GET /hk reflects INSPECTED room condition and MB-POST-LIVE-99
-      const hkRes = await fetch(`${staffBaseUrl}/hk`);
+      const hkRes = await fetch(`${staffBaseUrl}/hk`, { headers: cookieHeader });
       const hkHtml = await hkRes.text();
       expect(hkHtml).toContain('INSPECTED');
       expect(hkHtml).toContain('MB-POST-LIVE-99');
       expect(hkHtml).toContain('MB-CHOC');
 
       // 2. Subsequent GET /valet reflects DELIVERED valet ticket and MOH compliance
-      const valetRes = await fetch(`${staffBaseUrl}/valet`);
+      const valetRes = await fetch(`${staffBaseUrl}/valet`, { headers: cookieHeader });
       const valetHtml = await valetRes.text();
       expect(valetHtml).toContain('VALET-101');
       expect(valetHtml).toContain('DELIVERED');
@@ -597,7 +597,7 @@ describe('Wave 36 Plan 11 — POS/KDS & Staff Mobile PWA Servers Suite', () => {
 
   describe('SPOT 6 & 9 Hardening — Sister Apps (:4101 POS/KDS & :4102 Staff Mobile PWA)', () => {
     it('6.1 removes pre-filled PIN in TouchPosTerminalScreen DOM, validates supervisor PIN via StaffIamAuthenticator, enforces unconditional auth & ABAC 403 on :4101 & :4102', async () => {
-      const posHtml = await (await fetch(`${posBaseUrl}/pos`)).text();
+      const posHtml = await (await fetch(`${posBaseUrl}/pos`, { headers: cookieHeader })).text();
       expect(posHtml).toContain('data-testid="pos-manager-pin-input"');
       expect(posHtml).not.toMatch(/data-testid="pos-manager-pin-input"[^>]*value="1234"/);
 

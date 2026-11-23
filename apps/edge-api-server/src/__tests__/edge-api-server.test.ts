@@ -704,6 +704,18 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       });
 
       const driver = getSharedPostgresPoolDriver();
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const actorUserUuid = toDeterministicUuid('staff', `${tenantId}:auditor`);
+      await driver.withTenantTransaction(tenantUuid, async (client) => {
+        await client.query(
+          `INSERT INTO public.iam_staff_user (
+             user_id, tenant_id, username, full_name, role_code, department_no,
+             supervisor_override_cap, allowed_vkn_ids, is_readonly_ymm_auditor, is_active
+           ) VALUES ($1::uuid, $2::uuid, $3, 'Test GodView Auditor', 'GM', 1, 0, ARRAY[]::uuid[], false, true)
+           ON CONFLICT (user_id) DO NOTHING`,
+          [actorUserUuid, tenantUuid, `gv_${tenantUuid.slice(0, 8)}`],
+        );
+      });
       const captured = await captureGodView1mSnapshotAsync(
         {
           tenantId,
@@ -714,7 +726,7 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
             W03: { loopTempC: 61.5, compliant: true },
           },
         },
-        { ring: flightRing, db: driver },
+        { ring: flightRing, db: driver, tenantUuid, actorUserUuid },
       );
 
       expect(captured.persistedToAuditTrail).toBe(true);
@@ -726,7 +738,6 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
       const decoded = decompressGodViewWidgetPayloads(captured.snapshot.widgetPayloadsZstd);
       expect((decoded['W03'] as Record<string, unknown>)['loopTempC']).toBe(61.5);
 
-      const tenantUuid = toDeterministicUuid('tenant', tenantId);
       const auditRows = await driver.query<{ screen_code: string; action_type: string }>(
         `SELECT screen_code, action_type FROM public.audit_trail_events
          WHERE tenant_id = $1::uuid AND action_type = 'GODVIEW_1M_SNAPSHOT'`,

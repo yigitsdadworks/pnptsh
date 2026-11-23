@@ -370,7 +370,7 @@ export class LivePostgresWriteThroughAdapter {
     const tenantUuid = toDeterministicUuid('tenant', safeTenantId);
     const vknUuid = toDeterministicUuid('vkn', `${safeTenantId}:${safeVknId}`);
     const businessDate = isoDateOnly(envelope.businessDate, new Date().toISOString().slice(0, 10));
-    const journalId = `jrn_${safeTenantId}_${envelope.revision}_${crypto.randomUUID().slice(0, 8)}`;
+    const journalId = `JRN-${safeTenantId}-${envelope.revision}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const savedAtIso = envelope.savedAtIso || new Date().toISOString();
 
     const prevChain =
@@ -390,8 +390,10 @@ export class LivePostgresWriteThroughAdapter {
         const unitUuidByCode = new Map<string, string>();
         for (const rawRoom of envelope.rooms ?? []) {
           const r = (rawRoom ?? {}) as Record<string, unknown>;
-          const unitCode = strField(r, 'unitNumber', 'unitId', 'roomNumber', 'code', 'id') ?? '101';
+          const unitCode = strField(r, 'unitNumber', 'unitCode', 'unitId', 'roomNumber', 'code', 'id') ?? '101';
           const unitUuid = toDeterministicUuid('unit', `${safeTenantId}:${unitCode}`);
+          const safeUnitNumber =
+            unitCode.length <= 16 ? unitCode : `${unitCode.slice(0, 7)}-${unitUuid.slice(0, 8)}`;
           unitUuidByCode.set(unitCode, unitUuid);
           const foStatus = strField(r, 'foOccupancyStatus', 'foStatus', 'occupancyStatus') ?? 'VACANT';
           const hkStatus = strField(r, 'hkConditionStatus', 'hkStatus', 'housekeepingStatus') ?? 'INSPECTED';
@@ -410,7 +412,7 @@ export class LivePostgresWriteThroughAdapter {
              ON CONFLICT (unit_id) DO UPDATE SET
                fo_occupancy_status = EXCLUDED.fo_occupancy_status,
                hk_condition_status = EXCLUDED.hk_condition_status`,
-            [unitUuid, tenantUuid, vknUuid, unitCode, blockId, floorNum, categoryId, foStatus, hkStatus],
+            [unitUuid, tenantUuid, vknUuid, safeUnitNumber, blockId, floorNum, categoryId, foStatus.slice(0, 32), hkStatus.slice(0, 32)],
           );
         }
 
@@ -421,12 +423,13 @@ export class LivePostgresWriteThroughAdapter {
           const resCode = strField(r, 'reservationId', 'reservation_id', 'id', 'pnrCode') ?? crypto.randomUUID();
           const resUuid = toDeterministicUuid('reservation', `${safeTenantId}:${resCode}`);
           resUuidByCode.set(resCode, resUuid);
+          const safePnr = resCode.length <= 16 ? resCode : `${resCode.slice(0, 7)}-${resUuid.slice(0, 8)}`;
           const unitCode = strField(r, 'unitId', 'assignedUnitId', 'roomNumber');
           const assignedUnitUuid = unitCode ? (unitUuidByCode.get(unitCode) ?? null) : null;
           const arrivalDate = isoDateOnly(strField(r, 'arrivalDate', 'checkInDate'), businessDate);
           const departureDate = isoDateOnly(strField(r, 'departureDate', 'checkOutDate'), businessDate);
           const safeDep = departureDate > arrivalDate ? departureDate : arrivalDate;
-          const status = strField(r, 'reservationStatus', 'status') ?? 'CONFIRMED';
+          const status = (strField(r, 'reservationStatus', 'status') ?? 'CONFIRMED').slice(0, 24);
           await client.query(
             `INSERT INTO public.reservation_master (
                reservation_id, tenant_id, pnr_code, primary_profile_id, assigned_unit_id,
@@ -444,7 +447,7 @@ export class LivePostgresWriteThroughAdapter {
             [
               resUuid,
               tenantUuid,
-              resCode.slice(0, 32),
+              safePnr,
               defaultProfileId,
               assignedUnitUuid,
               arrivalDate,
@@ -455,11 +458,13 @@ export class LivePostgresWriteThroughAdapter {
           );
         }
 
-        // 3. Canonical public.folio_window
+        // 3. Canonical public.folio_window + balanced public.folio_ledger_entry legs
+        const folioUuidByCode = new Map<string, string>();
         for (const rawFolio of envelope.folios ?? []) {
           const f = (rawFolio ?? {}) as Record<string, unknown>;
           const folioCode = strField(f, 'folioWindowId', 'folioId', 'id') ?? crypto.randomUUID();
           const folioUuid = toDeterministicUuid('folio_window', `${safeTenantId}:${folioCode}`);
+          folioUuidByCode.set(folioCode, folioUuid);
           const resCode = strField(f, 'reservationId');
           const resUuid = resCode ? (resUuidByCode.get(resCode) ?? null) : null;
           const winNum = Number(f['windowNumber'] ?? 1) || 1;
@@ -471,6 +476,47 @@ export class LivePostgresWriteThroughAdapter {
              ON CONFLICT (folio_window_id) DO NOTHING`,
             [folioUuid, tenantUuid, resUuid, winNum, vknUuid, defaultProfileId],
           );
+
+          const rawLines = Array.isArray(f['lines']) ? (f['lines'] as Array<Record<string, unknown>>) : [];
+          for (let li = 0; li < rawLines.length; li++) {
+            const ln = rawLines[li] ?? {};
+            const lineCode = strField(ln, 'lineId', 'entryId', 'id') ?? `${folioCode}:L${li}`;
+            const moneyObj = ln['amountMoney'] as { amountFormatted?: unknown; minorUnits?: unknown } | undefined;
+            const rawAmt =
+              strField(ln, 'grossAmountTry', 'amountTry', 'grossTry', 'amountFormatted') ??
+              (typeof moneyObj?.amountFormatted === 'string'
+                ? moneyObj.amountFormatted
+                : moneyObj?.minorUnits !== undefined
+                  ? (() => {
+                      const mu = BigInt(String(moneyObj.minorUnits));
+                      const abs = mu < 0n ? -mu : mu;
+                      return `${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
+                    })()
+                  : null);
+            const cleanedAmt = rawAmt ? rawAmt.replace(/[^0-9.]/g, '') : '';
+            if (!cleanedAmt || Number(cleanedAmt) <= 0) continue;
+            const debitId = toDeterministicUuid('folio_entry_d', `${safeTenantId}:${lineCode}`);
+            const creditId = toDeterministicUuid('folio_entry_c', `${safeTenantId}:${lineCode}`);
+            const batchId = toDeterministicUuid('folio_batch', `${safeTenantId}:${lineCode}`);
+            const trxCode = (strField(ln, 'trxCode', 'code', 'category') ?? 'FOLIO_POST').slice(0, 24);
+            const lineDate = isoDateOnly(strField(ln, 'businessDate', 'postedAt'), businessDate);
+            await client.query(
+              `INSERT INTO public.folio_ledger_entry (
+                 entry_id, tenant_id, folio_window_id, seller_vkn_id,
+                 business_date, occurred_at, entry_direction, trx_code, usali_schedule_code,
+                 logo_gl_account_code, is_non_fiscal_passthrough,
+                 net_amount_try, kdv_rate_pct, kdv_amount_try,
+                 konaklama_tax_rate_pct, konaklama_tax_amt_try, gross_amount_try,
+                 fx_currency_code, fx_amount, tcmb_fx_rate,
+                 transaction_group, is_revenue, is_operating_expense,
+                 debit_amount_try, credit_amount_try, amount_net_try, journal_batch_id
+               ) VALUES
+               ($1::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'D', $7, 'SCH-01', '120.01.001', false, $8::numeric, 0, 0, 0, 0, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_AR', false, false, $8::numeric, 0, $8::numeric, $9::uuid),
+               ($2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, NOW(), 'C', $7, 'SCH-01', '600.01.001', false, $8::numeric, 0, 0, 0, 0, $8::numeric, 'TRY', $8::numeric, 1, 'FOLIO_REV', true, false, 0, $8::numeric, $8::numeric, $9::uuid)
+               ON CONFLICT (entry_id) DO NOTHING`,
+              [debitId, creditId, tenantUuid, folioUuid, vknUuid, lineDate, trxCode, cleanedAmt, batchId],
+            );
+          }
         }
 
         // 4. Canonical public.hk_room_cleaning_task
@@ -481,7 +527,7 @@ export class LivePostgresWriteThroughAdapter {
           const unitCode = strField(hk, 'unitNumber', 'unitId', 'roomNumber');
           const unitUuid = unitCode ? unitUuidByCode.get(unitCode) : [...unitUuidByCode.values()][0];
           if (!unitUuid) continue;
-          const taskStatus = strField(hk, 'taskStatus', 'stage', 'status') ?? 'QUEUED';
+          const taskStatus = (strField(hk, 'taskStatus', 'stage', 'status') ?? 'QUEUED').slice(0, 24);
           await client.query(
             `INSERT INTO public.hk_room_cleaning_task (
                hk_task_id, task_id, tenant_id, seller_vkn_id, unit_id, business_date,
@@ -499,13 +545,44 @@ export class LivePostgresWriteThroughAdapter {
           );
         }
 
+        // 5b. Canonical public.timeshare_deed_contract
+        const firstUnitUuid = [...unitUuidByCode.values()][0] ?? null;
+        for (const rawTs of envelope.devremulkContracts ?? []) {
+          const ts = (rawTs ?? {}) as Record<string, unknown>;
+          const tsCode = strField(ts, 'contractId', 'contractNo', 'id') ?? crypto.randomUUID();
+          const tsUuid = toDeterministicUuid('ts_contract', `${safeTenantId}:${tsCode}`);
+          const unitCode = strField(ts, 'unitNumber', 'unitCode', 'unitId');
+          const unitUuid = (unitCode ? unitUuidByCode.get(unitCode) : null) ?? firstUnitUuid;
+          if (!unitUuid) continue;
+          const safeContractNo = tsCode.length <= 24 ? tsCode : `${tsCode.slice(0, 15)}-${tsUuid.slice(0, 8)}`;
+          const nights = Math.max(15, Number(ts['periodNights'] ?? 15) || 15);
+          const priceStr = (strField(ts, 'totalContractPrice', 'priceTry') ?? '240000.00').replace(/[^0-9.]/g, '') || '240000.00';
+          const tsStatus = (strField(ts, 'contractStatus', 'status') ?? 'ACTIVE').slice(0, 24);
+          await client.query(
+            `INSERT INTO public.timeshare_deed_contract (
+               ts_contract_id, contract_id, tenant_id, seller_vkn_id, contract_no, legal_regime,
+               unit_id, annual_period_no, period_nights, period_co_owner_num, period_co_owner_den,
+               tapu_unit_share_num, tapu_unit_share_den, buyer_profile_id, construction_permit_ok,
+               contract_currency, total_contract_price, signed_at, handwritten_ack_verified,
+               cooling_off_ends_at, estate_escrow_hold, contract_status, signing_date
+             ) VALUES (
+               $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4, 'KMK_634_DEED_MIN_15D'::timeshare_legal_regime_enum,
+               $5::uuid, 1, $6, 1, 24, 1, 24000, $7::uuid, true,
+               'TRY', $8::numeric, NOW(), true, NOW() + interval '14 days', true, $9, $10::date
+             )
+             ON CONFLICT (ts_contract_id) DO UPDATE SET
+               contract_status = EXCLUDED.contract_status`,
+            [tsUuid, tenantUuid, vknUuid, safeContractNo, unitUuid, nights, defaultProfileId, priceStr, tsStatus, businessDate],
+          );
+        }
+
         // 5. Canonical public.integration_transactional_outbox
         for (const rawOb of envelope.outboxEvents ?? []) {
           const ob = (rawOb ?? {}) as Record<string, unknown>;
           const obCode = strField(ob, 'outboxId', 'eventId', 'id') ?? crypto.randomUUID();
           const obUuid = toDeterministicUuid('outbox', `${safeTenantId}:${obCode}`);
-          const targetSys = strField(ob, 'targetSystem', 'channel') ?? 'GIB_UBL_TR';
-          const status = strField(ob, 'deliveryStatus', 'status') ?? 'PENDING';
+          const targetSys = (strField(ob, 'targetSystem', 'channel') ?? 'GIB_UBL_TR').slice(0, 24);
+          const status = (strField(ob, 'deliveryStatus', 'status') ?? 'PENDING').slice(0, 24);
           await client.query(
             `INSERT INTO public.integration_transactional_outbox (
                outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
@@ -645,7 +722,8 @@ export class LivePostgresWriteThroughAdapter {
         [tenantUuid],
       );
       const foliosRes = await client.query<Record<string, unknown>>(
-        `SELECT folio_window_id AS "folioWindowId", reservation_id AS "reservationId",
+        `SELECT folio_window_id AS "folioWindowId", folio_window_id AS "folioId",
+                reservation_id AS "reservationId",
                 window_number AS "windowNumber", seller_vkn_id AS "sellerVknId",
                 window_status AS "windowStatus"
          FROM public.folio_window WHERE tenant_id = $1::uuid ORDER BY window_number ASC`,
@@ -689,8 +767,10 @@ export class LivePostgresWriteThroughAdapter {
         [tenantUuid],
       );
       const outboxRes = await client.query<Record<string, unknown>>(
-        `SELECT outbox_id AS "outboxId", target_system AS "targetSystem",
+        `SELECT outbox_id AS "outboxId", outbox_id AS "eventId",
+                target_system AS "targetSystem", target_system AS "channel",
                 idempotency_key AS "idempotencyKey", delivery_status AS "deliveryStatus",
+                delivery_status AS "status",
                 retry_count AS "retryCount", payload_jsonb AS "payload",
                 created_at::text AS "createdAt"
          FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid ORDER BY created_at DESC`,
@@ -880,6 +960,7 @@ export class LivePostgresWriteThroughAdapter {
     });
 
     await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query('DELETE FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.reservation_stay_occupant WHERE tenant_id = $1::uuid', [tenantUuid]);

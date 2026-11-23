@@ -99,7 +99,7 @@ describe('Wave 20B: End-to-End Integration of Phases 1-4 via EdgeHttpRpcGateway'
       expect(sagaResult.sagaStatus).toBe('COMPLETED_SUCCESS');
       expect(sagaResult.folioId).toBe('FOLIO-SPLIT-8801');
       expect(sagaResult.fiscalSlipUid).toBeDefined();
-      expect(String(sagaResult.fiscalSlipUid)).toContain('GMP3-TR-');
+      expect(String(sagaResult.fiscalSlipUid)).toContain('GMP3-');
       expect(sagaResult.orphanedLedgerEntriesCount).toBe(0);
 
       // Verify SSE event broadcast

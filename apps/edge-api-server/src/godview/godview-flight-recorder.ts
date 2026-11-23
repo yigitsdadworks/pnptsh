@@ -276,8 +276,7 @@ export class FlightRecorderStateRing {
       return { persisted: false };
     }
     const tenantUuid = options.tenantUuid ?? toFlightRecorderUuid('tenant', snapshot.tenantId);
-    const actorUserUuid =
-      options.actorUserUuid ?? toFlightRecorderUuid(`staff:${tenantUuid}`, 'sys_operator');
+    const actorUserUuid = options.actorUserUuid ?? null;
     const eventUuid = toFlightRecorderUuid(
       `godview_audit:${tenantUuid}`,
       `${snapshot.snapshotMinute}:${snapshot.cdcLsnVersion.toString()}`,

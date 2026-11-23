@@ -268,7 +268,7 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
         expect(tokJson.maskedPan).toBe('453201******0007');
         savedToken = tokJson.token;
 
-        // 2. Authenticated /api/pci/detokenize returns raw PAN
+        // 2. /api/pci/detokenize is permanently disabled (410 Gone) — zero raw PAN egress
         const authDetokRes = await fetch(`${daemon.url}/api/pci/detokenize`, {
           method: 'POST',
           headers: {
@@ -277,9 +277,9 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
           },
           body: JSON.stringify({ token: savedToken }),
         });
-        expect(authDetokRes.status).toBe(200);
-        const authDetokJson = (await authDetokRes.json()) as { success: boolean; pan: string };
-        expect(authDetokJson.pan).toBe('4532015000000007');
+        expect(authDetokRes.status).toBe(410);
+        const authDetokJson = (await authDetokRes.json()) as { error: string };
+        expect(authDetokJson.error).toBe('PCI_DETOKENIZE_NETWORK_ENDPOINT_DISABLED');
 
         // 3. /api/pci/authorize-and-charge calls external Bank VPOS gateway & never returns PAN
         const chargeRes = await fetch(`${daemon.url}/api/pci/authorize-and-charge`, {
@@ -351,9 +351,30 @@ describe('apps/pci-tokenization-vault (Isolated Zero-Middleman PCI-DSS Vault)', 
           },
           body: JSON.stringify({ token: savedToken }),
         });
-        expect(detokAfterRestart.status).toBe(200);
-        const detokRestartJson = (await detokAfterRestart.json()) as { pan: string };
-        expect(detokRestartJson.pan).toBe('4532015000000007');
+        expect(detokAfterRestart.status).toBe(410);
+        const detokRestartJson = (await detokAfterRestart.json()) as { error: string };
+        expect(detokRestartJson.error).toBe('PCI_DETOKENIZE_NETWORK_ENDPOINT_DISABLED');
+
+        const chargeAfterRestart = await fetch(`${restartedDaemon.url}/api/pci/authorize-and-charge`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-pci-service-token': TEST_PCI_SERVICE_TOKEN,
+          },
+          body: JSON.stringify({
+            token: savedToken,
+            amount: '25.00',
+            currency: 'TRY',
+            merchantTransactionRef: 'VPOS-REF-RESTART-1',
+          }),
+        });
+        expect(chargeAfterRestart.status).toBe(200);
+        const chargeRestartJson = (await chargeAfterRestart.json()) as {
+          success: boolean;
+          maskedPan: string;
+        };
+        expect(chargeRestartJson.success).toBe(true);
+        expect(chargeRestartJson.maskedPan).toBe('453201******0007');
 
         const purgeRes = await fetch(`${restartedDaemon.url}/api/pci/purge-expired`, {
           method: 'POST',
