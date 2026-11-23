@@ -612,7 +612,11 @@ export class KaleCardEncoder {
   constructor(encoderPort = 'USB_HID_KALE_01', options?: KaleCardEncoderOptions | undefined) {
     this.encoderPort = encoderPort;
     this.masterKeyHex = options?.masterKeyHex;
-    this.cardReaderTransport = options?.cardReaderTransport ?? new TcpPcscBridgeTransport();
+    this.cardReaderTransport =
+      options?.cardReaderTransport ??
+      (process.env['PANOPTESH_USB_TRANSPORT_MODE']?.trim().toLowerCase() === 'native'
+        ? new NativePcscAndHidTransport()
+        : new TcpPcscBridgeTransport());
   }
 
   getEncoderPort(): string {

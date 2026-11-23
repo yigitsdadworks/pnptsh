@@ -416,5 +416,52 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });
+
+    it('executeLivePostgresCutoverAsync queries live PG counts and persists GO/NO-GO audit journal', async () => {
+      const executedSql: string[] = [];
+      const mockDriver = {
+        async query<T extends Record<string, unknown>>(sql: string): Promise<{ rows: T[] }> {
+          executedSql.push(sql);
+          if (sql.includes('FROM public.physical_unit')) {
+            return { rows: [{ cnt: 144 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.reservation_master')) {
+            return { rows: [{ cnt: 62 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.integration_transactional_outbox')) {
+            return { rows: [{ cnt: 0 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.night_audit_run_log')) {
+            return { rows: [{ cnt: 7 } as unknown as T] };
+          }
+          return { rows: [] };
+        },
+      };
+
+      const executor = new OvernightBetaCutoverRunbookExecutor();
+      const opening = Money.from('1500000.00', 'TRY');
+      const result = await executor.executeLivePostgresCutoverAsync(mockDriver, {
+        tenantId: 'narven-resort',
+        vknId: 'VKN-NARVEN-AS',
+        trialBalanceProof: {
+          openingDebits: opening,
+          openingCredits: opening,
+          elektraWebClosingBalance: opening,
+          panopteshOpeningBalance: opening,
+        },
+        roomCountInHouseAndOtbParity: true,
+        physicalKaleJoinCardTestPass: true,
+        gmp3TestReceiptPass: true,
+        logoKbsHeartbeatPass: true,
+      });
+
+      expect(result.overallStatus).toBe('SUCCESS_GO_LIVE');
+      expect(result.livePgUnitCount).toBe(144);
+      expect(result.livePgReservationCount).toBe(62);
+      expect(result.livePgPendingOutboxCount).toBe(0);
+      expect(result.livePgNightAuditRunCount).toBe(7);
+      expect(result.persistedAuditJournalId).toContain('cutover-narven-resort-');
+      expect(executedSql.some((s) => s.includes('panoptesh_runtime.mutation_journal'))).toBe(true);
+    });
   });
 });

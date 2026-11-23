@@ -546,6 +546,28 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
           </div>
         </form>
       )}
+
+      {screenCode === 'PMS-05' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="folioId" defaultValue="FOLIO-NRV-101" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="splitAmountTry" defaultValue="1250.00" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="generate-pay-by-link" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Split Folio Window</button>
+        </form>
+      )}
+      {screenCode === 'OPS-02' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="unitId" defaultValue="UNIT-STD-102" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="inspectorId" defaultValue="SUP-HK-01" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-inspect-room" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Approve Room Inspection</button>
+        </form>
+      )}
+      {screenCode === 'ENG-01' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="assetCode" defaultValue="THERMAL-LOOP-A" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="tempCelsius" defaultValue="70.5" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-thermal-flush" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Log Thermal Shock Flush</button>
+        </form>
+      )}
     </div>
   );
 };

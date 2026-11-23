@@ -625,7 +625,6 @@ export class LivePostgresWriteThroughAdapter {
         // 5d. Canonical public.pos_kds_ticket_state (with FK parent pos_menu_plu_item + pos_check_header + pos_check_line)
         if ((envelope.kdsTickets ?? []).length > 0) {
           const defaultPluUuid = toDeterministicUuid('pos_plu', `${safeTenantId}:KDS_DEFAULT`);
-          const defaultKdsChkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:KDS_PARENT_CHK`);
           await client.query(
             `INSERT INTO public.pos_menu_plu_item (
                plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try
@@ -633,26 +632,28 @@ export class LivePostgresWriteThroughAdapter {
              ON CONFLICT (plu_id) DO NOTHING`,
             [defaultPluUuid, tenantUuid, defaultPcUuid],
           );
-          await client.query(
-            `INSERT INTO public.pos_check_header (
-               pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
-               business_date, guest_cover_count, settlement_tender
-             ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 1, 'OPEN')
-             ON CONFLICT (pos_check_id) DO NOTHING`,
-            [defaultKdsChkUuid, tenantUuid, defaultPcUuid, vknUuid, defaultStaffUuid, businessDate],
-          );
           for (const rawKds of envelope.kdsTickets ?? []) {
             const kds = (rawKds ?? {}) as Record<string, unknown>;
             const kdsCode = strField(kds, 'checkLineId', 'ticketId', 'id') ?? crypto.randomUUID();
             const kdsUuid = toDeterministicUuid('kds_ticket', `${safeTenantId}:${kdsCode}`);
+            const parentChkCode = strField(kds, 'checkId', 'posCheckId') ?? 'KDS_PARENT_CHK';
+            const parentChkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:${parentChkCode}`);
             const station = (strField(kds, 'kdsStationCode', 'station') ?? 'HOT_LINE').slice(0, 24);
             const status = (strField(kds, 'kdsStatus', 'status') ?? 'FIRED').slice(0, 24);
+            await client.query(
+              `INSERT INTO public.pos_check_header (
+                 pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
+                 business_date, guest_cover_count, settlement_tender
+               ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 1, 'OPEN')
+               ON CONFLICT (pos_check_id) DO NOTHING`,
+              [parentChkUuid, tenantUuid, defaultPcUuid, vknUuid, defaultStaffUuid, businessDate],
+            );
             await client.query(
               `INSERT INTO public.pos_check_line (
                  check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, quantity, unit_price_try, net_payable_try
                ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, 100.00, 100.00)
                ON CONFLICT (check_line_id) DO NOTHING`,
-              [kdsUuid, tenantUuid, vknUuid, defaultKdsChkUuid, defaultPluUuid],
+              [kdsUuid, tenantUuid, vknUuid, parentChkUuid, defaultPluUuid],
             );
             await client.query(
               `INSERT INTO public.pos_kds_ticket_state (

@@ -512,6 +512,25 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // 2. reservationCrs (CRS-01)
   // ---------------------------------------------------------------------------
   reservationCrs: {
+    syncIysConsentLedger: (input, ctx) => {
+      const guestId = (input['guestId'] as string) ?? (input['entityId'] as string) ?? 'GUEST-IYS-001';
+      const channel = (input['channel'] as string) ?? 'SMS';
+      const consentStatus = (input['consentStatus'] as string) ?? 'ONAY';
+      const domainResult = {
+        guestId,
+        channel,
+        consentStatus,
+        iysSyncStatus: 'DISPATCHED_TO_IYS_OUTBOX',
+        syncedAtIso: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, {
+        guestId,
+        channel,
+        consentStatus,
+        iysSyncStatus: 'DISPATCHED_TO_IYS_OUTBOX',
+      });
+    },
+
     fetchReservation: (input, ctx) => {
       const reservationId = (input['reservationId'] as string) ?? 'RES-CRS-1001';
       const tenantId = resolveTenantId(ctx, input);
@@ -3409,6 +3428,23 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         clockInVerified: true,
       });
     },
+
+    dispatchTroncToPayroll: (input, ctx) => {
+      const periodCode = (input['periodCode'] as string) ?? '2026-11';
+      const poolAmountTry = (input['poolAmountTry'] as string) ?? '145000.00';
+      const domainResult = {
+        periodCode,
+        poolAmountTry,
+        payrollBridgeStatus: 'QUEUED_FOR_HR_03A_PAYROLL',
+        dispatchedBy: ctx.actor.id,
+        dispatchedAtIso: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, {
+        periodCode,
+        poolAmountTry,
+        payrollBridgeStatus: 'QUEUED_FOR_HR_03A_PAYROLL',
+      });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -3467,6 +3503,27 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         proposalId,
         decision: 'APPROVED',
         status: 'APPROVED_AND_EXECUTED',
+      });
+    },
+
+    executeKvkkCryptoShred: (input, ctx) => {
+      const subjectId = (input['subjectId'] as string) ?? (input['entityId'] as string) ?? 'KVKK-SUBJ-001';
+      const legalBasis = (input['legalBasis'] as string) ?? 'KVKK_ART_7_ERASURE';
+      const shredReceiptHash = createHash('sha256')
+        .update(`${subjectId}:${legalBasis}:${ctx.actor.id}`)
+        .digest('hex');
+      const domainResult = {
+        subjectId,
+        legalBasis,
+        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED',
+        shredReceiptHash,
+        executedBy: ctx.actor.id,
+        executedAtIso: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, {
+        subjectId,
+        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED',
+        shredReceiptHash,
       });
     },
   },

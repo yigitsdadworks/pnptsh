@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   StaffIamAuthenticator,
   hashStaffPinPbkdf2,
+  hashStaffPinScrypt,
   verifyPinHashConstantTime,
   registerStaffDirectoryMember,
   getStaffDirectoryMember,
@@ -158,6 +159,22 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     });
     expect(validAttempt.authenticated).toBe(true);
     expect(validAttempt.sessionToken).toBeDefined();
+  });
+
+  it('hashes and verifies staff PINs using memory-hard scrypt within the <200ms badge-switch SLA', () => {
+    const salt = 'scrypt_salt_operator_99';
+    const scryptHash = hashStaffPinScrypt('482917', salt);
+    expect(scryptHash).toMatch(/^scrypt\$16384\$8\$1\$[0-9a-f]{64}$/);
+
+    const t0 = performance.now();
+    const ok = verifyPinHashConstantTime('482917', salt, scryptHash);
+    const elapsedMs = performance.now() - t0;
+    expect(ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(200);
+
+    expect(verifyPinHashConstantTime('000000', salt, scryptHash)).toBe(false);
+    expect(verifyPinHashConstantTime('482917', 'wrong_salt', scryptHash)).toBe(false);
+    expect(verifyPinHashConstantTime('482917', salt, scryptHash.replace('16384', '1024'))).toBe(false);
   });
 
   it('hydrates staff credentials from PostgreSQL iam_staff_user rows cleanly', async () => {

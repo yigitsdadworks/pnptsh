@@ -583,6 +583,28 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
         </div>
       </form>
 
+      {screenCode === 'SEC-01' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="plateNumber" defaultValue="14 NRV 2026" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="gateCode" defaultValue="GATE-MAIN-01" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-anpr-gate-open" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch ANPR Gate Open</button>
+        </form>
+      )}
+      {screenCode === 'MED-01' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="patientRef" defaultValue="MED-325-001" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="icd10Code" defaultValue="M19.9" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-submit-enabiz-uss" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Submit e-Nabız / Code 325</button>
+        </form>
+      )}
+      {screenCode === 'MKT-01' && (
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 items-end">
+          <input type="text" name="guestId" defaultValue="GUEST-IYS-001" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <input type="text" name="channel" defaultValue="SMS" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-iys-consent-ledger" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Sync IYS Consent Ledger</button>
+        </form>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
         <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
         <a

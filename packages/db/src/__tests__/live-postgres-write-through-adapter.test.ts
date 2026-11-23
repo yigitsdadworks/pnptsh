@@ -137,7 +137,14 @@ function createSampleEnvelope(revision = 1): RuntimeTenantSnapshotEnvelope {
         stage: 'QUEUED',
       },
     ],
-    spaAppointments: [],
+    spaAppointments: [
+      {
+        appointmentId: 'SPA-W55-001',
+        guestName: 'Dr. Selin Demir',
+        treatmentName: 'Termal Balneoterapi 50dk',
+        status: 'CONFIRMED',
+      },
+    ],
     devremulkContracts: [],
     outboxEvents: [
       {
@@ -156,7 +163,14 @@ function createSampleEnvelope(revision = 1): RuntimeTenantSnapshotEnvelope {
         status: 'DELIVERED',
       },
     ],
-    nightAuditRuns: [],
+    nightAuditRuns: [
+      {
+        runId: 'NA-W55-001',
+        businessDate: '2026-11-12',
+        status: 'COMPLETED',
+        varianceTry: '0.00',
+      },
+    ],
   };
 }
 
@@ -201,7 +215,10 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(counts.units).toBe(3);
       expect(counts.reservations).toBe(2);
       expect(counts.folios).toBe(1);
+      expect(counts.posChecks).toBe(2);
+      expect(counts.kdsTickets).toBe(1);
       expect(counts.hkTasks).toBe(2);
+      expect(counts.spaAppointments).toBe(1);
       expect(counts.outboxEvents).toBe(3);
 
       const loaded = await adapter.loadTenantSnapshotFromPostgresAsync(TEST_TENANT_ID);
@@ -209,8 +226,12 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(loaded?.revision).toBe(1);
       expect(loaded?.rooms).toHaveLength(3);
       expect(loaded?.reservations).toHaveLength(2);
+      expect(loaded?.posChecks).toHaveLength(2);
+      expect(loaded?.kdsTickets).toHaveLength(1);
       expect(loaded?.hkTasks).toHaveLength(2);
+      expect(loaded?.spaAppointments).toHaveLength(1);
       expect(loaded?.outboxEvents).toHaveLength(3);
+      expect(loaded?.nightAuditRuns).toHaveLength(1);
     });
 
     it('persists canonical public.* rows non-blockingly and clears cleanly on clearTenantRuntimeStateInPostgresAsync', async () => {

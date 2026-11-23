@@ -1781,6 +1781,7 @@ export function executeAll20HospitalityModels(input?: All20ModelsExecutionInput)
 export interface NightlySweepContext {
   readonly propertyId: string;
   readonly sweepTimestamp?: string | Date;
+  readonly empiricalCalibration?: SolverCalibrationBaseline;
   readonly adminPolicyToggles?: Record<string, 'ENABLED' | 'DISABLED' | boolean>;
   readonly historicalData?: ReadonlyArray<{
     readonly id: string;
@@ -2514,7 +2515,11 @@ export async function runNightlyAiLayer2SweepAsync(
     hydrateSweepContextFromPostgresAsync(tenantId, context),
     hydrateSolverCalibrationFromPostgresAsync(tenantId),
   ]);
-  const sweepResult = runNightlyAiLayer2Sweep(hydratedContext);
+  const calibratedContext: NightlySweepContext = {
+    ...hydratedContext,
+    empiricalCalibration: calibrationBaseline,
+  };
+  const sweepResult = runNightlyAiLayer2Sweep(calibratedContext);
   const persisted = await persistNightlySweepProposalsToPostgresAsync(tenantId, sweepResult);
 
   return {

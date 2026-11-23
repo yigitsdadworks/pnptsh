@@ -8,6 +8,7 @@ import {
   MifareWristbandProvisioner,
   MrzDocumentParser,
   CardReaderNotPresentError,
+  NativePcscAndHidTransport,
   computeIso14443Crc32,
   deriveDiversifiedDesfireSectorKey,
   buildDesfireEv3ApduSequence,
@@ -542,6 +543,34 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       } finally {
         await daemon.stop();
       }
+    });
+
+    it('NativePcscAndHidTransport probes native bindings and fails closed when neither pcsclite nor TCP bridge is present', async () => {
+      const transport = new NativePcscAndHidTransport();
+      const probe = await transport.probeNativeDriversAsync();
+      expect(typeof probe.pcscliteAvailable).toBe('boolean');
+      expect(typeof probe.nodeHidAvailable).toBe('boolean');
+      expect(transport.isReaderConnected()).toBe(false);
+
+      const masterKey = Buffer.from(TEST_KALE_MASTER_KEY_HEX, 'hex');
+      const apdus = buildDesfireEv3ApduSequence(
+        { primaryDoorAddr: 'B-204', keySequenceCounter: 1 },
+        masterKey,
+      );
+      await expect(
+        transport.transmitApduSequence(apdus, {
+          stayId: 'STAY-NATIVE-01',
+          folioWindowId: 'FW-NATIVE-01',
+          primaryDoorAddr: 'B-204',
+          buildingBlock: 'BLOCK-B',
+          validFromIso: '2026-11-12T14:00:00Z',
+          validUntilIso: '2026-11-15T12:00:00Z',
+          keySequenceCounter: 1,
+          overridePreviousGuestKeys: true,
+          doorActivationState: 'ACTIVE',
+          encoderStationId: 'STN-FO-01',
+        }),
+      ).rejects.toThrow(CardReaderNotPresentError);
     });
   });
 });

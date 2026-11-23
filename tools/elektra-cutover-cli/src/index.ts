@@ -622,6 +622,8 @@ export class OvernightBetaCutoverRunbookExecutor {
       readonly persistedAuditJournalId: string;
       readonly livePgUnitCount: number;
       readonly livePgReservationCount: number;
+      readonly livePgPendingOutboxCount: number;
+      readonly livePgNightAuditRunCount: number;
     }
   > {
     const unitCountRes = await driver.query<{ cnt: number }>(
@@ -630,8 +632,16 @@ export class OvernightBetaCutoverRunbookExecutor {
     const resCountRes = await driver.query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt FROM public.reservation_master`,
     );
+    const outboxCountRes = await driver.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.integration_transactional_outbox WHERE delivery_status = 'PENDING'`,
+    );
+    const auditLogCountRes = await driver.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log`,
+    );
     const livePgUnitCount = Number(unitCountRes.rows[0]?.cnt ?? 0);
     const livePgReservationCount = Number(resCountRes.rows[0]?.cnt ?? 0);
+    const livePgPendingOutboxCount = Number(outboxCountRes.rows[0]?.cnt ?? 0);
+    const livePgNightAuditRunCount = Number(auditLogCountRes.rows[0]?.cnt ?? 0);
 
     const runbookResult = this.executeRunbook({
       trialBalanceProof: params.trialBalanceProof,
@@ -662,6 +672,8 @@ export class OvernightBetaCutoverRunbookExecutor {
           completionSignOffTime: runbookResult.completionSignOffTime,
           livePgUnitCount,
           livePgReservationCount,
+          livePgPendingOutboxCount,
+          livePgNightAuditRunCount,
           adminPolicyToggles: runbookResult.adminPolicyToggles,
           stepsCount: runbookResult.steps.length,
         }),
@@ -673,6 +685,8 @@ export class OvernightBetaCutoverRunbookExecutor {
       persistedAuditJournalId: journalId,
       livePgUnitCount,
       livePgReservationCount,
+      livePgPendingOutboxCount,
+      livePgNightAuditRunCount,
     };
   }
 }
