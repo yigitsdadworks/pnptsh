@@ -197,4 +197,19 @@ export class CanonicalOperationsRepository {
       return row;
     });
   }
+
+  public async listHkTasks(tenantId: string, limit = 50): Promise<HkCleaningTaskRow[]> {
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<HkCleaningTaskRow>(
+        `SELECT hk_task_id, tenant_id, unit_id, business_date::text, task_type,
+                effort_credits::text, task_status, queued_at::text
+           FROM public.hk_room_cleaning_task
+          WHERE tenant_id = $1::uuid
+          ORDER BY business_date DESC
+          LIMIT $2`,
+        [tenantId, limit],
+      );
+      return res.rows;
+    });
+  }
 }

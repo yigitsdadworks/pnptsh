@@ -140,4 +140,20 @@ export class CanonicalOutboxRepository {
       return res.rows[0] ?? null;
     });
   }
+
+  public async listRecentOutbox(tenantId: string, limit = 50): Promise<OutboxEventRow[]> {
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<OutboxEventRow>(
+        `SELECT outbox_id, tenant_id, seller_vkn_id, target_system, idempotency_key,
+                payload_jsonb, delivery_status, retry_count, next_retry_at::text,
+                last_error_detail, created_at::text
+           FROM public.integration_transactional_outbox
+          WHERE tenant_id = $1::uuid
+          ORDER BY created_at DESC
+          LIMIT $2`,
+        [tenantId, limit],
+      );
+      return res.rows;
+    });
+  }
 }

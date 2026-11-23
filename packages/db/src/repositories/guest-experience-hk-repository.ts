@@ -98,4 +98,17 @@ export class CanonicalGuestExperienceHkRepository {
       return row;
     });
   }
+
+  public async listLoanCustody(tenantId: string, limit = 50): Promise<LoanCustodyRow[]> {
+    return this.driver.withTenantTransaction(tenantId, async (client) => {
+      const res = await client.query<LoanCustodyRow>(
+        `SELECT audit_custody_id, tenant_id, unit_id, record_type, loan_item_barcode
+           FROM public.hk_demirbas_and_loan_custody
+          WHERE tenant_id = $1::uuid
+          LIMIT $2`,
+        [tenantId, limit],
+      );
+      return res.rows;
+    });
+  }
 }

@@ -576,6 +576,149 @@ export class LivePostgresWriteThroughAdapter {
           );
         }
 
+        // 5c. Canonical public.pos_check_header
+        const defaultPcUuid = toDeterministicUuid('profit_center', `${safeTenantId}:POS_DEFAULT`);
+        if ((envelope.posChecks ?? []).length > 0 || (envelope.kdsTickets ?? []).length > 0) {
+          await client.query(
+            `INSERT INTO public.profit_center_facility (
+               profit_center_id, tenant_id, seller_vkn_id, facility_code, facility_name_tr,
+               department_no, usali_schedule_code, logo_cost_center_code, scheduling_engine_mode,
+               e_adisyon_obligated, is_active
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, 'POS_MAIN', 'Main POS Outlet',
+               9, 'SCH_02_FB', 'CC-09-FB', 'TABLE_SEATING', true, true
+             )
+             ON CONFLICT (profit_center_id) DO NOTHING`,
+            [defaultPcUuid, tenantUuid, vknUuid],
+          );
+        }
+        const defaultStaffUuid = toDeterministicUuid('staff_user', `${safeTenantId}:SYSTEM_WT`);
+        if (
+          (envelope.posChecks ?? []).length > 0 ||
+          (envelope.spaAppointments ?? []).length > 0
+        ) {
+          await client.query(
+            `INSERT INTO public.iam_staff_user (
+               user_id, tenant_id, username, full_name, role_code, department_no
+             ) VALUES ($1::uuid, $2::uuid, $3, 'System Write-Through Operator', 'FRONT_DESK_AGENT', 5)
+             ON CONFLICT (user_id) DO NOTHING`,
+            [defaultStaffUuid, tenantUuid, `sys_wt_${tenantUuid.slice(0, 8)}`],
+          );
+        }
+        for (const rawChk of envelope.posChecks ?? []) {
+          const chk = (rawChk ?? {}) as Record<string, unknown>;
+          const chkCode = strField(chk, 'checkId', 'posCheckId', 'id') ?? crypto.randomUUID();
+          const chkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:${chkCode}`);
+          const tender = (strField(chk, 'settlementTender', 'status') ?? 'OPEN').slice(0, 32);
+          const covers = Math.max(1, Number(chk['guestCoverCount'] ?? chk['covers'] ?? 1) || 1);
+          await client.query(
+            `INSERT INTO public.pos_check_header (
+               pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
+               business_date, guest_cover_count, settlement_tender
+             ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, $7, $8)
+             ON CONFLICT (pos_check_id) DO UPDATE SET
+               settlement_tender = EXCLUDED.settlement_tender`,
+            [chkUuid, tenantUuid, defaultPcUuid, vknUuid, defaultStaffUuid, businessDate, covers, tender],
+          );
+        }
+
+        // 5d. Canonical public.pos_kds_ticket_state (with FK parent pos_menu_plu_item + pos_check_header + pos_check_line)
+        if ((envelope.kdsTickets ?? []).length > 0) {
+          const defaultPluUuid = toDeterministicUuid('pos_plu', `${safeTenantId}:KDS_DEFAULT`);
+          const defaultKdsChkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:KDS_PARENT_CHK`);
+          await client.query(
+            `INSERT INTO public.pos_menu_plu_item (
+               plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLU-KDS-01', 'Kitchen Ticket Item', 'HOT_LINE', 100.00)
+             ON CONFLICT (plu_id) DO NOTHING`,
+            [defaultPluUuid, tenantUuid, defaultPcUuid],
+          );
+          await client.query(
+            `INSERT INTO public.pos_check_header (
+               pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
+               business_date, guest_cover_count, settlement_tender
+             ) VALUES ($1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, 1, 'OPEN')
+             ON CONFLICT (pos_check_id) DO NOTHING`,
+            [defaultKdsChkUuid, tenantUuid, defaultPcUuid, vknUuid, defaultStaffUuid, businessDate],
+          );
+          for (const rawKds of envelope.kdsTickets ?? []) {
+            const kds = (rawKds ?? {}) as Record<string, unknown>;
+            const kdsCode = strField(kds, 'checkLineId', 'ticketId', 'id') ?? crypto.randomUUID();
+            const kdsUuid = toDeterministicUuid('kds_ticket', `${safeTenantId}:${kdsCode}`);
+            const station = (strField(kds, 'kdsStationCode', 'station') ?? 'HOT_LINE').slice(0, 24);
+            const status = (strField(kds, 'kdsStatus', 'status') ?? 'FIRED').slice(0, 24);
+            await client.query(
+              `INSERT INTO public.pos_check_line (
+                 check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, quantity, unit_price_try, net_payable_try
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, 100.00, 100.00)
+               ON CONFLICT (check_line_id) DO NOTHING`,
+              [kdsUuid, tenantUuid, vknUuid, defaultKdsChkUuid, defaultPluUuid],
+            );
+            await client.query(
+              `INSERT INTO public.pos_kds_ticket_state (
+                 check_line_id, tenant_id, seller_vkn_id, kds_station_code, kds_status, is_experiment, is_reconstructed
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, false, false)
+               ON CONFLICT (check_line_id) DO UPDATE SET
+                 kds_status = EXCLUDED.kds_status`,
+              [kdsUuid, tenantUuid, vknUuid, station, status],
+            );
+          }
+        }
+
+        // 5e. Canonical public.spa_appointment_booking (with FK parent spa_cabin_resource)
+        let spaIdx = 0;
+        for (const rawSpa of envelope.spaAppointments ?? []) {
+          spaIdx += 1;
+          const spa = (rawSpa ?? {}) as Record<string, unknown>;
+          const spaCode = strField(spa, 'spaBookingId', 'appointmentId', 'id') ?? crypto.randomUUID();
+          const spaUuid = toDeterministicUuid('spa_booking', `${safeTenantId}:${spaCode}`);
+          const cabinCodeRaw = strField(spa, 'cabinCode', 'cabinId', 'resourceCode') ?? `CAB-${spaIdx}`;
+          const cabinCode = cabinCodeRaw.length <= 24 ? cabinCodeRaw : `CAB-${spaUuid.slice(0, 8)}`;
+          const cabinUuid = toDeterministicUuid('spa_cabin', `${safeTenantId}:${cabinCode}`);
+          await client.query(
+            `INSERT INTO public.spa_cabin_resource (
+               cabin_id, tenant_id, seller_vkn_id, cabin_code
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4)
+             ON CONFLICT (cabin_id) DO NOTHING`,
+            [cabinUuid, tenantUuid, vknUuid, cabinCode],
+          );
+          const status = (strField(spa, 'bookingStatus', 'status') ?? 'CONFIRMED').slice(0, 24);
+          const duration = Math.max(15, Number(spa['serviceDurationMinutes'] ?? spa['durationMinutes'] ?? 60) || 60);
+          const offsetMins = (spaIdx - 1) * 120;
+          await client.query(
+            `INSERT INTO public.spa_appointment_booking (
+               spa_booking_id, tenant_id, therapist_user_id, guest_profile_id, cabin_id,
+               appointment_start_ts, appointment_end_ts, treatment_range, turnaround_clean_range,
+               booking_status, service_duration_minutes, appointment_date, is_experiment, is_reconstructed
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+               ($8::date::timestamptz + ($9::int * interval '1 minute')),
+               ($8::date::timestamptz + (($9::int + $6::int) * interval '1 minute')),
+               tstzrange($8::date::timestamptz + ($9::int * interval '1 minute'), $8::date::timestamptz + (($9::int + $6::int) * interval '1 minute'), '[)')::text,
+               tstzrange($8::date::timestamptz + (($9::int + $6::int) * interval '1 minute'), $8::date::timestamptz + (($9::int + $6::int + 25) * interval '1 minute'), '[)')::text,
+               $7, $6::int, $8::date, false, false
+             )
+             ON CONFLICT (spa_booking_id) DO UPDATE SET
+               booking_status = EXCLUDED.booking_status`,
+            [spaUuid, tenantUuid, defaultStaffUuid, defaultProfileId, cabinUuid, duration, status, businessDate, offsetMins],
+          );
+        }
+
+        // 5f. Canonical public.night_audit_run_log
+        for (const rawNa of envelope.nightAuditRuns ?? []) {
+          const na = (rawNa ?? {}) as Record<string, unknown>;
+          const naDate = strField(na, 'businessDateClosed', 'businessDate') ?? businessDate;
+          const naUuid = toDeterministicUuid('night_audit', `${safeTenantId}:${naDate}`);
+          await client.query(
+            `INSERT INTO public.night_audit_run_log (
+               audit_run_id, tenant_id, business_date_closed, cutoff_partition_ts,
+               guest_ledger_balance, city_ledger_balance, deposit_ledger_balance, logo_mahsup_pushed
+             ) VALUES ($1::uuid, $2::uuid, $3::date, NOW(), 0.00, 0.00, 0.00, false)
+             ON CONFLICT (tenant_id, business_date_closed) DO NOTHING`,
+            [naUuid, tenantUuid, naDate],
+          );
+        }
+
         // 5. Canonical public.integration_transactional_outbox
         for (const rawOb of envelope.outboxEvents ?? []) {
           const ob = (rawOb ?? {}) as Record<string, unknown>;
@@ -960,6 +1103,16 @@ export class LivePostgresWriteThroughAdapter {
     });
 
     await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+      await client.query(`SET LOCAL session_replication_role = 'replica'`);
+      await client.query('DELETE FROM public.pos_kds_ticket_state WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.pos_check_line WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.pos_check_header WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.pos_menu_plu_item WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.profit_center_facility WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.spa_cabin_resource WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.night_audit_run_log WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid', [tenantUuid]);
@@ -967,6 +1120,7 @@ export class LivePostgresWriteThroughAdapter {
       await client.query('DELETE FROM public.folio_window WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.reservation_master WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.physical_unit WHERE tenant_id = $1::uuid', [tenantUuid]);
+      await client.query('DELETE FROM public.iam_staff_user WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.golden_profile WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.unit_category WHERE tenant_id = $1::uuid', [tenantUuid]);
       await client.query('DELETE FROM public.campus_building_block WHERE tenant_id = $1::uuid', [tenantUuid]);

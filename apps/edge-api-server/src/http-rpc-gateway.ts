@@ -2282,6 +2282,57 @@ export class EdgeHttpRpcGateway {
     }
   }
 
+  /**
+   * Executes live parameterized read queries across all 12/12 Canonical*Repository
+   * classes bound to PostgreSQL 17.11 for tenant OLTP telemetry & readiness checks.
+   */
+  public async queryCanonicalDomainTelemetryAsync(
+    tenantId: string,
+    businessDate: string,
+  ): Promise<Record<string, number | string | boolean>> {
+    const tenantUuid = toDeterministicUuid('tenant', tenantId);
+    const defaultWindowUuid = toDeterministicUuid('folio_window', `${tenantId}:W1`);
+    const units = await this.canonicalRepos.units.listUnits(tenantUuid, 500);
+    const reservations = await this.canonicalRepos.reservations.listReservations(tenantUuid, 200);
+    const ledgerEntries = await this.canonicalRepos.folioLedger.listEntriesByWindow(
+      tenantUuid,
+      defaultWindowUuid,
+    );
+    const trialBalance = await this.canonicalRepos.nightAudit.queryTrialBalanceForDate(
+      tenantUuid,
+      businessDate,
+    );
+    const hkTasks = await this.canonicalRepos.operations.listHkTasks(tenantUuid, 50);
+    const expiringLots = await this.canonicalRepos.fnbSpa.listExpiringFefoLots(tenantUuid, 14);
+    const timeshareContracts = await this.canonicalRepos.timeshare.listContracts(tenantUuid, 50);
+    const outboxRows = await this.canonicalRepos.outbox.listRecentOutbox(tenantUuid, 50);
+    const ratePlans = await this.canonicalRepos.revenueB2bBanquet.listRatePlans(tenantUuid, 50);
+    const loanCustody = await this.canonicalRepos.guestExperienceHk.listLoanCustody(tenantUuid, 50);
+    const spaMenu = await this.canonicalRepos.engineeringSpaWellness.listSpaServiceMenu(
+      tenantUuid,
+      50,
+    );
+    const masterKeyAudits = await this.canonicalRepos.hrSecurityB2b.listMasterKeyAudits(
+      tenantUuid,
+      50,
+    );
+    return {
+      wiredRepositoryCount: 12,
+      unitsCount: units.length,
+      reservationsCount: reservations.length,
+      folioLedgerEntriesCount: ledgerEntries.length,
+      nightAuditTrialBalanceBalanced: trialBalance.isBalanced,
+      hkTasksCount: hkTasks.length,
+      expiringFefoLotsCount: expiringLots.length,
+      timeshareContractsCount: timeshareContracts.length,
+      outboxRowsCount: outboxRows.length,
+      ratePlansCount: ratePlans.length,
+      loanCustodyCount: loanCustody.length,
+      spaServiceMenuCount: spaMenu.length,
+      masterKeyAuditsCount: masterKeyAudits.length,
+    };
+  }
+
   private async queryPostgresTrialBalanceForDateAsync(
     tenantId: string,
     businessDate: string,
@@ -3439,6 +3490,10 @@ export class EdgeHttpRpcGateway {
           effectiveTenantId,
           25,
         );
+        const canonicalTelemetry = await this.queryCanonicalDomainTelemetryAsync(
+          effectiveTenantId,
+          getRouterStateSynchronizer(effectiveTenantId).state.businessDate,
+        );
         return {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -3452,6 +3507,7 @@ export class EdgeHttpRpcGateway {
             tenantId: effectiveTenantId,
             journalCount: journal.length,
             journal,
+            canonicalRepositories: canonicalTelemetry,
           },
         };
       }
