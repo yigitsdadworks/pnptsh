@@ -92,7 +92,7 @@ export interface PostgresStaffDirectoryRow {
   readonly is_active: boolean;
 }
 
-const PBKDF2_ITERATIONS = 10000;
+const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_KEYLEN_BYTES = 32;
 const PBKDF2_DIGEST = 'sha256';
 const SESSION_HMAC_SALT = 'panoptesh-narven-session-kdf-salt-v1';

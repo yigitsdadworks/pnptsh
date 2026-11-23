@@ -1003,28 +1003,70 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       legacyLogoGlDebit?: string;
       legacyLogoGlCredit?: string;
     }>;
+    rooms?: LegacyElektraRoom[];
+    contracts?: Record<string, unknown>[];
+    timeshares?: Record<string, unknown>[];
+    logoAccounts?: LegacyElektraLogoCrosswalk[];
+    nextCursor?: string | null;
+    nextPageUrl?: string | null;
   };
 
   if (elektraApiUrl) {
-    const apiRes = await fetch(elektraApiUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...(process.env['PANOPTESH_ELEKTRA_API_TOKEN']
-          ? { Authorization: `Bearer ${process.env['PANOPTESH_ELEKTRA_API_TOKEN']}` }
-          : {}),
-      },
-    });
-    if (!apiRes.ok) {
-      return {
-        exitCode: 2,
-        summary: {
-          error: 'ELEKTRA_API_EXTRACTION_FAILED',
-          message: `ElektraWeb extractor HTTP ${apiRes.status} from ${elektraApiUrl}`,
+    const mergedDailyTotals: NonNullable<typeof legacyRaw.dailyTotals> = [];
+    const mergedRooms: LegacyElektraRoom[] = [];
+    const mergedContracts: Record<string, unknown>[] = [];
+    const mergedTimeshares: Record<string, unknown>[] = [];
+    const mergedLogoAccounts: LegacyElektraLogoCrosswalk[] = [];
+    const authToken = process.env['PANOPTESH_ELEKTRA_API_TOKEN']?.trim();
+    const apiKey = process.env['PANOPTESH_ELEKTRA_API_KEY']?.trim();
+    let nextUrl: string | null = elektraApiUrl;
+    let pageCount = 0;
+    const MAX_PAGES = 50;
+
+    while (nextUrl && pageCount < MAX_PAGES) {
+      pageCount += 1;
+      const apiRes = await fetch(nextUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...(apiKey ? { 'x-api-key': apiKey } : {}),
         },
-      };
+      });
+      if (!apiRes.ok) {
+        return {
+          exitCode: 2,
+          summary: {
+            error: 'ELEKTRA_API_EXTRACTION_FAILED',
+            message: `ElektraWeb extractor HTTP ${apiRes.status} from ${nextUrl} (page ${pageCount})`,
+          },
+        };
+      }
+      const pageJson = (await apiRes.json()) as typeof legacyRaw;
+      if (Array.isArray(pageJson.dailyTotals)) mergedDailyTotals.push(...pageJson.dailyTotals);
+      if (Array.isArray(pageJson.rooms)) mergedRooms.push(...pageJson.rooms);
+      if (Array.isArray(pageJson.contracts)) mergedContracts.push(...pageJson.contracts);
+      if (Array.isArray(pageJson.timeshares)) mergedTimeshares.push(...pageJson.timeshares);
+      if (Array.isArray(pageJson.logoAccounts)) mergedLogoAccounts.push(...pageJson.logoAccounts);
+
+      if (typeof pageJson.nextPageUrl === 'string' && pageJson.nextPageUrl.trim().length > 0) {
+        nextUrl = pageJson.nextPageUrl.trim();
+      } else if (typeof pageJson.nextCursor === 'string' && pageJson.nextCursor.trim().length > 0) {
+        const parsedNext = new URL(elektraApiUrl);
+        parsedNext.searchParams.set('cursor', pageJson.nextCursor.trim());
+        nextUrl = parsedNext.toString();
+      } else {
+        nextUrl = null;
+      }
     }
-    legacyRaw = (await apiRes.json()) as typeof legacyRaw;
+
+    legacyRaw = {
+      dailyTotals: mergedDailyTotals,
+      rooms: mergedRooms,
+      contracts: mergedContracts,
+      timeshares: mergedTimeshares,
+      logoAccounts: mergedLogoAccounts,
+    };
   } else if (legacyFilePath && fs.existsSync(legacyFilePath)) {
     legacyRaw = JSON.parse(fs.readFileSync(legacyFilePath, 'utf-8')) as typeof legacyRaw;
   } else {
@@ -1088,25 +1130,29 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
       exitCode: 2,
       summary: {
         error: 'MISSING_CUTOVER_DAILY_COMPARISONS',
-        message: 'PostgreSQL public.night_audit_run_log contains 0 closed audit runs for --pg-source.',
+        message:
+          'No overlapping business_date rows between PostgreSQL public.folio_ledger_entry and legacy ElektraWeb dailyTotals.',
       },
     };
   }
 
   const payload: ElektraCutoverExternalInputFile = {
     crosswalk: {
-      rooms: unitsRes.rows.map((u) => ({
-        roomId: u.unit_id,
-        roomNumber: u.unit_number,
-        categoryCode: 'PG_UNIT',
-        buildingBlock: 'MAIN',
-        isLockOffChild: false,
-        doorLockHardwareAddr: u.kale_lock_door_addr ?? u.unit_number,
-        currentKeySeqCounter: 1,
-      })),
-      contracts: [],
-      timeshares: [],
-      logoAccounts: [],
+      rooms:
+        legacyRaw.rooms && legacyRaw.rooms.length > 0
+          ? legacyRaw.rooms
+          : unitsRes.rows.map((u) => ({
+              roomId: u.unit_id,
+              roomNumber: u.unit_number,
+              categoryCode: 'PG_UNIT',
+              buildingBlock: 'MAIN',
+              isLockOffChild: false,
+              doorLockHardwareAddr: u.kale_lock_door_addr ?? u.unit_number,
+              currentKeySeqCounter: 1,
+            })),
+      contracts: (legacyRaw.contracts ?? []) as never[],
+      timeshares: (legacyRaw.timeshares ?? []) as never[],
+      logoAccounts: legacyRaw.logoAccounts ?? [],
     },
     dailyComparisons,
   };

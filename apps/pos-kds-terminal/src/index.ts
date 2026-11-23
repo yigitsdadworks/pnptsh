@@ -159,7 +159,7 @@ export class TouchPosTerminalController {
 
   registerWaiter(waiter: { badgeUid: string; employeeId: string; name: string; pin: string }): void {
     const salt = crypto.randomBytes(16).toString('hex');
-    const pinHash = crypto.pbkdf2Sync(waiter.pin, salt, 10_000, 32, 'sha256').toString('hex');
+    const pinHash = crypto.pbkdf2Sync(waiter.pin, salt, 100_000, 32, 'sha256').toString('hex');
     this.waiterRegistry.set(waiter.badgeUid, {
       employeeId: waiter.employeeId,
       name: waiter.name,
@@ -184,7 +184,7 @@ export class TouchPosTerminalController {
       return { success: false, durationMs: performance.now() - start, reason: 'BADGE_NOT_RECOGNIZED' };
     }
 
-    const testHashBuf = crypto.pbkdf2Sync(pin, waiter.pinSalt, 10_000, 32, 'sha256');
+    const testHashBuf = crypto.pbkdf2Sync(pin, waiter.pinSalt, 100_000, 32, 'sha256');
     const storedHashBuf = Buffer.from(waiter.pinHash, 'hex');
     if (
       testHashBuf.length !== storedHashBuf.length ||

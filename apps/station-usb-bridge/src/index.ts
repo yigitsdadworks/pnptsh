@@ -165,7 +165,7 @@ export class StationSessionBinder {
   }
 
   static hashPin(salt: string, pin: string): string {
-    return crypto.pbkdf2Sync(pin, salt, 10_000, 32, 'sha256').toString('hex');
+    return crypto.pbkdf2Sync(pin, salt, 100_000, 32, 'sha256').toString('hex');
   }
 
   registerStaff(staff: {

@@ -176,7 +176,7 @@ export class EnterpriseWorkspaceRouter {
     pin: string;
   }): void {
     const salt = crypto.randomBytes(16).toString('hex');
-    const pinHash = crypto.pbkdf2Sync(staff.pin, salt, 10_000, 32, 'sha256').toString('hex');
+    const pinHash = crypto.pbkdf2Sync(staff.pin, salt, 100_000, 32, 'sha256').toString('hex');
     this.terminalOperators.set(staff.badgeUid, {
       employeeId: staff.employeeId,
       name: staff.name,
@@ -218,7 +218,7 @@ export class EnterpriseWorkspaceRouter {
       };
     }
 
-    const testHashBuf = crypto.pbkdf2Sync(pin, operator.pinSalt, 10_000, 32, 'sha256');
+    const testHashBuf = crypto.pbkdf2Sync(pin, operator.pinSalt, 100_000, 32, 'sha256');
     const storedHashBuf = Buffer.from(operator.pinHash, 'hex');
     if (
       testHashBuf.length !== storedHashBuf.length ||

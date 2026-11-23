@@ -237,6 +237,28 @@ const zeroMatchGates = [
     roots: ALL_PROD_SRC,
     excludeTestHelpersDir: true,
   },
+  // Round 7 Bugfix, Statutory Fidelity & Security Gates
+  {
+    id: 'R7.BUG1',
+    desc: 'Zero weak 10,000 PBKDF2 iterations across kernel and app auth stores (100,000 enforced)',
+    pattern: String.raw`PBKDF2_ITERATIONS\s*=\s*10000|pbkdf2Sync\([^)]*10_?000`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/kernel/src/policy/staff-auth-verifier.ts'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/index.ts'),
+      path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts'),
+    ],
+  },
+  {
+    id: 'R7.STAT1',
+    desc: 'Zero synthetic RPT-20..24 placeholders, hand-interpolated e-Adisyon XML, or synthetic e-Adisyon/e-İrsaliye fallbacks',
+    pattern: String.raw`exemptKdv325RevenueTry:\s*'0\.00 TRY'|countryOfResidence:\s*'INTL'|yieldRatioPct:\s*'100\.00%'|kumanyaBoxIssued:\s*'STANDARD'|threeQuoteNpvSavingsTry:\s*'0\.00 TRY'|<Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2"|driverTckn.*\?\?\s*'00000000000'|tableCode.*\?\?\s*'TABLE-01'`,
+    roots: [
+      path.join(REPO_ROOT, 'packages/db/src/live-report-sql-hydrator.ts'),
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [
@@ -317,6 +339,23 @@ const minCountGates = [
     pattern: String.raw`isPciServiceTokenAuthorized`,
     roots: [path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src')],
     min: 4,
+  },
+  {
+    id: 'R7.OLTP3',
+    desc: 'All 12 Canonical*Repository classes wired into apps/edge-api-server/src (>= 12)',
+    pattern: String.raw`new Canonical[A-Za-z0-9]+Repository`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+    min: 12,
+  },
+  {
+    id: 'R7.STAT2',
+    desc: 'Unified buildGibEAdisyonUblXml used in both POS KDS terminal and Edge API gateway (>= 2)',
+    pattern: String.raw`buildGibEAdisyonUblXml`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+    min: 2,
   },
 ];
 

@@ -287,7 +287,7 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     expect(sameDeptAlias.authenticated).toBe(true);
     expect(sameDeptAlias.staffMember?.roleCode).toBe('D05_FRONT_DESK_CASHIER');
     expect(
-      isRoleCodeCompatibleWithMember(getStaffDirectoryMember('ACTOR-FO-CASHIER-01')!, 'FRONT_DESK_AGENT'),
+      isRoleCodeCompatibleWithMember(getStaffDirectoryMember('ACTOR-FO-CASHIER-01')!, 'D05_FRONT_OFFICE_CASHIER'),
     ).toBe(true);
 
     const gmAssumingRole = verifyStaffBadgeSwitch({

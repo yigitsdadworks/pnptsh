@@ -9750,14 +9750,28 @@ export class EdgeHttpRpcGateway {
                 kdvRatePct: Number(l['kdvRatePct'] ?? 10),
               }))
             : [];
+          const adisyonSupplierVkn = typeof rawInput.supplierVkn === 'string' ? rawInput.supplierVkn.trim() : '';
+          const adisyonTableCode = typeof rawInput.tableCode === 'string' ? rawInput.tableCode.trim() : '';
+          const adisyonCheckId = typeof rawInput.checkId === 'string' ? rawInput.checkId.trim() : '';
+          if (!adisyonSupplierVkn || !adisyonTableCode || !adisyonCheckId) {
+            return {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'MISSING_STATUTORY_FIELDS',
+                message: 'e-Adisyon generation requires supplierVkn, tableCode, and checkId.',
+              },
+            };
+          }
           document = buildGibEAdisyonUblXml({
             adisyonNumber: String(rawInput.adisyonNumber ?? `ADS-${Date.now()}`),
             issueDateIso: String(rawInput.issueDateIso ?? nowIso.slice(0, 10)),
             issueTimeIso: String(rawInput.issueTimeIso ?? nowIso.slice(11, 19)),
-            supplierVkn: String(rawInput.supplierVkn ?? '9990001111'),
+            supplierVkn: adisyonSupplierVkn,
             supplierTitle: String(rawInput.supplierTitle ?? 'Panoptesh Resort F&B Outlet'),
-            tableCode: String(rawInput.tableCode ?? 'TABLE-01'),
-            checkId: String(rawInput.checkId ?? `CHK-${Date.now()}`),
+            tableCode: adisyonTableCode,
+            checkId: adisyonCheckId,
             lines: rawLines,
           });
           break;
@@ -9773,16 +9787,31 @@ export class EdgeHttpRpcGateway {
                 unitCode: String(l['unitCode'] ?? 'C62'),
               }))
             : [];
+          const irsSupplierVkn = typeof rawInput.supplierVkn === 'string' ? rawInput.supplierVkn.trim() : '';
+          const irsCustomerVkn = typeof rawInput.customerVkn === 'string' ? rawInput.customerVkn.trim() : '';
+          const irsVehiclePlate = typeof rawInput.vehiclePlate === 'string' ? rawInput.vehiclePlate.trim() : '';
+          const irsDriverTckn = typeof rawInput.driverTckn === 'string' ? rawInput.driverTckn.trim() : '';
+          if (!irsSupplierVkn || !irsCustomerVkn || !irsVehiclePlate || !irsDriverTckn) {
+            return {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+              body: {
+                ok: false,
+                error: 'MISSING_STATUTORY_FIELDS',
+                message: 'e-İrsaliye generation requires supplierVkn, customerVkn, vehiclePlate, and driverTckn.',
+              },
+            };
+          }
           document = buildGibEIrsaliyeDespatchAdviceXml({
             despatchId: String(rawInput.despatchId ?? `IRS-${Date.now()}`),
             issueDateIso: String(rawInput.issueDateIso ?? nowIso.slice(0, 10)),
-            supplierVkn: String(rawInput.supplierVkn ?? '9990001111'),
+            supplierVkn: irsSupplierVkn,
             supplierTitle: String(rawInput.supplierTitle ?? 'Panoptesh Resort WMS'),
-            customerVkn: String(rawInput.customerVkn ?? '1111111111'),
+            customerVkn: irsCustomerVkn,
             customerTitle: String(rawInput.customerTitle ?? 'Receiving Party'),
-            vehiclePlate: String(rawInput.vehiclePlate ?? '14NRV001'),
+            vehiclePlate: irsVehiclePlate,
             driverFullName: String(rawInput.driverFullName ?? 'Logistics Driver'),
-            driverTckn: String(rawInput.driverTckn ?? '00000000000'),
+            driverTckn: irsDriverTckn,
             lines: rawLines,
           });
           break;
