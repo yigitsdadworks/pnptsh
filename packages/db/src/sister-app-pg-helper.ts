@@ -451,13 +451,14 @@ export async function recordAuditTrailEventTx(
 export async function ensureSisterAppSnapshotTableAsync(driver: SqlQueryDriver): Promise<void> {
   await driver.query(`
     CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
-    CREATE TABLE IF NOT EXISTS panoptesh_runtime.sister_app_state_snapshots (
+    CREATE TABLE IF NOT EXISTS panoptesh_runtime.mutation_journal (
+      journal_id text PRIMARY KEY,
       tenant_id text NOT NULL,
-      app_id text NOT NULL,
+      vkn_id text NOT NULL,
       revision integer NOT NULL DEFAULT 1,
-      state_jsonb jsonb NOT NULL,
-      updated_at timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY (tenant_id, app_id)
+      procedure_path text NOT NULL,
+      payload_summary_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      recorded_at timestamptz NOT NULL DEFAULT now()
     );
   `);
 }
@@ -472,15 +473,16 @@ export async function saveSisterAppStateSnapshotTx(
   },
 ): Promise<void> {
   const safeTenant = params.tenantId.trim() || 'default-tenant';
+  const journalId = `SISTER-CKPT-${params.appId}-${safeTenant}`;
   await client.query(
-    `INSERT INTO panoptesh_runtime.sister_app_state_snapshots (
-       tenant_id, app_id, revision, state_jsonb, updated_at
-     ) VALUES ($1, $2, $3, $4::jsonb, now())
-     ON CONFLICT (tenant_id, app_id) DO UPDATE SET
+    `INSERT INTO panoptesh_runtime.mutation_journal (
+       journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json, recorded_at
+     ) VALUES ($1, $2, 'SISTER_APP', $3, $4, $5::jsonb, now())
+     ON CONFLICT (journal_id) DO UPDATE SET
        revision = EXCLUDED.revision,
-       state_jsonb = EXCLUDED.state_jsonb,
-       updated_at = now()`,
-    [safeTenant, params.appId, params.revision, JSON.stringify(params.state)],
+       payload_summary_json = EXCLUDED.payload_summary_json,
+       recorded_at = now()`,
+    [journalId, safeTenant, params.revision, `sister_app:${params.appId}`, JSON.stringify(params.state)],
   );
 }
 
@@ -491,16 +493,17 @@ export async function loadSisterAppStateSnapshotAsync<T = Record<string, unknown
 ): Promise<{ revision: number; state: T } | null> {
   await ensureSisterAppSnapshotTableAsync(driver);
   const safeTenant = tenantId.trim() || 'default-tenant';
-  const res = await driver.query<{ revision: number; state_jsonb: T }>(
-    `SELECT revision, state_jsonb
-     FROM panoptesh_runtime.sister_app_state_snapshots
-     WHERE tenant_id = $1 AND app_id = $2
+  const journalId = `SISTER-CKPT-${appId}-${safeTenant}`;
+  const res = await driver.query<{ revision: number; payload_summary_json: T }>(
+    `SELECT revision, payload_summary_json
+     FROM panoptesh_runtime.mutation_journal
+     WHERE journal_id = $1 AND tenant_id = $2
      LIMIT 1`,
-    [safeTenant, appId],
+    [journalId, safeTenant],
   );
   const row = res.rows[0];
-  if (!row || !row.state_jsonb) return null;
-  return { revision: Number(row.revision ?? 0), state: row.state_jsonb };
+  if (!row || !row.payload_summary_json) return null;
+  return { revision: Number(row.revision ?? 0), state: row.payload_summary_json };
 }
 
 export interface BalancedFolioLedgerLegSpec {
@@ -633,12 +636,12 @@ export async function clearTestTenantOperationalStateAsync(
     }
     if (appId) {
       await client.query(
-        `DELETE FROM panoptesh_runtime.sister_app_state_snapshots WHERE tenant_id = $1 AND app_id = $2`,
-        [safeTenantId, appId],
+        `DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1 AND procedure_path = $2`,
+        [safeTenantId, `sister_app:${appId}`],
       ).catch(() => {});
     } else {
       await client.query(
-        `DELETE FROM panoptesh_runtime.sister_app_state_snapshots WHERE tenant_id = $1`,
+        `DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1 AND procedure_path LIKE 'sister_app:%'`,
         [safeTenantId],
       ).catch(() => {});
     }
