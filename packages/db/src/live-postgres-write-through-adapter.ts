@@ -301,6 +301,11 @@ export class LivePostgresWriteThroughAdapter {
       .padEnd(10, '7')
       .slice(0, 10);
 
+    const safeCampusCode =
+      tenantCode.length <= 24
+        ? tenantCode
+        : `${tenantCode.slice(0, 15)}-${tenantUuid.slice(0, 8)}`;
+
     await client.query(
       `INSERT INTO public.resort_tenant_campus (
          tenant_id, campus_code, campus_name, current_business_date,
@@ -308,7 +313,7 @@ export class LivePostgresWriteThroughAdapter {
        ) VALUES ($1::uuid, $2, $3, $4::date, '03:00:00', 'TRY', NOW())
        ON CONFLICT (tenant_id) DO UPDATE SET
          current_business_date = EXCLUDED.current_business_date`,
-      [tenantUuid, tenantCode.slice(0, 32), `Campus ${tenantCode}`, businessDate],
+      [tenantUuid, safeCampusCode, `Campus ${tenantCode}`, businessDate],
     );
 
     await client.query(

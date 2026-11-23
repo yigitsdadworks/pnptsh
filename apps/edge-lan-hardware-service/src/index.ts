@@ -594,8 +594,22 @@ export class Gmp3FiscalDispatcher {
     }
   > = new Map();
 
-  constructor(options?: { transport?: Gmp3DeviceTransport | undefined } | undefined) {
+  private readonly pgQueryFn?:
+    | ((sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>)
+    | undefined;
+
+  constructor(
+    options?:
+      | {
+          transport?: Gmp3DeviceTransport | undefined;
+          pgQueryFn?:
+            | ((sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>)
+            | undefined;
+        }
+      | undefined,
+  ) {
     this.transport = options?.transport ?? new TcpGmp3DeviceTransport();
+    this.pgQueryFn = options?.pgQueryFn;
   }
 
   hasTerminal(terminalId: string): boolean {
@@ -775,6 +789,10 @@ export class Gmp3FiscalDispatcher {
 
     const slipUid = `GMP3-TR-${term.currentZNumber.toString().padStart(4, '0')}-${term.lastReceiptNumber.toString().padStart(6, '0')}`;
 
+    if (this.pgQueryFn) {
+      await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, request.terminalId);
+    }
+
     return {
       success: true,
       terminalId: request.terminalId,
@@ -835,6 +853,10 @@ export class Gmp3FiscalDispatcher {
     term.receiptCountToday = 0;
     term.fiscalTotalToday = Money.zero('TRY');
     term.kdvTotalToday = Money.zero('TRY');
+
+    if (this.pgQueryFn) {
+      await this.persistTerminalCountersToPostgresAsync(this.pgQueryFn, terminalId);
+    }
 
     return response;
   }
@@ -1917,8 +1939,12 @@ export async function startEdgeLanHardwareDaemon(
 
   const gmp3Dispatcher = new Gmp3FiscalDispatcher({
     transport: normalizedOptions.gmp3Transport,
+    pgQueryFn: normalizedOptions.pgQueryFn,
   });
   gmp3Dispatcher.registerTerminal('OKC_FRONT_DESK_01', gmp3Host, gmp3Port);
+  if (normalizedOptions.pgQueryFn) {
+    await gmp3Dispatcher.hydrateTerminalCountersFromPostgresAsync(normalizedOptions.pgQueryFn);
+  }
 
   const escPosRouter = new EscPosPrinterRouter();
   const turnstileController = new TurnstileController({

@@ -5052,7 +5052,9 @@ export function createPanopteshPortalServer(
           ? pathname.slice(`/api/v1/${routeDomain}/`.length)
           : pathname.startsWith(`/api/${routeDomain}/`)
             ? pathname.slice(`/api/${routeDomain}/`.length)
-            : pathname.slice(`/${routeDomain}/`.length);
+            : pathname.startsWith('/api/usb/')
+              ? pathname.slice('/api/usb/'.length)
+              : pathname.slice(`/${routeDomain}/`.length);
 
         const body = req.method === 'GET' ? undefined : await parseRequestBody(req);
         const gwRes = await gateway.handleRequest({
