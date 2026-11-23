@@ -110,8 +110,61 @@ export interface CopilotCatalogueVerificationReport {
 // 3. Telemetry & Staging Dispatch Factory
 // =============================================================================
 
+// Exact live PostgreSQL 17.11 view columns verified against information_schema.columns
+const VIEW_COLUMN_PROJECTIONS: Partial<Record<CanonicalAiRoViewName, string>> = {
+  ai_ro_fd_arrival_readiness:
+    'id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number, category_id, fo_occupancy_status, hk_condition_status, kale_lock_is_online, created_at',
+  ai_ro_fd_available_clean_units:
+    'id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number, category_id, fo_occupancy_status, hk_condition_status, kale_lock_is_online, created_at',
+  ai_ro_fd_folio_summary:
+    'id, tenant_id, seller_vkn_id, reservation_id, window_number, window_purpose, payer_profile_id, payer_cari_id, window_status, created_at',
+  ai_ro_hk_turnover_velocity:
+    'id, tenant_id, seller_vkn_id, unit_id, business_date, assigned_attendant_id, task_type, effort_credits, queue_position_order, task_status, queued_at, clean_started_at, clean_done_at, inspected_at, created_at',
+  ai_ro_gx_active_requests:
+    'id, tenant_id, seller_vkn_id, reservation_id, unit_id, source_channel, request_category, masked_description, linked_hk_task_id, linked_cmms_wo_id, sla_due_at, request_status, created_at',
+  ai_ro_fin_audit_hash_integrity:
+    'id, tenant_id, seller_vkn_id, origin_node, shard_id, shard_seq_no, occurred_at, business_date, actor_user_id, department_code, action_type, aggregate_type, aggregate_id, reason_code, prev_event_sha256, event_sha256, created_at',
+};
+
 function buildCanonicalReadSql(viewName: CanonicalAiRoViewName): string {
-  return `SELECT id, tenant_id, seller_vkn_id, created_at FROM ${viewName} WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid;`;
+  const cols = VIEW_COLUMN_PROJECTIONS[viewName] ?? 'id, tenant_id, seller_vkn_id, created_at';
+  return `SELECT ${cols} FROM ${viewName} WHERE tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid LIMIT 100;`;
+}
+
+/**
+ * Builds a strictly whitelisted, parameterized PostgreSQL SELECT query for a Copilot tool invocation,
+ * binding safe filter arguments (`businessDate`, `unitNumber`, `limit`) without string interpolation.
+ */
+export function buildParameterizedCopilotReadQuery(
+  viewName: CanonicalAiRoViewName,
+  args: Record<string, unknown>,
+): { readonly sql: string; readonly params: readonly unknown[] } {
+  const cols = VIEW_COLUMN_PROJECTIONS[viewName] ?? 'id, tenant_id, seller_vkn_id, created_at';
+  const clauses: string[] = [
+    `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid`,
+  ];
+  const params: unknown[] = [];
+
+  if (typeof args['businessDate'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args['businessDate'])) {
+    if (cols.includes('business_date')) {
+      params.push(args['businessDate']);
+      clauses.push(`business_date = $${params.length}::date`);
+    }
+  }
+  if (typeof args['unitNumber'] === 'string' && args['unitNumber'].trim().length > 0) {
+    if (cols.includes('unit_number')) {
+      params.push(args['unitNumber'].trim());
+      clauses.push(`unit_number = $${params.length}`);
+    }
+  }
+  const rawLimit = typeof args['limit'] === 'number' ? Math.trunc(args['limit']) : 100;
+  const safeLimit = Math.max(1, Math.min(250, rawLimit));
+  params.push(safeLimit);
+
+  return {
+    sql: `SELECT ${cols} FROM ${viewName} WHERE ${clauses.join(' AND ')} LIMIT $${params.length};`,
+    params,
+  };
 }
 
 // -----------------------------------------------------------------------------

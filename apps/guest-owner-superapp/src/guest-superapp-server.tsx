@@ -3612,6 +3612,15 @@ export function createGuestOwnerSuperAppServer(
           pathname === '/rci-exchange' ||
           pathname === '/general-assembly')
       ) {
+        if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
+          const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
+          res.writeHead(302, {
+            Location: `${portalBase}/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
         const rawTabParam = parsedUrl.searchParams.get('tab')?.toUpperCase();
         const activeTabOverride =
           rawTabParam === 'DIGITAL_KEY' ||

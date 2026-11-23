@@ -158,8 +158,8 @@ export class TouchPosTerminalController {
   }
 
   registerWaiter(waiter: { badgeUid: string; employeeId: string; name: string; pin: string }): void {
-    const salt = crypto.randomBytes(8).toString('hex');
-    const pinHash = crypto.createHash('sha256').update(`${salt}:${waiter.pin}`).digest('hex');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const pinHash = crypto.pbkdf2Sync(waiter.pin, salt, 10_000, 32, 'sha256').toString('hex');
     this.waiterRegistry.set(waiter.badgeUid, {
       employeeId: waiter.employeeId,
       name: waiter.name,
@@ -168,20 +168,40 @@ export class TouchPosTerminalController {
     });
   }
 
+  private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
+
   /**
-   * Fast waiter badge tap switch via F12 / Alt+S (< 200 ms SLA).
+   * Fast waiter badge tap switch via F12 / Alt+S (< 200 ms SLA) with 5-attempt / 5-minute lockout.
    */
-  async switchWaiterFast(badgeUid: string, pin: string): Promise<{ success: boolean; employeeId?: string; durationMs: number }> {
+  async switchWaiterFast(badgeUid: string, pin: string): Promise<{ success: boolean; employeeId?: string; durationMs: number; reason?: string }> {
     const start = performance.now();
+    const lockState = this.failedPinAttempts.get(badgeUid);
+    if (lockState && lockState.lockedUntilMs > Date.now()) {
+      return { success: false, durationMs: performance.now() - start, reason: 'BADGE_PIN_LOCKED_OUT' };
+    }
     const waiter = this.waiterRegistry.get(badgeUid);
     if (!waiter) {
-      return { success: false, durationMs: performance.now() - start };
+      return { success: false, durationMs: performance.now() - start, reason: 'BADGE_NOT_RECOGNIZED' };
     }
 
-    const testHash = crypto.createHash('sha256').update(`${waiter.pinSalt}:${pin}`).digest('hex');
-    if (testHash !== waiter.pinHash) {
-      return { success: false, durationMs: performance.now() - start };
+    const testHashBuf = crypto.pbkdf2Sync(pin, waiter.pinSalt, 10_000, 32, 'sha256');
+    const storedHashBuf = Buffer.from(waiter.pinHash, 'hex');
+    if (
+      testHashBuf.length !== storedHashBuf.length ||
+      !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
+    ) {
+      const nextCount = (lockState?.count ?? 0) + 1;
+      this.failedPinAttempts.set(badgeUid, {
+        count: nextCount,
+        lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+      });
+      return {
+        success: false,
+        durationMs: performance.now() - start,
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
+      };
     }
+    this.failedPinAttempts.delete(badgeUid);
 
     const durationMs = performance.now() - start;
     if (durationMs > 200) {

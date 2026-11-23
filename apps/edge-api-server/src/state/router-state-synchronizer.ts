@@ -711,41 +711,7 @@ export class TenantLiveRouterState {
       lineItems: [],
     });
 
-    // Night Audit Pre-Flight Discrepancies, No-Shows & Due-Outs
-    this.nightAuditDiscrepancies.push(
-      {
-        discrepancyId: 'DISC-NA-204',
-        unitNumber: '204',
-        foStatus: 'OCCUPIED',
-        hkStatus: 'VACANT_CLEAN',
-        discrepancyType: 'SKIP_HK_VAC_FO_OCC',
-        status: 'OPEN_EXCEPTION',
-        resolutionNote: 'FO shows occupied stayover; HK physical check reported vacant clean (Skip candidate)',
-      },
-      {
-        discrepancyId: 'DISC-NA-104',
-        unitNumber: '104',
-        foStatus: 'OCCUPIED',
-        hkStatus: 'OCCUPIED_DIRTY',
-        discrepancyType: 'RATE_VARIANCE_EXCEPTION',
-        status: 'OPEN_EXCEPTION',
-        resolutionNote: 'Manual tariff override (-12.5% vs BAR 4,800 TRY) pending FOM night audit sign-off',
-      },
-    );
-    this.nightAuditDueInNoShows.push({
-      reservationId: 'RES-NRV-NOSHOW-01',
-      guestName: 'Hakan Tekin',
-      unitNumber: '108',
-      rateTry: '4200.00',
-      status: 'PENDING_ARRIVAL',
-    });
-    this.nightAuditDueOuts.push({
-      reservationId: 'RES-UNIT-104',
-      guestName: 'Zeynep Acar',
-      unitNumber: '104',
-      balanceTry: '0.00',
-      status: 'PENDING_DEPARTURE',
-    });
+    // Night Audit Discrepancies, No-Shows and Due-Outs are hydrated dynamically from live units/reservations (no static fixtures)
 
     // RMS Rates
     this.liveRateCells.push(

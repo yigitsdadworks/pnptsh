@@ -614,44 +614,6 @@ export function lookupGibMukellefAlias(taxIdentifier: string): GibMukellefInfo {
 // 2B. ASYMMETRIC RSA-2048 MALİ MÜHÜR KEYPAIR & X.509 DER CERTIFICATE BUILDER
 // =============================================================================
 
-function encodeAsn1DerLength(len: number): Buffer {
-  if (len < 128) {
-    return Buffer.from([len]);
-  }
-  const hex = len.toString(16).padStart(len > 255 ? 4 : 2, '0');
-  const bytes = Buffer.from(hex, 'hex');
-  return Buffer.concat([Buffer.from([0x80 | bytes.length]), bytes]);
-}
-
-function encodeAsn1DerSequence(...items: readonly Buffer[]): Buffer {
-  const body = Buffer.concat(items);
-  return Buffer.concat([Buffer.from([0x30]), encodeAsn1DerLength(body.length), body]);
-}
-
-function encodeAsn1DerSet(...items: readonly Buffer[]): Buffer {
-  const body = Buffer.concat(items);
-  return Buffer.concat([Buffer.from([0x31]), encodeAsn1DerLength(body.length), body]);
-}
-
-function encodeAsn1DerOid(oidBytes: readonly number[]): Buffer {
-  return Buffer.concat([Buffer.from([0x06, oidBytes.length]), Buffer.from(oidBytes)]);
-}
-
-function encodeAsn1DerUtf8String(str: string): Buffer {
-  const b = Buffer.from(str, 'utf8');
-  return Buffer.concat([Buffer.from([0x0c]), encodeAsn1DerLength(b.length), b]);
-}
-
-function encodeAsn1DerPrintableString(str: string): Buffer {
-  const b = Buffer.from(str, 'ascii');
-  return Buffer.concat([Buffer.from([0x13]), encodeAsn1DerLength(b.length), b]);
-}
-
-function encodeAsn1DerUtcTime(str: string): Buffer {
-  const b = Buffer.from(str, 'ascii');
-  return Buffer.concat([Buffer.from([0x17]), encodeAsn1DerLength(b.length), b]);
-}
-
 function readAsn1DerElement(
   buf: Buffer,
   offset: number,
@@ -905,6 +867,8 @@ export class PemMaliMuhurSigner implements MaliMuhurSigner {
 export function buildMaliMuhurRsa2048AndX509Material(config?: {
   readonly privateKeyPem?: string | undefined;
   readonly publicKeyPem?: string | undefined;
+  readonly x509CertBase64?: string | undefined;
+  readonly x509CertPem?: string | undefined;
 }): {
   readonly privateKeyPem: string;
   readonly publicKeyPem: string;
@@ -932,60 +896,46 @@ export function buildMaliMuhurRsa2048AndX509Material(config?: {
 
   const spkiDer = crypto.createPublicKey(publicKey).export({ type: 'spki', format: 'der' });
 
-  // sha256WithRSAEncryption (OID 1.2.840.113549.1.1.11) + NULL
-  const sha256WithRsaAlgId = encodeAsn1DerSequence(
-    encodeAsn1DerOid([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]),
-    Buffer.from([0x05, 0x00]),
-  );
+  const rawCertPem = (
+    config?.x509CertPem ?? process.env['PANOPTESH_MALI_MUHUR_CERT_PEM']
+  )?.trim();
+  const rawCertB64 = (
+    config?.x509CertBase64 ?? process.env['PANOPTESH_MALI_MUHUR_CERT_BASE64']
+  )?.trim();
 
-  const rdnCountry = encodeAsn1DerSet(
-    encodeAsn1DerSequence(encodeAsn1DerOid([0x55, 0x04, 0x06]), encodeAsn1DerPrintableString('TR')),
-  );
-  const rdnOrg = encodeAsn1DerSet(
-    encodeAsn1DerSequence(
-      encodeAsn1DerOid([0x55, 0x04, 0x0a]),
-      encodeAsn1DerUtf8String('TUBITAK KamuSM Mali Muhur ESHS'),
-    ),
-  );
-  const rdnCommonName = encodeAsn1DerSet(
-    encodeAsn1DerSequence(
-      encodeAsn1DerOid([0x55, 0x04, 0x03]),
-      encodeAsn1DerUtf8String('NARVEN TERMAL KASABA TURIZM A.S. (VKN:9990001111)'),
-    ),
-  );
-  const distinguishedName = encodeAsn1DerSequence(rdnCountry, rdnOrg, rdnCommonName);
+  let x509CertDer: Buffer | null = null;
+  if (rawCertPem && rawCertPem.includes('BEGIN CERTIFICATE')) {
+    const parsedCert = new crypto.X509Certificate(rawCertPem);
+    x509CertDer = parsedCert.raw;
+  } else if (rawCertB64 && rawCertB64.length > 0) {
+    const cleanB64 = rawCertB64
+      .replace(/-----BEGIN CERTIFICATE-----/g, '')
+      .replace(/-----END CERTIFICATE-----/g, '')
+      .replace(/\s+/g, '');
+    const parsedCert = new crypto.X509Certificate(Buffer.from(cleanB64, 'base64'));
+    x509CertDer = parsedCert.raw;
+  }
 
-  const versionExplicit = Buffer.from([0xa0, 0x03, 0x02, 0x01, 0x02]);
-  const serialNumber = Buffer.from([0x02, 0x08, 0x01, 0x99, 0x90, 0x00, 0x11, 0x11, 0x20, 0x26]);
-  const validity = encodeAsn1DerSequence(
-    encodeAsn1DerUtcTime('250101000000Z'),
-    encodeAsn1DerUtcTime('350101000000Z'),
-  );
+  if (!x509CertDer) {
+    throw new MaliMuhurSignerError(
+      'MALI_MUHUR_CERT_NOT_CONFIGURED',
+      'CA-issued Mali Mühür X.509 certificate (PANOPTESH_MALI_MUHUR_CERT_BASE64 or PANOPTESH_MALI_MUHUR_CERT_PEM) is required; self-signed KamuSM cert fabrication is prohibited.',
+    );
+  }
 
-  const tbsCertificate = encodeAsn1DerSequence(
-    versionExplicit,
-    serialNumber,
-    sha256WithRsaAlgId,
-    distinguishedName,
-    validity,
-    distinguishedName,
-    spkiDer,
-  );
-
-  const certSignature = crypto.sign('sha256', tbsCertificate, privateKey);
-  const bitStringSignature = Buffer.concat([
-    Buffer.from([0x03]),
-    encodeAsn1DerLength(certSignature.length + 1),
-    Buffer.from([0x00]),
-    certSignature,
-  ]);
-
-  const fullCertDer = encodeAsn1DerSequence(tbsCertificate, sha256WithRsaAlgId, bitStringSignature);
+  const verifiedCert = new crypto.X509Certificate(x509CertDer);
+  const certSpkiDer = verifiedCert.publicKey.export({ type: 'spki', format: 'der' });
+  if (!certSpkiDer.equals(spkiDer)) {
+    throw new MaliMuhurSignerError(
+      'MALI_MUHUR_CERT_SPKI_MISMATCH',
+      'Configured Mali Mühür X.509 certificate public key does not match the configured private key.',
+    );
+  }
 
   return {
     privateKeyPem: privateKey,
     publicKeyPem: publicKey,
-    x509CertBase64: fullCertDer.toString('base64'),
+    x509CertBase64: x509CertDer.toString('base64'),
   };
 }
 
@@ -1741,3 +1691,197 @@ export class IysConsentManager {
 // =============================================================================
 export * from './uetds-and-5651-engine.js';
 
+
+// =============================================================================
+// GİB UBL-TR 1.2 e-Adisyon & e-İrsaliye (DespatchAdvice) XML Builders
+// =============================================================================
+
+export interface GibEAdisyonLineItem {
+  readonly lineId: string;
+  readonly itemName: string;
+  readonly quantity: number;
+  readonly unitPriceTry: string;
+  readonly kdvRatePct: number;
+}
+
+export interface GibEAdisyonInput {
+  readonly ettnUuid?: string | undefined;
+  readonly adisyonNumber: string;
+  readonly issueDateIso: string;
+  readonly issueTimeIso: string;
+  readonly supplierVkn: string;
+  readonly supplierTitle: string;
+  readonly tableCode: string;
+  readonly checkId: string;
+  readonly lines: readonly GibEAdisyonLineItem[];
+}
+
+export interface GibEAdisyonXmlResult {
+  readonly ettnUuid: string;
+  readonly adisyonNumber: string;
+  readonly xml: string;
+  readonly sha256Digest: string;
+  readonly totalNetTry: string;
+  readonly totalKdvTry: string;
+  readonly totalGrossTry: string;
+}
+
+function escapeXmlChars(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function buildGibEAdisyonUblXml(input: GibEAdisyonInput): GibEAdisyonXmlResult {
+  const ettnUuid = input.ettnUuid ?? crypto.randomUUID();
+  let totalNet = new Decimal('0');
+  let totalKdv = new Decimal('0');
+
+  const lineXmlBlocks = input.lines.map((line, idx) => {
+    const qty = new Decimal(String(line.quantity));
+    const unitPrice = new Decimal(line.unitPriceTry);
+    const lineNet = qty.times(unitPrice);
+    const kdvRate = new Decimal(String(line.kdvRatePct));
+    const lineKdv = lineNet.times(kdvRate).dividedBy(new Decimal('100'));
+    totalNet = totalNet.plus(lineNet);
+    totalKdv = totalKdv.plus(lineKdv);
+    return `  <cac:TicketLine>
+    <cbc:ID>${escapeXmlChars(line.lineId || String(idx + 1))}</cbc:ID>
+    <cbc:InvoicedQuantity unitCode="C62">${qty.toFixed(2)}</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="TRY">${lineNet.toFixed(2)}</cbc:LineExtensionAmount>
+    <cac:TaxTotal>
+      <cbc:TaxAmount currencyID="TRY">${lineKdv.toFixed(2)}</cbc:TaxAmount>
+      <cac:TaxSubtotal>
+        <cbc:TaxableAmount currencyID="TRY">${lineNet.toFixed(2)}</cbc:TaxableAmount>
+        <cbc:TaxAmount currencyID="TRY">${lineKdv.toFixed(2)}</cbc:TaxAmount>
+        <cbc:Percent>${kdvRate.toFixed(2)}</cbc:Percent>
+        <cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>
+      </cac:TaxSubtotal>
+    </cac:TaxTotal>
+    <cac:Item><cbc:Name>${escapeXmlChars(line.itemName)}</cbc:Name></cac:Item>
+    <cac:Price><cbc:PriceAmount currencyID="TRY">${unitPrice.toFixed(2)}</cbc:PriceAmount></cac:Price>
+  </cac:TicketLine>`;
+  });
+
+  const totalGross = totalNet.plus(totalKdv);
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2"
+        xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+        xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
+  <cbc:CustomizationID>TR1.2</cbc:CustomizationID>
+  <cbc:ProfileID>EADISYON</cbc:ProfileID>
+  <cbc:ID>${escapeXmlChars(input.adisyonNumber)}</cbc:ID>
+  <cbc:UUID>${escapeXmlChars(ettnUuid)}</cbc:UUID>
+  <cbc:IssueDate>${escapeXmlChars(input.issueDateIso)}</cbc:IssueDate>
+  <cbc:IssueTime>${escapeXmlChars(input.issueTimeIso)}</cbc:IssueTime>
+  <cbc:TicketTypeCode>ADISYON</cbc:TicketTypeCode>
+  <cbc:Note>TABLE:${escapeXmlChars(input.tableCode)}|CHECK:${escapeXmlChars(input.checkId)}</cbc:Note>
+  <cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode>
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyIdentification><cbc:ID schemeID="VKN">${escapeXmlChars(input.supplierVkn)}</cbc:ID></cac:PartyIdentification>
+      <cac:PartyName><cbc:Name>${escapeXmlChars(input.supplierTitle)}</cbc:Name></cac:PartyName>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+  <cac:TaxTotal>
+    <cbc:TaxAmount currencyID="TRY">${totalKdv.toFixed(2)}</cbc:TaxAmount>
+  </cac:TaxTotal>
+  <cac:LegalMonetaryTotal>
+    <cbc:LineExtensionAmount currencyID="TRY">${totalNet.toFixed(2)}</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="TRY">${totalNet.toFixed(2)}</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="TRY">${totalGross.toFixed(2)}</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="TRY">${totalGross.toFixed(2)}</cbc:PayableAmount>
+  </cac:LegalMonetaryTotal>
+${lineXmlBlocks.join('\n')}
+</Ticket>`;
+
+  const sha256Digest = crypto.createHash('sha256').update(xml, 'utf8').digest('hex');
+  return {
+    ettnUuid,
+    adisyonNumber: input.adisyonNumber,
+    xml,
+    sha256Digest,
+    totalNetTry: totalNet.toFixed(2),
+    totalKdvTry: totalKdv.toFixed(2),
+    totalGrossTry: totalGross.toFixed(2),
+  };
+}
+
+export interface GibEIrsaliyeLineItem {
+  readonly lineId: string;
+  readonly itemName: string;
+  readonly deliveredQuantity: string;
+  readonly unitCode: string;
+}
+
+export interface GibEIrsaliyeInput {
+  readonly ettnUuid?: string | undefined;
+  readonly despatchId: string;
+  readonly issueDateIso: string;
+  readonly supplierVkn: string;
+  readonly supplierTitle: string;
+  readonly customerVkn: string;
+  readonly customerTitle: string;
+  readonly vehiclePlate: string;
+  readonly driverFullName: string;
+  readonly driverTckn: string;
+  readonly lines: readonly GibEIrsaliyeLineItem[];
+}
+
+export interface GibEIrsaliyeXmlResult {
+  readonly ettnUuid: string;
+  readonly despatchId: string;
+  readonly xml: string;
+  readonly sha256Digest: string;
+}
+
+export function buildGibEIrsaliyeDespatchAdviceXml(input: GibEIrsaliyeInput): GibEIrsaliyeXmlResult {
+  const ettnUuid = input.ettnUuid ?? crypto.randomUUID();
+  const lineXml = input.lines.map(
+    (l, idx) => `  <cac:DespatchLine>
+    <cbc:ID>${escapeXmlChars(l.lineId || String(idx + 1))}</cbc:ID>
+    <cbc:DeliveredQuantity unitCode="${escapeXmlChars(l.unitCode || 'C62')}">${escapeXmlChars(l.deliveredQuantity)}</cbc:DeliveredQuantity>
+    <cac:Item><cbc:Name>${escapeXmlChars(l.itemName)}</cbc:Name></cac:Item>
+  </cac:DespatchLine>`,
+  );
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2"
+                xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+                xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>
+  <cbc:CustomizationID>TR1.2.1</cbc:CustomizationID>
+  <cbc:ProfileID>TEMELIRSALIYE</cbc:ProfileID>
+  <cbc:ID>${escapeXmlChars(input.despatchId)}</cbc:ID>
+  <cbc:UUID>${escapeXmlChars(ettnUuid)}</cbc:UUID>
+  <cbc:IssueDate>${escapeXmlChars(input.issueDateIso)}</cbc:IssueDate>
+  <cbc:DespatchAdviceTypeCode>SEVK</cbc:DespatchAdviceTypeCode>
+  <cac:DespatchSupplierParty><cac:Party>
+    <cac:PartyIdentification><cbc:ID schemeID="VKN">${escapeXmlChars(input.supplierVkn)}</cbc:ID></cac:PartyIdentification>
+    <cac:PartyName><cbc:Name>${escapeXmlChars(input.supplierTitle)}</cbc:Name></cac:PartyName>
+  </cac:Party></cac:DespatchSupplierParty>
+  <cac:DeliveryCustomerParty><cac:Party>
+    <cac:PartyIdentification><cbc:ID schemeID="VKN">${escapeXmlChars(input.customerVkn)}</cbc:ID></cac:PartyIdentification>
+    <cac:PartyName><cbc:Name>${escapeXmlChars(input.customerTitle)}</cbc:Name></cac:PartyName>
+  </cac:Party></cac:DeliveryCustomerParty>
+  <cac:Shipment>
+    <cbc:ID>1</cbc:ID>
+    <cac:ShipmentStage>
+      <cac:TransportMeans><cac:RoadTransport><cbc:LicensePlateID schemeID="PLAKA">${escapeXmlChars(input.vehiclePlate)}</cbc:LicensePlateID></cac:RoadTransport></cac:TransportMeans>
+      <cac:DriverPerson><cbc:FirstName>${escapeXmlChars(input.driverFullName)}</cbc:FirstName><cbc:NationalityID>${escapeXmlChars(input.driverTckn)}</cbc:NationalityID></cac:DriverPerson>
+    </cac:ShipmentStage>
+  </cac:Shipment>
+${lineXml.join('\n')}
+</DespatchAdvice>`;
+
+  return {
+    ettnUuid,
+    despatchId: input.despatchId,
+    xml,
+    sha256Digest: crypto.createHash('sha256').update(xml, 'utf8').digest('hex'),
+  };
+}

@@ -1325,7 +1325,6 @@ const buildRpt13: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // ----------------------------------------------------------------------------
 const buildRpt14: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   const live = filter.liveState!;
-  const expiringLots = live.expiringFefoLotsCount ?? 0;
   const rows = live.customRowsByReportCode?.['RPT-14'] ?? [];
   return applyLiveOverrides('RPT-14', {
     columns: [
@@ -1341,12 +1340,10 @@ const buildRpt14: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     rows,
     summaryTotals: {
       totalAttendants: `${rows.length}`,
-      totalRoomsCleaned: '0',
-      totalEffortCreditsEarned: '0.00',
-      overallProductivityPct: '0.00%',
+      totalRoomsCleaned: `${rows.reduce((acc, r) => acc + Number(r['roomsCleanedCount'] ?? 0), 0)}`,
+      totalEffortCreditsEarned: rows.reduce((acc, r) => acc.plus(toDecimal(String(r['completedEffortCredits'] ?? '0'))), new Decimal('0')).toFixed(2),
+      overallProductivityPct: rows.length > 0 ? `${rows.reduce((acc, r) => acc.plus(toDecimal(String(r['productivityPct'] ?? '0'))), new Decimal('0')).dividedBy(rows.length).toFixed(2)}%` : '0.00%',
       activeViewIndex: `${viewIndex}`,
-      expiringFefoLotsCount: `${expiringLots}`,
-      fefoComplianceStatus: expiringLots > 0 ? 'ATTENTION_EXPIRING_LOTS_QUEUED' : 'ALL_LOTS_FRESH',
       oooRoomsCount: `${live.oooRoomsCount}`,
     },
     formulaAuditNotes: [
@@ -1428,9 +1425,6 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   const waterLiters = live.waterLiters;
   const geothermalMwh = live.geothermalMwh;
 
-  const spaCount = live.spaAppointmentsCount ?? 0;
-  const spaRevenue = parseMoneyInput(live.spaRevenueTry, Money.zero('TRY'));
-
   const occDec = toDecimal(occupiedRN);
   const elecPor = occDec.isPositive() ? toDecimal(electricityKwh).dividedBy(occDec).toFixed(4) : '0.0000';
   const waterPor = occDec.isPositive() ? toDecimal(waterLiters).dividedBy(occDec).toFixed(4) : '0.0000';
@@ -1440,6 +1434,8 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     live.customSummaryByReportCode?.['RPT-17']?.totalEpdkSubMeterBilledTry,
     Money.zero('TRY'),
   );
+  const legionellaStatus =
+    live.customSummaryByReportCode?.['RPT-17']?.legionellaSafetyLog ?? 'NO_PG_LOG_RECORDED';
 
   const columns: ReportColumnDefinition[] = [
     { key: 'meterType', label: 'Utility Discipline', dataType: 'TEXT' },
@@ -1449,10 +1445,10 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     { key: 'epdkSubMeterBilledTry', label: 'EPDK Commercial Recharges', dataType: 'MONEY_TRY' },
     { key: 'legionellaSafetyLog', label: 'Legionella / Water Chemistry', dataType: 'TEXT' },
   ];
-  const rows = [
-    { meterType: 'Electricity (kWh)', totalCampusConsumption: `${toDecimal(electricityKwh).toFixed(4)} kWh`, occupiedRoomNights: occupiedRN, intensityPor: `${elecPor} kWh/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
-    { meterType: 'Fresh Water (Liters)', totalCampusConsumption: `${toDecimal(waterLiters).toFixed(4)} L`, occupiedRoomNights: occupiedRN, intensityPor: `${waterPor} L/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
-    { meterType: 'Geothermal Mineral (MWh)', totalCampusConsumption: `${toDecimal(geothermalMwh).toFixed(4)} MWh`, occupiedRoomNights: occupiedRN, intensityPor: `${geoPor} MWh/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: 'METERED_FROM_PG' },
+  const rows = live.customRowsByReportCode?.['RPT-17'] ?? [
+    { meterType: 'Electricity (kWh)', totalCampusConsumption: `${toDecimal(electricityKwh).toFixed(4)} kWh`, occupiedRoomNights: occupiedRN, intensityPor: `${elecPor} kWh/POR`, epdkSubMeterBilledTry: epdkBilled.format(), legionellaSafetyLog: legionellaStatus },
+    { meterType: 'Fresh Water (Liters)', totalCampusConsumption: `${toDecimal(waterLiters).toFixed(4)} L`, occupiedRoomNights: occupiedRN, intensityPor: `${waterPor} L/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: legionellaStatus },
+    { meterType: 'Geothermal Mineral (MWh)', totalCampusConsumption: `${toDecimal(geothermalMwh).toFixed(4)} MWh`, occupiedRoomNights: occupiedRN, intensityPor: `${geoPor} MWh/POR`, epdkSubMeterBilledTry: '0.00 TRY', legionellaSafetyLog: legionellaStatus },
   ];
   return applyLiveOverrides('RPT-17', {
     columns,
@@ -1464,8 +1460,6 @@ const buildRpt17: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
       totalEpdkSubMeterBilledTry: epdkBilled.format(),
       activeViewIndex: `${viewIndex}`,
       occupiedRoomNights: `${occupiedRN}`,
-      spaAppointmentsCount: `${spaCount}`,
-      spaRevenueTry: spaRevenue.format(),
     },
     formulaAuditNotes: [
       'POR (Per Occupied Room) utility consumption computed strictly from utility_sub_meter_reading & engineering_legionella_and_energy_log.',
@@ -1545,10 +1539,10 @@ const buildRpt19: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 const buildRpt20: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   const live = filter.liveState!;
   const expiringLots = live.expiringFefoLotsCount ?? 0;
-  const activeDev = live.activeDevremulkContractsCount ?? 0;
-  const rescindedCayma = live.rescindedCaymaContractsCount ?? 0;
-  const overdueSenet = live.overdueSenetCount ?? 0;
   const rows = live.customRowsByReportCode?.['RPT-20'] ?? [];
+  const totalIntake = rows.reduce((acc, r) => acc.plus(toDecimal(String(r['grossWeightKg'] ?? '0'))), new Decimal('0'));
+  const totalUsable = rows.reduce((acc, r) => acc.plus(toDecimal(String(r['usableYieldKg'] ?? '0'))), new Decimal('0'));
+  const avgYield = totalIntake.isPositive() ? `${totalUsable.dividedBy(totalIntake).times(100).toFixed(2)}%` : '0.00%';
 
   return applyLiveOverrides('RPT-20', {
     columns: [
@@ -1561,15 +1555,12 @@ const buildRpt20: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     ],
     rows,
     summaryTotals: {
-      totalIntakeWeightKg: '0.00',
-      totalUsableWeightKg: '0.00',
-      averageYieldPct: '0.00%',
+      totalIntakeWeightKg: totalIntake.toFixed(2),
+      totalUsableWeightKg: totalUsable.toFixed(2),
+      averageYieldPct: avgYield,
       haccpRetainedSamplesCount: `${rows.length}`,
       activeViewIndex: `${viewIndex}`,
       expiringFefoLotsCount: `${expiringLots}`,
-      activeDevremulkContractsCount: `${activeDev}`,
-      rescindedCaymaContractsCount: `${rescindedCayma}`,
-      overdueSenetCount: `${overdueSenet}`,
     },
     formulaAuditNotes: [
       'HACCP 72-hour witness samples (Şahit Numune) are sealed in sterile jars and preserved at +4°C for statutory inspection.',
@@ -1615,9 +1606,14 @@ const buildRpt21: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // ----------------------------------------------------------------------------
 const buildRpt22: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   const live = filter.liveState!;
-  const spaCount = live.spaAppointmentsCount ?? 0;
-  const spaRevenue = parseMoneyInput(live.spaRevenueTry, Money.zero('TRY'));
   const rows = live.customRowsByReportCode?.['RPT-22'] ?? [];
+  const totalSessions = rows.reduce((acc, r) => acc + Number(r['ftrCompletedSessions'] ?? 0), 0);
+  const totalExemptMoney = rows.reduce(
+    (acc, r) => acc.add(parseMoneyInput(String(r['exemptKdv325RevenueTry'] ?? '0.00'), Money.zero('TRY'))),
+    Money.zero('TRY'),
+  );
+  const passedCount = rows.filter((r) => String(r['statutory8DocPass'] ?? '').toUpperCase() === 'PASS').length;
+  const passRatePct = rows.length > 0 ? `${toDecimal(passedCount).dividedBy(rows.length).times(100).toFixed(2)}%` : '0.00%';
 
   return applyLiveOverrides('RPT-22', {
     columns: [
@@ -1631,13 +1627,11 @@ const buildRpt22: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     ],
     rows,
     summaryTotals: {
-      totalMedicalPatients: `${spaCount}`,
-      totalCompletedCureSessions: `${rows.length}`,
-      totalExemptCode325RevenueTry: spaRevenue.format(),
-      dossierAuditPassRatePct: '100.00%',
+      totalMedicalPatients: `${rows.length}`,
+      totalCompletedCureSessions: `${totalSessions}`,
+      totalExemptCode325RevenueTry: totalExemptMoney.format(),
+      dossierAuditPassRatePct: passRatePct,
       activeViewIndex: `${viewIndex}`,
-      spaAppointmentsCount: `${spaCount}`,
-      spaRevenueTry: spaRevenue.format(),
     },
     formulaAuditNotes: [
       'KDVK 13/l Code 325 0% VAT health tourism exemption requires the 8-document non-resident statutory dossier.',
@@ -1679,8 +1673,17 @@ const buildRpt23: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
 // ----------------------------------------------------------------------------
 const buildRpt24: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
   const live = filter.liveState!;
-  const cmmsOrders = live.openCmmsWorkOrdersCount ?? 0;
   const rows = live.customRowsByReportCode?.['RPT-24'] ?? [];
+  const totalPoMoney = rows.reduce(
+    (acc, r) => acc.add(parseMoneyInput(String(r['poValueTry'] ?? '0.00'), Money.zero('TRY'))),
+    Money.zero('TRY'),
+  );
+  const totalNpvMoney = rows.reduce(
+    (acc, r) => acc.add(parseMoneyInput(String(r['threeQuoteNpvSavingsTry'] ?? '0.00'), Money.zero('TRY'))),
+    Money.zero('TRY'),
+  );
+  const matchedCount = rows.filter((r) => String(r['threeWayMatchStatus'] ?? '').toUpperCase().includes('MATCH')).length;
+  const matchRate = rows.length > 0 ? `${toDecimal(matchedCount).dividedBy(rows.length).times(100).toFixed(2)}%` : '0.00%';
   return applyLiveOverrides('RPT-24', {
     columns: [
       { key: 'poNumber', label: 'Purchase Order #', dataType: 'TEXT' },
@@ -1692,13 +1695,10 @@ const buildRpt24: FamilyBuilder = (_def, viewIndex, _viewName, filter) => {
     ],
     rows,
     summaryTotals: {
-      totalPoValueTry: '0.00 TRY',
-      totalNpvSavingsTry: '0.00 TRY',
-      matchingApprovalRatePct: '100.00%',
+      totalPoValueTry: totalPoMoney.format(),
+      totalNpvSavingsTry: totalNpvMoney.format(),
+      matchingApprovalRatePct: matchRate,
       activeViewIndex: `${viewIndex}`,
-      openCmmsWorkOrdersCount: `${cmmsOrders}`,
-      electricityKwh: `${live.electricityKwh}`,
-      geothermalMwh: `${live.geothermalMwh}`,
     },
     formulaAuditNotes: [
       '3-Way Match reconciles PO line prices and quantities against delivery scale receipts and GİB e-İrsaliye records.',

@@ -256,6 +256,52 @@ $$;`);
     );`);
 
   statements.push(`ALTER TABLE public.folio_ledger_entry
+    ADD COLUMN IF NOT EXISTS journal_batch_id uuid;`);
+
+  statements.push(`CREATE INDEX IF NOT EXISTS idx_folio_ledger_entry_journal_batch
+    ON public.folio_ledger_entry (tenant_id, journal_batch_id)
+    WHERE journal_batch_id IS NOT NULL;`);
+
+  statements.push(`CREATE OR REPLACE FUNCTION enforce_double_entry_balance()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    v_diff numeric(18,2);
+BEGIN
+    IF NEW.journal_batch_id IS NOT NULL THEN
+        SELECT COALESCE(SUM(CASE WHEN entry_direction = 'D' THEN gross_amount_try ELSE -gross_amount_try END), 0)
+          INTO v_diff
+          FROM public.folio_ledger_entry
+         WHERE tenant_id = NEW.tenant_id
+           AND journal_batch_id = NEW.journal_batch_id;
+        IF v_diff <> 0 THEN
+            RAISE EXCEPTION 'DOUBLE_ENTRY_IMBALANCE: tenant % journal_batch_id % is out of balance by % TRY',
+                NEW.tenant_id, NEW.journal_batch_id, v_diff
+                USING ERRCODE = '23514';
+        END IF;
+    ELSE
+        SELECT COALESCE(SUM(CASE WHEN entry_direction = 'D' THEN gross_amount_try ELSE -gross_amount_try END), 0)
+          INTO v_diff
+          FROM public.folio_ledger_entry
+         WHERE tenant_id = NEW.tenant_id
+           AND business_date = NEW.business_date
+           AND journal_batch_id IS NULL;
+        IF v_diff <> 0 THEN
+            RAISE EXCEPTION 'DOUBLE_ENTRY_IMBALANCE: tenant % business_date % is out of balance by % TRY',
+                NEW.tenant_id, NEW.business_date, v_diff
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;`);
+
+  statements.push(`DROP TRIGGER IF EXISTS trg_folio_ledger_double_entry_balance ON public.folio_ledger_entry;`);
+  statements.push(`CREATE CONSTRAINT TRIGGER trg_folio_ledger_double_entry_balance
+    AFTER INSERT ON public.folio_ledger_entry
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION enforce_double_entry_balance();`);
+
+  statements.push(`ALTER TABLE public.folio_ledger_entry
     DROP CONSTRAINT IF EXISTS chk_folio_entry_direction,
     ADD CONSTRAINT chk_folio_entry_direction CHECK (entry_direction IN ('D', 'C'));`);
 

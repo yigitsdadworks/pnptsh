@@ -1,4 +1,4 @@
-import { Decimal, toDecimal } from '@panoptesh/kernel';
+import { Decimal, toDecimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 import crypto from 'node:crypto';
 import { validateTcknChecksum } from './index.js';
 
@@ -528,9 +528,9 @@ export class HttpUetdsAndIysClient {
     this.uetdsSoapEndpointUrl =
       config.uetdsSoapEndpointUrl ?? 'https://servis.turkiye.gov.tr/services/g2g/uab/uetds';
     this.iysBaseUrl = (config.iysBaseUrl ?? 'https://api.iys.org.tr').replace(/\/+$/, '');
-    this.iysCode = config.iysCode ?? '990001';
-    this.brandCode = config.brandCode ?? '880001';
-    this.bearerToken = config.bearerToken ?? process.env['PANOPTESH_IYS_BEARER_TOKEN'] ?? '';
+    this.iysCode = (config.iysCode ?? process.env['PANOPTESH_IYS_CODE'] ?? '').trim();
+    this.brandCode = (config.brandCode ?? process.env['PANOPTESH_IYS_BRAND_CODE'] ?? '').trim();
+    this.bearerToken = (config.bearerToken ?? process.env['PANOPTESH_IYS_BEARER_TOKEN'] ?? '').trim();
     this.fetchFn = config.fetchImpl ?? globalThis.fetch;
   }
 
@@ -574,6 +574,11 @@ ${innerXml}
   async pushIysConsentMutation(
     input: IysWireConsentMutationInput,
   ): Promise<IysWireConsentMutationResult> {
+    if (!this.iysCode || !this.brandCode || !this.bearerToken) {
+      throw new Error(
+        'IYS_CREDENTIALS_NOT_CONFIGURED: PANOPTESH_IYS_CODE, PANOPTESH_IYS_BRAND_CODE, and PANOPTESH_IYS_BEARER_TOKEN are strictly required.',
+      );
+    }
     const url = `${this.iysBaseUrl}/sps/${this.iysCode}/brands/${this.brandCode}/consents`;
     const response = await this.fetchFn(url, {
       method: 'POST',
@@ -941,8 +946,8 @@ export function verifyRfc3161TimestampTokenDer(
             return false;
           }
         }
-      } else if (process.env['NODE_ENV'] === 'production') {
-        // Production MUST pin trusted KamuSM root/signing certificate
+      } else if (!isInsecureDevBypassAllowed()) {
+        // Fail closed by default: trusted KamuSM root/signing certificate MUST be pinned
         return false;
       }
 

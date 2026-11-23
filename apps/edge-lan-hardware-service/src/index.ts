@@ -16,7 +16,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type tls from 'node:tls';
-import { Money, Decimal } from '@panoptesh/kernel';
+import { Money, Decimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 
 // ============================================================================
 // 0. Hardware Daemon Errors & Auth Helpers
@@ -626,6 +626,79 @@ export class Gmp3FiscalDispatcher {
     if (term) term.isOnline = isOnline;
   }
 
+  async persistTerminalCountersToPostgresAsync(
+    queryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+    terminalId: string,
+  ): Promise<void> {
+    const term = this.terminalStates.get(terminalId);
+    if (!term) return;
+    await queryFn(
+      `CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
+       CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
+         terminal_id text PRIMARY KEY,
+         ip_addr text NOT NULL,
+         tcp_port int NOT NULL,
+         current_z_number int NOT NULL,
+         last_receipt_number int NOT NULL,
+         updated_at timestamptz NOT NULL DEFAULT now()
+       )`,
+    );
+    await queryFn(
+      `INSERT INTO panoptesh_runtime.edge_hardware_gmp3_state
+         (terminal_id, ip_addr, tcp_port, current_z_number, last_receipt_number, updated_at)
+       VALUES ($1, $2, $3, $4, $5, now())
+       ON CONFLICT (terminal_id) DO UPDATE SET
+         current_z_number = EXCLUDED.current_z_number,
+         last_receipt_number = EXCLUDED.last_receipt_number,
+         updated_at = now()`,
+      [terminalId, term.ip, term.port, term.currentZNumber, term.lastReceiptNumber],
+    );
+  }
+
+  async hydrateTerminalCountersFromPostgresAsync(
+    queryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+  ): Promise<number> {
+    await queryFn(
+      `CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
+       CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
+         terminal_id text PRIMARY KEY,
+         ip_addr text NOT NULL,
+         tcp_port int NOT NULL,
+         current_z_number int NOT NULL,
+         last_receipt_number int NOT NULL,
+         updated_at timestamptz NOT NULL DEFAULT now()
+       )`,
+    );
+    const res = await queryFn(
+      `SELECT terminal_id, ip_addr, tcp_port, current_z_number, last_receipt_number
+         FROM panoptesh_runtime.edge_hardware_gmp3_state`,
+    );
+    let restored = 0;
+    for (const r of res.rows) {
+      const id = String(r['terminal_id'] ?? '');
+      if (!id) continue;
+      const existing = this.terminalStates.get(id);
+      if (existing) {
+        existing.currentZNumber = Number(r['current_z_number'] ?? existing.currentZNumber);
+        existing.lastReceiptNumber = Number(r['last_receipt_number'] ?? existing.lastReceiptNumber);
+      } else {
+        this.terminalStates.set(id, {
+          ip: String(r['ip_addr'] ?? '10.10.0.10'),
+          port: Number(r['tcp_port'] ?? 4444),
+          currentZNumber: Number(r['current_z_number'] ?? 1),
+          lastReceiptNumber: Number(r['last_receipt_number'] ?? 0),
+          isOnline: true,
+          paperStatus: 'OK',
+          fiscalTotalToday: Money.zero('TRY'),
+          kdvTotalToday: Money.zero('TRY'),
+          receiptCountToday: 0,
+        });
+      }
+      restored += 1;
+    }
+    return restored;
+  }
+
   async dispatchFiscalReceipt(request: Gmp3ReceiptRequest): Promise<Gmp3ReceiptResponse> {
     const term = this.terminalStates.get(request.terminalId);
     if (!term) {
@@ -932,14 +1005,131 @@ export class ModbusTcpTurnstileTransport implements TurnstileRelayTransport {
     return { acknowledged: true, hardwareTxId };
   }
 
+  /**
+   * Builds a spec-compliant Modbus TCP FC16 (0x10 Write Multiple Registers) ADU:
+   * MBAP (7B: TxId 2B, Proto 0x0000 2B, Length 7+2N 2B, UnitId 1B)
+   * + PDU (6+2N B: FC 0x10 1B, StartAddr 2B, RegQty N 2B, ByteCount 2N 1B, Data 2N B).
+   */
+  public static buildModbusFc16Frame(
+    txId: number,
+    unitId: number,
+    startAddr: number,
+    registers: readonly number[],
+  ): Buffer {
+    const regCount = Math.max(1, registers.length);
+    const byteCount = regCount * 2;
+    const frame = Buffer.alloc(13 + byteCount);
+    frame.writeUInt16BE(txId & 0xffff, 0);
+    frame.writeUInt16BE(0x0000, 2);
+    frame.writeUInt16BE(7 + byteCount, 4); // UnitID (1) + FC (1) + Start (2) + Qty (2) + ByteCount (1) + Data (2N)
+    frame.writeUInt8(unitId & 0xff, 6);
+    frame.writeUInt8(0x10, 7);
+    frame.writeUInt16BE(startAddr & 0xffff, 8);
+    frame.writeUInt16BE(regCount & 0xffff, 10);
+    frame.writeUInt8(byteCount & 0xff, 12);
+    for (let i = 0; i < regCount; i += 1) {
+      frame.writeUInt16BE((registers[i] ?? 0) & 0xffff, 13 + i * 2);
+    }
+    return frame;
+  }
+
+  private sendModbusFc16WriteMultipleRegisters(
+    startAddr: number,
+    registers: readonly number[],
+  ): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (!this.host || !this.port || this.port <= 0) {
+        reject(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            'Modbus TCP turnstile relay endpoint is not configured (set PANOPTESH_TURNSTILE_MODBUS_HOST and PANOPTESH_TURNSTILE_MODBUS_PORT).',
+          ),
+        );
+        return;
+      }
+
+      this.txCounter = (this.txCounter + 1) & 0xffff;
+      const txId = this.txCounter;
+      const reqFrame = ModbusTcpTurnstileTransport.buildModbusFc16Frame(
+        txId,
+        this.unitId,
+        startAddr,
+        registers,
+      );
+
+      let settled = false;
+      const socket = net.createConnection({ host: this.host, port: this.port });
+      socket.setTimeout(this.timeoutMs);
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        reject(err);
+      };
+
+      socket.on('connect', () => {
+        socket.write(reqFrame);
+      });
+
+      socket.on('data', (resp: Buffer) => {
+        if (settled) return;
+        if (
+          resp.length >= 12 &&
+          resp.readUInt16BE(0) === txId &&
+          resp.readUInt8(7) === 0x10 &&
+          resp.readUInt16BE(8) === (startAddr & 0xffff) &&
+          resp.readUInt16BE(10) === (registers.length & 0xffff)
+        ) {
+          settled = true;
+          socket.end();
+          resolve(`MB16-${txId.toString(16).padStart(4, '0').toUpperCase()}`);
+          return;
+        }
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Invalid Modbus TCP FC16 response frame from ${this.host}:${this.port}`,
+          ),
+        );
+      });
+
+      socket.on('timeout', () => {
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Modbus TCP FC16 timeout after ${this.timeoutMs}ms on ${this.host}:${this.port}`,
+          ),
+        );
+      });
+
+      socket.on('error', (err) => {
+        fail(
+          new HardwareControllerOfflineError(
+            'TURNSTILE_CONTROLLER_OFFLINE',
+            `Modbus TCP FC16 error on ${this.host}:${this.port}: ${err.message}`,
+          ),
+        );
+      });
+    });
+  }
+
   async writeSectorWriteBack(
     _turnstileId: string,
     _cardUid: string,
     sectorWriteApdu: Buffer,
-  ): Promise<{ acknowledged: boolean; hardwareTxId: string }> {
-    const firstWord = sectorWriteApdu.length >= 2 ? sectorWriteApdu.readUInt16BE(0) : 0x903d;
-    const hardwareTxId = await this.sendModbusAdu(0x06, 0x0100, firstWord);
-    return { acknowledged: true, hardwareTxId };
+  ): Promise<{ acknowledged: boolean; hardwareTxId: string; registerCount: number }> {
+    const padded =
+      sectorWriteApdu.length % 2 === 0
+        ? sectorWriteApdu
+        : Buffer.concat([sectorWriteApdu, Buffer.from([0x00])]);
+    const registerCount = Math.max(1, padded.length / 2);
+    const registers: number[] = [];
+    for (let i = 0; i < registerCount; i += 1) {
+      registers.push(padded.length >= (i + 1) * 2 ? padded.readUInt16BE(i * 2) : 0x903d);
+    }
+    const hardwareTxId = await this.sendModbusFc16WriteMultipleRegisters(0x0100, registers);
+    return { acknowledged: true, hardwareTxId, registerCount };
   }
 }
 
@@ -1423,6 +1613,58 @@ export class AnprGateMatcher {
     this.blacklist.set(norm, record);
   }
 
+  /**
+   * Hydrates expected arrivals and in-house guest vehicle plates directly from PostgreSQL
+   * (`public.valet_vehicle_custody` joined with `public.reservation_stay_occupant`).
+   */
+  async syncFromPostgresAsync(
+    queryFn: (sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>,
+    tenantUuid: string,
+  ): Promise<{ loadedArrivals: number; loadedInHouse: number }> {
+    const res = await queryFn(
+      `SELECT v.license_plate AS plate,
+              COALESCE(rso.stay_id::text, v.valet_ticket_id::text) AS stay_id,
+              COALESCE(rso.occupant_status::text, 'IN_HOUSE') AS occupant_status,
+              COALESCE(pu.unit_number, 'UNASSIGNED') AS room_number
+         FROM public.valet_vehicle_custody v
+         LEFT JOIN public.reservation_stay_occupant rso
+                ON rso.reservation_id = v.reservation_id AND rso.tenant_id = v.tenant_id
+         LEFT JOIN public.physical_unit pu ON pu.unit_id = rso.unit_id
+        WHERE v.tenant_id = $1::uuid
+          AND v.license_plate IS NOT NULL`,
+      [tenantUuid],
+    );
+    let loadedArrivals = 0;
+    let loadedInHouse = 0;
+    for (const row of res.rows) {
+      const plate = String(row['plate'] ?? '').trim();
+      if (!plate) continue;
+      const status = String(row['occupant_status'] ?? '').toUpperCase();
+      const stayId = String(row['stay_id'] ?? '');
+      const roomNumber = String(row['room_number'] ?? 'UNASSIGNED');
+      if (status === 'DUE_IN' || status === 'CONFIRMED') {
+        this.registerExpectedArrival({
+          plate,
+          guestName: `Stay ${stayId}`,
+          stayId,
+          expectedDate: new Date().toISOString().slice(0, 10),
+          isVip: false,
+        });
+        loadedArrivals += 1;
+      } else {
+        this.registerInHouseGuest({
+          plate,
+          guestName: `Stay ${stayId}`,
+          stayId,
+          roomNumber,
+          isVip: false,
+        });
+        loadedInHouse += 1;
+      }
+    }
+    return { loadedArrivals, loadedInHouse };
+  }
+
   processPlateRead(rawPlate: string): AnprGateResult {
     const normalized = AnprGateMatcher.normalizePlate(rawPlate);
     const nowUtc = new Date().toISOString();
@@ -1598,6 +1840,10 @@ export interface EdgeLanHardwareDaemonOptions {
   patroniConfig?: PatroniClusterEndpoints | undefined;
   serviceAuthToken?: string | undefined;
   tls?: DaemonTlsOptions | undefined;
+  pgQueryFn?:
+    | ((sql: string, params?: readonly unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>)
+    | undefined;
+  pgTenantUuid?: string | undefined;
 }
 
 export interface EdgeLanHardwareDaemonHandle {
@@ -1652,9 +1898,9 @@ export async function startEdgeLanHardwareDaemon(
   const requestedTcpPort = normalizedOptions.tcpPrinterPort ?? 0;
 
   const tlsOptions = resolveDaemonTlsOptionsFromEnv(normalizedOptions.tls);
-  if (process.env['NODE_ENV'] === 'production' && !tlsOptions) {
+  if (!isInsecureDevBypassAllowed() && !tlsOptions) {
     throw new Error(
-      'DAEMON_MTLS_REQUIRED_IN_PRODUCTION: edge-lan-hardware-service requires mTLS TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) in production.',
+      'DAEMON_MTLS_REQUIRED: edge-lan-hardware-service requires mTLS TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) unless PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT=true in non-production.',
     );
   }
 
@@ -1685,6 +1931,14 @@ export async function startEdgeLanHardwareDaemon(
   });
   const anprMatcher = new AnprGateMatcher();
   const spooledJobs: SpooledEscPosJob[] = [];
+
+  // Hydrate ANPR allowlist from live PostgreSQL on daemon boot when pgQueryFn is wired
+  if (normalizedOptions.pgQueryFn && normalizedOptions.pgTenantUuid) {
+    await anprMatcher.syncFromPostgresAsync(
+      normalizedOptions.pgQueryFn,
+      normalizedOptions.pgTenantUuid,
+    );
+  }
 
   // 1. Start TCP :9100 Raw ESC/POS Printer Spool Server
   const tcpServer = net.createServer((socket) => {
@@ -1762,6 +2016,27 @@ export async function startEdgeLanHardwareDaemon(
 
     try {
       if (method === 'GET' && urlPath === '/healthz') {
+        const gmp3Reachable = await new Promise<boolean>((resolve) => {
+          if (normalizedOptions.gmp3Transport) {
+            resolve(true);
+            return;
+          }
+          const sock = net.createConnection({ host: gmp3Host, port: gmp3Port });
+          const timer = setTimeout(() => {
+            sock.destroy();
+            resolve(false);
+          }, 300);
+          sock.once('connect', () => {
+            clearTimeout(timer);
+            sock.destroy();
+            resolve(true);
+          });
+          sock.once('error', () => {
+            clearTimeout(timer);
+            sock.destroy();
+            resolve(false);
+          });
+        });
         res.writeHead(200);
         res.end(
           JSON.stringify({
@@ -1771,7 +2046,7 @@ export async function startEdgeLanHardwareDaemon(
             standbyNode: coordinator.getStandbyNode(),
             tcpPrinterPort: tcpPort,
             gmp3TcpPort: gmp3Port,
-            gmp3TlvReady: true,
+            gmp3TlvReady: gmp3Reachable,
             spooledJobCount: spooledJobs.length,
             mtlsEnabled: Boolean(tlsOptions),
           }),

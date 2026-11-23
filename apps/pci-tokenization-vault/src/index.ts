@@ -15,7 +15,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import type tls from 'node:tls';
-import { Money } from '@panoptesh/kernel';
+import { Money, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 import { PostgresPoolSqlDriver } from '@panoptesh/db';
 
 // ============================================================================
@@ -1191,48 +1191,13 @@ export async function startPciTokenizationVaultDaemon(
       }
 
       if (method === 'POST' && urlPath === '/api/pci/detokenize') {
-        if (!isPciServiceTokenAuthorized(req, serviceAuthToken)) {
-          res.writeHead(401);
-          res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED_PCI_SERVICE_TOKEN' }));
-          return;
-        }
-        const body = await readVaultJsonBody(req);
-        const token = typeof body.token === 'string' ? body.token : '';
-        const currentDateIso =
-          typeof body.currentDateIso === 'string' ? body.currentDateIso : undefined;
-        const merchantTransactionRef =
-          typeof body.merchantTransactionRef === 'string' ? body.merchantTransactionRef : undefined;
-
-        let amount: Money | undefined;
-        if (typeof body.amount === 'string') {
-          const curr =
-            typeof body.currency === 'string'
-              ? (body.currency as 'TRY' | 'EUR' | 'USD' | 'GBP')
-              : 'EUR';
-          amount = Money.from(body.amount, curr);
-        }
-
-        const detok = vault.detokenizeForAuthorizedCharge({
-          token,
-          amount,
-          currentDateIso,
-          merchantTransactionRef,
-        });
-
-        res.writeHead(200);
+        res.writeHead(410);
         res.end(
           JSON.stringify({
-            success: true,
-            token,
-            pan: detok.pan,
-            maskedPan: detok.record.maskedPan,
-            cardBrand: detok.cardBrand,
-            expiryMonth: detok.expiryMonth,
-            expiryYear: detok.expiryYear,
-            isVirtualCreditCard: detok.isVirtualCreditCard,
-            ...(detok.vccChargeResult
-              ? { vccChargeResult: formatVccChargeResult(detok.vccChargeResult) }
-              : {}),
+            ok: false,
+            error: 'PCI_DETOKENIZE_NETWORK_ENDPOINT_DISABLED',
+            message:
+              'Plaintext PAN detokenization over HTTP is prohibited by PCI-DSS scope isolation. Use /api/pci/authorize-and-charge instead.',
           }),
         );
         return;
@@ -1312,15 +1277,36 @@ export async function startPciTokenizationVaultDaemon(
     }
   };
 
-  const server: http.Server | https.Server = normalizedOptions.tls
+  const envTlsKeyPath = process.env['PANOPTESH_DAEMON_TLS_KEY_PATH']?.trim();
+  const envTlsCertPath = process.env['PANOPTESH_DAEMON_TLS_CERT_PATH']?.trim();
+  const envTlsCaPath = process.env['PANOPTESH_DAEMON_TLS_CA_PATH']?.trim();
+  const resolvedTls =
+    normalizedOptions.tls ??
+    (envTlsKeyPath && envTlsCertPath
+      ? {
+          key: fs.readFileSync(envTlsKeyPath),
+          cert: fs.readFileSync(envTlsCertPath),
+          ...(envTlsCaPath ? { ca: fs.readFileSync(envTlsCaPath) } : {}),
+          requestCert: Boolean(envTlsCaPath),
+          rejectUnauthorized: Boolean(envTlsCaPath),
+        }
+      : undefined);
+
+  if (!resolvedTls && !isInsecureDevBypassAllowed()) {
+    throw new Error(
+      'PCI_VAULT_MTLS_REQUIRED: pci-tokenization-vault requires TLS/mTLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) unless PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT=true in non-production.',
+    );
+  }
+
+  const server: http.Server | https.Server = resolvedTls
     ? https.createServer(
         {
-          key: normalizedOptions.tls.key,
-          cert: normalizedOptions.tls.cert,
-          ...(normalizedOptions.tls.ca ? { ca: normalizedOptions.tls.ca } : {}),
-          requestCert: normalizedOptions.tls.requestCert ?? Boolean(normalizedOptions.tls.ca),
+          key: resolvedTls.key,
+          cert: resolvedTls.cert,
+          ...(resolvedTls.ca ? { ca: resolvedTls.ca } : {}),
+          requestCert: resolvedTls.requestCert ?? Boolean(resolvedTls.ca),
           rejectUnauthorized:
-            normalizedOptions.tls.rejectUnauthorized ?? Boolean(normalizedOptions.tls.ca),
+            resolvedTls.rejectUnauthorized ?? Boolean(resolvedTls.ca),
         },
         requestListener,
       )
@@ -1333,7 +1319,7 @@ export async function startPciTokenizationVaultDaemon(
 
   const addr = server.address();
   const port = typeof addr === 'object' && addr !== null ? addr.port : requestedPort;
-  const scheme = normalizedOptions.tls ? 'https' : 'http';
+  const scheme = resolvedTls ? 'https' : 'http';
   const url = `${scheme}://${host}:${port}`;
 
   return {

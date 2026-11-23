@@ -549,15 +549,6 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     spanCols: number;
   }
 
-  const primary101ResId =
-    (rooms.find((r) => r.unitCode === '101') as any)?.liveReservationId ?? 'RES-NRV-ARRIVAL-01';
-  const primary102ResId =
-    (rooms.find((r) => r.unitCode === '102') as any)?.liveReservationId ?? 'RES-1002';
-  const primary201ResId =
-    (rooms.find((r) => r.unitCode === '201') as any)?.liveReservationId ?? 'RES-NRV-FIT-201';
-  const primary301ResId =
-    (rooms.find((r) => r.unitCode === '301') as any)?.liveReservationId ?? 'RES-NRV-DEVREMULK-301';
-
   const blokajTimelineRows: Array<{
     unitCode: string;
     unitType: string;
@@ -574,254 +565,10 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     startCol: number;
     spanCols: number;
     bookings: Array<TapeChartBookingSpan>;
-  }> = [
-    {
-      unitCode: '101',
-      unitType: 'Lock-Off Master 2+1',
-      buildingBlock: 'Block A1',
-      foStatus: rooms.find((r) => r.unitCode === '101')?.foStatus ?? 'VACANT',
-      hkCondition: rooms.find((r) => r.unitCode === '101')?.hkCondition ?? 'INSPECTED',
-      resId: primary101ResId,
-      guestName: 'Prof. Dr. İrem Çelik',
-      checkInDate: '2026-07-15',
-      checkOutDate: '2026-07-19',
-      statusClass: 'status-checked-in',
-      barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
-      metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-      startCol: 1,
-      spanCols: 4,
-      bookings: [
-        {
-          resId: 'RES-NRV-EARLY-101',
-          guestName: 'Amb. Selim Arslan',
-          checkInDate: '2026-07-14',
-          checkOutDate: '2026-07-15',
-          statusClass: 'status-checked-in',
-          barLabel: 'Amb. Selim Arslan · Early Stay (RES-NRV-EARLY-101)',
-          metaLabel: '2A · Early Stay · 4,850 TRY',
-          startCol: 0,
-          spanCols: 1,
-        },
-        {
-          resId: primary101ResId,
-          guestName: 'Prof. Dr. İrem Çelik',
-          checkInDate: '2026-07-15',
-          checkOutDate: '2026-07-19',
-          statusClass: 'status-checked-in',
-          barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
-          metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-          startCol: 1,
-          spanCols: 4,
-        },
-      ],
-    },
-    {
-      unitCode: '102',
-      unitType: 'Lock-Off Studio 1+0',
-      buildingBlock: 'Block A1',
-      foStatus: rooms.find((r) => r.unitCode === '102')?.foStatus ?? 'VACANT',
-      hkCondition: rooms.find((r) => r.unitCode === '102')?.hkCondition ?? 'INSPECTED',
-      resId: primary102ResId,
-      guestName: 'Dr. Selin Kaya',
-      checkInDate: '2026-07-16',
-      checkOutDate: '2026-07-20',
-      statusClass: 'status-confirmed',
-      barLabel: 'Dr. Selin Kaya · RES-1002',
-      metaLabel: '1A · Cure HB · 3,600 TRY',
-      startCol: 2,
-      spanCols: 4,
-      bookings: [
-        {
-          resId: primary102ResId,
-          guestName: 'Dr. Selin Kaya',
-          checkInDate: '2026-07-16',
-          checkOutDate: '2026-07-20',
-          statusClass: 'status-confirmed',
-          barLabel: 'Dr. Selin Kaya · RES-1002',
-          metaLabel: '1A · Cure HB · 3,600 TRY',
-          startCol: 2,
-          spanCols: 4,
-        },
-      ],
-    },
-    {
-      unitCode: '103',
-      unitType: 'Deluxe Thermal Suite 1+1',
-      buildingBlock: 'Block A1',
-      foStatus: rooms.find((r) => r.unitCode === '103')?.foStatus ?? 'OCCUPIED_STAYOVER',
-      hkCondition: rooms.find((r) => r.unitCode === '103')?.hkCondition ?? 'CLEAN',
-      resId: 'RES-NRV-ETS-B2B-01',
-      guestName: 'TUI Allure Group',
-      checkInDate: '2026-07-14',
-      checkOutDate: '2026-07-19',
-      statusClass: 'status-checked-in',
-      barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
-      metaLabel: '2A · Allotment FB+ · Paid',
-      startCol: 0,
-      spanCols: 5,
-      bookings: [
-        {
-          resId: 'RES-NRV-ETS-B2B-01',
-          guestName: 'TUI Allure Group',
-          checkInDate: '2026-07-14',
-          checkOutDate: '2026-07-19',
-          statusClass: 'status-checked-in',
-          barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
-          metaLabel: '2A · Allotment FB+ · Paid',
-          startCol: 0,
-          spanCols: 5,
-        },
-      ],
-    },
-    {
-      unitCode: '201',
-      unitType: 'Lock-Off Master 2+1',
-      buildingBlock: 'Block A2',
-      foStatus: rooms.find((r) => r.unitCode === '201')?.foStatus ?? 'OCCUPIED_STAYOVER',
-      hkCondition: rooms.find((r) => r.unitCode === '201')?.hkCondition ?? 'CLEAN',
-      resId: primary201ResId,
-      guestName: 'Amb. Kerem Soylu VIP',
-      checkInDate: '2026-07-14',
-      checkOutDate: '2026-07-20',
-      statusClass: 'status-checked-in',
-      barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
-      metaLabel: 'VIP · 2A 1C · Paid',
-      startCol: 0,
-      spanCols: 6,
-      bookings: [
-        {
-          resId: primary201ResId,
-          guestName: 'Amb. Kerem Soylu VIP',
-          checkInDate: '2026-07-14',
-          checkOutDate: '2026-07-20',
-          statusClass: 'status-checked-in',
-          barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
-          metaLabel: 'VIP · 2A 1C · Paid',
-          startCol: 0,
-          spanCols: 6,
-        },
-      ],
-    },
-    {
-      unitCode: '202',
-      unitType: 'Lock-Off Studio 1+0',
-      buildingBlock: 'Block A2',
-      foStatus: rooms.find((r) => r.unitCode === '202')?.foStatus ?? 'VACANT',
-      hkCondition: rooms.find((r) => r.unitCode === '202')?.hkCondition ?? 'INSPECTED',
-      resId: 'DAG-LOCK-201-202',
-      guestName: 'Locked by Parent 201 (DAG Coupled)',
-      checkInDate: '2026-07-14',
-      checkOutDate: '2026-07-20',
-      statusClass: 'status-checked-in',
-      barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
-      metaLabel: 'DAG Coupled · Auto-Blocked',
-      startCol: 0,
-      spanCols: 6,
-      bookings: [
-        {
-          resId: 'DAG-LOCK-201-202',
-          guestName: 'Locked by Parent 201 (DAG Coupled)',
-          checkInDate: '2026-07-14',
-          checkOutDate: '2026-07-20',
-          statusClass: 'status-checked-in',
-          barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
-          metaLabel: 'DAG Coupled · Auto-Blocked',
-          startCol: 0,
-          spanCols: 6,
-        },
-      ],
-    },
-    {
-      unitCode: '301',
-      unitType: 'Family Suite 3+1',
-      buildingBlock: 'Block B1',
-      foStatus: rooms.find((r) => r.unitCode === '301')?.foStatus ?? 'VACANT',
-      hkCondition: rooms.find((r) => r.unitCode === '301')?.hkCondition ?? 'OUT_OF_ORDER',
-      resId: primary301ResId,
-      guestName: 'Tapu Owner P28 · Aydin Family',
-      checkInDate: '2026-07-15',
-      checkOutDate: '2026-07-22',
-      statusClass: 'status-confirmed',
-      barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
-      metaLabel: 'Owner Period P28 · Dues Paid',
-      startCol: 1,
-      spanCols: 7,
-      bookings: [
-        {
-          resId: primary301ResId,
-          guestName: 'Tapu Owner P28 · Aydin Family',
-          checkInDate: '2026-07-15',
-          checkOutDate: '2026-07-22',
-          statusClass: 'status-confirmed',
-          barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
-          metaLabel: 'Owner Period P28 · Dues Paid',
-          startCol: 1,
-          spanCols: 7,
-        },
-      ],
-    },
-    {
-      unitCode: '302',
-      unitType: 'Deeded Devremülk Residence 2+1',
-      buildingBlock: 'Block B1',
-      foStatus: 'OCCUPIED_STAYOVER',
-      hkCondition: 'CLEAN',
-      resId: 'RES-DEVREMULK-302',
-      guestName: 'Tapu Owner P28 · Demirtaş Family',
-      checkInDate: '2026-07-14',
-      checkOutDate: '2026-07-21',
-      statusClass: 'status-checked-in',
-      barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
-      metaLabel: 'Owner Period P28 · In-House',
-      startCol: 0,
-      spanCols: 7,
-      bookings: [
-        {
-          resId: 'RES-DEVREMULK-302',
-          guestName: 'Tapu Owner P28 · Demirtaş Family',
-          checkInDate: '2026-07-14',
-          checkOutDate: '2026-07-21',
-          statusClass: 'status-checked-in',
-          barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
-          metaLabel: 'Owner Period P28 · In-House',
-          startCol: 0,
-          spanCols: 7,
-        },
-      ],
-    },
-    {
-      unitCode: '401',
-      unitType: 'Presidential Thermal Penthouse 4+1',
-      buildingBlock: 'Thermal Villas',
-      foStatus: 'DUE_IN',
-      hkCondition: 'INSPECTED',
-      resId: 'RES-VIP-401',
-      guestName: 'Dr. Selin Kaya VIP',
-      checkInDate: '2026-07-16',
-      checkOutDate: '2026-07-21',
-      statusClass: 'status-confirmed',
-      barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
-      metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
-      startCol: 2,
-      spanCols: 5,
-      bookings: [
-        {
-          resId: 'RES-VIP-401',
-          guestName: 'Dr. Selin Kaya VIP',
-          checkInDate: '2026-07-16',
-          checkOutDate: '2026-07-21',
-          statusClass: 'status-confirmed',
-          barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
-          metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
-          startCol: 2,
-          spanCols: 5,
-        },
-      ],
-    },
-  ];
+  }> = [];
 
-  // Append any additional live rooms into blokajTimelineRows
-  const seenTimelineUnits = new Set(blokajTimelineRows.map((r) => r.unitCode));
+  // Hydrate blokajTimelineRows strictly from live rooms / PostgreSQL state
+  const seenTimelineUnits = new Set<string>();
   for (const r of rooms) {
     if (!seenTimelineUnits.has(r.unitCode)) {
       seenTimelineUnits.add(r.unitCode);
@@ -3197,7 +2944,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           : s,
       );
 
-  // Build Live In-House Stays Nightly Room & Package Posting Preview rows
+  // Build Live In-House Stays Nightly Room & Package Posting Preview rows strictly from live state
   const inHouseNightlyPreviewRows: Array<{
     stayKey: string;
     roomCode: string;
@@ -3207,48 +2954,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     konaklama2PctTry: string;
     kdv10PctTry: string;
     targetFolioWindow: string;
-  }> = [
-    {
-      stayKey: 'STAY-101',
-      roomCode: '101',
-      guestName: 'Prof. Dr. İrem Çelik',
-      packageCode: 'THERMAL_FB_PLUS',
-      matrahTry: '4,330.36 TRY',
-      konaklama2PctTry: '86.61 TRY',
-      kdv10PctTry: '433.03 TRY',
-      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
-    },
-    {
-      stayKey: 'STAY-102',
-      roomCode: '102',
-      guestName: 'Mert Yilmaz',
-      packageCode: 'THERMAL_FB_PLUS',
-      matrahTry: '8,571.43 TRY',
-      konaklama2PctTry: '171.43 TRY',
-      kdv10PctTry: '857.14 TRY',
-      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
-    },
-    {
-      stayKey: 'STAY-103',
-      roomCode: '103',
-      guestName: 'TUI Allure Group',
-      packageCode: 'THERMAL_FB_PLUS',
-      matrahTry: '4,017.86 TRY',
-      konaklama2PctTry: '80.36 TRY',
-      kdv10PctTry: '401.78 TRY',
-      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
-    },
-    {
-      stayKey: 'STAY-201',
-      roomCode: '201',
-      guestName: 'Amb. Kerem Soylu VIP',
-      packageCode: 'THERMAL_FB_PLUS',
-      matrahTry: '9,821.43 TRY',
-      konaklama2PctTry: '196.43 TRY',
-      kdv10PctTry: '982.14 TRY',
-      targetFolioWindow: 'Window 1 (VKN_HOTEL_OPCO_01)',
-    },
-  ];
+  }> = [];
 
   const upsertPreviewStay = (s: Record<string, unknown>, idx: number) => {
     const stayKey = String(s['stayId'] ?? s['reservationId'] ?? s['id'] ?? `STAY-LIVE-${idx + 1}`);
@@ -3352,15 +3058,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           rateTry: String(n?.['rateTry'] ?? '6200.00'),
           status: String(n?.['status'] ?? 'PENDING_ARRIVAL'),
         }))
-      : [
-          {
-            reservationId: 'RES-NRV-NOSHOW-01',
-            guestName: 'Selim & Derya Aksoy (FIT Late Arrival)',
-            unitNumber: '108',
-            rateTry: '6200.00',
-            status: 'PENDING_ARRIVAL',
-          },
-        ];
+      : [];
 
   const rawDueOuts =
     liveStateObj['nightAuditDueOuts'] ??
@@ -3523,6 +3221,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
           <button
             type="button"
             data-testid="run-night-audit-btn"
+            data-action-type="EXECUTE_EOD_ROLLOVER"
             className="btn btn-primary run-audit-btn"
             disabled={isRunning}
             onClick={props.onRunNightAudit}

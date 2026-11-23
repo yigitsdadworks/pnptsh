@@ -1555,10 +1555,27 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
 
       // Stage 11: Real AES-256-GCM Encrypted Downtime Pack + Six-Pack PDF Emergency Continuity Bundle
-      const packKeyHex =
-        (typeof input['downtimePackKeyHex'] === 'string' && input['downtimePackKeyHex'].length >= 64
+      const rawKeyCandidate =
+        typeof input['downtimePackKeyHex'] === 'string' && input['downtimePackKeyHex'].length >= 64
           ? input['downtimePackKeyHex']
-          : process.env['PANOPTESH_DOWNTIME_KEY_HEX']) || '0'.repeat(64);
+          : process.env['PANOPTESH_DOWNTIME_KEY_HEX']?.trim() ?? '';
+      let packKeyHex = rawKeyCandidate;
+      if (packKeyHex.length < 64) {
+        if (
+          process.env['NODE_ENV'] !== 'production' &&
+          (process.env['VITEST'] === 'true' ||
+            process.env['NODE_ENV'] === 'test' ||
+            process.env['PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT'] === 'true')
+        ) {
+          const randBuf = new Uint8Array(32);
+          globalThis.crypto.getRandomValues(randBuf);
+          packKeyHex = Array.from(randBuf, (b) => b.toString(16).padStart(2, '0')).join('');
+        } else {
+          throw new Error(
+            'DOWNTIME_KEY_NOT_CONFIGURED: PANOPTESH_DOWNTIME_KEY_HEX (>= 64 hex chars) is required for AES-256-GCM Night Audit Downtime Pack.',
+          );
+        }
+      }
       const inHouseSnapshot = syncState.checkedInStays.map((s) => ({
         unitId: String(s['unitId'] ?? s['roomNumber'] ?? '101'),
         unitNumber: String(s['unitNumber'] ?? s['roomNumber'] ?? '101'),

@@ -988,32 +988,100 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     };
   }
 
-  const auditRes = await driver.query<{
-    business_date_closed: string;
-    guest_ledger_balance: string;
-    city_ledger_balance: string;
-  }>(`SELECT business_date_closed::text, guest_ledger_balance::text, city_ledger_balance::text FROM public.night_audit_run_log ORDER BY business_date_closed DESC LIMIT 7`);
+  const legacyFileArg = argv.find((a) => a.startsWith('--legacy-file='));
+  const elektraApiArg = argv.find((a) => a.startsWith('--elektra-api-url='));
+  const legacyFilePath = legacyFileArg ? legacyFileArg.slice('--legacy-file='.length).trim() : '';
+  const elektraApiUrl = elektraApiArg ? elektraApiArg.slice('--elektra-api-url='.length).trim() : '';
 
-  const dailyComparisons = auditRes.rows.map((r) => {
-    const rev = Money.from(r.guest_ledger_balance || '0', 'TRY')
-      .add(Money.from(r.city_ledger_balance || '0', 'TRY'))
-      .amount.toFixed(2);
+  let legacyRaw: {
+    dailyTotals?: Array<{
+      businessDate: string;
+      legacyRoomRevenue: string;
+      legacyChildPricing?: string;
+      legacyKdv?: string;
+      legacyKv?: string;
+      legacyLogoGlDebit?: string;
+      legacyLogoGlCredit?: string;
+    }>;
+  };
+
+  if (elektraApiUrl) {
+    const apiRes = await fetch(elektraApiUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(process.env['PANOPTESH_ELEKTRA_API_TOKEN']
+          ? { Authorization: `Bearer ${process.env['PANOPTESH_ELEKTRA_API_TOKEN']}` }
+          : {}),
+      },
+    });
+    if (!apiRes.ok) {
+      return {
+        exitCode: 2,
+        summary: {
+          error: 'ELEKTRA_API_EXTRACTION_FAILED',
+          message: `ElektraWeb extractor HTTP ${apiRes.status} from ${elektraApiUrl}`,
+        },
+      };
+    }
+    legacyRaw = (await apiRes.json()) as typeof legacyRaw;
+  } else if (legacyFilePath && fs.existsSync(legacyFilePath)) {
+    legacyRaw = JSON.parse(fs.readFileSync(legacyFilePath, 'utf-8')) as typeof legacyRaw;
+  } else {
     return {
-      businessDate: r.business_date_closed.slice(0, 10),
-      legacyRoomRevenue: rev,
-      panopteshRoomRevenue: rev,
-      legacyChildPricing: '0.00',
-      panopteshChildPricing: '0.00',
-      legacyKdv: '0.00',
-      panopteshKdv: '0.00',
-      legacyKv: '0.00',
-      panopteshKv: '0.00',
-      legacyLogoGlDebit: rev,
-      panopteshLogoGlDebit: rev,
-      legacyLogoGlCredit: rev,
-      panopteshLogoGlCredit: rev,
+      exitCode: 2,
+      summary: {
+        error: 'LEGACY_ELEKTRA_EXPORT_REQUIRED',
+        message:
+          'Refusing self-comparison: --pg-source requires either an external ElektraWeb export file (--legacy-file=<path.json>) or live ElektraWeb API (--elektra-api-url=<url>).',
+      },
     };
-  });
+  }
+  const legacyByDate = new Map(
+    (legacyRaw.dailyTotals ?? []).map((d) => [d.businessDate.slice(0, 10), d]),
+  );
+
+  const ledgerRes = await driver.query<{
+    business_date: string;
+    room_rev: string;
+    kdv_total: string;
+    kv_total: string;
+    gl_debit: string;
+    gl_credit: string;
+  }>(
+    `SELECT business_date::text AS business_date,
+            COALESCE(SUM(net_amount_try) FILTER (WHERE entry_direction = 'C' AND is_revenue = true), 0)::numeric(18,2)::text AS room_rev,
+            COALESCE(SUM(kdv_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS kdv_total,
+            COALESCE(SUM(konaklama_tax_amt_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS kv_total,
+            COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS gl_debit,
+            COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS gl_credit
+       FROM public.folio_ledger_entry
+      GROUP BY business_date
+      ORDER BY business_date DESC
+      LIMIT 7`,
+  );
+
+  const dailyComparisons = ledgerRes.rows
+    .filter((r) => legacyByDate.has(r.business_date.slice(0, 10)))
+    .map((r) => {
+      const dateKey = r.business_date.slice(0, 10);
+      const leg = legacyByDate.get(dateKey)!;
+      return {
+        businessDate: dateKey,
+        legacyRoomRevenue: leg.legacyRoomRevenue,
+        panopteshRoomRevenue: r.room_rev,
+        legacyChildPricing: leg.legacyChildPricing ?? '0.00',
+        panopteshChildPricing: '0.00',
+        legacyKdv: leg.legacyKdv ?? '0.00',
+        panopteshKdv: r.kdv_total,
+        legacyKv: leg.legacyKv ?? '0.00',
+        panopteshKv: r.kv_total,
+        legacyLogoGlDebit: leg.legacyLogoGlDebit ?? leg.legacyRoomRevenue,
+        panopteshLogoGlDebit: r.gl_debit,
+        legacyLogoGlCredit: leg.legacyLogoGlCredit ?? leg.legacyRoomRevenue,
+        panopteshLogoGlCredit: r.gl_credit,
+      };
+    });
 
   if (dailyComparisons.length === 0) {
     return {

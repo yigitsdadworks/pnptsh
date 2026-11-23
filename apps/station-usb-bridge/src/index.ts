@@ -14,7 +14,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type tls from 'node:tls';
-import { Money, Decimal } from '@panoptesh/kernel';
+import { Money, Decimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 
 // ============================================================================
 // 0. Errors, Keys & Auth Helpers
@@ -165,7 +165,7 @@ export class StationSessionBinder {
   }
 
   static hashPin(salt: string, pin: string): string {
-    return crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+    return crypto.pbkdf2Sync(pin, salt, 10_000, 32, 'sha256').toString('hex');
   }
 
   registerStaff(staff: {
@@ -176,7 +176,7 @@ export class StationSessionBinder {
     pin: string;
     allowedDepartmentCodes: string[];
   }): void {
-    const salt = crypto.randomBytes(8).toString('hex');
+    const salt = crypto.randomBytes(16).toString('hex');
     const pinHash = StationSessionBinder.hashPin(salt, staff.pin);
     this.staffRegistry.set(staff.badgeUid, {
       employeeId: staff.employeeId,
@@ -193,9 +193,21 @@ export class StationSessionBinder {
     return this.currentState;
   }
 
+  private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
+
   async authenticateFastSwitch(badgeUid: string, pin: string): Promise<FastSwitchResult> {
     const start = Date.now();
     const nowUtc = new Date().toISOString();
+    const lockState = this.failedPinAttempts.get(badgeUid);
+    if (lockState && lockState.lockedUntilMs > Date.now()) {
+      return {
+        success: false,
+        stationId: this.stationId,
+        durationMs: Date.now() - start,
+        reason: 'BADGE_PIN_LOCKED_OUT',
+        timestampUtc: nowUtc,
+      };
+    }
 
     const staff = this.staffRegistry.get(badgeUid);
     if (!staff) {
@@ -208,16 +220,26 @@ export class StationSessionBinder {
       };
     }
 
-    const testHash = StationSessionBinder.hashPin(staff.pinSalt, pin);
-    if (testHash !== staff.pinHash) {
+    const testHashBuf = Buffer.from(StationSessionBinder.hashPin(staff.pinSalt, pin), 'hex');
+    const storedHashBuf = Buffer.from(staff.pinHash, 'hex');
+    if (
+      testHashBuf.length !== storedHashBuf.length ||
+      !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
+    ) {
+      const nextCount = (lockState?.count ?? 0) + 1;
+      this.failedPinAttempts.set(badgeUid, {
+        count: nextCount,
+        lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+      });
       return {
         success: false,
         stationId: this.stationId,
         durationMs: Date.now() - start,
-        reason: 'INVALID_PIN',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
         timestampUtc: nowUtc,
       };
     }
+    this.failedPinAttempts.delete(badgeUid);
 
     const durationMs = Date.now() - start;
     if (durationMs > 200) {
@@ -1001,9 +1023,9 @@ export async function startStationUsbBridgeDaemon(
   const requestedPort = normalizedOptions.port ?? 0;
 
   const tlsOptions = resolveUsbBridgeTlsOptionsFromEnv(normalizedOptions.tls);
-  if (process.env['NODE_ENV'] === 'production' && !tlsOptions) {
+  if (!isInsecureDevBypassAllowed() && !tlsOptions) {
     throw new Error(
-      'DAEMON_MTLS_REQUIRED_IN_PRODUCTION: station-usb-bridge requires mTLS / wss:// TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) in production.',
+      'DAEMON_MTLS_REQUIRED: station-usb-bridge requires mTLS / wss:// TLS certificates (PANOPTESH_DAEMON_TLS_KEY_PATH / CERT_PATH / CA_PATH) unless PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT=true in non-production.',
     );
   }
 
@@ -1048,6 +1070,7 @@ export async function startStationUsbBridgeDaemon(
 
     try {
       if (method === 'GET' && urlPath === '/healthz') {
+        const readerAttached = Boolean(normalizedOptions.cardReaderTransport) || Boolean(process.env['PANOPTESH_PCSC_READER_HOST']?.trim());
         res.writeHead(200);
         res.end(
           JSON.stringify({
@@ -1055,11 +1078,47 @@ export async function startStationUsbBridgeDaemon(
             stationId: sessionBinder.stationId,
             encoderPort: kaleEncoder.getEncoderPort(),
             sessionState: sessionBinder.getCurrentState(),
-            desfireApduReady: true,
+            desfireApduReady: readerAttached,
             apduStepCount: 5,
             mtlsEnabled: Boolean(tlsOptions),
           }),
         );
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/usb/badge-switch') {
+        const body = await readStationJsonBody(req);
+        const badgeUid = typeof body.badgeUid === 'string' ? body.badgeUid : '';
+        const pin = typeof body.pin === 'string' ? body.pin : '';
+        const switchRes = await sessionBinder.authenticateFastSwitch(badgeUid, pin);
+        res.writeHead(switchRes.success ? 200 : 401);
+        res.end(JSON.stringify(switchRes));
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/api/usb/wristband-provision') {
+        const body = await readStationJsonBody(req);
+        const wristbandUid = typeof body.wristbandUid === 'string' ? body.wristbandUid : '';
+        const stayId = typeof body.stayId === 'string' ? body.stayId : '';
+        const pocketCapTry = typeof body.pocketCapTry === 'string' ? body.pocketCapTry : '250.00';
+        const expiresAtIso =
+          typeof body.expiresAtIso === 'string'
+            ? body.expiresAtIso
+            : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        if (!wristbandUid || !stayId) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ ok: false, error: 'WRISTBAND_UID_AND_STAY_ID_REQUIRED' }));
+          return;
+        }
+        const provisioner = new MifareWristbandProvisioner();
+        const signedEscrow = provisioner.signOfflineEscrow(
+          wristbandUid,
+          stayId,
+          Money.from(pocketCapTry, 'TRY'),
+          expiresAtIso,
+        );
+        res.writeHead(200);
+        res.end(JSON.stringify({ ok: true, signedEscrow }));
         return;
       }
 

@@ -630,26 +630,28 @@ export class PanopteshPlaneService {
       };
     }
 
-    // Dominance rule: sorted descending
-    const sortedShares = [...input.peerVolumeShares].sort((a, b) => b - a);
-    const top1 = sortedShares[0] ?? 0;
-    const top2 = (sortedShares[0] ?? 0) + (sortedShares[1] ?? 0);
+    // Dominance rule: sorted descending using exact Decimal precision (unified 35% top-1 / 75% top-2 caps)
+    const sortedShares = [...input.peerVolumeShares]
+      .map((s) => toDecimal(s))
+      .sort((a, b) => b.comparedTo(a));
+    const top1 = sortedShares[0] ?? new Decimal('0');
+    const top2 = top1.plus(sortedShares[1] ?? new Decimal('0'));
 
-    if (top1 > 0.50) {
+    if (top1.greaterThan(new Decimal('0.35'))) {
       return {
         status: 'SUPPRESSED',
         permitted: false,
         reasonKey: 'metric.empty.cohort_dominance_suppressed',
-        message: `Cohort benchmark suppressed: single peer contributes ${(top1 * 100).toFixed(1)}% (> 50% dominance cap).`,
+        message: `Cohort benchmark suppressed: single peer contributes ${top1.times(100).toFixed(1)}% (> 35% dominance cap).`,
       };
     }
 
-    if (top2 > 0.75) {
+    if (top2.greaterThan(new Decimal('0.75'))) {
       return {
         status: 'SUPPRESSED',
         permitted: false,
         reasonKey: 'metric.empty.cohort_dominance_suppressed',
-        message: `Cohort benchmark suppressed: top 2 peers contribute ${(top2 * 100).toFixed(1)}% (> 75% dominance cap).`,
+        message: `Cohort benchmark suppressed: top 2 peers contribute ${top2.times(100).toFixed(1)}% (> 75% dominance cap).`,
       };
     }
 

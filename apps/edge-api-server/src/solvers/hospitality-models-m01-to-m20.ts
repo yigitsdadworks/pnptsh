@@ -4,7 +4,7 @@
 // =============================================================================
 
 import { createHash } from 'node:crypto';
-import { Money } from '@panoptesh/kernel';
+import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 import { getDefaultStatefulResortDb } from '../state/stateful-resort-database.js';
 import { getTenantRouterState } from '../state/router-state-synchronizer.js';
@@ -359,7 +359,7 @@ export function solveM02DynamicBarElasticityHurdle(input?: Partial<M02BarElastic
     Money.from('5000.00', 'TRY'),
   ];
 
-  const baseKurus = Number(basePrice.toKurus());
+  const baseAmountDec = basePrice.amount;
   const evaluations: Array<{
     rateTry: Money;
     expectedDemand: number;
@@ -371,10 +371,13 @@ export function solveM02DynamicBarElasticityHurdle(input?: Partial<M02BarElastic
   let bestDemand = 0;
 
   for (const tier of tiers) {
-    const tierKurus = Number(tier.toKurus());
-    const priceDeltaRatio = (tierKurus - baseKurus) / (baseKurus || 1);
-    const rawDemand = baseDemand * Math.exp(-epsilon * priceDeltaRatio);
-    const sold = Math.max(0, Math.min(capacity, Math.round(rawDemand)));
+    const priceDeltaRatioDec = baseAmountDec.isZero()
+      ? new Decimal('0')
+      : tier.amount.minus(baseAmountDec).dividedBy(baseAmountDec);
+    const rawDemand = toDecimal(baseDemand)
+      .times(Decimal.exp(toDecimal(-epsilon).times(priceDeltaRatioDec)))
+      .toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN);
+    const sold = Math.max(0, Math.min(capacity, parseInt(rawDemand.toFixed(0), 10)));
     const revenue = tier.multiply(sold);
     const revKurus = revenue.toKurus();
 
@@ -461,9 +464,10 @@ export function solveM03OverbookingBinomialRisk(input?: Partial<M03OverbookingBi
       }
     }
 
-    const roomRevKurus = Number(roomRate.toKurus()) * expOccupied;
-    const walkCostKurus = Number(walkCost.toKurus()) * expWalks;
-    const netKurus = roomRevKurus - walkCostKurus;
+    const roomRevDec = roomRate.amount.times(toDecimal(expOccupied));
+    const walkCostDec = walkCost.amount.times(toDecimal(expWalks));
+    const netDec = roomRevDec.minus(walkCostDec);
+    const netKurus = Number(netDec.times(100).toDecimalPlaces(0, Decimal.ROUND_HALF_EVEN).toFixed(0));
 
     if (netKurus > bestNetKurus) {
       bestNetKurus = netKurus;
@@ -473,8 +477,8 @@ export function solveM03OverbookingBinomialRisk(input?: Partial<M03OverbookingBi
     }
   }
 
-  const expWalkCostTry = walkCost.multiply(Math.round(bestWalks * 100) / 100);
-  const netContributionTry = Money.fromKurus(BigInt(Math.round(bestNetKurus)), roomRate.currency);
+  const expWalkCostTry = walkCost.multiply(toDecimal(bestWalks).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
+  const netContributionTry = Money.fromKurus(BigInt(Math.trunc(bestNetKurus)), roomRate.currency);
 
   return {
     optimalOverbookingRooms: bestB,
@@ -514,19 +518,22 @@ export function solveM04LockOffSplitYieldEvaluator(input?: Partial<M04LockOffSpl
   ];
   const turnoverCost = input?.additionalSplitTurnoverCostTry ?? Money.from('400.00', 'TRY');
 
-  const intactKurus = BigInt(Math.round(Number(parentRate.toKurus()) * parentProb));
-  let splitKurus = 0n;
+  const intactRev = parentRate.multiply(toDecimal(parentProb));
+  let splitGrossRev = Money.zero(parentRate.currency);
   for (const c of childUnits) {
-    splitKurus += BigInt(Math.round(Number(c.rateTry.toKurus()) * c.bookingProbability));
+    splitGrossRev = splitGrossRev.add(c.rateTry.multiply(toDecimal(c.bookingProbability)));
   }
-  splitKurus = splitKurus > turnoverCost.toKurus() ? splitKurus - turnoverCost.toKurus() : 0n;
+  const splitKurus =
+    splitGrossRev.toKurus() > turnoverCost.toKurus()
+      ? splitGrossRev.toKurus() - turnoverCost.toKurus()
+      : 0n;
+  const intactKurus = intactRev.toKurus();
 
-  const intactRev = Money.fromKurus(intactKurus, parentRate.currency);
   const splitRev = Money.fromKurus(splitKurus, parentRate.currency);
   const delta = splitRev.subtract(intactRev);
   const rec = splitKurus > intactKurus ? 'SPLIT_INTO_CHILDREN' : 'KEEP_INTACT_PARENT';
-  const liftPct = intactKurus > 0n
-    ? Math.round((Number(splitKurus - intactKurus) / Number(intactKurus)) * 10000) / 100
+  const liftPct = intactRev.amount.isPositive()
+    ? parseFloat(splitRev.amount.minus(intactRev.amount).dividedBy(intactRev.amount).times(100).toFixed(2))
     : 0;
 
   return {
@@ -710,9 +717,10 @@ export function solveM07ButcheryCarcassYieldOptimizer(input?: Partial<M07Butcher
     const alaCarteKg = Math.min(cutKg, c.alaCarteDemandCapKg);
     const buffetKg = Math.max(0, cutKg - alaCarteKg);
 
-    const alaCarteKurus = BigInt(Math.round(Number(c.alaCartePricePerKgTry.toKurus()) * alaCarteKg));
-    const buffetKurus = BigInt(Math.round(Number(c.buffetTransferPricePerKgTry.toKurus()) * buffetKg));
-    const cutKurus = alaCarteKurus + buffetKurus;
+    const alaCarteMoney = c.alaCartePricePerKgTry.multiply(toDecimal(alaCarteKg));
+    const buffetMoney = c.buffetTransferPricePerKgTry.multiply(toDecimal(buffetKg));
+    const cutMoney = alaCarteMoney.add(buffetMoney);
+    const cutKurus = cutMoney.toKurus();
 
     totalAlaCarte += alaCarteKg;
     totalBuffet += buffetKg;
@@ -1249,8 +1257,8 @@ export function solveM16EpdkPeakTariffLoadShiftingScheduler(input?: Partial<M16E
   for (const load of loads) {
     let loadBaselineKurus = 0n;
     for (let h = 0; h < load.durationHours; h++) {
-      const rate = getRateForHour(load.plannedHour + h);
-      loadBaselineKurus += BigInt(Math.round(rate * 100 * load.powerKW));
+      const rateDec = toDecimal(getRateForHour(load.plannedHour + h));
+      loadBaselineKurus += Money.from(rateDec.times(toDecimal(load.powerKW)).toFixed(2), 'TRY').toKurus();
     }
     baselineTotalKurus += loadBaselineKurus;
 
@@ -1258,8 +1266,8 @@ export function solveM16EpdkPeakTariffLoadShiftingScheduler(input?: Partial<M16E
     const targetHour = isPeak ? 23 : load.plannedHour;
     let loadOptKurus = 0n;
     for (let h = 0; h < load.durationHours; h++) {
-      const rate = getRateForHour(targetHour + h);
-      loadOptKurus += BigInt(Math.round(rate * 100 * load.powerKW));
+      const rateDec = toDecimal(getRateForHour(targetHour + h));
+      loadOptKurus += Money.from(rateDec.times(toDecimal(load.powerKW)).toFixed(2), 'TRY').toKurus();
     }
     optTotalKurus += loadOptKurus;
 
@@ -1539,36 +1547,10 @@ export function computeHawkesIntensity(
 }
 
 export function solveM20HawkesBgeM3RootCauseClusterer(input?: Partial<M20HawkesClustererInput>): M20HawkesClustererOutput {
-  const tickets = input?.tickets ?? [
-    {
-      ticketId: 'TCK-101',
-      blockId: 'BLOCK-B2',
-      riserId: 'RISER-B2-NORTH',
-      faultCategory: 'PLUMBING_RISER_LEAK',
-      faultDescription: 'Riser joint vibration and micro-leakage',
-      localEmbedding: [0.012, 0.45, -0.88],
-      timestamp: 10.0,
-    },
-    {
-      ticketId: 'TCK-102',
-      blockId: 'BLOCK-B2',
-      riserId: 'RISER-B2-NORTH',
-      faultCategory: 'PLUMBING_RISER_LEAK',
-      faultDescription: 'Water hammer sound on upper floor connection',
-      localEmbedding: [0.015, 0.44, -0.87],
-      timestamp: 11.5,
-    },
-    {
-      ticketId: 'TCK-103',
-      blockId: 'BLOCK-A1',
-      riserId: 'RISER-A1-EAST',
-      faultCategory: 'LIGHTING_FAIL',
-      faultDescription: 'Corridor bulb replacement',
-      timestamp: 12.0,
-    },
-  ];
+  // Pure deterministic Hawkes + cosine-similarity clusterer over caller-supplied tickets/embeddings (no hardcoded toy vectors)
+  const tickets = input?.tickets ?? [];
 
-  const historyTimes = input?.historyTimestamps ?? [1.0, 3.5, 6.0, 8.2, 9.5];
+  const historyTimes = input?.historyTimestamps ?? [];
   const simThreshold = input?.similarityThreshold ?? 0.85;
   const mu = input?.hawkesMu ?? 0.1;
   const alpha = input?.hawkesAlpha ?? 0.8;

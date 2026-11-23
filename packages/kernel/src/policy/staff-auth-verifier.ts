@@ -587,8 +587,8 @@ export function buildActorContextFromSessionPayload(
       : [];
   const allowedBlockIds = Array.isArray(payload['allowedBlockIds'])
     ? (payload['allowedBlockIds'] as unknown[]).map((b) => String(b))
-    : sgkVerified
-      ? ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3']
+    : directoryMember && Array.isArray((directoryMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds)
+      ? [...((directoryMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds ?? [])]
       : [];
   const singleActorLimitTry = directoryMember
     ? parseFloat(directoryMember.maxApprovalLimitTry)
@@ -609,11 +609,36 @@ export function buildActorContextFromSessionPayload(
   };
 }
 
+/**
+ * Fail-closed transport / cryptographic dev-bypass gate.
+ * Returns true ONLY under Vitest/test execution or when explicitly opted in via
+ * `PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT=true` outside production.
+ * Never bypasses security merely because `NODE_ENV` is unset or `staging`/`development`.
+ */
+export function isInsecureDevBypassAllowed(): boolean {
+  const isProd = process.env['NODE_ENV'] === 'production';
+  if (isProd) {
+    return false;
+  }
+  return (
+    process.env['VITEST'] === 'true' ||
+    process.env['NODE_ENV'] === 'test' ||
+    process.env['PANOPTESH_ALLOW_INSECURE_DEV_TRANSPORT'] === 'true'
+  );
+}
+
+/**
+ * Strictly same-privilege-tier syntactic role aliases.
+ * NEVER mixes subordinate roles (agents, cashiers, waiters, admins) with
+ * supervisors, shift leaders, captains, or directors.
+ */
 const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
   new Set([
     'FRONT_DESK_CASHIER',
     'D05_FRONT_DESK_CASHIER',
     'D05_FRONT_OFFICE_CASHIER',
+  ]),
+  new Set([
     'FRONT_DESK_AGENT',
     'D05_FRONT_DESK_AGENT',
     'D04_FRONT_DESK_AGENT',
@@ -623,12 +648,6 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'D04_FRONT_DESK_SUPERVISOR',
     'FRONT_DESK_SUPERVISOR',
     'D05_FRONT_DESK_SHIFT_LEADER',
-    'FRONT_DESK_CASHIER',
-    'D05_FRONT_DESK_CASHIER',
-    'D05_FRONT_OFFICE_CASHIER',
-    'FRONT_DESK_AGENT',
-    'D05_FRONT_DESK_AGENT',
-    'D05_RECEPTIONIST_FRONT_DESK_AGENT',
   ]),
   new Set([
     'NIGHT_AUDITOR',
@@ -643,12 +662,14 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'D16_FINANCIAL_CONTROLLER',
   ]),
   new Set(['CFO_FINANCE_DIRECTOR', 'D16_CFO_FINANCE_DIRECTOR', 'D16_CHIEF_FINANCIAL_OFFICER']),
-  new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK', 'D16_GENERAL_CASHIER']),
+  new Set(['D16_ACCOUNTING_CLERK', 'ACCOUNTING_CLERK']),
   new Set([
     'SPA_WELLNESS_DIRECTOR',
     'D11_SPA_WELLNESS_DIRECTOR',
     'D12_SPA_WELLNESS_DIRECTOR',
     'SPA_DIRECTOR',
+  ]),
+  new Set([
     'MEDICAL_DIRECTOR',
     'D12_MEDICAL_DIRECTOR',
     'D12_MEDICAL_DIRECTOR_CHIEF_PHYSICIAN',
@@ -659,6 +680,8 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'FB_OUTLET_CAPTAIN',
     'D09_FB_OUTLET_CAPTAIN',
     'D09_HEAD_WAITER_CAPTAIN',
+  ]),
+  new Set([
     'FNB_CASHIER',
     'D09_FNB_CASHIER',
     'D09_OUTLET_CASHIER',
@@ -678,11 +701,13 @@ const SAME_DEPARTMENT_ROLE_ALIAS_GROUPS: readonly ReadonlySet<string>[] = [
     'TIMESHARE_SALES_DIRECTOR',
     'D19_TIMESHARE_SALES_DIRECTOR',
     'D15_TIMESHARE_SALES_DIRECTOR_TAKE_OVER',
+    'D06_TIMESHARE_DIRECTOR',
+    'TIMESHARE_DIRECTOR',
+  ]),
+  new Set([
     'TIMESHARE_ADMIN',
     'D19_TIMESHARE_ADMIN',
     'D15_CONTRACT_COMPLIANCE_TAPU_TRANSFER_OFFICER',
-    'D06_TIMESHARE_DIRECTOR',
-    'TIMESHARE_DIRECTOR',
   ]),
 ];
 
@@ -847,7 +872,9 @@ export function verifyStaffBadgeSwitch(
       roleCode: resolvedStaffMember.roleCode,
       allowedVknIds: resolvedStaffMember.allowedVknIds,
       allowedOutletIds: [...resolvedStaffMember.allowedOutletIds],
-      allowedBlockIds: ['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'],
+      allowedBlockIds: Array.isArray((resolvedStaffMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds)
+        ? [...((resolvedStaffMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds ?? [])]
+        : [],
       sgkVerified: true,
       stationId,
       maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,

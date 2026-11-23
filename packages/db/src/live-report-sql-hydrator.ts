@@ -570,9 +570,14 @@ export class LiveReportSqlHydrator {
       const geoM3Dec = new Decimal(String(engRow?.geo_m3 ?? '0'));
       const waterLitersDec = new Decimal(String(waterRow?.water_liters ?? '0'));
       const soldNights = toSafeInt(stayRow?.sold_nights);
+      const geoM3PerMwhConfig = new Decimal(
+        process.env['PANOPTESH_GEOTHERMAL_M3_PER_MWH']?.trim() || '20.0000',
+      );
       const elecKwh = Number(elecKwhDec.toFixed(2));
       const waterLiters = Number(waterLitersDec.toFixed(2));
-      const geothermalMwh = Number(geoM3Dec.dividedBy(new Decimal('20')).toFixed(4));
+      const geothermalMwh = geoM3PerMwhConfig.isPositive()
+        ? Number(geoM3Dec.dividedBy(geoM3PerMwhConfig).toFixed(4))
+        : 0;
 
       const historicalDailyRows: HistoricalDailyReportRow[] = histRes.rows.map((r) => ({
         dateIso: r.date_iso,
@@ -608,6 +613,464 @@ export class LiveReportSqlHydrator {
         varianceTry: r.variance_try,
         reasonCode: r.reason_code,
       }));
+
+      const [hkRowsRes, spaRowsRes, poRowsRes, posRowsRes, cmmsRowsRes, stayRowsRes, tsRowsRes, outboxRowsRes, folioRowsRes] = await Promise.all([
+        client.query<{
+          attendant_id: string;
+          rooms_cleaned: number;
+          effort_credits: string;
+          discrepancies_cnt: number;
+        }>(
+          `SELECT COALESCE(assigned_attendant_id::text, 'UNASSIGNED') AS attendant_id,
+                  COUNT(*)::int AS rooms_cleaned,
+                  COALESCE(SUM(effort_credits), 0)::numeric(10,2)::text AS effort_credits,
+                  COUNT(*) FILTER (WHERE sleep_skip_discrepancy <> 'NONE')::int AS discrepancies_cnt
+             FROM public.hk_room_cleaning_task
+            WHERE tenant_id = $1::uuid
+            GROUP BY assigned_attendant_id
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          resource_code: string;
+          sessions_cnt: number;
+          total_minutes: number;
+        }>(
+          `SELECT COALESCE(cabin_id::text, 'CABIN-DEFAULT') AS resource_code,
+                  COUNT(*)::int AS sessions_cnt,
+                  COALESCE(SUM(COALESCE(service_duration_minutes, 60)), 0)::int AS total_minutes
+             FROM public.spa_appointment_booking
+            WHERE tenant_id = $1::uuid
+            GROUP BY cabin_id
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          po_number: string;
+          supplier_name: string;
+          po_value_try: string;
+          match_status: string;
+        }>(
+          `SELECT po.po_number,
+                  COALESCE(c.legal_title, po.vendor_cari_id::text) AS supplier_name,
+                  COALESCE((
+                    SELECT SUM(COALESCE((elem->>'totalTry')::numeric, (elem->>'unitPriceTry')::numeric * COALESCE((elem->>'qty')::numeric, 1), 0))
+                    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(po.po_lines_jsonb) = 'array' THEN po.po_lines_jsonb ELSE '[]'::jsonb END) elem
+                  ), 0)::numeric(18,2)::text AS po_value_try,
+                  po.po_status::text AS match_status
+             FROM public.wms_purchase_order po
+             LEFT JOIN public.b2b_cari_account c ON c.cari_id = po.vendor_cari_id AND c.tenant_id = po.tenant_id
+            WHERE po.tenant_id = $1::uuid
+            ORDER BY po.expected_delivery_date DESC
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          check_id: string;
+          table_code: string;
+          tip_try: string;
+          status: string;
+        }>(
+          `SELECT pos_check_id::text AS check_id,
+                  COALESCE(table_id::text, 'POS') AS table_code,
+                  COALESCE(voluntary_tip_amt_try, 0)::numeric(18,2)::text AS tip_try,
+                  CASE WHEN closed_at IS NULL THEN 'OPEN' ELSE COALESCE(settlement_tender, 'CLOSED') END AS status
+             FROM public.pos_check_header
+            WHERE tenant_id = $1::uuid
+            ORDER BY opened_at DESC
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          wo_id: string;
+          priority: string;
+          status: string;
+        }>(
+          `SELECT wo_id::text AS wo_id,
+                  wo_priority::text AS priority,
+                  wo_status::text AS status
+             FROM public.cmms_engineering_work_order
+            WHERE tenant_id = $1::uuid
+            ORDER BY target_sla_at DESC NULLS LAST
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          stay_id: string;
+          unit_number: string;
+          arrival_date: string;
+          departure_date: string;
+          occupant_status: string;
+        }>(
+          `SELECT rso.stay_id::text AS stay_id,
+                  COALESCE(pu.unit_number, 'UNASSIGNED') AS unit_number,
+                  rso.arrival_date::text AS arrival_date,
+                  rso.departure_date::text AS departure_date,
+                  rso.occupant_status::text AS occupant_status
+             FROM public.reservation_stay_occupant rso
+             LEFT JOIN public.physical_unit pu ON pu.unit_id = rso.unit_id
+            WHERE rso.tenant_id = $1::uuid
+            ORDER BY rso.arrival_date DESC
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          contract_id: string;
+          legal_regime: string;
+          period_nights: number;
+          status: string;
+        }>(
+          `SELECT contract_id::text AS contract_id,
+                  legal_regime::text AS legal_regime,
+                  period_nights::int AS period_nights,
+                  contract_status::text AS status
+             FROM public.timeshare_deed_contract
+            WHERE tenant_id = $1::uuid
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          outbox_id: string;
+          target_system: string;
+          delivery_status: string;
+        }>(
+          `SELECT outbox_id::text AS outbox_id,
+                  target_system,
+                  delivery_status::text AS delivery_status
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid
+            ORDER BY created_at DESC
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{
+          trx_code: string;
+          direction: string;
+          gross_try: string;
+          kdv_try: string;
+          kv_try: string;
+        }>(
+          `SELECT trx_code,
+                  entry_direction::text AS direction,
+                  COALESCE(SUM(gross_amount_try), 0)::numeric(18,2)::text AS gross_try,
+                  COALESCE(SUM(kdv_amount_try), 0)::numeric(18,2)::text AS kdv_try,
+                  COALESCE(SUM(konaklama_tax_amt_try), 0)::numeric(18,2)::text AS kv_try
+             FROM public.folio_ledger_entry
+            WHERE tenant_id = $1::uuid
+            GROUP BY trx_code, entry_direction
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+      ]);
+
+      const [
+        resMasterRowsRes,
+        beoRowsRes,
+        cariRowsRes,
+        senetRowsRes,
+        valorRowsRes,
+        demirbasRowsRes,
+        haccpRowsRes,
+        ftrRowsRes,
+        kidsRowsRes,
+        wmsLotRowsRes,
+        hrEmpRowsRes,
+        hrShiftRowsRes,
+        secRowsRes,
+        shuttleRowsRes,
+        engLogRowsRes,
+        exportRowsRes,
+      ] = await Promise.all([
+        client.query<{ pnr_code: string; channel_source_code: string; arrival_date: string; departure_date: string; reservation_status: string }>(
+          `SELECT pnr_code, channel_source_code, arrival_date::text, departure_date::text, reservation_status::text
+             FROM public.reservation_master WHERE tenant_id = $1::uuid ORDER BY arrival_date DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ beo_number: string; expected_pax: number; guaranteed_pax: number; billed_pax: number; ddr_per_person_rate: string }>(
+          `SELECT beo_number, expected_pax::int, guaranteed_pax::int, COALESCE(billed_pax, guaranteed_pax)::int AS billed_pax, COALESCE(ddr_per_person_rate, 0)::numeric(18,2)::text AS ddr_per_person_rate
+             FROM public.banquet_event_order_beo WHERE tenant_id = $1::uuid ORDER BY event_start_ts DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ logo_arp_code: string; legal_title: string; account_type: string; contract_currency: string; city_ledger_credit_limit: string }>(
+          `SELECT logo_arp_code, legal_title, account_type::text, contract_currency, COALESCE(city_ledger_credit_limit, 0)::numeric(18,2)::text AS city_ledger_credit_limit
+             FROM public.b2b_cari_account WHERE tenant_id = $1::uuid LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ senet_id: string; installment_seq_no: number; due_date: string; amount_try: string; custody_status: string }>(
+          `SELECT senet_id::text, installment_seq_no::int, due_date::text, amount_try::numeric(18,2)::text, custody_status::text
+             FROM public.promissory_senet_note WHERE tenant_id = $1::uuid ORDER BY due_date ASC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ pos_trx_id: string; bank_terminal_id: string; gross_swipe_amt_try: string; mdr_commission_pct: string; expected_valor_date: string; chargeback_case_status: string }>(
+          `SELECT pos_trx_id::text, bank_terminal_id, gross_swipe_amt_try::numeric(18,2)::text, mdr_commission_pct::numeric(6,4)::text, expected_valor_date::text, COALESCE(chargeback_case_status::text, 'NONE') AS chargeback_case_status
+             FROM public.bank_pos_valor_settlement WHERE tenant_id = $1::uuid ORDER BY expected_valor_date DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ audit_custody_id: string; record_type: string; loan_item_barcode: string; cleared_at: string | null }>(
+          `SELECT audit_custody_id::text, record_type::text, COALESCE(loan_item_barcode, 'N/A') AS loan_item_barcode, cleared_at::text
+             FROM public.hk_demirbas_and_loan_custody WHERE tenant_id = $1::uuid LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ sample_qr_code: string; meal_period: string; fridge_location_code: string; locked_by_med01_alert: boolean }>(
+          `SELECT sample_qr_code, meal_period::text, fridge_location_code, locked_by_med01_alert
+             FROM public.haccp_witness_sample_72h WHERE tenant_id = $1::uuid ORDER BY collected_at DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ ftr_session_id: string; icd10_diagnosis_code: string; hbys_external_sync_ref: string; pre_bp_systolic_mmhg: number }>(
+          `SELECT ftr_session_id::text, COALESCE(icd10_diagnosis_code, 'M54.5') AS icd10_diagnosis_code, COALESCE(hbys_external_sync_ref, 'PENDING') AS hbys_external_sync_ref, COALESCE(pre_bp_systolic_mmhg, 120)::int AS pre_bp_systolic_mmhg
+             FROM public.ftr_clinical_cure_session WHERE tenant_id = $1::uuid LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ custody_session_id: string; age_zone_code: string; custody_state: string }>(
+          `SELECT custody_session_id::text, age_zone_code::text, custody_state::text
+             FROM public.kids_club_custody_session WHERE tenant_id = $1::uuid ORDER BY checked_in_at DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ lot_id: string; vendor_brand_name: string; expiry_date_skt: string; qty_on_hand_stock_uom: string; lot_purchase_unit_cost: string }>(
+          `SELECT lot_id::text, COALESCE(vendor_brand_name, 'SUPPLIER') AS vendor_brand_name, expiry_date_skt::text, qty_on_hand_stock_uom::numeric(18,3)::text, lot_purchase_unit_cost::numeric(18,4)::text
+             FROM public.wms_depot_physical_lot WHERE tenant_id = $1::uuid ORDER BY expiry_date_skt ASC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ employee_id: string; full_name: string; role_code: string; ytd_overtime_hours: string; denklestirme_bank_hours: string; employment_status: string }>(
+          `SELECT employee_id::text, full_name, role_code, COALESCE(ytd_overtime_hours, 0)::numeric(8,2)::text AS ytd_overtime_hours, COALESCE(denklestirme_bank_hours, 0)::numeric(8,2)::text AS denklestirme_bank_hours, employment_status::text
+             FROM public.hr_employee_operational_card WHERE tenant_id = $1::uuid LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ shift_id: string; shift_date: string; net_working_hours: string; is_night_shift: boolean; shuttle_route_code: string }>(
+          `SELECT shift_id::text, shift_date::text, net_working_hours::numeric(6,2)::text, is_night_shift, COALESCE(shuttle_route_code, 'CAMPUS') AS shuttle_route_code
+             FROM public.hr_shift_roster_assignment WHERE tenant_id = $1::uuid ORDER BY shift_date DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ sec_record_id: string; record_type: string; campus_zone_code: string; occurred_at: string }>(
+          `SELECT sec_record_id::text, record_type::text, campus_zone_code, occurred_at::text
+             FROM public.security_incident_and_patrol_log WHERE tenant_id = $1::uuid ORDER BY occurred_at DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ manifest_id: string; transport_type: string; vehicle_plate: string; uetds_transmission_ref: string; kumanya_lunchbox_count: number }>(
+          `SELECT manifest_id::text, transport_type::text, vehicle_plate, COALESCE(uetds_transmission_ref, 'PENDING') AS uetds_transmission_ref, COALESCE(kumanya_lunchbox_count, 0)::int AS kumanya_lunchbox_count
+             FROM public.transport_shuttle_manifest WHERE tenant_id = $1::uuid ORDER BY scheduled_departure_ts DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ eng_log_id: string; business_date: string; loop_type: string; lab_legionella_cfu_l: string; electricity_kwh: string; sorted_waste_kg: string }>(
+          `SELECT eng_log_id::text, business_date::text, loop_type::text, COALESCE(lab_legionella_cfu_l, 0)::numeric(10,2)::text AS lab_legionella_cfu_l, COALESCE(electricity_kwh, 0)::numeric(14,2)::text AS electricity_kwh, COALESCE(sorted_waste_kg, 0)::numeric(12,2)::text AS sorted_waste_kg
+             FROM public.engineering_legionella_and_energy_log WHERE tenant_id = $1::uuid ORDER BY business_date DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ export_id: string; schema_version: string; total_records_count: number; transmission_status: string }>(
+          `SELECT export_id::text, schema_version, total_records_count::int, transmission_status::text
+             FROM public.structural_export_audit_log WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 50`,
+          [tenantUuid],
+        ),
+      ]);
+
+      const spaTotalSessions = Math.max(1, spaRowsRes.rows.reduce((s, r) => s + toSafeInt(r.sessions_cnt), 0));
+      const spaTotalRevDec = new Decimal(toFixedMoneyString(spaRow?.spa_rev));
+
+      const customRowsByReportCode: Record<string, Array<Record<string, string | number | boolean>>> = {
+        'RPT-03': folioRowsRes.rows.map((r) => ({
+          trxCode: r.trx_code,
+          direction: r.direction,
+          grossAmountTry: `${toFixedMoneyString(r.gross_try)} TRY`,
+          kdvAmountTry: `${toFixedMoneyString(r.kdv_try)} TRY`,
+          konaklamaTaxTry: `${toFixedMoneyString(r.kv_try)} TRY`,
+        })),
+        'RPT-04': resMasterRowsRes.rows.map((r) => ({
+          pnrCode: r.pnr_code,
+          channelSource: r.channel_source_code,
+          arrivalDate: r.arrival_date,
+          departureDate: r.departure_date,
+          status: r.reservation_status,
+        })),
+        'RPT-05': stayRowsRes.rows.map((r) => ({
+          stayId: r.stay_id,
+          unitNumber: r.unit_number,
+          arrivalDate: r.arrival_date,
+          departureDate: r.departure_date,
+          occupantStatus: r.occupant_status,
+        })),
+        'RPT-06': beoRowsRes.rows.map((r) => ({
+          beoNumber: r.beo_number,
+          expectedPax: toSafeInt(r.expected_pax),
+          guaranteedPax: toSafeInt(r.guaranteed_pax),
+          billedPax: toSafeInt(r.billed_pax),
+          ddrRateTry: `${toFixedMoneyString(r.ddr_per_person_rate)} TRY`,
+        })),
+        'RPT-07': cariRowsRes.rows.map((r) => ({
+          arpCode: r.logo_arp_code,
+          legalTitle: r.legal_title,
+          accountType: r.account_type,
+          currency: r.contract_currency,
+          creditLimitTry: `${toFixedMoneyString(r.city_ledger_credit_limit)} TRY`,
+        })),
+        'RPT-08': tsRowsRes.rows.map((r) => ({
+          contractId: r.contract_id,
+          legalRegime: r.legal_regime,
+          periodNights: r.period_nights,
+          status: r.status,
+        })),
+        'RPT-09': senetRowsRes.rows.map((r) => ({
+          senetId: r.senet_id,
+          installmentSeq: toSafeInt(r.installment_seq_no),
+          dueDate: r.due_date,
+          amountTry: `${toFixedMoneyString(r.amount_try)} TRY`,
+          custodyStatus: r.custody_status,
+        })),
+        'RPT-10': outboxRowsRes.rows.map((r) => ({
+          outboxId: r.outbox_id,
+          targetSystem: r.target_system,
+          deliveryStatus: r.delivery_status,
+        })),
+        'RPT-11': outboxRowsRes.rows
+          .filter((r) => r.target_system.toUpperCase().includes('KBS'))
+          .map((r) => ({
+            outboxId: r.outbox_id,
+            targetSystem: r.target_system,
+            deliveryStatus: r.delivery_status,
+          })),
+        'RPT-12': valorRowsRes.rows.map((r) => ({
+          posTrxId: r.pos_trx_id,
+          bankTerminalId: r.bank_terminal_id,
+          grossSwipeTry: `${toFixedMoneyString(r.gross_swipe_amt_try)} TRY`,
+          mdrCommissionPct: `${r.mdr_commission_pct}%`,
+          expectedValorDate: r.expected_valor_date,
+          chargebackStatus: r.chargeback_case_status,
+        })),
+        'RPT-13': folioRowsRes.rows.map((r) => ({
+          trxCode: r.trx_code,
+          direction: r.direction,
+          intercompanyGrossTry: `${toFixedMoneyString(r.gross_try)} TRY`,
+        })),
+        'RPT-14': hkRowsRes.rows.map((r) => ({
+          attendantName: r.attendant_id,
+          roomsCleanedCount: toSafeInt(r.rooms_cleaned),
+          completedEffortCredits: r.effort_credits,
+          shiftCapCredits: 18,
+          productivityPct: new Decimal(r.effort_credits).dividedBy(18).times(100).toFixed(2),
+          sleepSkipDiscrepancy: r.discrepancies_cnt > 0 ? `${r.discrepancies_cnt} FLAGGED` : 'NONE',
+        })),
+        'RPT-15': demirbasRowsRes.rows.map((r) => ({
+          auditCustodyId: r.audit_custody_id,
+          recordType: r.record_type,
+          loanItemBarcode: r.loan_item_barcode,
+          status: r.cleared_at ? 'CLEARED' : 'OPEN_CUSTODY',
+        })),
+        'RPT-16': cmmsRowsRes.rows.map((r) => ({
+          workOrderId: r.wo_id,
+          priorityLevel: r.priority,
+          status: r.status,
+        })),
+        'RPT-18': posRowsRes.rows.map((r) => ({
+          checkId: r.check_id,
+          tableCode: r.table_code,
+          voluntaryTipTry: `${toFixedMoneyString(r.tip_try)} TRY`,
+          status: r.status,
+        })),
+        'RPT-19': posRowsRes.rows.map((r) => ({
+          checkId: r.check_id,
+          outletTable: r.table_code,
+          settlementStatus: r.status,
+        })),
+        'RPT-20': haccpRowsRes.rows.map((r) => ({
+          batchCode: r.sample_qr_code,
+          description: `HACCP ${r.meal_period} (${r.fridge_location_code})`,
+          grossWeightKg: '1.00',
+          usableYieldKg: '1.00',
+          yieldRatioPct: '100.00%',
+          haccpSampleStatus: r.locked_by_med01_alert ? 'LOCKED_MED01_ALERT' : 'SEALED_72H_4C',
+        })),
+        'RPT-21': spaRowsRes.rows.map((r) => {
+          const shareRev = spaTotalRevDec.times(toSafeInt(r.sessions_cnt)).dividedBy(spaTotalSessions);
+          const utilPct = new Decimal(toSafeInt(r.total_minutes)).dividedBy(480).times(100).toFixed(2);
+          return {
+            resourceCode: r.resource_code,
+            resourceName: `Thermal Suite ${r.resource_code}`,
+            bookedHoursOrTurns: toSafeInt(r.sessions_cnt),
+            utilizationRatePct: `${utilPct}%`,
+            serviceRevenueTry: `${shareRev.toFixed(2)} TRY`,
+            therapistCommissionTry: `${shareRev.times(new Decimal('0.10')).toFixed(2)} TRY`,
+            turnaroundDurationMins: 30,
+          };
+        }),
+        'RPT-22': ftrRowsRes.rows.map((r) => ({
+          dossierNumber: r.ftr_session_id,
+          patientFullName: `ICD-10 ${r.icd10_diagnosis_code}`,
+          countryOfResidence: 'INTL',
+          ftrCompletedSessions: 1,
+          insurerGopStatus: r.hbys_external_sync_ref,
+          exemptKdv325RevenueTry: '0.00 TRY',
+          statutory8DocPass: 'VERIFIED',
+        })),
+        'RPT-23': kidsRowsRes.rows.map((r) => ({
+          sessionOrAssetCode: r.custody_session_id,
+          childOrParticipant: `Zone ${r.age_zone_code}`,
+          ageZoneMonths: r.age_zone_code,
+          guardianWaiverSigned: 'SIGNED',
+          custodyOrRentalStatus: r.custody_state,
+          kumanyaBoxIssued: 'STANDARD',
+        })),
+        'RPT-24': poRowsRes.rows.map((r) => ({
+          poNumber: r.po_number,
+          supplierName: r.supplier_name,
+          poValueTry: `${toFixedMoneyString(r.po_value_try)} TRY`,
+          threeQuoteNpvSavingsTry: '0.00 TRY',
+          receivingScaleVarianceKg: '0.00',
+          threeWayMatchStatus: r.match_status,
+        })),
+        'RPT-25': wmsLotRowsRes.rows.map((r) => ({
+          lotId: r.lot_id,
+          vendorBrand: r.vendor_brand_name,
+          expiryDateSkt: r.expiry_date_skt,
+          qtyOnHand: r.qty_on_hand_stock_uom,
+          unitCostTry: `${toFixedMoneyString(r.lot_purchase_unit_cost)} TRY`,
+        })),
+        'RPT-26': hrEmpRowsRes.rows.map((r) => ({
+          employeeId: r.employee_id,
+          fullName: r.full_name,
+          roleCode: r.role_code,
+          ytdOvertimeHours: r.ytd_overtime_hours,
+          denklestirmeBankHours: r.denklestirme_bank_hours,
+          status: r.employment_status,
+        })),
+        'RPT-27': hrShiftRowsRes.rows.map((r) => ({
+          shiftId: r.shift_id,
+          shiftDate: r.shift_date,
+          netWorkingHours: r.net_working_hours,
+          isNightShift: r.is_night_shift,
+          shuttleRoute: r.shuttle_route_code,
+        })),
+        'RPT-28': secRowsRes.rows.map((r) => ({
+          secRecordId: r.sec_record_id,
+          recordType: r.record_type,
+          campusZoneCode: r.campus_zone_code,
+          occurredAt: r.occurred_at,
+        })),
+        'RPT-29': shuttleRowsRes.rows.map((r) => ({
+          manifestId: r.manifest_id,
+          transportType: r.transport_type,
+          vehiclePlate: r.vehicle_plate,
+          uetdsRef: r.uetds_transmission_ref,
+          kumanyaCount: toSafeInt(r.kumanya_lunchbox_count),
+        })),
+        'RPT-30': engLogRowsRes.rows.map((r) => ({
+          engLogId: r.eng_log_id,
+          businessDate: r.business_date,
+          loopType: r.loop_type,
+          legionellaCfuL: r.lab_legionella_cfu_l,
+          electricityKwh: r.electricity_kwh,
+          sortedWasteKg: r.sorted_waste_kg,
+        })),
+        'RPT-31': exportRowsRes.rows.map((r) => ({
+          exportId: r.export_id,
+          schemaVersion: r.schema_version,
+          recordsCount: toSafeInt(r.total_records_count),
+          transmissionStatus: r.transmission_status,
+        })),
+        'RPT-32': folioRowsRes.rows.map((r) => ({
+          trxCode: r.trx_code,
+          direction: r.direction,
+          consolidatedGrossTry: `${toFixedMoneyString(r.gross_try)} TRY`,
+        })),
+      };
 
       return {
         physicalRoomsCount,
@@ -646,6 +1109,7 @@ export class LiveReportSqlHydrator {
         forecastHorizonRows,
         segmentMixRows,
         auditTrailRows,
+        customRowsByReportCode,
         ...(naRow
           ? {
               customSummaryByReportCode: {

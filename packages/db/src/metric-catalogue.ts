@@ -125,10 +125,7 @@ export function validateSelectOnlySqlAst(sql: string): { valid: boolean; error?:
     }
 
     if (forbiddenKeywords.includes(token)) {
-      // Allow 'WITH' as the first keyword, but reject others
-      if (token === 'CREATE' || token === 'DROP' || token === 'ALTER' || token === 'TRUNCATE' || token === 'INSERT' || token === 'UPDATE' || token === 'DELETE') {
-        return { valid: false, error: `Forbidden SQL keyword detected: '${token}'.` };
-      }
+      return { valid: false, error: `Forbidden SQL keyword detected: '${token}'.` };
     }
   }
 
@@ -151,9 +148,10 @@ FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.unit_id = pu.unit_id AND le.business_date = :business_date
 WHERE pu.tenant_id = :tenant_id`,
     chSqlAstTemplate: `SELECT
-    sumIf(amount_net_try, transaction_group = 'ROOM_REVENUE') / countDistinct(unit_id) AS revpar_try
-FROM fact_godview_state_1m
-WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
+    COALESCE(SUM(net_amount_try) FILTER (WHERE entry_direction = 'C' AND transaction_group = 'ROOM_REVENUE'), 0.00) /
+    NULLIF(COUNT(DISTINCT unit_id), 0) AS revpar_try
+FROM public.folio_ledger_entry
+WHERE tenant_id = :tenant_id AND business_date = :business_date`,
     description: 'USALI 12th Ed. Revenue Per Available Room (Room Revenue / Available Physical Units)',
   },
 
@@ -172,9 +170,10 @@ FROM reservation_stay_occupant rso
 LEFT JOIN folio_ledger_entry le ON le.stay_id = rso.stay_id AND le.business_date = :business_date
 WHERE rso.tenant_id = :tenant_id`,
     chSqlAstTemplate: `SELECT
-    sumIf(amount_net_try, transaction_group = 'ROOM_REVENUE') / countDistinct(stay_id) AS adr_try
-FROM fact_godview_state_1m
-WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
+    COALESCE(SUM(net_amount_try) FILTER (WHERE entry_direction = 'C' AND transaction_group = 'ROOM_REVENUE'), 0.00) /
+    NULLIF(COUNT(DISTINCT stay_id), 0) AS adr_try
+FROM public.folio_ledger_entry
+WHERE tenant_id = :tenant_id AND business_date = :business_date`,
     description: 'USALI 12th Ed. Average Daily Rate (Room Revenue / Occupied Units)',
   },
 
@@ -194,9 +193,11 @@ FROM physical_unit pu
 LEFT JOIN folio_ledger_entry le ON le.tenant_id = pu.tenant_id AND le.business_date = :business_date
 WHERE pu.tenant_id = :tenant_id`,
     chSqlAstTemplate: `SELECT
-    (sumIf(amount_net_try, is_revenue = 1) - sumIf(amount_net_try, is_operating_expense = 1)) / countDistinct(unit_id) AS goppar_try
-FROM fact_godview_state_1m
-WHERE tenant_id = :tenant_id AND toDate(snapshot_minute) = :business_date`,
+    (COALESCE(SUM(net_amount_try) FILTER (WHERE is_revenue = TRUE), 0.00) -
+     COALESCE(SUM(net_amount_try) FILTER (WHERE is_operating_expense = TRUE), 0.00)) /
+    NULLIF(COUNT(DISTINCT unit_id), 0) AS goppar_try
+FROM public.folio_ledger_entry
+WHERE tenant_id = :tenant_id AND business_date = :business_date`,
     description: 'USALI 12th Ed. Gross Operating Profit Per Available Room (GOP / Total Available Rooms)',
   },
 

@@ -3,7 +3,8 @@
  * 15-Min Encrypted Downtime Pack Service & HLC Offline Queue Reconciler)
  */
 
-import { Money, toDecimal } from '@panoptesh/kernel';
+import { randomBytes } from 'node:crypto';
+import { Money, toDecimal, isInsecureDevBypassAllowed } from '@panoptesh/kernel';
 import {
   OfflineDowntimePackEngine,
   type EncryptedDowntimePack,
@@ -73,8 +74,23 @@ export interface CloudConcurrentMutationInput {
   payload: Record<string, unknown>;
 }
 
-const DEFAULT_PASSPHRASE_KEY_HEX =
-  'panoptesh-edge-offline-downtime-pack-default-passphrase-2026';
+let ephemeralTestDowntimeKeyHex: string | null = null;
+
+export function resolveDowntimePackKeyHex(explicitKeyHex?: string): string {
+  const candidate = (explicitKeyHex?.trim() || process.env['PANOPTESH_DOWNTIME_KEY_HEX']?.trim() || '');
+  if (candidate.length >= 64) {
+    return candidate;
+  }
+  if (isInsecureDevBypassAllowed()) {
+    if (!ephemeralTestDowntimeKeyHex) {
+      ephemeralTestDowntimeKeyHex = randomBytes(32).toString('hex');
+    }
+    return ephemeralTestDowntimeKeyHex;
+  }
+  throw new Error(
+    'DOWNTIME_KEY_NOT_CONFIGURED: PANOPTESH_DOWNTIME_KEY_HEX (>= 64 hex chars) is strictly required for AES-256-GCM downtime packs.',
+  );
+}
 
 export class WanPartitionSyncController {
   public readonly tenantId: string;
@@ -85,7 +101,7 @@ export class WanPartitionSyncController {
   constructor(tenantId = 'default-tenant') {
     this.tenantId = tenantId;
     const initialLeaseExpires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const initialPack = this.buildEncryptedPack(DEFAULT_PASSPHRASE_KEY_HEX);
+    const initialPack = this.buildEncryptedPack(resolveDowntimePackKeyHex());
 
     this.state = {
       mode: 'ONLINE_CLOUD_CONNECTED',
@@ -99,7 +115,7 @@ export class WanPartitionSyncController {
     };
   }
 
-  private buildEncryptedPack(passphraseKeyHex = DEFAULT_PASSPHRASE_KEY_HEX): EncryptedDowntimePack {
+  private buildEncryptedPack(passphraseKeyHex = resolveDowntimePackKeyHex()): EncryptedDowntimePack {
     const synchronizer = getRouterStateSynchronizer(this.tenantId);
     const resortDb = getDefaultStatefulResortDb(this.tenantId);
 
@@ -211,7 +227,7 @@ export class WanPartitionSyncController {
       this.state.leaseExpiresUtc = new Date(
         Date.now() + leaseMinutes * 60 * 1000,
       ).toISOString();
-      this.state.latestDowntimePack = this.buildEncryptedPack(DEFAULT_PASSPHRASE_KEY_HEX);
+      this.state.latestDowntimePack = this.buildEncryptedPack(resolveDowntimePackKeyHex());
     } else {
       this.state.mode = 'ONLINE_CLOUD_CONNECTED';
       this.state.edgeLeaseStatus = 'CLOUD_PRIMARY';
@@ -223,11 +239,7 @@ export class WanPartitionSyncController {
   }
 
   public generateLiveDowntimePack(passphraseKeyHex?: string): EncryptedDowntimePack {
-    const pack = this.buildEncryptedPack(
-      passphraseKeyHex && passphraseKeyHex.trim().length > 0
-        ? passphraseKeyHex
-        : DEFAULT_PASSPHRASE_KEY_HEX,
-    );
+    const pack = this.buildEncryptedPack(resolveDowntimePackKeyHex(passphraseKeyHex));
     this.state.latestDowntimePack = pack;
     this.state.syncRevision += 1;
     return pack;

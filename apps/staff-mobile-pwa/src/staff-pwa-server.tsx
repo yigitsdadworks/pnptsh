@@ -2447,8 +2447,40 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
+      // Helper: verify staff session for SSR HTML pages (fail closed -> 302 to portal /login)
+      const requireStaffSsrAuth = async (): Promise<boolean> => {
+        const sessionSecret =
+          options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+        const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
+        const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
+        if (actorCtxHdr && actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+          return true;
+        }
+        const rawCookie = String(req.headers['cookie'] ?? '');
+        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+        const sessionCandidate =
+          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+          (typeof req.headers['authorization'] === 'string'
+            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+            : '') ||
+          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+        const authRes = verifySignedSessionToken(sessionCandidate, sessionSecret);
+        if (authRes.valid && authRes.payload) {
+          const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
+          if (!revoked) return true;
+        }
+        const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
+        res.writeHead(302, {
+          Location: `${portalBase}/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return false;
+      };
+
       // 8. GET /valet and GET /pool-plant — Valet & Thermal Pool Plant screen
       if ((pathname === '/valet' || pathname === '/pool-plant') && method === 'GET') {
+        if (!(await requireStaffSsrAuth())) return;
         const store = getLiveStaffMobileStore(tenantId);
         const valetVNode = h(ValetAndPoolPlantScreen, {
           tenantId,
@@ -2521,6 +2553,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
       // 9. GET / and GET /hk — Housekeeping Maid Room Turnover (Default route)
       if ((pathname === '/' || pathname === '/hk') && method === 'GET') {
+        if (!(await requireStaffSsrAuth())) return;
         const store = getLiveStaffMobileStore(tenantId);
         const hkVNode = h(MaidRoomTurnoverScreen, {
           roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Room 304 (Deluxe Thermal)',

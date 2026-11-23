@@ -32,6 +32,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
         className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-slate-700 shadow-inner space-y-3"
       >
         <form
+          action="/api/screen-action"
           data-rpc-form="true"
           data-screen-code={screenCode}
           data-testid={`interactive-form-${screenCode}`}
@@ -166,6 +167,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
         className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-slate-700 shadow-inner space-y-3"
       >
         <form
+          action="/api/screen-action"
           data-rpc-form="true"
           data-screen-code={screenCode}
           data-testid={`interactive-form-${screenCode}`}
@@ -300,6 +302,7 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
         className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-slate-700 shadow-inner space-y-3"
       >
         <form
+          action="/api/screen-action"
           data-rpc-form="true"
           data-screen-code={screenCode}
           data-testid={`interactive-form-${screenCode}`}
@@ -421,7 +424,8 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
       className="mt-3 p-3.5 bg-slate-950/80 rounded-lg border border-slate-700 shadow-inner space-y-3"
     >
       <form
-        data-rpc-form="true"
+        action="/api/screen-action"
+          data-rpc-form="true"
         data-screen-code={screenCode}
         data-testid={`interactive-form-${screenCode}`}
         className="space-y-3"

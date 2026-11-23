@@ -175,8 +175,8 @@ export class EnterpriseWorkspaceRouter {
     roleCode: string;
     pin: string;
   }): void {
-    const salt = crypto.randomBytes(8).toString('hex');
-    const pinHash = crypto.createHash('sha256').update(`${salt}:${staff.pin}`).digest('hex');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const pinHash = crypto.pbkdf2Sync(staff.pin, salt, 10_000, 32, 'sha256').toString('hex');
     this.terminalOperators.set(staff.badgeUid, {
       employeeId: staff.employeeId,
       name: staff.name,
@@ -186,13 +186,25 @@ export class EnterpriseWorkspaceRouter {
     });
   }
 
+  private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
+
   /**
    * Fast terminal operator switch via F12 / Alt+S staff badge tap + 4-digit PIN.
-   * Enforces < 200 ms SLA.
+   * Enforces < 200 ms SLA and 5-attempt / 5-minute per-badge lockout.
    */
   async switchOperatorFast(badgeUid: string, pin: string): Promise<FastSwitchResult> {
     const start = performance.now();
     const nowUtc = new Date().toISOString();
+    const lockState = this.failedPinAttempts.get(badgeUid);
+    if (lockState && lockState.lockedUntilMs > Date.now()) {
+      return {
+        success: false,
+        stationId: this.stationId,
+        durationMs: performance.now() - start,
+        reason: 'BADGE_PIN_LOCKED_OUT',
+        timestampUtc: nowUtc,
+      };
+    }
 
     const operator = this.terminalOperators.get(badgeUid);
     if (!operator) {
@@ -206,17 +218,27 @@ export class EnterpriseWorkspaceRouter {
       };
     }
 
-    const testHash = crypto.createHash('sha256').update(`${operator.pinSalt}:${pin}`).digest('hex');
-    if (testHash !== operator.pinHash) {
+    const testHashBuf = crypto.pbkdf2Sync(pin, operator.pinSalt, 10_000, 32, 'sha256');
+    const storedHashBuf = Buffer.from(operator.pinHash, 'hex');
+    if (
+      testHashBuf.length !== storedHashBuf.length ||
+      !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
+    ) {
+      const nextCount = (lockState?.count ?? 0) + 1;
+      this.failedPinAttempts.set(badgeUid, {
+        count: nextCount,
+        lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+      });
       const durationMs = performance.now() - start;
       return {
         success: false,
         stationId: this.stationId,
         durationMs,
-        reason: 'INVALID_PIN',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
         timestampUtc: nowUtc,
       };
     }
+    this.failedPinAttempts.delete(badgeUid);
 
     const durationMs = performance.now() - start;
     if (durationMs > 200) {

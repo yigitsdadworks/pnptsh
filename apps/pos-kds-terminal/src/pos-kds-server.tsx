@@ -2009,18 +2009,49 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
+            const adisyonEttn = toDeterministicUuid(`gib_eadisyon:${baseline.tenantUuid}`, candidateChk.checkId);
             await client.query(
               `UPDATE public.pos_check_header
                SET closed_at = now(),
                    settlement_tender = $2,
                    voluntary_tip_amt_try = $3::numeric(18,2),
-                   gmp3_okc_receipt_no = COALESCE($4, gmp3_okc_receipt_no)
+                   gmp3_okc_receipt_no = COALESCE($4, gmp3_okc_receipt_no),
+                   e_adisyon_ettn_uuid = COALESCE(e_adisyon_ettn_uuid, $5::uuid)
                WHERE pos_check_id = $1::uuid`,
               [
                 posCheckUuid,
                 newStatus.slice(0, 32),
                 settlementSummary.tipLiabilityTry,
                 okcReceiptNo,
+                adisyonEttn,
+              ],
+            );
+
+            // Emit GİB UBL-TR 1.2 e-Adisyon XML into public.integration_transactional_outbox (exact live PG columns)
+            const adisyonIssueDate = new Date().toISOString().slice(0, 10);
+            const adisyonIssueTime = new Date().toISOString().slice(11, 19);
+            const adisyonNo = `ADS${adisyonIssueDate.replace(/-/g, '')}${candidateChk.checkId.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`;
+            const adisyonXml = `<?xml version="1.0" encoding="UTF-8"?><Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID><cbc:ProfileID>EADISYON</cbc:ProfileID><cbc:ID>${adisyonNo}</cbc:ID><cbc:UUID>${adisyonEttn}</cbc:UUID><cbc:IssueDate>${adisyonIssueDate}</cbc:IssueDate><cbc:IssueTime>${adisyonIssueTime}</cbc:IssueTime><cbc:TicketTypeCode>ADISYON</cbc:TicketTypeCode><cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode><cac:LegalMonetaryTotal><cbc:PayableAmount currencyID="TRY">${candidateChk.totalTry}</cbc:PayableAmount></cac:LegalMonetaryTotal></Ticket>`;
+            await client.query(
+              `INSERT INTO public.integration_transactional_outbox (
+                 outbox_id, tenant_id, seller_vkn_id, target_system,
+                 idempotency_key, payload_jsonb, delivery_status
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'GIB_EADISYON', $4, $5::jsonb, 'PENDING')
+               ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`,
+              [
+                adisyonEttn,
+                baseline.tenantUuid,
+                baseline.vknUuid,
+                `gib_eadisyon:${candidateChk.checkId}`,
+                JSON.stringify({
+                  ettnUuid: adisyonEttn,
+                  adisyonNumber: adisyonNo,
+                  posCheckId: posCheckUuid,
+                  checkId: candidateChk.checkId,
+                  tableCode: candidateChk.tableCode,
+                  totalGrossTry: candidateChk.totalTry,
+                  ublTrXml: adisyonXml,
+                }),
               ],
             );
 
@@ -2706,8 +2737,40 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         return;
       }
 
+      // Helper: verify staff session for SSR HTML pages (fail closed -> 302 to portal /login)
+      const requirePosSsrAuth = async (): Promise<boolean> => {
+        const sessionSecret =
+          options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
+        const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
+        const actorSigHdr = req.headers['x-actor-signature'] as string | undefined;
+        if (actorCtxHdr && actorSigHdr && sessionSecret && verifyActorSessionSignature(actorCtxHdr, actorSigHdr, sessionSecret)) {
+          return true;
+        }
+        const rawCookie = String(req.headers['cookie'] ?? '');
+        const cookieMatch = rawCookie.match(/panoptesh_session=([^;\s]+)/);
+        const sessionCandidate =
+          (typeof req.headers['x-session-token'] === 'string' && req.headers['x-session-token']) ||
+          (typeof req.headers['authorization'] === 'string'
+            ? req.headers['authorization'].replace(/^Bearer\s+/i, '').trim()
+            : '') ||
+          (cookieMatch ? `panoptesh_session=${cookieMatch[1]}` : '');
+        const authRes = verifySignedSessionToken(sessionCandidate, sessionSecret);
+        if (authRes.valid && authRes.payload) {
+          const revoked = await pgSessionStore.isSessionRevokedAsync(sessionCandidate);
+          if (!revoked) return true;
+        }
+        const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
+        res.writeHead(302, {
+          Location: `${portalBase}/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return false;
+      };
+
       // 8. GET /kds — Kitchen Display System screen
       if (pathname === '/kds' && method === 'GET') {
+        if (!(await requirePosSsrAuth())) return;
         const store = getLivePosKdsStore(tenantId);
         const kdsVNode = h(CoursePacedKdsScreen, {
           stationCode: 'KDS-HOT-LINE',
@@ -2751,6 +2814,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
       // 9. GET / and GET /pos — Touch POS Terminal screen (Default route)
       if ((pathname === '/' || pathname === '/pos') && method === 'GET') {
+        if (!(await requirePosSsrAuth())) return;
         const store = getLivePosKdsStore(tenantId);
         const posVNode = h(TouchPosTerminalScreen, {
           terminalId: 'POS-TERM-01',
