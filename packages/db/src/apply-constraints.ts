@@ -355,6 +355,16 @@ $$;`);
       AND min_los_nights >= 1 AND max_los_nights >= min_los_nights
     );`);
 
+  statements.push(`CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;`);
+  statements.push(`CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
+      terminal_id text PRIMARY KEY,
+      ip_addr text NOT NULL,
+      tcp_port int NOT NULL,
+      current_z_number int NOT NULL,
+      last_receipt_number int NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );`);
+
   statements.push(`ALTER TABLE public.b2b_tour_operator_contract
     DROP CONSTRAINT IF EXISTS chk_b2b_contract_free_pax_positive,
     ADD CONSTRAINT chk_b2b_contract_free_pax_positive CHECK (

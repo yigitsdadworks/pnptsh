@@ -196,4 +196,80 @@ describe('Round 5 Live-PostgreSQL SQL Schema & Hardware Frame Verification', () 
     expect(restored).toBeGreaterThanOrEqual(1);
     expect(dispB.hasTerminal('OKC_R5_TEST')).toBe(true);
   });
+
+  it('10. RPT-22 computes non-zero exemptKdv325RevenueTry from live D/C folio_ledger_entry rows and edge_hardware_gmp3_state exists in canonical DDL', async () => {
+    const gmp3Tbl = await driver.query<{ table_name: string }>(
+      `SELECT table_name FROM information_schema.tables WHERE table_schema = 'panoptesh_runtime' AND table_name = 'edge_hardware_gmp3_state'`,
+    );
+    expect(gmp3Tbl.rows.length).toBe(1);
+
+    const rptTenant = 'r8-rpt22-live-verify';
+    const rptTenantUuid = toDeterministicUuid('tenant', rptTenant);
+    const vknUuid = toDeterministicUuid('r8_vkn', rptTenant);
+    const profUuid = toDeterministicUuid('r8_prof', rptTenant);
+    const staffUuid = toDeterministicUuid('r8_staff', rptTenant);
+    const fwUuid = toDeterministicUuid('r8_fw', rptTenant);
+    const ftrUuid = toDeterministicUuid('r8_ftr', rptTenant);
+    const batchUuid = toDeterministicUuid('r8_batch', rptTenant);
+    const debUuid = toDeterministicUuid('r8_deb', rptTenant);
+    const crdUuid = toDeterministicUuid('r8_crd', rptTenant);
+
+    await driver.withTenantTransaction(rptTenantUuid, async (client) => {
+      await client.query(
+        `INSERT INTO public.resort_tenant_campus (tenant_id, campus_code, campus_name, current_business_date)
+         VALUES ($1::uuid, 'R8-RPT22-CAMPUS', 'R8 RPT-22 Verify', '2026-11-12'::date)
+         ON CONFLICT (tenant_id) DO NOTHING`,
+        [rptTenantUuid],
+      );
+      await client.query(
+        `INSERT INTO public.legal_entity_vkn (vkn_id, tenant_id, vkn_tax_number, legal_title, tax_office_name, entity_role, logo_company_nr, logo_period_nr)
+         VALUES ($1::uuid, $2::uuid, '8881112223', 'R8 Clinic Entity', 'Bolu VD', 'HEALTH_CLINIC', 102, 1)
+         ON CONFLICT (vkn_id) DO NOTHING`,
+        [vknUuid, rptTenantUuid],
+      );
+      await client.query(
+        `INSERT INTO public.golden_profile (profile_id, tenant_id, identity_doc_type, tckn_or_passport, citizenship_country, first_name, last_name)
+         VALUES ($1::uuid, $2::uuid, 'PASSPORT', 'DE99887766', 'DE', 'Hans', 'Mueller')
+         ON CONFLICT (profile_id) DO NOTHING`,
+        [profUuid, rptTenantUuid],
+      );
+      await client.query(
+        `INSERT INTO public.iam_staff_user (user_id, tenant_id, username, full_name, role_code, department_no)
+         VALUES ($1::uuid, $2::uuid, 'dr_r8_01', 'Dr. R8 Physician', 'MEDICAL_DIRECTOR', 12)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [staffUuid, rptTenantUuid],
+      );
+      await client.query(
+        `INSERT INTO public.folio_window (folio_window_id, tenant_id, seller_vkn_id, window_number, window_purpose, payer_profile_id)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 3, 'W3_MEDICAL_13L', $4::uuid)
+         ON CONFLICT (folio_window_id) DO NOTHING`,
+        [fwUuid, rptTenantUuid, vknUuid, profUuid],
+      );
+      await client.query(
+        `INSERT INTO public.ftr_clinical_cure_session (ftr_session_id, tenant_id, patient_profile_id, physician_user_id, icd10_diagnosis_code, routed_folio_window_id)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'M54.5', $5::uuid)
+         ON CONFLICT (ftr_session_id) DO NOTHING`,
+        [ftrUuid, rptTenantUuid, profUuid, staffUuid, fwUuid],
+      );
+      await client.query(
+        `INSERT INTO public.folio_ledger_entry (
+           entry_id, tenant_id, seller_vkn_id, folio_window_id, business_date, trx_code,
+           entry_direction, usali_schedule_code, logo_gl_account_code, net_amount_try,
+           kdv_rate_pct, kdv_amount_try, konaklama_tax_rate_pct, konaklama_tax_amt_try,
+           gross_amount_try, fx_amount, journal_batch_id
+         ) VALUES
+           ($1::uuid, $2::uuid, $3::uuid, $4::uuid, '2026-11-12'::date, 'FTR_CURE_325', 'D', 'SCH_03_MOD', '600.12.325', 4500.00, 0, 0.00, 0, 0.00, 4500.00, 4500.00, $5::uuid),
+           ($6::uuid, $2::uuid, $3::uuid, $4::uuid, '2026-11-12'::date, 'CASH_SETTLE',  'C', 'SCH_03_MOD', '100.01.001', 4500.00, 0, 0.00, 0, 0.00, 4500.00, 4500.00, $5::uuid)
+         ON CONFLICT (entry_id) DO NOTHING`,
+        [debUuid, rptTenantUuid, vknUuid, fwUuid, batchUuid, crdUuid],
+      );
+    });
+
+    const dataSource = await hydrateLiveReportDataSource(driver, rptTenantUuid, '2026-11-12');
+    const rpt22Rows = dataSource.customRowsByReportCode?.['RPT-22'] ?? [];
+    expect(rpt22Rows.length).toBeGreaterThanOrEqual(1);
+    expect(rpt22Rows[0]?.['exemptKdv325RevenueTry']).toBe('4500.00 TRY');
+    expect(rpt22Rows[0]?.['patientFullName']).toBe('Hans Mueller');
+    expect(rpt22Rows[0]?.['countryOfResidence']).toBe('DE');
+  });
 });

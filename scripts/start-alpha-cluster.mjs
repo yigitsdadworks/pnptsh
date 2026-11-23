@@ -62,6 +62,7 @@ async function loadClusterServerFactories() {
   if (!useDevVite) {
     const compiledEntryRelPaths = [
       'packages/kernel/dist/index.js',
+      'packages/db/dist/index.js',
       'apps/web-enterprise/dist/index.js',
       'apps/pos-kds-terminal/dist/index.js',
       'apps/staff-mobile-pwa/dist/index.js',
@@ -79,7 +80,7 @@ async function loadClusterServerFactories() {
       }
     }
 
-    const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+    const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
       await Promise.all(
         compiledEntryRelPaths.map((rel) => import(pathToFileURL(path.join(REPO_ROOT, rel)).href)),
       );
@@ -87,6 +88,8 @@ async function loadClusterServerFactories() {
     return {
       mintSignedSessionToken: kernelMod.mintSignedSessionToken,
       getRoleByCode: kernelMod.getRoleByCode,
+      getSharedPostgresPoolDriver: dbMod.getSharedPostgresPoolDriver,
+      toDeterministicUuid: dbMod.toDeterministicUuid,
       createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
       createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
       createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
@@ -114,9 +117,10 @@ async function loadClusterServerFactories() {
     logLevel: 'error',
   });
 
-  const [kernelMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
+  const [kernelMod, dbMod, portalMod, posMod, staffMod, guestMod, edgeLanMod, usbBridgeMod, pciVaultMod] =
     await Promise.all([
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'packages/kernel/src/index.ts')),
+      viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'packages/db/src/index.ts')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')),
       viteLoader.ssrLoadModule(path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/index.ts')),
@@ -131,6 +135,8 @@ async function loadClusterServerFactories() {
   return {
     mintSignedSessionToken: kernelMod.mintSignedSessionToken,
     getRoleByCode: kernelMod.getRoleByCode,
+    getSharedPostgresPoolDriver: dbMod.getSharedPostgresPoolDriver,
+    toDeterministicUuid: dbMod.toDeterministicUuid,
     createPanopteshPortalServer: portalMod.createPanopteshPortalServer,
     createPosKdsTerminalServer: posMod.createPosKdsTerminalServer,
     createStaffMobilePwaServer: staffMod.createStaffMobilePwaServer,
@@ -226,6 +232,8 @@ export async function startPanopteshAlphaCluster(options = {}) {
   const {
     mintSignedSessionToken,
     getRoleByCode,
+    getSharedPostgresPoolDriver,
+    toDeterministicUuid,
     createPanopteshPortalServer,
     createPosKdsTerminalServer,
     createStaffMobilePwaServer,
@@ -235,6 +243,15 @@ export async function startPanopteshAlphaCluster(options = {}) {
     startPciTokenizationVaultDaemon,
     viteLoader,
   } = await loadClusterServerFactories();
+
+  const sharedPgDriver =
+    typeof getSharedPostgresPoolDriver === 'function' ? getSharedPostgresPoolDriver() : null;
+  const pgQueryFn =
+    options.pgQueryFn ??
+    (sharedPgDriver ? (sql, params) => sharedPgDriver.query(sql, params) : undefined);
+  const pgTenantUuid =
+    options.pgTenantUuid ??
+    (typeof toDeterministicUuid === 'function' ? toDeterministicUuid('tenant', tenantId) : undefined);
 
   const sessionHmacSecret = options.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
   const bridgeHmacSecret = options.bridgeHmacSecret ?? process.env['PANOPTESH_BRIDGE_HMAC_SECRET'];
@@ -251,6 +268,8 @@ export async function startPanopteshAlphaCluster(options = {}) {
           httpPort: options.edgeLanHttpPort ?? 0,
           tcpPrinterPort: options.edgeLanTcpPort ?? 0,
           ...(hardwareServiceToken ? { serviceAuthToken: hardwareServiceToken } : {}),
+          ...(pgQueryFn ? { pgQueryFn } : {}),
+          ...(pgTenantUuid ? { pgTenantUuid } : {}),
           ...(options.gmp3TcpHost ? { gmp3TcpHost: options.gmp3TcpHost } : {}),
           ...(options.gmp3TcpPort !== undefined ? { gmp3TcpPort: options.gmp3TcpPort } : {}),
           ...(options.gmp3Transport ? { gmp3Transport: options.gmp3Transport } : {}),

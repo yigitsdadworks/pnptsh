@@ -2039,8 +2039,13 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 LIMIT 1`,
               [baseline.vknUuid, baseline.tenantUuid],
             );
-            const supplierVkn = vknLookupRes.rows[0]?.vkn_tax_number ?? '1234567890';
-            const supplierTitle = vknLookupRes.rows[0]?.legal_title ?? 'Panoptesh Resort F&B Outlet';
+            const supplierVkn = vknLookupRes.rows[0]?.vkn_tax_number?.trim();
+            if (!supplierVkn) {
+              throw new Error(
+                `MISSING_SELLER_VKN: Cannot emit GİB e-Adisyon for check ${candidateChk.checkId} without a persisted legal_entity_vkn row.`,
+              );
+            }
+            const supplierTitle = vknLookupRes.rows[0]?.legal_title?.trim() || 'Panoptesh Resort F&B Outlet';
             const adisyonDoc = buildGibEAdisyonUblXml({
               adisyonNumber: adisyonNo,
               ettnUuid: adisyonEttn,

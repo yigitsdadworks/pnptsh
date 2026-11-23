@@ -875,7 +875,7 @@ export class LiveReportSqlHydrator {
                   ) AS country_of_residence,
                   COUNT(DISTINCT f.ftr_session_id)::int AS completed_sessions,
                   COALESCE(MAX(f.hbys_external_sync_ref), 'PENDING') AS insurer_gop_status,
-                  COALESCE(SUM(CASE WHEN fle.entry_direction = 'DEBIT' THEN fle.gross_amount_try ELSE 0 END), 0)::numeric(18,2)::text AS exempt_kdv_rev_try,
+                  COALESCE(SUM(CASE WHEN fle.entry_direction = 'D' THEN fle.gross_amount_try ELSE 0 END), 0)::numeric(18,2)::text AS exempt_kdv_rev_try,
                   CASE
                     WHEN BOOL_AND(d.dossier_id IS NOT NULL AND d.physician_approved_by IS NOT NULL AND d.auditor_approved_by IS NOT NULL AND d.passport_no IS NOT NULL AND d.entry_stamp_scan_uri IS NOT NULL)
                       THEN 'VERIFIED'
@@ -890,7 +890,7 @@ export class LiveReportSqlHydrator {
             LIMIT 50`,
           [tenantUuid],
         ),
-        client.query<{ custody_session_id: string; child_name: string; age_zone_code: string; guardian_verified: boolean; custody_state: string }>(
+        client.query<{ custody_session_id: string; child_name: string; age_zone_code: string; guardian_verified: boolean; custody_state: string; session_date: string }>(
           `SELECT k.custody_session_id::text,
                   COALESCE(
                     NULLIF(TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')), ''),
@@ -898,7 +898,8 @@ export class LiveReportSqlHydrator {
                   ) AS child_name,
                   k.age_zone_code::text,
                   (k.drop_off_guardian_id IS NOT NULL) AS guardian_verified,
-                  k.custody_state::text
+                  k.custody_state::text,
+                  k.checked_in_at::date::text AS session_date
              FROM public.kids_club_custody_session k
              LEFT JOIN public.golden_profile gp ON gp.profile_id = k.child_profile_id AND gp.tenant_id = k.tenant_id
             WHERE k.tenant_id = $1::uuid
@@ -926,8 +927,8 @@ export class LiveReportSqlHydrator {
              FROM public.security_incident_and_patrol_log WHERE tenant_id = $1::uuid ORDER BY occurred_at DESC LIMIT 50`,
           [tenantUuid],
         ),
-        client.query<{ manifest_id: string; transport_type: string; vehicle_plate: string; uetds_transmission_ref: string; kumanya_lunchbox_count: number }>(
-          `SELECT manifest_id::text, transport_type::text, vehicle_plate, COALESCE(uetds_transmission_ref, 'PENDING') AS uetds_transmission_ref, COALESCE(kumanya_lunchbox_count, 0)::int AS kumanya_lunchbox_count
+        client.query<{ manifest_id: string; transport_type: string; vehicle_plate: string; uetds_transmission_ref: string; kumanya_lunchbox_count: number; departure_date: string }>(
+          `SELECT manifest_id::text, transport_type::text, vehicle_plate, COALESCE(uetds_transmission_ref, 'PENDING') AS uetds_transmission_ref, COALESCE(kumanya_lunchbox_count, 0)::int AS kumanya_lunchbox_count, scheduled_departure_ts::date::text AS departure_date
              FROM public.transport_shuttle_manifest WHERE tenant_id = $1::uuid ORDER BY scheduled_departure_ts DESC LIMIT 50`,
           [tenantUuid],
         ),
@@ -1079,14 +1080,27 @@ export class LiveReportSqlHydrator {
           const shareRev = directRevDec.gt(0)
             ? directRevDec
             : spaTotalRevDec.times(toSafeInt(r.sessions_cnt)).dividedBy(spaTotalSessions);
-          const utilPct = new Decimal(toSafeInt(r.total_minutes)).dividedBy(480).times(100).toFixed(2);
+          const avgShiftHours =
+            hrShiftRowsRes.rows.length > 0
+              ? hrShiftRowsRes.rows
+                  .reduce((acc, s) => acc.plus(new Decimal(s.net_working_hours || '8')), new Decimal(0))
+                  .dividedBy(hrShiftRowsRes.rows.length)
+              : new Decimal(8);
+          const shiftWindowMinutes = Decimal.max(new Decimal(60), avgShiftHours.times(60));
+          const utilPct = new Decimal(toSafeInt(r.total_minutes))
+            .dividedBy(shiftWindowMinutes)
+            .times(100)
+            .toFixed(2);
+          const commissionRate = new Decimal(
+            process.env['PANOPTESH_SPA_COMMISSION_RATE']?.trim() || '0.10',
+          );
           return {
             resourceCode: r.resource_code,
             resourceName: `Thermal Suite ${r.resource_code}`,
             bookedHoursOrTurns: toSafeInt(r.sessions_cnt),
             utilizationRatePct: `${utilPct}%`,
             serviceRevenueTry: `${shareRev.toFixed(2)} TRY`,
-            therapistCommissionTry: `${shareRev.times(new Decimal('0.10')).toFixed(2)} TRY`,
+            therapistCommissionTry: `${shareRev.times(commissionRate).toFixed(2)} TRY`,
             turnaroundDurationMins: toSafeInt(r.avg_turnaround_mins),
           };
         }),
@@ -1100,14 +1114,16 @@ export class LiveReportSqlHydrator {
           statutory8DocPass: r.doc_pass_status,
         })),
         'RPT-23': kidsRowsRes.rows.map((r) => {
-          const totalKumanya = shuttleRowsRes.rows.reduce((sum, s) => sum + toSafeInt(s.kumanya_lunchbox_count), 0);
+          const dateKumanya = shuttleRowsRes.rows
+            .filter((s) => s.departure_date === r.session_date)
+            .reduce((sum, s) => sum + toSafeInt(s.kumanya_lunchbox_count), 0);
           return {
             sessionOrAssetCode: r.custody_session_id,
             childOrParticipant: r.child_name,
             ageZoneMonths: r.age_zone_code,
             guardianWaiverSigned: r.guardian_verified ? 'SIGNED' : 'PENDING',
             custodyOrRentalStatus: r.custody_state,
-            kumanyaBoxIssued: totalKumanya > 0 ? `${totalKumanya} ISSUED` : 'NONE',
+            kumanyaBoxIssued: dateKumanya > 0 ? `${dateKumanya} ISSUED` : 'NONE',
           };
         }),
         'RPT-24': poRowsRes.rows.map((r) => ({
@@ -1115,7 +1131,7 @@ export class LiveReportSqlHydrator {
           supplierName: r.supplier_name,
           poValueTry: `${toFixedMoneyString(r.po_value_try)} TRY`,
           threeQuoteNpvSavingsTry: `${toFixedMoneyString(r.npv_savings_try)} TRY`,
-          receivingScaleVarianceKg: r.scale_variance_pct,
+          receivingScaleVariancePct: `${r.scale_variance_pct}%`,
           threeWayMatchStatus: r.match_status,
         })),
         'RPT-25': wmsLotRowsRes.rows.map((r) => ({

@@ -6911,9 +6911,10 @@ export class EdgeHttpRpcGateway {
                     const vehiclePlate = typeof item['vehiclePlate'] === 'string' ? item['vehiclePlate'].trim() : '';
                     const driverFullName = typeof item['driverFullName'] === 'string' ? item['driverFullName'].trim() : '';
                     const driverTckn = typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
-                    if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn) {
+                    const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
+                    if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn || rawLines.length === 0) {
                       throw new Error(
-                        'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, and driverTckn.',
+                        'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, driverTckn, and non-empty lines.',
                       );
                     }
                     docXml = buildGibEIrsaliyeDespatchAdviceXml({
@@ -6926,14 +6927,15 @@ export class EdgeHttpRpcGateway {
                       vehiclePlate,
                       driverFullName: driverFullName || 'Assigned Driver',
                       driverTckn,
-                      lines: Array.isArray(item['lines']) ? (item['lines'] as never[]) : [],
+                      lines: rawLines,
                     }).xml;
                   } else {
                     const tableCode = typeof item['tableCode'] === 'string' ? item['tableCode'].trim() : '';
                     const checkId = typeof item['checkId'] === 'string' ? item['checkId'].trim() : '';
-                    if (!supplierVkn || !tableCode || !checkId) {
+                    const rawLines = Array.isArray(item['lines']) ? (item['lines'] as never[]) : [];
+                    if (!supplierVkn || !tableCode || !checkId || rawLines.length === 0) {
                       throw new Error(
-                        'MISSING_STATUTORY_PAYLOAD: GIB_EADISYON outbox item requires ublTrXml or supplierVkn, tableCode, and checkId.',
+                        'MISSING_STATUTORY_PAYLOAD: GIB_EADISYON outbox item requires ublTrXml or supplierVkn, tableCode, checkId, and non-empty lines.',
                       );
                     }
                     docXml = buildGibEAdisyonUblXml({
@@ -6944,7 +6946,7 @@ export class EdgeHttpRpcGateway {
                       supplierTitle: supplierTitle || 'Panoptesh Resort F&B',
                       tableCode,
                       checkId,
-                      lines: Array.isArray(item['lines']) ? (item['lines'] as never[]) : [],
+                      lines: rawLines,
                     }).xml;
                   }
                 }
@@ -9336,10 +9338,12 @@ export class EdgeHttpRpcGateway {
               item_name: string;
               quantity: string;
               unit_price_try: string;
+              tax_type_code: string;
             }>(
               `SELECT COALESCE(p.item_name_tr, l.plu_id::text) AS item_name,
                       COALESCE(l.quantity, 1)::numeric(12,3)::text AS quantity,
-                      COALESCE(l.unit_price_try, 0)::numeric(18,2)::text AS unit_price_try
+                      COALESCE(l.unit_price_try, 0)::numeric(18,2)::text AS unit_price_try,
+                      COALESCE(p.tax_type_code, 'KDV_10') AS tax_type_code
                  FROM public.pos_check_line l
                  LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
                 WHERE l.pos_check_id = $1::uuid AND l.tenant_id = $2::uuid
@@ -9351,6 +9355,13 @@ export class EdgeHttpRpcGateway {
           if (checkHydrated) {
             const openedDate = new Date(checkHydrated.hdr.opened_at);
             const issueIso = Number.isNaN(openedDate.getTime()) ? nowIso : openedDate.toISOString();
+            const mapTaxTypeToKdvPct = (code: string): number => {
+              const upper = code.trim().toUpperCase();
+              if (upper.includes('EXEMPT') || upper.includes('325') || upper === 'KDV_0') return 0;
+              if (upper === 'KDV_1' || upper.includes('01')) return 1;
+              if (upper === 'KDV_20' || upper.includes('ALCOHOL') || upper.includes('20')) return 20;
+              return 10;
+            };
             const adisyonXml = buildGibEAdisyonUblXml({
               adisyonNumber: `ADS${issueIso.slice(0, 10).replace(/-/g, '')}${checkHydrated.hdr.pos_check_id.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase()}`,
               ...(checkHydrated.hdr.e_adisyon_ettn_uuid ? { ettnUuid: checkHydrated.hdr.e_adisyon_ettn_uuid } : {}),
@@ -9365,7 +9376,7 @@ export class EdgeHttpRpcGateway {
                 itemName: l.item_name,
                 quantity: Number(l.quantity) || 1,
                 unitPriceTry: l.unit_price_try,
-                kdvRatePct: 10,
+                kdvRatePct: mapTaxTypeToKdvPct(l.tax_type_code),
               })),
             });
             return {
