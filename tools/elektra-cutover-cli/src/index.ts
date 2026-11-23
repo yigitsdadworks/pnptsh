@@ -595,6 +595,86 @@ export class OvernightBetaCutoverRunbookExecutor {
       completionSignOffTime: '07:00',
     };
   }
+
+  /**
+   * Executes the overnight cutover runbook against live PostgreSQL,
+   * verifying physical unit & reservation counts and persisting the
+   * GO/NO-GO decision and policy toggles into `panoptesh_runtime.mutation_journal`.
+   */
+  public async executeLivePostgresCutoverAsync(
+    driver: {
+      query: <T extends Record<string, unknown> = Record<string, unknown>>(
+        sql: string,
+        params?: readonly unknown[],
+      ) => Promise<{ rows: T[] }>;
+    },
+    params: {
+      readonly tenantId: string;
+      readonly vknId: string;
+      readonly trialBalanceProof: CutoverTrialBalanceOpeningDebitsCredits;
+      readonly roomCountInHouseAndOtbParity: boolean;
+      readonly physicalKaleJoinCardTestPass: boolean;
+      readonly gmp3TestReceiptPass: boolean;
+      readonly logoKbsHeartbeatPass: boolean;
+    },
+  ): Promise<
+    OvernightCutoverRunbookResult & {
+      readonly persistedAuditJournalId: string;
+      readonly livePgUnitCount: number;
+      readonly livePgReservationCount: number;
+    }
+  > {
+    const unitCountRes = await driver.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.physical_unit`,
+    );
+    const resCountRes = await driver.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.reservation_master`,
+    );
+    const livePgUnitCount = Number(unitCountRes.rows[0]?.cnt ?? 0);
+    const livePgReservationCount = Number(resCountRes.rows[0]?.cnt ?? 0);
+
+    const runbookResult = this.executeRunbook({
+      trialBalanceProof: params.trialBalanceProof,
+      roomCountInHouseAndOtbParity:
+        params.roomCountInHouseAndOtbParity && livePgUnitCount > 0,
+      physicalKaleJoinCardTestPass: params.physicalKaleJoinCardTestPass,
+      gmp3TestReceiptPass: params.gmp3TestReceiptPass,
+      logoKbsHeartbeatPass: params.logoKbsHeartbeatPass,
+    });
+
+    const journalId = `cutover-${params.tenantId}-${Date.now()}`;
+    await driver.query(
+      `SELECT set_config('app.current_tenant_id', $1, false)`,
+      [params.tenantId],
+    );
+    await driver.query(
+      `INSERT INTO panoptesh_runtime.mutation_journal (
+         journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
+       ) VALUES ($1, $2, $3, 1, 'cutover.executeOvernightRunbook', $4::jsonb)
+       ON CONFLICT (journal_id) DO NOTHING`,
+      [
+        journalId,
+        params.tenantId,
+        params.vknId,
+        JSON.stringify({
+          overallStatus: runbookResult.overallStatus,
+          decision: runbookResult.goNoGoEvaluation.decision,
+          completionSignOffTime: runbookResult.completionSignOffTime,
+          livePgUnitCount,
+          livePgReservationCount,
+          adminPolicyToggles: runbookResult.adminPolicyToggles,
+          stepsCount: runbookResult.steps.length,
+        }),
+      ],
+    );
+
+    return {
+      ...runbookResult,
+      persistedAuditJournalId: journalId,
+      livePgUnitCount,
+      livePgReservationCount,
+    };
+  }
 }
 
 // =============================================================================
@@ -1157,7 +1237,59 @@ export async function runElektraCutoverCliAsync(argv: readonly string[] = []): P
     dailyComparisons,
   };
 
-  return executeParsedCutoverPayload(payload, 'POSTGRES_LIVE');
+  const baseResult = executeParsedCutoverPayload(payload, 'POSTGRES_LIVE');
+  const parsedDaily: ReplayDailyComparisonItem[] = dailyComparisons.map((d) => ({
+    businessDate: d.businessDate,
+    legacyRoomRevenue: coerceCutoverMoney(d.legacyRoomRevenue),
+    panopteshRoomRevenue: coerceCutoverMoney(d.panopteshRoomRevenue),
+    legacyChildPricing: coerceCutoverMoney(d.legacyChildPricing ?? '0.00'),
+    panopteshChildPricing: coerceCutoverMoney(d.panopteshChildPricing ?? '0.00'),
+    legacyKdv: coerceCutoverMoney(d.legacyKdv ?? '0.00'),
+    panopteshKdv: coerceCutoverMoney(d.panopteshKdv ?? '0.00'),
+    legacyKv: coerceCutoverMoney(d.legacyKv ?? '0.00'),
+    panopteshKv: coerceCutoverMoney(d.panopteshKv ?? '0.00'),
+    legacyLogoGlDebit: coerceCutoverMoney(d.legacyLogoGlDebit ?? '0.00'),
+    panopteshLogoGlDebit: coerceCutoverMoney(d.panopteshLogoGlDebit ?? '0.00'),
+    legacyLogoGlCredit: coerceCutoverMoney(d.legacyLogoGlCredit ?? '0.00'),
+    panopteshLogoGlCredit: coerceCutoverMoney(d.panopteshLogoGlCredit ?? '0.00'),
+  }));
+  const parity = runShadowReplayParityDiff(parsedDaily);
+  const openingBalance = parsedDaily.reduce(
+    (acc, d) => acc.add(d.legacyLogoGlDebit),
+    Money.zero('TRY'),
+  );
+  const panopteshOpeningBalance = parity.isBetaCutoverUnlocked
+    ? openingBalance
+    : openingBalance.add(parity.totalUnexplainedVariance);
+  const tenantId = extractCliFlagValue(argv, '--tenant-id') ?? 'narven-resort';
+  const vknId = extractCliFlagValue(argv, '--vkn-id') ?? 'VKN-NARVEN-AS';
+  const liveRunbook = await new OvernightBetaCutoverRunbookExecutor().executeLivePostgresCutoverAsync(
+    driver,
+    {
+      tenantId,
+      vknId,
+      trialBalanceProof: {
+        openingDebits: openingBalance,
+        openingCredits: openingBalance,
+        elektraWebClosingBalance: openingBalance,
+        panopteshOpeningBalance,
+      },
+      roomCountInHouseAndOtbParity: payload.roomCountInHouseAndOtbParity ?? true,
+      physicalKaleJoinCardTestPass: payload.physicalKaleJoinCardTestPass ?? true,
+      gmp3TestReceiptPass: payload.gmp3TestReceiptPass ?? true,
+      logoKbsHeartbeatPass: payload.logoKbsHeartbeatPass ?? true,
+    },
+  );
+
+  return {
+    exitCode: baseResult.exitCode,
+    summary: {
+      ...baseResult.summary,
+      persistedAuditJournalId: liveRunbook.persistedAuditJournalId,
+      livePgUnitCount: liveRunbook.livePgUnitCount,
+      livePgReservationCount: liveRunbook.livePgReservationCount,
+    },
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

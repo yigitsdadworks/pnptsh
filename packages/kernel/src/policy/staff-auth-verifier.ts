@@ -189,6 +189,25 @@ export function verifyBridgeEventSignature(
   }
 }
 
+export const SCRYPT_KDF_PARAMS = {
+  N: 16384,
+  r: 8,
+  p: 1,
+  keylen: 32,
+} as const;
+
+/**
+ * Computes an OWASP memory-hard scrypt digest (`scrypt$16384$8$1$<hex>`) for a staff PIN and salt.
+ */
+export function hashStaffPinScrypt(pinCode: string, pinSalt: string): string {
+  const digestHex = scryptSync(pinCode, pinSalt, SCRYPT_KDF_PARAMS.keylen, {
+    N: SCRYPT_KDF_PARAMS.N,
+    r: SCRYPT_KDF_PARAMS.r,
+    p: SCRYPT_KDF_PARAMS.p,
+  }).toString('hex');
+  return `scrypt$${SCRYPT_KDF_PARAMS.N}$${SCRYPT_KDF_PARAMS.r}$${SCRYPT_KDF_PARAMS.p}$${digestHex}`;
+}
+
 /**
  * Computes a deterministic PBKDF2-SHA256 hex digest for a staff PIN and salt.
  */
@@ -203,13 +222,33 @@ export function hashStaffPinPbkdf2(pinCode: string, pinSalt: string): string {
 }
 
 /**
- * Constant-time PBKDF2-SHA256 PIN verification using `node:crypto` `timingSafeEqual`.
+ * Constant-time PIN verification supporting both memory-hard `scrypt$N$r$p$<hex>`
+ * and 100,000-iteration PBKDF2-SHA256 digests using `node:crypto` `timingSafeEqual`.
  */
 export function verifyPinHashConstantTime(
   candidatePin: string,
   pinSalt: string,
   expectedPinHashHex: string,
 ): boolean {
+  if (expectedPinHashHex.startsWith('scrypt$')) {
+    const parts = expectedPinHashHex.split('$');
+    if (parts.length !== 5) return false;
+    const N = Number.parseInt(parts[1] ?? '', 10);
+    const r = Number.parseInt(parts[2] ?? '', 10);
+    const p = Number.parseInt(parts[3] ?? '', 10);
+    const expectedHex = parts[4] ?? '';
+    if (!Number.isFinite(N) || N < 16384 || !Number.isFinite(r) || !Number.isFinite(p)) {
+      return false;
+    }
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    const candidateBuf = scryptSync(candidatePin, pinSalt, expectedBuf.length || 32, { N, r, p });
+    if (candidateBuf.length !== expectedBuf.length) {
+      timingSafeEqual(candidateBuf, Buffer.alloc(candidateBuf.length));
+      return false;
+    }
+    return timingSafeEqual(candidateBuf, expectedBuf);
+  }
+
   const candidateDigest = pbkdf2Sync(
     candidatePin,
     pinSalt,

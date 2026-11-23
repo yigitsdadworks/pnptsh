@@ -319,6 +319,74 @@ export interface PcscSmartCardTransport {
 }
 
 /**
+ * Optional native PC/SC (`pcsclite`) & USB HID (`node-hid`) smart-card transport adapter.
+ * Probes native driver availability lazily and fails closed with `CardReaderNotPresentError`
+ * when native workstation drivers are not installed (or falls back to TcpPcscBridgeTransport).
+ */
+export class NativePcscAndHidTransport implements PcscSmartCardTransport {
+  private nativeModuleLoaded = false;
+  private nativeReaderName: string | null = null;
+  private readonly fallbackTcp: TcpPcscBridgeTransport;
+
+  constructor(options?: { fallbackTcp?: TcpPcscBridgeTransport | undefined }) {
+    this.fallbackTcp = options?.fallbackTcp ?? new TcpPcscBridgeTransport();
+  }
+
+  public async probeNativeDriversAsync(): Promise<{
+    pcscliteAvailable: boolean;
+    nodeHidAvailable: boolean;
+    activeReaderName: string | null;
+  }> {
+    let pcscliteAvailable = false;
+    let nodeHidAvailable = false;
+    try {
+      const pcscMod = await import(/* @vite-ignore */ 'pcsclite' as string).catch(() => null);
+      if (pcscMod) {
+        pcscliteAvailable = true;
+        this.nativeModuleLoaded = true;
+        this.nativeReaderName = 'NATIVE_PCSCLITE_READER';
+      }
+    } catch {
+      pcscliteAvailable = false;
+    }
+    try {
+      const hidMod = await import(/* @vite-ignore */ 'node-hid' as string).catch(() => null);
+      if (hidMod) {
+        nodeHidAvailable = true;
+      }
+    } catch {
+      nodeHidAvailable = false;
+    }
+    return {
+      pcscliteAvailable,
+      nodeHidAvailable,
+      activeReaderName: this.nativeReaderName,
+    };
+  }
+
+  isReaderConnected(): boolean {
+    return this.nativeModuleLoaded || this.fallbackTcp.isReaderConnected();
+  }
+
+  async transmitApduSequence(
+    apdus: DesfireEv3ApduSequence,
+    payload: KaleCardEncodeRequest,
+  ): Promise<{ sw1: number; sw2: number; readerName: string; atrHex: string }> {
+    if (this.fallbackTcp.isReaderConnected()) {
+      return this.fallbackTcp.transmitApduSequence(apdus, payload);
+    }
+    if (!this.nativeModuleLoaded) {
+      throw new CardReaderNotPresentError(
+        'NATIVE_PCSC_DRIVER_NOT_INSTALLED: Install pcsclite/node-hid or configure PANOPTESH_PCSC_READER_HOST & PANOPTESH_PCSC_READER_PORT.',
+      );
+    }
+    throw new CardReaderNotPresentError(
+      'NATIVE_PCSC_CARD_NOT_DETECTED: Native PC/SC driver loaded but no contactless DESFire EV3 card present on reader.',
+    );
+  }
+}
+
+/**
  * TCP PC/SC bridge transport talking to local workstation pcsclite daemon when configured.
  */
 export class TcpPcscBridgeTransport implements PcscSmartCardTransport {
