@@ -26,13 +26,13 @@ import {
   ReadReplicaMutationForbiddenError,
   BaseTableAccessForbiddenError,
   PreconditionStateHashInvalidError,
-  InMemorySqlBackedDatabaseClient,
   PanopteshOperationalRepository,
   withTenantTransaction,
   withTenantRlsTransaction,
   GistExclusionConflictError,
   RlsInvalidTenantContextError,
 } from '@panoptesh/db';
+import { InMemorySqlBackedDatabaseClient } from '@panoptesh/db/testing';
 
 function resolvePsqlBinary(): string {
   const candidates = [

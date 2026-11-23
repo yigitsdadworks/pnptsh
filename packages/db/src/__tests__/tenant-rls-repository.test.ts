@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   TenantRlsTransactionContext,
-  InMemorySqlBackedDatabaseClient,
   PanopteshOperationalRepository,
   withTenantRlsTransaction,
   withTenantTransaction,
@@ -12,6 +11,7 @@ import {
   RlsInvalidTenantContextError,
   APPEND_ONLY_TABLES,
 } from '../index.js';
+import { InMemorySqlBackedDatabaseClient } from '../testing/index.js';
 
 describe('Wave 17A: Phase 1 Database Persistence & Tenant RLS Transaction Layer', () => {
   let client: InMemorySqlBackedDatabaseClient;

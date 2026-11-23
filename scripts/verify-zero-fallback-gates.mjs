@@ -158,6 +158,85 @@ const zeroMatchGates = [
     roots: [...ALL_PROD_SRC, path.join(REPO_ROOT, 'scripts')],
     excludeTestHelpersDir: true,
   },
+
+  // Round 4 Security, Integrity & UI Gates
+  {
+    id: 'R4.SEC1',
+    desc: 'Zero hardcoded AES keys, fake KamuSM cert, simulateFailure outbox hook, or demo IYS codes in prod src',
+    pattern: String.raw`DEFAULT_PASSPHRASE_KEY_HEX|PANOPTESH_DOWNTIME_KEY_HEX.*'0'\.repeat\(64\)|TUBITAK KamuSM Mali Muhur ESHS|item\['simulateFailure'\] === true|iysCode \?\? '990001'|brandCode \?\? '880001'`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R4.SEC2',
+    desc: 'Zero hardcoded BLOCK-A1/B2/C3 RBAC defaults, single-round SHA-256 PINs, or NODE_ENV===production mTLS fail-open bypasses in prod src',
+    pattern: String.raw`allowedBlockIds: \['BLOCK-A1', 'BLOCK-B2', 'BLOCK-C3'\]|DAEMON_MTLS_REQUIRED_IN_PRODUCTION|createHash\('sha256'\)\.update\(\`\$\{salt\}:\$\{`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'R4.UI1',
+    desc: 'Zero RUN_FULL_AUDIT_CLOSURE no-op or hardcoded Narven 2026-07-14 Tape Chart fixtures',
+    pattern: String.raw`RUN_FULL_AUDIT_CLOSURE|RES-NRV-EARLY-101|RES-NRV-NOSHOW-01`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R4.SAGA1',
+    desc: 'Zero fabricated saga constants (AUTH-TENDER2, zNumber=42, receiptNumber=1018, logicalRef=981200, KALE_SECTOR_WRITE)',
+    pattern: String.raw`AUTH-TENDER2-|zNumber = 42|receiptNumber = 1018|logicalRef = 981200|KALE_SECTOR_WRITE\|`,
+    roots: ALL_PROD_SRC,
+  },
+  // Round 5 Live-SQL & Hardware Framing Gates
+  {
+    id: 'R5.SQL1',
+    desc: 'Zero silent .catch(() => ({ rows: [] })) SQL error swallowers in live-report-sql-hydrator.ts',
+    pattern: String.raw`\.catch\(\(\) => \(\{ rows: \[\]`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src')],
+  },
+  {
+    id: 'R5.SAGA2',
+    desc: 'Zero synchronous stub saga literals (turnstileAccessSynced: true, fefoDeductedItemsCount) in prod src',
+    pattern: String.raw`turnstileAccessSynced: true|fefoDeductedItemsCount:`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R5.HW1',
+    desc: 'Zero malformed single-register sendModbusAdu(0x10, ...) calls in prod src',
+    pattern: String.raw`sendModbusAdu\(0x10,`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R5.UI2',
+    desc: 'Zero residual DISC-NA-204 / DISC-NA-104 hardcoded Night Audit seeds in prod src',
+    pattern: String.raw`DISC-NA-204|DISC-NA-104`,
+    roots: ALL_PROD_SRC,
+  },
+  // Round 6 Strict 63/63 Drawers & Registered UI Actions Gates
+  {
+    id: 'R6.UI1',
+    desc: 'Zero generic catch-all drawer inputs (operationalNote/operationalAmount/!isStrictDrawer) in drawer-overlay-engine.tsx',
+    pattern: String.raw`!isStrictDrawer|name="operationalNote"|name="operationalAmount"|drawer-conditional-fields`,
+    roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/drawer-overlay-engine.tsx')],
+  },
+  {
+    id: 'R6.UI2',
+    desc: 'Zero silent Section 12 Universal Fallback catch-all in hospitality-client-runtime.ts',
+    pattern: String.raw`Universal Fallback for any \[data-has-onclick`,
+    roots: [path.join(REPO_ROOT, 'packages/ui/src/hospitality-client-runtime.ts')],
+  },
+  // Round 6 Full Normalized OLTP & Test Boundary Gates
+  {
+    id: 'R6.OLTP1',
+    desc: 'Zero JSONB tenant_state_snapshots or panoptesh_runtime.relational_* shadow tables in prod src',
+    pattern: String.raw`tenant_state_snapshots|panoptesh_runtime\.relational_`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R6.OLTP2',
+    desc: 'Zero InMemorySqlBackedDatabaseClient in prod src (isolated to @panoptesh/db/testing)',
+    pattern: String.raw`InMemorySqlBackedDatabaseClient`,
+    roots: ALL_PROD_SRC,
+    excludeTestHelpersDir: true,
+  },
 ];
 
 const minCountGates = [
@@ -234,10 +313,10 @@ const minCountGates = [
   },
   {
     id: 'P3.S2',
-    desc: 'PCI Vault enforces isPciServiceTokenAuthorized across all routes (>= 5)',
+    desc: 'PCI Vault enforces isPciServiceTokenAuthorized across all routes (>= 4, /api/pci/detokenize disabled)',
     pattern: String.raw`isPciServiceTokenAuthorized`,
     roots: [path.join(REPO_ROOT, 'apps/pci-tokenization-vault/src')],
-    min: 5,
+    min: 4,
   },
 ];
 
@@ -277,10 +356,13 @@ if (!skipDb) {
     SELECT
       (SELECT count(*) FROM pg_tables WHERE schemaname = 'public')::int AS public_tables,
       (SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace)::int AS public_check_constraints,
-      (SELECT count(*) FROM pg_tables t
-       WHERE t.schemaname = 'public'
-         AND (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM public.%I', t.tablename), false, true, '')))[1]::text::int = 0
-      )::int AS empty_public_tables;
+      (SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_folio_ledger_double_entry_balance')::int AS double_entry_trigger_count,
+      (SELECT count(*) FROM (
+        SELECT tenant_id, business_date
+        FROM public.folio_ledger_entry
+        GROUP BY tenant_id, business_date
+        HAVING COALESCE(SUM(CASE WHEN entry_direction = 'D' THEN gross_amount_try ELSE -gross_amount_try END), 0) <> 0
+      ) imbal)::int AS imbalanced_ledger_dates;
   `.trim();
 
   const dbRes = spawnSync(psqlBin, [dbUrl, '-At', '-c', sql], {
@@ -294,15 +376,15 @@ if (!skipDb) {
     );
   } else {
     const parts = (dbRes.stdout || '').trim().split('|').map((v) => Number.parseInt(v, 10));
-    const [publicTables, checkConstraints, emptyTables] = parts;
-    if (publicTables !== 154 || !(checkConstraints >= 12) || emptyTables !== 0) {
+    const [publicTables, checkConstraints, balanceTriggerCount, imbalancedDates] = parts;
+    if (publicTables !== 154 || !(checkConstraints >= 12) || balanceTriggerCount < 1 || imbalancedDates !== 0) {
       failed = true;
       console.error(
-        `[FAIL] DB.1: PostgreSQL gate failed: public_tables=${publicTables} (expected 154), public_check_constraints=${checkConstraints} (expected >= 12), empty_public_tables=${emptyTables} (expected 0)`,
+        `[FAIL] DB.1: PostgreSQL gate failed: public_tables=${publicTables} (expected 154), public_check_constraints=${checkConstraints} (expected >= 12), double_entry_trigger=${balanceTriggerCount} (expected >= 1), imbalanced_ledger_dates=${imbalancedDates} (expected 0)`,
       );
     } else {
       console.log(
-        `[PASS] DB.1: PostgreSQL panoptesh_test verified (public_tables=${publicTables}, public_check_constraints=${checkConstraints}, empty_public_tables=${emptyTables})`,
+        `[PASS] DB.1: PostgreSQL panoptesh_test verified (public_tables=${publicTables}, public_check_constraints=${checkConstraints}, double_entry_trigger=${balanceTriggerCount}, imbalanced_ledger_dates=${imbalancedDates})`,
       );
     }
   }

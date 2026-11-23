@@ -641,8 +641,6 @@ export async function clearTestTenantOperationalStateAsync(
         `DELETE FROM panoptesh_runtime.sister_app_state_snapshots WHERE tenant_id = $1`,
         [safeTenantId],
       ).catch(() => {});
-      await client.query(`DELETE FROM panoptesh_runtime.relational_tenants WHERE tenant_id = $1`, [safeTenantId]).catch(() => {});
-      await client.query(`DELETE FROM panoptesh_runtime.tenant_state_snapshots WHERE tenant_id = $1`, [safeTenantId]).catch(() => {});
     }
   });
 }

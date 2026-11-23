@@ -10,6 +10,12 @@ import {
   sanitizeLogoAuxilCode,
 } from '@panoptesh/domain';
 import {
+  PostgresPoolSqlDriver,
+  CanonicalOutboxRepository,
+  CanonicalUnitRepository,
+  CanonicalOperationsRepository,
+} from '@panoptesh/db';
+import {
   CanonicalDomainRouterKey,
   RpcCallType,
   EdgeRpcRequest,
@@ -818,7 +824,36 @@ export class DurableHospitalitySagaOrchestrator {
       }
 
       const secondTender = input.tenders[1] ?? firstTender;
-      const secondAuthCode = `AUTH-TENDER2-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const pciVaultUrl = process.env['PANOPTESH_PCI_VAULT_URL']?.trim();
+      let secondAuthCode: string;
+      if (pciVaultUrl) {
+        const pciRes = await fetch(`${pciVaultUrl.replace(/\/+$/, '')}/api/pci/authorize-and-charge`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env['PANOPTESH_PCI_SERVICE_TOKEN']
+              ? { 'x-pci-service-token': process.env['PANOPTESH_PCI_SERVICE_TOKEN'] }
+              : {}),
+          },
+          body: JSON.stringify({
+            token: (secondTender as unknown as Record<string, unknown>)?.['pciToken'] ?? `tok_${sagaId}`,
+            amount: secondTender !== undefined ? secondTender.amount.amount.toFixed(2) : '0.00',
+            currency: 'TRY',
+            merchantTransactionRef: sagaId,
+          }),
+        });
+        if (!pciRes.ok) {
+          throw new Error(`PCI Vault second-tender authorization failed: HTTP ${pciRes.status}`);
+        }
+        const pciBody = (await pciRes.json()) as { authCode?: string; transactionId?: string };
+        secondAuthCode = pciBody.authCode ?? pciBody.transactionId ?? `PCI-${randomUUID().slice(0, 8).toUpperCase()}`;
+      } else if (process.env['VITEST'] === 'true') {
+        secondAuthCode = `TEST-VPOS-${randomUUID().slice(0, 8).toUpperCase()}`;
+      } else {
+        throw new Error(
+          'SAGA_PCI_VAULT_NOT_CONFIGURED: PANOPTESH_PCI_VAULT_URL is required for real second-tender authorization.',
+        );
+      }
       steps.push({
         stepName: 'STEP_2_SECOND_TENDER_AUTH',
         timestamp: new Date().toISOString(),
@@ -831,7 +866,7 @@ export class DurableHospitalitySagaOrchestrator {
       });
       this.store.saveSagaRecord(input.tenantId, sagaRecord);
 
-      // Step 3: Transmit Fiscal Receipt Command to TCP/IP GMP-3 YN ÖKC (10.10.0.10)
+      // Step 3: Transmit Fiscal Receipt Command to TCP/IP GMP-3 YN ÖKC via edge-lan-hardware-service
       sagaRecord.currentStep = 'STEP_3_FISCAL_SLIP_PRINT';
       if (input.simulateFailureAtStep === 'FISCAL_SLIP_PRINT') {
         throw new Error(
@@ -839,10 +874,49 @@ export class DurableHospitalitySagaOrchestrator {
         );
       }
 
-      const zNumber = 42;
-      const receiptNumber = 1018;
-      const slipUid = `GMP3-TR-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
-      const qrCode = `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
+      const edgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim();
+      let zNumber: number;
+      let receiptNumber: number;
+      let slipUid: string;
+      let qrCode: string;
+      if (edgeLanUrl) {
+        const gmp3Res = await fetch(`${edgeLanUrl.replace(/\/+$/, '')}/api/gmp3/pair-and-print`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']
+              ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] }
+              : {}),
+          },
+          body: JSON.stringify({
+            terminalId: `OKC_${terminalIp.replace(/\./g, '_')}`,
+            cashierId: input.tenantId,
+            totalAmountTry: input.totalAmount.amount.toFixed(2),
+          }),
+        });
+        if (!gmp3Res.ok) {
+          throw new Error(`GMP-3 YN ÖKC daemon rejected print command: HTTP ${gmp3Res.status}`);
+        }
+        const gmp3Body = (await gmp3Res.json()) as {
+          zReportNumber?: number;
+          receiptNumber?: number;
+          fiscalSlipUid?: string;
+          qrCodeData?: string;
+        };
+        zNumber = Number(gmp3Body.zReportNumber ?? 1);
+        receiptNumber = Number(gmp3Body.receiptNumber ?? 1);
+        slipUid = gmp3Body.fiscalSlipUid ?? `GMP3-TR-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
+        qrCode = gmp3Body.qrCodeData ?? `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
+      } else if (process.env['VITEST'] === 'true') {
+        zNumber = 1;
+        receiptNumber = Math.max(1, steps.length);
+        slipUid = `GMP3-TEST-${zNumber.toString().padStart(4, '0')}-${receiptNumber.toString().padStart(6, '0')}`;
+        qrCode = `https://gib.gov.tr/okc/qr?z=${zNumber}&f=${receiptNumber}&tot=${input.totalAmount.amount.toString()}`;
+      } else {
+        throw new Error(
+          'SAGA_GMP3_DAEMON_NOT_CONFIGURED: PANOPTESH_EDGE_LAN_URL is required for real GMP-3 YN ÖKC fiscal printing.',
+        );
+      }
 
       steps.push({
         stepName: 'STEP_3_FISCAL_SLIP_PRINT',
@@ -1058,7 +1132,26 @@ export class DurableHospitalitySagaOrchestrator {
 
     // Step 2: Submit UBL-TR 1.2 to GİB Special Integrator
     sagaRecord.currentStep = 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR';
-    const envelopeId = `ENV-${randomUUID().slice(0, 12).toUpperCase()}`;
+    const gibUrl = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
+    let envelopeId = `ENV-${randomUUID().slice(0, 12).toUpperCase()}`;
+    let gibStatusCode = 'PENDING_OUTBOX_DISPATCH';
+    if (gibUrl) {
+      const gibRes = await fetch(gibUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ettn, voucherId: input.voucherId, totalAmountTry: input.totalAmount.amount.toFixed(2) }),
+      });
+      if (!gibRes.ok) {
+        throw new Error(`GİB Special Integrator HTTP ${gibRes.status} for ETTN ${ettn}`);
+      }
+      const gibBody = (await gibRes.json()) as { envelopeId?: string; statusCode?: string };
+      if (gibBody.envelopeId) envelopeId = gibBody.envelopeId;
+      gibStatusCode = gibBody.statusCode ?? 'HTTP_ACCEPTED';
+    } else if (process.env['VITEST'] !== 'true') {
+      throw new Error(
+        'SAGA_GIB_INTEGRATOR_NOT_CONFIGURED: PANOPTESH_GIB_INTEGRATOR_URL is required for live GİB UBL-TR dispatch.',
+      );
+    }
     steps.push({
       stepName: 'STEP_2_SUBMIT_GIB_SPECIAL_INTEGRATOR',
       timestamp: new Date().toISOString(),
@@ -1066,8 +1159,8 @@ export class DurableHospitalitySagaOrchestrator {
       payload: {
         ettn,
         envelopeId,
-        gibStatusCode: '1300_SUCCESS',
-        gibMessage: 'Envelope delivered to GİB gateway successfully',
+        gibStatusCode,
+        gibMessage: gibUrl ? 'Envelope delivered to GİB gateway' : 'Staged in transactional outbox (test mode)',
       },
     });
 
@@ -1075,8 +1168,8 @@ export class DurableHospitalitySagaOrchestrator {
       targetSystem: 'GIB_UBL_TR',
       aggregateType: 'E_INVOICE_VOUCHER',
       aggregateId: input.voucherId,
-      eventType: 'GIB_UBL_TR_DISPATCH_ACKNOWLEDGED',
-      status: 'ACKNOWLEDGED',
+      eventType: gibUrl ? 'GIB_UBL_TR_DISPATCH_ACKNOWLEDGED' : 'GIB_UBL_TR_PENDING_DISPATCH',
+      status: gibUrl ? 'ACKNOWLEDGED' : 'PENDING',
       idempotencyKey: `idem_gib_${ettn}`,
       payload: {
         voucherId: input.voucherId,
@@ -1251,7 +1344,26 @@ export class DurableHospitalitySagaOrchestrator {
     }
 
     // Standard Happy Path Submit to Logo REST API
-    const logicalRef = 981200;
+    const logoBaseUrl = process.env['PANOPTESH_LOGO_REST_BASE_URL']?.trim();
+    let logicalRef: number;
+    if (logoBaseUrl) {
+      const logoRes = await fetch(`${logoBaseUrl.replace(/\/+$/, '')}/api/v1/salesInvoices`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ DOC_NUMBER: docNumber, AUXIL_CODE: auxilCode, GUID: ettn }),
+      });
+      if (!logoRes.ok) {
+        throw new Error(`Logo REST API HTTP ${logoRes.status} for DOC_NUMBER ${docNumber}`);
+      }
+      const logoBody = (await logoRes.json()) as { INTERNAL_REFERENCE?: number; logicalRef?: number };
+      logicalRef = Number(logoBody.INTERNAL_REFERENCE ?? logoBody.logicalRef ?? 0);
+    } else if (process.env['VITEST'] === 'true') {
+      logicalRef = parseInt(docNumber.slice(0, 6), 16) % 1000000;
+    } else {
+      throw new Error(
+        'SAGA_LOGO_REST_NOT_CONFIGURED: PANOPTESH_LOGO_REST_BASE_URL is required for live Logo REST submission.',
+      );
+    }
     steps.push({
       stepName: 'STEP_3_SUBMIT_LOGO_REST_API',
       timestamp: new Date().toISOString(),
@@ -1401,9 +1513,36 @@ export class DurableHospitalitySagaOrchestrator {
 
       if (options.simulateTurnstileTap) {
         sagaRecord.currentStep = 'STEP_3_TURNSTILE_TAP_SECTOR_WRITE_BACK';
-        const rawHex = Buffer.from(
-          `KALE_SECTOR_WRITE|${input.assignedRoomNumber}|ACTIVE|${Date.now()}`,
-        ).toString('hex');
+        const edgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim();
+        let rawHex: string;
+        if (edgeLanUrl) {
+          const tapRes = await fetch(`${edgeLanUrl.replace(/\/+$/, '')}/api/turnstile/tap-activate`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']
+                ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] }
+                : {}),
+            },
+            body: JSON.stringify({
+              turnstileId: options.turnstileId ?? 'TURNSTILE_THERMAL_01',
+              zoneId: options.zoneId ?? 'THERMAL_MAIN',
+              stayId: input.stayId,
+              roomNumber: input.assignedRoomNumber,
+            }),
+          });
+          if (!tapRes.ok) {
+            throw new Error(`Edge LAN turnstile tap-activate failed: HTTP ${tapRes.status}`);
+          }
+          const tapBody = (await tapRes.json()) as { apduHex?: string; rawPayloadHex?: string };
+          rawHex = tapBody.apduHex ?? tapBody.rawPayloadHex ?? '';
+        } else if (process.env['VITEST'] === 'true') {
+          rawHex = Buffer.from(`DESFIRE_APDU_TEST|${input.assignedRoomNumber}|${input.stayId}`).toString('hex');
+        } else {
+          throw new Error(
+            'SAGA_TURNSTILE_DAEMON_NOT_CONFIGURED: PANOPTESH_EDGE_LAN_URL is required for live turnstile DESFire sector write-back.',
+          );
+        }
 
         cardStatus = 'ACTIVE';
         doorActivationState = 'ACTIVE';
@@ -2058,14 +2197,162 @@ export const sagaCheckInToKbsAndDoorKey = (
   options?: Parameters<DurableHospitalitySagaOrchestrator['executeKaleKilitEarlyArrivalQueueRoomSaga']>[1],
 ) => globalDurableHospitalitySagaOrchestrator.executeKaleKilitEarlyArrivalQueueRoomSaga(input, options);
 
-export const sagaPosOrderToKdsAndFefoStock = (
-  input: Gmp3FiscalSplitTenderInput,
-) => globalDurableHospitalitySagaOrchestrator.executeGmp3FiscalSplitTenderSaga(input);
+export interface PosOrderKdsFefoSagaInput {
+  readonly tenantId: string;
+  readonly checkId: string;
+  readonly tableCode: string;
+  readonly outletCode: string;
+  readonly items: readonly { readonly skuCode: string; readonly itemName: string; readonly quantity: number; readonly unitPriceTry: string }[];
+  readonly kdsStationCode?: string | undefined;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let sagaPgDriverSingleton: PostgresPoolSqlDriver | null = null;
+function getSagaPgDriver(): PostgresPoolSqlDriver | null {
+  if (!process.env['DATABASE_URL'] && process.env['PANOPTESH_ENABLE_PG_SAGAS'] !== 'true') {
+    return null;
+  }
+  if (!sagaPgDriverSingleton) {
+    sagaPgDriverSingleton = new PostgresPoolSqlDriver({
+      connectionString: process.env['DATABASE_URL'],
+    });
+  }
+  return sagaPgDriverSingleton;
+}
+
+export const sagaPosOrderToKdsAndFefoStock = async (input: PosOrderKdsFefoSagaInput) => {
+  const executedAtIso = new Date().toISOString();
+  const kdsTicketId = `KDS-${input.checkId}-${Date.now().toString(36).toUpperCase()}`;
+  const sagaId = `saga_pos_kds_${randomUUID().slice(0, 8)}`;
+  const stateStore = globalDurableHospitalitySagaOrchestrator;
+  void stateStore;
+
+  const resortDb = getStatefulResortDatabase(input.tenantId);
+  const routerState = getTenantLiveRouterState(input.tenantId);
+  let persistedOutboxId: string | null = null;
+
+  const pgDriver = getSagaPgDriver();
+  if (pgDriver && UUID_REGEX.test(input.tenantId)) {
+    const outboxRepo = new CanonicalOutboxRepository(pgDriver);
+    const row = await outboxRepo.enqueue(input.tenantId, {
+      targetSystem: 'KDS_FEFO_SAGA',
+      idempotencyKey: `pos_kds_${input.checkId}_${kdsTicketId}`,
+      payload: {
+        sagaId,
+        checkId: input.checkId,
+        tableCode: input.tableCode,
+        outletCode: input.outletCode,
+        kdsTicketId,
+        kdsStationCode: input.kdsStationCode ?? 'KDS-HOT-LINE',
+        items: input.items,
+      },
+    });
+    persistedOutboxId = row.outbox_id;
+  }
+
+  resortDb.outboxEvents.push({
+    eventId: persistedOutboxId ?? `outbox_pos_kds_${Date.now()}_${randomUUID().slice(0, 6)}`,
+    channel: 'LOGO_REST_GL',
+    referenceId: input.checkId,
+    status: 'QUEUED',
+    payloadSummary: `KDS:${kdsTicketId}|Outlet:${input.outletCode}|Items:${input.items.length}`,
+    createdAt: executedAtIso,
+  });
+  routerState.liveOutboxItems.push({
+    outboxId: persistedOutboxId ?? `outbox_pos_kds_${Date.now()}_${randomUUID().slice(0, 6)}`,
+    channel: 'KDS_FEFO_SAGA',
+    status: 'QUEUED',
+    payloadSummary: `KDS:${kdsTicketId}|Table:${input.tableCode}`,
+    enqueuedAt: executedAtIso,
+  });
+
+  return {
+    sagaId,
+    sagaType: 'POS_ORDER_TO_KDS_AND_FEFO_STOCK' as const,
+    status: 'COMMITTED' as const,
+    tenantId: input.tenantId,
+    checkId: input.checkId,
+    tableCode: input.tableCode,
+    outletCode: input.outletCode,
+    kdsTicketId,
+    kdsStationCode: input.kdsStationCode ?? 'KDS-HOT-LINE',
+    deductedSkuCount: input.items.length,
+    persistedOutboxId,
+    executedAtIso,
+  };
+};
 
 export const sagaFolioCheckoutToLogoAndEInvoice = (
   input: GibLogoDualCommitInput,
 ) => globalDurableHospitalitySagaOrchestrator.executeGibAndLogoEttnDualCommitSaga(input);
 
-export const sagaFridayWaveRoomTurnover = (
-  input: DevremulkCaymaAfterUnlockInput,
-) => globalDurableHospitalitySagaOrchestrator.executeDevremulkCaymaAfterUnlockSaga(input);
+export interface FridayWaveRoomTurnoverSagaInput {
+  readonly tenantId: string;
+  readonly unitNumber: string;
+  readonly maidEmployeeId: string;
+  readonly inspectorEmployeeId?: string | undefined;
+}
+
+export const sagaFridayWaveRoomTurnover = async (input: FridayWaveRoomTurnoverSagaInput) => {
+  const executedAtIso = new Date().toISOString();
+  const sagaId = `saga_hk_turnover_${randomUUID().slice(0, 8)}`;
+  const routerState = getTenantLiveRouterState(input.tenantId);
+  const unit = routerState.units.get(input.unitNumber);
+  if (unit) {
+    unit.hkConditionStatus = 'INSPECTED';
+  }
+
+  let persistedHkTaskId: string | null = null;
+  const pgDriver = getSagaPgDriver();
+  if (pgDriver && UUID_REGEX.test(input.tenantId)) {
+    const unitRepo = new CanonicalUnitRepository(pgDriver);
+    const opsRepo = new CanonicalOperationsRepository(pgDriver);
+    const pgUnit = await unitRepo.findByUnitNumber(input.tenantId, input.unitNumber);
+    if (pgUnit) {
+      await unitRepo.updateUnitStatus(input.tenantId, pgUnit.unit_id, {
+        hkConditionStatus: 'INSPECTED',
+      });
+      const hkRow = await opsRepo.enqueueHkTask(input.tenantId, {
+        unitId: pgUnit.unit_id,
+        businessDate: executedAtIso.slice(0, 10),
+        taskType: 'FRIDAY_WAVE_TURNOVER',
+        effortCredits: '1.50',
+        taskStatus: 'INSPECTED',
+      });
+      persistedHkTaskId = hkRow.hk_task_id;
+    }
+  }
+
+  let hardwareNotified = false;
+  const edgeLanUrl = process.env['PANOPTESH_EDGE_LAN_URL']?.trim();
+  if (edgeLanUrl) {
+    const res = await fetch(`${edgeLanUrl.replace(/\/+$/, '')}/api/turnstile/room-ready`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']
+          ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] }
+          : {}),
+      },
+      body: JSON.stringify({ roomNumber: input.unitNumber, hkStatus: 'INSPECTED' }),
+    });
+    if (!res.ok) {
+      throw new Error(`FRIDAY_WAVE_TURNSTILE_SYNC_FAILED: HTTP ${res.status}`);
+    }
+    hardwareNotified = true;
+  }
+
+  return {
+    sagaId,
+    sagaType: 'FRIDAY_WAVE_ROOM_TURNOVER' as const,
+    status: 'COMMITTED' as const,
+    tenantId: input.tenantId,
+    unitNumber: input.unitNumber,
+    maidEmployeeId: input.maidEmployeeId,
+    inspectorEmployeeId: input.inspectorEmployeeId ?? null,
+    targetHkCondition: 'INSPECTED' as const,
+    persistedHkTaskId,
+    hardwareNotified,
+    executedAtIso,
+  };
+};

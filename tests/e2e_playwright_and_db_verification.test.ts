@@ -51,9 +51,9 @@ import {
   buildCanonicalConstraintSqlStatements,
   verifyPrismaAndCanonicalTableParity,
   TOTAL_TABLE_COUNT,
-  InMemorySqlBackedDatabaseClient,
   PanopteshOperationalRepository,
 } from '@panoptesh/db';
+import { InMemorySqlBackedDatabaseClient } from '@panoptesh/db/testing';
 
 const TenantRlsRepository = PanopteshOperationalRepository;
 

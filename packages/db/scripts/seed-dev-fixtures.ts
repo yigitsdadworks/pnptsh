@@ -82,6 +82,11 @@ function sha256Hex(seed: string): string {
 export function buildRemainingPublicDomainTablesUpsertSql(
   ctx: CanonicalDomainAnchorContext,
 ): string {
+  // Never stuff synthetic fixture rows during normal runtime write-through.
+  // Only emit reference seed rows when explicitly requested by a dev/test seed harness.
+  if (process.env['PANOPTESH_SEED_DEV_FIXTURES'] !== 'true') {
+    return '';
+  }
   const tUuid = ctx.tenantUuid;
   const tenantHash8 = sha256Hex(tUuid).slice(0, 8).toUpperCase();
   const bizMonth = ctx.businessDate.slice(0, 7);

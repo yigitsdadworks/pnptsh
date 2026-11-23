@@ -159,6 +159,8 @@ import {
   buildUetdsShuttleManifest,
   buildAndSignLaw5651HotspotLog,
   verifyRfc3161TimestampTokenDer,
+  buildGibEAdisyonUblXml,
+  buildGibEIrsaliyeDespatchAdviceXml,
   type PriorOkcReceiptReference,
   type FinalCheckoutInvoiceLineItemInput,
   type HealthTourismDocuments,
@@ -2278,27 +2280,40 @@ export class EdgeHttpRpcGateway {
     totalDebitTry: string;
     totalCreditTry: string;
     varianceTry: string;
+    entryCount: number;
+    status: 'BALANCED' | 'IMBALANCED' | 'NO_ENTRIES';
     isBalanced: boolean;
   }> {
     const tenantUuid = toDeterministicUuid('tenant', tenantId);
     return this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
-      const res = await client.query<{ total_debits: string; total_credits: string }>(
+      const res = await client.query<{
+        total_debits: string;
+        total_credits: string;
+        entry_count: number;
+      }>(
         `SELECT
            COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS total_debits,
-           COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits
+           COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)::numeric(18,2)::text AS total_credits,
+           COUNT(*)::int AS entry_count
          FROM public.folio_ledger_entry
          WHERE tenant_id = $1::uuid AND business_date = $2::date`,
         [tenantUuid, businessDate],
       );
       const row = res.rows[0];
+      const entryCount = Number(row?.entry_count ?? 0);
       const totalDebitMoney = Money.from(row?.total_debits ?? '0.00', 'TRY');
       const totalCreditMoney = Money.from(row?.total_credits ?? '0.00', 'TRY');
       const varianceMoney = totalDebitMoney.subtract(totalCreditMoney);
+      const isBalanced = entryCount > 0 && varianceMoney.toKurus() === 0n;
+      const status: 'BALANCED' | 'IMBALANCED' | 'NO_ENTRIES' =
+        entryCount === 0 ? 'NO_ENTRIES' : varianceMoney.toKurus() === 0n ? 'BALANCED' : 'IMBALANCED';
       return {
         totalDebitTry: totalDebitMoney.amount.toFixed(2),
         totalCreditTry: totalCreditMoney.amount.toFixed(2),
         varianceTry: varianceMoney.amount.toFixed(2),
-        isBalanced: varianceMoney.toKurus() === 0n,
+        entryCount,
+        status,
+        isBalanced,
       };
     });
   }
@@ -2308,7 +2323,7 @@ export class EdgeHttpRpcGateway {
    * `getRouterStateSynchronizer(tenantId)` (converting `Money` fields in `folios`
    * such as `totalBalanceMoney`, `lines`, and `windows` into serializable JSON objects
    * with `minorUnits`, `currency`, and `amountFormatted`) and persists them atomically
-   * to PostgreSQL 17.11 (`panoptesh_runtime.tenant_state_snapshots` + `mutation_journal`).
+   * to PostgreSQL 17.11 (canonical `public.*` OLTP tables + `panoptesh_runtime.mutation_journal`).
    */
   public async flushTenantStateToPostgresAsync(
     tenantId = 'default-tenant',
@@ -3160,12 +3175,40 @@ export class EdgeHttpRpcGateway {
       const amberBadge = latency > 6000 || this.wanPartitionActive;
       const overallStatus = amberBadge ? 'DEGRADED' : 'HEALTHY';
 
+      let pgReady = false;
+      let pgDbName = 'unknown';
+      const outboxCounts = { logoRest: 0, gibEFatura: 0, kbs: 0, total: 0 };
+      try {
+        const probeRes = await this.poolDriver.query<{ db_name: string }>(
+          'SELECT current_database() AS db_name',
+        );
+        pgReady = Boolean(probeRes.rows[0]?.db_name);
+        pgDbName = probeRes.rows[0]?.db_name ?? 'unknown';
+        const obRes = await this.poolDriver.query<{ target_system: string; cnt: number }>(
+          `SELECT COALESCE(target_system, 'OTHER') AS target_system, COUNT(*)::int AS cnt
+             FROM public.integration_transactional_outbox
+            WHERE delivery_status IN ('PENDING', 'RETRY_SCHEDULED')
+            GROUP BY target_system`,
+        );
+        for (const r of obRes.rows) {
+          const sys = String(r.target_system).toUpperCase();
+          const c = Number(r.cnt) || 0;
+          outboxCounts.total += c;
+          if (sys.includes('LOGO')) outboxCounts.logoRest += c;
+          else if (sys.includes('GIB') || sys.includes('EFATURA') || sys.includes('ADISYON')) outboxCounts.gibEFatura += c;
+          else if (sys.includes('KBS')) outboxCounts.kbs += c;
+        }
+      } catch {
+        pgReady = false;
+      }
+
+      const healthStatusCode = pgReady ? 200 : 503;
       return {
-        status: 200,
+        status: healthStatusCode,
         headers: { 'content-type': 'application/json' },
         body: {
-          ok: !amberBadge,
-          status: overallStatus,
+          ok: pgReady && !amberBadge,
+          status: !pgReady ? 'DB_UNAVAILABLE' : overallStatus,
           timestamp: new Date().toISOString(),
           edgeLease: {
             status: amberBadge ? 'AMBER_PARTITION_DEGRADED' : 'ACTIVE',
@@ -3175,21 +3218,16 @@ export class EdgeHttpRpcGateway {
             wanHeartbeatLatencyMs: latency,
             wanPartitionAmberBadge: amberBadge,
           },
-          outboxDepth: {
-            logoRest: 0,
-            gibEFatura: 0,
-            kbs: 0,
-            total: 0,
-          },
+          outboxDepth: outboxCounts,
           routers: {
             registeredCount: this.edgeApiServer.getRouterCount(),
             healthy: true,
             allRoutersAvailable: true,
           },
           dbReadiness: {
-            database: 'panoptesh_test',
-            postgresql: 'READY',
-            flightRecorderStateRing: 'READY',
+            database: pgDbName,
+            postgresql: pgReady ? 'READY' : 'UNAVAILABLE',
+            flightRecorderStateRing: pgReady ? 'READY' : 'DEGRADED',
           },
         },
       };
@@ -3270,6 +3308,7 @@ export class EdgeHttpRpcGateway {
     if (
       path.startsWith('/hardware/') ||
       path.startsWith('/api/hardware/') ||
+      path.startsWith('/api/usb/') ||
       path.startsWith('/cutover/') ||
       path.startsWith('/api/cutover/')
     ) {
@@ -3277,9 +3316,11 @@ export class EdgeHttpRpcGateway {
         ? '/api/hardware/'
         : path.startsWith('/hardware/')
           ? '/hardware/'
-          : path.startsWith('/api/cutover/')
-            ? '/api/cutover/'
-            : '/cutover/';
+          : path.startsWith('/api/usb/')
+            ? '/api/usb/'
+            : path.startsWith('/api/cutover/')
+              ? '/api/cutover/'
+              : '/cutover/';
       const subRoute = path.slice(prefix.length);
       return this.handleHardwareAndCutoverRoute(subRoute, req, queryString);
     }
@@ -3594,10 +3635,10 @@ export class EdgeHttpRpcGateway {
         const rawStartDate =
           queryParams.get('startDate') ??
           (typeof body['startDate'] === 'string' ? body['startDate'] : undefined) ??
-          '2026-07-14';
+          (synchronizer.state.businessDate || new Date().toISOString().slice(0, 10));
         const startDate = /^\d{4}-\d{2}-\d{2}$/.test(rawStartDate.trim())
           ? rawStartDate.trim()
-          : '2026-07-14';
+          : (synchronizer.state.businessDate || new Date().toISOString().slice(0, 10));
         const rawDays =
           queryParams.get('days') ??
           (body['days'] !== undefined ? String(body['days']) : undefined) ??
@@ -3636,73 +3677,16 @@ export class EdgeHttpRpcGateway {
           });
         }
 
-        // Canonical unit definitions
+        // Live unit definitions strictly hydrated from PostgreSQL / synchronizer state
         const unitDefs: Array<{
           unitCode: string;
           unitType: string;
           buildingBlock: string;
           foStatus: string;
           hkCondition: string;
-        }> = [
-          {
-            unitCode: '101',
-            unitType: 'Lock-Off Master 2+1',
-            buildingBlock: 'Block A1',
-            foStatus: resolveUnitHelper('101')?.foOccupancyStatus ?? 'VACANT',
-            hkCondition: resolveUnitHelper('101')?.hkConditionStatus ?? 'INSPECTED',
-          },
-          {
-            unitCode: '102',
-            unitType: 'Lock-Off Studio 1+0',
-            buildingBlock: 'Block A1',
-            foStatus: resolveUnitHelper('102')?.foOccupancyStatus ?? 'VACANT',
-            hkCondition: resolveUnitHelper('102')?.hkConditionStatus ?? 'INSPECTED',
-          },
-          {
-            unitCode: '103',
-            unitType: 'Deluxe Thermal Suite 1+1',
-            buildingBlock: 'Block A1',
-            foStatus: resolveUnitHelper('103')?.foOccupancyStatus ?? 'OCCUPIED_STAYOVER',
-            hkCondition: resolveUnitHelper('103')?.hkConditionStatus ?? 'CLEAN',
-          },
-          {
-            unitCode: '201',
-            unitType: 'Lock-Off Master 2+1',
-            buildingBlock: 'Block A2',
-            foStatus: resolveUnitHelper('201')?.foOccupancyStatus ?? 'OCCUPIED_STAYOVER',
-            hkCondition: resolveUnitHelper('201')?.hkConditionStatus ?? 'CLEAN',
-          },
-          {
-            unitCode: '202',
-            unitType: 'Lock-Off Studio 1+0',
-            buildingBlock: 'Block A2',
-            foStatus: resolveUnitHelper('202')?.foOccupancyStatus ?? 'VACANT',
-            hkCondition: resolveUnitHelper('202')?.hkConditionStatus ?? 'INSPECTED',
-          },
-          {
-            unitCode: '301',
-            unitType: 'Family Suite 3+1',
-            buildingBlock: 'Block B1',
-            foStatus: resolveUnitHelper('301')?.foOccupancyStatus ?? 'VACANT',
-            hkCondition: resolveUnitHelper('301')?.hkConditionStatus ?? 'OUT_OF_ORDER',
-          },
-          {
-            unitCode: '302',
-            unitType: 'Deeded Devremülk Residence 2+1',
-            buildingBlock: 'Block B1',
-            foStatus: 'OCCUPIED_STAYOVER',
-            hkCondition: 'CLEAN',
-          },
-          {
-            unitCode: '401',
-            unitType: 'Presidential Thermal Penthouse 4+1',
-            buildingBlock: 'Thermal Villas',
-            foStatus: 'DUE_IN',
-            hkCondition: 'INSPECTED',
-          },
-        ];
+        }> = [];
 
-        const seenUnitCodes = new Set(unitDefs.map((u) => u.unitCode));
+        const seenUnitCodes = new Set<string>();
         for (const u of synchronizer.state.units.values()) {
           const code = normalizeUnitCodeShort(u.unitNumber || u.unitId);
           if (code && !seenUnitCodes.has(code)) {
@@ -3717,7 +3701,7 @@ export class EdgeHttpRpcGateway {
           }
         }
 
-        // Canonical resort reservations (including 2 non-overlapping stays on Unit 101)
+        // Live resort reservations hydrated from PostgreSQL / synchronizer state
         const allReservations = new Map<
           string,
           {
@@ -3730,125 +3714,7 @@ export class EdgeHttpRpcGateway {
             barLabel: string;
             metaLabel: string;
           }
-        >([
-          [
-            'RES-NRV-EARLY-101',
-            {
-              resId: 'RES-NRV-EARLY-101',
-              unitCode: '101',
-              guestName: 'Amb. Selim Arslan',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-15',
-              statusClass: 'status-checked-in',
-              barLabel: 'Amb. Selim Arslan · Early Stay (RES-NRV-EARLY-101)',
-              metaLabel: '2A · Early Stay · 4,850 TRY',
-            },
-          ],
-          [
-            'RES-NRV-ARRIVAL-01',
-            {
-              resId: 'RES-NRV-ARRIVAL-01',
-              unitCode: '101',
-              guestName: 'Prof. Dr. İrem Çelik',
-              checkInDate: '2026-07-15',
-              checkOutDate: '2026-07-19',
-              statusClass: 'status-checked-in',
-              barLabel: 'Prof. Dr. İrem Çelik · RES-NRV-ARRIVAL-01',
-              metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-            },
-          ],
-          [
-            'RES-1002',
-            {
-              resId: 'RES-1002',
-              unitCode: '102',
-              guestName: 'Dr. Selin Kaya',
-              checkInDate: '2026-07-16',
-              checkOutDate: '2026-07-20',
-              statusClass: 'status-confirmed',
-              barLabel: 'Dr. Selin Kaya · RES-1002',
-              metaLabel: '1A · Cure HB · 3,600 TRY',
-            },
-          ],
-          [
-            'RES-NRV-ETS-B2B-01',
-            {
-              resId: 'RES-NRV-ETS-B2B-01',
-              unitCode: '103',
-              guestName: 'TUI Allure Group',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-19',
-              statusClass: 'status-checked-in',
-              barLabel: '[TUI] TUI Allure Group · Allotment (RES-NRV-ETS-B2B-01)',
-              metaLabel: '2A · Allotment FB+ · Paid',
-            },
-          ],
-          [
-            'RES-NRV-FIT-201',
-            {
-              resId: 'RES-NRV-FIT-201',
-              unitCode: '201',
-              guestName: 'Amb. Kerem Soylu VIP',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-20',
-              statusClass: 'status-checked-in',
-              barLabel: '[VIP] Amb. Kerem Soylu VIP · RES-VIP-201 / RES-NRV-FIT-201',
-              metaLabel: 'VIP · 2A 1C · Paid',
-            },
-          ],
-          [
-            'DAG-LOCK-201-202',
-            {
-              resId: 'DAG-LOCK-201-202',
-              unitCode: '202',
-              guestName: 'Locked by Parent 201 (DAG Coupled)',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-20',
-              statusClass: 'status-checked-in',
-              barLabel: 'DAG Child Blocked by Parent 201 · Coupled Lock-Off',
-              metaLabel: 'DAG Coupled · Auto-Blocked',
-            },
-          ],
-          [
-            'RES-NRV-DEVREMULK-301',
-            {
-              resId: 'RES-NRV-DEVREMULK-301',
-              unitCode: '301',
-              guestName: 'Tapu Owner P28 · Aydin Family',
-              checkInDate: '2026-07-15',
-              checkOutDate: '2026-07-22',
-              statusClass: 'status-confirmed',
-              barLabel: '[TAPU] Tapu Owner P28 · Aydin Family (RES-NRV-DEVREMULK-301)',
-              metaLabel: 'Owner Period P28 · Dues Paid',
-            },
-          ],
-          [
-            'RES-DEVREMULK-302',
-            {
-              resId: 'RES-DEVREMULK-302',
-              unitCode: '302',
-              guestName: 'Tapu Owner P28 · Demirtaş Family',
-              checkInDate: '2026-07-14',
-              checkOutDate: '2026-07-21',
-              statusClass: 'status-checked-in',
-              barLabel: '[TAPU] Tapu Owner P28 · Demirtaş Family',
-              metaLabel: 'Owner Period P28 · In-House',
-            },
-          ],
-          [
-            'RES-VIP-401',
-            {
-              resId: 'RES-VIP-401',
-              unitCode: '401',
-              guestName: 'Dr. Selin Kaya VIP',
-              checkInDate: '2026-07-16',
-              checkOutDate: '2026-07-21',
-              statusClass: 'status-confirmed',
-              barLabel: '[VIP] Dr. Selin Kaya VIP · Thermal Cure Package',
-              metaLabel: 'VIP · Thermal Cure · 9,200 TRY',
-            },
-          ],
-        ]);
+        >();
 
         // Overlay live reservations from synchronizer.state.liveReservations
         for (const [resId, r] of synchronizer.state.liveReservations.entries()) {
@@ -5288,12 +5154,6 @@ export class EdgeHttpRpcGateway {
               item.status = resolutionChoice === 'REINSTATE_ARRIVAL' ? 'REINSTATED' : 'NO_SHOW_CHARGED';
             }
           }
-          for (const dueOut of dueOuts) {
-            if (dueOut.status === 'PENDING_DEPARTURE') {
-              dueOut.status = 'CHECKED_OUT_ZERO_BAL';
-              dueOut.balanceTry = '0.00';
-            }
-          }
           synchronizer.state.liveStateRevision += 1;
         } else if (actionType === 'RESOLVE_DUE_OUT') {
           const dueOut =
@@ -5369,6 +5229,16 @@ export class EdgeHttpRpcGateway {
             },
             {},
           );
+        } else {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'UNKNOWN_NIGHT_AUDIT_ACTION',
+              message: `Unsupported Night Audit actionType '${actionType}'. Expected RESOLVE_DISCREPANCY, PROCESS_NO_SHOW, RESOLVE_DUE_OUT, or EXECUTE_EOD_ROLLOVER.`,
+            },
+          };
         }
 
         ensureHydratedResortDbView(effectiveTenantId);
@@ -5379,7 +5249,7 @@ export class EdgeHttpRpcGateway {
         const totalPostedRevenueTry = String(
           lastClosure['totalRoomRevenuePostedTry'] ??
             lastClosure['totalRoomRevenuePostedTryString'] ??
-            '4500.00',
+            '0.00',
         );
         const staysProcessedCount =
           typeof lastClosure['staysProcessedCount'] === 'number'
@@ -5462,30 +5332,8 @@ export class EdgeHttpRpcGateway {
       status: 'PENDING_DEPARTURE' | 'EXTENDED_STAYOVER' | 'CHECKED_OUT_ZERO_BAL';
     }>;
   } {
-    if (
-      !Array.isArray(stateObj['nightAuditDiscrepancies']) ||
-      (stateObj['nightAuditDiscrepancies'] as unknown[]).length === 0
-    ) {
-      stateObj['nightAuditDiscrepancies'] = [
-        {
-          discrepancyId: 'DISC-204',
-          unitNumber: '204',
-          foStatus: 'OCCUPIED',
-          hkStatus: 'VACANT_DIRTY',
-          discrepancyType: 'SKIP_HK_VAC_FO_OCC',
-          status: 'OPEN_EXCEPTION',
-          resolutionNote: 'Pending FO×HK physical inspection verification',
-        },
-        {
-          discrepancyId: 'DISC-104',
-          unitNumber: '104',
-          foStatus: 'OCCUPIED',
-          hkStatus: 'CLEAN',
-          discrepancyType: 'RATE_VARIANCE_EXCEPTION',
-          status: 'OPEN_EXCEPTION',
-          resolutionNote: 'Contracted BAR 5,200.00 TRY vs Active Stay 4,500.00 TRY (-700.00 TRY)',
-        },
-      ];
+    if (!Array.isArray(stateObj['nightAuditDiscrepancies'])) {
+      stateObj['nightAuditDiscrepancies'] = [];
     }
 
     const discrepancies = stateObj['nightAuditDiscrepancies'] as Array<{
@@ -5534,19 +5382,8 @@ export class EdgeHttpRpcGateway {
       }
     }
 
-    if (
-      !Array.isArray(stateObj['nightAuditDueInNoShows']) ||
-      (stateObj['nightAuditDueInNoShows'] as unknown[]).length === 0
-    ) {
-      stateObj['nightAuditDueInNoShows'] = [
-        {
-          reservationId: 'RES-NRV-NOSHOW-01',
-          guestName: 'Selim & Derya Aksoy (FIT Late Arrival)',
-          unitNumber: '108',
-          rateTry: '6200.00',
-          status: 'PENDING_ARRIVAL',
-        },
-      ];
+    if (!Array.isArray(stateObj['nightAuditDueInNoShows'])) {
+      stateObj['nightAuditDueInNoShows'] = [];
     }
 
     const dueInNoShows = stateObj['nightAuditDueInNoShows'] as Array<{
@@ -5589,19 +5426,8 @@ export class EdgeHttpRpcGateway {
       }
     }
 
-    if (
-      !Array.isArray(stateObj['nightAuditDueOuts']) ||
-      (stateObj['nightAuditDueOuts'] as unknown[]).length === 0
-    ) {
-      stateObj['nightAuditDueOuts'] = [
-        {
-          reservationId: 'RES-UNIT-104',
-          guestName: 'Murat & Zeynep Arslan',
-          unitNumber: '104',
-          balanceTry: '4500.00',
-          status: 'PENDING_DEPARTURE',
-        },
-      ];
+    if (!Array.isArray(stateObj['nightAuditDueOuts'])) {
+      stateObj['nightAuditDueOuts'] = [];
     }
 
     return {
@@ -5900,6 +5726,50 @@ export class EdgeHttpRpcGateway {
             },
           },
         };
+      }
+
+      case 'mrz-scan': {
+        const usbBridgeUrl = process.env['PANOPTESH_STATION_USB_BRIDGE_URL']?.trim();
+        if (!usbBridgeUrl) {
+          return {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'OPTICAL_SCANNER_NOT_PRESENT',
+              message:
+                'PANOPTESH_STATION_USB_BRIDGE_URL is not configured; attach workstation USB-HID optical MRZ scanner daemon.',
+            },
+          };
+        }
+        try {
+          const bridgeRes = await fetch(`${usbBridgeUrl.replace(/\/+$/, '')}/api/usb/mrz-scan`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN']
+                ? { 'x-hardware-service-token': process.env['PANOPTESH_HARDWARE_SERVICE_TOKEN'] }
+                : {}),
+            },
+            body: JSON.stringify(body),
+          });
+          const bridgeJson = (await bridgeRes.json().catch(() => ({}))) as Record<string, unknown>;
+          return {
+            status: bridgeRes.status,
+            headers: { 'content-type': 'application/json' },
+            body: bridgeJson,
+          };
+        } catch (err) {
+          return {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'OPTICAL_SCANNER_BRIDGE_UNREACHABLE',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          };
+        }
       }
 
       case 'kale-encode-and-tap': {
@@ -6644,10 +6514,6 @@ export class EdgeHttpRpcGateway {
               : new Date(itemTimestampIso);
 
             try {
-              if (item['simulateFailure'] === true) {
-                throw new Error(String(item['simulatedError'] ?? 'SIMULATED_OUTBOX_CONNECTOR_ERROR'));
-              }
-
               if (
                 env.topic === 'EGM_KBS' ||
                 env.topic === 'JANDARMA_KBS' ||
@@ -6747,8 +6613,7 @@ export class EdgeHttpRpcGateway {
                   networkRoute: kbsRes.networkRoute,
                   isCellular4gFallback: kbsRes.isCellular4gFallback,
                   wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: true,
-                  signatureAlgorithm: 'RSA-SHA256',
+                  signatureType: 'SOAP_TLS_TRANSPORT',
                 });
                 return { ok: true };
               } else if (
@@ -6807,8 +6672,7 @@ export class EdgeHttpRpcGateway {
                   logicalRef: logoRes.logicalRef,
                   amountTry: dynamicAmountStr,
                   wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: true,
-                  signatureAlgorithm: 'RSA-SHA256',
+                  signatureType: 'OAUTH2_REST_TLS',
                 });
                 return { ok: true };
               } else if (
@@ -6868,8 +6732,7 @@ export class EdgeHttpRpcGateway {
                   otaAcknowledged: otaXmlRes.acknowledged,
                   santsgSyncId: santsgRes.syncId,
                   wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: true,
-                  signatureAlgorithm: 'RSA-SHA256',
+                  signatureType: 'OTA_TLS_TRANSPORT',
                 });
                 return { ok: true };
               } else if (
@@ -6940,8 +6803,7 @@ export class EdgeHttpRpcGateway {
                   uetdsRefNo: uetdsRes.uetdsRefNo,
                   statusCode: uetdsRes.statusCode,
                   wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: true,
-                  signatureAlgorithm: 'RSA-SHA256',
+                  signatureType: 'UETDS_SOAP_SHA256',
                 });
                 return { ok: true };
               } else if (
@@ -6972,8 +6834,7 @@ export class EdgeHttpRpcGateway {
                   transactionId: iysRes.transactionId,
                   consentStatus: iysRes.status,
                   wireTransmittedAtIso: nowIso,
-                  xadesSignatureValid: true,
-                  signatureAlgorithm: 'RSA-SHA256',
+                  signatureType: 'IYS_BEARER_TLS',
                 });
                 return { ok: true };
               } else if (
@@ -7017,6 +6878,65 @@ export class EdgeHttpRpcGateway {
                   wireTransmittedAtIso: nowIso,
                   xadesSignatureValid: tsaTokenVerified,
                   signatureAlgorithm: 'RSA-SHA256',
+                });
+                return { ok: true };
+              } else if (
+                rawChannel.includes('EADISYON') ||
+                rawChannel.includes('E_ADISYON') ||
+                rawType.includes('EADISYON') ||
+                rawChannel.includes('EIRSALIYE') ||
+                rawChannel.includes('E_IRSALIYE') ||
+                rawType.includes('EIRSALIYE')
+              ) {
+                const isIrsaliye = rawChannel.includes('IRSALIYE') || rawType.includes('IRSALIYE');
+                const docXml =
+                  typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
+                    ? item['ublTrXml']
+                    : isIrsaliye
+                      ? buildGibEIrsaliyeDespatchAdviceXml({
+                          despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
+                          issueDateIso: itemDateObj.toISOString().slice(0, 10),
+                          supplierVkn: String(item['supplierVkn'] ?? '9990001111'),
+                          supplierTitle: String(item['supplierTitle'] ?? 'Panoptesh Resort WMS'),
+                          customerVkn: String(item['customerVkn'] ?? '1111111111'),
+                          customerTitle: String(item['customerTitle'] ?? 'Receiving Party'),
+                          vehiclePlate: String(item['vehiclePlate'] ?? '14NRV001'),
+                          driverFullName: String(item['driverFullName'] ?? 'Driver'),
+                          driverTckn: String(item['driverTckn'] ?? '00000000000'),
+                          lines: [],
+                        }).xml
+                      : buildGibEAdisyonUblXml({
+                          adisyonNumber: String(item['adisyonNumber'] ?? `ADS-${itemId.slice(0, 8)}`),
+                          issueDateIso: itemDateObj.toISOString().slice(0, 10),
+                          issueTimeIso: itemDateObj.toISOString().slice(11, 19),
+                          supplierVkn: String(item['supplierVkn'] ?? '9990001111'),
+                          supplierTitle: String(item['supplierTitle'] ?? 'Panoptesh Resort F&B'),
+                          tableCode: String(item['tableCode'] ?? 'TABLE-01'),
+                          checkId: String(item['checkId'] ?? itemId),
+                          lines: [],
+                        }).xml;
+                const gibEndpoint = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
+                if (!gibEndpoint) {
+                  throw new Error(
+                    `GIB_INTEGRATOR_URL_NOT_CONFIGURED: Cannot dispatch ${isIrsaliye ? 'GIB_EIRSALIYE' : 'GIB_EADISYON'} without PANOPTESH_GIB_INTEGRATOR_URL.`,
+                  );
+                }
+                const wireRes = await fetch(gibEndpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+                  body: docXml,
+                });
+                if (!wireRes.ok) {
+                  throw new Error(`GİB ${isIrsaliye ? 'e-İrsaliye' : 'e-Adisyon'} HTTP ${wireRes.status}`);
+                }
+                results.push({
+                  id: itemId,
+                  channel: isIrsaliye ? 'GIB_EIRSALIYE' : 'GIB_EADISYON',
+                  connector: 'HttpGibSpecialIntegratorClient',
+                  status: 'PUBLISHED',
+                  deliveryStatus: 'PUBLISHED',
+                  ettnUuid: String(item['ettnUuid'] ?? itemId),
+                  wireTransmittedAtIso: nowIso,
                 });
                 return { ok: true };
               } else {
@@ -9309,6 +9229,78 @@ export class EdgeHttpRpcGateway {
         .trim()
         .toUpperCase();
 
+      if (rawType === 'E_ADISYON' || rawType === 'E-ADISYON' || rawType === 'EADISYON') {
+        const nowIso = new Date().toISOString();
+        const tenantUuid = toDeterministicUuid('tenant', effectiveTenantId);
+        // Hydrate persisted e-Adisyon XML from PostgreSQL integration_transactional_outbox / pos_check_header when available
+        let storedXml: string | null = null;
+        let storedEttn: string | null = null;
+        let storedAdisyonNo: string | null = null;
+        try {
+          const obRes = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+            return client.query<{ payload_jsonb: Record<string, unknown> }>(
+              `SELECT payload_jsonb
+                 FROM public.integration_transactional_outbox
+                WHERE tenant_id = $1::uuid
+                  AND target_system = 'GIB_EADISYON'
+                  AND ($2::text IS NULL OR payload_jsonb->>'checkId' = $2 OR payload_jsonb->>'ettnUuid' = $2)
+                ORDER BY created_at DESC
+                LIMIT 1`,
+              [tenantUuid, requestedEntityId ?? null],
+            );
+          });
+          const p = obRes.rows[0]?.payload_jsonb;
+          if (p && typeof p['ublTrXml'] === 'string') {
+            storedXml = p['ublTrXml'];
+            storedEttn = typeof p['ettnUuid'] === 'string' ? p['ettnUuid'] : null;
+            storedAdisyonNo = typeof p['adisyonNumber'] === 'string' ? p['adisyonNumber'] : null;
+          }
+        } catch {
+          storedXml = null;
+        }
+        if (storedXml) {
+          const sha = createHash('sha256').update(storedXml, 'utf8').digest('hex');
+          return {
+            status: 200,
+            headers: {
+              'content-type': 'application/xml; charset=utf-8',
+              'content-disposition': `attachment; filename="${storedAdisyonNo ?? 'E_ADISYON'}.xml"`,
+              ...(storedEttn ? { 'x-gib-ettn-uuid': storedEttn } : {}),
+              'x-gib-sha256': sha,
+            },
+            body: storedXml,
+          };
+        }
+        const adisyonXml = buildGibEAdisyonUblXml({
+          adisyonNumber: `ADS${nowIso.slice(0, 10).replace(/-/g, '')}${String(Date.now()).slice(-6)}`,
+          issueDateIso: nowIso.slice(0, 10),
+          issueTimeIso: nowIso.slice(11, 19),
+          supplierVkn: targetVkn ?? '9990001111',
+          supplierTitle: 'Panoptesh Resort F&B Outlet',
+          tableCode: queryParams.get('tableCode') ?? 'TABLE-01',
+          checkId: requestedEntityId ?? `CHK-${Date.now()}`,
+          lines: [
+            {
+              lineId: '1',
+              itemName: queryParams.get('itemName') ?? 'Outlet POS Check',
+              quantity: 1,
+              unitPriceTry: queryParams.get('amountTry') ?? '0.00',
+              kdvRatePct: 10,
+            },
+          ],
+        });
+        return {
+          status: 200,
+          headers: {
+            'content-type': 'application/xml; charset=utf-8',
+            'content-disposition': `attachment; filename="${adisyonXml.adisyonNumber}.xml"`,
+            'x-gib-ettn-uuid': adisyonXml.ettnUuid,
+            'x-gib-sha256': adisyonXml.sha256Digest,
+          },
+          body: adisyonXml.xml,
+        };
+      }
+
       let resolvedDocType: EnterpriseStatutoryPdfDocumentType = 'FOLIO_INVOICE';
       if (
         rawType === 'UBL_EFATURA' ||
@@ -9330,8 +9322,18 @@ export class EdgeHttpRpcGateway {
         resolvedDocType = 'CAYMA_FORM';
       } else if (rawType === 'NIGHT_AUDIT_PACK' || rawType === 'NIGHT-AUDIT-PACK') {
         resolvedDocType = 'NIGHT_AUDIT_PACK';
-      } else {
+      } else if (rawType === 'FOLIO_INVOICE' || rawType === 'FOLIO-INVOICE') {
         resolvedDocType = 'FOLIO_INVOICE';
+      } else {
+        return {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'UNKNOWN_DOCUMENT_TYPE',
+            message: `Unsupported PDF/document type '${rawType}'. Supported: FOLIO_INVOICE, UBL_EFATURA, GIDER_PUSULASI_041, CAYMA_FORM, NIGHT_AUDIT_PACK, E_ADISYON.`,
+          },
+        };
       }
 
       const pdfDoc = this.generateLiveStatutoryPdfFromTenantState({
@@ -9646,6 +9648,55 @@ export class EdgeHttpRpcGateway {
           break;
         }
 
+        case 'e-adisyon': {
+          const nowIso = new Date().toISOString();
+          const rawLines = Array.isArray(rawInput.lines)
+            ? (rawInput.lines as Array<Record<string, unknown>>).map((l, idx) => ({
+                lineId: String(l['lineId'] ?? idx + 1),
+                itemName: String(l['itemName'] ?? 'Outlet Item'),
+                quantity: Number(l['quantity'] ?? 1),
+                unitPriceTry: String(l['unitPriceTry'] ?? '0.00'),
+                kdvRatePct: Number(l['kdvRatePct'] ?? 10),
+              }))
+            : [];
+          document = buildGibEAdisyonUblXml({
+            adisyonNumber: String(rawInput.adisyonNumber ?? `ADS-${Date.now()}`),
+            issueDateIso: String(rawInput.issueDateIso ?? nowIso.slice(0, 10)),
+            issueTimeIso: String(rawInput.issueTimeIso ?? nowIso.slice(11, 19)),
+            supplierVkn: String(rawInput.supplierVkn ?? '9990001111'),
+            supplierTitle: String(rawInput.supplierTitle ?? 'Panoptesh Resort F&B Outlet'),
+            tableCode: String(rawInput.tableCode ?? 'TABLE-01'),
+            checkId: String(rawInput.checkId ?? `CHK-${Date.now()}`),
+            lines: rawLines,
+          });
+          break;
+        }
+
+        case 'e-irsaliye': {
+          const nowIso = new Date().toISOString();
+          const rawLines = Array.isArray(rawInput.lines)
+            ? (rawInput.lines as Array<Record<string, unknown>>).map((l, idx) => ({
+                lineId: String(l['lineId'] ?? idx + 1),
+                itemName: String(l['itemName'] ?? 'Warehouse Goods'),
+                deliveredQuantity: String(l['deliveredQuantity'] ?? '1.00'),
+                unitCode: String(l['unitCode'] ?? 'C62'),
+              }))
+            : [];
+          document = buildGibEIrsaliyeDespatchAdviceXml({
+            despatchId: String(rawInput.despatchId ?? `IRS-${Date.now()}`),
+            issueDateIso: String(rawInput.issueDateIso ?? nowIso.slice(0, 10)),
+            supplierVkn: String(rawInput.supplierVkn ?? '9990001111'),
+            supplierTitle: String(rawInput.supplierTitle ?? 'Panoptesh Resort WMS'),
+            customerVkn: String(rawInput.customerVkn ?? '1111111111'),
+            customerTitle: String(rawInput.customerTitle ?? 'Receiving Party'),
+            vehiclePlate: String(rawInput.vehiclePlate ?? '14NRV001'),
+            driverFullName: String(rawInput.driverFullName ?? 'Logistics Driver'),
+            driverTckn: String(rawInput.driverTckn ?? '00000000000'),
+            lines: rawLines,
+          });
+          break;
+        }
+
         default:
           return {
             status: 404,
@@ -9653,7 +9704,7 @@ export class EdgeHttpRpcGateway {
             body: {
               ok: false,
               error: 'UNKNOWN_DOCUMENT_TYPE',
-              message: `Document generator for '${docType}' not found. Supported: devremulk-notary-pack, senet-gider-pusulasi-pack, ubl-tr-invoice, exec08-excel-workbook, six-pack-downtime-bundle`,
+              message: `Document generator for '${docType}' not found. Supported: devremulk-notary-pack, senet-gider-pusulasi-pack, ubl-tr-invoice, e-adisyon, e-irsaliye, exec08-excel-workbook, six-pack-downtime-bundle`,
             },
           };
       }
