@@ -168,6 +168,9 @@ importers:
 
   apps/pos-kds-terminal:
     dependencies:
+      '@panoptesh/connector-tr-statutory':
+        specifier: workspace:*
+        version: link:../../packages/connector-tr-statutory
       '@panoptesh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

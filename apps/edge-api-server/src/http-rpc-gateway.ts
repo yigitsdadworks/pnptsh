@@ -6898,32 +6898,56 @@ export class EdgeHttpRpcGateway {
                 rawType.includes('EIRSALIYE')
               ) {
                 const isIrsaliye = rawChannel.includes('IRSALIYE') || rawType.includes('IRSALIYE');
-                const docXml =
+                let docXml =
                   typeof item['ublTrXml'] === 'string' && item['ublTrXml'].trim().length > 0
                     ? item['ublTrXml']
-                    : isIrsaliye
-                      ? buildGibEIrsaliyeDespatchAdviceXml({
-                          despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
-                          issueDateIso: itemDateObj.toISOString().slice(0, 10),
-                          supplierVkn: String(item['supplierVkn'] ?? '9990001111'),
-                          supplierTitle: String(item['supplierTitle'] ?? 'Panoptesh Resort WMS'),
-                          customerVkn: String(item['customerVkn'] ?? '1111111111'),
-                          customerTitle: String(item['customerTitle'] ?? 'Receiving Party'),
-                          vehiclePlate: String(item['vehiclePlate'] ?? '14NRV001'),
-                          driverFullName: String(item['driverFullName'] ?? 'Driver'),
-                          driverTckn: String(item['driverTckn'] ?? '00000000000'),
-                          lines: [],
-                        }).xml
-                      : buildGibEAdisyonUblXml({
-                          adisyonNumber: String(item['adisyonNumber'] ?? `ADS-${itemId.slice(0, 8)}`),
-                          issueDateIso: itemDateObj.toISOString().slice(0, 10),
-                          issueTimeIso: itemDateObj.toISOString().slice(11, 19),
-                          supplierVkn: String(item['supplierVkn'] ?? '9990001111'),
-                          supplierTitle: String(item['supplierTitle'] ?? 'Panoptesh Resort F&B'),
-                          tableCode: String(item['tableCode'] ?? 'TABLE-01'),
-                          checkId: String(item['checkId'] ?? itemId),
-                          lines: [],
-                        }).xml;
+                    : '';
+                if (!docXml) {
+                  const supplierVkn = typeof item['supplierVkn'] === 'string' ? item['supplierVkn'].trim() : '';
+                  const supplierTitle = typeof item['supplierTitle'] === 'string' ? item['supplierTitle'].trim() : '';
+                  if (isIrsaliye) {
+                    const customerVkn = typeof item['customerVkn'] === 'string' ? item['customerVkn'].trim() : '';
+                    const customerTitle = typeof item['customerTitle'] === 'string' ? item['customerTitle'].trim() : '';
+                    const vehiclePlate = typeof item['vehiclePlate'] === 'string' ? item['vehiclePlate'].trim() : '';
+                    const driverFullName = typeof item['driverFullName'] === 'string' ? item['driverFullName'].trim() : '';
+                    const driverTckn = typeof item['driverTckn'] === 'string' ? item['driverTckn'].trim() : '';
+                    if (!supplierVkn || !customerVkn || !vehiclePlate || !driverTckn) {
+                      throw new Error(
+                        'MISSING_STATUTORY_PAYLOAD: GIB_EIRSALIYE outbox item requires ublTrXml or supplierVkn, customerVkn, vehiclePlate, and driverTckn.',
+                      );
+                    }
+                    docXml = buildGibEIrsaliyeDespatchAdviceXml({
+                      despatchId: String(item['despatchId'] ?? `IRS-${itemId.slice(0, 8)}`),
+                      issueDateIso: itemDateObj.toISOString().slice(0, 10),
+                      supplierVkn,
+                      supplierTitle: supplierTitle || 'Panoptesh Resort WMS',
+                      customerVkn,
+                      customerTitle: customerTitle || 'Receiving Party',
+                      vehiclePlate,
+                      driverFullName: driverFullName || 'Assigned Driver',
+                      driverTckn,
+                      lines: Array.isArray(item['lines']) ? (item['lines'] as never[]) : [],
+                    }).xml;
+                  } else {
+                    const tableCode = typeof item['tableCode'] === 'string' ? item['tableCode'].trim() : '';
+                    const checkId = typeof item['checkId'] === 'string' ? item['checkId'].trim() : '';
+                    if (!supplierVkn || !tableCode || !checkId) {
+                      throw new Error(
+                        'MISSING_STATUTORY_PAYLOAD: GIB_EADISYON outbox item requires ublTrXml or supplierVkn, tableCode, and checkId.',
+                      );
+                    }
+                    docXml = buildGibEAdisyonUblXml({
+                      adisyonNumber: String(item['adisyonNumber'] ?? `ADS-${itemId.slice(0, 8)}`),
+                      issueDateIso: itemDateObj.toISOString().slice(0, 10),
+                      issueTimeIso: itemDateObj.toISOString().slice(11, 19),
+                      supplierVkn,
+                      supplierTitle: supplierTitle || 'Panoptesh Resort F&B',
+                      tableCode,
+                      checkId,
+                      lines: Array.isArray(item['lines']) ? (item['lines'] as never[]) : [],
+                    }).xml;
+                  }
+                }
                 const gibEndpoint = process.env['PANOPTESH_GIB_INTEGRATOR_URL']?.trim();
                 if (!gibEndpoint) {
                   throw new Error(
@@ -9280,33 +9304,91 @@ export class EdgeHttpRpcGateway {
             body: storedXml,
           };
         }
-        const adisyonXml = buildGibEAdisyonUblXml({
-          adisyonNumber: `ADS${nowIso.slice(0, 10).replace(/-/g, '')}${String(Date.now()).slice(-6)}`,
-          issueDateIso: nowIso.slice(0, 10),
-          issueTimeIso: nowIso.slice(11, 19),
-          supplierVkn: targetVkn ?? '9990001111',
-          supplierTitle: 'Panoptesh Resort F&B Outlet',
-          tableCode: queryParams.get('tableCode') ?? 'TABLE-01',
-          checkId: requestedEntityId ?? `CHK-${Date.now()}`,
-          lines: [
-            {
-              lineId: '1',
-              itemName: queryParams.get('itemName') ?? 'Outlet POS Check',
-              quantity: 1,
-              unitPriceTry: queryParams.get('amountTry') ?? '0.00',
-              kdvRatePct: 10,
-            },
-          ],
-        });
+        // Fallback 2: hydrate directly from live PostgreSQL pos_check_header + pos_check_line + legal_entity_vkn
+        try {
+          const checkHydrated = await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
+            const hdrRes = await client.query<{
+              pos_check_id: string;
+              e_adisyon_ettn_uuid: string | null;
+              opened_at: string;
+              table_number: string;
+              vkn_tax_number: string;
+              legal_title: string;
+            }>(
+              `SELECT h.pos_check_id::text,
+                      h.e_adisyon_ettn_uuid::text,
+                      h.opened_at::text,
+                      COALESCE(t.table_number, h.table_id::text, 'POS') AS table_number,
+                      v.vkn_tax_number,
+                      v.legal_title
+                 FROM public.pos_check_header h
+                 JOIN public.legal_entity_vkn v ON v.vkn_id = h.seller_vkn_id AND v.tenant_id = h.tenant_id
+                 LEFT JOIN public.pos_dining_table t ON t.table_id = h.table_id AND t.tenant_id = h.tenant_id
+                WHERE h.tenant_id = $1::uuid
+                  AND ($2::text IS NULL OR h.pos_check_id::text = $2 OR h.e_adisyon_ettn_uuid::text = $2)
+                ORDER BY h.opened_at DESC
+                LIMIT 1`,
+              [tenantUuid, requestedEntityId ?? null],
+            );
+            const hdr = hdrRes.rows[0];
+            if (!hdr) return null;
+            const lineRes = await client.query<{
+              item_name: string;
+              quantity: string;
+              unit_price_try: string;
+            }>(
+              `SELECT COALESCE(p.item_name_tr, l.plu_id::text) AS item_name,
+                      COALESCE(l.quantity, 1)::numeric(12,3)::text AS quantity,
+                      COALESCE(l.unit_price_try, 0)::numeric(18,2)::text AS unit_price_try
+                 FROM public.pos_check_line l
+                 LEFT JOIN public.pos_menu_plu_item p ON p.plu_id = l.plu_id AND p.tenant_id = l.tenant_id
+                WHERE l.pos_check_id = $1::uuid AND l.tenant_id = $2::uuid
+                ORDER BY l.created_at ASC`,
+              [hdr.pos_check_id, tenantUuid],
+            );
+            return { hdr, lines: lineRes.rows };
+          });
+          if (checkHydrated) {
+            const openedDate = new Date(checkHydrated.hdr.opened_at);
+            const issueIso = Number.isNaN(openedDate.getTime()) ? nowIso : openedDate.toISOString();
+            const adisyonXml = buildGibEAdisyonUblXml({
+              adisyonNumber: `ADS${issueIso.slice(0, 10).replace(/-/g, '')}${checkHydrated.hdr.pos_check_id.replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase()}`,
+              ...(checkHydrated.hdr.e_adisyon_ettn_uuid ? { ettnUuid: checkHydrated.hdr.e_adisyon_ettn_uuid } : {}),
+              issueDateIso: issueIso.slice(0, 10),
+              issueTimeIso: issueIso.slice(11, 19),
+              supplierVkn: checkHydrated.hdr.vkn_tax_number,
+              supplierTitle: checkHydrated.hdr.legal_title,
+              tableCode: checkHydrated.hdr.table_number,
+              checkId: checkHydrated.hdr.pos_check_id,
+              lines: checkHydrated.lines.map((l, idx) => ({
+                lineId: String(idx + 1),
+                itemName: l.item_name,
+                quantity: Number(l.quantity) || 1,
+                unitPriceTry: l.unit_price_try,
+                kdvRatePct: 10,
+              })),
+            });
+            return {
+              status: 200,
+              headers: {
+                'content-type': 'application/xml; charset=utf-8',
+                'content-disposition': `attachment; filename="${adisyonXml.adisyonNumber}.xml"`,
+                'x-gib-ettn-uuid': adisyonXml.ettnUuid,
+                'x-gib-sha256': adisyonXml.sha256Digest,
+              },
+              body: adisyonXml.xml,
+            };
+          }
+        } catch {
+          // Fall through to fail-closed 404
+        }
         return {
-          status: 200,
-          headers: {
-            'content-type': 'application/xml; charset=utf-8',
-            'content-disposition': `attachment; filename="${adisyonXml.adisyonNumber}.xml"`,
-            'x-gib-ettn-uuid': adisyonXml.ettnUuid,
-            'x-gib-sha256': adisyonXml.sha256Digest,
-          },
-          body: adisyonXml.xml,
+          status: 404,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({
+            error: 'E_ADISYON_NOT_FOUND',
+            message: 'No persisted GİB e-Adisyon or PostgreSQL POS check found for tenant.',
+          }),
         };
       }
 

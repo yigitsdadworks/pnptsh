@@ -221,20 +221,6 @@ describe('Enterprise PMS & Executive .tsx Screen Suite', () => {
     it('renders >= 2 non-overlapping .tape-res-bar bookings on the same Unit 101 row (<tr data-unit-row="101">) and Look-to-Book / Group Import bar', () => {
       const tree = (
         <TapeChartScreen
-          horizonStartDate="2026-11-12"
-          rooms={[
-            {
-              unitId: 'UNIT-101',
-              unitCode: '101',
-              unitType: 'THERMAL_SUITE',
-              buildingBlock: 'BLOCK-A',
-              floor: 1,
-              foStatus: 'OCCUPIED_STAYOVER',
-              hkCondition: 'INSPECTED',
-              wanLeaseState: 'EDGE_ACTIVE',
-              isLockOffParent: false,
-            } as any,
-          ]}
           liveState={{
             horizonStartDate: '2026-11-12',
             reservations: {

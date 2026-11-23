@@ -644,13 +644,19 @@ export class LiveReportSqlHydrator {
           resource_code: string;
           sessions_cnt: number;
           total_minutes: number;
+          service_rev_try: string;
+          avg_turnaround_mins: number;
         }>(
-          `SELECT COALESCE(cabin_id::text, 'CABIN-DEFAULT') AS resource_code,
+          `SELECT COALESCE(c.cabin_code, b.cabin_id::text, 'CABIN-DEFAULT') AS resource_code,
                   COUNT(*)::int AS sessions_cnt,
-                  COALESCE(SUM(COALESCE(service_duration_minutes, 60)), 0)::int AS total_minutes
-             FROM public.spa_appointment_booking
-            WHERE tenant_id = $1::uuid
-            GROUP BY cabin_id
+                  COALESCE(SUM(COALESCE(b.service_duration_minutes, s.duration_minutes, 60)), 0)::int AS total_minutes,
+                  COALESCE(SUM(COALESCE(s.sale_price_try, 0)), 0)::numeric(18,2)::text AS service_rev_try,
+                  COALESCE(ROUND(AVG(COALESCE(s.turnaround_buffer_mins, 0))), 0)::int AS avg_turnaround_mins
+             FROM public.spa_appointment_booking b
+             LEFT JOIN public.spa_cabin_resource c ON c.cabin_id = b.cabin_id AND c.tenant_id = b.tenant_id
+             LEFT JOIN public.spa_service_menu_item s ON s.service_id = b.service_id AND s.tenant_id = b.tenant_id
+            WHERE b.tenant_id = $1::uuid
+            GROUP BY COALESCE(c.cabin_code, b.cabin_id::text, 'CABIN-DEFAULT')
             LIMIT 50`,
           [tenantUuid],
         ),
@@ -658,6 +664,8 @@ export class LiveReportSqlHydrator {
           po_number: string;
           supplier_name: string;
           po_value_try: string;
+          npv_savings_try: string;
+          scale_variance_pct: string;
           match_status: string;
         }>(
           `SELECT po.po_number,
@@ -666,9 +674,19 @@ export class LiveReportSqlHydrator {
                     SELECT SUM(COALESCE((elem->>'totalTry')::numeric, (elem->>'unitPriceTry')::numeric * COALESCE((elem->>'qty')::numeric, 1), 0))
                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(po.po_lines_jsonb) = 'array' THEN po.po_lines_jsonb ELSE '[]'::jsonb END) elem
                   ), 0)::numeric(18,2)::text AS po_value_try,
-                  po.po_status::text AS match_status
+                  COALESCE((
+                    SELECT MAX(
+                      GREATEST(COALESCE(r.vendor_1_npv_unit_cost, 0), COALESCE(r.vendor_2_npv_unit_cost, 0), COALESCE(r.vendor_3_npv_unit_cost, 0))
+                      - COALESCE(LEAST(NULLIF(r.vendor_1_npv_unit_cost, 0), NULLIF(r.vendor_2_npv_unit_cost, 0), NULLIF(r.vendor_3_npv_unit_cost, 0)), 0)
+                    )
+                    FROM public.wms_rfq_bid_comparison r
+                    WHERE r.tenant_id = po.tenant_id AND r.selected_vendor_cari_id = po.vendor_cari_id
+                  ), 0)::numeric(18,2)::text AS npv_savings_try,
+                  COALESCE(m.qty_variance_pct, 0)::numeric(10,2)::text AS scale_variance_pct,
+                  COALESCE(m.match_status::text, po.po_status::text) AS match_status
              FROM public.wms_purchase_order po
              LEFT JOIN public.b2b_cari_account c ON c.cari_id = po.vendor_cari_id AND c.tenant_id = po.tenant_id
+             LEFT JOIN public.wms_three_way_match_voucher m ON m.po_id = po.po_id AND m.tenant_id = po.tenant_id
             WHERE po.tenant_id = $1::uuid
             ORDER BY po.expected_delivery_date DESC
             LIMIT 50`,
@@ -780,6 +798,7 @@ export class LiveReportSqlHydrator {
         valorRowsRes,
         demirbasRowsRes,
         haccpRowsRes,
+        butcheryRowsRes,
         ftrRowsRes,
         kidsRowsRes,
         wmsLotRowsRes,
@@ -825,14 +844,66 @@ export class LiveReportSqlHydrator {
              FROM public.haccp_witness_sample_72h WHERE tenant_id = $1::uuid ORDER BY collected_at DESC LIMIT 50`,
           [tenantUuid],
         ),
-        client.query<{ ftr_session_id: string; icd10_diagnosis_code: string; hbys_external_sync_ref: string; pre_bp_systolic_mmhg: number }>(
-          `SELECT ftr_session_id::text, COALESCE(icd10_diagnosis_code, 'M54.5') AS icd10_diagnosis_code, COALESCE(hbys_external_sync_ref, 'PENDING') AS hbys_external_sync_ref, COALESCE(pre_bp_systolic_mmhg, 120)::int AS pre_bp_systolic_mmhg
-             FROM public.ftr_clinical_cure_session WHERE tenant_id = $1::uuid LIMIT 50`,
+        client.query<{ breakdown_id: string; input_weight_kg: string; trim_waste_weight_kg: string }>(
+          `SELECT breakdown_id::text,
+                  COALESCE(input_weight_kg, 0)::numeric(12,3)::text AS input_weight_kg,
+                  COALESCE(trim_waste_weight_kg, 0)::numeric(12,3)::text AS trim_waste_weight_kg
+             FROM public.butchery_carcass_breakdown
+            WHERE tenant_id = $1::uuid
+            ORDER BY executed_at DESC
+            LIMIT 50`,
           [tenantUuid],
         ),
-        client.query<{ custody_session_id: string; age_zone_code: string; custody_state: string }>(
-          `SELECT custody_session_id::text, age_zone_code::text, custody_state::text
-             FROM public.kids_club_custody_session WHERE tenant_id = $1::uuid ORDER BY checked_in_at DESC LIMIT 50`,
+        client.query<{
+          dossier_number: string;
+          patient_full_name: string;
+          country_of_residence: string;
+          completed_sessions: number;
+          insurer_gop_status: string;
+          exempt_kdv_rev_try: string;
+          doc_pass_status: string;
+        }>(
+          `SELECT COALESCE(d.dossier_id::text, MIN(f.ftr_session_id::text)) AS dossier_number,
+                  COALESCE(
+                    NULLIF(TRIM(COALESCE(MAX(gp.first_name), '') || ' ' || COALESCE(MAX(gp.last_name), '')), ''),
+                    'ICD-10 ' || COALESCE(MAX(f.icd10_diagnosis_code), 'UNSPECIFIED')
+                  ) AS patient_full_name,
+                  COALESCE(
+                    NULLIF(TRIM(MAX(d.citizenship_country)), ''),
+                    NULLIF(TRIM(MAX(gp.citizenship_country)), ''),
+                    'UNKNOWN'
+                  ) AS country_of_residence,
+                  COUNT(DISTINCT f.ftr_session_id)::int AS completed_sessions,
+                  COALESCE(MAX(f.hbys_external_sync_ref), 'PENDING') AS insurer_gop_status,
+                  COALESCE(SUM(CASE WHEN fle.entry_direction = 'DEBIT' THEN fle.gross_amount_try ELSE 0 END), 0)::numeric(18,2)::text AS exempt_kdv_rev_try,
+                  CASE
+                    WHEN BOOL_AND(d.dossier_id IS NOT NULL AND d.physician_approved_by IS NOT NULL AND d.auditor_approved_by IS NOT NULL AND d.passport_no IS NOT NULL AND d.entry_stamp_scan_uri IS NOT NULL)
+                      THEN 'VERIFIED'
+                    ELSE 'INCOMPLETE'
+                  END AS doc_pass_status
+             FROM public.ftr_clinical_cure_session f
+             LEFT JOIN public.golden_profile gp ON gp.profile_id = f.patient_profile_id AND gp.tenant_id = f.tenant_id
+             LEFT JOIN public.health_tourism_exemption_dossier d ON d.patient_profile_id = f.patient_profile_id AND d.tenant_id = f.tenant_id
+             LEFT JOIN public.folio_ledger_entry fle ON fle.folio_window_id = COALESCE(d.folio_window_id, f.routed_folio_window_id) AND fle.tenant_id = f.tenant_id
+            WHERE f.tenant_id = $1::uuid
+            GROUP BY d.dossier_id, f.patient_profile_id
+            LIMIT 50`,
+          [tenantUuid],
+        ),
+        client.query<{ custody_session_id: string; child_name: string; age_zone_code: string; guardian_verified: boolean; custody_state: string }>(
+          `SELECT k.custody_session_id::text,
+                  COALESCE(
+                    NULLIF(TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')), ''),
+                    'Zone ' || k.age_zone_code::text
+                  ) AS child_name,
+                  k.age_zone_code::text,
+                  (k.drop_off_guardian_id IS NOT NULL) AS guardian_verified,
+                  k.custody_state::text
+             FROM public.kids_club_custody_session k
+             LEFT JOIN public.golden_profile gp ON gp.profile_id = k.child_profile_id AND gp.tenant_id = k.tenant_id
+            WHERE k.tenant_id = $1::uuid
+            ORDER BY k.checked_in_at DESC
+            LIMIT 50`,
           [tenantUuid],
         ),
         client.query<{ lot_id: string; vendor_brand_name: string; expiry_date_skt: string; qty_on_hand_stock_uom: string; lot_purchase_unit_cost: string }>(
@@ -979,16 +1050,35 @@ export class LiveReportSqlHydrator {
           outletTable: r.table_code,
           settlementStatus: r.status,
         })),
-        'RPT-20': haccpRowsRes.rows.map((r) => ({
-          batchCode: r.sample_qr_code,
-          description: `HACCP ${r.meal_period} (${r.fridge_location_code})`,
-          grossWeightKg: '1.00',
-          usableYieldKg: '1.00',
-          yieldRatioPct: '100.00%',
-          haccpSampleStatus: r.locked_by_med01_alert ? 'LOCKED_MED01_ALERT' : 'SEALED_72H_4C',
-        })),
+        'RPT-20': [
+          ...butcheryRowsRes.rows.map((r) => {
+            const grossDec = new Decimal(toFixedMoneyString(r.input_weight_kg));
+            const wasteDec = new Decimal(toFixedMoneyString(r.trim_waste_weight_kg));
+            const usableDec = Decimal.max(new Decimal(0), grossDec.minus(wasteDec));
+            const ratioPct = grossDec.gt(0) ? usableDec.dividedBy(grossDec).times(100).toFixed(2) : '0.00';
+            return {
+              batchCode: r.breakdown_id,
+              description: 'Butchery Carcass Breakdown',
+              grossWeightKg: grossDec.toFixed(2),
+              usableYieldKg: usableDec.toFixed(2),
+              yieldRatioPct: `${ratioPct}%`,
+              haccpSampleStatus: 'CARCASS_YIELD_RECORDED',
+            };
+          }),
+          ...haccpRowsRes.rows.map((r) => ({
+            batchCode: r.sample_qr_code,
+            description: `HACCP ${r.meal_period} (${r.fridge_location_code})`,
+            grossWeightKg: 'N/A',
+            usableYieldKg: 'N/A',
+            yieldRatioPct: 'N/A',
+            haccpSampleStatus: r.locked_by_med01_alert ? 'LOCKED_MED01_ALERT' : 'SEALED_72H_4C',
+          })),
+        ],
         'RPT-21': spaRowsRes.rows.map((r) => {
-          const shareRev = spaTotalRevDec.times(toSafeInt(r.sessions_cnt)).dividedBy(spaTotalSessions);
+          const directRevDec = new Decimal(toFixedMoneyString(r.service_rev_try));
+          const shareRev = directRevDec.gt(0)
+            ? directRevDec
+            : spaTotalRevDec.times(toSafeInt(r.sessions_cnt)).dividedBy(spaTotalSessions);
           const utilPct = new Decimal(toSafeInt(r.total_minutes)).dividedBy(480).times(100).toFixed(2);
           return {
             resourceCode: r.resource_code,
@@ -997,32 +1087,35 @@ export class LiveReportSqlHydrator {
             utilizationRatePct: `${utilPct}%`,
             serviceRevenueTry: `${shareRev.toFixed(2)} TRY`,
             therapistCommissionTry: `${shareRev.times(new Decimal('0.10')).toFixed(2)} TRY`,
-            turnaroundDurationMins: 30,
+            turnaroundDurationMins: toSafeInt(r.avg_turnaround_mins),
           };
         }),
         'RPT-22': ftrRowsRes.rows.map((r) => ({
-          dossierNumber: r.ftr_session_id,
-          patientFullName: `ICD-10 ${r.icd10_diagnosis_code}`,
-          countryOfResidence: 'INTL',
-          ftrCompletedSessions: 1,
-          insurerGopStatus: r.hbys_external_sync_ref,
-          exemptKdv325RevenueTry: '0.00 TRY',
-          statutory8DocPass: 'VERIFIED',
+          dossierNumber: r.dossier_number,
+          patientFullName: r.patient_full_name,
+          countryOfResidence: r.country_of_residence,
+          ftrCompletedSessions: toSafeInt(r.completed_sessions),
+          insurerGopStatus: r.insurer_gop_status,
+          exemptKdv325RevenueTry: `${toFixedMoneyString(r.exempt_kdv_rev_try)} TRY`,
+          statutory8DocPass: r.doc_pass_status,
         })),
-        'RPT-23': kidsRowsRes.rows.map((r) => ({
-          sessionOrAssetCode: r.custody_session_id,
-          childOrParticipant: `Zone ${r.age_zone_code}`,
-          ageZoneMonths: r.age_zone_code,
-          guardianWaiverSigned: 'SIGNED',
-          custodyOrRentalStatus: r.custody_state,
-          kumanyaBoxIssued: 'STANDARD',
-        })),
+        'RPT-23': kidsRowsRes.rows.map((r) => {
+          const totalKumanya = shuttleRowsRes.rows.reduce((sum, s) => sum + toSafeInt(s.kumanya_lunchbox_count), 0);
+          return {
+            sessionOrAssetCode: r.custody_session_id,
+            childOrParticipant: r.child_name,
+            ageZoneMonths: r.age_zone_code,
+            guardianWaiverSigned: r.guardian_verified ? 'SIGNED' : 'PENDING',
+            custodyOrRentalStatus: r.custody_state,
+            kumanyaBoxIssued: totalKumanya > 0 ? `${totalKumanya} ISSUED` : 'NONE',
+          };
+        }),
         'RPT-24': poRowsRes.rows.map((r) => ({
           poNumber: r.po_number,
           supplierName: r.supplier_name,
           poValueTry: `${toFixedMoneyString(r.po_value_try)} TRY`,
-          threeQuoteNpvSavingsTry: '0.00 TRY',
-          receivingScaleVarianceKg: '0.00',
+          threeQuoteNpvSavingsTry: `${toFixedMoneyString(r.npv_savings_try)} TRY`,
+          receivingScaleVarianceKg: r.scale_variance_pct,
           threeWayMatchStatus: r.match_status,
         })),
         'RPT-25': wmsLotRowsRes.rows.map((r) => ({

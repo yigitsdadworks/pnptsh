@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@panoptesh/connector-tr-statutory": "workspace:*",
     "@panoptesh/contracts": "workspace:*",
     "@panoptesh/db": "workspace:*",
     "@panoptesh/domain": "workspace:*",

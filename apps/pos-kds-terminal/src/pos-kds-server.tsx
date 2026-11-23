@@ -30,6 +30,7 @@ import {
   type ActorContext,
 } from '@panoptesh/kernel';
 import { executeFefoLotPick, type InventoryLot } from '@panoptesh/domain';
+import { buildGibEAdisyonUblXml } from '@panoptesh/connector-tr-statutory';
 import {
   LivePostgresWriteThroughAdapter,
   getSharedPostgresPoolDriver,
@@ -2027,11 +2028,47 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               ],
             );
 
-            // Emit GİB UBL-TR 1.2 e-Adisyon XML into public.integration_transactional_outbox (exact live PG columns)
+            // Emit GİB UBL-TR 1.2 e-Adisyon XML via canonical buildGibEAdisyonUblXml into public.integration_transactional_outbox
             const adisyonIssueDate = new Date().toISOString().slice(0, 10);
             const adisyonIssueTime = new Date().toISOString().slice(11, 19);
             const adisyonNo = `ADS${adisyonIssueDate.replace(/-/g, '')}${candidateChk.checkId.replace(/[^A-Za-z0-9]/g, '').slice(-6).padStart(6, '0')}`;
-            const adisyonXml = `<?xml version="1.0" encoding="UTF-8"?><Ticket xmlns="urn:oasis:names:specification:ubl:schema:xsd:Ticket-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID><cbc:ProfileID>EADISYON</cbc:ProfileID><cbc:ID>${adisyonNo}</cbc:ID><cbc:UUID>${adisyonEttn}</cbc:UUID><cbc:IssueDate>${adisyonIssueDate}</cbc:IssueDate><cbc:IssueTime>${adisyonIssueTime}</cbc:IssueTime><cbc:TicketTypeCode>ADISYON</cbc:TicketTypeCode><cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode><cac:LegalMonetaryTotal><cbc:PayableAmount currencyID="TRY">${candidateChk.totalTry}</cbc:PayableAmount></cac:LegalMonetaryTotal></Ticket>`;
+            const vknLookupRes = await client.query<{ vkn_tax_number: string; legal_title: string }>(
+              `SELECT vkn_tax_number, legal_title
+                 FROM public.legal_entity_vkn
+                WHERE vkn_id = $1::uuid AND tenant_id = $2::uuid
+                LIMIT 1`,
+              [baseline.vknUuid, baseline.tenantUuid],
+            );
+            const supplierVkn = vknLookupRes.rows[0]?.vkn_tax_number ?? '1234567890';
+            const supplierTitle = vknLookupRes.rows[0]?.legal_title ?? 'Panoptesh Resort F&B Outlet';
+            const adisyonDoc = buildGibEAdisyonUblXml({
+              adisyonNumber: adisyonNo,
+              ettnUuid: adisyonEttn,
+              issueDateIso: adisyonIssueDate,
+              issueTimeIso: adisyonIssueTime,
+              supplierVkn,
+              supplierTitle,
+              tableCode: candidateChk.tableCode,
+              checkId: candidateChk.checkId,
+              lines: (candidateChk.items ?? []).length > 0
+                ? (candidateChk.items ?? []).map((it, idx) => ({
+                    lineId: String(idx + 1),
+                    itemName: it.name,
+                    quantity: it.quantity,
+                    unitPriceTry: it.unitPriceTry,
+                    kdvRatePct: it.kdvPercent,
+                  }))
+                : [
+                    {
+                      lineId: '1',
+                      itemName: `POS Check ${candidateChk.checkId}`,
+                      quantity: 1,
+                      unitPriceTry: candidateChk.totalTry ?? '0.00',
+                      kdvRatePct: 10,
+                    },
+                  ],
+            });
+            const adisyonXml = adisyonDoc.xml;
             await client.query(
               `INSERT INTO public.integration_transactional_outbox (
                  outbox_id, tenant_id, seller_vkn_id, target_system,
