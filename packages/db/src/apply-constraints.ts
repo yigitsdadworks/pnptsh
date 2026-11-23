@@ -356,7 +356,8 @@ $$;`);
     );`);
 
   statements.push(`CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;`);
-  statements.push(`DROP TABLE IF EXISTS panoptesh_runtime.sister_app_state_snapshots;`);
+  // Note: panoptesh_runtime.sister_app_state_snapshots is decommissioned (never created);
+  // sister app durability uses canonical public.* tables + panoptesh_runtime.mutation_journal.
   statements.push(`CREATE TABLE IF NOT EXISTS panoptesh_runtime.edge_hardware_gmp3_state (
       terminal_id text PRIMARY KEY,
       ip_addr text NOT NULL,

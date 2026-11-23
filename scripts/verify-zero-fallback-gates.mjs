@@ -265,6 +265,35 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
     ],
   },
+  // Round 8 SQL Bug, Legacy Table Decommission & Statutory Hardening Gates
+  {
+    id: 'R8.SQL1',
+    desc: 'Zero invalid entry_direction = DEBIT SQL predicate in live-report-sql-hydrator.ts (must be D/C)',
+    pattern: String.raw`entry_direction\s*=\s*'DEBIT'`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src/live-report-sql-hydrator.ts')],
+  },
+  {
+    id: 'R8.OLTP5',
+    desc: 'Zero sister_app_state_snapshots table creation or reads/writes in prod src (decommissioned)',
+    pattern: String.raw`(CREATE TABLE|FROM|INTO)\s+[^;\n]*sister_app_state_snapshots`,
+    roots: ALL_PROD_SRC,
+  },
+  {
+    id: 'R8.STAT3',
+    desc: 'Zero placeholder seller VKN 1234567890 in POS KDS server and zero hardcoded kdvRatePct: 10 in POS/Gateway DB hydration',
+    pattern: String.raw`\?\?\s*'1234567890'|kdvRatePct:\s*10`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+    ],
+  },
+  {
+    id: 'R8.STAT4',
+    desc: 'Zero hardcoded kdvRatePct: 10 in Edge API Gateway DB hydration',
+    pattern: String.raw`kdvRatePct:\s*10`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+  },
 ];
 
 const minCountGates = [
@@ -368,6 +397,20 @@ const minCountGates = [
     desc: 'Explicit /api/usb/ pathname slicing in portal-server.tsx (>= 1)',
     pattern: String.raw`pathname\.startsWith\('/api/usb/'\)`,
     roots: [path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx')],
+    min: 1,
+  },
+  {
+    id: 'R8.OLTP4',
+    desc: 'All 12 Canonical*Repository instances actively invoked via this.canonicalRepos.<repo>.<method>(...) in edge-api-server (>= 12)',
+    pattern: String.raw`this\.canonicalRepos\.[a-zA-Z0-9]+\.[a-zA-Z0-9]+\(`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+    min: 12,
+  },
+  {
+    id: 'R8.HW2',
+    desc: 'startEdgeLanHardwareDaemon wired with live pgQueryFn in start-alpha-cluster.mjs (>= 1)',
+    pattern: String.raw`pgQueryFn`,
+    roots: [path.join(REPO_ROOT, 'scripts/start-alpha-cluster.mjs')],
     min: 1,
   },
 ];

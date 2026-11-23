@@ -4,6 +4,7 @@
 // =============================================================================
 
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { Decimal, Money, toDecimal } from '@panoptesh/kernel';
 import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 import { getDefaultStatefulResortDb } from '../state/stateful-resort-database.js';
@@ -2394,16 +2395,125 @@ export async function persistNightlySweepProposalsToPostgresAsync(
   return { recommendationsWritten, proposalsWritten };
 }
 
+export interface SolverCalibrationBaseline {
+  readonly tenantId: string;
+  readonly source: 'POSTGRES_EMPIRICAL_BASELINE' | 'DETERMINISTIC_FALLBACK';
+  readonly observedReservationsCount: number;
+  readonly observedHkTasksCount: number;
+  readonly observedPosChecksCount: number;
+  readonly observedSpaBookingsCount: number;
+  readonly empiricalNoShowRate: number;
+  readonly empiricalAvgAdrTry: string;
+  readonly onnxModelDir: string | null;
+  readonly discoveredOnnxModels: readonly string[];
+}
+
+export async function hydrateSolverCalibrationFromPostgresAsync(
+  tenantId: string,
+): Promise<SolverCalibrationBaseline> {
+  const onnxModelDir = process.env['PANOPTESH_ONNX_MODEL_DIR']?.trim() || null;
+  let discoveredOnnxModels: string[] = [];
+  if (onnxModelDir && fs.existsSync(onnxModelDir)) {
+    try {
+      discoveredOnnxModels = fs
+        .readdirSync(onnxModelDir)
+        .filter((f) => f.toLowerCase().endsWith('.onnx'))
+        .sort();
+    } catch {
+      discoveredOnnxModels = [];
+    }
+  }
+
+  try {
+    const driver = getSharedPostgresPoolDriver();
+    const tenantUuid = toDeterministicUuid('tenant', tenantId);
+    let observedReservationsCount = 0;
+    let observedHkTasksCount = 0;
+    let observedPosChecksCount = 0;
+    let observedSpaBookingsCount = 0;
+    let empiricalNoShowRate = 0.04;
+    let empiricalAvgAdrTry = '4500.00';
+
+    await driver.withTenantTransaction(tenantUuid, async (client) => {
+      const resAgg = await client.query<{
+        total_cnt: number;
+        noshow_cnt: number;
+        avg_adr: string;
+      }>(
+        `SELECT COUNT(*)::int AS total_cnt,
+                COUNT(*) FILTER (WHERE status = 'NO_SHOW')::int AS noshow_cnt,
+                COALESCE(AVG(agreed_total_try), 4500.00)::numeric(18,2)::text AS avg_adr
+           FROM public.reservation_master
+          WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const hkAgg = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const posAgg = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.pos_check_header WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const spaAgg = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+
+      observedReservationsCount = Number(resAgg.rows[0]?.total_cnt ?? 0);
+      const noShowCnt = Number(resAgg.rows[0]?.noshow_cnt ?? 0);
+      if (observedReservationsCount > 0) {
+        empiricalNoShowRate =
+          Math.round((noShowCnt / observedReservationsCount) * 10000) / 10000;
+        empiricalAvgAdrTry = resAgg.rows[0]?.avg_adr ?? '4500.00';
+      }
+      observedHkTasksCount = Number(hkAgg.rows[0]?.cnt ?? 0);
+      observedPosChecksCount = Number(posAgg.rows[0]?.cnt ?? 0);
+      observedSpaBookingsCount = Number(spaAgg.rows[0]?.cnt ?? 0);
+    });
+
+    return {
+      tenantId,
+      source: 'POSTGRES_EMPIRICAL_BASELINE',
+      observedReservationsCount,
+      observedHkTasksCount,
+      observedPosChecksCount,
+      observedSpaBookingsCount,
+      empiricalNoShowRate,
+      empiricalAvgAdrTry,
+      onnxModelDir,
+      discoveredOnnxModels,
+    };
+  } catch {
+    return {
+      tenantId,
+      source: 'DETERMINISTIC_FALLBACK',
+      observedReservationsCount: 0,
+      observedHkTasksCount: 0,
+      observedPosChecksCount: 0,
+      observedSpaBookingsCount: 0,
+      empiricalNoShowRate: 0.04,
+      empiricalAvgAdrTry: '4500.00',
+      onnxModelDir,
+      discoveredOnnxModels,
+    };
+  }
+}
+
 export async function runNightlyAiLayer2SweepAsync(
   context: NightlySweepContext,
 ): Promise<
   NightlySweepResult & {
     readonly persistedRecommendationsCount: number;
     readonly persistedProposalsCount: number;
+    readonly calibrationBaseline: SolverCalibrationBaseline;
   }
 > {
   const tenantId = context.tenantId ?? context.propertyId ?? 'default-tenant';
-  const hydratedContext = await hydrateSweepContextFromPostgresAsync(tenantId, context);
+  const [hydratedContext, calibrationBaseline] = await Promise.all([
+    hydrateSweepContextFromPostgresAsync(tenantId, context),
+    hydrateSolverCalibrationFromPostgresAsync(tenantId),
+  ]);
   const sweepResult = runNightlyAiLayer2Sweep(hydratedContext);
   const persisted = await persistNightlySweepProposalsToPostgresAsync(tenantId, sweepResult);
 
@@ -2411,5 +2521,6 @@ export async function runNightlyAiLayer2SweepAsync(
     ...sweepResult,
     persistedRecommendationsCount: persisted.recommendationsWritten,
     persistedProposalsCount: persisted.proposalsWritten,
+    calibrationBaseline,
   };
 }

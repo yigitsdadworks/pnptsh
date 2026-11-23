@@ -2069,7 +2069,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       itemName: `POS Check ${candidateChk.checkId}`,
                       quantity: 1,
                       unitPriceTry: candidateChk.totalTry ?? '0.00',
-                      kdvRatePct: 10,
+                      kdvRatePct:
+                        Number(settlementSummary.totalTaxableGrossTry) > Number(settlementSummary.totalKdvTry)
+                          ? Math.round(
+                              (Number(settlementSummary.totalKdvTry) /
+                                (Number(settlementSummary.totalTaxableGrossTry) -
+                                  Number(settlementSummary.totalKdvTry))) *
+                                100,
+                            )
+                          : 0,
                     },
                   ],
             });
@@ -2160,11 +2168,15 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               const grossNum = Math.max(0, Number(settlementSummary.totalTaxableGrossTry));
               const kdvNum = Math.min(grossNum, Math.max(0, Number(settlementSummary.totalKdvTry)));
               const netNum = Math.max(0, grossNum - kdvNum);
+              const rawKdvPct =
+                netNum > 0 ? Math.round((kdvNum / netNum) * 100) : 0;
+              const effectiveKdvRatePct: 0 | 1 | 10 | 20 =
+                rawKdvPct >= 15 ? 20 : rawKdvPct >= 5 ? 10 : rawKdvPct >= 1 ? 1 : 0;
               if (grossNum > 0) {
                 await insertBalancedFolioDoubleEntryTx(client, baseline, {
                   businessDate: '2026-11-12',
                   netAmountTry: netNum.toFixed(2),
-                  kdvRatePct: 10,
+                  kdvRatePct: effectiveKdvRatePct,
                   kdvAmountTry: kdvNum.toFixed(2),
                   grossAmountTry: grossNum.toFixed(2),
                   debitLeg: {
