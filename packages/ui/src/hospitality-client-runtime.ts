@@ -3471,31 +3471,36 @@ export function getHospitalityInteractiveClientScript(
         'f47ac10b-58cc-4372-a567-0e02b2c3d479';
       var nextStatusText = isVoidAction ? 'VOIDED_CANCELLED' : 'RETRY_DISPATCHED';
 
-      if (gibRow) {
-        var statusSpan =
-          gibRow.querySelector('[data-gib-status-badge], [data-testid^="gib-status-"], td:nth-child(7) span, .gib-status-badge');
-        if (statusSpan) {
-          statusSpan.textContent = nextStatusText;
-          statusSpan.setAttribute('data-status', nextStatusText);
-          statusSpan.style.background = isVoidAction ? '#2C161D' : '#142F2B';
-          statusSpan.style.color = isVoidAction ? '#E68A8A' : '#76D1AE';
-          statusSpan.style.borderColor = isVoidAction ? '#C25050' : '#3E9C76';
-        }
-      }
-
       postJson('/api/screen-action', {
-        screenCode: 'FIN-03',
+        screenCode: 'FIN-01',
         actionType: 'MUTATION',
         router: 'logoAndGibOutbox',
         procedure: 'retryFailedOutboxVoucher',
         payload: {
+          folioId: gibDocId,
           documentId: gibDocId,
           ettn: gibEttn,
           operation: isVoidAction ? 'VOID' : 'RETRY',
           status: nextStatusText,
           targetProcedure: 'logoAndGibOutbox.retryFailedOutboxVoucher'
         }
-      }).then(function() {
+      }).then(function(res) {
+        if (!res || !res.ok || (res.data && res.data.ok === false)) {
+          var errMsg = (res && res.data && (res.data.message || res.data.error)) || ('HTTP ' + ((res && res.status) || 500));
+          toast('GİB Outbox Action Failed', errMsg, 'error');
+          return;
+        }
+        if (gibRow) {
+          var statusSpan =
+            gibRow.querySelector('[data-gib-status-badge], [data-testid^="gib-status-"], td:nth-child(7) span, .gib-status-badge');
+          if (statusSpan) {
+            statusSpan.textContent = nextStatusText;
+            statusSpan.setAttribute('data-status', nextStatusText);
+            statusSpan.style.background = isVoidAction ? '#2C161D' : '#142F2B';
+            statusSpan.style.color = isVoidAction ? '#E68A8A' : '#76D1AE';
+            statusSpan.style.borderColor = isVoidAction ? '#C25050' : '#3E9C76';
+          }
+        }
         if (isVoidAction) {
           toast('GİB UBL-TR E-Document Voided', 'Document ' + gibDocId + ' (ETTN ' + gibEttn + ') marked ' + nextStatusText + '.', 'warning');
         } else {

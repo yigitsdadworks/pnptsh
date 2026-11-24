@@ -4387,8 +4387,16 @@ export function createPanopteshPortalServer(
           Boolean(body?.parentWorkspace || rawPayload['parentWorkspace']);
 
         let payload = rawPayload;
+        const {
+          screenCode: _metaScreenCode,
+          parentWorkspace: _metaParentWorkspace,
+          buttonAction: _metaButtonAction,
+          actionType: _metaActionType,
+          sourceScreen: _metaSourceScreen,
+          ...domainPayloadForValidation
+        } = rawPayload;
         if (actionType === 'MUTATION' && isDrawerPayload && isStrictDomainDrawer(screenCode)) {
-          const validation = validateDrawerDomainPayload(screenCode, rawPayload);
+          const validation = validateDrawerDomainPayload(screenCode, domainPayloadForValidation);
           if (!validation.valid) {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4401,13 +4409,21 @@ export function createPanopteshPortalServer(
             );
             return;
           }
-          payload = validation.sanitizedPayload;
+          payload = {
+            ...validation.sanitizedPayload,
+            ...(typeof rawPayload['buttonAction'] === 'string'
+              ? { buttonAction: rawPayload['buttonAction'] }
+              : {}),
+          };
         } else if (actionType === 'MUTATION' && isDrawerPayload) {
-          payload = validateDrawerDomainPayload(screenCode, rawPayload).valid
-            ? (validateDrawerDomainPayload(screenCode, rawPayload) as {
-                readonly valid: true;
-                readonly sanitizedPayload: Record<string, unknown>;
-              }).sanitizedPayload
+          const softValidation = validateDrawerDomainPayload(screenCode, domainPayloadForValidation);
+          payload = softValidation.valid
+            ? {
+                ...softValidation.sanitizedPayload,
+                ...(typeof rawPayload['buttonAction'] === 'string'
+                  ? { buttonAction: rawPayload['buttonAction'] }
+                  : {}),
+              }
             : rawPayload;
         }
 
