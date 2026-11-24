@@ -325,6 +325,27 @@ const zeroMatchGates = [
     pattern: String.raw`PG Restored Waiter`,
     roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src')],
   },
+  {
+    id: 'R12.AUTH3',
+    desc: 'Zero synchronous pbkdf2Sync calls in apps/station-usb-bridge/src/index.ts or apps/web-enterprise/src/index.ts',
+    pattern: String.raw`pbkdf2Sync`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/index.ts'),
+    ],
+  },
+  {
+    id: 'R12.POS2',
+    desc: 'Zero unsafe "as unknown as LivePosCheck" casts in apps/pos-kds-terminal/src/pos-kds-server.tsx',
+    pattern: String.raw`as unknown as LivePosCheck`,
+    roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx')],
+  },
+  {
+    id: 'R12.OLTP9',
+    desc: 'Zero non-deterministic Date.now() idempotency keys in outbox.enqueue inside http-rpc-gateway.ts',
+    pattern: String.raw`rpc:\$\{tenantId\}:\$\{procedurePath\}:\$\{Date\.now\(\)\}`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
+  },
 ];
 
 const minCountGates = [

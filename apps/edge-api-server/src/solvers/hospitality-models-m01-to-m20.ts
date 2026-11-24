@@ -268,6 +268,7 @@ export interface M01DemandQuantileInput {
   readonly leadTimeDays: number;
   readonly historicalArrivals: readonly number[];
   readonly targetQuantiles?: readonly number[];
+  readonly onnxDemandMultiplier?: number;
 }
 export interface M01DemandQuantileOutput {
   readonly segment: string;
@@ -300,9 +301,15 @@ export function solveM01DemandQuantileForecast(input?: Partial<M01DemandQuantile
     return (1 - w) * sorted[lo]! + w * sorted[hi]!;
   };
 
-  const p10 = Math.round(quantile(0.10) * 100) / 100;
-  const p50 = Math.round(quantile(0.50) * 100) / 100;
-  const p90 = Math.round(quantile(0.90) * 100) / 100;
+  const rawMult = input?.onnxDemandMultiplier;
+  const mult =
+    typeof rawMult === 'number' && Number.isFinite(rawMult) && rawMult > 0
+      ? Math.min(1.5, Math.max(0.5, rawMult))
+      : 1.0;
+
+  const p10 = Math.round(quantile(0.10) * mult * 100) / 100;
+  const p50 = Math.round(quantile(0.50) * mult * 100) / 100;
+  const p90 = Math.round(quantile(0.90) * mult * 100) / 100;
 
   const loss = (q: number, tau: number): number => {
     let sum = 0;
@@ -1899,6 +1906,26 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
   let rejectedProposalsCount = 0;
 
   if (context.onnxInferenceOutputs && Object.keys(context.onnxInferenceOutputs).length > 0) {
+    // Extract scalar demand multiplier from ONNX tensor outputs and feed directly into M01 math
+    let onnxDemandMultiplier = 1.0;
+    for (const val of Object.values(context.onnxInferenceOutputs)) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        onnxDemandMultiplier = Math.min(1.5, Math.max(0.5, val));
+        break;
+      }
+      if (val && typeof val === 'object' && 'data' in val) {
+        const tensorData = (val as { data?: ArrayLike<number> }).data;
+        const firstVal = tensorData && tensorData.length > 0 ? Number(tensorData[0]) : NaN;
+        if (Number.isFinite(firstVal) && firstVal > 0) {
+          onnxDemandMultiplier = Math.min(1.5, Math.max(0.5, firstVal));
+          break;
+        }
+      }
+    }
+    const m01Calibrated = solveM01DemandQuantileForecast({
+      ...context.all20Inputs?.m01,
+      onnxDemandMultiplier,
+    });
     staged.push({
       recommendationId: `rec-m01-onnx-${Date.now()}`,
       modelId: 'M01',
@@ -1908,9 +1935,11 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
       targetEntityId: context.propertyId,
       payload: {
         inferenceEngine: 'ONNX_RUNTIME_NODE',
+        onnxDemandMultiplier,
+        m01Forecast: m01Calibrated,
         tensorOutputs: context.onnxInferenceOutputs,
       },
-      explanation: 'M01 demand forecast calibrated directly from local ONNX Runtime tensor outputs.',
+      explanation: `M01 demand forecast calibrated with ONNX multiplier ${onnxDemandMultiplier.toFixed(3)} (p50=${m01Calibrated.p50Demand}, p90=${m01Calibrated.p90Demand}, safetyBuffer=${m01Calibrated.recommendedSafetyBufferUnits}).`,
       timestamp: sweepTimestampStr,
       embeddingsNeverLeaveEdgeNodeC: true,
     });
