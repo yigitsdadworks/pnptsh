@@ -1927,7 +1927,7 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
       onnxDemandMultiplier,
     });
     staged.push({
-      recommendationId: `rec-m01-onnx-${Date.now()}`,
+      recommendationId: `rec-m01-onnx-${context.propertyId}-${sweepTimestampStr.slice(0, 10)}`,
       modelId: 'M01',
       executionTier: 'LOCAL_EDGE_NODE_C',
       status: 'QUARANTINED_PENDING_REVIEW',

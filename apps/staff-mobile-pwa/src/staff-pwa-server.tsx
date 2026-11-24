@@ -1460,20 +1460,27 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         for (const item of rawMutations) {
           if (!item || typeof item !== 'object') continue;
           const mObj = item as Record<string, unknown>;
+          const payloadObj =
+            mObj['payload'] && typeof mObj['payload'] === 'object'
+              ? (mObj['payload'] as Record<string, unknown>)
+              : {};
+          const actorIdStr = String(mObj['actorId'] || 'HK-MAID-12');
+          const mutationTypeStr = (String(
+            mObj['mutationType'] || 'HK_STAGE_TRANSITION',
+          ).toUpperCase()) as PwaMutationType;
+          const deterministicIdemHash = createHash('sha256')
+            .update(`${tenantId}:${mutationTypeStr}:${actorIdStr}:${JSON.stringify(payloadObj)}`)
+            .digest('hex')
+            .slice(0, 24);
           const mutInput: PwaMutationInput = {
-            id: String(mObj['id'] || `MUT-${Date.now().toString(36).toUpperCase()}`),
+            id: String(mObj['id'] || `MUT-${deterministicIdemHash.slice(0, 12).toUpperCase()}`),
             idempotencyKey: String(
-              mObj['idempotencyKey'] || mObj['id'] || `IDEM-${Date.now().toString(36)}`,
+              mObj['idempotencyKey'] || mObj['id'] || `IDEM-${deterministicIdemHash}`,
             ),
-            actorId: String(mObj['actorId'] || 'HK-MAID-12'),
+            actorId: actorIdStr,
             actorRole: (String(mObj['actorRole'] || 'MAID').toUpperCase()) as PwaActorRole,
-            mutationType: (String(
-              mObj['mutationType'] || 'HK_STAGE_TRANSITION',
-            ).toUpperCase()) as PwaMutationType,
-            payload:
-              mObj['payload'] && typeof mObj['payload'] === 'object'
-                ? (mObj['payload'] as Record<string, unknown>)
-                : {},
+            mutationType: mutationTypeStr,
+            payload: payloadObj,
             clientTimestamp: String(mObj['clientTimestamp'] || new Date().toISOString()),
           };
           pwaOutbox.bufferMutation(mutInput);

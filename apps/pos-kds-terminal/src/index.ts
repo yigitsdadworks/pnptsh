@@ -173,7 +173,26 @@ export class TouchPosTerminalController {
     .scryptSync('0000', 'touch_pos_constant_time_dummy_salt', 32, { N: 16384, r: 8, p: 1 })
     .toString('hex');
 
+  private static readonly MAX_LOCKOUT_TRACKER_ENTRIES = 10_000;
   private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
+
+  private recordFailedPinAttempt(badgeUid: string, currentCount: number): number {
+    if (
+      !this.failedPinAttempts.has(badgeUid) &&
+      this.failedPinAttempts.size >= TouchPosTerminalController.MAX_LOCKOUT_TRACKER_ENTRIES
+    ) {
+      const oldestKey = this.failedPinAttempts.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.failedPinAttempts.delete(oldestKey);
+      }
+    }
+    const nextCount = currentCount + 1;
+    this.failedPinAttempts.set(badgeUid, {
+      count: nextCount,
+      lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+    });
+    return nextCount;
+  }
 
   /**
    * Fast waiter badge tap switch via F12 / Alt+S (< 200 ms SLA) with 5-attempt / 5-minute lockout.
@@ -203,7 +222,12 @@ export class TouchPosTerminalController {
           },
         );
       });
-      return { success: false, durationMs: performance.now() - start, reason: 'BADGE_NOT_RECOGNIZED' };
+      const nextCount = this.recordFailedPinAttempt(badgeUid, lockState?.count ?? 0);
+      return {
+        success: false,
+        durationMs: performance.now() - start,
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'BADGE_NOT_RECOGNIZED',
+      };
     }
 
     const testHashBuf = await new Promise<Buffer>((resolve, reject) => {
@@ -217,11 +241,7 @@ export class TouchPosTerminalController {
       testHashBuf.length !== storedHashBuf.length ||
       !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
     ) {
-      const nextCount = (lockState?.count ?? 0) + 1;
-      this.failedPinAttempts.set(badgeUid, {
-        count: nextCount,
-        lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
-      });
+      const nextCount = this.recordFailedPinAttempt(badgeUid, lockState?.count ?? 0);
       return {
         success: false,
         durationMs: performance.now() - start,

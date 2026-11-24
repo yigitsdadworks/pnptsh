@@ -213,7 +213,26 @@ export class StationSessionBinder {
     return this.currentState;
   }
 
+  private static readonly MAX_LOCKOUT_TRACKER_ENTRIES = 10_000;
   private failedPinAttempts: Map<string, { count: number; lockedUntilMs: number }> = new Map();
+
+  private recordFailedPinAttempt(badgeUid: string, currentCount: number): number {
+    if (
+      !this.failedPinAttempts.has(badgeUid) &&
+      this.failedPinAttempts.size >= StationSessionBinder.MAX_LOCKOUT_TRACKER_ENTRIES
+    ) {
+      const oldestKey = this.failedPinAttempts.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.failedPinAttempts.delete(oldestKey);
+      }
+    }
+    const nextCount = currentCount + 1;
+    this.failedPinAttempts.set(badgeUid, {
+      count: nextCount,
+      lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+    });
+    return nextCount;
+  }
 
   async authenticateFastSwitch(badgeUid: string, pin: string): Promise<FastSwitchResult> {
     const start = Date.now();
@@ -236,22 +255,19 @@ export class StationSessionBinder {
         pin,
         StationSessionBinder.DUMMY_SCRYPT_HASH,
       );
+      const nextCount = this.recordFailedPinAttempt(badgeUid, lockState?.count ?? 0);
       return {
         success: false,
         stationId: this.stationId,
         durationMs: Date.now() - start,
-        reason: 'BADGE_NOT_RECOGNIZED',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'BADGE_NOT_RECOGNIZED',
         timestampUtc: nowUtc,
       };
     }
 
     const pinValid = await StationSessionBinder.verifyPinAsync(staff.pinSalt, pin, staff.pinHash);
     if (!pinValid) {
-      const nextCount = (lockState?.count ?? 0) + 1;
-      this.failedPinAttempts.set(badgeUid, {
-        count: nextCount,
-        lockedUntilMs: nextCount >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
-      });
+      const nextCount = this.recordFailedPinAttempt(badgeUid, lockState?.count ?? 0);
       return {
         success: false,
         stationId: this.stationId,

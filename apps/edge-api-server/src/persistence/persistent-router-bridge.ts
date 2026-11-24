@@ -959,7 +959,7 @@ export class DurableHospitalitySagaOrchestrator {
         aggregateType: 'FOLIO_SETTLEMENT',
         aggregateId: input.folioId,
         eventType: 'FOLIO_SPLIT_SETTLED_CLOSED',
-        idempotencyKey: `idem_split_${input.folioId}_${Date.now()}`,
+        idempotencyKey: `idem_split_${input.folioId}_${sagaRecord.sagaId}`,
         payload: {
           folioId: input.folioId,
           fiscalSlipUid: slipUid,
