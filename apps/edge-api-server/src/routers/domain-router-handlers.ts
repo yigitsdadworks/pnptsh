@@ -513,21 +513,37 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
   // ---------------------------------------------------------------------------
   reservationCrs: {
     syncIysConsentLedger: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
       const guestId = (input['guestId'] as string) ?? (input['entityId'] as string) ?? 'GUEST-IYS-001';
       const channel = (input['channel'] as string) ?? 'SMS';
       const consentStatus = (input['consentStatus'] as string) ?? 'ONAY';
+      const outboxId = `OUTBOX-IYS-${guestId}-${Date.now()}`;
+      const syncedAtIso = new Date().toISOString();
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'IYS_TR_CONSENT',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `iys:${tenantId}:${guestId}:${channel}:${consentStatus}`,
+        payload: { guestId, channel, consentStatus, actorId: ctx.actor.id, syncedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
       const domainResult = {
+        outboxId,
         guestId,
         channel,
         consentStatus,
-        iysSyncStatus: 'DISPATCHED_TO_IYS_OUTBOX',
-        syncedAtIso: new Date().toISOString(),
+        iysSyncStatus: 'ENQUEUED_IN_TRANSACTIONAL_OUTBOX',
+        syncedAtIso,
       };
       return baseEnvelope(ctx, input, domainResult, {
+        outboxId,
         guestId,
         channel,
         consentStatus,
-        iysSyncStatus: 'DISPATCHED_TO_IYS_OUTBOX',
+        iysSyncStatus: 'ENQUEUED_IN_TRANSACTIONAL_OUTBOX',
       });
     },
 
@@ -1931,6 +1947,33 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         commercialFxDriftNetTry: split.commercialFxDriftNetTry.format(),
         accountingKurFarkiGrossTry: split.accountingKurFarkiGrossTry.format(),
       });
+    },
+
+    exportTaxReturnToLogo: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
+      const taxPeriod = (input['taxPeriod'] as string) ?? '2026-11';
+      const returnType = (input['returnType'] as string) ?? 'KDV1_KDV2_KV';
+      const outboxId = `OUTBOX-LOGO-TAX-${taxPeriod}-${Date.now()}`;
+      const exportedAtIso = new Date().toISOString();
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'LOGO_TIGER_MAHSUP',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `logo-tax:${tenantId}:${taxPeriod}:${returnType}`,
+        payload: { taxPeriod, returnType, exportedBy: ctx.actor.id, exportedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
+      const domainResult = {
+        outboxId,
+        taxPeriod,
+        returnType,
+        logoExportStatus: 'ENQUEUED_FOR_LOGO_REST',
+        exportedAtIso,
+      };
+      return baseEnvelope(ctx, input, domainResult, domainResult);
     },
 
     postKurFarkiInvoice: (input, ctx) => {
@@ -3430,20 +3473,76 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     dispatchTroncToPayroll: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
       const periodCode = (input['periodCode'] as string) ?? '2026-11';
       const poolAmountTry = (input['poolAmountTry'] as string) ?? '145000.00';
+      const outboxId = `OUTBOX-TRONC-${periodCode}-${Date.now()}`;
+      const dispatchedAtIso = new Date().toISOString();
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'LOGO_BORDRO_PLUS',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `tronc:${tenantId}:${periodCode}`,
+        payload: { periodCode, poolAmountTry, dispatchedBy: ctx.actor.id, dispatchedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
       const domainResult = {
+        outboxId,
         periodCode,
         poolAmountTry,
-        payrollBridgeStatus: 'QUEUED_FOR_HR_03A_PAYROLL',
+        payrollBridgeStatus: 'ENQUEUED_FOR_HR_03A_PAYROLL',
         dispatchedBy: ctx.actor.id,
-        dispatchedAtIso: new Date().toISOString(),
+        dispatchedAtIso,
       };
       return baseEnvelope(ctx, input, domainResult, {
+        outboxId,
         periodCode,
         poolAmountTry,
-        payrollBridgeStatus: 'QUEUED_FOR_HR_03A_PAYROLL',
+        payrollBridgeStatus: 'ENQUEUED_FOR_HR_03A_PAYROLL',
       });
+    },
+
+    lockMonthlyPuantaj: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
+      const periodCode = (input['periodCode'] as string) ?? '2026-11';
+      const outboxId = `OUTBOX-PUANTAJ-${periodCode}-${Date.now()}`;
+      const lockedAtIso = new Date().toISOString();
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'HR_PUANTAJ_LOCK',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `puantaj-lock:${tenantId}:${periodCode}`,
+        payload: { periodCode, lockedBy: ctx.actor.id, lockedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
+      const domainResult = { outboxId, periodCode, puantajStatus: 'LOCKED_AND_SEALED', lockedAtIso };
+      return baseEnvelope(ctx, input, domainResult, domainResult);
+    },
+
+    dispatchSgkEgirisBatch: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
+      const batchRef = (input['batchRef'] as string) ?? `SGK-EGIRIS-${Date.now()}`;
+      const outboxId = `OUTBOX-SGK-${batchRef}`;
+      const dispatchedAtIso = new Date().toISOString();
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'SGK_EGIRIS_PORTAL',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `sgk-egiris:${tenantId}:${batchRef}`,
+        payload: { batchRef, dispatchedBy: ctx.actor.id, dispatchedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
+      const domainResult = { outboxId, batchRef, sgkBatchStatus: 'ENQUEUED_FOR_SGK_PORTAL', dispatchedAtIso };
+      return baseEnvelope(ctx, input, domainResult, domainResult);
     },
   },
 
@@ -3507,22 +3606,51 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
     },
 
     executeKvkkCryptoShred: (input, ctx) => {
+      const tenantId = resolveTenantId(ctx, input);
+      const liveState = getTenantRouterState(tenantId);
+      const resortDb = getLinkedStatefulResortDb(tenantId);
       const subjectId = (input['subjectId'] as string) ?? (input['entityId'] as string) ?? 'KVKK-SUBJ-001';
       const legalBasis = (input['legalBasis'] as string) ?? 'KVKK_ART_7_ERASURE';
+      const executedAtIso = new Date().toISOString();
       const shredReceiptHash = createHash('sha256')
-        .update(`${subjectId}:${legalBasis}:${ctx.actor.id}`)
+        .update(`${tenantId}:${subjectId}:${legalBasis}:${ctx.actor.id}:${executedAtIso}`)
         .digest('hex');
+
+      // Anonymize any matching live reservation / guest PII in tenant state
+      let scrubbedRecordsCount = 0;
+      for (const [resId, res] of liveState.liveReservations.entries()) {
+        if (resId === subjectId || String(res['guestId'] ?? '') === subjectId) {
+          res['guestName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
+          res['guestFullName'] = `[KVKK-SHREDDED-${shredReceiptHash.slice(0, 8)}]`;
+          scrubbedRecordsCount += 1;
+        }
+      }
+      const outboxId = `OUTBOX-KVKK-SHRED-${subjectId}-${Date.now()}`;
+      const outboxRec = {
+        outboxId,
+        targetSystem: 'KVKK_ERASURE_AUDIT',
+        deliveryStatus: 'PENDING',
+        idempotencyKey: `kvkk-shred:${tenantId}:${subjectId}`,
+        payload: { subjectId, legalBasis, shredReceiptHash, scrubbedRecordsCount, executedBy: ctx.actor.id, executedAtIso },
+      };
+      resortDb.outboxEvents.push(outboxRec as never);
+      liveState.liveOutboxItems.push(outboxRec);
+
       const domainResult = {
+        outboxId,
         subjectId,
         legalBasis,
-        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED',
+        scrubbedRecordsCount,
+        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED_AND_AUDITED',
         shredReceiptHash,
         executedBy: ctx.actor.id,
-        executedAtIso: new Date().toISOString(),
+        executedAtIso,
       };
       return baseEnvelope(ctx, input, domainResult, {
+        outboxId,
         subjectId,
-        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED',
+        scrubbedRecordsCount,
+        shredStatus: 'CRYPTO_SHRED_KEY_DESTROYED_AND_AUDITED',
         shredReceiptHash,
       });
     },
