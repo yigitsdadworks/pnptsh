@@ -841,8 +841,8 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
     it('verifies 100% of all 31 routers and all 62 procedures are bound using verifyAllDomainRouterHandlersBound()', () => {
       const verification = verifyAllDomainRouterHandlersBound(DOMAIN_ROUTER_REGISTRY);
       expect(verification.totalRouters).toBe(31);
-      expect(verification.totalProcedures).toBe(62);
-      expect(verification.boundProcedures).toBe(62);
+      expect(verification.totalProcedures).toBe(66);
+      expect(verification.boundProcedures).toBe(66);
       expect(verification.allBound).toBe(true);
       expect(verification.missing).toHaveLength(0);
 

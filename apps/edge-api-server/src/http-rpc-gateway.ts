@@ -2394,6 +2394,7 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'timeshare', procedurePath };
       }
 
+      case 'rmsRateGrid.upsertCancellationPolicy':
       case 'revenueAndRates.upsertCancellationPolicy': {
         const policyCode = String(payload['policyCode'] ?? '');
         if (!policyCode) return { repositoryInvoked: 'noop', procedurePath };
@@ -2408,6 +2409,7 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'revenueB2bBanquet', procedurePath };
       }
 
+      case 'hkEffortCredit.logLoanItemCustody':
       case 'guestExperienceHk.logLoanItemCustody': {
         const unitKey = String(payload['unitId'] ?? '');
         const barcode = String(payload['loanItemBarcode'] ?? '');
@@ -2421,6 +2423,7 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'guestExperienceHk', procedurePath };
       }
 
+      case 'cmmsAndLegionella.recordLegionellaLog':
       case 'cmmsEngineeringThermal.recordLegionellaLog': {
         const loopCode = String(payload['loopCode'] ?? '');
         if (!loopCode) return { repositoryInvoked: 'noop', procedurePath };

@@ -1758,6 +1758,20 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         hurdleMultiplier: hurdleMultiplier.toString(),
       });
     },
+
+    upsertCancellationPolicy: (input, ctx) => {
+      const policyCode = String(input['policyCode'] ?? 'FLEX_7D');
+      const depositPctAtBooking = String(input['depositPctAtBooking'] ?? '25.00');
+      const freeCancelDaysBefore = Number(input['freeCancelDaysBefore'] ?? 7);
+      const domainResult = {
+        policyCode,
+        depositPctAtBooking,
+        freeCancelDaysBefore,
+        lateCancelPenaltyType: String(input['lateCancelPenaltyType'] ?? 'FIRST_NIGHT'),
+        upsertedAt: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, { policyCode, upserted: true });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -3326,6 +3340,19 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         effortCreditsAwarded: 2.5,
       });
     },
+
+    logLoanItemCustody: (input, ctx) => {
+      const unitId = String(input['unitId'] ?? '101');
+      const loanItemBarcode = String(input['loanItemBarcode'] ?? 'LOAN-CRIB-01');
+      const recordType = String(input['recordType'] ?? 'GUEST_LOAN');
+      const domainResult = {
+        unitId,
+        loanItemBarcode,
+        recordType,
+        loggedAt: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, { unitId, loanItemBarcode, logged: true });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -3374,6 +3401,22 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         roomLockedOoo: true,
       });
     },
+
+    recordLegionellaLog: (input, ctx) => {
+      const loopCode = String(input['loopCode'] ?? 'THERMAL-LOOP-A');
+      const boilerTempC = String(input['boilerTempC'] ?? '65.0');
+      const returnTempC = String(input['returnTempC'] ?? '56.0');
+      const labLegionellaCfuL = Number(input['labLegionellaCfuL'] ?? 0);
+      const domainResult = {
+        loopCode,
+        boilerTempC,
+        returnTempC,
+        labLegionellaCfuL,
+        compliant: Number(returnTempC) >= 50 && labLegionellaCfuL === 0,
+        recordedAt: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, { loopCode, boilerTempC, returnTempC });
+    },
   },
 
   // ---------------------------------------------------------------------------
@@ -3413,6 +3456,19 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
         classification: domainResult.classification,
         barrierCommand: 'OPEN',
       });
+    },
+
+    assignSafeDepositBox: (input, ctx) => {
+      const safeBoxNumber = String(input['safeBoxNumber'] ?? 'SDB-001');
+      const stayId = String(input['stayId'] ?? 'STAY-001');
+      const checkoutHoldActive = Boolean(input['checkoutHoldActive'] ?? true);
+      const domainResult = {
+        safeBoxNumber,
+        stayId,
+        checkoutHoldActive,
+        assignedAt: new Date().toISOString(),
+      };
+      return baseEnvelope(ctx, input, domainResult, { safeBoxNumber, stayId, checkoutHoldActive });
     },
   },
 
@@ -4109,7 +4165,7 @@ export function verifyAllDomainRouterHandlersBound(
     totalRouters: routerKeys.length,
     totalProcedures,
     boundProcedures,
-    allBound: missing.length === 0 && boundProcedures === 62 && totalProcedures === 62,
+    allBound: missing.length === 0 && boundProcedures === totalProcedures && totalProcedures >= 62,
     missing,
   };
 }
