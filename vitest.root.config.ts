@@ -26,6 +26,7 @@ export default defineConfig({
       '@panoptesh/kernel/testing': path.resolve(__dirname, './packages/kernel/src/testing/test-auth-helpers.ts'),
       '@panoptesh/kernel': path.resolve(__dirname, './packages/kernel/src'),
       '@panoptesh/contracts': path.resolve(__dirname, './packages/contracts/src'),
+      '@panoptesh/db/testing': path.resolve(__dirname, './packages/db/src/testing/index.ts'),
       '@panoptesh/db': path.resolve(__dirname, './packages/db/src'),
       '@panoptesh/domain': path.resolve(__dirname, './packages/domain/src'),
       '@panoptesh/ui': path.resolve(__dirname, './packages/ui/src'),

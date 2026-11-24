@@ -2685,16 +2685,20 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 <td>Step 6</td>
                 <td>
                   Accommodation Tax (Konaklama Vergisi %
-                  {Number(waterfall.netTaxableBase) > 0 &&
-                  Math.abs(
-                    Number(waterfall.accommodationTax2Pct) / Number(waterfall.netTaxableBase) - 0.02,
-                  ) < 0.002
-                    ? '2'
-                    : resolveStatutoryKonaklamaTaxRate(
-                        synchronizer?.state?.businessDate ?? '2026-11-12',
-                      )
-                        .times(100)
-                        .toString()}
+                  {(() => {
+                    const baseDec = new Decimal(waterfall.netTaxableBase || '0');
+                    const kvDec = new Decimal(waterfall.accommodationTax2Pct || '0');
+                    if (baseDec.gt(0)) {
+                      const ratio = kvDec.div(baseDec);
+                      if (ratio.minus('0.02').abs().lt('0.002')) return '2';
+                      if (ratio.minus('0.01').abs().lt('0.002')) return '1';
+                    }
+                    return resolveStatutoryKonaklamaTaxRate(
+                      synchronizer?.state?.businessDate ?? '2026-11-12',
+                    )
+                      .times(100)
+                      .toString();
+                  })()}
                   )
                 </td>
                 <td>Law 7194 (calculated on net base, non-compounded)</td>

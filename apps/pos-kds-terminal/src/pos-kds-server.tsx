@@ -2048,15 +2048,14 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       itemName: `POS Check ${candidateChk.checkId}`,
                       quantity: 1,
                       unitPriceTry: candidateChk.totalTry ?? '0.00',
-                      kdvRatePct:
-                        Number(settlementSummary.totalTaxableGrossTry) > Number(settlementSummary.totalKdvTry)
-                          ? Math.round(
-                              (Number(settlementSummary.totalKdvTry) /
-                                (Number(settlementSummary.totalTaxableGrossTry) -
-                                  Number(settlementSummary.totalKdvTry))) *
-                                100,
-                            )
-                          : 0,
+                      kdvRatePct: (() => {
+                        const grossDec = new Decimal(settlementSummary.totalTaxableGrossTry || '0');
+                        const kdvDec = new Decimal(settlementSummary.totalKdvTry || '0');
+                        const netDec = grossDec.minus(kdvDec);
+                        return netDec.gt(0)
+                          ? Number(kdvDec.div(netDec).times(100).toFixed(0))
+                          : 0;
+                      })(),
                     },
                   ],
             });
@@ -2136,28 +2135,38 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   lotUuid,
                   resolvedSkuId,
                   negQty,
-                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
-                  Math.abs(Number(dep.depletedQty || '0')).toFixed(4),
+                  new Decimal(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                  new Decimal(dep.depletedQty || '0').abs().toFixed(4),
                   '2026-11-12',
                 ],
               );
             }
 
             if (newStatus === 'SETTLED_ROOM_CHARGE') {
-              const grossNum = Math.max(0, Number(settlementSummary.totalTaxableGrossTry));
-              const kdvNum = Math.min(grossNum, Math.max(0, Number(settlementSummary.totalKdvTry)));
-              const netNum = Math.max(0, grossNum - kdvNum);
-              const rawKdvPct =
-                netNum > 0 ? Math.round((kdvNum / netNum) * 100) : 0;
+              const grossDec = Decimal.max(
+                new Decimal(0),
+                new Decimal(settlementSummary.totalTaxableGrossTry || '0'),
+              ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+              const kdvDec = Decimal.min(
+                grossDec,
+                Decimal.max(new Decimal(0), new Decimal(settlementSummary.totalKdvTry || '0')),
+              ).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+              const netDec = Decimal.max(new Decimal(0), grossDec.minus(kdvDec)).toDecimalPlaces(
+                2,
+                Decimal.ROUND_HALF_EVEN,
+              );
+              const rawKdvPct = netDec.gt(0)
+                ? Number(kdvDec.div(netDec).times(100).toFixed(0))
+                : 0;
               const effectiveKdvRatePct: 0 | 1 | 10 | 20 =
                 rawKdvPct >= 15 ? 20 : rawKdvPct >= 5 ? 10 : rawKdvPct >= 1 ? 1 : 0;
-              if (grossNum > 0) {
+              if (grossDec.gt(0)) {
                 await insertBalancedFolioDoubleEntryTx(client, baseline, {
                   businessDate: '2026-11-12',
-                  netAmountTry: netNum.toFixed(2),
+                  netAmountTry: netDec.toFixed(2),
                   kdvRatePct: effectiveKdvRatePct,
-                  kdvAmountTry: kdvNum.toFixed(2),
-                  grossAmountTry: grossNum.toFixed(2),
+                  kdvAmountTry: kdvDec.toFixed(2),
+                  grossAmountTry: grossDec.toFixed(2),
                   debitLeg: {
                     trxCode: 'POS_ROOM_CHARGE',
                     usaliScheduleCode: 'SCH-AR-GUEST',
@@ -2520,7 +2529,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             );
 
             // Append-only negative reversal line (NEVER UPDATE/DELETE existing pos_check_line rows)
-            const negPayable = `-${Math.abs(Number(deductedTry)).toFixed(2)}`;
+            const negPayable = new Decimal(deductedTry || '0').abs().negated().toFixed(2);
             await client.query(
               `INSERT INTO public.pos_check_line (
                  check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id,

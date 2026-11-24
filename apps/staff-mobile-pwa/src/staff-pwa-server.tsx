@@ -207,21 +207,22 @@ async function persistMinibarPostTx(
   quantity = 1,
 ): Promise<void> {
   const unitId = await upsertPhysicalUnitTx(client, baseline, posting.roomNumber);
-  const cleanGross = Math.max(
-    0,
-    parseFloat(String(posting.amountTryFormatted).replace(/[^0-9.-]/g, '').trim() || '45.00') || 45.0,
-  );
+  const rawClean = String(posting.amountTryFormatted ?? '').replace(/[^0-9.-]/g, '').trim();
+  const parsedGross = rawClean && /^-?\d+(?:\.\d+)?$/.test(rawClean)
+    ? new Decimal(rawClean)
+    : new Decimal('45.00');
+  const cleanGrossDec = Decimal.max(new Decimal(0), parsedGross).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
   const kdvRatePct = (/water|su|soda|juice|tea/i.test(posting.itemCode) ? 10 : 20) as 10 | 20;
-  const kdvDivisor = 1 + kdvRatePct / 100;
-  const netNum = Math.max(0, Number((cleanGross / kdvDivisor).toFixed(2)));
-  const kdvNum = Math.max(0, Number((cleanGross - netNum).toFixed(2)));
+  const kdvDivisor = kdvRatePct === 10 ? new Decimal('1.10') : new Decimal('1.20');
+  const netDec = Decimal.max(new Decimal(0), cleanGrossDec.div(kdvDivisor).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
+  const kdvDec = Decimal.max(new Decimal(0), cleanGrossDec.minus(netDec).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN));
 
   await insertBalancedFolioDoubleEntryTx(client, baseline, {
     businessDate: STAFF_BUSINESS_DATE,
-    netAmountTry: netNum.toFixed(2),
+    netAmountTry: netDec.toFixed(2),
     kdvRatePct,
-    kdvAmountTry: kdvNum.toFixed(2),
-    grossAmountTry: cleanGross.toFixed(2),
+    kdvAmountTry: kdvDec.toFixed(2),
+    grossAmountTry: cleanGrossDec.toFixed(2),
     unitId,
     debitLeg: {
       trxCode: 'MINIBAR_AR',

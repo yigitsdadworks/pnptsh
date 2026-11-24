@@ -172,16 +172,17 @@ async function persistThermalBathBookingTx(
     ],
   );
 
-  const grossNum = Math.max(0, Number(params.priceTryFormatted) || 0);
-  if (grossNum > 0) {
-    const netNum = Number((grossNum / 1.2).toFixed(2));
-    const kdvNum = Math.max(0, Number((grossNum - netNum).toFixed(2)));
+  const cleanedPrice = String(params.priceTryFormatted ?? '0').replace(/[^0-9.-]/g, '').trim() || '0';
+  const grossDec = Decimal.max(new Decimal(0), new Decimal(cleanedPrice)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+  if (grossDec.gt(0)) {
+    const netDec = grossDec.div(new Decimal('1.20')).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
+    const kdvDec = Decimal.max(new Decimal(0), grossDec.minus(netDec)).toDecimalPlaces(2, Decimal.ROUND_HALF_EVEN);
     await insertBalancedFolioDoubleEntryTx(client, baseline, {
       businessDate: SUPERAPP_BUSINESS_DATE,
-      netAmountTry: netNum.toFixed(2),
+      netAmountTry: netDec.toFixed(2),
       kdvRatePct: 20,
-      kdvAmountTry: kdvNum.toFixed(2),
-      grossAmountTry: grossNum.toFixed(2),
+      kdvAmountTry: kdvDec.toFixed(2),
+      grossAmountTry: grossDec.toFixed(2),
       debitLeg: {
         trxCode: 'THERMAL_BATH_WINDOW2',
         usaliScheduleCode: 'SCH-AR-GUEST',
