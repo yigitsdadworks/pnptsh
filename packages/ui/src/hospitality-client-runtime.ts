@@ -3657,6 +3657,48 @@ export function getHospitalityInteractiveClientScript(
             ? REGISTERED_UI_ACTIONS[label]
             : null);
 
+      if (label === 'CSV' || label === 'XLSX') {
+        var exportUrl = '/documents/report-export?format=' + encodeURIComponent(label) + '&code=' + encodeURIComponent(screenCode || 'RPT-01');
+        var dlLink = document.createElement('a');
+        dlLink.href = exportUrl;
+        dlLink.setAttribute('download', 'panoptesh-' + String(screenCode || 'rpt-01').toLowerCase() + '.' + label.toLowerCase());
+        document.body.appendChild(dlLink);
+        dlLink.click();
+        document.body.removeChild(dlLink);
+        actionBtn.setAttribute('data-last-action-status', 'DOWNLOADED_' + label);
+        toast('Report Export Downloaded', 'Downloaded ' + label + ' export for ' + (screenCode || 'RPT-01') + '.', 'success');
+        return;
+      }
+
+      if (label === 'Cycle Mode (Next)') {
+        var policyRow = actionBtn.closest('tr');
+        if (policyRow) {
+          var modes = ['PIN_OVERRIDE', 'DUAL_SIGN_2FA', 'AUTO_ALLOWED'];
+          var badgeEl = policyRow.querySelector('span, td:nth-child(3)');
+          if (badgeEl) {
+            var cur = (badgeEl.textContent || '').trim();
+            var curIdx = modes.indexOf(cur);
+            var nextMode = modes[(curIdx + 1) % modes.length];
+            badgeEl.textContent = nextMode;
+          }
+        }
+      }
+
+      if (actionName === 'toggle-cta-ctd-restriction') {
+        var rmsRow = actionBtn.closest('tr');
+        if (rmsRow) {
+          var restCycle = ['OPEN_SELL', 'CTA_CLOSED', 'CTD_CLOSED'];
+          var cells = rmsRow.querySelectorAll('td, span');
+          cells.forEach(function(el) {
+            var txt = (el.textContent || '').trim();
+            var rIdx = restCycle.indexOf(txt);
+            if (rIdx >= 0) {
+              el.textContent = restCycle[(rIdx + 1) % restCycle.length];
+            }
+          });
+        }
+      }
+
       if (!registeredTarget) {
         actionBtn.setAttribute('data-last-action-status', 'UNREGISTERED_UI_ACTION');
         toast(
