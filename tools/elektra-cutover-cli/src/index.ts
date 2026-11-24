@@ -606,8 +606,17 @@ export class OvernightBetaCutoverRunbookExecutor {
     driver: {
       query: <T extends Record<string, unknown> = Record<string, unknown>>(
         sql: string,
-        params?: readonly unknown[],
+        params?: unknown[],
       ) => Promise<{ rows: T[] }>;
+      withTenantTransaction?: <T>(
+        tenantId: string,
+        fn: (client: {
+          query: <R extends Record<string, unknown> = Record<string, unknown>>(
+            sql: string,
+            params?: unknown[],
+          ) => Promise<{ rows: R[] }>;
+        }) => Promise<T>,
+      ) => Promise<T>;
     },
     params: {
       readonly tenantId: string;
@@ -617,6 +626,7 @@ export class OvernightBetaCutoverRunbookExecutor {
       readonly physicalKaleJoinCardTestPass: boolean;
       readonly gmp3TestReceiptPass: boolean;
       readonly logoKbsHeartbeatPass: boolean;
+      readonly operatorUserId?: string | undefined;
     },
   ): Promise<
     OvernightCutoverRunbookResult & {
@@ -629,41 +639,97 @@ export class OvernightBetaCutoverRunbookExecutor {
     }
   > {
     const tenantUuid = toDeterministicUuid('tenant', params.tenantId);
-    // Set RLS tenant scope BEFORE querying any public.* tables (prevents FORCE RLS 0-row masking or cross-tenant mixing)
-    await driver.query(
-      `SELECT set_config('app.current_tenant_id', $1, false)`,
-      [tenantUuid],
-    );
-    const unitCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.physical_unit WHERE tenant_id = $1::uuid`,
-      [tenantUuid],
-    );
-    const resCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.reservation_master WHERE tenant_id = $1::uuid`,
-      [tenantUuid],
-    );
-    const outboxCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND delivery_status = 'PENDING'`,
-      [tenantUuid],
-    );
-    const auditLogCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log WHERE tenant_id = $1::uuid`,
-      [tenantUuid],
-    );
-    const ledgerVarRes = await driver.query<{ variance_try: string }>(
-      `SELECT (
-                COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)
-                - COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)
-              )::numeric(18,2)::text AS variance_try
-         FROM public.folio_ledger_entry
-        WHERE tenant_id = $1::uuid`,
-      [tenantUuid],
-    );
-    const livePgUnitCount = Number(unitCountRes.rows[0]?.cnt ?? 0);
-    const livePgReservationCount = Number(resCountRes.rows[0]?.cnt ?? 0);
-    const livePgPendingOutboxCount = Number(outboxCountRes.rows[0]?.cnt ?? 0);
-    const livePgNightAuditRunCount = Number(auditLogCountRes.rows[0]?.cnt ?? 0);
-    const livePgLedgerVarianceTry = ledgerVarRes.rows[0]?.variance_try ?? '0.00';
+    const runInTenantTx = async <T>(
+      scopeId: string,
+      fn: (client: {
+        query: <R extends Record<string, unknown> = Record<string, unknown>>(
+          sql: string,
+          params?: unknown[],
+        ) => Promise<{ rows: R[] }>;
+      }) => Promise<T>,
+    ): Promise<T> => {
+      if (typeof driver.withTenantTransaction === 'function') {
+        return driver.withTenantTransaction(scopeId, fn);
+      }
+      await driver.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [scopeId]);
+      return fn(driver);
+    };
+
+    // Phase 1: Transaction-scoped (SET LOCAL) live PG verification + Step 2 AI quiesce BEFORE cutover execution
+    const preCutover = await runInTenantTx(tenantUuid, async (client) => {
+      const unitCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.physical_unit WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const resCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.reservation_master WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const outboxCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND delivery_status = 'PENDING'`,
+        [tenantUuid],
+      );
+      const auditLogCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const ledgerVarRes = await client.query<{ variance_try: string }>(
+        `SELECT (
+                  COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)
+                  - COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)
+                )::numeric(18,2)::text AS variance_try
+           FROM public.folio_ledger_entry
+          WHERE tenant_id = $1::uuid`,
+        [tenantUuid],
+      );
+      const staffUserRes = await client.query<{ user_id: string }>(
+        `SELECT user_id::text AS user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+        [tenantUuid],
+      );
+      const operatorUserId = params.operatorUserId ?? staffUserRes.rows[0]?.user_id;
+      let policyTogglePersistedToPg = false;
+      if (operatorUserId) {
+        await client.query(
+          `INSERT INTO public.admin_policy_toggles (
+             tenant_id, policy_code, policy_tier, enforcement_mode, action_payload_jsonb, updated_by_user_id
+           ) VALUES ($1::uuid, 'AI_LAYER2_NIGHTLY_SWEEP', 'TIER_1_OPERATIONAL', 'DISABLED', $2::jsonb, $3::uuid)
+           ON CONFLICT (tenant_id, policy_code) DO UPDATE SET
+             enforcement_mode = EXCLUDED.enforcement_mode,
+             action_payload_jsonb = EXCLUDED.action_payload_jsonb,
+             updated_by_user_id = EXCLUDED.updated_by_user_id,
+             updated_at = now()`,
+          [
+            tenantUuid,
+            JSON.stringify({
+              reason: 'OVERNIGHT_CUTOVER_QUIESCE',
+              tenantId: params.tenantId,
+              phase: 'PRE_CUTOVER_QUIESCE',
+            }),
+            operatorUserId,
+          ],
+        );
+        policyTogglePersistedToPg = true;
+      }
+      return {
+        livePgUnitCount: Number(unitCountRes.rows[0]?.cnt ?? 0),
+        livePgReservationCount: Number(resCountRes.rows[0]?.cnt ?? 0),
+        livePgPendingOutboxCount: Number(outboxCountRes.rows[0]?.cnt ?? 0),
+        livePgNightAuditRunCount: Number(auditLogCountRes.rows[0]?.cnt ?? 0),
+        livePgLedgerVarianceTry: ledgerVarRes.rows[0]?.variance_try ?? '0.00',
+        operatorUserId,
+        policyTogglePersistedToPg,
+      };
+    });
+
+    const {
+      livePgUnitCount,
+      livePgReservationCount,
+      livePgPendingOutboxCount,
+      livePgNightAuditRunCount,
+      livePgLedgerVarianceTry,
+      operatorUserId,
+      policyTogglePersistedToPg,
+    } = preCutover;
 
     // Enforce live PostgreSQL folio_ledger_entry D/C variance === 0.00 TRY in Go/No-Go evaluation
     const livePgVarianceMoney = coerceCutoverMoney(livePgLedgerVarianceTry, 'TRY');
@@ -688,113 +754,104 @@ export class OvernightBetaCutoverRunbookExecutor {
       logoKbsHeartbeatPass: params.logoKbsHeartbeatPass,
     });
 
-    // Persist Step 2 AI Layer 2 scheduler quiesce directly into live public.admin_policy_toggles
-    // whenever the tenant & staff operator exist in PostgreSQL (closing the in-memory-only toggle gap).
-    let policyTogglePersistedToPg = false;
-    const staffUserRes = await driver.query<{ user_id: string }>(
-      `SELECT user_id::text AS user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
-      [tenantUuid],
-    );
-    const operatorUserId = staffUserRes.rows[0]?.user_id;
-    if (operatorUserId) {
-      await driver.query(
-        `INSERT INTO public.admin_policy_toggles (
-           tenant_id, policy_code, policy_tier, enforcement_mode, action_payload_jsonb, updated_by_user_id
-         ) VALUES ($1::uuid, 'AI_LAYER2_NIGHTLY_SWEEP', 'TIER_1_OPERATIONAL', 'DISABLED', $2::jsonb, $3::uuid)
-         ON CONFLICT (tenant_id, policy_code) DO UPDATE SET
-           enforcement_mode = EXCLUDED.enforcement_mode,
-           action_payload_jsonb = EXCLUDED.action_payload_jsonb,
-           updated_by_user_id = EXCLUDED.updated_by_user_id,
-           updated_at = now()`,
-        [
-          tenantUuid,
-          JSON.stringify({
-            reason: 'OVERNIGHT_CUTOVER_QUIESCE',
-            tenantId: params.tenantId,
-            overallStatus: runbookResult.overallStatus,
-          }),
-          operatorUserId,
-        ],
-      );
-      policyTogglePersistedToPg = true;
+    // Phase 2: Post-cutover toggle restoration upon Step 9 GO_LIVE completion (transaction-scoped)
+    let policyToggleRestoredPostCutover = false;
+    if (operatorUserId && runbookResult.overallStatus === 'SUCCESS_GO_LIVE') {
+      await runInTenantTx(tenantUuid, async (client) => {
+        await client.query(
+          `UPDATE public.admin_policy_toggles
+              SET enforcement_mode = 'ACTIVE',
+                  action_payload_jsonb = $2::jsonb,
+                  updated_by_user_id = $3::uuid,
+                  updated_at = now()
+            WHERE tenant_id = $1::uuid AND policy_code = 'AI_LAYER2_NIGHTLY_SWEEP'`,
+          [
+            tenantUuid,
+            JSON.stringify({
+              reason: 'POST_CUTOVER_STEP9_SIGN_OFF_RESTORE',
+              tenantId: params.tenantId,
+              overallStatus: runbookResult.overallStatus,
+            }),
+            operatorUserId,
+          ],
+        );
+      });
+      policyToggleRestoredPostCutover = true;
     }
 
     const cutoverRunUuid = randomUUID().slice(0, 12);
     const journalId = `cutover-${params.tenantId}-${cutoverRunUuid}`;
-    await driver.query(
-      `SELECT set_config('app.current_tenant_id', $1, false)`,
-      [params.tenantId],
-    );
-    // Persist each cutover runbook step (Steps 1–9: shift freeze, AI scheduler quiesce toggle,
-    // master ingest, in-house folio/KBS adoption, TB proof, Go/No-Go, channel flip, morning sign-off)
-    // as a durable PostgreSQL checkpoint row in panoptesh_runtime.mutation_journal.
-    for (let stepIdx = 0; stepIdx < runbookResult.steps.length; stepIdx += 1) {
-      const step = runbookResult.steps[stepIdx]!;
-      const stepJournalId = `${journalId}-step-${String(stepIdx + 1).padStart(2, '0')}`;
-      await driver.query(
+    // Phase 3: Persist all step checkpoints + master runbook audit record inside a single tenant transaction
+    await runInTenantTx(params.tenantId, async (client) => {
+      for (let stepIdx = 0; stepIdx < runbookResult.steps.length; stepIdx += 1) {
+        const step = runbookResult.steps[stepIdx]!;
+        const stepJournalId = `${journalId}-step-${String(stepIdx + 1).padStart(2, '0')}`;
+        await client.query(
+          `INSERT INTO panoptesh_runtime.mutation_journal (
+             journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
+           ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+           ON CONFLICT (journal_id) DO NOTHING`,
+          [
+            stepJournalId,
+            params.tenantId,
+            params.vknId,
+            stepIdx + 1,
+            `cutover.step.${step.stepName}`,
+            JSON.stringify({
+              clockTime: step.clockTime,
+              stepName: step.stepName,
+              status: step.status,
+              details: step.details,
+              inFlightHoldQueueActive:
+                step.stepName === 'SHIFT_FREEZE_AND_IN_FLIGHT_QUEUE'
+                  ? true
+                  : step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER'
+                    ? false
+                    : this.inFlightHoldQueueActive,
+              elektraWebWriteAccess:
+                step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER' ||
+                step.stepName === 'MORNING_OPERATIONS_SIGN_OFF'
+                  ? false
+                  : true,
+              adminPolicyToggles: runbookResult.adminPolicyToggles,
+            }),
+          ],
+        );
+      }
+      await client.query(
         `INSERT INTO panoptesh_runtime.mutation_journal (
            journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
-         ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         ) VALUES ($1, $2, $3, 1, 'cutover.executeOvernightRunbook', $4::jsonb)
          ON CONFLICT (journal_id) DO NOTHING`,
         [
-          stepJournalId,
+          journalId,
           params.tenantId,
           params.vknId,
-          stepIdx + 1,
-          `cutover.step.${step.stepName}`,
           JSON.stringify({
-            clockTime: step.clockTime,
-            stepName: step.stepName,
-            status: step.status,
-            details: step.details,
-            inFlightHoldQueueActive:
-              step.stepName === 'SHIFT_FREEZE_AND_IN_FLIGHT_QUEUE'
-                ? true
-                : step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER'
-                  ? false
-                  : this.inFlightHoldQueueActive,
-            elektraWebWriteAccess:
-              step.stepName === 'FLIP_IBE_AND_CHANNEL_MANAGER_MASTER' ||
-              step.stepName === 'MORNING_OPERATIONS_SIGN_OFF'
-                ? false
-                : true,
+            overallStatus: runbookResult.overallStatus,
+            decision: runbookResult.goNoGoEvaluation.decision,
+            completionSignOffTime: runbookResult.completionSignOffTime,
+            livePgUnitCount,
+            livePgReservationCount,
+            livePgPendingOutboxCount,
+            livePgNightAuditRunCount,
+            livePgLedgerVarianceTry,
+            livePgLedgerBalanced: livePgVarianceAbsKurus === 0n,
             adminPolicyToggles: runbookResult.adminPolicyToggles,
+            policyTogglePersistedToPg,
+            policyToggleRestoredPostCutover,
+            inFlightHoldQueueActive: this.inFlightHoldQueueActive,
+            elektraWebWriteAccess: this.elektraWebWriteAccess,
+            stepsCount: runbookResult.steps.length,
+            stepAuditEvidence: runbookResult.steps.map((s) => ({
+              stepName: s.stepName,
+              status: s.status,
+              details: s.details,
+            })),
           }),
         ],
       );
-    }
-    await driver.query(
-      `INSERT INTO panoptesh_runtime.mutation_journal (
-         journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json
-       ) VALUES ($1, $2, $3, 1, 'cutover.executeOvernightRunbook', $4::jsonb)
-       ON CONFLICT (journal_id) DO NOTHING`,
-      [
-        journalId,
-        params.tenantId,
-        params.vknId,
-        JSON.stringify({
-          overallStatus: runbookResult.overallStatus,
-          decision: runbookResult.goNoGoEvaluation.decision,
-          completionSignOffTime: runbookResult.completionSignOffTime,
-          livePgUnitCount,
-          livePgReservationCount,
-          livePgPendingOutboxCount,
-          livePgNightAuditRunCount,
-          livePgLedgerVarianceTry,
-          livePgLedgerBalanced: livePgVarianceAbsKurus === 0n,
-          adminPolicyToggles: runbookResult.adminPolicyToggles,
-          policyTogglePersistedToPg,
-          inFlightHoldQueueActive: this.inFlightHoldQueueActive,
-          elektraWebWriteAccess: this.elektraWebWriteAccess,
-          stepsCount: runbookResult.steps.length,
-          stepAuditEvidence: runbookResult.steps.map((s) => ({
-            stepName: s.stepName,
-            status: s.status,
-            details: s.details,
-          })),
-        }),
-      ],
-    );
+    });
 
     return {
       ...runbookResult,

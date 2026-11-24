@@ -2145,7 +2145,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           body['newStatus'] || body['status'] || 'DELIVERED',
         ).toUpperCase() as StaffValetStatus;
         const newStatus = String(body['newStatus'] || status);
-        const guestName = String(body['guestName'] || 'Kaan Demir');
+        const guestName = String(body['guestName'] || 'UNSPECIFIED_GUEST');
         const roomNumber = String(body['roomNumber'] || '304');
 
         const existingIdx = store.valetTickets.findIndex((v) => v.ticketId === ticketId);
@@ -2158,7 +2158,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               }
             : {
                 ticketId,
-                plateNumber: plateNumber ?? '34 VR 8812',
+                plateNumber: plateNumber ?? 'UNSPECIFIED_PLATE',
                 status,
               };
 

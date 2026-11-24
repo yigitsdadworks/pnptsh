@@ -6277,7 +6277,7 @@ export class EdgeHttpRpcGateway {
         this.sseHub.publish('god-view-telemetry', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
         this.sseHub.publish('all', 'HIL_KALE_ENCODE_AND_TAP', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
             '9990001111',
             'hardware.kaleEncodeAndTap',
@@ -6343,7 +6343,7 @@ export class EdgeHttpRpcGateway {
         this.sseHub.publish('god-view-telemetry', 'HIL_GMP3_CHECK_SETTLED', settlement);
         this.sseHub.publish('all', 'HIL_GMP3_CHECK_SETTLED', settlement);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
             '9990001111',
             'hardware.gmp3SettleCheck',
@@ -7840,7 +7840,7 @@ export class EdgeHttpRpcGateway {
         } as Omit<OfflineHlcMutationItem, 'status' | 'mutationId'> & { mutationId?: string });
 
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             tenantId ?? 'default-tenant',
             '9990001111',
             'offline.enqueue',
@@ -7862,7 +7862,7 @@ export class EdgeHttpRpcGateway {
         this.wanPartitionActive = false;
 
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             tenantId ?? 'default-tenant',
             '9990001111',
             'offline.syncQueue',
@@ -7884,7 +7884,7 @@ export class EdgeHttpRpcGateway {
         const result = controller.resolveConflictManually(conflictId, operatorId);
 
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             tenantId ?? 'default-tenant',
             '9990001111',
             'offline.resolveConflict',
