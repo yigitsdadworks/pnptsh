@@ -624,6 +624,7 @@ export class OvernightBetaCutoverRunbookExecutor {
       readonly livePgReservationCount: number;
       readonly livePgPendingOutboxCount: number;
       readonly livePgNightAuditRunCount: number;
+      readonly livePgLedgerVarianceTry: string;
     }
   > {
     const unitCountRes = await driver.query<{ cnt: number }>(
@@ -651,8 +652,22 @@ export class OvernightBetaCutoverRunbookExecutor {
     const livePgNightAuditRunCount = Number(auditLogCountRes.rows[0]?.cnt ?? 0);
     const livePgLedgerVarianceTry = ledgerVarRes.rows[0]?.variance_try ?? '0.00';
 
+    // Enforce live PostgreSQL folio_ledger_entry D/C variance === 0.00 TRY in Go/No-Go evaluation
+    const livePgVarianceMoney = coerceCutoverMoney(livePgLedgerVarianceTry, 'TRY');
+    const livePgVarianceAbsKurus =
+      livePgVarianceMoney.toKurus() < 0n ? -livePgVarianceMoney.toKurus() : livePgVarianceMoney.toKurus();
+    const effectiveTrialBalanceProof: CutoverTrialBalanceOpeningDebitsCredits =
+      livePgVarianceAbsKurus === 0n
+        ? params.trialBalanceProof
+        : {
+            ...params.trialBalanceProof,
+            panopteshOpeningBalance: params.trialBalanceProof.panopteshOpeningBalance.add(
+              Money.fromKurus(livePgVarianceAbsKurus, 'TRY'),
+            ),
+          };
+
     const runbookResult = this.executeRunbook({
-      trialBalanceProof: params.trialBalanceProof,
+      trialBalanceProof: effectiveTrialBalanceProof,
       roomCountInHouseAndOtbParity:
         params.roomCountInHouseAndOtbParity && livePgUnitCount > 0,
       physicalKaleJoinCardTestPass: params.physicalKaleJoinCardTestPass,
@@ -683,8 +698,14 @@ export class OvernightBetaCutoverRunbookExecutor {
           livePgPendingOutboxCount,
           livePgNightAuditRunCount,
           livePgLedgerVarianceTry,
+          livePgLedgerBalanced: livePgVarianceAbsKurus === 0n,
           adminPolicyToggles: runbookResult.adminPolicyToggles,
           stepsCount: runbookResult.steps.length,
+          stepAuditEvidence: runbookResult.steps.map((s) => ({
+            stepName: s.stepName,
+            status: s.status,
+            details: s.details,
+          })),
         }),
       ],
     );
@@ -696,6 +717,7 @@ export class OvernightBetaCutoverRunbookExecutor {
       livePgReservationCount,
       livePgPendingOutboxCount,
       livePgNightAuditRunCount,
+      livePgLedgerVarianceTry,
     };
   }
 }

@@ -460,8 +460,64 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       expect(result.livePgReservationCount).toBe(62);
       expect(result.livePgPendingOutboxCount).toBe(0);
       expect(result.livePgNightAuditRunCount).toBe(7);
+      expect(result.livePgLedgerVarianceTry).toBe('0.00');
       expect(result.persistedAuditJournalId).toContain('cutover-narven-resort-');
       expect(executedSql.some((s) => s.includes('panoptesh_runtime.mutation_journal'))).toBe(true);
+    });
+
+    it('executeLivePostgresCutoverAsync forces NO_GO_ABORT when live PG folio_ledger_entry D/C variance is non-zero', async () => {
+      let persistedPayload: Record<string, unknown> | null = null;
+      const imbalancedDriver = {
+        async query<T extends Record<string, unknown>>(
+          sql: string,
+          params?: readonly unknown[],
+        ): Promise<{ rows: T[] }> {
+          if (sql.includes('FROM public.physical_unit')) {
+            return { rows: [{ cnt: 144 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.reservation_master')) {
+            return { rows: [{ cnt: 62 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.integration_transactional_outbox')) {
+            return { rows: [{ cnt: 0 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.night_audit_run_log')) {
+            return { rows: [{ cnt: 7 } as unknown as T] };
+          }
+          if (sql.includes('FROM public.folio_ledger_entry')) {
+            return { rows: [{ variance_try: '12.50' } as unknown as T] };
+          }
+          if (sql.includes('INSERT INTO panoptesh_runtime.mutation_journal') && params?.[3]) {
+            persistedPayload = JSON.parse(String(params[3])) as Record<string, unknown>;
+          }
+          return { rows: [] };
+        },
+      };
+
+      const executor = new OvernightBetaCutoverRunbookExecutor();
+      const opening = Money.from('1500000.00', 'TRY');
+      const result = await executor.executeLivePostgresCutoverAsync(imbalancedDriver, {
+        tenantId: 'narven-resort',
+        vknId: 'VKN-NARVEN-AS',
+        trialBalanceProof: {
+          openingDebits: opening,
+          openingCredits: opening,
+          elektraWebClosingBalance: opening,
+          panopteshOpeningBalance: opening,
+        },
+        roomCountInHouseAndOtbParity: true,
+        physicalKaleJoinCardTestPass: true,
+        gmp3TestReceiptPass: true,
+        logoKbsHeartbeatPass: true,
+      });
+
+      expect(result.overallStatus).toBe('ABORTED_ROLLBACK');
+      expect(result.goNoGoEvaluation.decision).toBe('NO_GO_ABORT');
+      expect(result.livePgLedgerVarianceTry).toBe('12.50');
+      expect(persistedPayload).not.toBeNull();
+      expect(persistedPayload!['decision']).toBe('NO_GO_ABORT');
+      expect(persistedPayload!['livePgLedgerBalanced']).toBe(false);
+      expect(Array.isArray(persistedPayload!['stepAuditEvidence'])).toBe(true);
     });
   });
 });

@@ -329,22 +329,85 @@ export interface NativePcscReaderHandle {
   connectAndTransmitApdu: (apduHex: string) => Promise<Buffer>;
 }
 
+export interface PcscLiteReaderLike {
+  readonly name: string;
+  readonly SCARD_SHARE_SHARED?: number;
+  readonly SCARD_LEAVE_CARD?: number;
+  readonly atr?: Buffer;
+  connect: (
+    options: { share_mode: number },
+    cb: (err: Error | null, protocol: number) => void,
+  ) => void;
+  transmit: (
+    data: Buffer,
+    resLen: number,
+    protocol: number,
+    cb: (err: Error | null, response: Buffer) => void,
+  ) => void;
+  disconnect: (disposition: number, cb: (err: Error | null) => void) => void;
+}
+
+export interface PcscLiteInstanceLike {
+  on: (event: 'reader' | 'error', listener: (arg: unknown) => void) => void;
+  close?: () => void;
+}
+
+export type PcscLiteFactory = () => PcscLiteInstanceLike;
+
 export class NativePcscAndHidTransport implements PcscSmartCardTransport {
   private nativeModuleLoaded = false;
   private nativeReaderName: string | null = null;
   private nativeReaderHandle: NativePcscReaderHandle | null = null;
+  private activePcscInstance: PcscLiteInstanceLike | null = null;
+  private readonly pcscFactory: PcscLiteFactory | null;
   private readonly fallbackTcp: TcpPcscBridgeTransport;
 
   constructor(options?: {
     fallbackTcp?: TcpPcscBridgeTransport | undefined;
     nativeReaderHandle?: NativePcscReaderHandle | undefined;
+    pcscFactory?: PcscLiteFactory | undefined;
   }) {
     this.fallbackTcp = options?.fallbackTcp ?? new TcpPcscBridgeTransport();
+    this.pcscFactory = options?.pcscFactory ?? null;
     if (options?.nativeReaderHandle) {
       this.nativeReaderHandle = options.nativeReaderHandle;
       this.nativeModuleLoaded = true;
       this.nativeReaderName = options.nativeReaderHandle.name;
     }
+  }
+
+  private bindPcscReader(reader: PcscLiteReaderLike): NativePcscReaderHandle {
+    const shareMode = reader.SCARD_SHARE_SHARED ?? 2;
+    const leaveCard = reader.SCARD_LEAVE_CARD ?? 0;
+    const atrHex = reader.atr ? reader.atr.toString('hex').toUpperCase() : '3B8180018080';
+    return {
+      name: reader.name,
+      atrHex,
+      connectAndTransmitApdu: (apduHex: string): Promise<Buffer> =>
+        new Promise<Buffer>((resolve, reject) => {
+          reader.connect({ share_mode: shareMode }, (connErr, protocol) => {
+            if (connErr) {
+              reject(new CardReaderNotPresentError(`NATIVE_PCSC_CONNECT_ERROR: ${connErr.message}`));
+              return;
+            }
+            const apduBuf = Buffer.from(apduHex.replace(/\s+/g, ''), 'hex');
+            reader.transmit(apduBuf, 256, protocol, (txErr, respBuf) => {
+              reader.disconnect(leaveCard, () => {
+                if (txErr) {
+                  reject(new CardReaderNotPresentError(`NATIVE_PCSC_TRANSMIT_ERROR: ${txErr.message}`));
+                  return;
+                }
+                resolve(respBuf);
+              });
+            });
+          });
+        }),
+    };
+  }
+
+  public closeNativePcsc(): void {
+    this.activePcscInstance?.close?.();
+    this.activePcscInstance = null;
   }
 
   public async probeNativeDriversAsync(): Promise<{
@@ -355,10 +418,35 @@ export class NativePcscAndHidTransport implements PcscSmartCardTransport {
     let pcscliteAvailable = Boolean(this.nativeReaderHandle);
     let nodeHidAvailable = false;
     try {
-      const pcscMod = await import(/* @vite-ignore */ 'pcsclite' as string).catch(() => null);
-      if (pcscMod) {
+      let factory: PcscLiteFactory | null = this.pcscFactory;
+      if (!factory) {
+        const pcscMod = (await import(/* @vite-ignore */ 'pcsclite' as string).catch(() => null)) as
+          | { default?: unknown }
+          | ((...args: unknown[]) => unknown)
+          | null;
+        if (typeof pcscMod === 'function') {
+          factory = pcscMod as unknown as PcscLiteFactory;
+        } else if (pcscMod && typeof pcscMod.default === 'function') {
+          factory = pcscMod.default as unknown as PcscLiteFactory;
+        }
+      }
+      if (factory) {
         pcscliteAvailable = true;
         this.nativeModuleLoaded = true;
+        if (!this.activePcscInstance) {
+          const pcsc = factory();
+          this.activePcscInstance = pcsc;
+          pcsc.on('reader', (rawReader: unknown) => {
+            const reader = rawReader as PcscLiteReaderLike;
+            if (reader && typeof reader.connect === 'function' && typeof reader.transmit === 'function') {
+              this.nativeReaderHandle = this.bindPcscReader(reader);
+              this.nativeReaderName = reader.name;
+            }
+          });
+          pcsc.on('error', () => {
+            // Non-fatal reader bus error; transmitApduSequence will fail closed with CardReaderNotPresentError
+          });
+        }
         this.nativeReaderName = this.nativeReaderName ?? 'NATIVE_PCSCLITE_READER';
       }
     } catch {

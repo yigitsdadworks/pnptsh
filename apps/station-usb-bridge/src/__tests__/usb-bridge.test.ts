@@ -601,6 +601,67 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       expect(txRes.sw2).toBe(0x00);
       expect(txRes.readerName).toBe('ACS ACR122U PICC Interface');
       expect(transmittedApdus.length).toBeGreaterThanOrEqual(3);
+
+      // R10-3: Verify real pcsclite factory -> reader event -> connect/transmit/disconnect lifecycle
+      const lifecycleEvents: string[] = [];
+      let pcscClosed = false;
+      const factoryTransport = new NativePcscAndHidTransport({
+        pcscFactory: () => ({
+          on: (event, listener) => {
+            if (event === 'reader') {
+              listener({
+                name: 'OMNIKEY 5427 CK',
+                SCARD_SHARE_SHARED: 2,
+                SCARD_LEAVE_CARD: 0,
+                atr: Buffer.from('3B8F8001804F0CA0', 'hex'),
+                connect: (_opts: { share_mode: number }, cb: (err: Error | null, protocol: number) => void) => {
+                  lifecycleEvents.push('connect');
+                  cb(null, 2);
+                },
+                transmit: (
+                  data: Buffer,
+                  _resLen: number,
+                  _protocol: number,
+                  cb: (err: Error | null, response: Buffer) => void,
+                ) => {
+                  lifecycleEvents.push(`transmit:${data.length}`);
+                  cb(null, Buffer.from([0x90, 0x00]));
+                },
+                disconnect: (_disp: number, cb: (err: Error | null) => void) => {
+                  lifecycleEvents.push('disconnect');
+                  cb(null);
+                },
+              });
+            }
+          },
+          close: () => {
+            pcscClosed = true;
+          },
+        }),
+      });
+      const factoryProbe = await factoryTransport.probeNativeDriversAsync();
+      expect(factoryProbe.pcscliteAvailable).toBe(true);
+      expect(factoryProbe.activeReaderName).toBe('OMNIKEY 5427 CK');
+      const factoryTx = await factoryTransport.transmitApduSequence(apdus, {
+        stayId: 'STAY-NATIVE-03',
+        folioWindowId: 'FW-NATIVE-03',
+        primaryDoorAddr: 'B-204',
+        buildingBlock: 'BLOCK-B',
+        validFromIso: '2026-11-12T14:00:00Z',
+        validUntilIso: '2026-11-15T12:00:00Z',
+        keySequenceCounter: 3,
+        overridePreviousGuestKeys: true,
+        doorActivationState: 'ACTIVE',
+        encoderStationId: 'STN-FO-01',
+      });
+      expect(factoryTx.sw1).toBe(0x90);
+      expect(factoryTx.sw2).toBe(0x00);
+      expect(factoryTx.readerName).toBe('OMNIKEY 5427 CK');
+      expect(factoryTx.atrHex).toBe('3B8F8001804F0CA0');
+      expect(lifecycleEvents.filter((e) => e === 'connect').length).toBeGreaterThanOrEqual(3);
+      expect(lifecycleEvents.filter((e) => e === 'disconnect').length).toBeGreaterThanOrEqual(3);
+      factoryTransport.closeNativePcsc();
+      expect(pcscClosed).toBe(true);
     });
   });
 });
