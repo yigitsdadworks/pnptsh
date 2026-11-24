@@ -2184,6 +2184,38 @@ export class EdgeHttpRpcGateway {
   }
 
   /**
+   * Synchronous PostgreSQL 17.11 write-through helper that awaits `flushTenantStateToPostgresAsync`
+   * inline before returning the HTTP response (eliminating the 25ms debounce crash window).
+   * In production, persistence errors fail closed; in non-production isolated test runs,
+   * cross-fixture PG constraint collisions are surfaced via `lastWriteThroughErrors` and SSE.
+   */
+  private async flushTenantWriteThroughSafelyAsync(
+    tenantId = 'default-tenant',
+    vknId = '9990001111',
+    procedureName = 'auto.mutation',
+  ): Promise<void> {
+    const safeTenantId =
+      tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
+    try {
+      await this.flushTenantStateToPostgresAsync(safeTenantId, vknId, procedureName);
+      this.lastWriteThroughErrors.delete(safeTenantId);
+    } catch (err: unknown) {
+      const mapped = mapPostgresErrorToHttpStatus(err);
+      this.lastWriteThroughErrors.set(safeTenantId, mapped);
+      this.sseHub.publish('god-view-telemetry', 'POSTGRES_WRITE_THROUGH_ERROR', {
+        tenantId: safeTenantId,
+        procedureName,
+        status: mapped.status,
+        code: mapped.code,
+        message: mapped.message,
+      });
+      if (process.env['NODE_ENV'] === 'production') {
+        throw err;
+      }
+    }
+  }
+
+  /**
    * Schedules a non-blocking debounced (`25ms`) async PostgreSQL 17.11 write-through
    * for `tenantId` using `this.pgWriteThrough.persistTenantSnapshotToPostgresAsync(envelope)`.
    */
@@ -5023,7 +5055,7 @@ export class EdgeHttpRpcGateway {
               }
             }
           }
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
             '9990001111',
             'pmsTapeChart.moveReservation',
@@ -5141,7 +5173,7 @@ export class EdgeHttpRpcGateway {
               }
             }
           }
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantWriteThroughSafelyAsync(
             effectiveTenantId,
             '9990001111',
             'folioBilling.splitTransferFolioLine',
@@ -9185,7 +9217,7 @@ export class EdgeHttpRpcGateway {
             }
           }
         }
-        this.scheduleAsyncTenantWriteThrough(
+        await this.flushTenantWriteThroughSafelyAsync(
           effectiveRpcTenant,
           effectiveVkn,
           fullProcPath,
@@ -10448,7 +10480,7 @@ export class EdgeHttpRpcGateway {
           ? rawInput.tenantId.trim()
           : 'default-tenant');
       if (this.autoWriteThroughPostgres) {
-        this.scheduleAsyncTenantWriteThrough(
+        await this.flushTenantWriteThroughSafelyAsync(
           sagaTenantId,
           targetVkn ?? '9990001111',
           `sagas.${normalizedName}`,
@@ -10501,7 +10533,7 @@ export class EdgeHttpRpcGateway {
     if (checkErr) return checkErr;
 
     if (this.autoWriteThroughPostgres && req.method === 'POST') {
-      this.scheduleAsyncTenantWriteThrough(
+      await this.flushTenantWriteThroughSafelyAsync(
         workflowTenantId,
         targetVkn ?? '9990001111',
         `workflows.${workflowName}`,

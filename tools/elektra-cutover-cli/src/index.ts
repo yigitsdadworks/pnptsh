@@ -688,6 +688,37 @@ export class OvernightBetaCutoverRunbookExecutor {
       logoKbsHeartbeatPass: params.logoKbsHeartbeatPass,
     });
 
+    // Persist Step 2 AI Layer 2 scheduler quiesce directly into live public.admin_policy_toggles
+    // whenever the tenant & staff operator exist in PostgreSQL (closing the in-memory-only toggle gap).
+    let policyTogglePersistedToPg = false;
+    const staffUserRes = await driver.query<{ user_id: string }>(
+      `SELECT user_id::text AS user_id FROM public.iam_staff_user WHERE tenant_id = $1::uuid LIMIT 1`,
+      [tenantUuid],
+    );
+    const operatorUserId = staffUserRes.rows[0]?.user_id;
+    if (operatorUserId) {
+      await driver.query(
+        `INSERT INTO public.admin_policy_toggles (
+           tenant_id, policy_code, policy_tier, enforcement_mode, action_payload_jsonb, updated_by_user_id
+         ) VALUES ($1::uuid, 'AI_LAYER2_NIGHTLY_SWEEP', 'TIER_1_OPERATIONAL', 'DISABLED', $2::jsonb, $3::uuid)
+         ON CONFLICT (tenant_id, policy_code) DO UPDATE SET
+           enforcement_mode = EXCLUDED.enforcement_mode,
+           action_payload_jsonb = EXCLUDED.action_payload_jsonb,
+           updated_by_user_id = EXCLUDED.updated_by_user_id,
+           updated_at = now()`,
+        [
+          tenantUuid,
+          JSON.stringify({
+            reason: 'OVERNIGHT_CUTOVER_QUIESCE',
+            tenantId: params.tenantId,
+            overallStatus: runbookResult.overallStatus,
+          }),
+          operatorUserId,
+        ],
+      );
+      policyTogglePersistedToPg = true;
+    }
+
     const cutoverRunUuid = randomUUID().slice(0, 12);
     const journalId = `cutover-${params.tenantId}-${cutoverRunUuid}`;
     await driver.query(
@@ -752,6 +783,7 @@ export class OvernightBetaCutoverRunbookExecutor {
           livePgLedgerVarianceTry,
           livePgLedgerBalanced: livePgVarianceAbsKurus === 0n,
           adminPolicyToggles: runbookResult.adminPolicyToggles,
+          policyTogglePersistedToPg,
           inFlightHoldQueueActive: this.inFlightHoldQueueActive,
           elektraWebWriteAccess: this.elektraWebWriteAccess,
           stepsCount: runbookResult.steps.length,
