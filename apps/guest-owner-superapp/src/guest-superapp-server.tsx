@@ -1203,10 +1203,10 @@ export function buildSuperAppStatementPdf14(
   const lines: string[] = [
     `Document Type: ${normalizedType} | Tenant: ${store.tenantId} | Revision: #${store.revision}`,
     `Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES (/BaseEncoding /WinAnsiEncoding + Turkish ISO-8859-9 /Differences)`,
-    `Guest / Co-Owner: ${latestCheckIn?.guestName ?? 'Prof. Dr. İrem Çelik'} | Assigned Unit: ${latestCheckIn?.unitNumber ?? 'Thermal Suite 402'}`,
-    `Law 634 KMK Tapu Deed Summary: Period DÖNEM-K-24 (Week 24) | 1/24 Müstakil Tapu Payı (15 Gün) | 1/10800 Arsa Payı`,
-    `Active Tapu Deed Record: ${latestDeed?.deedId ?? 'DEED-KMK-AYDIN-303-P10'} | Share: ${latestDeed?.unitShare ?? '1/24'} | Arsa Payı: ${latestDeed?.arsaPayi ?? '1/10800'} | Status: ${latestDeed?.rciSpacebankStatus ?? 'HOME_RESORT'}`,
-    `GVK Art. 94 20% Stopaj Gider Pusulası (Code 041): Doc ${latestMahsup?.giderPusulasiDocNo ?? 'GP-MAHSUP-INIT-001'} | Gross: ${latestMahsup?.grossRentalShareTry ?? '70000.00'} TRY | Stopaj (20%): -${latestMahsup?.stopajWithholding20PctTry ?? '14000.00'} TRY | Aidat Offset: -${latestMahsup?.aidatOffsetTry ?? '25000.00'} TRY | Net Payout: ${latestMahsup?.netPayoutTry ?? '31000.00'} TRY`,
+    `Guest / Co-Owner: ${latestCheckIn?.guestName ?? 'N/A'} | Assigned Unit: ${latestCheckIn?.unitNumber ?? 'N/A'}`,
+    `Law 634 KMK Tapu Deed Summary: Period ${latestDeed?.periodCode ?? 'N/A'} | Share: ${latestDeed?.unitShare ?? 'N/A'} | Arsa Payı: ${latestDeed?.arsaPayi ?? 'N/A'}`,
+    `Active Tapu Deed Record: ${latestDeed?.deedId ?? 'NONE'} | Share: ${latestDeed?.unitShare ?? 'N/A'} | Arsa Payı: ${latestDeed?.arsaPayi ?? 'N/A'} | Status: ${latestDeed?.rciSpacebankStatus ?? 'HOME_RESORT'}`,
+    `GVK Art. 94 20% Stopaj Gider Pusulası (Code 041): Doc ${latestMahsup?.giderPusulasiDocNo ?? 'NONE'} | Gross: ${latestMahsup?.grossRentalShareTry ?? '0.00'} TRY | Stopaj (20%): -${latestMahsup?.stopajWithholding20PctTry ?? '0.00'} TRY | Aidat Offset: -${latestMahsup?.aidatOffsetTry ?? '0.00'} TRY | Net Payout: ${latestMahsup?.netPayoutTry ?? '0.00'} TRY`,
     `--------------------------------------------------------------------------------`,
     `LIVE GUEST FOLIO LINES (Balance: ${store.folioBalanceTry} TRY):`,
   ];
@@ -1335,20 +1335,18 @@ export function createGuestOwnerSuperAppServer(
           if (!store.mobileCheckIns.some((m) => m.reservationId === ci.reservationId)) {
             store.mobileCheckIns.push({
               reservationId: ci.reservationId,
-              guestName: 'Registered Guest',
-              tcknMasked: '***********',
+              guestName: ci.guestName,
               unitNumber: ci.unitNumber,
               status: 'PENDING_FRONT_DESK_ENCODER',
               bleKeyTokenId: null,
-              kbsDispatched: ci.kbsArrivalStatus === 'SENT_CONFIRMED',
-              timestampIso: new Date().toISOString(),
-            } as unknown as (typeof store.mobileCheckIns)[number]);
+              checkInTimeIso: new Date().toISOString(),
+            });
           }
         }
-        const netCharges = Number(canonical.netLedgerChargesTry);
-        if (Number.isFinite(netCharges) && netCharges > 0) {
-          const baseBal = Number(store.folioBalanceTry) || 0;
-          store.folioBalanceTry = (baseBal + netCharges).toFixed(2);
+        const netChargesDec = new Decimal(canonical.netLedgerChargesTry || '0');
+        if (netChargesDec.gt(0)) {
+          const baseBalDec = new Decimal(store.folioBalanceTry || '0');
+          store.folioBalanceTry = baseBalDec.plus(netChargesDec).toFixed(2);
         }
         hydratedTenants.add(activeTenantId);
       })().finally(() => {

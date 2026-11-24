@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Decimal } from '@panoptesh/kernel';
 import type { DatabaseQueryClient } from './read-replica.js';
 import type { SqlQueryDriver } from './pg-pool-driver.js';
 import { toDeterministicUuid } from './live-postgres-write-through-adapter.js';
@@ -629,6 +630,7 @@ export async function loadStaffPwaCanonicalStateAsync(
 
 export interface CanonicalSuperAppCheckInHydratedRow {
   readonly reservationId: string;
+  readonly guestName: string;
   readonly unitNumber: string;
   readonly occupantStatus: string;
   readonly kbsArrivalStatus: string;
@@ -647,17 +649,21 @@ export async function loadSuperAppCanonicalStateAsync(
   return driver.withTenantTransaction(tenantUuid, async (client) => {
     const stayRes = await client.query<{
       pnr_code: string;
+      guest_name: string;
       unit_number: string;
       occupant_status: string;
       kbs_arrival_status: string;
     }>(
       `SELECT COALESCE(NULLIF(rso.reg_card_signature_uri, ''), rm.pnr_code) AS pnr_code,
+              COALESCE(NULLIF(TRIM(COALESCE(gp.first_name, '') || ' ' || COALESCE(gp.last_name, '')), ''), 'Guest') AS guest_name,
               COALESCE(pu.unit_number, '101') AS unit_number,
               rso.occupant_status,
               rso.kbs_arrival_status
          FROM public.reservation_stay_occupant rso
          JOIN public.reservation_master rm
            ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = rso.tenant_id
+         LEFT JOIN public.golden_profile gp
+           ON gp.profile_id = rso.profile_id AND gp.tenant_id = rso.tenant_id
          LEFT JOIN public.physical_unit pu
            ON pu.unit_id = rso.unit_id AND pu.tenant_id = rso.tenant_id
         WHERE rso.tenant_id = $1::uuid
@@ -681,6 +687,7 @@ export async function loadSuperAppCanonicalStateAsync(
     return {
       checkIns: stayRes.rows.map((r) => ({
         reservationId: r.pnr_code,
+        guestName: r.guest_name,
         unitNumber: r.unit_number,
         occupantStatus: r.occupant_status,
         kbsArrivalStatus: r.kbs_arrival_status,
@@ -725,13 +732,22 @@ export async function insertBalancedFolioDoubleEntryTx(
   baseline: SisterAppBaselineUuids,
   params: BalancedFolioDoubleEntryParams,
 ): Promise<void> {
-  const grossNum = Math.max(0, Number(params.grossAmountTry) || 0);
-  if (grossNum <= 0) return;
+  const zero = new Decimal(0);
+  const toNonNegDec = (v: string | number | undefined): Decimal => {
+    try {
+      const d = new Decimal(String(v ?? '0').trim() || '0');
+      return d.gt(zero) ? d : zero;
+    } catch {
+      return zero;
+    }
+  };
+  const grossDec = toNonNegDec(params.grossAmountTry);
+  if (grossDec.lte(zero)) return;
 
-  const netNum = Math.max(0, Number(params.netAmountTry) || 0);
-  const kdvNum = Math.max(0, Number(params.kdvAmountTry) || 0);
+  const netDec = toNonNegDec(params.netAmountTry);
+  const kdvDec = toNonNegDec(params.kdvAmountTry);
   const kvRate = params.konaklamaRatePct ?? 0;
-  const kvAmt = Math.max(0, Number(params.konaklamaAmountTry ?? 0) || 0);
+  const kvDec = toNonNegDec(params.konaklamaAmountTry);
   const folioWindowId = params.folioWindowId ?? baseline.folioWindowUuid;
   const unitId = params.unitId ?? baseline.unitUuid;
 
@@ -749,9 +765,10 @@ export async function insertBalancedFolioDoubleEntryTx(
      $20, $21::boolean, false, $22::numeric(18,2), $23::numeric(18,2), $12::numeric(18,2)
    )`;
 
+  const grossFixed = grossDec.toFixed(2);
   const legs: Array<{ dir: 'D' | 'C'; spec: BalancedFolioLedgerLegSpec; dr: string; cr: string }> = [
-    { dir: 'D', spec: params.debitLeg, dr: grossNum.toFixed(2), cr: '0.00' },
-    { dir: 'C', spec: params.creditLeg, dr: '0.00', cr: grossNum.toFixed(2) },
+    { dir: 'D', spec: params.debitLeg, dr: grossFixed, cr: '0.00' },
+    { dir: 'C', spec: params.creditLeg, dr: '0.00', cr: grossFixed },
   ];
 
   for (const leg of legs) {
@@ -767,12 +784,12 @@ export async function insertBalancedFolioDoubleEntryTx(
       leg.spec.usaliScheduleCode.slice(0, 16),
       leg.spec.logoGlAccountCode.slice(0, 32),
       Boolean(leg.spec.isNonFiscalPassthrough),
-      netNum.toFixed(2),
+      netDec.toFixed(2),
       params.kdvRatePct.toFixed(2),
-      kdvNum.toFixed(2),
+      kdvDec.toFixed(2),
       kvRate.toFixed(2),
-      kvAmt.toFixed(2),
-      grossNum.toFixed(2),
+      kvDec.toFixed(2),
+      grossFixed,
       leg.spec.priorOkcReceiptRef ? leg.spec.priorOkcReceiptRef.slice(0, 64) : null,
       unitId,
       leg.spec.transactionGroup.slice(0, 32),
