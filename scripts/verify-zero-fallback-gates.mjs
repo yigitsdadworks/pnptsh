@@ -358,6 +358,34 @@ const zeroMatchGates = [
     pattern: String.raw`tok_\$\{sagaId\}`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts')],
   },
+  {
+    id: 'R14.DB1',
+    desc: 'Zero session_replication_role immutability bypasses in non-testing production packages/db/src or apps/*/src',
+    pattern: String.raw`session_replication_role`,
+    roots: [path.join(REPO_ROOT, 'packages/db/src'), ...ALL_APP_SRC],
+    excludeTestHelpersDir: true,
+  },
+  {
+    id: 'R14.OLTP10',
+    desc: 'Zero Date.now() idempotency keys in split settlement, offline PWA sync, or ONNX M01 recommendation IDs',
+    pattern: String.raw`idem_split_\$\{input\.folioId\}_\$\{Date\.now\(\)\}|IDEM-\$\{Date\.now\(\)|rec-m01-onnx-\$\{Date\.now\(\)\}`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/persistence/persistent-router-bridge.ts'),
+      path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.ts'),
+    ],
+  },
+  {
+    id: 'R14.MATH1',
+    desc: 'Zero IEEE-754 float tax/money division (grossNum / 1.2, cleanGross / kdvDivisor, accommodationTax2Pct / netTaxableBase) in sister apps and PMSScreens',
+    pattern: String.raw`grossNum / 1\.2|cleanGross / kdvDivisor|Number\(waterfall\.accommodationTax2Pct\) / Number\(waterfall\.netTaxableBase\)`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/guest-superapp-server.tsx'),
+      path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx'),
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/screens/PMSScreens.tsx'),
+    ],
+  },
 ];
 
 const minCountGates = [
