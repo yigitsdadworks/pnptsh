@@ -237,8 +237,8 @@ export class StationSessionBinder {
   async authenticateFastSwitch(badgeUid: string, pin: string): Promise<FastSwitchResult> {
     const start = Date.now();
     const nowUtc = new Date().toISOString();
-    const lockState = this.failedPinAttempts.get(badgeUid);
-    if (lockState && lockState.lockedUntilMs > Date.now()) {
+    let lockState = this.failedPinAttempts.get(badgeUid);
+    if (lockState && lockState.lockedUntilMs > start) {
       return {
         success: false,
         stationId: this.stationId,
@@ -246,6 +246,10 @@ export class StationSessionBinder {
         reason: 'BADGE_PIN_LOCKED_OUT',
         timestampUtc: nowUtc,
       };
+    }
+    if (lockState && lockState.lockedUntilMs > 0 && lockState.lockedUntilMs <= start) {
+      this.failedPinAttempts.delete(badgeUid);
+      lockState = undefined;
     }
 
     const staff = this.staffRegistry.get(badgeUid);
@@ -260,7 +264,7 @@ export class StationSessionBinder {
         success: false,
         stationId: this.stationId,
         durationMs: Date.now() - start,
-        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'BADGE_NOT_RECOGNIZED',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_CREDENTIALS',
         timestampUtc: nowUtc,
       };
     }
@@ -272,7 +276,7 @@ export class StationSessionBinder {
         success: false,
         stationId: this.stationId,
         durationMs: Date.now() - start,
-        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_CREDENTIALS',
         timestampUtc: nowUtc,
       };
     }

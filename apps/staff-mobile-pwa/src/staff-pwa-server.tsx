@@ -1457,6 +1457,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           pwaOutbox.setOnline(false);
         }
 
+        const mapActorRoleToPwaRole = (roleCode: string): PwaActorRole => {
+          const upper = roleCode.toUpperCase();
+          if (upper.includes('INSPECTOR') || upper.includes('SUPERVISOR')) return 'INSPECTOR';
+          if (upper.includes('BELL') || upper.includes('VALET')) return 'BELLBOY';
+          if (upper.includes('ENG') || upper.includes('CMMS') || upper.includes('TECH') || upper.includes('POOL')) return 'CMMS_TECH';
+          if (upper.includes('SEC')) return 'SECURITY_GUARD';
+          if (upper.includes('NURSE') || upper.includes('MED')) return 'NURSE';
+          if (upper.includes('MANAGER') || upper.includes('GM') || upper.includes('DIRECTOR') || upper.includes('ADMIN')) return 'DUTY_MANAGER';
+          return 'MAID';
+        };
+        const verifiedActorId = authenticatedActor.id;
+        const verifiedActorRole = mapActorRoleToPwaRole(authenticatedActor.roleCode);
+
         for (const item of rawMutations) {
           if (!item || typeof item !== 'object') continue;
           const mObj = item as Record<string, unknown>;
@@ -1464,12 +1477,11 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             mObj['payload'] && typeof mObj['payload'] === 'object'
               ? (mObj['payload'] as Record<string, unknown>)
               : {};
-          const actorIdStr = String(mObj['actorId'] || 'HK-MAID-12');
           const mutationTypeStr = (String(
             mObj['mutationType'] || 'HK_STAGE_TRANSITION',
           ).toUpperCase()) as PwaMutationType;
           const deterministicIdemHash = createHash('sha256')
-            .update(`${tenantId}:${mutationTypeStr}:${actorIdStr}:${JSON.stringify(payloadObj)}`)
+            .update(`${tenantId}:${mutationTypeStr}:${verifiedActorId}:${JSON.stringify(payloadObj)}`)
             .digest('hex')
             .slice(0, 24);
           const mutInput: PwaMutationInput = {
@@ -1477,8 +1489,8 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             idempotencyKey: String(
               mObj['idempotencyKey'] || mObj['id'] || `IDEM-${deterministicIdemHash}`,
             ),
-            actorId: actorIdStr,
-            actorRole: (String(mObj['actorRole'] || 'MAID').toUpperCase()) as PwaActorRole,
+            actorId: verifiedActorId,
+            actorRole: verifiedActorRole,
             mutationType: mutationTypeStr,
             payload: payloadObj,
             clientTimestamp: String(mObj['clientTimestamp'] || new Date().toISOString()),
@@ -1886,7 +1898,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             roomNumber,
             blockCode: String(body['blockCode'] || 'BLOCK-B2'),
             hkCondition,
-            assignedMaidId: assignedMaidId ?? 'HK-MAID-12',
+            assignedMaidId: assignedMaidId ?? authenticatedActor?.id ?? 'UNASSIGNED',
             linenKitScanned: linenKitScanned ?? true,
             effortCredits,
             isLockOffVilla: isLockOffOrSuite,
@@ -1940,7 +1952,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         }
 
         const attendantName = String(
-          body['attendantName'] || room.assignedMaidId || 'Ayşe Yılmaz (HK-MAID-12)',
+          authenticatedActor?.id || room.assignedMaidId || 'UNASSIGNED',
         );
 
         await emitCrossAppBridgeEvent('STAFF_HK_ROOM_STATUS_CHANGED', {
@@ -2210,7 +2222,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           body['description'] ||
             'Geothermal fan-coil actuator leak & demirbaş maintenance inspection required',
         );
-        const reportedByStaffId = String(body['reportedByStaffId'] || 'HK-MAID-12');
+        const reportedByStaffId = authenticatedActor?.id ?? 'UNASSIGNED';
 
         const workOrder: LiveCmmsWorkOrder = {
           workOrderId,

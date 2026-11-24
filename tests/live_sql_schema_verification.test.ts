@@ -171,7 +171,7 @@ describe('Round 5 Live-PostgreSQL SQL Schema & Hardware Frame Verification', () 
     for (let i = 0; i < 4; i += 1) {
       const fail = await binder.authenticateFastSwitch('BADGE-LOCK-01', '0000');
       expect(fail.success).toBe(false);
-      expect(fail.reason).toBe('INVALID_PIN');
+      expect(fail.reason).toBe('INVALID_CREDENTIALS');
     }
     const fifth = await binder.authenticateFastSwitch('BADGE-LOCK-01', '0000');
     expect(fifth.success).toBe(false);

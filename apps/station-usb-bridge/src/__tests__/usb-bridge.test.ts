@@ -73,11 +73,11 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
     it('rejects switch on unknown badge or bad PIN', async () => {
       const badBadge = await binder.authenticateFastSwitch('BADGE_UNKNOWN', '4819');
       expect(badBadge.success).toBe(false);
-      expect(badBadge.reason).toBe('BADGE_NOT_RECOGNIZED');
+      expect(badBadge.reason).toBe('INVALID_CREDENTIALS');
 
       const badPin = await binder.authenticateFastSwitch('BADGE_E40291', '0000');
       expect(badPin.success).toBe(false);
-      expect(badPin.reason).toBe('INVALID_PIN');
+      expect(badPin.reason).toBe('INVALID_CREDENTIALS');
     });
 
     it('locks terminal on demand', async () => {

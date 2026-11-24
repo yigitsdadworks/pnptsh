@@ -199,9 +199,14 @@ export class TouchPosTerminalController {
    */
   async switchWaiterFast(badgeUid: string, pin: string): Promise<{ success: boolean; employeeId?: string; durationMs: number; reason?: string }> {
     const start = performance.now();
-    const lockState = this.failedPinAttempts.get(badgeUid);
-    if (lockState && lockState.lockedUntilMs > Date.now()) {
+    const nowMs = Date.now();
+    let lockState = this.failedPinAttempts.get(badgeUid);
+    if (lockState && lockState.lockedUntilMs > nowMs) {
       return { success: false, durationMs: performance.now() - start, reason: 'BADGE_PIN_LOCKED_OUT' };
+    }
+    if (lockState && lockState.lockedUntilMs > 0 && lockState.lockedUntilMs <= nowMs) {
+      this.failedPinAttempts.delete(badgeUid);
+      lockState = undefined;
     }
     const waiter = this.waiterRegistry.get(badgeUid);
     if (!waiter) {
@@ -226,7 +231,7 @@ export class TouchPosTerminalController {
       return {
         success: false,
         durationMs: performance.now() - start,
-        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'BADGE_NOT_RECOGNIZED',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_CREDENTIALS',
       };
     }
 
@@ -245,7 +250,7 @@ export class TouchPosTerminalController {
       return {
         success: false,
         durationMs: performance.now() - start,
-        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_PIN',
+        reason: nextCount >= 5 ? 'BADGE_PIN_LOCKED_OUT' : 'INVALID_CREDENTIALS',
       };
     }
     this.failedPinAttempts.delete(badgeUid);
