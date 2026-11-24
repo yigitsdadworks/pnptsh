@@ -568,6 +568,32 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-thermal-flush" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Log Thermal Shock Flush</button>
         </form>
       )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="reservationId" defaultValue="RES-NRV-001" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="complete-express-checkin" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Complete Express Check-In</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="unitNumber" defaultValue="101" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="mark-room-inspected" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Mark Room Inspected</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="wristbandUid" defaultValue="WB-NFC-101" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-encode-and-bind-wrist-tag" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Bind NFC Wristband</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="primaryProfileId" defaultValue="GUEST-GOLDEN-01" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-merge-into-golden-record" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Merge Golden Profile</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="unitOrAssetCode" defaultValue="BOILER-THM-02" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dispatch-cmms-engineer" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch CMMS Engineer</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="pickupZone" defaultValue="LOBBY-A" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-dispatch-buggy" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch Campus Buggy</button>
+        </form>
+      </div>
     </div>
   );
 };

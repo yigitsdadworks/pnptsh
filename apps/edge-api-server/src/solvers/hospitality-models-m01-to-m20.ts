@@ -2551,6 +2551,10 @@ export async function runNightlyAiLayer2SweepAsync(
     readonly persistedRecommendationsCount: number;
     readonly persistedProposalsCount: number;
     readonly calibrationBaseline: SolverCalibrationBaseline;
+    readonly activeInferenceEngine: 'ONNX_RUNTIME_NODE' | 'PG_CALIBRATED_EMPIRICAL';
+    readonly onnxInferenceProbe:
+      | { readonly engine: 'ONNX_RUNTIME_NODE'; readonly modelPath: string; readonly outputs: Record<string, unknown> }
+      | { readonly engine: 'PG_CALIBRATED_EMPIRICAL'; readonly reason: string };
   }
 > {
   const tenantId = context.tenantId ?? context.propertyId ?? 'default-tenant';
@@ -2558,6 +2562,16 @@ export async function runNightlyAiLayer2SweepAsync(
     hydrateSweepContextFromPostgresAsync(tenantId, context),
     hydrateSolverCalibrationFromPostgresAsync(tenantId),
   ]);
+  const targetOnnxModel =
+    calibrationBaseline.discoveredOnnxModels[0] ?? 'm01-demand-forecast.onnx';
+  const onnxInferenceProbe = await runOnnxModelInferenceIfAvailableAsync(targetOnnxModel, {
+    features: [
+      calibrationBaseline.observedReservationsCount,
+      calibrationBaseline.empiricalNoShowRate,
+      calibrationBaseline.observedHkTasksCount,
+      calibrationBaseline.observedPosChecksCount,
+    ],
+  });
   const calibratedContext: NightlySweepContext = {
     ...hydratedContext,
     empiricalCalibration: calibrationBaseline,
@@ -2570,5 +2584,7 @@ export async function runNightlyAiLayer2SweepAsync(
     persistedRecommendationsCount: persisted.recommendationsWritten,
     persistedProposalsCount: persisted.proposalsWritten,
     calibrationBaseline,
+    activeInferenceEngine: onnxInferenceProbe.engine,
+    onnxInferenceProbe,
   };
 }

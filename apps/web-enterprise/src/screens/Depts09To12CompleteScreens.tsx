@@ -241,6 +241,32 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Verify &amp; Seal KDV Code 325
           </button>
         </form>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="checkId" defaultValue="CHK-POS-101" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="settle-pos-check" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Settle POS Check</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="kdsTicketId" defaultValue="KDS-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="bump-kds-course" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Bump KDS Course</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="chargeAmountTry" defaultValue="450.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-charge-to-room-folio" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Post Charge to Room Folio</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="bathSuiteCode" defaultValue="BATH-SUITE-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="complete-spa-turnaround" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Complete Spa Turnaround</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="childProfileId" defaultValue="CHILD-CLUB-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-custodian-pin" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Verify Custodian PIN</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="terminalId" defaultValue="OKC-GMP3-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-print-kc-fiscal-slip" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Print ÖKC Fiscal Slip</button>
+          </form>
+        </div>
         </div>
       )}
 
@@ -430,6 +456,32 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Verify &amp; Seal KDV Code 325
           </button>
         </form>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="checkId" defaultValue="CHK-POS-101" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="settle-pos-check" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Settle POS Check</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="kdsTicketId" defaultValue="KDS-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="bump-kds-course" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Bump KDS Course</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="chargeAmountTry" defaultValue="450.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-charge-to-room-folio" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Post Charge to Room Folio</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="bathSuiteCode" defaultValue="BATH-SUITE-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="complete-spa-turnaround" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Complete Spa Turnaround</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="childProfileId" defaultValue="CHILD-CLUB-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-custodian-pin" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Verify Custodian PIN</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="terminalId" defaultValue="OKC-GMP3-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-print-kc-fiscal-slip" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Print ÖKC Fiscal Slip</button>
+          </form>
+        </div>
         </div>
       )}
 
@@ -632,6 +684,32 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Verify &amp; Seal KDV Code 325
           </button>
         </form>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="checkId" defaultValue="CHK-POS-101" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="settle-pos-check" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Settle POS Check</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="kdsTicketId" defaultValue="KDS-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="bump-kds-course" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Bump KDS Course</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="chargeAmountTry" defaultValue="450.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-charge-to-room-folio" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Post Charge to Room Folio</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="bathSuiteCode" defaultValue="BATH-SUITE-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="complete-spa-turnaround" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Complete Spa Turnaround</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="childProfileId" defaultValue="CHILD-CLUB-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-custodian-pin" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Verify Custodian PIN</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="terminalId" defaultValue="OKC-GMP3-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-print-kc-fiscal-slip" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Print ÖKC Fiscal Slip</button>
+          </form>
+        </div>
         </div>
       )}
 
@@ -832,6 +910,32 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
             Verify &amp; Seal KDV Code 325
           </button>
         </form>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-700/60 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="checkId" defaultValue="CHK-POS-101" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="settle-pos-check" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Settle POS Check</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="kdsTicketId" defaultValue="KDS-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="bump-kds-course" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Bump KDS Course</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="chargeAmountTry" defaultValue="450.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-charge-to-room-folio" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Post Charge to Room Folio</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="bathSuiteCode" defaultValue="BATH-SUITE-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="complete-spa-turnaround" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Complete Spa Turnaround</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="childProfileId" defaultValue="CHILD-CLUB-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-custodian-pin" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Verify Custodian PIN</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="terminalId" defaultValue="OKC-GMP3-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-print-kc-fiscal-slip" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Print ÖKC Fiscal Slip</button>
+          </form>
+        </div>
         </div>
       )}
     </div>

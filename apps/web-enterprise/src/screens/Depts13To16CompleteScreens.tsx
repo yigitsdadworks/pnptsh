@@ -743,6 +743,33 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
         </div>
       </form>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="poNumber" defaultValue="PO-2026-0412" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="confirm-blind-receiving" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Confirm Blind Receiving</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="lotNumber" defaultValue="LOT-FEFO-09" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="execute-fefo-pick" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute FEFO Pick</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="contractNo" defaultValue="DM-2026-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="process-tkhk-cayma" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Process TKHK Cayma</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="rciWeekNo" defaultValue="WK-28-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-deposit-week-into-rci" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Deposit Week Into RCI</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="agencyVkn" defaultValue="9990001111" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-generate-batch-e-fatura" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Generate Batch e-Fatura</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="taxPeriod" defaultValue="2026-11" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-export-tax-return-to-logo" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Export Tax Return to Logo</button>
+        </form>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
         <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
         <a

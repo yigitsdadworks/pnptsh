@@ -193,6 +193,33 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           </button>
         </form>
 
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="restrictionType" defaultValue="CTA" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
+          </form>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
           <a
@@ -407,6 +434,33 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             Run Fiyat Kontrol Audit
           </button>
         </form>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="restrictionType" defaultValue="CTA" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
+          </form>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
@@ -634,6 +688,33 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
             Run Fiyat Kontrol Audit
           </button>
         </form>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="proposalId" defaultValue="MC-PROP-2026-01" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="approve-maker-checker" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Approve Maker-Checker</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="guestProfileId" defaultValue="GUEST-KVKK-001" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-execute-crypto-shred" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Execute KVKK Crypto-Shred</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="hurdleRateTry" defaultValue="4850.00" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="publish-bar-hurdle" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Publish BAR Hurdle</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="restrictionType" defaultValue="CTA" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="toggle-cta-ctd-restriction" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Toggle CTA/CTD Restriction</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="agencyCode" defaultValue="SANTSG-EU" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-b2b-allotment-contract" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Sync B2B Allotment</button>
+          </form>
+          <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+            <input type="text" name="groupCode" defaultValue="GRP-MICE-2026" className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs" />
+            <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="upload-pco-rooming-list" className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-medium">Upload PCO Rooming List</button>
+          </form>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
           <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>

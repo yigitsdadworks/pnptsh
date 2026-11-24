@@ -604,6 +604,32 @@ export const Dept17To20InteractiveWorkbench: FC<Dept17To20InteractiveWorkbenchPr
           <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="sync-iys-consent-ledger" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Sync IYS Consent Ledger</button>
         </form>
       )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800 text-xs">
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="employeeId" defaultValue="EMP-HR-204" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="verify-sgk-clock-in" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Verify SGK Clock-In</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="assemblyId" defaultValue="KMK-2026-GA1" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="cast-kmk-art31-vote" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Cast KMK Art.31 Vote</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="payrollMonth" defaultValue="2026-11" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-lock-november-puantaj" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Lock Monthly Puantaj</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="batchRef" defaultValue="SGK-EGIRIS-11" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-dispatch-sgk-e-giri-batch" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch SGK e-Giriş</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="troncPeriod" defaultValue="2026-11" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="dept-action-dispatch-tronc-to-payroll-bridge-hr-03a" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Dispatch Tronc to Payroll</button>
+        </form>
+        <form data-rpc-form="true" data-screen-code={screenCode} method="POST" action="/api/screen-action" className="flex flex-wrap items-end gap-2">
+          <input type="text" name="musterZone" defaultValue="CAMPUS-NORTH" className="px-2 py-1 bg-slate-900 border border-slate-700 rounded text-slate-200 font-mono text-xs" />
+          <button type="submit" data-rpc-action="true" data-screen-code={screenCode} data-action="trigger-emergency-muster-roll" className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded text-xs font-semibold">Trigger Emergency Muster</button>
+        </form>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-slate-800">
         <span className="text-slate-400 font-semibold text-[11px]">Slide-Over Drawers:</span>
