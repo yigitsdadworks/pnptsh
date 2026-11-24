@@ -576,28 +576,30 @@ function renderStaffDocumentHtml(
     ${designSystemCss}
     ${clientStyles}
     :root {
-      --navy-950: #060D1A;
-      --bg-primary: #0A1628;
-      --bg-surface: #0F2038;
-      --bg-card: #152A47;
-      --text-main: #E6EDF7;
-      --text-muted: #9FB2CC;
-      --border: #213B5E;
-      --accent: #1F4E8C;
-      --accent-hover: #2A60A8;
-      --success: #3E9C76;
-      --warning: #C2953A;
-      --danger: #C25050;
+      --navy-950: #0c0e14;
+      --bg-primary: #0c0e14;
+      --bg-surface: #141824;
+      --bg-card: #1b2131;
+      --text-main: #f8fafc;
+      --text-muted: #a8b3c9;
+      --border: #2a3247;
+      --accent: #14b8a6;
+      --accent-hover: #2dd4bf;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #f43f5e;
     }
     body {
-      background-color: #060D1A;
+      background:
+        radial-gradient(840px 280px at 12% -10%, color-mix(in oklab, #14b8a6 15%, transparent), transparent 62%),
+        var(--bg-primary);
       color: var(--text-main);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
     }
     .top-nav {
-      background: #060D1A;
+      background: #10131d;
       border-bottom: 1px solid var(--border);
       padding: 0.75rem 1rem;
       display: flex;

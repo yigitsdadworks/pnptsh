@@ -654,8 +654,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
       {/* 3. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
-        {/* Left Sidebar: Collapsible Lucide Icon Rail + Hover Flyout Explorer */}
-        <aside data-testid="portal-left-sidebar" id="portal-left-sidebar" class="portal-sidebar">
+        {/* Left Sidebar: Collapsible Lucide Icon Rail (Default Minimized) + Auto-Width Hover Flyout */}
+        <aside data-testid="portal-left-sidebar" id="portal-left-sidebar" class="portal-sidebar is-collapsed">
           <div class="sidebar-heading">
             <div class="sidebar-heading-meta">
               <h3 class="heading-title">WORKSPACE NAV</h3>
@@ -667,8 +667,8 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
               data-testid="sidebar-collapse-toggle"
               class="sidebar-toggle-btn"
               aria-label="Toggle compact icon sidebar"
-              aria-expanded="true"
-              title="Minimize / Expand Sidebar"
+              aria-expanded="false"
+              title="Expand / Minimize Sidebar"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -728,7 +728,6 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                           >
                             <span class="screen-code-tag">{screen.code}</span>
                             <span class="screen-title-text">{screen.name}</span>
-                            <span class="screen-type-tag">{screen.type === 'DRAWER' ? 'Drawer' : 'Page'}</span>
                           </a>
                         </li>
                       );
@@ -787,8 +786,13 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             <span class="crumb-screen" data-testid="screen-code">{activeScreenId || 'HOME'}</span>
           </div>
 
-          {/* 1. Primary Hospitality Screen Viewport Above the Fold */}
-          <div class="viewport-canvas portal-screen-viewport" data-testid="portal-screen-viewport">
+          {/* 1. Primary Hospitality Screen Viewport Above the Fold (Solstice v2.1 System-Wide Domain Shell) */}
+          <div
+            class="viewport-canvas portal-screen-viewport v2-system-shell"
+            data-testid="portal-screen-viewport"
+            data-dept-no={String(screenDef?.departmentNo ?? 5)}
+            style={`--v2-accent:${(DEPT_SIDEBAR_META[screenDef?.departmentNo ?? 5] ?? DEPT_SIDEBAR_META[5]!).accent};`}
+          >
             {activeVNode}
           </div>
 
@@ -1526,19 +1530,21 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       font-weight: 600;
       flex-shrink: 0;
     }
-    /* Minimized Sidebar Hover Flyout Popover */
+    /* Minimized Sidebar Hover Flyout Popover — Auto-Width to Fit Full Text */
     .sidebar-hover-flyout {
       position: fixed;
       left: 68px;
       z-index: 95;
-      width: 300px;
-      max-height: min(440px, 76vh);
+      width: max-content;
+      min-width: 280px;
+      max-width: min(640px, calc(100vw - 88px));
+      max-height: min(480px, 78vh);
       overflow-y: auto;
       background: #121622;
       border: 1px solid #303a52;
       border-radius: 12px;
-      box-shadow: 0 18px 44px -8px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04);
-      padding: 10px;
+      box-shadow: 0 18px 44px -8px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      padding: 10px 12px;
     }
     .sidebar-hover-flyout[hidden] {
       display: none;
@@ -1547,20 +1553,22 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
       padding: 4px 6px 10px;
       margin-bottom: 6px;
       border-bottom: 1px solid #242c40;
     }
     .flyout-title {
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 700;
       color: #f8fafc;
+      white-space: nowrap;
     }
     .flyout-sub {
-      font-size: 10.5px;
-      color: #8b98b1;
+      font-size: 11px;
+      color: #94a3b8;
       margin-top: 2px;
+      white-space: nowrap;
     }
     .flyout-list {
       list-style: none;
@@ -1573,12 +1581,18 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
     .flyout-list a {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
+      gap: 10px;
+      padding: 6px 10px;
       border-radius: 7px;
       text-decoration: none;
       color: #cbd5e1;
-      font-size: 11.5px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .flyout-list .screen-title-text {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: nowrap;
     }
     .flyout-list a:hover {
       background: #1d2538;
@@ -2289,10 +2303,11 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       }
 
       try {
-        if (localStorage.getItem(STORAGE_KEY) === '1') {
-          applyCollapsed(true);
-        }
-      } catch (_) {}
+        var savedPref = localStorage.getItem(STORAGE_KEY);
+        applyCollapsed(savedPref === '0' ? false : true);
+      } catch (_) {
+        applyCollapsed(true);
+      }
 
       toggleBtn.addEventListener('click', function() {
         applyCollapsed(!sidebar.classList.contains('is-collapsed'));

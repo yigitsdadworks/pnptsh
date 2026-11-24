@@ -4025,6 +4025,108 @@ details.inspector-drawer[open] > summary {
     border: 2px solid Highlight;
   }
 }
+
+/* ============================================================================
+   SOLSTICE v2.1 SYSTEM-WIDE SHELL — Applies across all 192 :4100 screens
+   Inherits --v2-accent dynamically from the active department (Dept 01..20).
+   ============================================================================ */
+
+.v2-system-shell {
+  --v2-bg: #0c0e14;
+  --v2-surface-1: #141824;
+  --v2-surface-2: #1b2131;
+  --v2-surface-3: #232b40;
+  --v2-border: color-mix(in oklab, #94a3b8 24%, #141824);
+  --v2-border-strong: color-mix(in oklab, #cbd5e1 40%, #141824);
+  --v2-text-primary: #f8fafc;
+  --v2-text-secondary: #a8b3c9;
+  --v2-text-muted: #8290ab;
+  --v2-accent-strong: color-mix(in oklab, var(--v2-accent, #14b8a6) 80%, #000000);
+  --v2-accent-text: color-mix(in oklab, var(--v2-accent, #14b8a6) 35%, #ffffff);
+
+  color-scheme: dark;
+  container-type: inline-size;
+  background:
+    radial-gradient(920px 320px at 8% -8%, color-mix(in oklab, var(--v2-accent, #14b8a6) 14%, transparent), transparent 62%),
+    var(--v2-bg);
+  color: var(--v2-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-system-shell > .dept-screen-wrapper:not(.v2-canvas),
+.v2-system-shell > .pms-screen:not(.v2-canvas),
+.v2-system-shell > div[data-testid^="screen-"]:not(.v2-canvas) {
+  background: transparent;
+  border: none;
+  padding: 6px 4px 16px;
+}
+
+.v2-system-shell .bg-slate-900,
+.v2-system-shell .bg-slate-950 {
+  background-color: var(--v2-surface-1) !important;
+  border-color: var(--v2-border) !important;
+}
+
+.v2-system-shell .bg-slate-800 {
+  background-color: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
+}
+
+.v2-system-shell .border-slate-700,
+.v2-system-shell .border-slate-800 {
+  border-color: var(--v2-border) !important;
+}
+
+.v2-system-shell header[data-testid^="canonical-header-"],
+.v2-system-shell .canonical-screen-header {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--v2-accent, #14b8a6) 10%, var(--v2-surface-1)) 0%, var(--v2-surface-1) 60%) !important;
+  border: 1px solid var(--v2-border) !important;
+  border-top: 3px solid var(--v2-accent, #14b8a6) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.65);
+}
+
+.v2-system-shell .btn.btn-primary,
+.v2-system-shell button.btn-primary {
+  background: linear-gradient(180deg, var(--v2-accent, #14b8a6) 0%, var(--v2-accent-strong) 100%) !important;
+  border-color: color-mix(in oklab, var(--v2-accent, #14b8a6) 72%, #ffffff) !important;
+  color: #0b0e14 !important;
+  font-weight: 700 !important;
+  border-radius: 7px;
+}
+
+.v2-system-shell .btn.btn-primary:hover,
+.v2-system-shell button.btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+.v2-system-shell .btn.btn-secondary,
+.v2-system-shell button.btn-secondary {
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border-strong) !important;
+  color: var(--v2-text-primary) !important;
+  border-radius: 7px;
+}
+
+.v2-system-shell .btn.btn-secondary:hover,
+.v2-system-shell button.btn-secondary:hover {
+  background: var(--v2-surface-3) !important;
+  border-color: color-mix(in oklab, var(--v2-accent, #14b8a6) 55%, var(--v2-surface-3)) !important;
+}
+
+.v2-system-shell table thead th {
+  background: var(--v2-surface-2);
+  color: var(--v2-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--v2-border-strong);
+}
+
+.v2-system-shell table tbody tr:hover {
+  background: color-mix(in oklab, var(--v2-accent, #14b8a6) 6%, transparent);
+}
 `;
 
 export function getHospitalityDesignSystemCss(): string {

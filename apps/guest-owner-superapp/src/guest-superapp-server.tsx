@@ -917,18 +917,20 @@ ${getHospitalityClientStyles()}
       max-width: 100%;
       margin: 0;
       padding: 0;
-      background: #0A1628;
+      background:
+        radial-gradient(900px 300px at 10% -10%, color-mix(in oklab, #f97316 14%, transparent), transparent 60%),
+        #0c0e14;
       display: flex;
       flex-direction: column;
       gap: 16px;
     }
     .superapp-top-shell {
-      background: #060D1A;
-      background-image: none;
-      border: 1px solid #182D4A;
-      border-radius: 6px;
+      background: #141824;
+      border: 1px solid #2a3247;
+      border-top: 3px solid #f97316;
+      border-radius: 12px;
       padding: 16px 20px;
-      box-shadow: none;
+      box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.6);
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -940,7 +942,7 @@ ${getHospitalityClientStyles()}
       justify-content: space-between;
       gap: 12px;
       padding-bottom: 12px;
-      border-bottom: 1px solid #182D4A;
+      border-bottom: 1px solid #242b3d;
     }
     .superapp-emblem-group {
       display: flex;
