@@ -827,7 +827,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                 checkId: row.checkId,
                 tableCode: row.tableCode,
                 outletCode: 'MAIN_RESTAURANT',
-                waiterName: 'PG Restored Waiter',
+                waiterName: row.waiterName,
                 covers: row.guestCoverCount,
                 status:
                   row.settlementTender === 'SETTLED_ROOM_CHARGE'

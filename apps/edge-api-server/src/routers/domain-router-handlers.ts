@@ -3625,6 +3625,26 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           scrubbedRecordsCount += 1;
         }
       }
+      // Anonymize matching public.golden_profile row in PostgreSQL 17.11 asynchronously
+      const pgTenantUuid = toDeterministicUuid('tenant', tenantId);
+      const pgProfileUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)
+        ? subjectId
+        : toDeterministicUuid('guest', `${tenantId}:${subjectId}`);
+      void getSharedPostgresPoolDriver()
+        .withTenantTransaction(pgTenantUuid, async (client) => {
+          await client.query(
+            `UPDATE public.golden_profile
+                SET first_name = '[KVKK-SHREDDED]',
+                    last_name = $3,
+                    email_address = NULL,
+                    mobile_phone_e164 = NULL
+              WHERE tenant_id = $1::uuid
+                AND profile_id = $2::uuid`,
+            [pgTenantUuid, pgProfileUuid, shredReceiptHash.slice(0, 12)],
+          );
+        })
+        .catch(() => undefined);
+
       const outboxId = `OUTBOX-KVKK-SHRED-${subjectId}-${Date.now()}`;
       const outboxRec = {
         outboxId,

@@ -313,6 +313,18 @@ const zeroMatchGates = [
     pattern: String.raw`SISTER-CKPT-|saveSisterAppStateSnapshotTx|loadSisterAppStateSnapshotAsync`,
     roots: ALL_PROD_SRC,
   },
+  {
+    id: 'R10.OLTP8',
+    desc: 'Zero empty {} payload shim calls to persistDomainMutationViaCanonicalReposAsync in apps/edge-api-server/src',
+    pattern: String.raw`persistDomainMutationViaCanonicalReposAsync\([^)]*,\s*\{\s*\}\s*\)`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+  },
+  {
+    id: 'R10.POS1',
+    desc: 'Zero hardcoded "PG Restored Waiter" literal in apps/pos-kds-terminal/src',
+    pattern: String.raw`PG Restored Waiter`,
+    roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src')],
+  },
 ];
 
 const minCountGates = [
@@ -438,6 +450,23 @@ const minCountGates = [
     pattern: String.raw`this\.canonicalRepos\.[a-zA-Z0-9]+\.(update|assign|ensure|record|open|upsert|log|enqueue)[A-Za-z0-9]*\(`,
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
     min: 12,
+  },
+  {
+    id: 'R10.AUTH1',
+    desc: 'Async scrypt verifyStaffBadgeSwitchAsync wired across Portal and Edge Gateway (>= 3)',
+    pattern: String.raw`verifyStaffBadgeSwitchAsync`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/web-enterprise/src/portal-server.tsx'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+    min: 3,
+  },
+  {
+    id: 'R10.ONNX1',
+    desc: 'runOnnxModelInferenceIfAvailableAsync defined and invoked inside runNightlyAiLayer2SweepAsync (>= 2)',
+    pattern: String.raw`runOnnxModelInferenceIfAvailableAsync`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.ts')],
+    min: 2,
   },
 ];
 

@@ -452,6 +452,7 @@ export interface CanonicalPosCheckHydratedRow {
   readonly posCheckId: string;
   readonly checkId: string;
   readonly tableCode: string;
+  readonly waiterName: string;
   readonly settlementTender: string;
   readonly totalTry: string;
   readonly guestCoverCount: number;
@@ -479,6 +480,7 @@ export async function loadPosKdsCanonicalStateAsync(
       guest_cover_count: number | null;
       check_code: string | null;
       table_code: string | null;
+      waiter_name: string | null;
       total_try: string;
     }>(
       `SELECT h.pos_check_id::text,
@@ -486,10 +488,13 @@ export async function loadPosKdsCanonicalStateAsync(
               h.guest_cover_count,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'checkId' ELSE NULL END) AS check_code,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'tableCode' ELSE NULL END) AS table_code,
+              COALESCE(MAX(u.full_name), 'System Operational Actor') AS waiter_name,
               COALESCE(SUM(l.net_payable_try), 0)::numeric(18,2)::text AS total_try
          FROM public.pos_check_header h
          LEFT JOIN public.pos_check_line l
            ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
+         LEFT JOIN public.iam_staff_user u
+           ON u.user_id = h.waiter_user_id AND u.tenant_id = h.tenant_id
         WHERE h.tenant_id = $1::uuid
         GROUP BY h.pos_check_id, h.settlement_tender, h.guest_cover_count, h.opened_at
         ORDER BY h.opened_at DESC
@@ -513,6 +518,7 @@ export async function loadPosKdsCanonicalStateAsync(
         posCheckId: r.pos_check_id,
         checkId: r.check_code ?? r.pos_check_id,
         tableCode: r.table_code ?? 'TABLE-01',
+        waiterName: r.waiter_name ?? 'System Operational Actor',
         settlementTender: r.settlement_tender ?? 'OPEN',
         totalTry: r.total_try ?? '0.00',
         guestCoverCount: Number(r.guest_cover_count ?? 1),
