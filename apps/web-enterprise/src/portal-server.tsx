@@ -42,10 +42,13 @@ import {
   verifySignedSessionToken as directVerifySignedSessionToken,
   buildActorContextFromSessionPayload as directBuildActorContextFromSessionPayload,
   listRegisteredStaffDirectoryMembers as directListRegisteredStaffDirectoryMembers,
+  getStaffDirectoryMember as directGetStaffDirectoryMember,
+  loadStaffDirectoryFromPostgres as directLoadStaffDirectoryFromPostgres,
   signActorSessionContext as directSignActorSessionContext,
   verifyActorSessionSignature as directVerifyActorSessionSignature,
   verifyBridgeEventSignature as directVerifyBridgeEventSignature,
 } from '../../../packages/kernel/src/policy/staff-auth-verifier.js';
+import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 
 const StaffIamAuthenticator =
   KernelNamespace.StaffIamAuthenticator ?? DirectStaffIamAuthenticator;
@@ -59,6 +62,10 @@ const buildActorContextFromSessionPayload =
 const listRegisteredStaffDirectoryMembers =
   KernelNamespace.listRegisteredStaffDirectoryMembers ??
   directListRegisteredStaffDirectoryMembers;
+const getStaffDirectoryMember =
+  KernelNamespace.getStaffDirectoryMember ?? directGetStaffDirectoryMember;
+const loadStaffDirectoryFromPostgres =
+  KernelNamespace.loadStaffDirectoryFromPostgres ?? directLoadStaffDirectoryFromPostgres;
 const signActorSessionContext =
   KernelNamespace.signActorSessionContext ?? directSignActorSessionContext;
 const verifyActorSessionSignature =
@@ -4201,6 +4208,19 @@ export function createPanopteshPortalServer(
             }),
           );
           return;
+        }
+
+        // 1b. Hydrate staff directory dynamically from PostgreSQL public.iam_staff_user when actor not yet cached
+        if (!getStaffDirectoryMember(resolvedActorId)) {
+          try {
+            const pgDriver = getSharedPostgresPoolDriver();
+            const tenantUuid = toDeterministicUuid('tenant', 'default-tenant');
+            await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
+              await loadStaffDirectoryFromPostgres(client, tenantUuid);
+            });
+          } catch {
+            // Non-fatal: verifyStaffBadgeSwitchAsync will fail closed with UNKNOWN_STAFF_ACTOR_ID
+          }
         }
 
         // 2. Cryptographic Async scrypt / PBKDF2-SHA256 PIN, Physical Badge UID & SGK Directory Verification

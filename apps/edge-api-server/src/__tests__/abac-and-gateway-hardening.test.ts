@@ -697,5 +697,80 @@ describe('Plan 01 (Wave 26): Kernel ABAC Fail-Closed & Edge Gateway Security Har
       expect(unregRes.status).toBe(404);
       expect((unregRes.body as Record<string, unknown>).error).toBe('UNREGISTERED_PROCEDURE');
     });
+
+    it('blocks Sworn CPA (YMM) read-only auditors and unverified-SGK actors across all 8 parallel REST/Workflow/Saga dispatchers and prevents authorizeProcedure() permissionKey spoofing', async () => {
+      const { authorizeProcedure } = await import('../routers/domain-routers.js');
+      const ymmAuditor: ActorContext = {
+        id: 'actor-ymm-rest-999',
+        roleCode: 'D01_GENERAL_MANAGER',
+        roleIndex: 2,
+        isActive: true,
+        sgkVerified: true,
+        isReadonlyYmmAuditor: true,
+        auditorAccessUntil: new Date(Date.now() + 86_400_000).toISOString(),
+        allowedVknIds: ['9990001111'],
+      };
+      const unverifiedSgkActor: ActorContext = {
+        ...activeActor,
+        id: 'actor-unverified-sgk-01',
+        sgkVerified: false,
+      };
+
+      const mutatingRestRoutes = [
+        '/api/pms/folio-split-transfer',
+        '/api/pms/folio-void-rebate',
+        '/api/pms/night-audit-action',
+        '/api/hardware/gmp3-settle-check',
+        '/api/hardware/kale-encode-and-tap',
+        '/api/outbox/enqueue',
+        '/api/godview/action',
+        '/api/offline/toggle-partition',
+        '/api/simulation/seed-narven-resort',
+        '/sagas/gmp3-fiscal-split',
+        '/workflows/maker-checker/approve',
+      ];
+
+      for (const routePath of mutatingRestRoutes) {
+        const ymmRes = await gateway.handleRpcRequest({
+          method: 'POST',
+          path: routePath,
+          headers: signedHeadersFor(ymmAuditor),
+          body: { tenantId: 'default-tenant', sellerVknId: '9990001111' },
+        });
+        expect(ymmRes.status, `YMM auditor was NOT blocked on ${routePath}`).toBe(403);
+        expect((ymmRes.body as Record<string, unknown>).error).toBe('DENIED_YMM_READ_ONLY_VIOLATION');
+      }
+
+      const sgkRes = await gateway.handleRpcRequest({
+        method: 'POST',
+        path: '/api/pms/folio-split-transfer',
+        headers: signedHeadersFor(unverifiedSgkActor),
+        body: { tenantId: 'default-tenant' },
+      });
+      expect(sgkRes.status).toBe(403);
+      expect((sgkRes.body as Record<string, unknown>).error).toBe('DENIED_SGK_NOT_VERIFIED');
+
+      // authorizeProcedure() MUST reject permissionKey spoofing on extended & core procedures
+      const spoofedExt = authorizeProcedure({
+        router: 'rmsRateGrid',
+        procedure: 'upsertCancellationPolicy',
+        callType: 'MUTATION',
+        actor: activeActor,
+        permissionKey: 'FO_ARRIVAL_READ',
+        input: {},
+      });
+      expect(spoofedExt.allowed).toBe(false);
+      expect(spoofedExt.reason).toBe('DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT');
+
+      const unregAuth = authorizeProcedure({
+        router: 'pmsTapeChart',
+        procedure: 'nonExistentBackdoorProc',
+        callType: 'MUTATION',
+        actor: activeActor,
+        input: {},
+      });
+      expect(unregAuth.allowed).toBe(false);
+      expect(unregAuth.reason).toBe('UNREGISTERED_PROCEDURE');
+    });
   });
 });

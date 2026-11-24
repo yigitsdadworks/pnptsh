@@ -50,6 +50,7 @@ export interface PolicyEvaluationContext {
   blockId?: string;
   outletId?: string;
   financialImpactTry?: number;
+  checkerApprovedByActorId?: string;
   policyToggles?: Record<string, 'ENABLED' | 'DISABLED' | boolean>;
   isTaintedByUntrustedFreeText?: boolean;
   taintedByUntrustedFreeText?: boolean;
@@ -2363,21 +2364,27 @@ export function can(
   }
 
   // Gate 10: Maker-Checker (EXEC-03) Threshold Evaluation
-  if (context?.financialImpactTry != null) {
-    const actorLimit = actor.singleActorLimitTry ?? action.maxSingleActorImpactTry ?? 50000;
-    if (context.financialImpactTry > actorLimit || action.requiresMakerChecker) {
+  const hasDistinctCheckerApproval =
+    typeof context?.checkerApprovedByActorId === 'string' &&
+    context.checkerApprovedByActorId.trim().length > 0 &&
+    context.checkerApprovedByActorId.trim() !== actor.id;
+  if (!hasDistinctCheckerApproval) {
+    if (context?.financialImpactTry != null) {
+      const actorLimit = actor.singleActorLimitTry ?? action.maxSingleActorImpactTry ?? 50000;
+      if (context.financialImpactTry > actorLimit || action.requiresMakerChecker) {
+        return {
+          allowed: false,
+          reason: 'REQUIRES_MAKER_CHECKER',
+          requiresMakerChecker: true,
+        };
+      }
+    } else if (action.requiresMakerChecker) {
       return {
         allowed: false,
         reason: 'REQUIRES_MAKER_CHECKER',
         requiresMakerChecker: true,
       };
     }
-  } else if (action.requiresMakerChecker) {
-    return {
-      allowed: false,
-      reason: 'REQUIRES_MAKER_CHECKER',
-      requiresMakerChecker: true,
-    };
   }
 
   return {

@@ -49,11 +49,7 @@ const MAKER_CHECKER_ACTIONS = new Set([
 function getEffectivePermissionKey(router: CanonicalDomainRouterKey, procedure: string): string {
   const rMeta = DOMAIN_ROUTER_REGISTRY[router];
   const pMeta = rMeta?.procedures[procedure];
-  const perm = pMeta?.defaultPermissionKey ?? rMeta?.defaultPermissionKey ?? 'FO_FOLIO_POST';
-  if (MAKER_CHECKER_ACTIONS.has(perm)) {
-    return 'FIN_AUDIT_VERIFY';
-  }
-  return perm;
+  return pMeta?.permissionKey ?? pMeta?.defaultPermissionKey ?? rMeta?.defaultPermissionKey ?? 'FO_FOLIO_POST';
 }
 
 describe('Wave 21B: 31-Router Stateful Synchronizer & Live Mutation Binding', () => {
@@ -83,7 +79,12 @@ describe('Wave 21B: 31-Router Stateful Synchronizer & Live Mutation Binding', ()
       ...(callType === 'MUTATION' ? { idempotencyKey: `idem_${router}_${procedure}_${Date.now()}_${Math.random()}` } : {}),
       actor: testActor,
       permissionKey: effectivePermissionKey,
-      scopeContext: { vknId: '9990001111' },
+      scopeContext: {
+        vknId: '9990001111',
+        ...(MAKER_CHECKER_ACTIONS.has(effectivePermissionKey)
+          ? { checkerApprovedByActorId: 'actor-checker-cfo-02' }
+          : {}),
+      },
       input: { ...input, tenantId },
     };
 

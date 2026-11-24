@@ -108,17 +108,15 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
             'EXEC_TOGGLE_MUTATE',
           ]);
 
-          const permissionKey = MAKER_CHECKER_ACTIONS.has(canonicalProcDef.defaultPermissionKey)
-            ? routerDef.queryActions?.[0] ?? routerDef.defaultPermissionKey
-            : undefined;
+          const requiresChecker = MAKER_CHECKER_ACTIONS.has(canonicalProcDef.defaultPermissionKey);
 
           // 3. Execute via executeDomainRouterRpc
           const response = await executeDomainRouterRpc({
             router: routerKey,
             procedure: aliasName,
             callType: canonicalProcDef.callType,
-            ...(permissionKey ? { permissionKey } : {}),
             ...(idempotencyKey ? { idempotencyKey } : {}),
+            ...(requiresChecker ? { scopeContext: { checkerApprovedByActorId: 'actor-checker-cfo-02' } } : {}),
             actor: authorizedGmActor,
             tenantId: 'TENANT-ALIAS-TEST',
             input: {
@@ -259,8 +257,8 @@ describe('Wave 30 (Plan 05 - Priority P0): 52 Procedure Aliases & Live State Mac
           router: item.router,
           procedure: item.alias,
           callType: item.callType,
-          ...(item.permissionKey ? { permissionKey: item.permissionKey } : {}),
           ...(item.callType === 'MUTATION' ? { idempotencyKey: `idem_comm_${item.alias}_${Date.now()}` } : {}),
+          scopeContext: { checkerApprovedByActorId: 'actor-checker-cfo-02' },
           actor: authorizedGmActor,
           input: item.input,
         });

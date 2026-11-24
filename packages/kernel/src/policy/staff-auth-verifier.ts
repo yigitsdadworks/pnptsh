@@ -421,6 +421,27 @@ function parsePgPinHash(
 ): { pinSalt: string; pinHashHex: string } | null {
   if (!rawHash || !rawHash.trim()) return null;
   const trimmed = rawHash.trim();
+  if (trimmed.includes(':scrypt$')) {
+    const colonIdx = trimmed.indexOf(':scrypt$');
+    const salt = trimmed.slice(0, colonIdx);
+    const scryptDigest = trimmed.slice(colonIdx + 1);
+    const parts = scryptDigest.split('$');
+    if (salt && parts.length === 5 && parts[4] && /^[0-9a-f]{64}$/i.test(parts[4])) {
+      return { pinSalt: salt, pinHashHex: scryptDigest };
+    }
+  }
+  if (trimmed.startsWith('scrypt$')) {
+    const parts = trimmed.split('$');
+    if (parts.length === 6 && parts[4] && parts[5] && /^[0-9a-f]{64}$/i.test(parts[5])) {
+      return {
+        pinSalt: parts[4],
+        pinHashHex: `${parts[0]}$${parts[1]}$${parts[2]}$${parts[3]}$${parts[5].toLowerCase()}`,
+      };
+    }
+    if (parts.length === 5 && parts[4] && /^[0-9a-f]{64}$/i.test(parts[4])) {
+      return { pinSalt: `salt_pg_${username}`, pinHashHex: trimmed };
+    }
+  }
   if (trimmed.startsWith('pbkdf2_sha256$')) {
     const parts = trimmed.split('$');
     if (parts.length >= 3 && parts[1] && parts[2] && /^[0-9a-f]{64}$/i.test(parts[2])) {

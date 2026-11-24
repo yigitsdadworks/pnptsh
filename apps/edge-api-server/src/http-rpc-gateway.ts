@@ -3865,6 +3865,53 @@ export class EdgeHttpRpcGateway {
   }
 
   // ---------------------------------------------------------------------------
+  // Canonical REST/Workflow/Saga RBAC Permission Map (Enforces can() & YMM Read-Only Isolation)
+  // ---------------------------------------------------------------------------
+  private static readonly REST_ROUTE_PERMISSION_MAP: Readonly<Record<string, string>> = {
+    'pms:tape-chart-grid': 'FO_ARRIVAL_READ',
+    'pms:folio-detail': 'FO_ARRIVAL_READ',
+    'pms:night-audit-status': 'FO_ARRIVAL_READ',
+    'pms:look-to-book-quote': 'FO_CHECKIN_EXECUTE',
+    'pms:group-rooming-import': 'FO_CHECKIN_EXECUTE',
+    'pms:tape-chart-move': 'FO_CHECKIN_EXECUTE',
+    'pms:guest-profile-update': 'FO_CHECKIN_EXECUTE',
+    'pms:folio-split-transfer': 'FO_FOLIO_POST',
+    'pms:folio-settle-payment': 'FO_FOLIO_POST',
+    'pms:folio-void-rebate': 'FO_FOLIO_POST',
+    'pms:night-audit-action': 'FO_FOLIO_POST',
+    'hardware:kale-encode-and-tap': 'SEC_GATE_OVERRIDE',
+    'hardware:gmp3-settle-check': 'FO_FOLIO_POST',
+    'hardware:run-elektra-pipeline': 'FO_FOLIO_POST',
+    'outbox:enqueue': 'FO_FOLIO_POST',
+    'outbox:replay-dlq': 'FO_FOLIO_POST',
+    'outbox:dispatch-pending': 'FO_FOLIO_POST',
+    'outbox:dispatch-all': 'FO_FOLIO_POST',
+    'godview:snapshot': 'FO_CHECKIN_EXECUTE',
+    'godview:replay': 'FIN_AUDIT_VERIFY',
+    'godview:action': 'FO_CHECKIN_EXECUTE',
+    'offline:toggle-partition': 'FO_CHECKIN_EXECUTE',
+    'offline:enqueue': 'FO_CHECKIN_EXECUTE',
+    'offline:sync-queue': 'FO_CHECKIN_EXECUTE',
+    'offline:resolve-conflict': 'FO_CHECKIN_EXECUTE',
+    'simulation:seed-narven-resort': 'FO_CHECKIN_EXECUTE',
+    'simulation:run-24h-operational-day': 'FO_CHECKIN_EXECUTE',
+  };
+
+  private resolveRestRoutePermission(
+    namespace: string,
+    subRoute: string,
+    method: string,
+    body?: Record<string, unknown>,
+  ): string {
+    if (namespace === 'pms' && subRoute === 'look-to-book-quote' && body?.['bookNow'] !== true && method === 'GET') {
+      return 'FO_RESERVATION_READ';
+    }
+    const mapped = EdgeHttpRpcGateway.REST_ROUTE_PERMISSION_MAP[`${namespace}:${subRoute}`];
+    if (mapped) return mapped;
+    return method === 'GET' ? 'FIN_AUDIT_VERIFY' : 'FO_FOLIO_POST';
+  }
+
+  // ---------------------------------------------------------------------------
   // PMS Convenience Endpoints (/api/pms/tape-chart-grid, /api/pms/look-to-book-quote, /api/pms/group-rooming-import, /api/pms/tape-chart-move, /api/pms/folio-split-transfer, /api/pms/guest-profile-update)
   // ---------------------------------------------------------------------------
   private async handlePmsConvenienceRoute(
@@ -3874,9 +3921,19 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const targetVkn =
+      typeof body['sellerVknId'] === 'string'
+        ? body['sellerVknId']
+        : typeof body['vknId'] === 'string'
+          ? body['vknId']
+          : undefined;
+    const pmsPermKey = this.resolveRestRoutePermission('pms', pmsRoute, req.method, body);
+    const pmsPermErr = this.checkActorPermissions(actor, targetVkn, pmsPermKey);
+    if (pmsPermErr) return pmsPermErr;
     const queryParams = new URLSearchParams(queryString ?? '');
 
     let tenantId =
@@ -5852,9 +5909,19 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const hwTargetVkn =
+      typeof body['sellerVknId'] === 'string'
+        ? body['sellerVknId']
+        : typeof body['vknId'] === 'string'
+          ? body['vknId']
+          : undefined;
+    const hwPermKey = this.resolveRestRoutePermission('hardware', subRoute, req.method, body);
+    const hwPermErr = this.checkActorPermissions(actor, hwTargetVkn, hwPermKey);
+    if (hwPermErr) return hwPermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -6495,9 +6562,19 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const outboxTargetVkn =
+      typeof body['sellerVknId'] === 'string'
+        ? body['sellerVknId']
+        : typeof body['vknId'] === 'string'
+          ? body['vknId']
+          : undefined;
+    const outboxPermKey = this.resolveRestRoutePermission('outbox', outboxRoute, req.method, body);
+    const outboxPermErr = this.checkActorPermissions(actor, outboxTargetVkn, outboxPermKey);
+    if (outboxPermErr) return outboxPermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -7529,9 +7606,13 @@ export class EdgeHttpRpcGateway {
   ): Promise<HttpRpcGatewayResponse> {
     const actorRes = await this.resolveActorWithPgAsync(req);
     if (actorRes.errorResponse) return actorRes.errorResponse;
+    const actor = actorRes.actor;
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const gvPermKey = this.resolveRestRoutePermission('godview', godviewRoute, req.method, body);
+    const gvPermErr = this.checkActorPermissions(actor, undefined, gvPermKey);
+    if (gvPermErr) return gvPermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -7673,6 +7754,9 @@ export class EdgeHttpRpcGateway {
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const offlinePermKey = this.resolveRestRoutePermission('offline', offlineRoute, req.method, body);
+    const offlinePermErr = this.checkActorPermissions(actor, undefined, offlinePermKey);
+    if (offlinePermErr) return offlinePermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -8745,6 +8829,9 @@ export class EdgeHttpRpcGateway {
 
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const simPermKey = this.resolveRestRoutePermission('simulation', simulationRoute, req.method, body);
+    const simPermErr = this.checkActorPermissions(authRes.actor, undefined, simPermKey);
+    if (simPermErr) return simPermErr;
 
     let tenantId =
       req.headers['x-tenant-id'] ??
@@ -9615,9 +9702,11 @@ export class EdgeHttpRpcGateway {
       (rawInput.sellerVkn as string | undefined) ??
       (rawInput.vkn as string | undefined);
 
+    const workflowPermKey = req.method === 'GET' ? 'FIN_AUDIT_VERIFY' : 'FO_FOLIO_POST';
     const checkErr = this.checkActorPermissions(
       actor,
       targetVkn,
+      workflowPermKey,
     );
     if (checkErr) return checkErr;
 
@@ -10295,6 +10384,7 @@ export class EdgeHttpRpcGateway {
     const checkErr = this.checkActorPermissions(
       actor,
       targetVkn,
+      'FO_FOLIO_POST',
     );
     if (checkErr) return checkErr;
 
@@ -10336,7 +10426,8 @@ export class EdgeHttpRpcGateway {
             tenders,
             totalAmount,
             fiscalItems,
-            simulateFailureAtStep: rawInput.simulateFailureAtStep as any,
+            simulateFailureAtStep:
+              process.env['VITEST'] === 'true' ? (rawInput.simulateFailureAtStep as any) : undefined,
           });
           break;
         }
@@ -10526,9 +10617,11 @@ export class EdgeHttpRpcGateway {
       (typeof body.tenantId === 'string' && body.tenantId.trim().length > 0
         ? body.tenantId.trim()
         : 'default-tenant');
+    const workflowPermKey = req.method === 'GET' ? 'FIN_AUDIT_VERIFY' : 'FO_FOLIO_POST';
     const checkErr = this.checkActorPermissions(
       actor,
       targetVkn,
+      workflowPermKey,
     );
     if (checkErr) return checkErr;
 

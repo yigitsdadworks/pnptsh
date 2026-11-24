@@ -1205,7 +1205,11 @@ let rpcCounter = 0;
 
 export interface AuthorizeProcedureResult {
   readonly allowed: boolean;
-  readonly reason: CanDenyReason | 'ROUTER_NOT_FOUND' | 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT';
+  readonly reason:
+    | CanDenyReason
+    | 'ROUTER_NOT_FOUND'
+    | 'UNREGISTERED_PROCEDURE'
+    | 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT';
   readonly requiresMakerChecker?: boolean | undefined;
   readonly effectivePermissionKey?: string | undefined;
   readonly routerDef?: DomainRouterMetadata | undefined;
@@ -1213,9 +1217,9 @@ export interface AuthorizeProcedureResult {
 }
 
 /**
- * Validates procedure authorization against DOMAIN_ROUTER_REGISTRY and kernel can() engine.
- * Always resolves the canonical procedureDef and enforces its required permission key.
- * If the caller supplies a different permissionKey, rejects the spoofing attempt immediately.
+ * Validates procedure authorization against DOMAIN_ROUTER_REGISTRY, EXTENDED_PROCEDURE_DEFINITIONS,
+ * and kernel can() engine. Fails closed on unregistered procedures and enforces anti-spoofing
+ * against the canonical permission key on 100% of registered procedures.
  */
 export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProcedureResult {
   const routerKey = (request.router === ('frontDeskGrid' as any) ? 'frontDeskCheckIn' : request.router) as CanonicalDomainRouterKey;
@@ -1228,33 +1232,34 @@ export function authorizeProcedure(request: EdgeRpcRequest<any>): AuthorizeProce
   }
 
   const procedureDef = resolveRegisteredProcedureDef(routerKey, request.procedure);
-
-  // When procedureDef has an explicit permissionKey, enforce anti-spoofing
-  if (procedureDef?.permissionKey) {
-    if (request.permissionKey && request.permissionKey !== procedureDef.permissionKey) {
-      return {
-        allowed: false,
-        reason: 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT',
-        effectivePermissionKey: procedureDef.permissionKey,
-        routerDef,
-        procedureDef,
-      };
-    }
+  if (!procedureDef) {
+    return {
+      allowed: false,
+      reason: 'UNREGISTERED_PROCEDURE',
+      routerDef,
+    };
   }
 
-  const effectivePermissionKey =
-    procedureDef?.permissionKey ??
-    request.permissionKey ??
-    procedureDef?.defaultPermissionKey ??
-    routerDef.defaultPermissionKey;
+  const canonicalPermissionKey = procedureDef.permissionKey ?? procedureDef.defaultPermissionKey;
 
-  const canResult = can(request.actor, effectivePermissionKey, request.scopeContext);
+  // Enforce anti-spoofing on 100% of registered procedures (never allow caller permissionKey downgrade)
+  if (request.permissionKey && request.permissionKey !== canonicalPermissionKey) {
+    return {
+      allowed: false,
+      reason: 'DENIED_PERMISSION_KEY_SPOOFING_ATTEMPT',
+      effectivePermissionKey: canonicalPermissionKey,
+      routerDef,
+      procedureDef,
+    };
+  }
+
+  const canResult = can(request.actor, canonicalPermissionKey, request.scopeContext);
 
   return {
     allowed: canResult.allowed,
     reason: canResult.reason,
     requiresMakerChecker: canResult.requiresMakerChecker ?? false,
-    effectivePermissionKey,
+    effectivePermissionKey: canonicalPermissionKey,
     routerDef,
     procedureDef,
   };
