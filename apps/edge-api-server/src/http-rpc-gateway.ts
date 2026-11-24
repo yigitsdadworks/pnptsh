@@ -4336,7 +4336,7 @@ export class EdgeHttpRpcGateway {
             liveStateRevision: synchronizer.liveStateRevision,
           });
           if (this.autoWriteThroughPostgres) {
-            this.scheduleAsyncTenantWriteThrough(
+            await this.flushTenantStateToPostgresAsync(
               effectiveTenantId,
               '9990001111',
               'pms.lookToBookQuote',
@@ -4809,7 +4809,7 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('GROUP_ROOMING_IMPORTED', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             '9990001111',
             'pms.groupRoomingImport',
@@ -5374,7 +5374,7 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('PMS_GUEST_PROFILE_UPDATED', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             '9990001111',
             'pms.guestProfileUpdate',
@@ -5595,7 +5595,7 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('NIGHT_AUDIT_UPDATED', ssePayload);
         if (this.autoWriteThroughPostgres) {
-          this.scheduleAsyncTenantWriteThrough(
+          await this.flushTenantStateToPostgresAsync(
             effectiveTenantId,
             '9990001111',
             'pms.nightAuditAction',

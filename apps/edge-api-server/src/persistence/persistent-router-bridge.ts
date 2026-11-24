@@ -1314,8 +1314,9 @@ export class DurableHospitalitySagaOrchestrator {
       try {
         const resortDb = getStatefulResortDatabase(input.tenantId);
         const routerState = getTenantLiveRouterState(input.tenantId);
+        const ettnOutboxUid = randomUUID();
         resortDb.outboxEvents.push({
-          eventId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          eventId: `outbox_ettn_${ettnOutboxUid}`,
           channel: 'LOGO_REST_GL',
           referenceId: docNumber,
           status: 'QUEUED',
@@ -1323,7 +1324,7 @@ export class DurableHospitalitySagaOrchestrator {
           createdAt: new Date().toISOString(),
         });
         routerState.liveOutboxItems.push({
-          outboxId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          outboxId: `outbox_ettn_${ettnOutboxUid}`,
           channel: 'LOGO_REST',
           status: 'QUEUED',
           payloadSummary: `ETTN:${ettn}|Doc:${docNumber}`,
@@ -1408,8 +1409,9 @@ export class DurableHospitalitySagaOrchestrator {
     try {
       const resortDb = getStatefulResortDatabase(input.tenantId);
       const routerState = getTenantLiveRouterState(input.tenantId);
+      const ettnSyncUid = randomUUID();
       resortDb.outboxEvents.push({
-        eventId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+        eventId: `outbox_ettn_${ettnSyncUid}`,
         channel: 'LOGO_REST_GL',
         referenceId: docNumber,
         status: 'QUEUED',
@@ -1417,7 +1419,7 @@ export class DurableHospitalitySagaOrchestrator {
         createdAt: new Date().toISOString(),
       });
       routerState.liveOutboxItems.push({
-        outboxId: `outbox_ettn_${Date.now()}_${randomUUID().slice(0, 6)}`,
+        outboxId: `outbox_ettn_${ettnSyncUid}`,
         channel: 'LOGO_REST',
         status: 'QUEUED',
         payloadSummary: `ETTN:${ettn}|Doc:${docNumber}`,
@@ -2228,8 +2230,9 @@ function getSagaPgDriver(): PostgresPoolSqlDriver | null {
 
 export const sagaPosOrderToKdsAndFefoStock = async (input: PosOrderKdsFefoSagaInput) => {
   const executedAtIso = new Date().toISOString();
-  const kdsTicketId = `KDS-${input.checkId}-${Date.now().toString(36).toUpperCase()}`;
-  const sagaId = `saga_pos_kds_${randomUUID().slice(0, 8)}`;
+  const kdsUuid = randomUUID();
+  const kdsTicketId = `KDS-${input.checkId}-${kdsUuid.slice(0, 8).toUpperCase()}`;
+  const sagaId = `saga_pos_kds_${kdsUuid.slice(0, 8)}`;
   const stateStore = globalDurableHospitalitySagaOrchestrator;
   void stateStore;
 
@@ -2257,7 +2260,7 @@ export const sagaPosOrderToKdsAndFefoStock = async (input: PosOrderKdsFefoSagaIn
   }
 
   resortDb.outboxEvents.push({
-    eventId: persistedOutboxId ?? `outbox_pos_kds_${Date.now()}_${randomUUID().slice(0, 6)}`,
+    eventId: persistedOutboxId ?? `outbox_pos_kds_${kdsUuid}`,
     channel: 'LOGO_REST_GL',
     referenceId: input.checkId,
     status: 'QUEUED',
@@ -2265,7 +2268,7 @@ export const sagaPosOrderToKdsAndFefoStock = async (input: PosOrderKdsFefoSagaIn
     createdAt: executedAtIso,
   });
   routerState.liveOutboxItems.push({
-    outboxId: persistedOutboxId ?? `outbox_pos_kds_${Date.now()}_${randomUUID().slice(0, 6)}`,
+    outboxId: persistedOutboxId ?? `outbox_pos_kds_${kdsUuid}`,
     channel: 'KDS_FEFO_SAGA',
     status: 'QUEUED',
     payloadSummary: `KDS:${kdsTicketId}|Table:${input.tableCode}`,

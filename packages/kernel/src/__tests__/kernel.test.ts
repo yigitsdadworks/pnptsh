@@ -307,7 +307,7 @@ describe('5. 157-Role ABAC Bitmask & Policy Engine can() Evaluator', () => {
   it('contains exactly 157 staff positions across 19 internal departments', () => {
     expect(ROLE_CATALOGUE).toHaveLength(157);
     expect(AI_COPILOT_TOOL_KEYS).toHaveLength(58);
-    expect(ACTION_REGISTRY.size).toBe(58);
+    expect(ACTION_REGISTRY.size).toBe(62);
   });
 
   it('evaluates 192-bit role bitmask correctly across word boundaries', () => {

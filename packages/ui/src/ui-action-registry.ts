@@ -194,6 +194,10 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'dept-action-thermal-flush': { router: 'cmmsEngineeringThermal', procedure: 'triggerThermalLegionellaShock', actionType: 'MUTATION' },
   'dept-action-anpr-gate-open': { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage', actionType: 'MUTATION' },
   'dept-action-submit-enabiz-uss': { router: 'medicalAndHealthTourism', procedure: 'logMedicalTreatmentSession', actionType: 'MUTATION' },
+  'upsert-cancellation-policy': { router: 'rmsRateGrid', procedure: 'upsertCancellationPolicy', actionType: 'MUTATION' },
+  'log-loan-item-custody': { router: 'hkEffortCredit', procedure: 'logLoanItemCustody', actionType: 'MUTATION' },
+  'record-legionella-log': { router: 'cmmsAndLegionella', procedure: 'recordLegionellaLog', actionType: 'MUTATION' },
+  'assign-safe-deposit-box': { router: 'securityGateAnprMuster', procedure: 'assignSafeDepositBox', actionType: 'MUTATION' },
   'submit-rpc-action': { router: 'godViewAndFrontierPlane', procedure: 'triggerLayer2NightlySweep', actionType: 'MUTATION' },
 };
 

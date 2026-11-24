@@ -2178,6 +2178,38 @@ export const ACTION_REGISTRY = new Map<string, ActionDefinition>([
     allowedRoleBitmask: createRoleBitmask([0, 1, 2, 8]),
     requiresMakerChecker: true,
   }],
+  ['RMS_CANCELLATION_POLICY_UPSERT', {
+    actionKey: 'RMS_CANCELLATION_POLICY_UPSERT',
+    name: 'rms_upsert_cancellation_policy',
+    description: 'Upsert RMS rate-plan cancellation policy tier in canonical PostgreSQL',
+    mode: 'EXECUTE',
+    departmentNo: 2,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 2, 3])),
+  }],
+  ['HK_LOAN_ITEM_CUSTODY_LOG', {
+    actionKey: 'HK_LOAN_ITEM_CUSTODY_LOG',
+    name: 'hk_log_loan_item_custody',
+    description: 'Log guest loan-item custody issue or return in housekeeping',
+    mode: 'EXECUTE',
+    departmentNo: 6,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 6])),
+  }],
+  ['CMMS_LEGIONELLA_LOG_RECORD', {
+    actionKey: 'CMMS_LEGIONELLA_LOG_RECORD',
+    name: 'cmms_record_legionella_log',
+    description: 'Record Ministry of Health thermal loop Legionella temperature & energy log',
+    mode: 'EXECUTE',
+    departmentNo: 7,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 7, 11])),
+  }],
+  ['SEC_SAFE_DEPOSIT_BOX_ASSIGN', {
+    actionKey: 'SEC_SAFE_DEPOSIT_BOX_ASSIGN',
+    name: 'sec_assign_safe_deposit_box',
+    description: 'Assign dual-custody hotel safe deposit box to active guest stay',
+    mode: 'EXECUTE',
+    departmentNo: 19,
+    allowedRoleBitmask: createRoleBitmask(rolesForDepts([1, 4, 19])),
+  }],
 ]);
 
 // Ensure all PROPOSAL actions carry isProposalAction: true
