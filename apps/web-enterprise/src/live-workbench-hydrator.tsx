@@ -667,17 +667,18 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
 
     // Dept 16: Operational Finance, City Ledger (AR), Kur Farkı & Cashier
     case 'FIN-01':
-    case 'FIN-03':
-    case 'FIN-13':
     case 'FIN-15':
-    case 'FIN-16':
     case 'FIN-17':
       return { router: 'folioBilling', queryProc: 'getActiveFolios', mutationProc: 'postFolioCharge' };
+    case 'FIN-03':
+      return { router: 'kurFarkiSettlement', queryProc: 'calculateKurFarkiDrift', mutationProc: 'exportTaxReturnToLogo' };
     case 'FIN-04':
     case 'FIN-05':
     case 'FIN-06':
     case 'FIN-12':
     case 'FIN-12A':
+    case 'FIN-13':
+    case 'FIN-16':
       return { router: 'cityLedgerAr', queryProc: 'getCityLedgerBalances', mutationProc: 'generateBatchAgencyInvoice' };
     case 'FIN-07':
     case 'FIN-07-KF':
