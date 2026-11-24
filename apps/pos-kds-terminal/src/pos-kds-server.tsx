@@ -1430,7 +1430,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   posCheckUuid,
                   resolvedPluId,
                   Math.max(1, it.seatNumber ?? 1),
-                  Number(it.quantity || 1).toFixed(3),
+                  new Decimal(it.quantity || 1).toFixed(3),
                   unitPriceDec,
                   grossDec,
                   JSON.stringify({
@@ -2099,12 +2099,12 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   dep.skuCode.slice(0, 32),
                   dep.itemName,
                   dep.unit.slice(0, 12) || 'KG',
-                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                  new Decimal(dep.movingWeightedAverageCostTry || '10').toFixed(4),
                 ],
               );
               const resolvedSkuId = skuRes.rows[0]?.sku_id ?? baseline.skuUuid;
               const lotUuid = toDeterministicUuid(`wms_lot:${baseline.tenantUuid}`, dep.lotId);
-              const updatedLotQty = Number(lotQuantityUpdates.get(dep.lotId) ?? '50.000').toFixed(4);
+              const updatedLotQty = new Decimal(lotQuantityUpdates.get(dep.lotId) ?? '50.000').toFixed(4);
               await client.query(
                 `INSERT INTO public.wms_depot_physical_lot (
                    lot_id, tenant_id, seller_vkn_id, depot_id, sku_id, lot_allergen_mask,
@@ -2119,10 +2119,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   baseline.depotUuid,
                   resolvedSkuId,
                   updatedLotQty,
-                  Number(dep.movingWeightedAverageCostTry || '10').toFixed(4),
+                  new Decimal(dep.movingWeightedAverageCostTry || '10').toFixed(4),
                 ],
               );
-              const negQty = `-${Math.abs(Number(dep.depletedQty || '0')).toFixed(4)}`;
+              const negQty = new Decimal(dep.depletedQty || '0').abs().negated().toFixed(4);
               await client.query(
                 `INSERT INTO public.wms_stock_movement_ledger (
                    movement_id, tenant_id, seller_vkn_id, lot_id, sku_id, movement_type,

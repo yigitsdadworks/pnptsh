@@ -646,15 +646,30 @@ export class LiveReportSqlHydrator {
           total_minutes: number;
           service_rev_try: string;
           avg_turnaround_mins: number;
+          therapist_commission_rate: string;
         }>(
           `SELECT COALESCE(c.cabin_code, b.cabin_id::text, 'CABIN-DEFAULT') AS resource_code,
                   COUNT(*)::int AS sessions_cnt,
                   COALESCE(SUM(COALESCE(b.service_duration_minutes, s.duration_minutes, 60)), 0)::int AS total_minutes,
                   COALESCE(SUM(COALESCE(s.sale_price_try, 0)), 0)::numeric(18,2)::text AS service_rev_try,
-                  COALESCE(ROUND(AVG(COALESCE(s.turnaround_buffer_mins, 0))), 0)::int AS avg_turnaround_mins
+                  COALESCE(ROUND(AVG(COALESCE(s.turnaround_buffer_mins, 0))), 0)::int AS avg_turnaround_mins,
+                  COALESCE(
+                    AVG(
+                      LEAST(
+                        0.25,
+                        GREATEST(
+                          0.05,
+                          COALESCE(b.fatigue_points_score, s.fatigue_points_score, 1.0) /
+                          NULLIF(COALESCE(tr.daily_fatigue_cap_pts, 10.0), 0)
+                        )
+                      )
+                    ),
+                    0.10
+                  )::numeric(6,4)::text AS therapist_commission_rate
              FROM public.spa_appointment_booking b
              LEFT JOIN public.spa_cabin_resource c ON c.cabin_id = b.cabin_id AND c.tenant_id = b.tenant_id
              LEFT JOIN public.spa_service_menu_item s ON s.service_id = b.service_id AND s.tenant_id = b.tenant_id
+             LEFT JOIN public.spa_therapist_roster tr ON tr.therapist_user_id = b.therapist_user_id AND tr.tenant_id = b.tenant_id
             WHERE b.tenant_id = $1::uuid
             GROUP BY COALESCE(c.cabin_code, b.cabin_id::text, 'CABIN-DEFAULT')
             LIMIT 50`,
@@ -1091,9 +1106,7 @@ export class LiveReportSqlHydrator {
             .dividedBy(shiftWindowMinutes)
             .times(100)
             .toFixed(2);
-          const commissionRate = new Decimal(
-            process.env['PANOPTESH_SPA_COMMISSION_RATE']?.trim() || '0.10',
-          );
+          const commissionRate = new Decimal(r.therapist_commission_rate || '0.10');
           return {
             resourceCode: r.resource_code,
             resourceName: `Thermal Suite ${r.resource_code}`,
