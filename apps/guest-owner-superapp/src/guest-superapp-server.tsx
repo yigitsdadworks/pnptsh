@@ -41,9 +41,7 @@ import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
-  ensureSisterAppSnapshotTableAsync,
-  saveSisterAppStateSnapshotTx,
-  loadSisterAppStateSnapshotAsync,
+  loadSuperAppCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
   isPgConnectivityError,
   type DatabaseQueryClient,
@@ -1318,9 +1316,10 @@ export function createGuestOwnerSuperAppServer(
   const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
     ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
     : undefined;
-  const pgWriteThrough =
+  const _pgWriteThrough =
     options?.pgAdapter ??
     (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
+  void _pgWriteThrough;
 
   const hydratedTenants = new Set<string>();
   const hydratePromises = new Map<string, Promise<void>>();
@@ -1331,54 +1330,25 @@ export function createGuestOwnerSuperAppServer(
     if (!p) {
       p = (async () => {
         const store = getLiveGuestOwnerSuperAppStore(activeTenantId);
-        const sisterSnap = await loadSisterAppStateSnapshotAsync<Partial<LiveGuestOwnerSuperAppStore>>(
-          pgDriver,
-          activeTenantId,
-          'guest-superapp',
-        );
-        if (sisterSnap && sisterSnap.state && sisterSnap.revision > store.revision) {
-          if (Array.isArray(sisterSnap.state.mobileCheckIns)) {
-            store.mobileCheckIns = sisterSnap.state.mobileCheckIns;
+        const canonical = await loadSuperAppCanonicalStateAsync(pgDriver, activeTenantId);
+        for (const ci of canonical.checkIns) {
+          if (!store.mobileCheckIns.some((m) => m.reservationId === ci.reservationId)) {
+            store.mobileCheckIns.push({
+              reservationId: ci.reservationId,
+              guestName: 'Registered Guest',
+              tcknMasked: '***********',
+              unitNumber: ci.unitNumber,
+              status: 'PENDING_FRONT_DESK_ENCODER',
+              bleKeyTokenId: null,
+              kbsDispatched: ci.kbsArrivalStatus === 'SENT_CONFIRMED',
+              timestampIso: new Date().toISOString(),
+            } as unknown as (typeof store.mobileCheckIns)[number]);
           }
-          if (Array.isArray(sisterSnap.state.ownerTapuDeeds)) {
-            store.ownerTapuDeeds = sisterSnap.state.ownerTapuDeeds;
-          }
-          if (Array.isArray(sisterSnap.state.aidatMahsupStatements)) {
-            store.aidatMahsupStatements = sisterSnap.state.aidatMahsupStatements;
-          }
-          if (Array.isArray(sisterSnap.state.assemblyBallots)) {
-            store.assemblyBallots = sisterSnap.state.assemblyBallots;
-          }
-          if (Array.isArray(sisterSnap.state.bathBookings)) {
-            store.bathBookings = sisterSnap.state.bathBookings;
-          }
-          if (Array.isArray(sisterSnap.state.outboxEvents)) {
-            store.outboxEvents = sisterSnap.state.outboxEvents;
-          }
-          if (typeof sisterSnap.state.folioBalanceTry === 'string') {
-            store.folioBalanceTry = sisterSnap.state.folioBalanceTry;
-          }
-          if (Array.isArray(sisterSnap.state.folioItems)) {
-            store.folioItems = sisterSnap.state.folioItems;
-          }
-          if (
-            sisterSnap.state.reservationStatus === 'CHECKED_IN_BLE_ISSUED' ||
-            sisterSnap.state.reservationStatus === 'CHECKED_OUT_EXPRESS'
-          ) {
-            store.reservationStatus = sisterSnap.state.reservationStatus;
-          }
-          store.revision = sisterSnap.revision;
-        } else if (pgWriteThrough) {
-          const gwSnap = await pgWriteThrough
-            .loadTenantSnapshotFromPostgresAsync(activeTenantId)
-            .catch((err) => {
-              if (isPgConnectivityError(err)) throw err;
-              return null;
-            });
-          if (gwSnap && gwSnap.revision > store.revision && Array.isArray(gwSnap.spaAppointments) && gwSnap.spaAppointments.length > 0 && store.bathBookings.length === 0) {
-            // Hydrate spa bath bookings if portal persisted them without overwriting SuperApp fields
-            store.revision = Math.max(store.revision, 0);
-          }
+        }
+        const netCharges = Number(canonical.netLedgerChargesTry);
+        if (Number.isFinite(netCharges) && netCharges > 0) {
+          const baseBal = Number(store.folioBalanceTry) || 0;
+          store.folioBalanceTry = (baseBal + netCharges).toFixed(2);
         }
         hydratedTenants.add(activeTenantId);
       })().finally(() => {
@@ -1387,23 +1357,6 @@ export function createGuestOwnerSuperAppServer(
       hydratePromises.set(activeTenantId, p);
     }
     await p;
-  }
-
-  function snapshotSuperAppForPg(store: LiveGuestOwnerSuperAppStore): Record<string, unknown> {
-    return {
-      tenantId: store.tenantId,
-      revision: store.revision,
-      mobileCheckIns: store.mobileCheckIns,
-      ownerTapuDeeds: store.ownerTapuDeeds,
-      aidatMahsupStatements: store.aidatMahsupStatements,
-      assemblyBallots: store.assemblyBallots,
-      bathBookings: store.bathBookings,
-      outboxEvents: store.outboxEvents ?? [],
-      folioBalanceTry: store.folioBalanceTry,
-      folioItems: store.folioItems,
-      reservationStatus: store.reservationStatus,
-      maxConcurrentHeaderRefills: store.maxConcurrentHeaderRefills,
-    };
   }
 
   async function emitCrossAppBridgeEvent(
@@ -1925,7 +1878,6 @@ export function createGuestOwnerSuperAppServer(
         };
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -1979,9 +1931,10 @@ export function createGuestOwnerSuperAppServer(
               await client.query(
                 `UPDATE public.reservation_master
                  SET assigned_unit_id = $1::uuid,
+                     pnr_code = $3,
                      reservation_status = 'CHECKED_IN'
                  WHERE reservation_id = $2::uuid`,
-                [resolvedUnitUuid, resolvedResUuid],
+                [resolvedUnitUuid, resolvedResUuid, pnrCode],
               );
             } else {
               const resRow = await client.query<{ reservation_id: string }>(
@@ -1993,6 +1946,7 @@ export function createGuestOwnerSuperAppServer(
                    'DIRECT', $7::date, ($7::date + INTERVAL '3 days')::date, 'CHECKED_IN'
                  )
                  ON CONFLICT (reservation_id) DO UPDATE SET
+                   pnr_code = EXCLUDED.pnr_code,
                    assigned_unit_id = EXCLUDED.assigned_unit_id,
                    reservation_status = 'CHECKED_IN'
                  RETURNING reservation_id::text`,
@@ -2006,13 +1960,14 @@ export function createGuestOwnerSuperAppServer(
               `INSERT INTO public.reservation_stay_occupant (
                  stay_id, tenant_id, seller_vkn_id, unit_id, arrival_date, departure_date,
                  reservation_id, profile_id, sharer_arrival_date, sharer_departure_date,
-                 completed_months_at_ref, target_folio_window_id, kbs_arrival_status, occupant_status, business_date
+                 completed_months_at_ref, target_folio_window_id, reg_card_signature_uri, kbs_arrival_status, occupant_status, business_date
                ) VALUES (
                  $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, ($5::date + INTERVAL '3 days')::date,
                  $6::uuid, $7::uuid, $5::date, ($5::date + INTERVAL '3 days')::date,
-                 360, $8::uuid, 'SENT_CONFIRMED', 'IN_HOUSE', $5::date
+                 360, $8::uuid, $9, 'SENT_CONFIRMED', 'IN_HOUSE', $5::date
                )
                ON CONFLICT (stay_id) DO UPDATE SET
+                 reg_card_signature_uri = EXCLUDED.reg_card_signature_uri,
                  kbs_arrival_status = 'SENT_CONFIRMED',
                  occupant_status = 'IN_HOUSE'`,
               [
@@ -2024,6 +1979,7 @@ export function createGuestOwnerSuperAppServer(
                 resolvedResUuid,
                 profileUuid,
                 baseline.folioWindowUuid,
+                reservationId,
               ],
             );
 
@@ -2054,12 +2010,6 @@ export function createGuestOwnerSuperAppServer(
             );
 
             applyCheckInMemory();
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           applyCheckInMemory();
@@ -2191,7 +2141,6 @@ export function createGuestOwnerSuperAppServer(
         };
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -2233,12 +2182,6 @@ export function createGuestOwnerSuperAppServer(
             );
 
             applyRciMemory();
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           applyRciMemory();
@@ -2364,7 +2307,6 @@ export function createGuestOwnerSuperAppServer(
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -2427,12 +2369,6 @@ export function createGuestOwnerSuperAppServer(
 
             store.aidatMahsupStatements.push(statement);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           store.aidatMahsupStatements.push(statement);
@@ -2598,7 +2534,6 @@ export function createGuestOwnerSuperAppServer(
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -2652,12 +2587,6 @@ export function createGuestOwnerSuperAppServer(
 
             store.assemblyBallots = nextBallots;
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           store.assemblyBallots = nextBallots;
@@ -2839,7 +2768,6 @@ export function createGuestOwnerSuperAppServer(
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -2854,12 +2782,6 @@ export function createGuestOwnerSuperAppServer(
             store.folioItems.push(folioLineItem);
             store.bathBookings.push(bookingRecord);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           store.folioBalanceTry = nextFolioBalanceTry;
@@ -3096,7 +3018,6 @@ export function createGuestOwnerSuperAppServer(
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -3111,12 +3032,6 @@ export function createGuestOwnerSuperAppServer(
             store.folioItems.push(folioLineItem);
             store.bathBookings.push(bookingRecord);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           store.folioBalanceTry = nextFolioBalanceTry;
@@ -3420,7 +3335,6 @@ export function createGuestOwnerSuperAppServer(
         };
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, SUPERAPP_BUSINESS_DATE);
@@ -3488,12 +3402,6 @@ export function createGuestOwnerSuperAppServer(
             );
 
             applyCheckoutMemory();
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'guest-superapp',
-              revision: store.revision,
-              state: snapshotSuperAppForPg(store),
-            });
           });
         } else {
           applyCheckoutMemory();

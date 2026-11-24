@@ -622,24 +622,115 @@ export class LivePostgresWriteThroughAdapter {
           );
         }
 
+        // 5b2. Canonical public.reservation_stay_occupant (stays)
+        for (const rawStay of envelope.stays ?? []) {
+          const st = (rawStay ?? {}) as Record<string, unknown>;
+          const stayCode = strField(st, 'stayId', 'id') ?? crypto.randomUUID();
+          const stayUuid = toDeterministicUuid('stay', `${safeTenantId}:${stayCode}`);
+          const resCode = strField(st, 'reservationId') ?? 'DEFAULT_RES';
+          const resUuid = toDeterministicUuid('reservation', `${safeTenantId}:${resCode}`);
+          const unitCode = strField(st, 'unitId', 'roomNumber') ?? '101';
+          const unitUuid = toDeterministicUuid('unit', `${safeTenantId}:${unitCode}`);
+          const arrivalDate = strField(st, 'arrivalDate', 'checkInDate') ?? businessDate;
+          const rawDeparture = strField(st, 'departureDate', 'checkOutDate');
+          const departureDate =
+            rawDeparture && rawDeparture > arrivalDate
+              ? rawDeparture
+              : new Date(Date.parse(`${arrivalDate}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
+          const occupantStatus = (strField(st, 'occupantStatus', 'status') ?? 'IN_HOUSE').slice(0, 24);
+          const kbsStatus = (strField(st, 'kbsArrivalStatus', 'kbsStatus') ?? 'PENDING').slice(0, 24);
+          const months = Math.max(0, Number(st['completedMonthsAtRef'] ?? 360) || 360);
+          const firstFolio = ((envelope.folios ?? [])[0] ?? {}) as Record<string, unknown>;
+          const fwCode =
+            strField(st, 'targetFolioWindowId', 'folioId') ??
+            strField(firstFolio, 'folioId', 'folioWindowId', 'id') ??
+            'W1';
+          const fwUuid = toDeterministicUuid('folio_window', `${safeTenantId}:${fwCode}`);
+
+          await client.query(
+            `INSERT INTO public.folio_window (
+               folio_window_id, tenant_id, seller_vkn_id, window_number, window_purpose, window_status
+             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 1, 'W1_ACCOMMODATION', 'OPEN')
+             ON CONFLICT (folio_window_id) DO NOTHING`,
+            [fwUuid, tenantUuid, vknUuid],
+          );
+          await client.query(
+            `INSERT INTO public.physical_unit (
+               unit_id, tenant_id, seller_vkn_id, unit_number, block_id, floor_number,
+               hk_section_code, category_id, kale_lock_is_online,
+               fo_occupancy_status, hk_condition_status, connecting_door_bolted,
+               is_wheelchair_accessible, wan_partition_lease_owner
+             ) VALUES (
+               $1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, 1,
+               'SEC-1', $6::uuid, true,
+               'OCCUPIED', 'INSPECTED', false, false, 'EDGE_PRIMARY'
+             )
+             ON CONFLICT (unit_id) DO NOTHING`,
+            [unitUuid, tenantUuid, vknUuid, unitCode.slice(0, 16), blockId, categoryId],
+          );
+          await client.query(
+            `INSERT INTO public.reservation_master (
+               reservation_id, tenant_id, pnr_code, primary_profile_id, booked_category_id,
+               assigned_unit_id, channel_source_code, arrival_date, departure_date, reservation_status
+             ) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid, 'DIRECT', $7::date, $8::date, 'CHECKED_IN')
+             ON CONFLICT (reservation_id) DO NOTHING`,
+            [resUuid, tenantUuid, resCode.slice(0, 24), defaultProfileId, categoryId, unitUuid, arrivalDate, departureDate],
+          );
+          await client.query(
+            `INSERT INTO public.reservation_stay_occupant (
+               stay_id, id, tenant_id, seller_vkn_id, unit_id, reservation_id, profile_id,
+               arrival_date, departure_date, sharer_arrival_date, sharer_departure_date,
+               completed_months_at_ref, age_discrepancy_flagged, target_folio_window_id,
+               kbs_arrival_status, kbs_departure_status, occupant_status, business_date
+             ) VALUES (
+               $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
+               $7::date, $8::date, $7::date, $8::date,
+               $9::smallint, false, $10::uuid,
+               $11, 'PENDING', $12, $13::date
+             )
+             ON CONFLICT (stay_id) DO UPDATE SET
+               occupant_status = EXCLUDED.occupant_status,
+               kbs_arrival_status = EXCLUDED.kbs_arrival_status`,
+            [
+              stayUuid,
+              tenantUuid,
+              vknUuid,
+              unitUuid,
+              resUuid,
+              defaultProfileId,
+              arrivalDate,
+              departureDate,
+              months,
+              fwUuid,
+              kbsStatus,
+              occupantStatus,
+              businessDate,
+            ],
+          );
+        }
+
         // 5d. Canonical public.pos_kds_ticket_state (with FK parent pos_menu_plu_item + pos_check_header + pos_check_line)
         if ((envelope.kdsTickets ?? []).length > 0) {
-          const defaultPluUuid = toDeterministicUuid('pos_plu', `${safeTenantId}:KDS_DEFAULT`);
-          await client.query(
-            `INSERT INTO public.pos_menu_plu_item (
-               plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try
-             ) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLU-KDS-01', 'Kitchen Ticket Item', 'HOT_LINE', 100.00)
-             ON CONFLICT (plu_id) DO NOTHING`,
-            [defaultPluUuid, tenantUuid, defaultPcUuid],
-          );
           for (const rawKds of envelope.kdsTickets ?? []) {
             const kds = (rawKds ?? {}) as Record<string, unknown>;
             const kdsCode = strField(kds, 'checkLineId', 'ticketId', 'id') ?? crypto.randomUUID();
             const kdsUuid = toDeterministicUuid('kds_ticket', `${safeTenantId}:${kdsCode}`);
-            const parentChkCode = strField(kds, 'checkId', 'posCheckId') ?? 'KDS_PARENT_CHK';
+            const parentChkCode = strField(kds, 'checkId', 'posCheckId') ?? kdsCode;
             const parentChkUuid = toDeterministicUuid('pos_check', `${safeTenantId}:${parentChkCode}`);
+            const pluCode = (strField(kds, 'pluCode', 'itemCode') ?? `PLU-${kdsCode.slice(-8).toUpperCase()}`).slice(0, 24);
+            const itemName = (strField(kds, 'itemName', 'itemNameTr') ?? `Kitchen Ticket ${kdsCode}`).slice(0, 80);
+            const unitPriceNum = Number(kds['unitPriceTry'] ?? kds['priceTry'] ?? kds['totalTry'] ?? 0);
+            const unitPriceStr = Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum.toFixed(2) : '0.00';
+            const pluUuid = toDeterministicUuid('pos_plu', `${safeTenantId}:${pluCode}`);
             const station = (strField(kds, 'kdsStationCode', 'station') ?? 'HOT_LINE').slice(0, 24);
             const status = (strField(kds, 'kdsStatus', 'status') ?? 'FIRED').slice(0, 24);
+            await client.query(
+              `INSERT INTO public.pos_menu_plu_item (
+                 plu_id, tenant_id, profit_center_id, plu_code, item_name_tr, kds_station_code, sale_price_try
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::numeric(18,2))
+               ON CONFLICT (plu_id) DO NOTHING`,
+              [pluUuid, tenantUuid, defaultPcUuid, pluCode, itemName, station, unitPriceStr],
+            );
             await client.query(
               `INSERT INTO public.pos_check_header (
                  pos_check_id, check_id, tenant_id, profit_center_id, seller_vkn_id, waiter_user_id,
@@ -651,9 +742,9 @@ export class LivePostgresWriteThroughAdapter {
             await client.query(
               `INSERT INTO public.pos_check_line (
                  check_line_id, tenant_id, seller_vkn_id, pos_check_id, plu_id, quantity, unit_price_try, net_payable_try
-               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, 100.00, 100.00)
+               ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, $6::numeric(18,2), $6::numeric(18,2))
                ON CONFLICT (check_line_id) DO NOTHING`,
-              [kdsUuid, tenantUuid, vknUuid, parentChkUuid, defaultPluUuid],
+              [kdsUuid, tenantUuid, vknUuid, parentChkUuid, pluUuid, unitPriceStr],
             );
             await client.query(
               `INSERT INTO public.pos_kds_ticket_state (
@@ -705,18 +796,34 @@ export class LivePostgresWriteThroughAdapter {
           );
         }
 
-        // 5f. Canonical public.night_audit_run_log
+        // 5f. Canonical public.night_audit_run_log (populated with live folio ledger aggregates when not explicitly supplied)
         for (const rawNa of envelope.nightAuditRuns ?? []) {
           const na = (rawNa ?? {}) as Record<string, unknown>;
           const naDate = strField(na, 'businessDateClosed', 'businessDate') ?? businessDate;
           const naUuid = toDeterministicUuid('night_audit', `${safeTenantId}:${naDate}`);
+          const ledgerAgg = await client.query<{ guest_bal: string; city_bal: string; dep_bal: string }>(
+            `SELECT COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)::numeric(18,2)::text AS guest_bal,
+                    COALESCE(SUM(gross_amount_try) FILTER (WHERE transaction_group = 'CITY_LEDGER'), 0)::numeric(18,2)::text AS city_bal,
+                    COALESCE(SUM(gross_amount_try) FILTER (WHERE transaction_group = 'DEPOSIT'), 0)::numeric(18,2)::text AS dep_bal
+               FROM public.folio_ledger_entry
+              WHERE tenant_id = $1::uuid AND business_date = $2::date`,
+            [tenantUuid, naDate],
+          );
+          const guestBal = strField(na, 'guestLedgerBalance', 'guestLedgerClosingTry') ?? ledgerAgg.rows[0]?.guest_bal ?? '0.00';
+          const cityBal = strField(na, 'cityLedgerBalance', 'cityLedgerClosingTry') ?? ledgerAgg.rows[0]?.city_bal ?? '0.00';
+          const depBal = strField(na, 'depositLedgerBalance', 'depositLedgerClosingTry') ?? ledgerAgg.rows[0]?.dep_bal ?? '0.00';
+          const logoPushed = Boolean(na['logoMahsupPushed'] ?? na['status'] === 'COMPLETED');
           await client.query(
             `INSERT INTO public.night_audit_run_log (
                audit_run_id, tenant_id, business_date_closed, cutoff_partition_ts,
                guest_ledger_balance, city_ledger_balance, deposit_ledger_balance, logo_mahsup_pushed
-             ) VALUES ($1::uuid, $2::uuid, $3::date, NOW(), 0.00, 0.00, 0.00, false)
-             ON CONFLICT (tenant_id, business_date_closed) DO NOTHING`,
-            [naUuid, tenantUuid, naDate],
+             ) VALUES ($1::uuid, $2::uuid, $3::date, NOW(), $4::numeric(18,2), $5::numeric(18,2), $6::numeric(18,2), $7::boolean)
+             ON CONFLICT (tenant_id, business_date_closed) DO UPDATE SET
+               guest_ledger_balance = EXCLUDED.guest_ledger_balance,
+               city_ledger_balance = EXCLUDED.city_ledger_balance,
+               deposit_ledger_balance = EXCLUDED.deposit_ledger_balance,
+               logo_mahsup_pushed = EXCLUDED.logo_mahsup_pushed`,
+            [naUuid, tenantUuid, naDate, guestBal, cityBal, depBal, logoPushed],
           );
         }
 

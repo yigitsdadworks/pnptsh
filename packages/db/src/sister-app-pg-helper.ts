@@ -448,62 +448,193 @@ export async function recordAuditTrailEventTx(
   return eventUuid;
 }
 
-export async function ensureSisterAppSnapshotTableAsync(driver: SqlQueryDriver): Promise<void> {
-  await driver.query(`
-    CREATE SCHEMA IF NOT EXISTS panoptesh_runtime;
-    CREATE TABLE IF NOT EXISTS panoptesh_runtime.mutation_journal (
-      journal_id text PRIMARY KEY,
-      tenant_id text NOT NULL,
-      vkn_id text NOT NULL,
-      revision integer NOT NULL DEFAULT 1,
-      procedure_path text NOT NULL,
-      payload_summary_json jsonb NOT NULL DEFAULT '{}'::jsonb,
-      recorded_at timestamptz NOT NULL DEFAULT now()
-    );
-  `);
+export interface CanonicalPosCheckHydratedRow {
+  readonly posCheckId: string;
+  readonly checkId: string;
+  readonly tableCode: string;
+  readonly settlementTender: string;
+  readonly totalTry: string;
+  readonly guestCoverCount: number;
 }
 
-export async function saveSisterAppStateSnapshotTx(
-  client: DatabaseQueryClient,
-  params: {
-    readonly tenantId: string;
-    readonly appId: 'pos-kds' | 'staff-pwa' | 'guest-superapp';
-    readonly revision: number;
-    readonly state: unknown;
-  },
-): Promise<void> {
-  const safeTenant = params.tenantId.trim() || 'default-tenant';
-  const journalId = `SISTER-CKPT-${params.appId}-${safeTenant}`;
-  await client.query(
-    `INSERT INTO panoptesh_runtime.mutation_journal (
-       journal_id, tenant_id, vkn_id, revision, procedure_path, payload_summary_json, recorded_at
-     ) VALUES ($1, $2, 'SISTER_APP', $3, $4, $5::jsonb, now())
-     ON CONFLICT (journal_id) DO UPDATE SET
-       revision = EXCLUDED.revision,
-       payload_summary_json = EXCLUDED.payload_summary_json,
-       recorded_at = now()`,
-    [journalId, safeTenant, params.revision, `sister_app:${params.appId}`, JSON.stringify(params.state)],
-  );
+export interface CanonicalKdsTicketHydratedRow {
+  readonly checkLineId: string;
+  readonly kdsStationCode: string;
+  readonly kdsStatus: string;
 }
 
-export async function loadSisterAppStateSnapshotAsync<T = Record<string, unknown>>(
+export async function loadPosKdsCanonicalStateAsync(
   driver: SqlQueryDriver,
   tenantId: string,
-  appId: 'pos-kds' | 'staff-pwa' | 'guest-superapp',
-): Promise<{ revision: number; state: T } | null> {
-  await ensureSisterAppSnapshotTableAsync(driver);
+): Promise<{
+  readonly openChecks: readonly CanonicalPosCheckHydratedRow[];
+  readonly kdsTickets: readonly CanonicalKdsTicketHydratedRow[];
+}> {
   const safeTenant = tenantId.trim() || 'default-tenant';
-  const journalId = `SISTER-CKPT-${appId}-${safeTenant}`;
-  const res = await driver.query<{ revision: number; payload_summary_json: T }>(
-    `SELECT revision, payload_summary_json
-     FROM panoptesh_runtime.mutation_journal
-     WHERE journal_id = $1 AND tenant_id = $2
-     LIMIT 1`,
-    [journalId, safeTenant],
-  );
-  const row = res.rows[0];
-  if (!row || !row.payload_summary_json) return null;
-  return { revision: Number(row.revision ?? 0), state: row.payload_summary_json };
+  const tenantUuid = toDeterministicUuid('tenant', safeTenant);
+  return driver.withTenantTransaction(tenantUuid, async (client) => {
+    const chkRes = await client.query<{
+      pos_check_id: string;
+      settlement_tender: string | null;
+      guest_cover_count: number | null;
+      check_code: string | null;
+      table_code: string | null;
+      total_try: string;
+    }>(
+      `SELECT h.pos_check_id::text,
+              h.settlement_tender,
+              h.guest_cover_count,
+              MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'checkId' ELSE NULL END) AS check_code,
+              MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'tableCode' ELSE NULL END) AS table_code,
+              COALESCE(SUM(l.net_payable_try), 0)::numeric(18,2)::text AS total_try
+         FROM public.pos_check_header h
+         LEFT JOIN public.pos_check_line l
+           ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
+        WHERE h.tenant_id = $1::uuid
+        GROUP BY h.pos_check_id, h.settlement_tender, h.guest_cover_count, h.opened_at
+        ORDER BY h.opened_at DESC
+        LIMIT 100`,
+      [tenantUuid],
+    );
+    const kdsRes = await client.query<{
+      check_line_id: string;
+      kds_station_code: string;
+      kds_status: string;
+    }>(
+      `SELECT check_line_id::text, kds_station_code, kds_status
+         FROM public.pos_kds_ticket_state
+        WHERE tenant_id = $1::uuid
+        ORDER BY check_line_id DESC
+        LIMIT 100`,
+      [tenantUuid],
+    );
+    return {
+      openChecks: chkRes.rows.map((r) => ({
+        posCheckId: r.pos_check_id,
+        checkId: r.check_code ?? r.pos_check_id,
+        tableCode: r.table_code ?? 'TABLE-01',
+        settlementTender: r.settlement_tender ?? 'OPEN',
+        totalTry: r.total_try ?? '0.00',
+        guestCoverCount: Number(r.guest_cover_count ?? 1),
+      })),
+      kdsTickets: kdsRes.rows.map((r) => ({
+        checkLineId: r.check_line_id,
+        kdsStationCode: r.kds_station_code,
+        kdsStatus: r.kds_status,
+      })),
+    };
+  });
+}
+
+export interface CanonicalStaffRoomHydratedRow {
+  readonly unitNumber: string;
+  readonly hkConditionStatus: string;
+  readonly foOccupancyStatus: string;
+}
+
+export async function loadStaffPwaCanonicalStateAsync(
+  driver: SqlQueryDriver,
+  tenantId: string,
+): Promise<{
+  readonly units: readonly CanonicalStaffRoomHydratedRow[];
+  readonly completedEffortCredits: number;
+}> {
+  const safeTenant = tenantId.trim() || 'default-tenant';
+  const tenantUuid = toDeterministicUuid('tenant', safeTenant);
+  return driver.withTenantTransaction(tenantUuid, async (client) => {
+    const unitRes = await client.query<{
+      unit_number: string;
+      hk_condition_status: string;
+      fo_occupancy_status: string;
+    }>(
+      `SELECT unit_number, hk_condition_status, fo_occupancy_status
+         FROM public.physical_unit
+        WHERE tenant_id = $1::uuid
+        ORDER BY unit_number ASC
+        LIMIT 200`,
+      [tenantUuid],
+    );
+    const creditsRes = await client.query<{ total_credits: string }>(
+      `SELECT COALESCE(SUM(effort_credits), 0)::numeric(10,2)::text AS total_credits
+         FROM public.hk_room_cleaning_task
+        WHERE tenant_id = $1::uuid
+          AND task_status IN ('INSPECTED', 'COMPLETED')`,
+      [tenantUuid],
+    );
+    const credits = Number(creditsRes.rows[0]?.total_credits ?? 0);
+    return {
+      units: unitRes.rows.map((r) => ({
+        unitNumber: r.unit_number,
+        hkConditionStatus: r.hk_condition_status,
+        foOccupancyStatus: r.fo_occupancy_status,
+      })),
+      completedEffortCredits: credits,
+    };
+  });
+}
+
+export interface CanonicalSuperAppCheckInHydratedRow {
+  readonly reservationId: string;
+  readonly unitNumber: string;
+  readonly occupantStatus: string;
+  readonly kbsArrivalStatus: string;
+}
+
+export async function loadSuperAppCanonicalStateAsync(
+  driver: SqlQueryDriver,
+  tenantId: string,
+): Promise<{
+  readonly checkIns: readonly CanonicalSuperAppCheckInHydratedRow[];
+  readonly netLedgerChargesTry: string;
+  readonly spaBookingsCount: number;
+}> {
+  const safeTenant = tenantId.trim() || 'default-tenant';
+  const tenantUuid = toDeterministicUuid('tenant', safeTenant);
+  return driver.withTenantTransaction(tenantUuid, async (client) => {
+    const stayRes = await client.query<{
+      pnr_code: string;
+      unit_number: string;
+      occupant_status: string;
+      kbs_arrival_status: string;
+    }>(
+      `SELECT COALESCE(NULLIF(rso.reg_card_signature_uri, ''), rm.pnr_code) AS pnr_code,
+              COALESCE(pu.unit_number, '101') AS unit_number,
+              rso.occupant_status,
+              rso.kbs_arrival_status
+         FROM public.reservation_stay_occupant rso
+         JOIN public.reservation_master rm
+           ON rm.reservation_id = rso.reservation_id AND rm.tenant_id = rso.tenant_id
+         LEFT JOIN public.physical_unit pu
+           ON pu.unit_id = rso.unit_id AND pu.tenant_id = rso.tenant_id
+        WHERE rso.tenant_id = $1::uuid
+        ORDER BY rso.created_at DESC
+        LIMIT 50`,
+      [tenantUuid],
+    );
+    const ledgerRes = await client.query<{ net_charges: string }>(
+      `SELECT (
+                COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D' AND trx_code IN ('THERMAL_BATH_WINDOW2', 'SPA_THERMAL_BATH', 'THERMAL_BATH_BOOKING')), 0)
+                - COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C' AND trx_code LIKE '%PAYMENT%'), 0)
+              )::numeric(18,2)::text AS net_charges
+         FROM public.folio_ledger_entry
+        WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
+    );
+    const spaRes = await client.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
+    );
+    return {
+      checkIns: stayRes.rows.map((r) => ({
+        reservationId: r.pnr_code,
+        unitNumber: r.unit_number,
+        occupantStatus: r.occupant_status,
+        kbsArrivalStatus: r.kbs_arrival_status,
+      })),
+      netLedgerChargesTry: ledgerRes.rows[0]?.net_charges ?? '0.00',
+      spaBookingsCount: Number(spaRes.rows[0]?.cnt ?? 0),
+    };
+  });
 }
 
 export interface BalancedFolioLedgerLegSpec {
@@ -605,9 +736,10 @@ export async function clearTestTenantOperationalStateAsync(
 ): Promise<void> {
   const safeTenantId = tenantId.trim() || 'default-tenant';
   const tenantUuid = toDeterministicUuid('tenant', safeTenantId);
-  await ensureSisterAppSnapshotTableAsync(driver);
   await driver.withTenantTransaction(tenantUuid, async (client) => {
+    await client.query(`SET LOCAL session_replication_role = 'replica'`);
     if (!appId || appId === 'guest-superapp') {
+      await client.query(`DELETE FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid`, [tenantUuid]);
       await client.query(`DELETE FROM public.geothermal_refill_slot_token WHERE tenant_id = $1::uuid`, [tenantUuid]);
       await client.query(`DELETE FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid`, [tenantUuid]);
       await client.query(`DELETE FROM public.hoa_assembly_resolution_vote WHERE tenant_id = $1::uuid`, [tenantUuid]);
@@ -633,17 +765,8 @@ export async function clearTestTenantOperationalStateAsync(
     }
     if (!appId || appId === 'pos-kds') {
       await client.query(`DELETE FROM public.pos_kds_ticket_state WHERE tenant_id = $1::uuid`, [tenantUuid]);
-    }
-    if (appId) {
-      await client.query(
-        `DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1 AND procedure_path = $2`,
-        [safeTenantId, `sister_app:${appId}`],
-      ).catch(() => {});
-    } else {
-      await client.query(
-        `DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1 AND procedure_path LIKE 'sister_app:%'`,
-        [safeTenantId],
-      ).catch(() => {});
+      await client.query(`DELETE FROM public.pos_check_line WHERE tenant_id = $1::uuid`, [tenantUuid]);
+      await client.query(`DELETE FROM public.pos_check_header WHERE tenant_id = $1::uuid`, [tenantUuid]);
     }
   });
 }

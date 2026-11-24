@@ -31,9 +31,7 @@ import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
-  ensureSisterAppSnapshotTableAsync,
-  saveSisterAppStateSnapshotTx,
-  loadSisterAppStateSnapshotAsync,
+  loadStaffPwaCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
   isPgConnectivityError,
   type DatabaseQueryClient,
@@ -53,7 +51,6 @@ import {
   MaidRoomTurnoverScreen,
   ValetAndPoolPlantScreen,
   getLiveStaffMobileStore,
-  type LiveStaffMobileStore,
   type LiveRoomTurnover,
   type LiveMinibarPosting,
   type LivePoolReading,
@@ -951,9 +948,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   const pgDriver: PostgresPoolSqlDriver | undefined = pgPersistenceEnabled
     ? (options?.pgDriver ?? getSharedPostgresPoolDriver())
     : undefined;
-  const pgWriteThrough =
+  const _pgWriteThrough =
     options?.pgAdapter ??
     (pgPersistenceEnabled && !options?.pgDriver ? new LivePostgresWriteThroughAdapter() : undefined);
+  void _pgWriteThrough;
 
   let pgHydratedOnce = false;
   let pgHydratePromise: Promise<void> | null = null;
@@ -963,56 +961,19 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLiveStaffMobileStore(tenantId);
-        const sisterSnap = await loadSisterAppStateSnapshotAsync<LiveStaffMobileStore>(
-          pgDriver,
-          tenantId,
-          'staff-pwa',
-        );
-        if (sisterSnap && sisterSnap.state && sisterSnap.revision >= store.revision) {
-          if (Array.isArray(sisterSnap.state.roomTurnovers)) {
-            store.roomTurnovers = sisterSnap.state.roomTurnovers;
-          }
-          if (Array.isArray(sisterSnap.state.minibarPostings)) {
-            store.minibarPostings = sisterSnap.state.minibarPostings;
-          }
-          if (Array.isArray(sisterSnap.state.poolReadings)) {
-            store.poolReadings = sisterSnap.state.poolReadings;
-          }
-          if (Array.isArray(sisterSnap.state.valetTickets)) {
-            store.valetTickets = sisterSnap.state.valetTickets;
-          }
-          if (Array.isArray(sisterSnap.state.cmmsWorkOrders)) {
-            store.cmmsWorkOrders = sisterSnap.state.cmmsWorkOrders;
-          }
-          if (Array.isArray(sisterSnap.state.preventiveMaintenanceLogs)) {
-            store.preventiveMaintenanceLogs = sisterSnap.state.preventiveMaintenanceLogs;
-          }
-          if (typeof sisterSnap.state.offlineQueueCount === 'number') {
-            store.offlineQueueCount = sisterSnap.state.offlineQueueCount;
-          }
-          store.revision = Math.max(store.revision, sisterSnap.revision);
-        } else if (pgWriteThrough) {
-          const gwSnap = await pgWriteThrough
-            .loadTenantSnapshotFromPostgresAsync(tenantId)
-            .catch((err) => {
-              if (isPgConnectivityError(err)) throw err;
-              return null;
-            });
-          if (gwSnap && gwSnap.revision > store.revision && Array.isArray(gwSnap.hkTasks) && gwSnap.hkTasks.length > 0) {
-            store.roomTurnovers = gwSnap.hkTasks.map((t, i) => ({
-              roomNumber: String((t as Record<string, unknown>)['roomNumber'] ?? (t as Record<string, unknown>)['unitId'] ?? `Room ${i + 1}`),
-              blockCode: 'BLOCK-B2',
-              hkCondition: String((t as Record<string, unknown>)['cleaningStage'] ?? 'DIRTY') as StaffHkCondition,
-              assignedMaidId: String((t as Record<string, unknown>)['attendantId'] ?? 'HK-MAID-12'),
-              linenKitScanned: true,
-            }));
+        const canonical = await loadStaffPwaCanonicalStateAsync(pgDriver, tenantId);
+        for (const u of canonical.units) {
+          const match = store.roomTurnovers.find(
+            (r) =>
+              r.roomNumber === u.unitNumber ||
+              r.roomNumber.startsWith(u.unitNumber) ||
+              u.unitNumber.startsWith(r.roomNumber.slice(0, 12)),
+          );
+          if (match) {
+            match.hkCondition = u.hkConditionStatus as StaffHkCondition;
           }
         }
-        const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
-        const dbCredits = await pgDriver.withTenantTransaction(tenantUuid, async (client) =>
-          queryLiveEarnedEffortCreditsTx(client, tenantUuid),
-        );
-        store.completedEffortCredits = dbCredits;
+        store.completedEffortCredits = canonical.completedEffortCredits;
         pgHydratedOnce = true;
       })().finally(() => {
         pgHydratePromise = null;
@@ -1761,7 +1722,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         if (pgDriver) {
           try {
-            await ensureSisterAppSnapshotTableAsync(pgDriver);
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -1772,12 +1732,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 client,
                 baseline.tenantUuid,
               );
-              await saveSisterAppStateSnapshotTx(client, {
-                tenantId,
-                appId: 'staff-pwa',
-                revision: store.revision,
-                state: store,
-              });
             });
           } catch (pgErr: unknown) {
             store.roomTurnovers = preSyncSnapshot.roomTurnovers;
@@ -1947,7 +1901,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         };
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -1958,12 +1911,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               STAFF_BUSINESS_DATE,
             );
             applyHkMemoryState(earnedFromSql);
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'staff-pwa',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           const nextRooms =
@@ -2048,19 +1995,12 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const nextRevision = store.revision + 1;
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
             await persistMinibarPostTx(client, baseline, posting, quantity);
             store.minibarPostings.push(posting);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'staff-pwa',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           store.minibarPostings.push(posting);
@@ -2100,7 +2040,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         if (pgDriver) {
           try {
-            await ensureSisterAppSnapshotTableAsync(pgDriver);
             const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
             await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
               const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -2111,12 +2050,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 evalRes.legionellaChecked,
                 evalRes.legionellaWorkOrder,
               );
-              await saveSisterAppStateSnapshotTx(client, {
-                tenantId,
-                appId: 'staff-pwa',
-                revision: store.revision,
-                state: store,
-              });
             });
           } catch (pgErr: unknown) {
             store.poolReadings = prePoolSnapshot.poolReadings;
@@ -2206,7 +2139,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -2217,12 +2149,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               store.valetTickets.push(ticket);
             }
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'staff-pwa',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           if (existingIdx >= 0) {
@@ -2291,7 +2217,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -2301,12 +2226,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             }
             store.cmmsWorkOrders.push(workOrder);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'staff-pwa',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           if (!Array.isArray(store.cmmsWorkOrders)) {
@@ -2392,7 +2311,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, STAFF_BUSINESS_DATE);
@@ -2402,12 +2320,6 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             }
             store.preventiveMaintenanceLogs.push(pmLog);
             store.revision = nextRevision;
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'staff-pwa',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           if (!Array.isArray(store.preventiveMaintenanceLogs)) {

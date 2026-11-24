@@ -214,6 +214,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       const counts = await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);
       expect(counts.units).toBe(3);
       expect(counts.reservations).toBe(2);
+      expect(counts.stays).toBe(1);
       expect(counts.folios).toBe(1);
       expect(counts.posChecks).toBe(2);
       expect(counts.kdsTickets).toBe(1);

@@ -36,9 +36,7 @@ import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
   ensureSisterAppBaselineTx,
-  ensureSisterAppSnapshotTableAsync,
-  saveSisterAppStateSnapshotTx,
-  loadSisterAppStateSnapshotAsync,
+  loadPosKdsCanonicalStateAsync,
   insertBalancedFolioDoubleEntryTx,
   recordAuditTrailEventTx,
   isPgConnectivityError,
@@ -57,7 +55,6 @@ import {
   TouchPosTerminalScreen,
   CoursePacedKdsScreen,
   getLivePosKdsStore,
-  type LivePosKdsStore,
   type LivePosCheck,
   type LivePosCheckItem,
   type LivePosSubCheck,
@@ -821,47 +818,31 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
     if (!pgHydratePromise) {
       pgHydratePromise = (async () => {
         const store = getLivePosKdsStore(tenantId);
-        const sisterSnap = await loadSisterAppStateSnapshotAsync<LivePosKdsStore>(
-          pgDriver,
-          tenantId,
-          'pos-kds',
-        );
-        if (sisterSnap && sisterSnap.state && sisterSnap.revision >= store.revision) {
-          store.openChecks = Array.isArray(sisterSnap.state.openChecks)
-            ? sisterSnap.state.openChecks
-            : store.openChecks;
+        const canonical = await loadPosKdsCanonicalStateAsync(pgDriver, tenantId);
+        if (canonical.openChecks.length > 0) {
+          for (const row of canonical.openChecks) {
+            const exists = store.openChecks.some((c) => c.checkId === row.checkId);
+            if (!exists) {
+              store.openChecks.push({
+                checkId: row.checkId,
+                tableCode: row.tableCode,
+                outletCode: 'MAIN_RESTAURANT',
+                waiterName: 'PG Restored Waiter',
+                covers: row.guestCoverCount,
+                status:
+                  row.settlementTender === 'SETTLED_ROOM_CHARGE'
+                    ? 'SETTLED_ROOM_CHARGE'
+                    : row.settlementTender === 'SETTLED_OKC_CARD'
+                      ? 'SETTLED_OKC_CARD'
+                      : 'OPEN',
+                openedAtIso: new Date().toISOString(),
+                items: [],
+                totalTry: row.totalTry,
+                totalTryFormatted: `${row.totalTry} TRY`,
+              } as unknown as LivePosCheck);
+            }
+          }
           store.checks = store.openChecks;
-          store.kdsTickets = Array.isArray(sisterSnap.state.kdsTickets)
-            ? sisterSnap.state.kdsTickets
-            : store.kdsTickets;
-          store.tickets = store.kdsTickets;
-          if (Array.isArray(sisterSnap.state.fefoLots)) {
-            store.fefoLots = sisterSnap.state.fefoLots;
-          }
-          if (Array.isArray(sisterSnap.state.bomDepletions)) {
-            store.bomDepletions = sisterSnap.state.bomDepletions;
-          }
-          if (sisterSnap.state.lastSplitResult) {
-            store.lastSplitResult = sisterSnap.state.lastSplitResult;
-          }
-          store.revision = Math.max(store.revision, sisterSnap.revision);
-        } else if (pgWriteThrough) {
-          const gwSnap = await pgWriteThrough
-            .loadTenantSnapshotFromPostgresAsync(tenantId)
-            .catch((err) => {
-              if (isPgConnectivityError(err)) throw err;
-              return null;
-            });
-          if (gwSnap && gwSnap.revision > store.revision) {
-            if (Array.isArray(gwSnap.posChecks) && gwSnap.posChecks.length > 0) {
-              store.openChecks = gwSnap.posChecks as unknown as LivePosCheck[];
-              store.checks = store.openChecks;
-            }
-            if (Array.isArray(gwSnap.kdsTickets) && gwSnap.kdsTickets.length > 0) {
-              store.kdsTickets = gwSnap.kdsTickets as unknown as LiveKdsTicket[];
-              store.tickets = store.kdsTickets;
-            }
-          }
         }
         pgHydratedOnce = true;
       })().finally(() => {
@@ -1339,7 +1320,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const nextRevision = store.revision + 1;
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -1444,7 +1424,11 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                   Number(it.quantity || 1).toFixed(3),
                   unitPriceDec,
                   grossDec,
-                  JSON.stringify(it.modifiers ?? []),
+                  JSON.stringify({
+                    checkId: check.checkId,
+                    tableCode: check.tableCode,
+                    modifiers: it.modifiers ?? [],
+                  }),
                 ],
               );
             }
@@ -1457,12 +1441,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             store.checks = store.openChecks;
             store.revision = nextRevision;
 
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           if (existingIdx >= 0) {
@@ -1547,7 +1525,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -1594,12 +1571,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
             store.revision = nextRevision;
 
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           if (existingIdx >= 0) {
@@ -1984,7 +1955,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -2200,12 +2170,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             applySettleMemoryState();
             store.revision = nextRevision;
 
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           applySettleMemoryState();
@@ -2355,7 +2319,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         };
 
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -2404,12 +2367,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             }
 
             applySplitMemory();
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           applySplitMemory();
@@ -2528,7 +2485,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -2604,12 +2560,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             applyVoidMemory();
             store.revision = nextRevision;
 
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           applyVoidMemory();
@@ -2722,7 +2672,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
 
         const nextRevision = store.revision + 1;
         if (pgDriver) {
-          await ensureSisterAppSnapshotTableAsync(pgDriver);
           const tenantUuid = toDeterministicUuid('tenant', tenantId.trim() || 'default-tenant');
           await pgDriver.withTenantTransaction(tenantUuid, async (client) => {
             const baseline = await ensureSisterAppBaselineTx(client, tenantId, '2026-11-12');
@@ -2764,12 +2713,6 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
             applyBumpMemory();
             store.revision = nextRevision;
 
-            await saveSisterAppStateSnapshotTx(client, {
-              tenantId,
-              appId: 'pos-kds',
-              revision: store.revision,
-              state: store,
-            });
           });
         } else {
           applyBumpMemory();
