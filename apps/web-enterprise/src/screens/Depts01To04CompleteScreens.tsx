@@ -288,7 +288,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="stayDate"
-                defaultValue="2026-07-15"
+                defaultValue={new Date().toISOString().slice(0, 10)}
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -553,7 +553,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="checkInDate"
-                defaultValue="2026-07-15"
+                defaultValue={new Date().toISOString().slice(0, 10)}
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -562,7 +562,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
               <input
                 type="text"
                 name="checkOutDate"
-                defaultValue="2026-07-20"
+                defaultValue={new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)}
                 className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:ring-1 focus:ring-slate-500"
               />
             </div>
@@ -871,7 +871,7 @@ export const PrimaryLiveDomainGrid: FC<PrimaryLiveDomainGridProps> = ({ screenCo
 
   const state = synchronizer?.state;
   const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? '2026-11-12';
+  const businessDate = state?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   // Live counts
   const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
@@ -2697,7 +2697,7 @@ export const Pms12RateMatrixScreen: FC = () => {
             <input
               type="text"
               name="matrixDateRange"
-              defaultValue="2026-07-15 to 2026-07-22"
+              defaultValue={`${new Date().toISOString().slice(0, 10)} to ${new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)}`}
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 font-mono"
             />
           </div>
@@ -4112,7 +4112,7 @@ function extractDept01To04LiveState(liveState?: PortalLiveStateViewModel): {
     raw['revision'] ?? raw['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1,
   );
   const businessDate = String(
-    raw['businessDate'] ?? synchronizer?.state?.businessDate ?? '2026-11-12',
+    raw['businessDate'] ?? synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
   );
 
   // 1. Reservations
@@ -4126,8 +4126,8 @@ function extractDept01To04LiveState(liveState?: PortalLiveStateViewModel): {
       reservationId: id,
       pnr: String(rec['pnr'] ?? id),
       guestName: String(rec['guestName'] ?? rec['guestFullName'] ?? 'Prof. Dr. Kerem Aydın'),
-      checkInDate: String(rec['checkInDate'] ?? rec['arrivalDate'] ?? '2026-07-15'),
-      checkOutDate: String(rec['checkOutDate'] ?? rec['departureDate'] ?? '2026-07-20'),
+      checkInDate: String(rec['checkInDate'] ?? rec['arrivalDate'] ?? new Date().toISOString().slice(0, 10)),
+      checkOutDate: String(rec['checkOutDate'] ?? rec['departureDate'] ?? new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)),
       roomAssignment: String(
         rec['assignedUnitId'] ?? rec['unitNumber'] ?? rec['unitCode'] ?? rec['roomNumber'] ?? rec['room'] ?? '101',
       ),
@@ -4581,8 +4581,8 @@ export function renderLiveDept01To04OperationalSection(
         reservationId: 'RES-CRS-2026-101',
         pnr: 'PNR-CRS-9901',
         guestName: 'Prof. Dr. Kerem Aydın',
-        checkInDate: '2026-07-15',
-        checkOutDate: '2026-07-20',
+        checkInDate: new Date().toISOString().slice(0, 10),
+        checkOutDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
         roomAssignment: '101',
         roomCategory: 'SUITE_2BR_LOCKOFF',
         status: 'CONFIRMED_GUARANTEED',
@@ -4689,8 +4689,8 @@ export function renderLiveDept01To04OperationalSection(
       reservationId: 'RES-ETS-2026-01',
       pnr: 'VCH-ETS-101',
       guestName: 'Murat & Selin Demir',
-      checkInDate: '2026-07-15',
-      checkOutDate: '2026-07-22',
+      checkInDate: new Date().toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
       roomAssignment: '101',
       roomCategory: 'SUITE_2BR_LOCKOFF',
       status: 'RECONCILED_ZERO_VARIANCE',
@@ -4704,8 +4704,8 @@ export function renderLiveDept01To04OperationalSection(
       reservationId: 'RES-TUI-2026-02',
       pnr: 'VCH-TUI-88102',
       guestName: 'Klaus & Ingrid Schneider',
-      checkInDate: '2026-07-16',
-      checkOutDate: '2026-07-23',
+      checkInDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
       roomAssignment: '103',
       roomCategory: 'DLX-THM',
       status: 'RECONCILED_ZERO_VARIANCE',
@@ -4719,8 +4719,8 @@ export function renderLiveDept01To04OperationalSection(
       reservationId: 'RES-JOLLY-2026-03',
       pnr: 'VCH-JOLLY-404',
       guestName: 'Kemal & Zeynep Kaya',
-      checkInDate: '2026-07-18',
-      checkOutDate: '2026-07-24',
+      checkInDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10),
       roomAssignment: '201',
       roomCategory: 'FAM-THM',
       status: 'RECONCILED_ZERO_VARIANCE',
@@ -4734,8 +4734,8 @@ export function renderLiveDept01To04OperationalSection(
       reservationId: 'RES-CORAL-2026-04',
       pnr: 'VCH-CORAL-909',
       guestName: 'Elena & Nikolai Ivanova',
-      checkInDate: '2026-07-19',
-      checkOutDate: '2026-07-26',
+      checkInDate: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10),
       roomAssignment: 'V01',
       roomCategory: 'VIL-EXC',
       status: 'RECONCILED_ZERO_VARIANCE',

@@ -218,7 +218,7 @@ export const MultiVknFinanceAndGibScreen: FC<MultiVknFinanceAndGibScreenProps> =
   const baseGibDocs = props.gibDocuments ?? DEFAULT_GIB_QUEUE_DOCUMENTS;
   const activeVkn = props.selectedVkn ?? entities[0]?.vkn ?? '6290541234';
   const liveRevision = String(rawLive['revision'] ?? rawLive['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1);
-  const businessDate = String(rawLive['businessDate'] ?? synchronizer?.state?.businessDate ?? '2026-11-12');
+  const businessDate = String(rawLive['businessDate'] ?? synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10));
   void resortDb;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
   const synchronizerOutboxList = synchronizer?.state?.liveOutboxItems ?? [];
@@ -779,7 +779,7 @@ export const BankPosAndLogoSyncScreen: FC<BankPosAndLogoSyncScreenProps> = (prop
   const isDispatched = props.isLogoDispatched ?? false;
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   void resortDb;
   const posChecksCount = synchronizer?.state?.livePosChecks?.size ?? resortDb?.posChecks?.size ?? 0;
 
@@ -1061,7 +1061,7 @@ export const ElektraCutoverCommandScreen: FC<ElektraCutoverCommandScreenProps> =
   const isApproved = props.isApproved ?? false;
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   void resortDb;
   const liveReservationsCount = synchronizer?.state?.liveReservations?.size ?? resortDb?.reservations?.size ?? 0;
   const liveFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
@@ -1279,7 +1279,7 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
     'a9f87c6e543210b48c90123456789abcdef0123456789abcdef0123456789abcde';
 
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = synchronizer?.state?.businessDate ?? '2026-11-12';
+  const businessDate = synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   void resortDb;
 
   return (

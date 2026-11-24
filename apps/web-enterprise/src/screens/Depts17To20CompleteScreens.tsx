@@ -697,7 +697,7 @@ export const PrimaryLiveDomainGridDept17To20: FC<PrimaryLiveDomainGridDept17To20
 
   const state = synchronizer?.state;
   const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? '2026-11-12';
+  const businessDate = state?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   // Live entity counters (Units, Reservations, Active Stays, Open Folios, POS Checks, HK Tasks, Spa Appointments, Senet Notes, Outbox Events)
   const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;
@@ -1463,7 +1463,7 @@ export function renderLiveDept17To20OperationalSection(
     raw['revision'] ?? raw['liveStateRevision'] ?? synchronizer?.liveStateRevision ?? 1,
   );
   const businessDate = String(
-    raw['businessDate'] ?? synchronizer?.state?.businessDate ?? '2026-11-12',
+    raw['businessDate'] ?? synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
   );
 
   const liveRooms = [
@@ -1908,7 +1908,7 @@ export function renderLiveDept17To20OperationalSection(
       ownerRows.push({
         rowId,
         ownerOrGuestName: guestName,
-        deedOrUnitPeriod: `Unit ${unitLabel} (${String(res['checkInDate'] ?? '2026-07-15')})`,
+        deedOrUnitPeriod: `Unit ${unitLabel} (${String(res['checkInDate'] ?? new Date().toISOString().slice(0, 10))})`,
         aidatAndStopajSummary: amount,
         kmkVotingWeight: '1 Vote (KMK Art. 31 Quorum Verified)',
         status: String(res['status'] ?? 'OWNER_IN_HOUSE'),

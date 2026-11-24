@@ -1602,7 +1602,7 @@ export function getDrawerDomainFields(
     case 'TS-07':
       extraFields.push(
         { name: 'contractId', label: 'Devremülk Contract ID', type: 'text', defaultValue: 'DEV-2026-001' },
-        { name: 'postmarkDate', label: 'Notary / Postmark Date (ISO)', type: 'text', defaultValue: '2026-11-12' },
+        { name: 'postmarkDate', label: 'Notary / Postmark Date (ISO)', type: 'text', defaultValue: new Date().toISOString().slice(0, 10) },
         { name: 'cancellationReason', label: 'TKHK Art. 50 Statutory Basis', type: 'text', defaultValue: 'WITHIN_14_DAY_CAYMA' },
       );
       break;

@@ -4109,13 +4109,13 @@ export class EdgeHttpRpcGateway {
             r['checkInDate'] ??
               r['arrivalDate'] ??
               allReservations.get(resId)?.checkInDate ??
-              '2026-07-15',
+              new Date().toISOString().slice(0, 10),
           );
           const co = String(
             r['checkOutDate'] ??
               r['departureDate'] ??
               allReservations.get(resId)?.checkOutDate ??
-              '2026-07-19',
+              new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
           );
           const statusRaw = String(r['status'] ?? r['reservationStatus'] ?? 'CONFIRMED');
           const statusClass =
@@ -4237,7 +4237,7 @@ export class EdgeHttpRpcGateway {
         const checkInDate =
           typeof body['checkInDate'] === 'string' && body['checkInDate'].trim().length > 0
             ? body['checkInDate'].trim()
-            : '2026-07-15';
+            : new Date().toISOString().slice(0, 10);
         const checkOutDate =
           typeof body['checkOutDate'] === 'string' && body['checkOutDate'].trim().length > 0
             ? body['checkOutDate'].trim()
@@ -4529,8 +4529,8 @@ export class EdgeHttpRpcGateway {
                 tcknOrPassport: p1 || undefined,
                 unitNumber: p2 || String(101 + idx),
                 unitId: p2 || String(101 + idx),
-                checkInDate: p3 || '2026-07-20',
-                checkOutDate: p4 || '2026-07-23',
+                checkInDate: p3 || new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+                checkOutDate: p4 || new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
                 boardCode: p5 || 'THERMAL_FB_PLUS',
                 rateTry: /^\d+(?:\.\d+)?$/.test(p5) ? p5 : '4200.00',
               });
@@ -4540,8 +4540,8 @@ export class EdgeHttpRpcGateway {
                 guestName: p0,
                 unitNumber: p1 || String(101 + idx),
                 unitId: p1 || String(101 + idx),
-                checkInDate: p2 || '2026-07-20',
-                checkOutDate: p3 || '2026-07-23',
+                checkInDate: p2 || new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+                checkOutDate: p3 || new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
                 rateTry: /^\d+(?:\.\d+)?$/.test(p4) ? p4 : '4200.00',
                 tcknOrPassport: p5 || undefined,
               });
@@ -4579,11 +4579,11 @@ export class EdgeHttpRpcGateway {
           const checkInDate =
             typeof row['checkInDate'] === 'string' && row['checkInDate'].trim().length > 0
               ? row['checkInDate'].trim()
-              : '2026-07-20';
+              : new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
           const checkOutDate =
             typeof row['checkOutDate'] === 'string' && row['checkOutDate'].trim().length > 0
               ? row['checkOutDate'].trim()
-              : '2026-07-23';
+              : new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10);
 
           const targetUnit = resolveUnitHelper(unitNumber) ?? resolveUnitHelper(rawUnit);
 
@@ -4809,11 +4809,11 @@ export class EdgeHttpRpcGateway {
           const checkInDate =
             typeof row['checkInDate'] === 'string' && row['checkInDate'].trim().length > 0
               ? row['checkInDate'].trim()
-              : '2026-07-20';
+              : new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
           const checkOutDate =
             typeof row['checkOutDate'] === 'string' && row['checkOutDate'].trim().length > 0
               ? row['checkOutDate'].trim()
-              : '2026-07-23';
+              : new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10);
           const rateMoney = Money.from(
             typeof row['rateTry'] === 'string' && row['rateTry'].trim().length > 0
               ? row['rateTry'].trim()

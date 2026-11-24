@@ -1446,12 +1446,12 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
       { bracketCode: 'TEEN_ADULT', minMonths: 144, maxMonths: 215, discountPercent: 0.0 },
     ],
   };
-  const pricingStayDate = '2026-11-12';
+  const pricingStayDate = new Date().toISOString().slice(0, 10);
   const evaluateTierAmount = (childDobIso: string): string => {
     const evalRes = evaluateOccupancyChildPricing(childPricingConfig, {
       stayDate: pricingStayDate,
       arrivalDate: pricingStayDate,
-      bookingDate: '2026-10-01',
+      bookingDate: new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10),
       adultCount: 2,
       children: [{ guestId: `tier-${childDobIso}`, birthDate: childDobIso }],
     });
@@ -1784,7 +1784,7 @@ export const ExpressCheckInScreen: FC<ExpressCheckInScreenProps> = (props) => {
               Express Check-In Live Synchronized Arrivals &amp; Active Stays
             </h3>
             <span className="text-xs font-mono text-slate-300">
-              Revision #{synchronizer?.liveStateRevision ?? 1} · BizDate: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+              Revision #{synchronizer?.liveStateRevision ?? 1} · BizDate: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -1955,7 +1955,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
           const code = String(li['code'] ?? li['entryId'] ?? li['lineId'] ?? `WIN${windowNumber}-LINE`);
           if (!targetList.some((existing) => existing.code === code)) {
             targetList.push({
-              date: String(li['postingDate'] ?? li['date'] ?? '2026-11-12').slice(0, 10),
+              date: String(li['postingDate'] ?? li['date'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10),
               code,
               desc: String(li['description'] ?? li['desc'] ?? 'Folio Charge'),
               amountTry: String(li['amountTry'] ?? li['grossAmountTry'] ?? '0.00'),
@@ -2317,7 +2317,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                 hasLiveItemsInWin = true;
               } else if (transferOutMoney.toKurus() > 0n) {
                 const negAmt = `-${transferOutMoney.toJSON().amount}`;
-                const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? '2026-11-12').slice(0, 10);
+                const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
                 const outCode = rawRefCode || `XFER-OUT-${win.windowId}-${idx + 1}`;
                 const outDesc = String(
                   item['description'] ?? `Transfer Out to Window #${parsedWinNo}`
@@ -2361,7 +2361,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                   item['amount'] ??
                   '0.00'
               ).trim();
-              const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? '2026-11-12').slice(0, 10);
+              const dateStr = String(item['postingDate'] ?? item['postedAt'] ?? item['date'] ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
               const isCreditOrDeduction =
                 rawAmtStr.startsWith('-') ||
                 lineType === 'PAYMENT' ||
@@ -2440,7 +2440,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             if (liveNetBaseMoney.toKurus() > 0n) {
               const liveWf = computeEightStepHospitalityWaterfall({
                 baseContractRate: liveNetBaseMoney,
-                stayDate: synchronizer?.state?.businessDate ?? '2026-11-12',
+                stayDate: synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
                 kdvRate: toDecimal('0.10'),
               });
               waterfall = {
@@ -2575,7 +2575,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
             N-Window Folio Live Mutated Postings &amp; Statutory Ledgers
           </h3>
           <span className="text-xs font-mono text-slate-300">
-            Live Revision #{synchronizer?.liveStateRevision ?? 1} · Business Date: {synchronizer?.state?.businessDate ?? '2026-11-12'}
+            Live Revision #{synchronizer?.liveStateRevision ?? 1} · Business Date: {synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10)}
           </span>
         </div>
 
@@ -2700,7 +2700,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
                       if (ratio.minus('0.01').abs().lt('0.002')) return '1';
                     }
                     return resolveStatutoryKonaklamaTaxRate(
-                      synchronizer?.state?.businessDate ?? '2026-11-12',
+                      synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10),
                     )
                       .times(100)
                       .toString();
@@ -2890,7 +2890,7 @@ export const NightAuditScreen: FC<NightAuditScreenProps> = (props) => {
     liveStateObj['nightAuditRun'] ??
     synchronizer?.state?.lastNightAuditClosure ??
     null) as Record<string, unknown> | null;
-  const businessDate = props.businessDate ?? synchronizer?.state?.businessDate ?? '2026-11-12';
+  const businessDate = props.businessDate ?? synchronizer?.state?.businessDate ?? new Date().toISOString().slice(0, 10);
   const liveRevision = synchronizer?.liveStateRevision ?? 1;
   const openFoliosCount = synchronizer?.state?.liveFolios?.size ?? resortDb?.folioWindows?.size ?? 0;
   const rawLiveImbalance =

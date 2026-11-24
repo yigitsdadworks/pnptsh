@@ -125,8 +125,8 @@ export function getInteractiveFormFieldsForRouter(
           defaultValue: 'SUITE_2BR_LOCKOFF',
           options: ['SUITE_2BR_LOCKOFF', 'STD_ROOM_A', 'STD_ROOM_B', 'VILLA_DELUXE'],
         },
-        { name: 'checkInDate', label: 'Check-In Date', type: 'text', defaultValue: '2026-07-15' },
-        { name: 'checkOutDate', label: 'Check-Out Date', type: 'text', defaultValue: '2026-07-19' },
+        { name: 'checkInDate', label: 'Check-In Date', type: 'text', defaultValue: new Date().toISOString().slice(0, 10) },
+        { name: 'checkOutDate', label: 'Check-Out Date', type: 'text', defaultValue: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10) },
       ];
 
     case 'frontDeskCheckIn':
@@ -184,13 +184,13 @@ export function getInteractiveFormFieldsForRouter(
 
     case 'nightAudit':
       return [
-        { name: 'businessDate', label: 'Business Date', type: 'text', defaultValue: '2026-07-15' },
+        { name: 'businessDate', label: 'Business Date', type: 'text', defaultValue: new Date().toISOString().slice(0, 10) },
         { name: 'operatorNotes', label: 'Audit Operator Notes', type: 'text', defaultValue: 'EOD Rollover Approved' },
       ];
 
     case 'rmsRateGrid':
       return [
-        { name: 'stayDate', label: 'Stay Date', type: 'text', defaultValue: '2026-07-15' },
+        { name: 'stayDate', label: 'Stay Date', type: 'text', defaultValue: new Date().toISOString().slice(0, 10) },
         {
           name: 'categoryCode',
           label: 'Room Category',
@@ -1041,7 +1041,7 @@ export function queryLiveScreenStateSnapshot(
       const totalRooms = Math.max(synchronizer.state.units.size, 1);
       const reportExec = executeCanonicalReportView(resolvedScreenCode, {
         tenantId: actualTenantId,
-        businessDate: synchronizer.state.businessDate ?? '2026-11-12',
+        businessDate: synchronizer.state.businessDate ?? new Date().toISOString().slice(0, 10),
         liveState: {
           physicalRoomsCount: totalRooms,
           oooRoomsCount: 0,
@@ -1130,7 +1130,7 @@ export function queryLiveScreenStateSnapshot(
     liveRouterData['liveQueueCards'] = Array.from(synchronizer.state.liveQueueCards.values());
   }
 
-  const businessDate = synchronizer.state.businessDate ?? resortDb?.businessDate ?? '2026-11-12';
+  const businessDate = synchronizer.state.businessDate ?? resortDb?.businessDate ?? new Date().toISOString().slice(0, 10);
   const interactiveFormFields = getInteractiveFormFieldsForRouter(actualRouter, actualMutationProc);
 
   return {

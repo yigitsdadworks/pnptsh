@@ -828,7 +828,7 @@ export const PrimaryLiveDomainGridDept13To16: FC<PrimaryLiveDomainGridDept13To16
 
   const state = synchronizer?.state;
   const revision = synchronizer?.liveStateRevision ?? 1;
-  const businessDate = state?.businessDate ?? '2026-11-12';
+  const businessDate = state?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   // Live entity counters
   const unitsCount = state?.units?.size ?? resortDb?.units?.size ?? 0;

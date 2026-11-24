@@ -878,9 +878,14 @@ export function getHospitalityInteractiveClientScript(
 
   var tapeHorizonOffsetDays = 0;
 
+  function liveTodayIso(offsetDays) {
+    var d = new Date(Date.now() + ((offsetDays || 0) * 86400000));
+    return d.toISOString().slice(0, 10);
+  }
+
   function shiftIsoDateDays(isoDateStr, deltaDays) {
     var delta = parseInt(String(deltaDays || 0), 10) || 0;
-    var raw = String(isoDateStr || '2026-07-14').trim();
+    var raw = String(isoDateStr || liveTodayIso(0)).trim();
     var parts = raw.split('-');
     var year = parseInt(parts[0] || '2026', 10) || 2026;
     var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
@@ -960,9 +965,9 @@ export function getHospitalityInteractiveClientScript(
         var bStartCol = typeof b.startCol === 'number' ? b.startCol : -1;
         var bSpanCols = typeof b.spanCols === 'number' ? b.spanCols : 0;
         if (bStartCol < 0 || bSpanCols <= 0) {
-          var firstColDate = typeof cols[0] === 'string' ? cols[0] : String((cols[0] && cols[0].date) || '2026-07-14');
+          var firstColDate = typeof cols[0] === 'string' ? cols[0] : String((cols[0] && cols[0].date) || liveTodayIso(0));
           var lastColObj = cols[cols.length - 1];
-          var lastColDate = typeof lastColObj === 'string' ? lastColObj : String((lastColObj && lastColObj.date) || '2026-07-23');
+          var lastColDate = typeof lastColObj === 'string' ? lastColObj : String((lastColObj && lastColObj.date) || liveTodayIso(8));
           var windowEndExclusive = shiftIsoDateDays(lastColDate, 1);
           var ci = String(b.checkInDate || '');
           var co = String(b.checkOutDate || '');
@@ -977,8 +982,8 @@ export function getHospitalityInteractiveClientScript(
           normalizedBookings.push({
             resId: String(b.resId || b.reservationId || ('RES-' + unitCode)),
             guestName: String(b.guestName || 'Registered Guest'),
-            checkInDate: String(b.checkInDate || '2026-07-15'),
-            checkOutDate: String(b.checkOutDate || '2026-07-19'),
+            checkInDate: String(b.checkInDate || liveTodayIso(0)),
+            checkOutDate: String(b.checkOutDate || liveTodayIso(4)),
             startCol: bStartCol,
             spanCols: bSpanCols,
             statusClass: String(b.statusClass || 'status-confirmed'),
@@ -992,7 +997,7 @@ export function getHospitalityInteractiveClientScript(
         var colItem = cols[colIdx];
         var colDate = typeof colItem === 'string'
           ? colItem
-          : String((colItem && colItem.date) || shiftIsoDateDays('2026-07-14', colIdx));
+          : String((colItem && colItem.date) || shiftIsoDateDays(liveTodayIso(0), colIdx));
 
         var matchingBooking = null;
         for (var bIdx = 0; bIdx < normalizedBookings.length; bIdx++) {
@@ -1242,7 +1247,7 @@ export function getHospitalityInteractiveClientScript(
 
     var colCursor = 0;
     timelineTds.forEach(function(td) {
-      var cDate = headerDates[colCursor] || shiftIsoDateDays('2026-07-14', colCursor);
+      var cDate = headerDates[colCursor] || shiftIsoDateDays(liveTodayIso(0), colCursor);
       if (typeof td.setAttribute === 'function') {
         td.setAttribute('data-drop-unit', unitCode);
         td.setAttribute('data-unit-code', unitCode);
@@ -1258,7 +1263,7 @@ export function getHospitalityInteractiveClientScript(
   function formatShortHorizonDate(isoDateStr) {
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    var parts = String(isoDateStr || '2026-07-14').split('-');
+    var parts = String(isoDateStr || liveTodayIso(0)).split('-');
     var year = parseInt(parts[0] || '2026', 10) || 2026;
     var month = (parseInt(parts[1] || '7', 10) || 7) - 1;
     var day = parseInt(parts[2] || '14', 10) || 14;
@@ -1275,11 +1280,11 @@ export function getHospitalityInteractiveClientScript(
     var reservationId = String(options.reservationId || dragState.reservationId || 'RES-NRV-ARRIVAL-01');
     var sourceUnitId = String(options.sourceUnitId || dragState.sourceUnitId || '101');
     var targetUnitId = String(options.targetUnitId || '102');
-    var origCheckIn = String(options.origCheckInDate || dragState.checkInDate || '2026-07-15');
-    var origCheckOut = String(options.origCheckOutDate || dragState.checkOutDate || '2026-07-19');
+    var origCheckIn = String(options.origCheckInDate || dragState.checkInDate || liveTodayIso(0));
+    var origCheckOut = String(options.origCheckOutDate || dragState.checkOutDate || liveTodayIso(4));
     var targetDropDate = String(options.targetDropDate || options.targetDate || options.dropDate || '').trim();
-    var checkInDate = String(options.checkInDate || origCheckIn || '2026-07-15');
-    var checkOutDate = String(options.checkOutDate || origCheckOut || '2026-07-19');
+    var checkInDate = String(options.checkInDate || origCheckIn || liveTodayIso(0));
+    var checkOutDate = String(options.checkOutDate || origCheckOut || liveTodayIso(4));
 
     if (/^\\d{4}-\\d{2}-\\d{2}$/.test(targetDropDate) && !options.checkOutDate) {
       var durationNights = diffIsoDateDays(origCheckIn, origCheckOut);
@@ -1452,8 +1457,8 @@ export function getHospitalityInteractiveClientScript(
       rebalanceTapeChartRowCells(rowForResize, effectiveUnitId);
     }
 
-    var checkInDate = (barEl && (barEl.getAttribute('data-checkin') || barEl.getAttribute('data-check-in'))) || '2026-07-15';
-    var prevCheckOut = (barEl && (barEl.getAttribute('data-checkout') || barEl.getAttribute('data-check-out'))) || '2026-07-19';
+    var checkInDate = (barEl && (barEl.getAttribute('data-checkin') || barEl.getAttribute('data-check-in'))) || liveTodayIso(0);
+    var prevCheckOut = (barEl && (barEl.getAttribute('data-checkout') || barEl.getAttribute('data-check-out'))) || liveTodayIso(4);
     var nextCheckOut = shiftIsoDateDays(prevCheckOut, delta);
     if (barEl) {
       barEl.setAttribute('data-checkout', nextCheckOut);
@@ -2295,8 +2300,8 @@ export function getHospitalityInteractiveClientScript(
   // ==========================================================================
   function openLookToBookModal(contextData) {
     var data = contextData || {};
-    var checkInDate = String(data.checkInDate || '2026-07-15');
-    var checkOutDate = String(data.checkOutDate || '2026-07-19');
+    var checkInDate = String(data.checkInDate || liveTodayIso(0));
+    var checkOutDate = String(data.checkOutDate || liveTodayIso(4));
     var adults = String(data.adults || '2');
     var childAgesMonths = String(data.childAgesMonths || '84, 150');
     var roomCategory = String(data.roomCategory || 'DELUXE_THERMAL');
@@ -2430,8 +2435,8 @@ export function getHospitalityInteractiveClientScript(
           tcknOrPassport: p1 || undefined,
           unitNumber: p2 || String(101 + idx),
           unitId: p2 || String(101 + idx),
-          checkInDate: p3 || '2026-07-20',
-          checkOutDate: p4 || '2026-07-23',
+          checkInDate: p3 || liveTodayIso(5),
+          checkOutDate: p4 || liveTodayIso(8),
           boardCode: p5 || 'THERMAL_FB_PLUS',
           rateTry: /^\\d+(?:\\.\\d+)?$/.test(p5) ? p5 : '4200.00'
         });
@@ -2441,8 +2446,8 @@ export function getHospitalityInteractiveClientScript(
           guestName: p0,
           unitNumber: p1 || String(101 + idx),
           unitId: p1 || String(101 + idx),
-          checkInDate: p2 || '2026-07-20',
-          checkOutDate: p3 || '2026-07-23',
+          checkInDate: p2 || liveTodayIso(5),
+          checkOutDate: p3 || liveTodayIso(8),
           rateTry: p4 || '4200.00',
           tcknOrPassport: p5 || undefined
         });
@@ -2461,24 +2466,24 @@ export function getHospitalityInteractiveClientScript(
           {
             guestName: 'Ahmet Yılmaz (Group)',
             unitNumber: '104',
-            checkInDate: '2026-07-15',
-            checkOutDate: '2026-07-19',
+            checkInDate: liveTodayIso(0),
+            checkOutDate: liveTodayIso(4),
             rateTry: '4200.00',
             tcknOrPassport: '11223344556'
           },
           {
             guestName: 'Zeynep Kaya (Group)',
             unitNumber: '105',
-            checkInDate: '2026-07-15',
-            checkOutDate: '2026-07-19',
+            checkInDate: liveTodayIso(0),
+            checkOutDate: liveTodayIso(4),
             rateTry: '4200.00',
             tcknOrPassport: '22334455668'
           },
           {
             guestName: 'Mehmet Demir (Group)',
             unitNumber: '106',
-            checkInDate: '2026-07-15',
-            checkOutDate: '2026-07-19',
+            checkInDate: liveTodayIso(0),
+            checkOutDate: liveTodayIso(4),
             rateTry: '4500.00',
             tcknOrPassport: '33445566770'
           }
@@ -2718,8 +2723,8 @@ export function getHospitalityInteractiveClientScript(
     dragState.reservationId = bar.getAttribute('data-res-id') || bar.getAttribute('data-reservation-id') || 'RES-NRV-ARRIVAL-01';
     dragState.sourceUnitId = bar.getAttribute('data-unit-id') || bar.getAttribute('data-room-number') || bar.getAttribute('data-unit-code') || '101';
     dragState.guestName = bar.getAttribute('data-guest') || bar.getAttribute('data-guest-name') || 'Prof. Dr. İrem Çelik';
-    dragState.checkInDate = bar.getAttribute('data-checkin') || bar.getAttribute('data-check-in') || '2026-07-15';
-    dragState.checkOutDate = bar.getAttribute('data-checkout') || bar.getAttribute('data-check-out') || '2026-07-19';
+    dragState.checkInDate = bar.getAttribute('data-checkin') || bar.getAttribute('data-check-in') || liveTodayIso(0);
+    dragState.checkOutDate = bar.getAttribute('data-checkout') || bar.getAttribute('data-check-out') || liveTodayIso(4);
 
     bar.classList.add('tape-bar-dragging');
     if (ev.dataTransfer) {
@@ -2781,8 +2786,8 @@ export function getHospitalityInteractiveClientScript(
       '102';
     var targetDropDate = String(dropTarget.getAttribute('data-drop-date') || '').trim();
 
-    var origCheckIn = dragState.checkInDate || '2026-07-15';
-    var origCheckOut = dragState.checkOutDate || '2026-07-19';
+    var origCheckIn = dragState.checkInDate || liveTodayIso(0);
+    var origCheckOut = dragState.checkOutDate || liveTodayIso(4);
     var payload = {
       reservationId: dragState.reservationId || 'RES-NRV-ARRIVAL-01',
       sourceUnitId: dragState.sourceUnitId || '101',
@@ -3448,8 +3453,8 @@ export function getHospitalityInteractiveClientScript(
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
       var ltbds = lookToBookTrigger.dataset || {};
       openLookToBookModal({
-        checkInDate: ltbds.checkInDate || '2026-07-15',
-        checkOutDate: ltbds.checkOutDate || '2026-07-19',
+        checkInDate: ltbds.checkInDate || liveTodayIso(0),
+        checkOutDate: ltbds.checkOutDate || liveTodayIso(4),
         adults: ltbds.adults || '2',
         childAgesMonths: ltbds.childAgesMonths || '84, 150',
         roomCategory: ltbds.roomCategory || 'DELUXE_THERMAL',

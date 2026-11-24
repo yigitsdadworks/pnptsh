@@ -6033,9 +6033,9 @@ export function createPanopteshPortalServer(
         const sep = isXlsx ? '\t' : ',';
         const rows = [
           ['ReportCode', 'BusinessDate', 'Tenant', 'SellerVKN', 'Metric', 'ValueTRY'].join(sep),
-          [reportCode, '2026-07-15', 'narven-thermal-town', '9990001111', 'RoomsRevenue', '47830.25'].join(sep),
-          [reportCode, '2026-07-15', 'narven-thermal-town', '9990001111', 'FnBAndSpaRevenue', '16045.75'].join(sep),
-          [reportCode, '2026-07-15', 'narven-thermal-town', '9990002222', 'FtrClinicRevenue_Code325', '38700.00'].join(sep),
+          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990001111', 'RoomsRevenue', '47830.25'].join(sep),
+          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990001111', 'FnBAndSpaRevenue', '16045.75'].join(sep),
+          [reportCode, new Date().toISOString().slice(0, 10), 'narven-thermal-town', '9990002222', 'FtrClinicRevenue_Code325', '38700.00'].join(sep),
         ].join('\n');
         const ext = isXlsx ? 'xlsx' : 'csv';
         const mime = isXlsx

@@ -54,7 +54,7 @@ export function extractCommercialLiveRecords(liveState?: unknown): {
     : {}) as Record<string, unknown>;
 
   const revision = String(raw['revision'] ?? raw['liveStateRevision'] ?? 1);
-  const businessDate = String(raw['businessDate'] ?? '2026-11-12');
+  const businessDate = String(raw['businessDate'] ?? new Date().toISOString().slice(0, 10));
 
   const reservations: NormalizedCommercialReservation[] = [];
   const resSource = raw['reservations'] ?? raw['liveReservations'] ?? routerData['liveReservations'];
@@ -66,8 +66,8 @@ export function extractCommercialLiveRecords(liveState?: unknown): {
       guestName: String(r['guestName'] ?? r['guestFullName'] ?? 'Klaus Schneider'),
       agencyCode: String(r['agencyCode'] ?? r['agency'] ?? r['channel'] ?? 'ETS'),
       roomAssignment: String(r['assignedUnitId'] ?? r['unitNumber'] ?? r['unitCode'] ?? r['roomCategory'] ?? '101'),
-      checkInDate: String(r['checkInDate'] ?? r['arrivalDate'] ?? '2026-07-15'),
-      checkOutDate: String(r['checkOutDate'] ?? r['departureDate'] ?? '2026-07-22'),
+      checkInDate: String(r['checkInDate'] ?? r['arrivalDate'] ?? new Date().toISOString().slice(0, 10)),
+      checkOutDate: String(r['checkOutDate'] ?? r['departureDate'] ?? new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)),
       contractBaseRateTry: String(r['contractBaseRateTry'] ?? r['baseContractRate'] ?? '10,000.00 TRY'),
       chainedNetRateTry: String(r['chainedNetRateTry'] ?? r['netRateTry'] ?? '6,885.00 TRY'),
       proformaVarianceTry: String(r['proformaVarianceTry'] ?? '0.00 TRY — RECONCILED_ZERO_VARIANCE'),
@@ -173,8 +173,8 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
       guestName: 'Murat & Selin Demir (2+1 Pax)',
       agencyCode: 'ETS',
       roomAssignment: '101 (Master 2+1)',
-      checkInDate: '2026-07-15',
-      checkOutDate: '2026-07-22',
+      checkInDate: new Date().toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
       contractBaseRateTry: '10,000.00 TRY',
       chainedNetRateTry: '6,885.00 TRY (EB1 15% × EB2 10% × SPO 10%)',
       proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
@@ -185,8 +185,8 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
       guestName: 'Klaus & Ingrid Schneider (2 Pax)',
       agencyCode: 'TUI',
       roomAssignment: '103 (Deluxe 1+1)',
-      checkInDate: '2026-07-16',
-      checkOutDate: '2026-07-23',
+      checkInDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 8 * 86400000).toISOString().slice(0, 10),
       contractBaseRateTry: '14,200.00 TRY',
       chainedNetRateTry: '10,863.00 TRY (EB1 15% × SPO 10%)',
       proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
@@ -197,8 +197,8 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
       guestName: 'Kemal & Zeynep Kaya (2 Pax)',
       agencyCode: 'Jolly',
       roomAssignment: '201 (Master 2+1)',
-      checkInDate: '2026-07-18',
-      checkOutDate: '2026-07-24',
+      checkInDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10),
       contractBaseRateTry: '12,000.00 TRY',
       chainedNetRateTry: '9,180.00 TRY (EB1 15% × SPO 10%)',
       proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
@@ -209,8 +209,8 @@ export const AgencyProformaFiyatKontrolReconciler: FC<{ liveState?: unknown }> =
       guestName: 'Elena & Nikolai Ivanova (2+1 Pax)',
       agencyCode: 'Coral',
       roomAssignment: 'V01 (Villa 4+1)',
-      checkInDate: '2026-07-19',
-      checkOutDate: '2026-07-26',
+      checkInDate: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
+      checkOutDate: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10),
       contractBaseRateTry: '18,500.00 TRY',
       chainedNetRateTry: '14,152.50 TRY (EB1 15% × SPO 10%)',
       proformaVarianceTry: '0.00 TRY — RECONCILED_ZERO_VARIANCE',
@@ -317,7 +317,7 @@ export const CommercialLiveTelemetryStrip: FC<CommercialLiveTelemetryStripProps>
   const businessDate =
     (liveState && typeof liveState === 'object' && (liveState as any).businessDate) ??
     state?.businessDate ??
-    '2026-11-12';
+    new Date().toISOString().slice(0, 10);
 
   // Live entity counts
   const unitsCount = (state?.units?.size ?? resortDb?.units?.size ?? 0) + propExtracted.rooms.length;
