@@ -463,6 +463,12 @@ describe('Tools: ElektraWeb Cutover & Alpha Shadow-Replay CLI (EXEC-10)', () => 
       expect(result.livePgLedgerVarianceTry).toBe('0.00');
       expect(result.persistedAuditJournalId).toContain('cutover-narven-resort-');
       expect(executedSql.some((s) => s.includes('panoptesh_runtime.mutation_journal'))).toBe(true);
+      // R11-3: Verify RLS set_config executes BEFORE any public.* query
+      const firstSetConfigIdx = executedSql.findIndex((s) => s.includes('set_config'));
+      const firstPublicQueryIdx = executedSql.findIndex((s) => s.includes('FROM public.'));
+      expect(firstSetConfigIdx).toBeGreaterThanOrEqual(0);
+      expect(firstSetConfigIdx).toBeLessThan(firstPublicQueryIdx);
+      expect(executedSql.filter((s) => s.includes('FROM public.')).every((s) => s.includes('WHERE tenant_id = $1::uuid'))).toBe(true);
     });
 
     it('executeLivePostgresCutoverAsync forces NO_GO_ABORT when live PG folio_ledger_entry D/C variance is non-zero', async () => {

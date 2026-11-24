@@ -1782,6 +1782,7 @@ export interface NightlySweepContext {
   readonly propertyId: string;
   readonly sweepTimestamp?: string | Date;
   readonly empiricalCalibration?: SolverCalibrationBaseline;
+  readonly onnxInferenceOutputs?: Record<string, unknown>;
   readonly adminPolicyToggles?: Record<string, 'ENABLED' | 'DISABLED' | boolean>;
   readonly historicalData?: ReadonlyArray<{
     readonly id: string;
@@ -1896,6 +1897,24 @@ export function runNightlyAiLayer2Sweep(context: NightlySweepContext): NightlySw
   const staged: StagedAiRecommendation[] = [];
   const rejectedReasons: string[] = [];
   let rejectedProposalsCount = 0;
+
+  if (context.onnxInferenceOutputs && Object.keys(context.onnxInferenceOutputs).length > 0) {
+    staged.push({
+      recommendationId: `rec-m01-onnx-${Date.now()}`,
+      modelId: 'M01',
+      executionTier: 'LOCAL_EDGE_NODE_C',
+      status: 'QUARANTINED_PENDING_REVIEW',
+      actionType: 'ONNX_DEMAND_FORECAST_CALIBRATION',
+      targetEntityId: context.propertyId,
+      payload: {
+        inferenceEngine: 'ONNX_RUNTIME_NODE',
+        tensorOutputs: context.onnxInferenceOutputs,
+      },
+      explanation: 'M01 demand forecast calibrated directly from local ONNX Runtime tensor outputs.',
+      timestamp: sweepTimestampStr,
+      embeddingsNeverLeaveEdgeNodeC: true,
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Gate 3: M05 Çark Protection (CLOSER_ASSIST_PAIRING only)
@@ -2575,6 +2594,9 @@ export async function runNightlyAiLayer2SweepAsync(
   const calibratedContext: NightlySweepContext = {
     ...hydratedContext,
     empiricalCalibration: calibrationBaseline,
+    ...(onnxInferenceProbe.engine === 'ONNX_RUNTIME_NODE'
+      ? { onnxInferenceOutputs: onnxInferenceProbe.outputs }
+      : {}),
   };
   const sweepResult = runNightlyAiLayer2Sweep(calibratedContext);
   const persisted = await persistNightlySweepProposalsToPostgresAsync(tenantId, sweepResult);

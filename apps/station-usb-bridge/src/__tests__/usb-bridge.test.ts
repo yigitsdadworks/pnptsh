@@ -658,8 +658,10 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
       expect(factoryTx.sw2).toBe(0x00);
       expect(factoryTx.readerName).toBe('OMNIKEY 5427 CK');
       expect(factoryTx.atrHex).toBe('3B8F8001804F0CA0');
-      expect(lifecycleEvents.filter((e) => e === 'connect').length).toBeGreaterThanOrEqual(3);
-      expect(lifecycleEvents.filter((e) => e === 'disconnect').length).toBeGreaterThanOrEqual(3);
+      // R11-3: Single PC/SC card transaction preserves DESFire EV3 auth state across SELECT->AUTH->WRITE
+      expect(lifecycleEvents.filter((e) => e === 'connect').length).toBe(1);
+      expect(lifecycleEvents.filter((e) => e.startsWith('transmit:')).length).toBeGreaterThanOrEqual(3);
+      expect(lifecycleEvents.filter((e) => e === 'disconnect').length).toBe(1);
       factoryTransport.closeNativePcsc();
       expect(pcscClosed).toBe(true);
     });

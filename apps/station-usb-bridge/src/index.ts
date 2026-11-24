@@ -327,6 +327,7 @@ export interface NativePcscReaderHandle {
   readonly name: string;
   readonly atrHex?: string;
   connectAndTransmitApdu: (apduHex: string) => Promise<Buffer>;
+  transmitApduBatch?: (apduHexList: readonly string[]) => Promise<Buffer[]>;
 }
 
 export interface PcscLiteReaderLike {
@@ -380,28 +381,51 @@ export class NativePcscAndHidTransport implements PcscSmartCardTransport {
     const shareMode = reader.SCARD_SHARE_SHARED ?? 2;
     const leaveCard = reader.SCARD_LEAVE_CARD ?? 0;
     const atrHex = reader.atr ? reader.atr.toString('hex').toUpperCase() : '3B8180018080';
+
+    const transmitBatch = (apduHexList: readonly string[]): Promise<Buffer[]> =>
+      new Promise<Buffer[]>((resolve, reject) => {
+        reader.connect({ share_mode: shareMode }, (connErr, protocol) => {
+          if (connErr) {
+            reject(new CardReaderNotPresentError(`NATIVE_PCSC_CONNECT_ERROR: ${connErr.message}`));
+            return;
+          }
+          const responses: Buffer[] = [];
+          const sendNext = (idx: number): void => {
+            if (idx >= apduHexList.length) {
+              reader.disconnect(leaveCard, () => resolve(responses));
+              return;
+            }
+            const apduBuf = Buffer.from(apduHexList[idx]!.replace(/\s+/g, ''), 'hex');
+            reader.transmit(apduBuf, 256, protocol, (txErr, respBuf) => {
+              if (txErr) {
+                reader.disconnect(leaveCard, () => {
+                  reject(new CardReaderNotPresentError(`NATIVE_PCSC_TRANSMIT_ERROR: ${txErr.message}`));
+                });
+                return;
+              }
+              responses.push(respBuf);
+              if (respBuf.length >= 2) {
+                const sw1 = respBuf[respBuf.length - 2]!;
+                if (sw1 !== 0x90 && sw1 !== 0x91) {
+                  reader.disconnect(leaveCard, () => resolve(responses));
+                  return;
+                }
+              }
+              sendNext(idx + 1);
+            });
+          };
+          sendNext(0);
+        });
+      });
+
     return {
       name: reader.name,
       atrHex,
-      connectAndTransmitApdu: (apduHex: string): Promise<Buffer> =>
-        new Promise<Buffer>((resolve, reject) => {
-          reader.connect({ share_mode: shareMode }, (connErr, protocol) => {
-            if (connErr) {
-              reject(new CardReaderNotPresentError(`NATIVE_PCSC_CONNECT_ERROR: ${connErr.message}`));
-              return;
-            }
-            const apduBuf = Buffer.from(apduHex.replace(/\s+/g, ''), 'hex');
-            reader.transmit(apduBuf, 256, protocol, (txErr, respBuf) => {
-              reader.disconnect(leaveCard, () => {
-                if (txErr) {
-                  reject(new CardReaderNotPresentError(`NATIVE_PCSC_TRANSMIT_ERROR: ${txErr.message}`));
-                  return;
-                }
-                resolve(respBuf);
-              });
-            });
-          });
-        }),
+      transmitApduBatch: transmitBatch,
+      connectAndTransmitApdu: async (apduHex: string): Promise<Buffer> => {
+        const res = await transmitBatch([apduHex]);
+        return res[0] ?? Buffer.alloc(0);
+      },
     };
   }
 
@@ -497,8 +521,22 @@ export class NativePcscAndHidTransport implements PcscSmartCardTransport {
     ];
     let lastSw1 = 0x6f;
     let lastSw2 = 0x00;
-    for (const apduHex of apduList) {
-      const resp = await this.nativeReaderHandle.connectAndTransmitApdu(apduHex);
+    const responses = this.nativeReaderHandle.transmitApduBatch
+      ? await this.nativeReaderHandle.transmitApduBatch(apduList)
+      : await (async () => {
+          const out: Buffer[] = [];
+          for (const apduHex of apduList) {
+            const resp = await this.nativeReaderHandle!.connectAndTransmitApdu(apduHex);
+            out.push(resp);
+            if (resp.length >= 2) {
+              const sw1 = resp[resp.length - 2]!;
+              if (sw1 !== 0x90 && sw1 !== 0x91) break;
+            }
+          }
+          return out;
+        })();
+
+    for (const resp of responses) {
       if (resp.length < 2) {
         throw new CardReaderNotPresentError(
           `NATIVE_PCSC_INVALID_APDU_RESPONSE: Expected >= 2 status bytes from ${this.nativeReaderHandle.name}`,

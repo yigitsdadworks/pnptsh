@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Money, Decimal } from '@panoptesh/kernel';
-import { getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { getSharedPostgresPoolDriver, toDeterministicUuid } from '@panoptesh/db';
 
 // =============================================================================
 // Phase A.1: Master Crosswalk Importer (STEP_5 §5 Phase A.1)
@@ -627,24 +627,36 @@ export class OvernightBetaCutoverRunbookExecutor {
       readonly livePgLedgerVarianceTry: string;
     }
   > {
+    const tenantUuid = toDeterministicUuid('tenant', params.tenantId);
+    // Set RLS tenant scope BEFORE querying any public.* tables (prevents FORCE RLS 0-row masking or cross-tenant mixing)
+    await driver.query(
+      `SELECT set_config('app.current_tenant_id', $1, false)`,
+      [tenantUuid],
+    );
     const unitCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.physical_unit`,
+      `SELECT COUNT(*)::int AS cnt FROM public.physical_unit WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
     );
     const resCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.reservation_master`,
+      `SELECT COUNT(*)::int AS cnt FROM public.reservation_master WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
     );
     const outboxCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.integration_transactional_outbox WHERE delivery_status = 'PENDING'`,
+      `SELECT COUNT(*)::int AS cnt FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid AND delivery_status = 'PENDING'`,
+      [tenantUuid],
     );
     const auditLogCountRes = await driver.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log`,
+      `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
     );
     const ledgerVarRes = await driver.query<{ variance_try: string }>(
       `SELECT (
                 COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)
                 - COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)
               )::numeric(18,2)::text AS variance_try
-         FROM public.folio_ledger_entry`,
+         FROM public.folio_ledger_entry
+        WHERE tenant_id = $1::uuid`,
+      [tenantUuid],
     );
     const livePgUnitCount = Number(unitCountRes.rows[0]?.cnt ?? 0);
     const livePgReservationCount = Number(resCountRes.rows[0]?.cnt ?? 0);
