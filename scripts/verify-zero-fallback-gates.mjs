@@ -388,9 +388,12 @@ const zeroMatchGates = [
   },
   {
     id: 'R15.SEC1',
-    desc: 'Zero hardcoded HK-MAID-12 / Ayse Yilmaz actor fallbacks in Staff Mobile PWA server routes',
-    pattern: String.raw`Ayşe Yılmaz \(HK-MAID-12\)|mObj\['actorId'\] \|\| 'HK-MAID-12'|body\['reportedByStaffId'\] \|\| 'HK-MAID-12'|assignedMaidId \?\? 'HK-MAID-12'`,
-    roots: [path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx')],
+    desc: 'Zero hardcoded HK-MAID-12 / TECH-POOL-01 / TECH-HASAN-04 / EMP_POS_01 / Ayse Yilmaz actor fallbacks in Staff PWA or POS KDS server routes',
+    pattern: String.raw`HK-MAID-12|TECH-POOL-01|TECH-HASAN-04|EMP_POS_01|Ayşe Yılmaz`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/staff-mobile-pwa/src/staff-pwa-server.tsx'),
+      path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/pos-kds-server.tsx'),
+    ],
   },
   {
     id: 'R15.MATH2',
@@ -406,6 +409,12 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts'),
       path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts'),
     ],
+  },
+  {
+    id: 'R16.RBAC1',
+    desc: 'Zero fallback to routerDef.defaultPermissionKey in handleTrpc (fail-closed on unregistered RPC procedures)',
+    pattern: String.raw`procDef\?\.defaultPermissionKey \?\? routerDef\.defaultPermissionKey`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
   },
 ];
 
@@ -584,6 +593,23 @@ const minCountGates = [
     pattern: String.raw`DUMMY_SCRYPT_HASH`,
     roots: [path.join(REPO_ROOT, 'apps/pos-kds-terminal/src/index.ts')],
     min: 2,
+  },
+  {
+    id: 'R16.RBAC2',
+    desc: 'EXTENDED_PROCEDURE_DEFINITIONS and resolveRegisteredProcedureDef wired across domain-routers and http-rpc-gateway (>= 4)',
+    pattern: String.raw`EXTENDED_PROCEDURE_DEFINITIONS|resolveRegisteredProcedureDef`,
+    roots: [
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/routers/domain-routers.ts'),
+      path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
+    ],
+    min: 4,
+  },
+  {
+    id: 'R16.CUTOVER2',
+    desc: 'Elektra cutover CLI upserts AI_LAYER2_NIGHTLY_SWEEP into live public.admin_policy_toggles (>= 1)',
+    pattern: String.raw`INSERT INTO public\.admin_policy_toggles`,
+    roots: [path.join(REPO_ROOT, 'tools/elektra-cutover-cli/src/index.ts')],
+    min: 1,
   },
 ];
 
