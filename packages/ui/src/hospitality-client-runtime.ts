@@ -31,7 +31,8 @@ export function getHospitalityClientStyles(): string {
   return `
 #panoptesh-toast-container {
   position: fixed;
-  top: 20px;
+  top: auto;
+  bottom: 20px;
   right: 20px;
   z-index: 99999;
   display: flex;
@@ -2874,6 +2875,10 @@ export function getHospitalityInteractiveClientScript(
         guestsCount: parseInt(bds.guestsCount || '4', 10) || 4
       }).then(function(res) {
         var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Thermal Bath Reservation Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         bathBtn.textContent = 'Reserved · 25m Turnaround (' + (rData.updatedFolioBalanceTry || '5250.00') + ' TRY)';
         bathBtn.style.background = '#142F2B';
         bathBtn.style.color = '#76D1AE';
@@ -2938,7 +2943,12 @@ export function getHospitalityInteractiveClientScript(
         unitNumber: rds.unitNumber || 'VILLA-303',
         annualPeriodNumber: 10,
         periodDurationDays: 15
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('RCI Spacebank Deposit Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         rciBtn.textContent = 'Deposited to RCI Spacebank Pool';
         toast('Period Deposited to RCI Spacebank Pool (2,400 TP)', 'KMK Art. 59 (15 days) verified and RCI trading power credited.', 'success');
       });
@@ -2956,7 +2966,12 @@ export function getHospitalityInteractiveClientScript(
         unitCode: mds.unitCode || 'VILLA-303',
         grossRentalShareTry: mds.grossTry || '70000.00',
         aidatDueTry: mds.aidatTry || '25000.00'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Aidat Mahsup Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         mahsupBtn.textContent = 'Aidat Offset & Expense Voucher Confirmed';
         toast('Rental Pool Withholding (20%) & Aidat Offset Confirmed', 'GVK Art. 94/5-a (20% Stopaj) and VUK Art. 234 Expense Voucher generated.', 'success');
       });
@@ -2974,7 +2989,12 @@ export function getHospitalityInteractiveClientScript(
         vote: vds.vote || 'KABUL',
         arsaPayi: vds.arsaPayi || '1/24',
         agendaType: vds.agendaType || 'STANDARD'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('General Assembly Vote Rejected', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         voteBtn.textContent = 'Vote Recorded (' + (vds.vote || 'KABUL') + ')';
         toast('General Assembly Vote Recorded (KMK Art. 31 Verified)', 'Dual-majority (Headcount and Land Share) cryptographic ballot processed.', 'success');
       });
@@ -3055,7 +3075,12 @@ export function getHospitalityInteractiveClientScript(
         courseNumber: fds.courseNumber || 1,
         station: fds.station || 'KDS-HOT-LINE',
         itemName: fds.itemName || 'Kıymalı Narven Pidesi'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('KDS Fire Course Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         toast('Course Fired to Kitchen KDS', 'Course #' + (fds.courseNumber || 1) + ' dispatched to kitchen station.', 'success');
       });
       return;
@@ -3071,7 +3096,12 @@ export function getHospitalityInteractiveClientScript(
         wristbandId: sds.wristbandId || 'WB-MIFARE-304',
         roomNumber: sds.roomNumber || '304',
         folioId: sds.folioId || 'FOL-104'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('Check Settlement Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         toast('Check Settled & Posted to Folio', (sds.checkId || 'CHK-101') + ' transferred to room folio via MIFARE wristband.', 'success');
       });
       return;
@@ -3084,7 +3114,12 @@ export function getHospitalityInteractiveClientScript(
       postJson('/api/kds/bump-ticket', {
         ticketId: kds.ticketId || 'TKT-201',
         station: kds.station || 'KDS-HOT-LINE'
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast('KDS Bump Failed', (rData && (rData.message || rData.error)) || ('HTTP ' + ((res && res.status) || 500)), 'error');
+          return;
+        }
         kdsBumpBtn.textContent = 'BUMPED (SERVED)';
         toast('Kitchen Ticket Bumped', (kds.ticketId || 'TKT-201') + ' marked ready for service.', 'success');
       });
