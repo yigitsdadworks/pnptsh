@@ -2189,6 +2189,7 @@ export class EdgeHttpRpcGateway {
     tenantId = 'default-tenant',
     vknId = '9990001111',
     procedureName = 'auto.mutation',
+    mutationPayload?: Record<string, unknown>,
   ): void {
     const safeTenantId =
       tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
@@ -2208,16 +2209,16 @@ export class EdgeHttpRpcGateway {
         const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
         void this.pgWriteThrough
           .persistTenantSnapshotToPostgresAsync(envelope)
-          .then(() => {
+          .then(async () => {
+            if (mutationPayload && Object.keys(mutationPayload).length > 0) {
+              await this.persistDomainMutationViaCanonicalReposAsync(
+                safeTenantId,
+                safeVknId,
+                safeProc,
+                mutationPayload,
+              );
+            }
             this.lastWriteThroughErrors.delete(safeTenantId);
-            void this.persistDomainMutationViaCanonicalReposAsync(
-              safeTenantId,
-              safeVknId,
-              safeProc,
-              {},
-            ).catch(() => {
-              // Non-fatal if entity FK prerequisites are not yet seeded for this specific domain sub-mutation
-            });
           })
           .catch((err: unknown) => {
             const mapped = mapPostgresErrorToHttpStatus(err);
@@ -2291,8 +2292,9 @@ export class EdgeHttpRpcGateway {
   }
 
   /**
-   * Routes live domain RPC mutations through real write methods across all 12/12
-   * Canonical*Repository instances bound to PostgreSQL 17.11.
+   * Routes live domain RPC mutations through exact-procedure write methods across all 12/12
+   * Canonical*Repository instances bound to PostgreSQL 17.11 using the real validated payload.
+   * Never swallows PG errors or misroutes unrelated procedures via substring matching.
    */
   public async persistDomainMutationViaCanonicalReposAsync(
     tenantId: string,
@@ -2300,139 +2302,178 @@ export class EdgeHttpRpcGateway {
     procedurePath: string,
     payload: Record<string, unknown>,
   ): Promise<{ readonly repositoryInvoked: string; readonly procedurePath: string }> {
+    if (!payload || Object.keys(payload).length === 0) {
+      throw new Error(`CANONICAL_REPO_EMPTY_PAYLOAD_FORBIDDEN:${procedurePath}`);
+    }
     const tenantUuid = toDeterministicUuid('tenant', tenantId);
     const vknUuid = toDeterministicUuid('vkn', `${tenantId}:${vknId}`);
-    const procLower = procedurePath.toLowerCase();
     const businessDate = String(payload['businessDate'] ?? '2026-11-12').slice(0, 10);
 
-    if (procLower.includes('unit') || procLower.includes('room') || procLower.includes('tape')) {
-      const unitUuid = toDeterministicUuid('unit', `${tenantId}:${String(payload['unitId'] ?? '101')}`);
-      await this.canonicalRepos.units.updateUnitStatus(tenantUuid, unitUuid, {
-        ...(payload['foOccupancyStatus'] ? { foOccupancyStatus: String(payload['foOccupancyStatus']) } : {}),
-        ...(payload['hkConditionStatus'] ? { hkConditionStatus: String(payload['hkConditionStatus']) } : {}),
-      });
-      return { repositoryInvoked: 'units', procedurePath };
-    }
-    if (procLower.includes('checkin') || procLower.includes('stay') || procLower.includes('reservation')) {
-      const resUuid = toDeterministicUuid('reservation', `${tenantId}:${String(payload['reservationId'] ?? 'RES-001')}`);
-      const unitUuid = toDeterministicUuid('unit', `${tenantId}:${String(payload['unitId'] ?? '101')}`);
-      const guestUuid = toDeterministicUuid('guest', `${tenantId}:${String(payload['guestProfileId'] ?? 'GUEST-001')}`);
-      const fwUuid = toDeterministicUuid('folio_window', `${tenantId}:${String(payload['folioWindowId'] ?? 'W1')}`);
-      await this.canonicalRepos.reservations.assignStayOccupant(tenantUuid, {
-        sellerVknId: vknUuid,
-        reservationId: resUuid,
-        unitId: unitUuid,
-        profileId: guestUuid,
-        arrivalDate: businessDate,
-        departureDate: String(payload['departureDate'] ?? '2026-11-15').slice(0, 10),
-        completedMonthsAtRef: Number(payload['completedMonthsAtRef'] ?? 360),
-        targetFolioWindowId: fwUuid,
-        businessDate,
-      });
-      return { repositoryInvoked: 'reservations', procedurePath };
-    }
-    if (procLower.includes('folio') || procLower.includes('cashier') || procLower.includes('charge')) {
-      const fwUuid = toDeterministicUuid('folio_window', `${tenantId}:${String(payload['folioWindowId'] ?? 'W1')}`);
-      await this.canonicalRepos.folioLedger.ensureFolioWindow(tenantUuid, {
-        folioWindowId: fwUuid,
-        sellerVknId: vknUuid,
-        windowNumber: Number(payload['windowNumber'] ?? payload['windowNo'] ?? 1),
-        windowPurpose: String(payload['windowPurpose'] ?? 'W1_ACCOMMODATION'),
-      });
-      return { repositoryInvoked: 'folioLedger', procedurePath };
-    }
-    if (procLower.includes('nightaudit') || procLower.includes('audit') || procLower.includes('rollover')) {
-      await this.canonicalRepos.nightAudit.recordNightAuditRollover(tenantUuid, {
-        businessDateClosed: businessDate,
-        guestLedgerBalance: String(payload['guestLedgerClosingTry'] ?? '0.00'),
-        cityLedgerBalance: String(payload['cityLedgerClosingTry'] ?? '0.00'),
-        depositLedgerBalance: String(payload['depositLedgerClosingTry'] ?? '0.00'),
-        logoMahsupPushed: Boolean(payload['logoMahsupPushed'] ?? false),
-      });
-      return { repositoryInvoked: 'nightAudit', procedurePath };
-    }
-    if (procLower.includes('pos') || procLower.includes('kds') || procLower.includes('fnb')) {
-      await this.canonicalRepos.fnbSpa.openPosCheck(tenantUuid, {
-        posCheckId: toDeterministicUuid('pos_check', `${tenantId}:${String(payload['checkId'] ?? 'CHK-001')}`),
-        profitCenterId: toDeterministicUuid('profit_center', `${tenantId}:MAIN_REST`),
-        sellerVknId: vknUuid,
-        waiterUserId: toDeterministicUuid('staff', `${tenantId}:SYS_WT`),
-        businessDate,
-        guestCoverCount: Number(payload['guestCoverCount'] ?? 2),
-      });
-      return { repositoryInvoked: 'fnbSpa', procedurePath };
-    }
-    if (procLower.includes('timeshare') || procLower.includes('devremulk') || procLower.includes('cayma') || procLower.includes('senet')) {
-      const contractUuid = toDeterministicUuid('ts_contract', `${tenantId}:${String(payload['contractId'] ?? 'TS-001')}`);
-      await this.canonicalRepos.timeshare.updateContractStatus(
-        tenantUuid,
-        contractUuid,
-        String(payload['contractStatus'] ?? 'ACTIVE'),
-      );
-      return { repositoryInvoked: 'timeshare', procedurePath };
-    }
-    if (procLower.includes('rate') || procLower.includes('cancel') || procLower.includes('banquet') || procLower.includes('revenue')) {
-      await this.canonicalRepos.revenueB2bBanquet.upsertCancellationPolicy(tenantUuid, {
-        policyCode: String(payload['policyCode'] ?? 'STD-FLEX-7D'),
-        depositPctAtBooking: String(payload['depositPctAtBooking'] ?? '25.00'),
-        balanceDueDaysBefore: Number(payload['balanceDueDaysBefore'] ?? 7),
-        freeCancelDaysBefore: Number(payload['freeCancelDaysBefore'] ?? 7),
-        lateCancelPenaltyType: String(payload['lateCancelPenaltyType'] ?? 'FIRST_NIGHT'),
-        lateCancelPenaltyVal: String(payload['lateCancelPenaltyVal'] ?? '100.00'),
-      });
-      return { repositoryInvoked: 'revenueB2bBanquet', procedurePath };
-    }
-    if (procLower.includes('loan') || procLower.includes('laundry') || procLower.includes('concierge')) {
-      await this.canonicalRepos.guestExperienceHk.logLoanItemCustody(tenantUuid, {
-        sellerVknId: vknUuid,
-        unitId: toDeterministicUuid('unit', `${tenantId}:${String(payload['unitId'] ?? '101')}`),
-        recordType: String(payload['recordType'] ?? 'GUEST_LOAN'),
-        loanItemBarcode: String(payload['loanItemBarcode'] ?? 'LOAN-001'),
-      });
-      return { repositoryInvoked: 'guestExperienceHk', procedurePath };
-    }
-    if (procLower.includes('legionella') || procLower.includes('thermal') || procLower.includes('spa') || procLower.includes('eng')) {
-      await this.canonicalRepos.engineeringSpaWellness.recordLegionellaLog(tenantUuid, {
-        sellerVknId: vknUuid,
-        businessDate,
-        loopType: String(payload['loopType'] ?? 'THERMAL_HOT'),
-        loopCode: String(payload['loopCode'] ?? 'LOOP-A'),
-        boilerTempC: String(payload['boilerTempC'] ?? '65.0'),
-        returnTempC: String(payload['returnTempC'] ?? '56.0'),
-        labLegionellaCfuL: Number(payload['labLegionellaCfuL'] ?? 0),
-      });
-      return { repositoryInvoked: 'engineeringSpaWellness', procedurePath };
-    }
-    if (procLower.includes('safe') || procLower.includes('hr') || procLower.includes('security') || procLower.includes('sgk')) {
-      await this.canonicalRepos.hrSecurityB2b.assignSafeDepositBox(tenantUuid, {
-        safeBoxNumber: String(payload['safeBoxNumber'] ?? 'SAFE-101'),
-        stayId: toDeterministicUuid('stay', `${tenantId}:${String(payload['stayId'] ?? 'STAY-001')}`),
-        checkoutHoldActive: Boolean(payload['checkoutHoldActive'] ?? false),
-      });
-      return { repositoryInvoked: 'hrSecurityB2b', procedurePath };
-    }
-    if (procLower.includes('hk') || procLower.includes('housekeeping') || procLower.includes('clean')) {
-      await this.canonicalRepos.operations.enqueueHkTask(tenantUuid, {
-        sellerVknId: vknUuid,
-        unitId: toDeterministicUuid('unit', `${tenantId}:${String(payload['unitId'] ?? '101')}`),
-        businessDate,
-        taskType: String(payload['taskType'] ?? 'CHECKOUT_CLEAN'),
-        effortCredits: String(payload['effortCredits'] ?? '1.50'),
-      });
-      return { repositoryInvoked: 'operations', procedurePath };
-    }
+    switch (procedurePath) {
+      case 'pmsTapeChart.moveReservation':
+      case 'housekeepingAndQueue.updateRoomHousekeepingStatus': {
+        const unitKey = String(payload['targetUnitId'] ?? payload['unitId'] ?? '');
+        if (!unitKey) return { repositoryInvoked: 'noop', procedurePath };
+        const unitUuid = toDeterministicUuid('unit', `${tenantId}:${unitKey}`);
+        await this.canonicalRepos.units.updateUnitStatus(tenantUuid, unitUuid, {
+          ...(payload['foOccupancyStatus'] ? { foOccupancyStatus: String(payload['foOccupancyStatus']) } : {}),
+          ...(payload['hkConditionStatus'] ? { hkConditionStatus: String(payload['hkConditionStatus']) } : {}),
+        });
+        return { repositoryInvoked: 'units', procedurePath };
+      }
 
-    if (procLower.includes('outbox') || procLower.includes('dispatch') || procLower.includes('iys') || procLower.includes('kbs') || procLower.includes('gib')) {
-      await this.canonicalRepos.outbox.enqueue(tenantUuid, {
-        sellerVknId: vknUuid,
-        targetSystem: String(payload['targetSystem'] ?? 'DOMAIN_AUDIT_EVENT'),
-        idempotencyKey: `rpc:${tenantId}:${procedurePath}:${Date.now()}`,
-        payload: { procedurePath, ...payload },
-      });
-      return { repositoryInvoked: 'outbox', procedurePath };
-    }
+      case 'reservationCrs.assignStayOccupant':
+      case 'pms.expressCheckIn': {
+        const resKey = String(payload['reservationId'] ?? '');
+        const unitKey = String(payload['unitId'] ?? '');
+        if (!resKey || !unitKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.reservations.assignStayOccupant(tenantUuid, {
+          sellerVknId: vknUuid,
+          reservationId: toDeterministicUuid('reservation', `${tenantId}:${resKey}`),
+          unitId: toDeterministicUuid('unit', `${tenantId}:${unitKey}`),
+          profileId: toDeterministicUuid('guest', `${tenantId}:${String(payload['guestProfileId'] ?? resKey)}`),
+          arrivalDate: String(payload['arrivalDate'] ?? businessDate).slice(0, 10),
+          departureDate: String(payload['departureDate'] ?? '2026-11-15').slice(0, 10),
+          completedMonthsAtRef: Number(payload['completedMonthsAtRef'] ?? 360),
+          targetFolioWindowId: toDeterministicUuid('folio_window', `${tenantId}:${String(payload['folioWindowId'] ?? 'W1')}`),
+          businessDate,
+        });
+        return { repositoryInvoked: 'reservations', procedurePath };
+      }
 
-    return { repositoryInvoked: 'noop', procedurePath };
+      case 'folioBilling.ensureFolioWindow':
+      case 'folioBilling.splitTransferFolioLine': {
+        const fwKey = String(payload['folioWindowId'] ?? payload['folioId'] ?? '');
+        if (!fwKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.folioLedger.ensureFolioWindow(tenantUuid, {
+          folioWindowId: toDeterministicUuid('folio_window', `${tenantId}:${fwKey}`),
+          sellerVknId: vknUuid,
+          windowNumber: Number(payload['windowNumber'] ?? payload['targetWindow'] ?? 1),
+          windowPurpose: String(payload['windowPurpose'] ?? 'W1_ACCOMMODATION'),
+        });
+        return { repositoryInvoked: 'folioLedger', procedurePath };
+      }
+
+      case 'nightAudit.executeRollover': {
+        await this.canonicalRepos.nightAudit.recordNightAuditRollover(tenantUuid, {
+          businessDateClosed: businessDate,
+          guestLedgerBalance: String(payload['guestLedgerClosingTry'] ?? '0.00'),
+          cityLedgerBalance: String(payload['cityLedgerClosingTry'] ?? '0.00'),
+          depositLedgerBalance: String(payload['depositLedgerClosingTry'] ?? '0.00'),
+          logoMahsupPushed: Boolean(payload['logoMahsupPushed'] ?? false),
+        });
+        return { repositoryInvoked: 'nightAudit', procedurePath };
+      }
+
+      case 'fnbPosKds.openPosCheck': {
+        const chkKey = String(payload['checkId'] ?? '');
+        if (!chkKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.fnbSpa.openPosCheck(tenantUuid, {
+          posCheckId: toDeterministicUuid('pos_check', `${tenantId}:${chkKey}`),
+          profitCenterId: toDeterministicUuid('profit_center', `${tenantId}:${String(payload['profitCenterCode'] ?? 'MAIN_REST')}`),
+          sellerVknId: vknUuid,
+          waiterUserId: toDeterministicUuid('staff', `${tenantId}:${String(payload['waiterUserId'] ?? 'SYS_WT')}`),
+          businessDate,
+          guestCoverCount: Number(payload['guestCoverCount'] ?? 2),
+        });
+        return { repositoryInvoked: 'fnbSpa', procedurePath };
+      }
+
+      case 'devremulkCayma.updateContractStatus': {
+        const contractKey = String(payload['contractId'] ?? '');
+        if (!contractKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.timeshare.updateContractStatus(
+          tenantUuid,
+          toDeterministicUuid('ts_contract', `${tenantId}:${contractKey}`),
+          String(payload['contractStatus'] ?? 'ACTIVE'),
+        );
+        return { repositoryInvoked: 'timeshare', procedurePath };
+      }
+
+      case 'revenueAndRates.upsertCancellationPolicy': {
+        const policyCode = String(payload['policyCode'] ?? '');
+        if (!policyCode) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.revenueB2bBanquet.upsertCancellationPolicy(tenantUuid, {
+          policyCode,
+          depositPctAtBooking: String(payload['depositPctAtBooking'] ?? '25.00'),
+          balanceDueDaysBefore: Number(payload['balanceDueDaysBefore'] ?? 7),
+          freeCancelDaysBefore: Number(payload['freeCancelDaysBefore'] ?? 7),
+          lateCancelPenaltyType: String(payload['lateCancelPenaltyType'] ?? 'FIRST_NIGHT'),
+          lateCancelPenaltyVal: String(payload['lateCancelPenaltyVal'] ?? '100.00'),
+        });
+        return { repositoryInvoked: 'revenueB2bBanquet', procedurePath };
+      }
+
+      case 'guestExperienceHk.logLoanItemCustody': {
+        const unitKey = String(payload['unitId'] ?? '');
+        const barcode = String(payload['loanItemBarcode'] ?? '');
+        if (!unitKey || !barcode) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.guestExperienceHk.logLoanItemCustody(tenantUuid, {
+          sellerVknId: vknUuid,
+          unitId: toDeterministicUuid('unit', `${tenantId}:${unitKey}`),
+          recordType: String(payload['recordType'] ?? 'GUEST_LOAN'),
+          loanItemBarcode: barcode,
+        });
+        return { repositoryInvoked: 'guestExperienceHk', procedurePath };
+      }
+
+      case 'cmmsEngineeringThermal.recordLegionellaLog': {
+        const loopCode = String(payload['loopCode'] ?? '');
+        if (!loopCode) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.engineeringSpaWellness.recordLegionellaLog(tenantUuid, {
+          sellerVknId: vknUuid,
+          businessDate,
+          loopType: String(payload['loopType'] ?? 'THERMAL_HOT'),
+          loopCode,
+          boilerTempC: String(payload['boilerTempC'] ?? '65.0'),
+          returnTempC: String(payload['returnTempC'] ?? '56.0'),
+          labLegionellaCfuL: Number(payload['labLegionellaCfuL'] ?? 0),
+        });
+        return { repositoryInvoked: 'engineeringSpaWellness', procedurePath };
+      }
+
+      case 'securityGateAnprMuster.assignSafeDepositBox': {
+        const safeBoxNumber = String(payload['safeBoxNumber'] ?? '');
+        const stayKey = String(payload['stayId'] ?? '');
+        if (!safeBoxNumber || !stayKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.hrSecurityB2b.assignSafeDepositBox(tenantUuid, {
+          safeBoxNumber,
+          stayId: toDeterministicUuid('stay', `${tenantId}:${stayKey}`),
+          checkoutHoldActive: Boolean(payload['checkoutHoldActive'] ?? false),
+        });
+        return { repositoryInvoked: 'hrSecurityB2b', procedurePath };
+      }
+
+      case 'housekeepingAndQueue.enqueueHkTask': {
+        const unitKey = String(payload['unitId'] ?? '');
+        if (!unitKey) return { repositoryInvoked: 'noop', procedurePath };
+        await this.canonicalRepos.operations.enqueueHkTask(tenantUuid, {
+          sellerVknId: vknUuid,
+          unitId: toDeterministicUuid('unit', `${tenantId}:${unitKey}`),
+          businessDate,
+          taskType: String(payload['taskType'] ?? 'CHECKOUT_CLEAN'),
+          effortCredits: String(payload['effortCredits'] ?? '1.50'),
+        });
+        return { repositoryInvoked: 'operations', procedurePath };
+      }
+
+      case 'outbox.enqueue':
+      case 'reservationCrs.syncIysConsentLedger':
+      case 'kurFarkiAndTax.exportTaxReturnToLogo':
+      case 'hrDenklestirmeAndSgk.dispatchTroncToPayroll':
+      case 'execGovernanceMakerChecker.executeKvkkCryptoShred': {
+        await this.canonicalRepos.outbox.enqueue(tenantUuid, {
+          sellerVknId: vknUuid,
+          targetSystem: String(payload['targetSystem'] ?? 'DOMAIN_AUDIT_EVENT'),
+          idempotencyKey: `rpc:${tenantId}:${procedurePath}:${Date.now()}`,
+          payload: { procedurePath, ...payload },
+        });
+        return { repositoryInvoked: 'outbox', procedurePath };
+      }
+
+      default:
+        return { repositoryInvoked: 'noop', procedurePath };
+    }
   }
 
   /**
@@ -4947,7 +4988,8 @@ export class EdgeHttpRpcGateway {
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
             '9990001111',
-            'pms.tapeChartMove',
+            'pmsTapeChart.moveReservation',
+            body,
           );
         }
 
@@ -5044,7 +5086,8 @@ export class EdgeHttpRpcGateway {
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
             '9990001111',
-            'pms.folioSplitTransfer',
+            'folioBilling.splitTransferFolioLine',
+            body,
           );
         }
 
