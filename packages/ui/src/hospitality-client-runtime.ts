@@ -3673,6 +3673,17 @@ export function getHospitalityInteractiveClientScript(
       fields[key] = val;
     });
 
+    var submitterBtn =
+      (ev && ev.submitter && typeof ev.submitter.getAttribute === 'function' ? ev.submitter : null) ||
+      form.querySelector('button[type="submit"][data-action], button[data-action]');
+    var formButtonAction =
+      (submitterBtn && submitterBtn.getAttribute('data-action')) ||
+      form.getAttribute('data-action') ||
+      '';
+    if (formButtonAction && !fields.buttonAction) {
+      fields.buttonAction = formButtonAction;
+    }
+
     var explicitAction = form.getAttribute('action');
     var screenCode =
       form.getAttribute('data-screen-code') ||
