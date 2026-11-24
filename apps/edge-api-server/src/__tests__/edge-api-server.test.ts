@@ -901,7 +901,7 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-pms-alloc-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'FO_UNIT_MATCH',
+        permissionKey: 'FO_CHECKIN_EXECUTE',
         scopeContext: { vknId: 'VKN-HOTEL-01' },
         input: {
           reservationId: 'RES-TAPE-01',
@@ -924,7 +924,7 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-crs-bkg-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'FO_RESERVATION_READ',
+        permissionKey: 'FO_CHECKIN_EXECUTE',
         scopeContext: { vknId: 'VKN-HOTEL-01' },
         input: {
           arrivalDate: '2026-12-01',
@@ -1069,8 +1069,8 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-na-rollover-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'FIN_AUDIT_VERIFY',
-        scopeContext: { vknId: '9990001111' },
+        permissionKey: 'EXEC_TOGGLE_MUTATE',
+        scopeContext: { vknId: '9990001111', checkerApprovedByActorId: 'actor-checker-cfo-02' },
         input: {
           businessDateToClose: '2026-11-12',
           nextBusinessDate: '2026-11-13',
@@ -1117,8 +1117,8 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-cayma-statutory-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'TS_CAYMA_READ',
-        scopeContext: { vknId: '9990004444' },
+        permissionKey: 'TS_CONTRACT_EXECUTE',
+        scopeContext: { vknId: '9990004444', checkerApprovedByActorId: 'actor-checker-cfo-02' },
         input: {
           contractId: 'DVR-2026-081',
         },
@@ -1159,8 +1159,8 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-ftr-13l-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'CLINIC_13L_READ',
-        scopeContext: { vknId: '9990002222' },
+        permissionKey: 'FIN_REBATE_POST',
+        scopeContext: { vknId: '9990002222', checkerApprovedByActorId: 'actor-checker-cfo-02' },
         input: {
           dossierId: 'DOS-13L-001',
           invoiceGrossMatrah: '50000.00',
@@ -1204,8 +1204,8 @@ describe('Wave 5 Part A: Edge API Server Architecture', () => {
         callType: 'MUTATION',
         idempotencyKey: `idem-mc-approve-${Date.now()}`,
         actor: authorizedGmActor,
-        permissionKey: 'FIN_AUDIT_VERIFY',
-        scopeContext: { vknId: '9990001111' },
+        permissionKey: 'EXEC_TOGGLE_MUTATE',
+        scopeContext: { vknId: '9990001111', checkerApprovedByActorId: 'actor-checker-cfo-02' },
         input: {
           proposalId: 'prop_fin_rebate_99',
           requestedByActorId: 'actor-fo-mgr-01', // Different from authorizedGmActor ('actor-gm-001')

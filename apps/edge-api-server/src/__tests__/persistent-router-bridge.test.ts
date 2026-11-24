@@ -90,11 +90,7 @@ describe('Wave 17B: Persistent Router Bridge & 4 Durable Recovery Sagas', () => 
             ? `idem_${routerKey}_${procName}_${Date.now()}_${Math.random()}`
             : undefined;
 
-          const effectivePermissionKey = MAKER_CHECKER_ACTIONS.has(procDef.defaultPermissionKey)
-            ? (MAKER_CHECKER_ACTIONS.has(routerDef.defaultPermissionKey)
-                ? 'FIN_AUDIT_VERIFY'
-                : routerDef.defaultPermissionKey)
-            : procDef.defaultPermissionKey;
+          const effectivePermissionKey = procDef.defaultPermissionKey;
 
           const response = await executePersistentRouterRpc(
             {
@@ -105,7 +101,7 @@ describe('Wave 17B: Persistent Router Bridge & 4 Durable Recovery Sagas', () => 
               actor: authorizedGmActor,
               permissionKey: effectivePermissionKey,
               sellerVknId: 'VKN-HOTEL-01',
-              scopeContext: { vknId: 'VKN-HOTEL-01' },
+              scopeContext: { vknId: 'VKN-HOTEL-01', checkerApprovedByActorId: 'actor-checker-cfo-02' },
               ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
               input: {
                 testEcho: true,

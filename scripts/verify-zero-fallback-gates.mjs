@@ -611,6 +611,27 @@ const minCountGates = [
     roots: [path.join(REPO_ROOT, 'tools/elektra-cutover-cli/src/index.ts')],
     min: 1,
   },
+  {
+    id: 'R17.RBAC3',
+    desc: 'REST/Workflow/Saga parallel dispatchers enforce REST_ROUTE_PERMISSION_MAP RBAC in http-rpc-gateway.ts',
+    pattern: String.raw`REST_ROUTE_PERMISSION_MAP|resolveRestRoutePermission`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts')],
+    min: 2,
+  },
+  {
+    id: 'R17.RBAC4',
+    desc: 'domain-routers.ts authorizeProcedure fails closed with UNREGISTERED_PROCEDURE and blocks permissionKey spoofing',
+    pattern: String.raw`UNREGISTERED_PROCEDURE`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/routers/domain-routers.ts')],
+    min: 1,
+  },
+  {
+    id: 'R17.SUPERAPP2',
+    desc: 'guest-owner-superapp enforces Guest PNR login, Devremulk owner scrypt login, phone-verified SMS reset, and PASSWORD_CHANGE_REQUIRED',
+    pattern: String.raw`/api/superapp/auth/(guest-login|owner-login|owner-reset-password|owner-change-password)|PASSWORD_CHANGE_REQUIRED`,
+    roots: [path.join(REPO_ROOT, 'apps/guest-owner-superapp/src/guest-superapp-server.tsx')],
+    min: 5,
+  },
 ];
 
 let failed = false;

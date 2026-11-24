@@ -1641,7 +1641,21 @@ export class EdgeHttpRpcGateway {
     }
 
     if (permissionKey) {
-      const decision = can(actor, permissionKey, scopeContext ?? (targetVknId ? { vknId: targetVknId } : undefined));
+      const normalizedActor: ActorContext = Array.isArray(actor.roleBitmask)
+        ? {
+            ...actor,
+            roleBitmask: [
+              BigInt(actor.roleBitmask[0] ?? 0),
+              BigInt(actor.roleBitmask[1] ?? 0),
+              BigInt(actor.roleBitmask[2] ?? 0),
+            ] as const,
+          }
+        : actor;
+      const decision = can(
+        normalizedActor,
+        permissionKey,
+        scopeContext ?? (targetVknId ? { vknId: targetVknId } : undefined),
+      );
       if (!decision.allowed) {
         return {
           status: 403,

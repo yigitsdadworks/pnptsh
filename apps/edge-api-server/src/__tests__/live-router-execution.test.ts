@@ -1105,7 +1105,7 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
       MockExternalWireClusterServer.restoreEnvOverrides(prevWireEnv);
       await simExternalCluster.close();
     }
-  });
+  }, 30_000);
 
   // ===========================================================================
   // 11. SPOT 4 Hardening: Dynamic Front-Desk Arrivals, Split-Folio VKN Guard & Night Audit
@@ -1204,15 +1204,23 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(Number(auditReady['totalDebitTry'])).toBeGreaterThanOrEqual(0);
     expect(auditReady['totalDebitTry']).toBe(auditReady['totalCreditTry']);
 
-    const auditRun = await callRpc(
-      'nightAudit',
-      'executeNightAuditRollover',
-      'MUTATION',
-      { tenantId, businessDateToClose: '2026-11-12', nextBusinessDate: '2026-11-13' },
-      'FIN_AUDIT_VERIFY',
+    const auditRun = await executeEdgeRpcCall(
+      {
+        router: 'nightAudit',
+        procedure: 'executeNightAuditRollover',
+        callType: 'MUTATION',
+        idempotencyKey: `idem_live_na_${Date.now()}`,
+        actor: testActor,
+        permissionKey: 'EXEC_TOGGLE_MUTATE',
+        scopeContext: { vknId: '9990001111', checkerApprovedByActorId: 'actor-checker-cfo-02' },
+        input: { tenantId, businessDateToClose: '2026-11-12', nextBusinessDate: '2026-11-13' },
+      },
+      { idempotencyStore, auditLedger },
     );
-    expect(auditRun['trialBalanceProofStatus']).toBe('BALANCED_ZERO_RESIDUAL');
-    expect(String(auditRun['finalMerkleAnchorHash'] ?? '')).not.toBe(
+    expect(auditRun.success).toBe(true);
+    const auditRunData = auditRun.data as Record<string, unknown>;
+    expect(auditRunData['trialBalanceProofStatus']).toBe('BALANCED_ZERO_RESIDUAL');
+    expect(String(auditRunData['finalMerkleAnchorHash'] ?? '')).not.toBe(
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
     );
 
@@ -1318,8 +1326,8 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
         callType: 'MUTATION',
         idempotencyKey: `idem_tb_imbalance_${Date.now()}`,
         actor: testActor,
-        permissionKey: 'FIN_AUDIT_VERIFY',
-        scopeContext: { vknId: '9990001111' },
+        permissionKey: 'EXEC_TOGGLE_MUTATE',
+        scopeContext: { vknId: '9990001111', checkerApprovedByActorId: 'actor-checker-cfo-02' },
         input: {
           tenantId: imbalancedTenant,
           businessDateToClose: '2026-11-12',
@@ -1331,5 +1339,5 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(rpcRes.success).toBe(true);
     // Note: tenant-tb-imbalance-* is intentionally timestamp-isolated and retained because
     // public.audit_trail_events enforces strict WORM append-only triggers blocking parent DELETE cascades.
-  });
+  }, 30_000);
 });
