@@ -952,10 +952,10 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
       const method = (req.method ?? 'GET').toUpperCase();
 
       // Mandatory Session Auth + 192-bit ABAC RBAC Gate across all /api/* endpoints
+      let authenticatedActor: ActorContext | null = null;
       if (pathname.startsWith('/api/')) {
         const sessionSecret =
           options?.sessionHmacSecret ?? process.env['PANOPTESH_SESSION_HMAC_SECRET'];
-        let authenticatedActor: ActorContext | null = null;
         let authFailReason = 'MISSING_OR_INVALID_SESSION_TOKEN';
 
         const actorCtxHdr = req.headers['x-actor-context'] as string | undefined;
@@ -1621,7 +1621,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const wristbandId = String(body['wristbandId'] || 'WB-MIFARE-304');
         const roomNumber = String(body['roomNumber'] || '304');
         const folioId = String(body['folioId'] || 'FOL-104');
-        const waiterEmployeeId = String(body['waiterEmployeeId'] || body['actorId'] || 'EMP_POS_01');
+        const waiterEmployeeId = authenticatedActor?.id ?? 'UNASSIGNED';
 
         const existingIdx = store.openChecks.findIndex((c) => c.checkId === checkId);
         const existingChk = existingIdx >= 0 ? store.openChecks[existingIdx]! : undefined;
@@ -1650,7 +1650,8 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         if (candidateItems.length > 0) {
           for (let idx = 0; idx < candidateItems.length; idx++) {
             const it = candidateItems[idx]!;
-            const qty = Math.max(1, Number(it.quantity || 1));
+            const qtyDec = Decimal.max(new Decimal(1), new Decimal(String(it.quantity ?? 1)));
+            const qty = Number(qtyDec.toFixed(3));
             const lineGross = it.grossTry
               ? parseCleanMoneyAmount(it.grossTry, '0.00')
               : parseCleanMoneyAmount(it.unitPriceTry, '250.00').multiply(qty);

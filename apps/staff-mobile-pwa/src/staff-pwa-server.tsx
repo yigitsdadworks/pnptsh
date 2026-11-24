@@ -829,7 +829,7 @@ function renderStaffDocumentHtml(
           var catVal = (catSelect && catSelect.value) || cmmsBtn.getAttribute('data-defect-category') || 'HVAC_GEOTHERMAL';
           var sevVal = (sevSelect && sevSelect.value) || cmmsBtn.getAttribute('data-severity') || 'URGENT';
           var descVal = (descInput && descInput.value) || 'Geothermal fan-coil actuator leak & demirbas inspection required';
-          var staffVal = (staffInput && staffInput.value) || 'HK-MAID-12';
+          var staffVal = (staffInput && staffInput.value) || 'SESSION_ACTOR';
 
           fetch('/api/staff/create-cmms-ticket', {
             method: 'POST',
@@ -899,7 +899,7 @@ function renderStaffDocumentHtml(
               taskType: taskVal,
               sparePartSku: skuVal,
               sparePartQtyUsed: qtyVal,
-              technicianId: 'TECH-HASAN-04'
+              technicianId: 'SESSION_ACTOR'
             })
           })
           .then(function(r) { return r.json(); })
@@ -987,7 +987,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
   function evaluateAndRecordPoolOrLoopTelemetry(
     body: Record<string, unknown>,
     store: ReturnType<typeof getLiveStaffMobileStore>,
-    actorStaffId = 'TECH-POOL-01',
+    actorStaffId = 'UNASSIGNED',
   ): {
     reading: LivePoolReading;
     poolName: string;
@@ -1051,7 +1051,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         loopId: String(body['loopId'] || poolId),
         location: poolName,
         temperatureCelsius: legionellaTempDec,
-        loggedByStaffId: String(body['loggedByStaffId'] || actorStaffId),
+        loggedByStaffId: actorStaffId,
       });
       legionellaCompliant = loopLog.reading.isSafeLegionellaThreshold;
       if (loopLog.triggeredEmergencyWorkOrder) {
@@ -1066,7 +1066,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           defectCategory: 'PLUMBING_THERMAL',
           severity: 'URGENT',
           description: `P1 LEGIONELLA_THERMAL_SHOCK_70C (${triggered.type}): ${triggered.alertReason}`,
-          reportedByStaffId: String(body['loggedByStaffId'] || actorStaffId),
+          reportedByStaffId: actorStaffId,
           status: 'DISPATCHED_TO_CMMS',
           createdAtIso: triggered.createdAt,
         };
@@ -1563,13 +1563,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
                 ? {
                     ...store.roomTurnovers[existingRoomIdx]!,
                     hkCondition: mappedCond,
-                    assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+                    assignedMaidId: mutation.actorId,
                   }
                 : {
                     roomNumber,
                     blockCode: String(p['blockCode'] || 'BLOCK-B2'),
                     hkCondition: mappedCond,
-                    assignedMaidId: String(p['assignedMaidId'] || mutation.actorId || 'HK-MAID-12'),
+                    assignedMaidId: mutation.actorId,
                     linenKitScanned: p['linenKitScanned'] !== false,
                   };
             if (existingRoomIdx >= 0) {
@@ -1615,7 +1615,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
             const evalRes = evaluateAndRecordPoolOrLoopTelemetry(
               p,
               store,
-              mutation.actorId || 'TECH-POOL-01',
+              mutation.actorId,
             );
             queuedPgOps.push((client, baseline) =>
               persistPoolTelemetryTx(
@@ -1677,7 +1677,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               defectCategory: cat,
               severity: sev,
               description: String(p['description'] || `${mType} synced from staff PWA`),
-              reportedByStaffId: mutation.actorId || 'HK-MAID-12',
+              reportedByStaffId: mutation.actorId,
               status:
                 p['status'] === 'IN_PROGRESS' || p['status'] === 'VERIFIED_CLOSED'
                   ? (p['status'] as LiveCmmsWorkOrder['status'])
@@ -1843,11 +1843,15 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           }
         }
 
-        const assignedMaidId = body['assignedMaidId']
-          ? String(body['assignedMaidId'])
-          : body['attendantName']
-            ? String(body['attendantName'])
-            : undefined;
+        const canAssignOtherStaff =
+          authenticatedActor !== null &&
+          /(MANAGER|SUPERVISOR|INSPECTOR|DIRECTOR|GM|ADMIN)/i.test(authenticatedActor.roleCode);
+        const assignedMaidId =
+          canAssignOtherStaff && body['assignedMaidId']
+            ? String(body['assignedMaidId'])
+            : canAssignOtherStaff && body['attendantName']
+              ? String(body['attendantName'])
+              : authenticatedActor?.id;
         const linenKitScanned =
           body['linenKitScanned'] !== undefined ? Boolean(body['linenKitScanned']) : undefined;
         const isLockOffOrSuite =
@@ -2054,7 +2058,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const evalRes = evaluateAndRecordPoolOrLoopTelemetry(
           body,
           store,
-          String(body['loggedByStaffId'] || 'TECH-POOL-01'),
+          authenticatedActor?.id ?? 'UNASSIGNED',
         );
 
         store.revision += 1;
@@ -2316,7 +2320,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           typeof body['sparePartQtyUsed'] === 'number'
             ? body['sparePartQtyUsed']
             : parseInt(String(body['sparePartQtyUsed'] ?? '1'), 10) || 1;
-        const technicianId = String(body['technicianId'] || 'TECH-HASAN-04');
+        const technicianId = authenticatedActor?.id ?? 'UNASSIGNED';
 
         const pmLog: LivePreventiveMaintenanceLog = {
           logId,
