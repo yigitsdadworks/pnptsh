@@ -64,13 +64,6 @@ describe('Wave 17B: Persistent Router Bridge & 4 Durable Recovery Sagas', () => 
       const routerKeys = Object.keys(DOMAIN_ROUTER_REGISTRY) as CanonicalDomainRouterKey[];
       expect(routerKeys.length).toBe(31);
 
-      const MAKER_CHECKER_ACTIONS = new Set([
-        'EXEC_TOGGLE_MUTATE',
-        'FIN_REBATE_POST',
-        'TS_CONTRACT_EXECUTE',
-        'FO_PROPOSE_SWAP',
-      ]);
-
       let totalExecutedProcedures = 0;
       let totalMutationProcedures = 0;
       let totalQueryProcedures = 0;

@@ -1106,5 +1106,76 @@ describe('Panoptesh ERP Unified Portal & Server Suite', () => {
         await new Promise<void>((resolve) => strictPortal.close(() => resolve()));
       }
     });
+
+    it('Round 18: 100% of UI_ACTION_RPC_REGISTRY (router, procedure) entries resolve in DOMAIN_ROUTER_REGISTRY, drawers accept screenCode metadata, and HK-01/POS-01/CLN-01 aliases render 200', async () => {
+      const { UI_ACTION_RPC_REGISTRY } = await import('@panoptesh/ui');
+      const { DOMAIN_ROUTER_REGISTRY, resolveRegisteredProcedureDef } = await import('@panoptesh/edge-api-server');
+
+      const missingBindings: string[] = [];
+      for (const [actionKey, target] of Object.entries(UI_ACTION_RPC_REGISTRY)) {
+        const routerDef = (DOMAIN_ROUTER_REGISTRY as Record<string, unknown>)[target.router];
+        if (!routerDef) {
+          missingBindings.push(`${actionKey} -> UNREGISTERED ROUTER ${target.router}`);
+          continue;
+        }
+        const procDef = resolveRegisteredProcedureDef(
+          target.router as keyof typeof DOMAIN_ROUTER_REGISTRY,
+          target.procedure,
+        );
+        if (!procDef) {
+          missingBindings.push(`${actionKey} -> UNREGISTERED PROC ${target.router}.${target.procedure}`);
+        }
+      }
+      expect(missingBindings).toEqual([]);
+
+      // Drawer action with screenCode metadata succeeds instead of 400 Unrecognized key 'screenCode'
+      const drawerRes = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+        body: JSON.stringify({
+          screenCode: 'EXEC-06B',
+          actionType: 'MUTATION',
+          payload: {
+            screenCode: 'EXEC-06B',
+            parentWorkspace: 'PMS-01',
+            buttonAction: 'submit-rpc-action',
+            outboxId: 'OB-GIB-001',
+            targetSystem: 'GIB_UBL_TR',
+          },
+        }),
+      });
+      expect(drawerRes.status).toBe(200);
+
+      // SPA-01 Book 5D Spa Slot & Complete 25m Turnaround execute cleanly (no 404 ROUTER_NOT_FOUND)
+      const spaBookRes = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+        body: JSON.stringify({
+          screenCode: 'SPA-01',
+          actionType: 'MUTATION',
+          payload: { buttonAction: 'book-5d-spa-slot', cabinCode: 'CABIN-01' },
+        }),
+      });
+      expect(spaBookRes.status).toBe(200);
+
+      const spaTurnRes = await fetch(`${baseUrl}/api/screen-action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: authCookie },
+        body: JSON.stringify({
+          screenCode: 'SPA-01',
+          actionType: 'MUTATION',
+          payload: { buttonAction: 'complete-spa-turnaround', bathSuiteId: 'SUITE-01' },
+        }),
+      });
+      expect(spaTurnRes.status).toBe(200);
+
+      // Friendly screen aliases HK-01, POS-01, CLN-01 render 200 instead of 500
+      for (const alias of ['HK-01', 'POS-01', 'CLN-01']) {
+        const aliasRes = await fetch(`${baseUrl}/?screen=${alias}`, {
+          headers: { Cookie: authCookie },
+        });
+        expect(aliasRes.status).toBe(200);
+      }
+    });
   });
 });
