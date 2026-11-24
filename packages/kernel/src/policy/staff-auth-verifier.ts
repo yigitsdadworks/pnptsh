@@ -1000,12 +1000,156 @@ export function verifyStaffBadgeSwitch(
 }
 
 /**
+ * Non-blocking async version of `verifyStaffBadgeSwitch` that verifies PIN hashes
+ * off the Node.js main event loop via `verifyPinHashConstantTimeAsync` (libuv threadpool
+ * `crypto.scrypt` / `crypto.pbkdf2`) and mints an HMAC-SHA256 signed session token.
+ */
+export async function verifyStaffBadgeSwitchAsync(
+  input: VerifyStaffBadgeSwitchInput,
+  overrideSecret?: string,
+): Promise<VerifyStaffBadgeSwitchResult> {
+  const rawActorId = (input.actorId || '').trim();
+  const rawRoleCode = (input.roleCode || '').trim();
+  const rawPinCode = typeof input.pinCode === 'string' ? input.pinCode.trim() : '';
+  const stationId = (input.stationId || '').trim() || 'STATION-FO-TERMINAL-01';
+
+  const knownMember = rawActorId ? runtimeDirectoryMap.get(rawActorId) : undefined;
+  const effectiveSalt = knownMember?.pinSalt ?? `salt_workstation_${rawActorId || 'anon'}`;
+  const constantTimeTargetHash =
+    knownMember?.pinHashHex ?? hashStaffPinScrypt('CONSTANT_TIME_DUMMY_PIN', effectiveSalt);
+
+  const effectiveSgkStatus: SgkEmploymentStatus =
+    input.sgkVerified === false
+      ? 'SUSPENDED'
+      : input.sgkEmploymentStatus ??
+        knownMember?.sgkEmploymentStatus ??
+        (rawActorId.toUpperCase().includes('TERMINATED')
+          ? 'TERMINATED'
+          : rawActorId.toUpperCase().includes('SUSPENDED')
+            ? 'SUSPENDED'
+            : 'ACTIVE_SGK_VERIFIED');
+
+  if (effectiveSgkStatus !== 'ACTIVE_SGK_VERIFIED') {
+    await verifyPinHashConstantTimeAsync(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
+    return {
+      authenticated: false,
+      reason:
+        effectiveSgkStatus === 'TERMINATED'
+          ? 'SGK_STAFF_TERMINATED'
+          : 'SGK_PRE_SHIFT_GATE_BLOCKED',
+    };
+  }
+
+  if (isRevokedOrMalformedPin(rawPinCode)) {
+    await verifyPinHashConstantTimeAsync(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
+    return {
+      authenticated: false,
+      reason: 'INVALID_BADGE_PIN',
+    };
+  }
+
+  if (!knownMember) {
+    await verifyPinHashConstantTimeAsync(rawPinCode || '0000', effectiveSalt, constantTimeTargetHash);
+    return {
+      authenticated: false,
+      reason: 'UNKNOWN_STAFF_ACTOR_ID',
+    };
+  }
+
+  const pinMatched = await verifyPinHashConstantTimeAsync(
+    rawPinCode,
+    knownMember.pinSalt,
+    knownMember.pinHashHex,
+  );
+
+  if (!pinMatched) {
+    return {
+      authenticated: false,
+      reason: 'INVALID_BADGE_PIN',
+    };
+  }
+
+  if (input.badgeUidHex !== undefined && input.badgeUidHex.trim().length > 0) {
+    if (!constantTimeNormalizedBadgeEquals(input.badgeUidHex, knownMember.mifareBadgeUidHex)) {
+      return {
+        authenticated: false,
+        reason: 'BADGE_UID_MISMATCH',
+      };
+    }
+  }
+
+  if (!isRoleCodeCompatibleWithMember(knownMember, rawRoleCode)) {
+    return {
+      authenticated: false,
+      reason: 'ROLE_ESCALATION_FORBIDDEN',
+    };
+  }
+
+  let resolvedAllowedVkns = [...knownMember.allowedVknIds];
+  if (input.allowedVknIds && input.allowedVknIds.length > 0) {
+    const memberVknSet = new Set(knownMember.allowedVknIds);
+    const hasUnauthorizedVkn = input.allowedVknIds.some(
+      (vkn) => !memberVknSet.has(vkn) && !memberVknSet.has('*'),
+    );
+    if (
+      hasUnauthorizedVkn &&
+      knownMember.roleCode !== 'GENERAL_MANAGER' &&
+      knownMember.roleCode !== 'D01_GENERAL_MANAGER'
+    ) {
+      return {
+        authenticated: false,
+        reason: 'VKN_SCOPE_ESCALATION_FORBIDDEN',
+      };
+    }
+    resolvedAllowedVkns = [...input.allowedVknIds];
+  }
+
+  const resolvedStaffMember: StaffDirectoryMember = {
+    ...knownMember,
+    roleCode: rawRoleCode || knownMember.roleCode,
+    allowedVknIds: resolvedAllowedVkns,
+  };
+
+  const nowMs = Date.now();
+  const issuedAtIso = new Date(nowMs).toISOString();
+  const expiresAtIso = new Date(nowMs + 12 * 60 * 60 * 1000).toISOString();
+
+  const sessionToken = mintSignedSessionToken(
+    {
+      actorId: resolvedStaffMember.actorId,
+      roleCode: resolvedStaffMember.roleCode,
+      allowedVknIds: resolvedStaffMember.allowedVknIds,
+      allowedOutletIds: [...resolvedStaffMember.allowedOutletIds],
+      allowedBlockIds: Array.isArray((resolvedStaffMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds)
+        ? [...((resolvedStaffMember as { allowedBlockIds?: readonly string[] }).allowedBlockIds ?? [])]
+        : [],
+      sgkVerified: true,
+      stationId,
+      maxApprovalLimitTry: resolvedStaffMember.maxApprovalLimitTry,
+      jti: randomUUID(),
+      issuedAtIso,
+      expiresAtIso,
+      authMethod: 'PBKDF2_SHA256_PIN_AND_BADGE',
+    },
+    overrideSecret,
+  );
+
+  return {
+    authenticated: true,
+    sessionToken,
+    staffMember: resolvedStaffMember,
+  };
+}
+
+/**
  * Unified `StaffIamAuthenticator` facade exposing both static and instance methods
  * for cryptographic staff PIN/badge verification and HMAC-SHA256 session tokens.
  */
 export class StaffIamAuthenticator {
   static readonly hashStaffPinPbkdf2 = hashStaffPinPbkdf2;
+  static readonly hashStaffPinScrypt = hashStaffPinScrypt;
   static readonly verifyPinHashConstantTime = verifyPinHashConstantTime;
+  static readonly verifyPinHashConstantTimeAsync = verifyPinHashConstantTimeAsync;
   static readonly registerStaffDirectoryMember = registerStaffDirectoryMember;
   static readonly getStaffDirectoryMember = getStaffDirectoryMember;
   static readonly listRegisteredStaffDirectoryMembers = listRegisteredStaffDirectoryMembers;
@@ -1013,6 +1157,7 @@ export class StaffIamAuthenticator {
   static readonly loadStaffDirectoryFromPostgres = loadStaffDirectoryFromPostgres;
   static readonly mintSignedSessionToken = mintSignedSessionToken;
   static readonly verifyStaffBadgeSwitch = verifyStaffBadgeSwitch;
+  static readonly verifyStaffBadgeSwitchAsync = verifyStaffBadgeSwitchAsync;
   static readonly verifySignedSessionToken = verifySignedSessionToken;
   static readonly signActorSessionContext = signActorSessionContext;
   static readonly verifyActorSessionSignature = verifyActorSessionSignature;

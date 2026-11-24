@@ -12,7 +12,7 @@ import {
   HospitalityWaterfallInput,
   HospitalityWaterfallResult,
   verifySignedSessionToken,
-  verifyStaffBadgeSwitch,
+  verifyStaffBadgeSwitchAsync,
   getStaffDirectoryMember,
   buildActorContextFromSessionPayload,
   PostgresStaffSessionStore,
@@ -10432,7 +10432,7 @@ export class EdgeHttpRpcGateway {
                 },
               };
             }
-            const authResult = verifyStaffBadgeSwitch(
+            const authResult = await verifyStaffBadgeSwitchAsync(
               {
                 actorId: requestedApproverId,
                 roleCode: String(rawBodyApprover?.roleCode ?? body.approverRoleCode ?? ''),

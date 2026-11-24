@@ -38,7 +38,7 @@ import {
 } from '@panoptesh/kernel';
 import {
   StaffIamAuthenticator as DirectStaffIamAuthenticator,
-  verifyStaffBadgeSwitch as directVerifyStaffBadgeSwitch,
+  verifyStaffBadgeSwitchAsync as directVerifyStaffBadgeSwitchAsync,
   verifySignedSessionToken as directVerifySignedSessionToken,
   buildActorContextFromSessionPayload as directBuildActorContextFromSessionPayload,
   listRegisteredStaffDirectoryMembers as directListRegisteredStaffDirectoryMembers,
@@ -49,8 +49,8 @@ import {
 
 const StaffIamAuthenticator =
   KernelNamespace.StaffIamAuthenticator ?? DirectStaffIamAuthenticator;
-const verifyStaffBadgeSwitch =
-  KernelNamespace.verifyStaffBadgeSwitch ?? directVerifyStaffBadgeSwitch;
+const verifyStaffBadgeSwitchAsync =
+  KernelNamespace.verifyStaffBadgeSwitchAsync ?? directVerifyStaffBadgeSwitchAsync;
 const verifySignedSessionToken =
   KernelNamespace.verifySignedSessionToken ?? directVerifySignedSessionToken;
 const buildActorContextFromSessionPayload =
@@ -4181,7 +4181,7 @@ export function createPanopteshPortalServer(
 
         // 1. SGK Pre-Shift Employment Gate
         if (sgkVerified === false) {
-          verifyStaffBadgeSwitch(
+          await verifyStaffBadgeSwitchAsync(
             {
               actorId: resolvedActorId,
               roleCode: resolvedRoleCode,
@@ -4203,8 +4203,8 @@ export function createPanopteshPortalServer(
           return;
         }
 
-        // 2. Cryptographic PBKDF2-SHA256 PIN, Physical Badge UID & SGK Directory Verification
-        const authResult = verifyStaffBadgeSwitch(
+        // 2. Cryptographic Async scrypt / PBKDF2-SHA256 PIN, Physical Badge UID & SGK Directory Verification
+        const authResult = await verifyStaffBadgeSwitchAsync(
           {
             actorId: resolvedActorId,
             roleCode: resolvedRoleCode,

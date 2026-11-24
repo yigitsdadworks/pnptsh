@@ -119,10 +119,10 @@ const POS_SUPERVISOR_ROLES = new Set([
   'FNB_CASHIER',
 ]);
 
-function verifyPosSupervisorPin(
+async function verifyPosSupervisorPinAsync(
   candidatePin: string,
   managerActorId?: string,
-): { authorized: boolean; verifiedActorId?: string } {
+): Promise<{ authorized: boolean; verifiedActorId?: string }> {
   const trimmedPin = candidatePin.trim();
   if (!trimmedPin) {
     return { authorized: false };
@@ -132,7 +132,7 @@ function verifyPosSupervisorPin(
     if (
       member &&
       member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
-      StaffIamAuthenticator.verifyPinHashConstantTime(trimmedPin, member.pinSalt, member.pinHashHex)
+      (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(trimmedPin, member.pinSalt, member.pinHashHex))
     ) {
       return { authorized: true, verifiedActorId: member.actorId };
     }
@@ -142,7 +142,7 @@ function verifyPosSupervisorPin(
     if (
       member.sgkEmploymentStatus === 'ACTIVE_SGK_VERIFIED' &&
       POS_SUPERVISOR_ROLES.has(member.roleCode) &&
-      StaffIamAuthenticator.verifyPinHashConstantTime(trimmedPin, member.pinSalt, member.pinHashHex)
+      (await StaffIamAuthenticator.verifyPinHashConstantTimeAsync(trimmedPin, member.pinSalt, member.pinHashHex))
     ) {
       return { authorized: true, verifiedActorId: member.actorId };
     }
@@ -2401,7 +2401,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         const managerPin = String(body['managerPin'] ?? '').trim();
         const managerActorId =
           typeof body['managerActorId'] === 'string' ? body['managerActorId'] : undefined;
-        const pinCheck = verifyPosSupervisorPin(managerPin, managerActorId);
+        const pinCheck = await verifyPosSupervisorPinAsync(managerPin, managerActorId);
         if (!pinCheck.authorized) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'INVALID_MANAGER_PIN' }));
