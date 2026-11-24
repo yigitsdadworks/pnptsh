@@ -2190,7 +2190,6 @@ export class EdgeHttpRpcGateway {
     tenantId = 'default-tenant',
     vknId = '9990001111',
     procedureName = 'auto.mutation',
-    mutationPayload?: Record<string, unknown>,
   ): void {
     const safeTenantId =
       tenantId && tenantId.trim().length > 0 ? tenantId.trim() : 'default-tenant';
@@ -2210,15 +2209,7 @@ export class EdgeHttpRpcGateway {
         const envelope = this.buildTenantSnapshotEnvelope(safeTenantId, safeVknId, safeProc);
         void this.pgWriteThrough
           .persistTenantSnapshotToPostgresAsync(envelope)
-          .then(async () => {
-            if (mutationPayload && Object.keys(mutationPayload).length > 0) {
-              await this.persistDomainMutationViaCanonicalReposAsync(
-                safeTenantId,
-                safeVknId,
-                safeProc,
-                mutationPayload,
-              );
-            }
+          .then(() => {
             this.lastWriteThroughErrors.delete(safeTenantId);
           })
           .catch((err: unknown) => {
@@ -2401,11 +2392,8 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'timeshare', procedurePath };
       }
 
-      case 'rmsRateGrid.updateRateHurdle':
-      case 'b2bTourOperator.updateStopSaleRelease':
-      case 'b2bTourOperator.verifyAgencyProformaFiyatKontrol':
       case 'revenueAndRates.upsertCancellationPolicy': {
-        const policyCode = String(payload['policyCode'] ?? payload['ratePlanCode'] ?? payload['agencyCode'] ?? '');
+        const policyCode = String(payload['policyCode'] ?? '');
         if (!policyCode) return { repositoryInvoked: 'noop', procedurePath };
         await this.canonicalRepos.revenueB2bBanquet.upsertCancellationPolicy(tenantUuid, {
           policyCode,
@@ -2418,11 +2406,9 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'revenueB2bBanquet', procedurePath };
       }
 
-      case 'queueRoom.escalateQueuePriority':
-      case 'turnstileAndKidsClub.registerKidsClubCheckIn':
       case 'guestExperienceHk.logLoanItemCustody': {
-        const unitKey = String(payload['unitId'] ?? payload['roomNumber'] ?? '');
-        const barcode = String(payload['loanItemBarcode'] ?? payload['childProfileId'] ?? payload['reservationId'] ?? '');
+        const unitKey = String(payload['unitId'] ?? '');
+        const barcode = String(payload['loanItemBarcode'] ?? '');
         if (!unitKey || !barcode) return { repositoryInvoked: 'noop', procedurePath };
         await this.canonicalRepos.guestExperienceHk.logLoanItemCustody(tenantUuid, {
           sellerVknId: vknUuid,
@@ -2433,11 +2419,8 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'guestExperienceHk', procedurePath };
       }
 
-      case 'cmmsAndLegionella.createMaintenanceWorkOrder':
-      case 'aileBanyosuTurnaround.completeBathCleaningTurnaround':
-      case 'spaFiveDGrid.bookSpaTreatment':
       case 'cmmsEngineeringThermal.recordLegionellaLog': {
-        const loopCode = String(payload['loopCode'] ?? payload['assetCode'] ?? payload['bathSuiteCode'] ?? '');
+        const loopCode = String(payload['loopCode'] ?? '');
         if (!loopCode) return { repositoryInvoked: 'noop', procedurePath };
         await this.canonicalRepos.engineeringSpaWellness.recordLegionellaLog(tenantUuid, {
           sellerVknId: vknUuid,
@@ -2451,12 +2434,9 @@ export class EdgeHttpRpcGateway {
         return { repositoryInvoked: 'engineeringSpaWellness', procedurePath };
       }
 
-      case 'securityGateAnprMuster.logGateVehiclePassage':
-      case 'hrDenklestirmeAndSgk.verifySgkShiftClockIn':
-      case 'hrDenklestirmeAndSgk.lockMonthlyPuantaj':
       case 'securityGateAnprMuster.assignSafeDepositBox': {
-        const safeBoxNumber = String(payload['safeBoxNumber'] ?? payload['plateNumber'] ?? '');
-        const stayKey = String(payload['stayId'] ?? payload['employeeId'] ?? '');
+        const safeBoxNumber = String(payload['safeBoxNumber'] ?? '');
+        const stayKey = String(payload['stayId'] ?? '');
         if (!safeBoxNumber || !stayKey) return { repositoryInvoked: 'noop', procedurePath };
         await this.canonicalRepos.hrSecurityB2b.assignSafeDepositBox(tenantUuid, {
           safeBoxNumber,
@@ -2486,10 +2466,17 @@ export class EdgeHttpRpcGateway {
       case 'kurFarkiSettlement.exportTaxReturnToLogo':
       case 'hrDenklestirmeAndSgk.dispatchTroncToPayroll':
       case 'execGovernanceMakerChecker.executeKvkkCryptoShred': {
+        const explicitIdemKey =
+          typeof payload['idempotencyKey'] === 'string' && payload['idempotencyKey'].trim().length > 0
+            ? payload['idempotencyKey'].trim()
+            : `rpc:${tenantId}:${procedurePath}:${createHash('sha256')
+                .update(JSON.stringify({ tenantId, procedurePath, payload }))
+                .digest('hex')
+                .slice(0, 24)}`;
         await this.canonicalRepos.outbox.enqueue(tenantUuid, {
           sellerVknId: vknUuid,
           targetSystem: String(payload['targetSystem'] ?? 'DOMAIN_AUDIT_EVENT'),
-          idempotencyKey: `rpc:${tenantId}:${procedurePath}:${Date.now()}`,
+          idempotencyKey: explicitIdemKey,
           payload: { procedurePath, ...payload },
         });
         return { repositoryInvoked: 'outbox', procedurePath };
@@ -5009,11 +4996,31 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('PMS_TAPE_CHART_MOVED', ssePayload);
         if (this.autoWriteThroughPostgres) {
+          if (body && Object.keys(body).length > 0) {
+            try {
+              await this.persistDomainMutationViaCanonicalReposAsync(
+                effectiveTenantId,
+                '9990001111',
+                'pmsTapeChart.moveReservation',
+                body,
+              );
+            } catch (canonicalErr: unknown) {
+              const pgCode = (canonicalErr as { code?: string } | null)?.code;
+              const isProd = process.env['NODE_ENV'] === 'production';
+              if (pgCode && (isProd || pgCode !== '23503') && !isPgConnectivityError(canonicalErr)) {
+                const mapped = mapPostgresErrorToHttpStatus(canonicalErr);
+                return {
+                  status: mapped.status,
+                  headers: { 'content-type': 'application/json' },
+                  body: { error: mapped.code, status: mapped.status, message: mapped.message },
+                };
+              }
+            }
+          }
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
             '9990001111',
             'pmsTapeChart.moveReservation',
-            body,
           );
         }
 
@@ -5107,11 +5114,31 @@ export class EdgeHttpRpcGateway {
 
         this.broadcastSseEvent('PMS_FOLIO_SPLIT_TRANSFERRED', ssePayload);
         if (this.autoWriteThroughPostgres) {
+          if (body && Object.keys(body).length > 0) {
+            try {
+              await this.persistDomainMutationViaCanonicalReposAsync(
+                effectiveTenantId,
+                '9990001111',
+                'folioBilling.splitTransferFolioLine',
+                body,
+              );
+            } catch (canonicalErr: unknown) {
+              const pgCode = (canonicalErr as { code?: string } | null)?.code;
+              const isProd = process.env['NODE_ENV'] === 'production';
+              if (pgCode && (isProd || pgCode !== '23503') && !isPgConnectivityError(canonicalErr)) {
+                const mapped = mapPostgresErrorToHttpStatus(canonicalErr);
+                return {
+                  status: mapped.status,
+                  headers: { 'content-type': 'application/json' },
+                  body: { error: mapped.code, status: mapped.status, message: mapped.message },
+                };
+              }
+            }
+          }
           this.scheduleAsyncTenantWriteThrough(
             effectiveTenantId,
             '9990001111',
             'folioBilling.splitTransferFolioLine',
-            body,
           );
         }
 
@@ -9110,6 +9137,7 @@ export class EdgeHttpRpcGateway {
         const fullProcPath = `${router}.${procedure}`;
         const canonicalPayload: Record<string, unknown> = {
           ...rpcEffectiveInput,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
           ...(rpcRes.data && typeof rpcRes.data === 'object'
             ? (rpcRes.data as Record<string, unknown>)
             : {}),
@@ -9124,9 +9152,10 @@ export class EdgeHttpRpcGateway {
             );
           } catch (canonicalErr: unknown) {
             const pgCode = (canonicalErr as { code?: string } | null)?.code;
-            // Tolerate FK parent not yet seeded in isolated unit tests (23503) or offline PG;
-            // propagate unique/check/exclusion/syntax errors cleanly as HTTP 409/422.
-            if (pgCode && pgCode !== '23503' && !isPgConnectivityError(canonicalErr)) {
+            const isProd = process.env['NODE_ENV'] === 'production';
+            // In production, all PG constraint/FK errors propagate as HTTP 409/422.
+            // In isolated non-production unit tests, tolerate unseeded FK parent (23503) or offline PG.
+            if (pgCode && (isProd || pgCode !== '23503') && !isPgConnectivityError(canonicalErr)) {
               const mapped = mapPostgresErrorToHttpStatus(canonicalErr);
               return {
                 status: mapped.status,
@@ -9144,7 +9173,6 @@ export class EdgeHttpRpcGateway {
           effectiveRpcTenant,
           effectiveVkn,
           fullProcPath,
-          canonicalPayload,
         );
       }
     }
