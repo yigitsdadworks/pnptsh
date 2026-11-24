@@ -40,10 +40,10 @@ import {
   MockVposAcquirerServer,
 } from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 import {
-  clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
   PostgresPoolSqlDriver,
 } from '@panoptesh/db';
+import { clearTestTenantOperationalStateAsync } from '@panoptesh/db/testing';
 import {
   startPciTokenizationVaultDaemon,
   type PciTokenizationVaultDaemonHandle,

@@ -6,7 +6,8 @@ import {
   mintSignedTestStaffSession,
 } from '@panoptesh/kernel/testing';
 import { InvalidStateTransitionError } from '@panoptesh/contracts';
-import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { clearTestTenantOperationalStateAsync } from '@panoptesh/db/testing';
 import {
   OfflinePwaMutationOutbox,
   HousekeepingMaidTaskController,

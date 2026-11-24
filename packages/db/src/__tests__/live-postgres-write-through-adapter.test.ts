@@ -23,6 +23,7 @@ import {
   getSharedPostgresPoolDriver,
   mapPostgresErrorToHttpStatus,
 } from '../pg-pool-driver.js';
+import { clearTestTenantRuntimeStateInPostgresAsync } from '../testing/index.js';
 import {
   resolvePrismaSchemaPath,
   verifyPrismaAndCanonicalTableParity,
@@ -196,11 +197,11 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
 
     beforeEach(async () => {
       await adapter.ensureRuntimeWriteThroughSchemaAsync();
-      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
+      await clearTestTenantRuntimeStateInPostgresAsync(getSharedPostgresPoolDriver(), TEST_TENANT_ID);
     });
 
     afterEach(async () => {
-      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
+      await clearTestTenantRuntimeStateInPostgresAsync(getSharedPostgresPoolDriver(), TEST_TENANT_ID);
     });
 
     it('persists and reloads canonical public.* rows and mutation journal asynchronously via pool driver', async () => {
@@ -250,7 +251,7 @@ describe('Wave 55: Relational PostgreSQL 17 Persistence & Prisma Foreign-Key Int
       expect(countsAfterPersist.hkTasks).toBe(2);
       expect(countsAfterPersist.outboxEvents).toBe(3);
 
-      await adapter.clearTenantRuntimeStateInPostgresAsync(TEST_TENANT_ID);
+      await clearTestTenantRuntimeStateInPostgresAsync(getSharedPostgresPoolDriver(), TEST_TENANT_ID);
 
       const countsAfterClear =
         await adapter.queryRelationalTableCountsFromPostgresAsync(TEST_TENANT_ID);

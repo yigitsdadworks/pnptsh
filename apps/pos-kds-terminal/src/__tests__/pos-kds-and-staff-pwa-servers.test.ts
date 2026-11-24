@@ -40,10 +40,10 @@ import {
 } from '@panoptesh/kernel/testing';
 import { Gmp3SimulatorTcpServer } from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 import {
-  clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
   PostgresPoolSqlDriver,
 } from '@panoptesh/db';
+import { clearTestTenantOperationalStateAsync } from '@panoptesh/db/testing';
 import {
   createPosKdsTerminalServer,
   resetLivePosKdsStore,

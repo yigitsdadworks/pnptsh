@@ -1212,42 +1212,4 @@ export class LivePostgresWriteThroughAdapter {
     });
   }
 
-  public async clearTenantRuntimeStateInPostgresAsync(tenantId: string): Promise<void> {
-    await this.ensureRuntimeWriteThroughSchemaAsync();
-    const safeTenantId = sanitizeSqlIdentifierValue(tenantId, 'tenantId');
-    const tenantUuid = toDeterministicUuid('tenant', safeTenantId);
-
-    await this.poolDriver.withTenantTransaction(safeTenantId, async (client) => {
-      await client.query(
-        'DELETE FROM panoptesh_runtime.mutation_journal WHERE tenant_id = $1',
-        [safeTenantId],
-      );
-    });
-
-    await this.poolDriver.withTenantTransaction(tenantUuid, async (client) => {
-      await client.query(`SET LOCAL session_replication_role = 'replica'`);
-      await client.query('DELETE FROM public.pos_kds_ticket_state WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.pos_check_line WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.pos_check_header WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.pos_menu_plu_item WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.profit_center_facility WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.spa_appointment_booking WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.spa_cabin_resource WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.night_audit_run_log WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.folio_ledger_entry WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.timeshare_deed_contract WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.integration_transactional_outbox WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.hk_room_cleaning_task WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.reservation_stay_occupant WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.folio_window WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.reservation_master WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.physical_unit WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.iam_staff_user WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.golden_profile WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.unit_category WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.campus_building_block WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.legal_entity_vkn WHERE tenant_id = $1::uuid', [tenantUuid]);
-      await client.query('DELETE FROM public.resort_tenant_campus WHERE tenant_id = $1::uuid', [tenantUuid]);
-    });
-  }
 }

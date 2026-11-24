@@ -4,7 +4,8 @@ import {
   resetAllLiveRouterState,
   getRouterStateSynchronizer,
 } from '@panoptesh/edge-api-server';
-import { clearTestTenantOperationalStateAsync, getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { getSharedPostgresPoolDriver } from '@panoptesh/db';
+import { clearTestTenantOperationalStateAsync } from '@panoptesh/db/testing';
 import {
   ensureTestAuthEnvironment,
   TEST_KALE_ENCODER_AES_HEX,

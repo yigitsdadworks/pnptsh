@@ -33,9 +33,12 @@ import {
 import { MockExternalWireClusterServer } from '../tools/hil-hardware-simulators/src/external-wire-mock.js';
 import {
   LivePostgresWriteThroughAdapter,
-  clearTestTenantOperationalStateAsync,
   getSharedPostgresPoolDriver,
 } from '@panoptesh/db';
+import {
+  clearTestTenantOperationalStateAsync,
+  clearTestTenantRuntimeStateInPostgresAsync,
+} from '@panoptesh/db/testing';
 import { resetLivePosKdsStore } from '@panoptesh/pos-kds-terminal';
 import { resetLiveStaffMobileStore } from '@panoptesh/staff-mobile-pwa';
 import { resetLiveGuestOwnerSuperAppStore } from '@panoptesh/guest-owner-superapp';
@@ -153,8 +156,9 @@ describe('Wave 44 (Plan 19): Multi-App Headless Chromium Playwright E2E Suite Ac
     resetLiveStaffMobileStore('default-tenant');
     resetLiveGuestOwnerSuperAppStore('default-tenant');
     const pgBootstrap = new LivePostgresWriteThroughAdapter();
-    await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('default-tenant');
-    await pgBootstrap.clearTenantRuntimeStateInPostgresAsync('TENANT_NARVEN_01');
+    await pgBootstrap.ensureRuntimeWriteThroughSchemaAsync();
+    await clearTestTenantRuntimeStateInPostgresAsync(getSharedPostgresPoolDriver(), 'default-tenant');
+    await clearTestTenantRuntimeStateInPostgresAsync(getSharedPostgresPoolDriver(), 'TENANT_NARVEN_01');
     await clearTestTenantOperationalStateAsync(getSharedPostgresPoolDriver(), 'default-tenant');
 
     // 1. Resolve centralized Chromium executable & boot HIL hardware/acquirer/external-wire protocol servers
