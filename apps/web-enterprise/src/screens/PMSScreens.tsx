@@ -39,7 +39,7 @@ function buildDynamicStayDateColumns(
 ): Array<{ date: string; label: string; occPct: string }> {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? startIso : '2026-07-14';
+  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? startIso : new Date().toISOString().slice(0, 10);
   const baseMs = Date.parse(`${safeStart}T00:00:00Z`);
   return Array.from({ length: days }, (_, idx) => {
     const dt = new Date(baseMs + idx * 86_400_000);
@@ -501,16 +501,17 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           : 0),
     );
 
-  // Dynamic Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid
+  // Dynamic Stay Date columns for the ElektraWeb / Amadeus 2D Date × Room Blokaj Timeline Grid (defaults to real live TODAY)
+  const realTodayIso = new Date().toISOString().slice(0, 10);
   const rawHorizonStart =
     (typeof liveStateObj['horizonStartDate'] === 'string' && liveStateObj['horizonStartDate']) ||
     (typeof liveRouterDataObj['horizonStartDate'] === 'string' &&
       liveRouterDataObj['horizonStartDate']) ||
-    '2026-07-14';
+    realTodayIso;
   const stayDateColumns = buildDynamicStayDateColumns(rawHorizonStart, 10);
 
   // Canonical + live timeline rows for the 2D Blokaj Matrix (supports multiple non-overlapping bookings per room row)
-  const horizonStartIso = stayDateColumns[0]?.date ?? '2026-07-14';
+  const horizonStartIso = stayDateColumns[0]?.date ?? realTodayIso;
   const horizonDaysCount = stayDateColumns.length;
   const diffDaysShort = (fromIso: string, toIso: string): number => {
     const s = new Date(`${fromIso}T00:00:00Z`).getTime();
@@ -736,7 +737,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       'TRY',
     ),
     kdvRate: toDecimal('0.10'),
-    stayDate: stayDateColumns[0]?.date ?? '2026-07-14',
+    stayDate: stayDateColumns[0]?.date ?? realTodayIso,
   });
   const liveKvPctLabel = liveSampleQuote.step5NetAccommodationBase.amount.greaterThan(0)
     ? liveSampleQuote.step6KonaklamaVergisi.amount

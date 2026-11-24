@@ -5817,7 +5817,7 @@ export function createPanopteshPortalServer(
           'default-tenant';
 
         if (gwRes.status === 404 && (pmsSubpath === 'tape-chart-grid' || pmsSubpath === 'tape-chart-window')) {
-          const startDateParam = searchParams.get('startDate') || '2026-07-14';
+          const startDateParam = searchParams.get('startDate') || new Date().toISOString().slice(0, 10);
           const daysCount = parseInt(searchParams.get('days') || '10', 10) || 10;
           const synchronizer = getRouterStateSynchronizer(tenantId);
           const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

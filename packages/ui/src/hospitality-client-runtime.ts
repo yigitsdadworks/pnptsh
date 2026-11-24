@@ -1496,13 +1496,16 @@ export function getHospitalityInteractiveClientScript(
     if (!headerCells || !headerCells.length) {
       headerCells = document.querySelectorAll('.tape-date-header-cell');
     }
-    var firstIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays);
-    var lastIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays + (headerCells.length > 0 ? headerCells.length - 1 : 9));
+    var liveBaseIso =
+      (headerCells && headerCells.length > 0 && headerCells[0].getAttribute('data-base-date')) ||
+      new Date().toISOString().slice(0, 10);
+    var firstIso = shiftIsoDateDays(liveBaseIso, tapeHorizonOffsetDays);
+    var lastIso = shiftIsoDateDays(liveBaseIso, tapeHorizonOffsetDays + (headerCells.length > 0 ? headerCells.length - 1 : 9));
 
     headerCells.forEach(function(cell, idx) {
       var baseIso = cell.getAttribute('data-base-date');
       if (!baseIso) {
-        baseIso = shiftIsoDateDays('2026-07-14', idx);
+        baseIso = shiftIsoDateDays(liveBaseIso, idx);
         cell.setAttribute('data-base-date', baseIso);
       }
       var shiftedIso = shiftIsoDateDays(baseIso, tapeHorizonOffsetDays);
