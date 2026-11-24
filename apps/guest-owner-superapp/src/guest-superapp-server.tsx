@@ -659,6 +659,15 @@ export function renderGuestSuperAppDocumentHtml(options: {
           <a href="/general-assembly" class={`nav-link ${path === '/general-assembly' || activeSubView === 'GENERAL_ASSEMBLY' ? 'active' : ''}`} data-testid="nav-link-assembly">
             Genel Kurul Voting
           </a>
+          <button
+            type="button"
+            class="nav-link"
+            data-testid="superapp-logout-btn"
+            data-action="superapp-logout"
+            style="margin-left:auto;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#FECACA;cursor:pointer;"
+          >
+            Sign Out / Çıkış
+          </button>
         </nav>
       </header>
 
@@ -1202,6 +1211,17 @@ ${getHospitalityClientStyles()}
                 }
               })
               .catch(function () {});
+            return;
+          }
+
+          var logoutBtn = target.closest('[data-testid="superapp-logout-btn"], [data-action="superapp-logout"]');
+          if (logoutBtn) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            fetch('/api/superapp/auth/logout', { method: 'POST', credentials: 'same-origin' })
+              .finally(function () {
+                window.location.href = '/login';
+              });
             return;
           }
 
@@ -2272,14 +2292,28 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
-      // 0e. SuperApp Logout (POST /api/superapp/auth/logout)
-      if (pathname === '/api/superapp/auth/logout' && req.method === 'POST') {
+      // 0e. SuperApp Logout (POST /api/superapp/auth/logout & GET /logout)
+      if (
+        (pathname === '/api/superapp/auth/logout' && req.method === 'POST') ||
+        (pathname === '/logout' && req.method === 'GET')
+      ) {
+        const clearCookies = [
+          'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+        ];
+        if (pathname === '/logout') {
+          res.writeHead(302, {
+            Location: '/login',
+            'Set-Cookie': clearCookies,
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': [
-            'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-            'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-          ],
+          'Set-Cookie': clearCookies,
           'Cache-Control': 'no-store',
         });
         res.end(JSON.stringify({ ok: true, loggedOut: true }));
