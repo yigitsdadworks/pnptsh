@@ -2513,6 +2513,37 @@ export async function hydrateSolverCalibrationFromPostgresAsync(
   }
 }
 
+export async function runOnnxModelInferenceIfAvailableAsync(
+  modelFilename: string,
+  inputFeatures: Readonly<Record<string, readonly number[]>>,
+): Promise<
+  | { readonly engine: 'ONNX_RUNTIME_NODE'; readonly modelPath: string; readonly outputs: Record<string, unknown> }
+  | { readonly engine: 'PG_CALIBRATED_EMPIRICAL'; readonly reason: string }
+> {
+  const onnxDir = process.env['PANOPTESH_ONNX_MODEL_DIR']?.trim();
+  if (!onnxDir) {
+    return { engine: 'PG_CALIBRATED_EMPIRICAL', reason: 'PANOPTESH_ONNX_MODEL_DIR_NOT_SET' };
+  }
+  const modelPath = `${onnxDir.replace(/\/$/, '')}/${modelFilename}`;
+  if (!fs.existsSync(modelPath)) {
+    return { engine: 'PG_CALIBRATED_EMPIRICAL', reason: `ONNX_MODEL_NOT_FOUND:${modelFilename}` };
+  }
+  const ort = (await import(/* @vite-ignore */ 'onnxruntime-node' as string).catch(() => null)) as {
+    InferenceSession?: { create: (p: string) => Promise<{ run: (feeds: Record<string, unknown>) => Promise<Record<string, unknown>> }> };
+    Tensor?: new (type: string, data: Float32Array, dims: number[]) => unknown;
+  } | null;
+  if (!ort?.InferenceSession || !ort?.Tensor) {
+    return { engine: 'PG_CALIBRATED_EMPIRICAL', reason: 'ONNXRUNTIME_NODE_NOT_INSTALLED' };
+  }
+  const session = await ort.InferenceSession.create(modelPath);
+  const feeds: Record<string, unknown> = {};
+  for (const [k, vals] of Object.entries(inputFeatures)) {
+    feeds[k] = new ort.Tensor('float32', Float32Array.from(vals), [1, vals.length]);
+  }
+  const outputs = await session.run(feeds);
+  return { engine: 'ONNX_RUNTIME_NODE', modelPath, outputs };
+}
+
 export async function runNightlyAiLayer2SweepAsync(
   context: NightlySweepContext,
 ): Promise<

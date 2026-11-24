@@ -323,13 +323,28 @@ export interface PcscSmartCardTransport {
  * Probes native driver availability lazily and fails closed with `CardReaderNotPresentError`
  * when native workstation drivers are not installed (or falls back to TcpPcscBridgeTransport).
  */
+export interface NativePcscReaderHandle {
+  readonly name: string;
+  readonly atrHex?: string;
+  connectAndTransmitApdu: (apduHex: string) => Promise<Buffer>;
+}
+
 export class NativePcscAndHidTransport implements PcscSmartCardTransport {
   private nativeModuleLoaded = false;
   private nativeReaderName: string | null = null;
+  private nativeReaderHandle: NativePcscReaderHandle | null = null;
   private readonly fallbackTcp: TcpPcscBridgeTransport;
 
-  constructor(options?: { fallbackTcp?: TcpPcscBridgeTransport | undefined }) {
+  constructor(options?: {
+    fallbackTcp?: TcpPcscBridgeTransport | undefined;
+    nativeReaderHandle?: NativePcscReaderHandle | undefined;
+  }) {
     this.fallbackTcp = options?.fallbackTcp ?? new TcpPcscBridgeTransport();
+    if (options?.nativeReaderHandle) {
+      this.nativeReaderHandle = options.nativeReaderHandle;
+      this.nativeModuleLoaded = true;
+      this.nativeReaderName = options.nativeReaderHandle.name;
+    }
   }
 
   public async probeNativeDriversAsync(): Promise<{
@@ -337,17 +352,17 @@ export class NativePcscAndHidTransport implements PcscSmartCardTransport {
     nodeHidAvailable: boolean;
     activeReaderName: string | null;
   }> {
-    let pcscliteAvailable = false;
+    let pcscliteAvailable = Boolean(this.nativeReaderHandle);
     let nodeHidAvailable = false;
     try {
       const pcscMod = await import(/* @vite-ignore */ 'pcsclite' as string).catch(() => null);
       if (pcscMod) {
         pcscliteAvailable = true;
         this.nativeModuleLoaded = true;
-        this.nativeReaderName = 'NATIVE_PCSCLITE_READER';
+        this.nativeReaderName = this.nativeReaderName ?? 'NATIVE_PCSCLITE_READER';
       }
     } catch {
-      pcscliteAvailable = false;
+      pcscliteAvailable = Boolean(this.nativeReaderHandle);
     }
     try {
       const hidMod = await import(/* @vite-ignore */ 'node-hid' as string).catch(() => null);
@@ -380,9 +395,39 @@ export class NativePcscAndHidTransport implements PcscSmartCardTransport {
         'NATIVE_PCSC_DRIVER_NOT_INSTALLED: Install pcsclite/node-hid or configure PANOPTESH_PCSC_READER_HOST & PANOPTESH_PCSC_READER_PORT.',
       );
     }
-    throw new CardReaderNotPresentError(
-      'NATIVE_PCSC_CARD_NOT_DETECTED: Native PC/SC driver loaded but no contactless DESFire EV3 card present on reader.',
-    );
+    if (!this.nativeReaderHandle) {
+      throw new CardReaderNotPresentError(
+        'NATIVE_PCSC_CARD_NOT_DETECTED: Native PC/SC driver loaded but no contactless DESFire EV3 card present on reader.',
+      );
+    }
+
+    const apduList = [
+      apdus.selectAppApduHex,
+      apdus.authAesApduHex,
+      apdus.writeSector1ApduHex,
+      ...(apdus.writeSector2ApduHex ? [apdus.writeSector2ApduHex] : []),
+    ];
+    let lastSw1 = 0x6f;
+    let lastSw2 = 0x00;
+    for (const apduHex of apduList) {
+      const resp = await this.nativeReaderHandle.connectAndTransmitApdu(apduHex);
+      if (resp.length < 2) {
+        throw new CardReaderNotPresentError(
+          `NATIVE_PCSC_INVALID_APDU_RESPONSE: Expected >= 2 status bytes from ${this.nativeReaderHandle.name}`,
+        );
+      }
+      lastSw1 = resp[resp.length - 2]!;
+      lastSw2 = resp[resp.length - 1]!;
+      if (lastSw1 !== 0x90 && lastSw1 !== 0x91) {
+        break;
+      }
+    }
+    return {
+      sw1: lastSw1,
+      sw2: lastSw2,
+      readerName: this.nativeReaderHandle.name,
+      atrHex: this.nativeReaderHandle.atrHex ?? '3B8180018080',
+    };
   }
 }
 

@@ -638,10 +638,18 @@ export class OvernightBetaCutoverRunbookExecutor {
     const auditLogCountRes = await driver.query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt FROM public.night_audit_run_log`,
     );
+    const ledgerVarRes = await driver.query<{ variance_try: string }>(
+      `SELECT (
+                COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'D'), 0)
+                - COALESCE(SUM(gross_amount_try) FILTER (WHERE entry_direction = 'C'), 0)
+              )::numeric(18,2)::text AS variance_try
+         FROM public.folio_ledger_entry`,
+    );
     const livePgUnitCount = Number(unitCountRes.rows[0]?.cnt ?? 0);
     const livePgReservationCount = Number(resCountRes.rows[0]?.cnt ?? 0);
     const livePgPendingOutboxCount = Number(outboxCountRes.rows[0]?.cnt ?? 0);
     const livePgNightAuditRunCount = Number(auditLogCountRes.rows[0]?.cnt ?? 0);
+    const livePgLedgerVarianceTry = ledgerVarRes.rows[0]?.variance_try ?? '0.00';
 
     const runbookResult = this.executeRunbook({
       trialBalanceProof: params.trialBalanceProof,
@@ -674,6 +682,7 @@ export class OvernightBetaCutoverRunbookExecutor {
           livePgReservationCount,
           livePgPendingOutboxCount,
           livePgNightAuditRunCount,
+          livePgLedgerVarianceTry,
           adminPolicyToggles: runbookResult.adminPolicyToggles,
           stepsCount: runbookResult.steps.length,
         }),

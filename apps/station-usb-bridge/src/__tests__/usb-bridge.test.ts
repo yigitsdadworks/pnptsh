@@ -571,6 +571,36 @@ describe('apps/station-usb-bridge (VLAN 20 Localhost wss://127.0.0.1:9443 USB Da
           encoderStationId: 'STN-FO-01',
         }),
       ).rejects.toThrow(CardReaderNotPresentError);
+
+      // When a native PC/SC reader handle is bound, executes full ISO-7816-4 APDU sequence
+      const transmittedApdus: string[] = [];
+      const connectedTransport = new NativePcscAndHidTransport({
+        nativeReaderHandle: {
+          name: 'ACS ACR122U PICC Interface',
+          atrHex: '3B8F8001804F0CA000000306030001000000006A',
+          async connectAndTransmitApdu(apduHex: string): Promise<Buffer> {
+            transmittedApdus.push(apduHex);
+            return Buffer.from([0x90, 0x00]);
+          },
+        },
+      });
+      expect(connectedTransport.isReaderConnected()).toBe(true);
+      const txRes = await connectedTransport.transmitApduSequence(apdus, {
+        stayId: 'STAY-NATIVE-02',
+        folioWindowId: 'FW-NATIVE-02',
+        primaryDoorAddr: 'B-204',
+        buildingBlock: 'BLOCK-B',
+        validFromIso: '2026-11-12T14:00:00Z',
+        validUntilIso: '2026-11-15T12:00:00Z',
+        keySequenceCounter: 2,
+        overridePreviousGuestKeys: true,
+        doorActivationState: 'ACTIVE',
+        encoderStationId: 'STN-FO-01',
+      });
+      expect(txRes.sw1).toBe(0x90);
+      expect(txRes.sw2).toBe(0x00);
+      expect(txRes.readerName).toBe('ACS ACR122U PICC Interface');
+      expect(transmittedApdus.length).toBeGreaterThanOrEqual(3);
     });
   });
 });
