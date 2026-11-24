@@ -9,6 +9,7 @@ import {
 import { MockVposAcquirerServer } from '../../../../tools/hil-hardware-simulators/src/hardware-daemon-simulators.js';
 import {
   getSharedPostgresPoolDriver,
+  toDeterministicUuid,
 } from '@panoptesh/db';
 import { clearTestTenantOperationalStateAsync } from '@panoptesh/db/testing';
 import {
@@ -21,6 +22,7 @@ import {
   InStayGuestWalletAndSpaController,
   createGuestOwnerSuperAppServer,
   resetLiveGuestOwnerSuperAppStore,
+  upsertOwnerCredentialAsync,
   type GuestOwnerSuperAppServer,
   type InventoryRoom,
 } from '../index.js';
@@ -916,6 +918,195 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       for (const block of checkoutListenerMatches) {
         expect(block).toContain('/api/superapp/express-checkout');
       }
+    });
+
+    it('R17-3: enforces Guest PNR login, Devremülk Owner scrypt login, Phone-Verified SMS Password Reset (anti-enumeration), and Forced First-Login Password Change', async () => {
+      const pgDriver = getSharedPostgresPoolDriver();
+      const tenantId = 'wave60-tenant';
+      const ownerId = 'OWNER-AYDIN-01';
+
+      // 1. Unauthenticated GET / redirects to SuperApp /login (not :4100 staff portal), and GET /login renders all 3 panels
+      const unauthHome = await fetch(`${baseUrl}/?tenantId=${tenantId}`, { redirect: 'manual' });
+      expect(unauthHome.status).toBe(302);
+      expect(unauthHome.headers.get('location')).toContain('/login');
+
+      const loginPageRes = await fetch(`${baseUrl}/login?tenantId=${tenantId}`);
+      expect(loginPageRes.status).toBe(200);
+      const loginHtml = await loginPageRes.text();
+      expect(loginHtml).toContain('data-testid="superapp-owner-login-panel"');
+      expect(loginHtml).toContain('data-testid="superapp-guest-login-panel"');
+      expect(loginHtml).toContain('data-testid="superapp-owner-reset-panel"');
+
+      // 2. Guest PNR + Last Name Login
+      const badGuestLogin = await fetch(`${baseUrl}/api/superapp/auth/guest-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pnr: 'RES-88219-IREM', lastName: 'WrongSurname' }),
+      });
+      expect(badGuestLogin.status).toBe(401);
+
+      const okGuestLogin = await fetch(`${baseUrl}/api/superapp/auth/guest-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pnr: 'RES-88219-IREM', lastName: 'Çelik' }),
+      });
+      expect(okGuestLogin.status).toBe(200);
+      const guestSetCookie = okGuestLogin.headers.get('set-cookie') ?? '';
+      expect(guestSetCookie).toContain('panoptesh_guest_session=');
+      expect(guestSetCookie).toContain('HttpOnly');
+      const guestCookiePair = guestSetCookie.split(';')[0]!;
+
+      const guestLiveRes = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=${tenantId}`, {
+        headers: { cookie: guestCookiePair },
+      });
+      expect(guestLiveRes.status).toBe(200);
+
+      // 3. Seed Devremülk Co-Owner Credential in panoptesh_iam.owner_credential
+      await upsertOwnerCredentialAsync(pgDriver, {
+        ownerId,
+        tenantId,
+        fullName: 'Dr. Aydın Yılmaz',
+        email: 'aydin.yilmaz@narven.test',
+        tckn: '24681357994',
+        phoneE164: '+905325550199',
+        passwordPlaintext: 'InitialPass2026!',
+        mustChangePassword: false,
+      });
+
+      // Normal owner login succeeds
+      const ownerLoginOk = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ identifier: 'aydin.yilmaz@narven.test', password: 'InitialPass2026!' }),
+      });
+      expect(ownerLoginOk.status).toBe(200);
+      const ownerLoginJson = (await ownerLoginOk.json()) as { ok: boolean; ownerId: string; mustChangePassword: boolean };
+      expect(ownerLoginJson.ok).toBe(true);
+      expect(ownerLoginJson.ownerId).toBe(ownerId);
+      expect(ownerLoginJson.mustChangePassword).toBe(false);
+
+      // 4. Phone-Verified Password Reset — anti-enumeration on unknown phone
+      const unknownReset = await fetch(`${baseUrl}/api/superapp/auth/owner-reset-password?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '0599 000 00 00' }),
+      });
+      expect(unknownReset.status).toBe(200);
+      const unknownResetJson = (await unknownReset.json()) as { ok: boolean; message: string; tempPassword?: string };
+      expect(unknownResetJson.ok).toBe(true);
+      expect(unknownResetJson.tempPassword).toBeUndefined();
+
+      // Registered phone number (in local Turkish format 0532 555 01 99) triggers SMS outbox & sets must_change_password = true
+      const validReset = await fetch(`${baseUrl}/api/superapp/auth/owner-reset-password?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '0532 555 01 99' }),
+      });
+      expect(validReset.status).toBe(200);
+      const validResetJson = (await validReset.json()) as { ok: boolean; message: string; tempPassword?: string };
+      expect(validResetJson.ok).toBe(true);
+      expect(validResetJson.message).toBe(unknownResetJson.message);
+      expect(validResetJson.tempPassword).toBeUndefined();
+
+      // Read staged SMS tempPassword directly from PostgreSQL integration_transactional_outbox
+      const tenantUuid = toDeterministicUuid('tenant', tenantId);
+      const outboxRes = await pgDriver.withTenantTransaction(tenantUuid, async (tx) =>
+        tx.query<{ payload_jsonb: { tempPassword: string; recipientPhoneE164: string; ownerId: string } }>(
+          `SELECT payload_jsonb
+             FROM public.integration_transactional_outbox
+            WHERE tenant_id = $1::uuid AND target_system = 'SMS_PASSWORD_RESET'
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          [tenantUuid],
+        ),
+      );
+      expect(outboxRes.rows.length).toBe(1);
+      const smsPayload = outboxRes.rows[0]!.payload_jsonb;
+      expect(smsPayload.recipientPhoneE164).toBe('+905325550199');
+      expect(smsPayload.ownerId).toBe(ownerId);
+      expect(smsPayload.tempPassword.length).toBe(12);
+
+      // 5. First login with temporary SMS password returns mustChangePassword: true & restricted cookie
+      const tempLoginRes = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ identifier: ownerId, password: smsPayload.tempPassword }),
+      });
+      expect(tempLoginRes.status).toBe(200);
+      const tempLoginJson = (await tempLoginRes.json()) as {
+        ok: boolean;
+        mustChangePassword: boolean;
+        nextAction: string;
+      };
+      expect(tempLoginJson.mustChangePassword).toBe(true);
+      expect(tempLoginJson.nextAction).toBe('CHANGE_PASSWORD');
+      const restrictedCookiePair = (tempLoginRes.headers.get('set-cookie') ?? '').split(';')[0]!;
+      expect(restrictedCookiePair).toContain('panoptesh_owner_session=');
+
+      // Restricted session MUST be blocked on Devremülk endpoints (403 PASSWORD_CHANGE_REQUIRED) and redirected on GET /owner-portal
+      const blockedLive = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=${tenantId}`, {
+        headers: { cookie: restrictedCookiePair },
+      });
+      expect(blockedLive.status).toBe(403);
+      expect(((await blockedLive.json()) as { error: string }).error).toBe('PASSWORD_CHANGE_REQUIRED');
+
+      const blockedPortalHtml = await fetch(`${baseUrl}/owner-portal?tenantId=${tenantId}`, {
+        headers: { cookie: restrictedCookiePair },
+        redirect: 'manual',
+      });
+      expect(blockedPortalHtml.status).toBe(302);
+      expect(blockedPortalHtml.headers.get('location')).toBe('/change-password');
+
+      // 6. Forced Password Change rejects weak password (400 WEAK_PASSWORD)
+      const weakChange = await fetch(`${baseUrl}/api/superapp/auth/owner-change-password?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: restrictedCookiePair },
+        body: JSON.stringify({ currentPassword: smsPayload.tempPassword, newPassword: 'short' }),
+      });
+      expect(weakChange.status).toBe(400);
+      expect(((await weakChange.json()) as { error: string }).error).toBe('WEAK_PASSWORD');
+
+      // Forced Password Change succeeds with strong password and rotates into full owner session cookie
+      const strongChange = await fetch(`${baseUrl}/api/superapp/auth/owner-change-password?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: restrictedCookiePair },
+        body: JSON.stringify({
+          currentPassword: smsPayload.tempPassword,
+          newPassword: 'NarvenOwner2026Strong!',
+        }),
+      });
+      expect(strongChange.status).toBe(200);
+      const strongChangeJson = (await strongChange.json()) as { ok: boolean; mustChangePassword: boolean };
+      expect(strongChangeJson.ok).toBe(true);
+      expect(strongChangeJson.mustChangePassword).toBe(false);
+      const fullCookiePair = (strongChange.headers.get('set-cookie') ?? '').split(';')[0]!;
+
+      // Full cookie immediately unlocks owner APIs and /owner-portal HTML
+      const unlockedLive = await fetch(`${baseUrl}/api/superapp/live-state?tenantId=${tenantId}`, {
+        headers: { cookie: fullCookiePair },
+      });
+      expect(unlockedLive.status).toBe(200);
+
+      const unlockedPortalHtml = await fetch(`${baseUrl}/owner-portal?tenantId=${tenantId}`, {
+        headers: { cookie: fullCookiePair },
+      });
+      expect(unlockedPortalHtml.status).toBe(200);
+
+      // Old temp password no longer works; new password works cleanly without mustChangePassword
+      const oldTempRetry = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ identifier: ownerId, password: smsPayload.tempPassword }),
+      });
+      expect(oldTempRetry.status).toBe(401);
+
+      const newPassLogin = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ identifier: ownerId, password: 'NarvenOwner2026Strong!' }),
+      });
+      expect(newPassLogin.status).toBe(200);
+      expect(((await newPassLogin.json()) as { mustChangePassword: boolean }).mustChangePassword).toBe(false);
     });
   });
 });

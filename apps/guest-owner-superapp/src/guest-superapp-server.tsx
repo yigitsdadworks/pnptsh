@@ -12,7 +12,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 import {
   h,
   renderToHtml,
@@ -201,6 +201,206 @@ async function persistThermalBathBookingTx(
   }
 }
 
+function scryptAsync(
+  password: string,
+  salt: string,
+  keylen: number,
+  options: ScryptOptions,
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    scrypt(password, salt, keylen, options, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+const OWNER_SCRYPT_N = 16384;
+const OWNER_SCRYPT_R = 8;
+const OWNER_SCRYPT_P = 1;
+const OWNER_SCRYPT_KEYLEN = 32;
+const OWNER_LOCKOUT_MAX_ATTEMPTS = 5;
+const OWNER_LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+const OWNER_TEMP_PASSWORD_TTL_MINUTES = 30;
+const DUMMY_OWNER_SCRYPT_HASH =
+  '0123456789abcdef0123456789abcdef:scrypt$16384$8$1$a3f1c2d4e5b6a7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2';
+
+let ownerCredentialSchemaReady = false;
+
+export async function hashOwnerPasswordAsync(password: string): Promise<string> {
+  const saltHex = randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(password, saltHex, OWNER_SCRYPT_KEYLEN, {
+    N: OWNER_SCRYPT_N,
+    r: OWNER_SCRYPT_R,
+    p: OWNER_SCRYPT_P,
+  })) as Buffer;
+  return `${saltHex}:scrypt$${OWNER_SCRYPT_N}$${OWNER_SCRYPT_R}$${OWNER_SCRYPT_P}$${derived.toString('hex')}`;
+}
+
+export async function verifyOwnerPasswordAsync(password: string, storedHash: string): Promise<boolean> {
+  const colonIdx = storedHash.indexOf(':');
+  if (colonIdx <= 0) return false;
+  const saltHex = storedHash.slice(0, colonIdx);
+  const rhs = storedHash.slice(colonIdx + 1);
+  if (!rhs.startsWith('scrypt$')) return false;
+  const parts = rhs.split('$');
+  if (parts.length !== 5) return false;
+  const N = Number(parts[1]);
+  const r = Number(parts[2]);
+  const p = Number(parts[3]);
+  const expectedHex = parts[4] ?? '';
+  if (!Number.isFinite(N) || !Number.isFinite(r) || !Number.isFinite(p) || !/^[0-9a-f]+$/i.test(expectedHex)) {
+    return false;
+  }
+  try {
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    const derived = (await scryptAsync(password, saltHex, expectedBuf.length, { N, r, p })) as Buffer;
+    return derived.length === expectedBuf.length && timingSafeEqual(derived, expectedBuf);
+  } catch {
+    return false;
+  }
+}
+
+export function normalizePhoneE164(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return '';
+  if (hasPlus) return `+${digits}`;
+  // Turkish mobile/landline normalization: 05XXXXXXXXX -> +905XXXXXXXXX, 5XXXXXXXXX -> +905XXXXXXXXX, 905XXXXXXXXX -> +905XXXXXXXXX
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `+90${digits.slice(1)}`;
+  }
+  if (digits.length === 10 && digits.startsWith('5')) {
+    return `+90${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('90')) {
+    return `+${digits}`;
+  }
+  return `+${digits}`;
+}
+
+function generateCryptoTempPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%*';
+  const all = upper + lower + digits + symbols;
+  const pick = (alphabet: string, byte: number): string => alphabet[byte % alphabet.length]!;
+  const rand = randomBytes(16);
+  const chars = [
+    pick(upper, rand[0]!),
+    pick(lower, rand[1]!),
+    pick(digits, rand[2]!),
+    pick(symbols, rand[3]!),
+  ];
+  for (let i = 4; i < 12; i += 1) {
+    chars.push(pick(all, rand[i]!));
+  }
+  // Fisher-Yates shuffle with remaining crypto bytes
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = rand[12 + (i % 4)]! % (i + 1);
+    const tmp = chars[i]!;
+    chars[i] = chars[j]!;
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+function validateNewPasswordStrength(password: string): { valid: boolean; reason?: string } {
+  if (password.length < 10) {
+    return { valid: false, reason: 'Password must be at least 10 characters long.' };
+  }
+  if (!/[A-Z]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one uppercase letter.' };
+  }
+  if (!/[a-z]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one lowercase letter.' };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { valid: false, reason: 'Password must include at least one digit.' };
+  }
+  return { valid: true };
+}
+
+export async function ensureOwnerCredentialSchemaAsync(pgDriver: PostgresPoolSqlDriver): Promise<void> {
+  if (ownerCredentialSchemaReady) return;
+  await pgDriver.query(`CREATE SCHEMA IF NOT EXISTS panoptesh_iam`);
+  await pgDriver.query(`
+    CREATE TABLE IF NOT EXISTS panoptesh_iam.owner_credential (
+      owner_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      profile_id UUID,
+      full_name TEXT NOT NULL,
+      email TEXT,
+      tckn TEXT,
+      phone_e164 TEXT NOT NULL,
+      password_hash_scrypt TEXT NOT NULL,
+      must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+      temp_password_expires_at TIMESTAMPTZ,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pgDriver.query(
+    `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_phone ON panoptesh_iam.owner_credential (tenant_id, phone_e164)`,
+  );
+  await pgDriver.query(
+    `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_email ON panoptesh_iam.owner_credential (tenant_id, LOWER(email))`,
+  );
+  ownerCredentialSchemaReady = true;
+}
+
+export async function upsertOwnerCredentialAsync(
+  pgDriver: PostgresPoolSqlDriver,
+  params: {
+    readonly ownerId: string;
+    readonly tenantId: string;
+    readonly fullName: string;
+    readonly email?: string | undefined;
+    readonly tckn?: string | undefined;
+    readonly phoneE164: string;
+    readonly passwordPlaintext: string;
+    readonly mustChangePassword?: boolean | undefined;
+    readonly profileId?: string | undefined;
+  },
+): Promise<void> {
+  await ensureOwnerCredentialSchemaAsync(pgDriver);
+  const hash = await hashOwnerPasswordAsync(params.passwordPlaintext);
+  const normalizedPhone = normalizePhoneE164(params.phoneE164);
+  await pgDriver.query(
+    `INSERT INTO panoptesh_iam.owner_credential (
+       owner_id, tenant_id, profile_id, full_name, email, tckn, phone_e164,
+       password_hash_scrypt, must_change_password, temp_password_expires_at, failed_attempts, locked_until, updated_at
+     ) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, NULL, 0, NULL, NOW())
+     ON CONFLICT (owner_id) DO UPDATE SET
+       tenant_id = EXCLUDED.tenant_id,
+       profile_id = COALESCE(EXCLUDED.profile_id, panoptesh_iam.owner_credential.profile_id),
+       full_name = EXCLUDED.full_name,
+       email = EXCLUDED.email,
+       tckn = EXCLUDED.tckn,
+       phone_e164 = EXCLUDED.phone_e164,
+       password_hash_scrypt = EXCLUDED.password_hash_scrypt,
+       must_change_password = EXCLUDED.must_change_password,
+       temp_password_expires_at = NULL,
+       failed_attempts = 0,
+       locked_until = NULL,
+       updated_at = NOW()`,
+    [
+      params.ownerId,
+      params.tenantId,
+      params.profileId ?? null,
+      params.fullName,
+      params.email ?? null,
+      params.tckn ?? null,
+      normalizedPhone,
+      hash,
+      Boolean(params.mustChangePassword),
+    ],
+  );
+}
+
 function resolveSuperAppSubjectHmacSecret(overrideSecret?: string): string {
   const configured =
     overrideSecret !== undefined ? overrideSecret : process.env['PANOPTESH_SESSION_HMAC_SECRET'];
@@ -216,9 +416,17 @@ export function mintGuestOrOwnerSubjectToken(
   subjectType: 'guest' | 'owner',
   subjectId: string,
   overrideSecret?: string,
+  tokenOptions?: { readonly mustChangePassword?: boolean | undefined; readonly expEpochSec?: number | undefined },
 ): string {
   const secret = resolveSuperAppSubjectHmacSecret(overrideSecret);
-  const payloadB64 = Buffer.from(JSON.stringify({ subjectType, subjectId }), 'utf8').toString('base64url');
+  const payloadObj: Record<string, unknown> = { subjectType, subjectId };
+  if (tokenOptions?.mustChangePassword) {
+    payloadObj['mustChangePassword'] = true;
+  }
+  if (typeof tokenOptions?.expEpochSec === 'number') {
+    payloadObj['exp'] = tokenOptions.expEpochSec;
+  }
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sigHex = createHmac('sha256', secret).update(payloadB64).digest('hex');
   return `${payloadB64}.${sigHex}`;
 }
@@ -227,7 +435,7 @@ function verifyGuestOrOwnerSubjectToken(
   token: string,
   expectedType: 'guest' | 'owner',
   overrideSecret?: string,
-): { valid: boolean; subjectId?: string } {
+): { valid: boolean; subjectId?: string; mustChangePassword?: boolean } {
   const parts = token.trim().split('.');
   if (parts.length !== 2) return { valid: false };
   const [payloadB64, sigHex] = parts;
@@ -246,11 +454,20 @@ function verifyGuestOrOwnerSubjectToken(
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
       subjectType?: string;
       subjectId?: string;
+      mustChangePassword?: boolean;
+      exp?: number;
     };
     if (parsed.subjectType !== expectedType || !parsed.subjectId) {
       return { valid: false };
     }
-    return { valid: true, subjectId: parsed.subjectId };
+    if (typeof parsed.exp === 'number' && Math.floor(Date.now() / 1000) > parsed.exp) {
+      return { valid: false };
+    }
+    return {
+      valid: true,
+      subjectId: parsed.subjectId,
+      mustChangePassword: parsed.mustChangePassword === true,
+    };
   } catch {
     return { valid: false };
   }
@@ -1491,26 +1708,57 @@ export function createGuestOwnerSuperAppServer(
         }
       }
 
+      const rawCookieHeader = String(req.headers['cookie'] ?? '');
+      const guestCookieMatch = rawCookieHeader.match(/(?:^|;\s*)panoptesh_guest_session=([^;\s]+)/);
+      const ownerCookieMatch = rawCookieHeader.match(/(?:^|;\s*)panoptesh_owner_session=([^;\s]+)/);
+
       const rawGuestToken =
-        typeof req.headers['x-guest-stay-token'] === 'string' ? req.headers['x-guest-stay-token'] : '';
+        (typeof req.headers['x-guest-stay-token'] === 'string' && req.headers['x-guest-stay-token']) ||
+        (guestCookieMatch ? decodeURIComponent(guestCookieMatch[1] ?? '') : '');
       const guestTokenCheck = rawGuestToken
         ? verifyGuestOrOwnerSubjectToken(rawGuestToken, 'guest', sessionSecret)
         : { valid: false };
 
       const rawOwnerToken =
-        typeof req.headers['x-owner-deed-token'] === 'string' ? req.headers['x-owner-deed-token'] : '';
+        (typeof req.headers['x-owner-deed-token'] === 'string' && req.headers['x-owner-deed-token']) ||
+        (ownerCookieMatch ? decodeURIComponent(ownerCookieMatch[1] ?? '') : '');
       const ownerTokenCheck = rawOwnerToken
         ? verifyGuestOrOwnerSubjectToken(rawOwnerToken, 'owner', sessionSecret)
         : { valid: false };
 
-      if (pathname.startsWith('/api/')) {
+      const isPublicSuperAppAuthRoute =
+        pathname === '/api/superapp/auth/guest-login' ||
+        pathname === '/api/superapp/auth/owner-login' ||
+        pathname === '/api/superapp/auth/owner-reset-password' ||
+        pathname === '/api/superapp/auth/logout';
+      const isChangePasswordRoute = pathname === '/api/superapp/auth/owner-change-password';
+
+      if (pathname.startsWith('/api/') && !isPublicSuperAppAuthRoute) {
         if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
               ok: false,
               error: 'UNAUTHORIZED',
-              message: 'Valid panoptesh_session, signed actor header, x-guest-stay-token, or x-owner-deed-token required.',
+              message:
+                'Valid panoptesh_session, panoptesh_guest_session, panoptesh_owner_session, signed actor header, x-guest-stay-token, or x-owner-deed-token required.',
+            }),
+          );
+          return;
+        }
+        if (
+          !isChangePasswordRoute &&
+          !staffAuthValid &&
+          ownerTokenCheck.valid &&
+          ownerTokenCheck.mustChangePassword === true
+        ) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PASSWORD_CHANGE_REQUIRED',
+              message:
+                'You must change your temporary password via POST /api/superapp/auth/owner-change-password before accessing Devremülk services.',
             }),
           );
           return;
@@ -1539,6 +1787,503 @@ export function createGuestOwnerSuperAppServer(
             return;
           }
         }
+      }
+
+      // 0a. Guest PNR + Last Name Login (POST /api/superapp/auth/guest-login)
+      if (pathname === '/api/superapp/auth/guest-login' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        const pnrInput = String(body['pnr'] ?? body['reservationId'] ?? '').trim();
+        const lastNameInput = String(body['lastName'] ?? body['surname'] ?? '').trim();
+        if (!pnrInput || !lastNameInput) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'MISSING_GUEST_CREDENTIALS',
+              message: 'Both reservation PNR and guest last name are required.',
+            }),
+          );
+          return;
+        }
+
+        const normLastName = lastNameInput.toLocaleLowerCase('tr-TR');
+        let matchedReservationId: string | null = null;
+        let matchedGuestName: string | null = null;
+
+        if (pgDriver) {
+          const tenantUuid = toDeterministicUuid('tenant', tenantId);
+          const pgRes = await pgDriver.withTenantTransaction(tenantUuid, async (tx) =>
+            tx.query<{ pnr_code: string; first_name: string; last_name: string }>(
+              `SELECT rm.pnr_code, gp.first_name, gp.last_name
+                 FROM public.reservation_master rm
+                 JOIN public.golden_profile gp ON gp.profile_id = rm.primary_profile_id
+                WHERE rm.tenant_id = $1::uuid
+                  AND UPPER(rm.pnr_code) = UPPER($2)
+                LIMIT 1`,
+              [tenantUuid, pnrInput],
+            ),
+          );
+          const row = pgRes.rows[0];
+          if (row && String(row.last_name ?? '').trim().toLocaleLowerCase('tr-TR') === normLastName) {
+            matchedReservationId = row.pnr_code;
+            matchedGuestName = `${row.first_name} ${row.last_name}`.trim();
+          }
+        }
+
+        if (!matchedReservationId) {
+          const storeMatch = store.mobileCheckIns.find((ci) => {
+            if (ci.reservationId.toUpperCase() !== pnrInput.toUpperCase()) return false;
+            const tokens = ci.guestName.trim().split(/\s+/);
+            const storeLastName = (tokens[tokens.length - 1] ?? '').toLocaleLowerCase('tr-TR');
+            return storeLastName === normLastName;
+          });
+          if (storeMatch) {
+            matchedReservationId = storeMatch.reservationId;
+            matchedGuestName = storeMatch.guestName;
+          }
+        }
+
+        if (!matchedReservationId) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_GUEST_PNR_OR_LAST_NAME',
+              message: 'Reservation PNR and last name did not match an active stay.',
+            }),
+          );
+          return;
+        }
+
+        const expEpochSec = Math.floor(Date.now() / 1000) + 12 * 3600;
+        const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
+          expEpochSec,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            subjectType: 'guest',
+            reservationId: matchedReservationId,
+            guestName: matchedGuestName,
+          }),
+        );
+        return;
+      }
+
+      // 0b. Devremülk Co-Owner Login (POST /api/superapp/auth/owner-login)
+      if (pathname === '/api/superapp/auth/owner-login' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        const identifier = String(body['identifier'] ?? body['ownerId'] ?? body['email'] ?? body['tckn'] ?? '').trim();
+        const password = String(body['password'] ?? '');
+        if (!identifier || !password) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'MISSING_OWNER_CREDENTIALS',
+              message: 'Owner identifier (email, TCKN, or Owner ID) and password are required.',
+            }),
+          );
+          return;
+        }
+        if (!pgDriver) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_AUTH_STORE_UNAVAILABLE',
+              message: 'PostgreSQL credential store is required for Devremülk owner authentication.',
+            }),
+          );
+          return;
+        }
+
+        await ensureOwnerCredentialSchemaAsync(pgDriver);
+        const lookupRes = await pgDriver.query<{
+          owner_id: string;
+          tenant_id: string;
+          full_name: string;
+          password_hash_scrypt: string;
+          must_change_password: boolean;
+          temp_password_expires_at: string | Date | null;
+          failed_attempts: number;
+          locked_until: string | Date | null;
+        }>(
+          `SELECT owner_id, tenant_id, full_name, password_hash_scrypt, must_change_password,
+                  temp_password_expires_at, failed_attempts, locked_until
+             FROM panoptesh_iam.owner_credential
+            WHERE tenant_id = $1
+              AND (LOWER(owner_id) = LOWER($2) OR LOWER(COALESCE(email, '')) = LOWER($2) OR COALESCE(tckn, '') = $2)
+            LIMIT 1`,
+          [tenantId, identifier],
+        );
+        const cred = lookupRes.rows[0];
+        if (!cred) {
+          // Constant-time dummy scrypt work to prevent account-existence timing side-channels
+          await verifyOwnerPasswordAsync(password, DUMMY_OWNER_SCRYPT_HASH);
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_OWNER_CREDENTIALS',
+              message: 'Invalid Devremülk co-owner credentials.',
+            }),
+          );
+          return;
+        }
+
+        if (cred.locked_until && new Date(cred.locked_until).getTime() > Date.now()) {
+          res.writeHead(423, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_ACCOUNT_LOCKED',
+              message: 'Account temporarily locked after repeated failed attempts. Try again later or reset your password via SMS.',
+            }),
+          );
+          return;
+        }
+
+        const passwordOk = await verifyOwnerPasswordAsync(password, cred.password_hash_scrypt);
+        if (!passwordOk) {
+          const nextFailed = Number(cred.failed_attempts ?? 0) + 1;
+          const lockedUntilIso =
+            nextFailed >= OWNER_LOCKOUT_MAX_ATTEMPTS
+              ? new Date(Date.now() + OWNER_LOCKOUT_DURATION_MS).toISOString()
+              : null;
+          await pgDriver.query(
+            `UPDATE panoptesh_iam.owner_credential
+                SET failed_attempts = $2,
+                    locked_until = $3::timestamptz,
+                    updated_at = NOW()
+              WHERE owner_id = $1`,
+            [cred.owner_id, nextFailed, lockedUntilIso],
+          );
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_OWNER_CREDENTIALS',
+              message: 'Invalid Devremülk co-owner credentials.',
+            }),
+          );
+          return;
+        }
+
+        if (
+          cred.must_change_password &&
+          cred.temp_password_expires_at &&
+          new Date(cred.temp_password_expires_at).getTime() < Date.now()
+        ) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'TEMP_PASSWORD_EXPIRED',
+              message: 'Your temporary SMS password has expired. Please request a new password reset.',
+            }),
+          );
+          return;
+        }
+
+        await pgDriver.query(
+          `UPDATE panoptesh_iam.owner_credential
+              SET failed_attempts = 0, locked_until = NULL, updated_at = NOW()
+            WHERE owner_id = $1`,
+          [cred.owner_id],
+        );
+
+        const mustChange = cred.must_change_password === true;
+        const maxAgeSec = mustChange ? 1800 : 12 * 3600;
+        const ownerToken = mintGuestOrOwnerSubjectToken('owner', cred.owner_id, sessionSecret, {
+          mustChangePassword: mustChange,
+          expEpochSec: Math.floor(Date.now() / 1000) + maxAgeSec,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            subjectType: 'owner',
+            ownerId: cred.owner_id,
+            fullName: cred.full_name,
+            mustChangePassword: mustChange,
+            ...(mustChange ? { nextAction: 'CHANGE_PASSWORD' } : {}),
+          }),
+        );
+        return;
+      }
+
+      // 0c. Devremülk Phone-Verified Password Reset (POST /api/superapp/auth/owner-reset-password)
+      if (pathname === '/api/superapp/auth/owner-reset-password' && req.method === 'POST') {
+        const body = await parseRequestBody(req);
+        const rawPhone = String(body['phoneNumber'] ?? body['phone'] ?? '').trim();
+        const normalizedPhone = normalizePhoneE164(rawPhone);
+        const uniformMessage =
+          'If this phone number matches a registered Devremülk co-owner account, a temporary password has been sent via SMS. You will be required to change it on your first sign-in.';
+
+        if (!normalizedPhone || normalizedPhone.length < 10) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_PHONE_NUMBER',
+              message: 'Please provide a valid mobile phone number.',
+            }),
+          );
+          return;
+        }
+
+        if (pgDriver) {
+          await ensureOwnerCredentialSchemaAsync(pgDriver);
+          const ownerLookup = await pgDriver.query<{
+            owner_id: string;
+            full_name: string;
+            phone_e164: string;
+          }>(
+            `SELECT owner_id, full_name, phone_e164
+               FROM panoptesh_iam.owner_credential
+              WHERE tenant_id = $1 AND phone_e164 = $2
+              LIMIT 1`,
+            [tenantId, normalizedPhone],
+          );
+          const matchedOwner = ownerLookup.rows[0];
+          if (matchedOwner) {
+            const tempPassword = generateCryptoTempPassword();
+            const tempHash = await hashOwnerPasswordAsync(tempPassword);
+            const expiresAtIso = new Date(
+              Date.now() + OWNER_TEMP_PASSWORD_TTL_MINUTES * 60 * 1000,
+            ).toISOString();
+            const resetIdempotencyKey = `sms-pw-reset:${matchedOwner.owner_id}:${randomUUID()}`;
+
+            await pgDriver.query(
+              `UPDATE panoptesh_iam.owner_credential
+                  SET password_hash_scrypt = $2,
+                      must_change_password = TRUE,
+                      temp_password_expires_at = $3::timestamptz,
+                      failed_attempts = 0,
+                      locked_until = NULL,
+                      updated_at = NOW()
+                WHERE owner_id = $1`,
+              [matchedOwner.owner_id, tempHash, expiresAtIso],
+            );
+
+            const tenantUuid = toDeterministicUuid('tenant', tenantId);
+            await pgDriver.withTenantTransaction(tenantUuid, async (tx) => {
+              const baseline = await ensureSisterAppBaselineTx(tx, tenantId);
+              await tx.query(
+                `INSERT INTO public.integration_transactional_outbox (
+                   tenant_id, seller_vkn_id, target_system, idempotency_key, payload_jsonb, delivery_status
+                 ) VALUES ($1::uuid, $2::uuid, 'SMS_PASSWORD_RESET', $3, $4::jsonb, 'PENDING')`,
+                [
+                  baseline.tenantUuid,
+                  baseline.vknUuid,
+                  resetIdempotencyKey,
+                  JSON.stringify({
+                    channel: 'SMS',
+                    recipientPhoneE164: matchedOwner.phone_e164,
+                    ownerId: matchedOwner.owner_id,
+                    fullName: matchedOwner.full_name,
+                    template: 'DEVREMULK_TEMP_PASSWORD',
+                    tempPassword,
+                    expiresAtIso,
+                    expiresInMinutes: OWNER_TEMP_PASSWORD_TTL_MINUTES,
+                    messageTr: `Narven Devremülk geçici şifreniz: ${tempPassword}. İlk girişte yeni şifre belirlemeniz zorunludur (30 dk geçerlidir).`,
+                  }),
+                ],
+              );
+            });
+          } else {
+            // Equalize timing with a dummy scrypt hash when phone is not found (anti-enumeration)
+            await hashOwnerPasswordAsync(generateCryptoTempPassword());
+          }
+        }
+
+        // Anti-enumeration: ALWAYS return uniform 200 JSON and NEVER expose tempPassword in HTTP body
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            message: uniformMessage,
+          }),
+        );
+        return;
+      }
+
+      // 0d. Devremülk Forced / Voluntary Password Change (POST /api/superapp/auth/owner-change-password)
+      if (pathname === '/api/superapp/auth/owner-change-password' && req.method === 'POST') {
+        if (!ownerTokenCheck.valid || !ownerTokenCheck.subjectId) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_SESSION_REQUIRED',
+              message: 'Valid Devremülk co-owner session is required to change password.',
+            }),
+          );
+          return;
+        }
+        if (!pgDriver) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_AUTH_STORE_UNAVAILABLE',
+              message: 'PostgreSQL credential store is unavailable.',
+            }),
+          );
+          return;
+        }
+
+        const body = await parseRequestBody(req);
+        const currentPassword = String(body['currentPassword'] ?? '');
+        const newPassword = String(body['newPassword'] ?? '');
+        if (!currentPassword || !newPassword) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'MISSING_PASSWORD_FIELDS',
+              message: 'Both currentPassword and newPassword are required.',
+            }),
+          );
+          return;
+        }
+        if (currentPassword === newPassword) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PASSWORD_MUST_DIFFER',
+              message: 'New password must be different from the current/temporary password.',
+            }),
+          );
+          return;
+        }
+        const strength = validateNewPasswordStrength(newPassword);
+        if (!strength.valid) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'WEAK_PASSWORD',
+              message: strength.reason,
+            }),
+          );
+          return;
+        }
+
+        await ensureOwnerCredentialSchemaAsync(pgDriver);
+        const credRes = await pgDriver.query<{
+          owner_id: string;
+          password_hash_scrypt: string;
+          must_change_password: boolean;
+          temp_password_expires_at: string | Date | null;
+        }>(
+          `SELECT owner_id, password_hash_scrypt, must_change_password, temp_password_expires_at
+             FROM panoptesh_iam.owner_credential
+            WHERE owner_id = $1 AND tenant_id = $2
+            LIMIT 1`,
+          [ownerTokenCheck.subjectId, tenantId],
+        );
+        const cred = credRes.rows[0];
+        if (!cred) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'OWNER_CREDENTIAL_NOT_FOUND',
+              message: 'Co-owner credential record was not found.',
+            }),
+          );
+          return;
+        }
+
+        const currentOk = await verifyOwnerPasswordAsync(currentPassword, cred.password_hash_scrypt);
+        if (!currentOk) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'INVALID_CURRENT_PASSWORD',
+              message: 'Current/temporary password is incorrect.',
+            }),
+          );
+          return;
+        }
+
+        if (
+          cred.must_change_password &&
+          cred.temp_password_expires_at &&
+          new Date(cred.temp_password_expires_at).getTime() < Date.now()
+        ) {
+          res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'TEMP_PASSWORD_EXPIRED',
+              message: 'Temporary password has expired. Please request a new SMS reset.',
+            }),
+          );
+          return;
+        }
+
+        const newHash = await hashOwnerPasswordAsync(newPassword);
+        await pgDriver.query(
+          `UPDATE panoptesh_iam.owner_credential
+              SET password_hash_scrypt = $2,
+                  must_change_password = FALSE,
+                  temp_password_expires_at = NULL,
+                  failed_attempts = 0,
+                  locked_until = NULL,
+                  updated_at = NOW()
+            WHERE owner_id = $1`,
+          [cred.owner_id, newHash],
+        );
+
+        const fullOwnerToken = mintGuestOrOwnerSubjectToken('owner', cred.owner_id, sessionSecret, {
+          mustChangePassword: false,
+          expEpochSec: Math.floor(Date.now() / 1000) + 12 * 3600,
+        });
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': `panoptesh_owner_session=${encodeURIComponent(fullOwnerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            ownerId: cred.owner_id,
+            mustChangePassword: false,
+            message: 'Password changed successfully. Full Devremülk co-owner access restored.',
+          }),
+        );
+        return;
+      }
+
+      // 0e. SuperApp Logout (POST /api/superapp/auth/logout)
+      if (pathname === '/api/superapp/auth/logout' && req.method === 'POST') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': [
+            'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+            'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          ],
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ ok: true, loggedOut: true }));
+        return;
       }
 
       // 1a. Runtime Bridge Configuration API
@@ -3508,6 +4253,188 @@ export function createGuestOwnerSuperAppServer(
         return;
       }
 
+      // 8e. Server-Rendered SuperApp Authentication & Password Reset Screens (GET /login, GET /change-password)
+      if (req.method === 'GET' && (pathname === '/login' || pathname === '/change-password')) {
+        if (pathname === '/change-password' && !ownerTokenCheck.valid) {
+          res.writeHead(302, { Location: '/login', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        const isForceChange = pathname === '/change-password' || ownerTokenCheck.mustChangePassword === true;
+        const authHtml = `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Narven Guest & Devremülk Co-Owner Portal — Sign In</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #060D1A; color: #F1F5F9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { width: 100%; max-width: 480px; background: #0E1B30; border: 1px solid #1E3252; border-radius: 16px; padding: 28px; box-shadow: 0 24px 48px rgba(0,0,0,0.45); }
+    h1 { margin: 0 0 6px 0; font-size: 22px; color: #F8FAFC; }
+    .sub { margin: 0 0 20px 0; font-size: 13px; color: #94A3B8; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+    .tab-btn { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #233B60; background: #0A1424; color: #CBD5E1; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: #1E40AF; border-color: #3B82F6; color: #FFFFFF; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #CBD5E1; margin-bottom: 6px; margin-top: 12px; }
+    input { width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px; border: 1px solid #2A436B; background: #081120; color: #F8FAFC; font-size: 14px; }
+    button.submit { width: 100%; margin-top: 18px; padding: 12px; border-radius: 10px; border: none; background: #2563EB; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer; }
+    button.submit:hover { background: #1D4ED8; }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; display: none; }
+    .msg.ok { display: block; background: rgba(16,185,129,0.14); border: 1px solid #10B981; color: #A7F3D0; }
+    .msg.err { display: block; background: rgba(239,68,68,0.14); border: 1px solid #EF4444; color: #FECACA; }
+    .hint { margin-top: 16px; font-size: 12px; color: #94A3B8; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card" data-testid="superapp-auth-card">
+    <h1>Narven Thermal Resort SuperApp</h1>
+    <p class="sub">${isForceChange ? 'First-Login Security: Please set a new personal password to activate your Devremülk session.' : 'Sign in as a Hotel Guest (PNR) or Devremülk Co-Owner (Email/TCKN + Password).'}</p>
+    ${
+      isForceChange
+        ? `<div class="panel active" id="panel-change-password" data-testid="superapp-force-change-password-panel">
+      <form id="form-change-password">
+        <label for="cp-current">Current / Temporary SMS Password</label>
+        <input id="cp-current" name="currentPassword" type="password" required autocomplete="current-password" />
+        <label for="cp-new">New Password (min 10 chars, upper + lower + digit)</label>
+        <input id="cp-new" name="newPassword" type="password" required minlength="10" autocomplete="new-password" />
+        <label for="cp-confirm">Confirm New Password</label>
+        <input id="cp-confirm" name="confirmPassword" type="password" required minlength="10" autocomplete="new-password" />
+        <button class="submit" type="submit">Update Password & Continue</button>
+      </form>
+      <div id="auth-msg" class="msg"></div>
+    </div>`
+        : `<div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="owner" data-testid="tab-owner-login">Devremülk Owner</button>
+      <button type="button" class="tab-btn" data-tab="guest" data-testid="tab-guest-login">Hotel Guest (PNR)</button>
+      <button type="button" class="tab-btn" data-tab="reset" data-testid="tab-owner-reset">Reset Password</button>
+    </div>
+    <div class="panel active" id="panel-owner" data-testid="superapp-owner-login-panel">
+      <form id="form-owner-login">
+        <label for="owner-id">Email, TCKN, or Owner ID</label>
+        <input id="owner-id" name="identifier" type="text" placeholder="OWNER-AYDIN-01 or owner@narven.com" required />
+        <label for="owner-pw">Password</label>
+        <input id="owner-pw" name="password" type="password" required autocomplete="current-password" />
+        <button class="submit" type="submit">Sign In to Devremülk Portal</button>
+      </form>
+    </div>
+    <div class="panel" id="panel-guest" data-testid="superapp-guest-login-panel">
+      <form id="form-guest-login">
+        <label for="guest-pnr">Reservation PNR</label>
+        <input id="guest-pnr" name="pnr" type="text" placeholder="RES-88219-IREM" required />
+        <label for="guest-last">Guest Last Name</label>
+        <input id="guest-last" name="lastName" type="text" placeholder="Çelik" required />
+        <button class="submit" type="submit">Access Stay & Digital Key</button>
+      </form>
+    </div>
+    <div class="panel" id="panel-reset" data-testid="superapp-owner-reset-panel">
+      <form id="form-owner-reset">
+        <label for="reset-phone">Registered Mobile Phone Number</label>
+        <input id="reset-phone" name="phoneNumber" type="tel" placeholder="+90 532 555 01 99" required />
+        <button class="submit" type="submit">Send Temporary Password via SMS</button>
+      </form>
+      <p class="hint">If the phone number matches your registered Devremülk co-owner profile, a one-time temporary password will be dispatched via SMS. You will be asked to choose a new password on your first sign-in.</p>
+    </div>
+    <div id="auth-msg" class="msg"></div>`
+    }
+  </div>
+  <script>
+    (function () {
+      var msgEl = document.getElementById('auth-msg');
+      function showMsg(text, ok) {
+        if (!msgEl) return;
+        msgEl.textContent = text;
+        msgEl.className = 'msg ' + (ok ? 'ok' : 'err');
+      }
+      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = btn.getAttribute('data-tab');
+          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+          document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
+          btn.classList.add('active');
+          var panel = document.getElementById('panel-' + target);
+          if (panel) panel.classList.add('active');
+          if (msgEl) msgEl.className = 'msg';
+        });
+      });
+      var ownerForm = document.getElementById('form-owner-login');
+      if (ownerForm) {
+        ownerForm.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var fd = new FormData(ownerForm);
+          var res = await fetch('/api/superapp/auth/owner-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: fd.get('identifier'), password: fd.get('password') })
+          });
+          var data = await res.json();
+          if (!res.ok) { showMsg(data.message || data.error || 'Login failed', false); return; }
+          if (data.mustChangePassword) {
+            window.location.href = '/change-password';
+            return;
+          }
+          window.location.href = '/owner-portal';
+        });
+      }
+      var guestForm = document.getElementById('form-guest-login');
+      if (guestForm) {
+        guestForm.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var fd = new FormData(guestForm);
+          var res = await fetch('/api/superapp/auth/guest-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pnr: fd.get('pnr'), lastName: fd.get('lastName') })
+          });
+          var data = await res.json();
+          if (!res.ok) { showMsg(data.message || data.error || 'Login failed', false); return; }
+          window.location.href = '/guest';
+        });
+      }
+      var resetForm = document.getElementById('form-owner-reset');
+      if (resetForm) {
+        resetForm.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var fd = new FormData(resetForm);
+          var res = await fetch('/api/superapp/auth/owner-reset-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phoneNumber: fd.get('phoneNumber') })
+          });
+          var data = await res.json();
+          showMsg(data.message || data.error || 'Request processed.', res.ok);
+        });
+      }
+      var cpForm = document.getElementById('form-change-password');
+      if (cpForm) {
+        cpForm.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          var fd = new FormData(cpForm);
+          if (fd.get('newPassword') !== fd.get('confirmPassword')) {
+            showMsg('New password and confirmation do not match.', false);
+            return;
+          }
+          var res = await fetch('/api/superapp/auth/owner-change-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ currentPassword: fd.get('currentPassword'), newPassword: fd.get('newPassword') })
+          });
+          var data = await res.json();
+          if (!res.ok) { showMsg(data.message || data.error || 'Password change failed', false); return; }
+          showMsg(data.message || 'Password updated. Redirecting...', true);
+          window.location.href = '/owner-portal';
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(authHtml);
+        return;
+      }
+
       // 9. Server-Rendered HTML Workstations (GET /, /guest, /thermal-spa, /folio-checkout, /owner-portal, /rci-exchange, /general-assembly)
       if (
         req.method === 'GET' &&
@@ -3520,9 +4447,16 @@ export function createGuestOwnerSuperAppServer(
           pathname === '/general-assembly')
       ) {
         if (!staffAuthValid && !guestTokenCheck.valid && !ownerTokenCheck.valid) {
-          const portalBase = (process.env['PANOPTESH_PORTAL_URL'] ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
           res.writeHead(302, {
-            Location: `${portalBase}/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+            Location: `/login?returnTo=${encodeURIComponent(req.url ?? '/')}`,
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
+        if (!staffAuthValid && ownerTokenCheck.valid && ownerTokenCheck.mustChangePassword === true) {
+          res.writeHead(302, {
+            Location: '/change-password',
             'Cache-Control': 'no-store',
           });
           res.end();
