@@ -845,6 +845,7 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
 
     // Dept 8: Engineering, CMMS, Preventive Maintenance & Energy
     case 'OPS-05':
+    case 'OPS-05-OOO':
     case 'OPS-05-PM':
     case 'OPS-05-LEG':
     case 'OPS-05-NRG':
@@ -860,6 +861,49 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'ENG-06':
     case 'ENG-07':
       return { router: 'cmmsAndLegionella', queryProc: 'getLegionellaTelemetry', mutationProc: 'createMaintenanceWorkOrder' };
+
+    // Dept 9-10: Contextual F&B Waste & Allergen Drawers
+    case 'FNB-04-WST':
+    case 'FNB-08-ALG':
+      return { router: 'kitchenCourseKds', queryProc: 'getKdsActiveOrders', mutationProc: 'advanceCourseFiring' };
+
+    // Dept 12: Medical FTR Contextual Drawers
+    case 'MED-05':
+      return { router: 'ftrClinic13l', queryProc: 'getHealthTourismDossier', mutationProc: 'approveKdvk13lExemption' };
+
+    // Dept 14: Procurement & WMS Contextual Drawers
+    case 'WMS-01-RFQ':
+      return { router: 'blindReceivingThreeWayMatch', queryProc: 'getPendingPurchaseOrders', mutationProc: 'confirmBlindReceivingGoods' };
+    case 'WMS-05-CNT':
+    case 'WMS-06-DSP':
+      return { router: 'wmsFefoAndButchery', queryProc: 'getExpiringLotsReport', mutationProc: 'depleteFefoLot' };
+
+    // Dept 15: Devremülk & HOA Contextual Drawers
+    case 'TS-02-CRK':
+      return { router: 'timeshareTourCark', queryProc: 'getCarkQueueStatus', mutationProc: 'assignTourToCarkRep' };
+    case 'TS-03-TAPU':
+      return { router: 'devremulkContractCayma', queryProc: 'getCaymaDossierStatus', mutationProc: 'processContractCaymaNotice' };
+    case 'TS-06-RCI':
+      return { router: 'rentalPoolMahsup', queryProc: 'getRentalPoolBalance', mutationProc: 'executeAidatMahsupOffset' };
+    case 'TS-11-PRT':
+      return { router: 'hoaAidatAndAssembly', queryProc: 'getHoaAidatBalance', mutationProc: 'postMonthlyAidatAssessment' };
+
+    // Dept 16: Finance Contextual Drawers
+    case 'FIN-03-REC':
+    case 'FIN-11-TAX':
+      return { router: 'kurFarkiSettlement', queryProc: 'calculateKurFarkiDrift', mutationProc: 'exportTaxReturnToLogo' };
+    case 'FIN-05-DSP':
+    case 'FIN-08-CON':
+      return { router: 'cityLedgerAr', queryProc: 'getCityLedgerAging', mutationProc: 'generateBatchAgencyInvoice' };
+
+    // Dept 18: SuperApp Contextual Drawers
+    case 'APP-07':
+      return { router: 'reservationCrs', queryProc: 'fetchReservation', mutationProc: 'syncIysConsentLedger' };
+
+    // Dept 20: Direct IBE Contextual Drawers
+    case 'IBE-02':
+    case 'IBE-03':
+      return { router: 'reservationCrs', queryProc: 'fetchReservation', mutationProc: 'createReservationBooking' };
 
     // Dept 19: Security, Gate Control & Infirmary
     case 'SEC-01':

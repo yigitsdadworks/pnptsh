@@ -1733,6 +1733,8 @@ export const SecurityAnprAndMusterScreen: FC<SecurityAnprAndMusterScreenProps> =
                         <button
                           type="button"
                           data-testid={`muster-mark-safe-btn-${r.id}`}
+                          data-action="verify-muster-safe"
+                          data-entity-id={r.id}
                           className="btn btn-primary btn-sm"
                           onClick={() => props.onMarkPersonSafe?.(r.id)}
                         >

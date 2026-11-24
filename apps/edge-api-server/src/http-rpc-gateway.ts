@@ -10103,6 +10103,38 @@ export class EdgeHttpRpcGateway {
         };
       }
 
+      const specializedPdfMeta: Record<string, { title: string; filenameSlug: string; baseType: EnterpriseStatutoryPdfDocumentType }> = {
+        MORNING_FLASH: { title: 'Executive Morning Flash & USALI Daily Comparison', filenameSlug: 'morning-flash', baseType: 'NIGHT_AUDIT_PACK' },
+        RMS_RATE_AUDIT: { title: 'RMS Dynamic Rate, Hurdle & Channel Parity Audit', filenameSlug: 'rms-rate-audit', baseType: 'NIGHT_AUDIT_PACK' },
+        B2B_PROFORMA_INVOICE: { title: 'B2B Tour Operator Proforma & Fiyat Kontrol Audit', filenameSlug: 'b2b-proforma-audit', baseType: 'UBL_EFATURA' },
+        FTR_CLINICAL_DOSSIER: { title: 'FTR Health Tourism Clinical Dossier (KDVK Art. 13/l Code 325)', filenameSlug: 'ftr-clinical-dossier', baseType: 'UBL_EFATURA' },
+        KIDS_CUSTODY_WAIVER: { title: 'Kids Club Dual-Custodian Custody & Allergy Waiver', filenameSlug: 'kids-custody-waiver', baseType: 'CAYMA_FORM' },
+        EMERGENCY_MUSTER_ROLL: { title: 'Unified 6-Population Emergency Evacuation Muster Roll', filenameSlug: 'emergency-muster-roll', baseType: 'NIGHT_AUDIT_PACK' },
+        CMMS_WORK_ORDER: { title: 'Engineering CMMS Maintenance Work Order & OOO Clearance', filenameSlug: 'cmms-work-order', baseType: 'NIGHT_AUDIT_PACK' },
+        CMMS_WORK_ORDER_LOG: { title: 'Engineering CMMS & Statutory Inspection Log', filenameSlug: 'cmms-work-order-log', baseType: 'NIGHT_AUDIT_PACK' },
+        KVKK_AUDIT_CERTIFICATE: { title: 'KVKK Art. 7 Crypto-Shred & Statutory Retention Certificate', filenameSlug: 'kvkk-audit-certificate', baseType: 'CAYMA_FORM' },
+      };
+
+      const specMeta = specializedPdfMeta[rawType];
+      if (specMeta) {
+        const baseDoc = this.generateLiveStatutoryPdfFromTenantState({
+          documentType: specMeta.baseType,
+          tenantId: effectiveTenantId,
+          windowNumber,
+          requestedVkn: targetVkn,
+          requestedEntityId,
+          requestedGuestName: requestedGuestName ?? specMeta.title,
+        });
+        const customFilename = `panoptesh-${specMeta.filenameSlug}-${requestedEntityId ? requestedEntityId.toLowerCase().replace(/[^a-z0-9-_]/g, '') : 'live'}.pdf`;
+        return this.buildBinaryPdfGatewayResponse(
+          {
+            ...baseDoc,
+            filename: customFilename,
+          },
+          req,
+        );
+      }
+
       let resolvedDocType: EnterpriseStatutoryPdfDocumentType = 'FOLIO_INVOICE';
       if (
         rawType === 'UBL_EFATURA' ||

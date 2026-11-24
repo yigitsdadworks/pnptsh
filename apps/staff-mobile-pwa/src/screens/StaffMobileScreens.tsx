@@ -1251,8 +1251,8 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
           </span>
         </header>
 
-        {/* Industrial Backwash Safety Interlock Alert — clears dynamically once a compliant sample is logged */}
-        {(poolSensors.backwashInterlockActive && !(Array.isArray(liveStore?.poolReadings) && liveStore.poolReadings.length > 0 && liveStore.poolReadings[liveStore.poolReadings.length - 1]?.compliant === true)) && (
+        {/* Industrial Backwash Safety Interlock Alert — clears dynamically once a new compliant sample is logged */}
+        {(poolSensors.backwashInterlockActive && !(Array.isArray(liveStore?.poolReadings) && liveStore.poolReadings.length > 1 && liveStore.poolReadings[liveStore.poolReadings.length - 1]?.compliant === true)) && (
           <div
             data-testid="backwash-safety-interlock"
             class="backwash-alert-banner alert-critical"

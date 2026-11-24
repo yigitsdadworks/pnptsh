@@ -3336,8 +3336,10 @@ export function getHospitalityInteractiveClientScript(
       var qsRoom = queueSmsBtn.getAttribute('data-room-number') || qsds.roomNumber || '204';
       var qsResId = queueSmsBtn.getAttribute('data-reservation-id') || qsds.reservationId || 'PNR-2026-88190';
       postJson('/api/screen-action', {
-        screenCode: 'PMS-03',
+        screenCode: 'PMS-16',
         actionType: 'MUTATION',
+        router: 'queueRoom',
+        procedure: 'escalateQueuePriority',
         payload: {
           action: 'TRIGGER_QUEUE_ROOM_SMS',
           roomNumber: qsRoom,

@@ -4361,7 +4361,7 @@ export function renderLiveDept01To04OperationalSection(
             <button
               type="button"
               data-action="download-pdf-invoice"
-              data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
+              data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
               className="btn btn-secondary px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded font-mono text-[11px]"
             >
               Download Executive Audit PDF
@@ -4405,7 +4405,7 @@ export function renderLiveDept01To04OperationalSection(
                     <button
                       type="button"
                       data-action="download-pdf-invoice"
-                      data-pdf-url="/documents/pdf-download?type=NIGHT_AUDIT_PACK"
+                      data-pdf-url="/documents/pdf-download?type=RMS_RATE_AUDIT"
                       className="btn btn-secondary px-2 py-0.5 bg-slate-800 text-slate-200 border border-slate-700 rounded text-[10px]"
                     >
                       Download Executive Audit PDF

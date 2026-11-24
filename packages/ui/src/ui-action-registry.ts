@@ -201,7 +201,11 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'assign-safe-deposit-box': { router: 'securityGateAnprMuster', procedure: 'assignSafeDepositBox', actionType: 'MUTATION' },
   'submit-rpc-action': { router: 'step7IntelligenceAndGodView', procedure: 'triggerLayer2NightlySweep', actionType: 'MUTATION' },
 
-  // Round 18: Explicitly registered UI button labels discovered in 192/192 live Hydrogen audit
+  // Round 18 & Sprint 2-4: Explicitly registered UI button labels & corrected bindings
+  'Execute Scoped AI Query': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  'verify-muster-safe': { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage', actionType: 'MUTATION' },
+  'gib-void-doc': { router: 'logoAndGibOutbox', procedure: 'retryFailedOutboxVoucher', actionType: 'MUTATION' },
+  'gib-retry-doc': { router: 'logoAndGibOutbox', procedure: 'retryFailedOutboxVoucher', actionType: 'MUTATION' },
   'Return to Live': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
   '@Mention Staff Member': { router: 'execGovernanceMakerChecker', procedure: 'getPendingMakerCheckerQueues', actionType: 'QUERY' },
   'Dispatch Work Order (CMMS)': { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder', actionType: 'MUTATION' },
