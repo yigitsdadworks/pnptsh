@@ -2415,17 +2415,18 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return false;
       };
 
-      // 8. GET /valet and GET /pool-plant — Valet & Thermal Pool Plant screen
+      // 8. GET /valet and GET /pool-plant — Separated Valet vs Thermal Pool Plant views
       if ((pathname === '/valet' || pathname === '/pool-plant') && method === 'GET') {
         if (!(await requireStaffSsrAuth())) return;
+        const isPoolPlantView = pathname === '/pool-plant';
         const store = getLiveStaffMobileStore(tenantId);
         const valetVNode = h(ValetAndPoolPlantScreen, {
           tenantId,
           liveState: store,
         });
 
-        const valetFormsHtml = `
-          <div class="rpc-form-card">
+        const valetFormCard = `
+          <div class="rpc-form-card" data-testid="staff-valet-dispatch-card">
             <h4>Valet Vehicle Dispatch</h4>
             <form action="/api/staff/valet-dispatch" method="POST" data-rpc-form="true">
               <div class="form-group">
@@ -2452,8 +2453,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
               <button type="submit" class="btn-submit">Dispatch Valet Vehicle</button>
             </form>
           </div>
+        `;
 
-          <div class="rpc-form-card">
+        const poolFormCard = `
+          <div class="rpc-form-card" data-testid="staff-pool-telemetry-card">
             <h4>Thermal Pool Water Telemetry</h4>
             <form action="/api/staff/pool-telemetry" method="POST" data-rpc-form="true">
               <div class="form-group">
@@ -2477,10 +2480,20 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
           </div>
         `;
 
+        const viewBannerHtml = isPoolPlantView
+          ? `<div class="rpc-form-card" data-testid="active-pool-plant-view-banner" style="border-left: 4px solid #38bdf8;"><strong>Active Mode: Geothermal Pool &amp; Water Plant Telemetry</strong> — Chlorine, pH &amp; Legionella Thermal Shock Monitoring</div>`
+          : `<div class="rpc-form-card" data-testid="active-valet-view-banner" style="border-left: 4px solid #34d399;"><strong>Active Mode: Valet &amp; Bellboy Vehicle Custody</strong> — Curbside Retrieval, Bay Allocation &amp; Key Safe Hooks</div>`;
+
+        const valetFormsHtml = isPoolPlantView
+          ? `${viewBannerHtml}${poolFormCard}${valetFormCard}`
+          : `${viewBannerHtml}${valetFormCard}${poolFormCard}`;
+
         const html = renderStaffDocumentHtml(
-          'Panoptesh Valet & Thermal Pool Workstation',
+          isPoolPlantView
+            ? 'Panoptesh Geothermal Pool & Water Plant Telemetry'
+            : 'Panoptesh Valet & Bellboy Vehicle Dispatch',
           valetVNode,
-          pathname === '/pool-plant' ? 'pool-plant' : 'valet',
+          isPoolPlantView ? 'pool-plant' : 'valet',
           valetFormsHtml,
         );
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

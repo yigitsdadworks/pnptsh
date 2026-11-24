@@ -1645,9 +1645,11 @@ th {
 
 .window-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  position: relative;
 }
 
 .window-card-header h4 {

@@ -875,7 +875,6 @@ const DOMAIN_SUBDRAWER_OVERRIDES: Record<string, string> = {
   'PMS-05-SPL': 'PMS-05',
   'FNB-01-PAY': 'FNB-01',
   'FNB-11': 'FNB-01',
-  'SPA-03': 'SPA-01',
   'TS-04-CAY': 'TS-04',
   'FIN-07-KF': 'FIN-07',
 };

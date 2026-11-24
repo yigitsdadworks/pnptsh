@@ -129,8 +129,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`secondary-form-dept13-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="purchasingBlindReceiving" />
-          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <input type="hidden" name="router" value="blindReceivingThreeWayMatch" />
+          <input type="hidden" name="procedure" value="submitBlindReceivingMatch" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
             <input
@@ -187,8 +187,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`quaternary-form-cayma-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="devremulkCayma" />
-          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <input type="hidden" name="router" value="devremulkContractCayma" />
+          <input type="hidden" name="procedure" value="evaluateContractCayma" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
             <input
@@ -326,8 +326,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`secondary-form-dept13-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="purchasingBlindReceiving" />
-          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <input type="hidden" name="router" value="blindReceivingThreeWayMatch" />
+          <input type="hidden" name="procedure" value="submitBlindReceivingMatch" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
             <input
@@ -384,8 +384,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`quaternary-form-cayma-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="devremulkCayma" />
-          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <input type="hidden" name="router" value="devremulkContractCayma" />
+          <input type="hidden" name="procedure" value="evaluateContractCayma" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
             <input
@@ -535,8 +535,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`secondary-form-dept13-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="purchasingBlindReceiving" />
-          <input type="hidden" name="procedure" value="confirmBlindReceivingGoods" />
+          <input type="hidden" name="router" value="blindReceivingThreeWayMatch" />
+          <input type="hidden" name="procedure" value="submitBlindReceivingMatch" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">PO / Receiving Slip</label>
             <input
@@ -593,8 +593,8 @@ export const Dept13To16InteractiveWorkbench: FC<Dept13To16InteractiveWorkbenchPr
           data-testid={`quaternary-form-cayma-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="devremulkCayma" />
-          <input type="hidden" name="procedure" value="processContractCaymaNotice" />
+          <input type="hidden" name="router" value="devremulkContractCayma" />
+          <input type="hidden" name="procedure" value="evaluateContractCayma" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Devremülk Contract No</label>
             <input

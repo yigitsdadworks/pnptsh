@@ -3340,7 +3340,16 @@ export function getHospitalityInteractiveClientScript(
           roomNumber: qsRoom,
           reservationId: qsResId
         }
-      }).then(function() {
+      }).then(function(res) {
+        var rData = (res && res.data) || {};
+        if (!res || !res.ok || rData.ok === false) {
+          toast(
+            'Queue-Room SMS Failed',
+            String(rData.message || rData.error || ('HTTP ' + (res && res.status ? res.status : 'ERROR'))),
+            'error'
+          );
+          return;
+        }
         queueSmsBtn.textContent = 'Queue-Room SMS Dispatched (' + qsResId + ')';
         queueSmsBtn.setAttribute('data-sms-sent', 'true');
         toast(

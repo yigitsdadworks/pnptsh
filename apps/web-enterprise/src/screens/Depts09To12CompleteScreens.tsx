@@ -162,8 +162,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`secondary-form-dept09-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="kdsKitchen" />
-          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <input type="hidden" name="router" value="kitchenCourseKds" />
+          <input type="hidden" name="procedure" value="firePosCourseToKds" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
             <input
@@ -191,8 +191,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`tertiary-form-spa5d-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="spa5dBooking" />
-          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <input type="hidden" name="router" value="spaFiveDGrid" />
+          <input type="hidden" name="procedure" value="bookFiveDSpaSlot" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
             <input
@@ -377,8 +377,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`secondary-form-dept09-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="kdsKitchen" />
-          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <input type="hidden" name="router" value="kitchenCourseKds" />
+          <input type="hidden" name="procedure" value="firePosCourseToKds" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
             <input
@@ -406,8 +406,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`tertiary-form-spa5d-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="spa5dBooking" />
-          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <input type="hidden" name="router" value="spaFiveDGrid" />
+          <input type="hidden" name="procedure" value="bookFiveDSpaSlot" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
             <input
@@ -605,8 +605,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`secondary-form-dept09-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="kdsKitchen" />
-          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <input type="hidden" name="router" value="kitchenCourseKds" />
+          <input type="hidden" name="procedure" value="firePosCourseToKds" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
             <input
@@ -634,8 +634,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`tertiary-form-spa5d-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="spa5dBooking" />
-          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <input type="hidden" name="router" value="spaFiveDGrid" />
+          <input type="hidden" name="procedure" value="bookFiveDSpaSlot" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
             <input
@@ -831,8 +831,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`secondary-form-dept09-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="kdsKitchen" />
-          <input type="hidden" name="procedure" value="advanceCourseFiring" />
+          <input type="hidden" name="router" value="kitchenCourseKds" />
+          <input type="hidden" name="procedure" value="firePosCourseToKds" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">KDS Ticket / Course</label>
             <input
@@ -860,8 +860,8 @@ export const Dept09To12InteractiveWorkbench: FC<Dept09To12InteractiveWorkbenchPr
           data-testid={`tertiary-form-spa5d-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="spa5dBooking" />
-          <input type="hidden" name="procedure" value="bookSpaTreatment" />
+          <input type="hidden" name="router" value="spaFiveDGrid" />
+          <input type="hidden" name="procedure" value="bookFiveDSpaSlot" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Thermal Suite Slot</label>
             <input

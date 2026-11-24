@@ -142,8 +142,8 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`tertiary-form-revenue-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="revenueAndRates" />
-          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <input type="hidden" name="router" value="rmsRateGrid" />
+          <input type="hidden" name="procedure" value="updateRateHurdle" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
             <input
@@ -171,7 +171,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`quaternary-form-b2b-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="router" value="b2bTourOperator" />
           <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>
@@ -384,8 +384,8 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`tertiary-form-revenue-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="revenueAndRates" />
-          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <input type="hidden" name="router" value="rmsRateGrid" />
+          <input type="hidden" name="procedure" value="updateRateHurdle" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
             <input
@@ -413,7 +413,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`quaternary-form-b2b-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="router" value="b2bTourOperator" />
           <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>
@@ -638,8 +638,8 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`tertiary-form-revenue-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="revenueAndRates" />
-          <input type="hidden" name="procedure" value="updateStopSaleRelease" />
+          <input type="hidden" name="router" value="rmsRateGrid" />
+          <input type="hidden" name="procedure" value="updateRateHurdle" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Channel / Rate Plan</label>
             <input
@@ -667,7 +667,7 @@ export const Dept01To04InteractiveWorkbench: FC<Dept01To04InteractiveWorkbenchPr
           data-testid={`quaternary-form-b2b-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-800 text-xs"
         >
-          <input type="hidden" name="router" value="agencyAndB2b" />
+          <input type="hidden" name="router" value="b2bTourOperator" />
           <input type="hidden" name="procedure" value="verifyAgencyProformaFiyatKontrol" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Agency Proforma Ref</label>

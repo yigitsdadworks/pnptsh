@@ -141,8 +141,8 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
           data-testid={`secondary-form-dept05-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="housekeeping" />
-          <input type="hidden" name="procedure" value="updateRoomHousekeepingStatus" />
+          <input type="hidden" name="router" value="hkEffortCredit" />
+          <input type="hidden" name="procedure" value="inspectAndClearRoom" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Room Inspection Code</label>
             <input
@@ -170,8 +170,8 @@ export const Dept05To08InteractiveWorkbench: FC<Dept05To08InteractiveWorkbenchPr
           data-testid={`tertiary-form-checkin-${screenCode}`}
           className="flex flex-wrap items-end gap-2 pt-2 border-t border-slate-700/60 text-xs"
         >
-          <input type="hidden" name="router" value="frontOffice" />
-          <input type="hidden" name="procedure" value="executeFrontDeskCheckIn" />
+          <input type="hidden" name="router" value="frontDeskCheckIn" />
+          <input type="hidden" name="procedure" value="executeExpressCheckIn" />
           <div>
             <label className="text-slate-400 block mb-0.5 text-[11px]">Arrival PNR</label>
             <input

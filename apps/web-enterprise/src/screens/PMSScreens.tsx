@@ -2457,14 +2457,14 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
               className={`folio-window-card ${isActive ? 'window-active' : ''}`}
               onClick={() => handleWindowClick(win.windowId)}
             >
-              <div className="window-card-header flex items-center justify-between gap-2">
-                <div>
+              <div className="window-card-header flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                   <h4>{win.windowLabel}</h4>
                   <span className="window-badge" data-testid={`folio-win-${win.windowId}-balance`}>
                     Window #{win.windowId} · {dynamicSubtotalStr}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1 relative z-10 shrink-0">
                   <button
                     type="button"
                     data-testid={`folio-win-${win.windowId}-settle-btn`}
