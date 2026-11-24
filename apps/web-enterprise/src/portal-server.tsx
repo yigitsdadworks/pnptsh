@@ -5561,6 +5561,53 @@ export function createPanopteshPortalServer(
         return;
       }
 
+      // 8D. Embedded POS/KDS & SuperApp Action Bridges on :4100 (for FNB-01/02 & APP-01..06 rendered inside Enterprise Portal)
+      if (
+        req.method === 'POST' &&
+        (pathname === '/api/pos/fire-course' ||
+          pathname === '/api/kds/bump-ticket' ||
+          pathname === '/api/superapp/mobile-checkin' ||
+          pathname === '/api/superapp/book-thermal-bath' ||
+          pathname === '/api/superapp/rci-deposit' ||
+          pathname === '/api/superapp/aidat-mahsup' ||
+          pathname === '/api/superapp/assembly-vote' ||
+          pathname === '/api/superapp/express-checkout')
+      ) {
+        const proxyCtx = await buildPortalGatewayProxyContextAsync(req);
+        if (proxyCtx.errorStatus) {
+          res.writeHead(proxyCtx.errorStatus, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(proxyCtx.errorBody));
+          return;
+        }
+        const body = (await parseRequestBody(req)) as Record<string, unknown>;
+        const embeddedRouteMap: Record<string, { router: CanonicalDomainRouterKey; procedure: string }> = {
+          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
+          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
+          '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeFrontDeskCheckIn' },
+          '/api/superapp/book-thermal-bath': { router: 'spaFiveDGrid', procedure: 'bookSpaTreatment' },
+          '/api/superapp/rci-deposit': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
+          '/api/superapp/aidat-mahsup': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
+          '/api/superapp/assembly-vote': { router: 'hoaAidatAndAssembly', procedure: 'castGeneralAssemblyArsaPayiVote' },
+          '/api/superapp/express-checkout': { router: 'folioBilling', procedure: 'postFolioCharge' },
+        };
+        const target = embeddedRouteMap[pathname]!;
+        const gwRes = await gateway.handleRequest({
+          method: 'POST',
+          path: `/api/trpc/${target.router}.${target.procedure}`,
+          headers: {
+            ...proxyCtx.headers,
+            'x-idempotency-key': `idemp_portal_embed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          },
+          body: {
+            ...body,
+            tenantId: typeof body['tenantId'] === 'string' ? body['tenantId'] : 'default-tenant',
+          },
+        });
+        res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: gwRes.status >= 200 && gwRes.status < 300, ...((gwRes.body && typeof gwRes.body === 'object') ? gwRes.body as Record<string, unknown> : { result: gwRes.body }) }));
+        return;
+      }
+
       // 9. Interactive HTML Portal (/ or /portal) — Redirect unauthenticated browser requests to /login
       if (pathname === '/' || pathname === '/portal') {
         const resolved = await resolveRequestActorAsync(req);
@@ -5574,7 +5621,17 @@ export function createPanopteshPortalServer(
           return;
         }
         const reqActor = resolved.actor;
-        const screenParam = searchParams.get('screen') ?? undefined;
+        const rawScreenParam = searchParams.get('screen') ?? undefined;
+        const SCREEN_ALIAS_MAP: Record<string, string> = {
+          'HK-01': 'OPS-01',
+          'POS-01': 'FNB-01',
+          'CLN-01': 'SPA-02',
+          'EXEC-01': 'EXEC-01A',
+        };
+        const screenParam =
+          rawScreenParam && SCREEN_ALIAS_MAP[rawScreenParam.toUpperCase()]
+            ? SCREEN_ALIAS_MAP[rawScreenParam.toUpperCase()]
+            : rawScreenParam;
         const appParam = searchParams.get('app') ?? undefined;
         const queryParam = searchParams.get('q') ?? undefined;
         const drawerParam = searchParams.get('drawer') ?? searchParams.get('drawerId') ?? undefined;

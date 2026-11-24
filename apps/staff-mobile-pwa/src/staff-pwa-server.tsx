@@ -2488,6 +2488,57 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         return;
       }
 
+      // 8b. GET /maintenance — Dedicated CMMS & Preventive Maintenance Workstation
+      if (pathname === '/maintenance' && method === 'GET') {
+        if (!(await requireStaffSsrAuth())) return;
+        const store = getLiveStaffMobileStore(tenantId);
+        const maintVNode = h(MaidRoomTurnoverScreen, {
+          roomNumber: store.roomTurnovers[0]?.roomNumber ?? 'Room 304 (Deluxe Thermal)',
+          status: 'CLEAN_STARTED',
+          tenantId,
+          liveState: store,
+        });
+        const maintFormsHtml = `
+          <div class="rpc-form-card" data-testid="staff-maintenance-workstation">
+            <h4>CMMS Maintenance Work Order</h4>
+            <form action="/api/staff/create-cmms-ticket" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="maintRoom">Room / Asset</label>
+                <input id="maintRoom" name="roomNumber" value="Room 304" required />
+              </div>
+              <div class="form-group">
+                <label for="maintIssue">Issue Description</label>
+                <input id="maintIssue" name="issueDescription" value="Thermal valve inspection" required />
+              </div>
+              <button type="submit" class="btn-submit">Dispatch CMMS Maintenance Work Order</button>
+            </form>
+          </div>
+          <div class="rpc-form-card">
+            <h4>Preventive Maintenance &amp; Spare Part</h4>
+            <form action="/api/staff/log-preventive-maintenance" method="POST" data-rpc-form="true">
+              <div class="form-group">
+                <label for="pmAsset">Asset Code</label>
+                <input id="pmAsset" name="assetCode" value="THERMAL-PUMP-01" required />
+              </div>
+              <div class="form-group">
+                <label for="pmPart">Spare Part SKU</label>
+                <input id="pmPart" name="sparePartSku" value="VALVE-SEAL-DN40" required />
+              </div>
+              <button type="submit" class="btn-submit">Log Preventive Maintenance &amp; Deduct Spare Part</button>
+            </form>
+          </div>
+        `;
+        const html = renderStaffDocumentHtml(
+          'Panoptesh CMMS & Preventive Maintenance',
+          maintVNode,
+          'hk',
+          maintFormsHtml,
+        );
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
       // 9. GET / and GET /hk — Housekeeping Maid Room Turnover (Default route)
       if ((pathname === '/' || pathname === '/hk') && method === 'GET') {
         if (!(await requireStaffSsrAuth())) return;

@@ -55,6 +55,7 @@ export const DEDICATED_CLIENT_UI_ACTIONS: ReadonlySet<string> = new Set([
   'superapp-assembly-vote',
   'superapp-ble-unlock',
   'superapp-book-bath',
+  'superapp-download-pdf',
   'superapp-express-checkout',
   'superapp-rci-deposit',
   'tape-pan-next',
@@ -199,6 +200,29 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'record-legionella-log': { router: 'cmmsAndLegionella', procedure: 'recordLegionellaLog', actionType: 'MUTATION' },
   'assign-safe-deposit-box': { router: 'securityGateAnprMuster', procedure: 'assignSafeDepositBox', actionType: 'MUTATION' },
   'submit-rpc-action': { router: 'step7IntelligenceAndGodView', procedure: 'triggerLayer2NightlySweep', actionType: 'MUTATION' },
+
+  // Round 18: Explicitly registered UI button labels discovered in 192/192 live Hydrogen audit
+  'Return to Live': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  '@Mention Staff Member': { router: 'execGovernanceMakerChecker', procedure: 'getPendingMakerCheckerQueues', actionType: 'QUERY' },
+  'Dispatch Work Order (CMMS)': { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder', actionType: 'MUTATION' },
+  'Open Formal DÖF / CAPA Ticket': { router: 'cmmsAndLegionella', procedure: 'createMaintenanceWorkOrder', actionType: 'MUTATION' },
+  'Cycle Mode (Next)': { router: 'step7IntelligenceAndGodView', procedure: 'triggerLayer2NightlySweep', actionType: 'MUTATION' },
+  'Locked (Law)': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  'PDF': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  'XLSX': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  'CSV': { router: 'step7IntelligenceAndGodView', procedure: 'getOmniscientGodViewFrame', actionType: 'QUERY' },
+  'Approve Overnight Cutover Sign-Off': { router: 'execGovernanceMakerChecker', procedure: 'approveMakerCheckerProposal', actionType: 'MUTATION' },
+  'Push Live Rates to Channels': { router: 'rmsRateGrid', procedure: 'updateRateHurdle', actionType: 'MUTATION' },
+  'SHIELD ENGAGED': { router: 'b2bTourOperator', procedure: 'updateStopSaleRelease', actionType: 'MUTATION' },
+  'Publish BEO to Floor & Kitchen Tablets': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring', actionType: 'MUTATION' },
+  'Edit Routing Rules': { router: 'folioBilling', procedure: 'splitTransferFolioLine', actionType: 'MUTATION' },
+  'Toggle Lock-Off Partition (101 ↔ 102)': { router: 'pmsTapeChart', procedure: 'assignRoomAllocation', actionType: 'MUTATION' },
+  'Trigger RFID Chute Batch Scan': { router: 'hkEffortCredit', procedure: 'getHousekeeperWorkBoard', actionType: 'QUERY' },
+  'Post Missing Asset Charge to Guest Folio': { router: 'folioBilling', procedure: 'postFolioCharge', actionType: 'MUTATION' },
+  'Post Retail Utility Chargeback': { router: 'folioBilling', procedure: 'postFolioCharge', actionType: 'MUTATION' },
+  'Process Statutory Cayma / Zero-Penalty Withdrawal': { router: 'devremulkContractCayma', procedure: 'processContractCaymaNotice', actionType: 'MUTATION' },
+  'Dispatch Logo Tiger GL Voucher Batch': { router: 'logoAndGibOutbox', procedure: 'retryFailedOutboxVoucher', actionType: 'MUTATION' },
+  'Open Barrier Gate (ANPR OVERRIDE)': { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage', actionType: 'MUTATION' },
 };
 
 export function isRegisteredUiAction(actionName: string): boolean {
