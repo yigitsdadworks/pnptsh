@@ -460,12 +460,6 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
         description: 'Updates daily rate hurdle and hurdle multipliers',
       },
-      upsertCancellationPolicy: {
-        procedureName: 'upsertCancellationPolicy',
-        callType: 'MUTATION',
-        defaultPermissionKey: 'EXEC_TOGGLE_MUTATE',
-        description: 'Upserts a canonical deposit and cancellation penalty policy in PostgreSQL',
-      },
     },
   },
 
@@ -941,12 +935,6 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         defaultPermissionKey: 'HK_STATUS_SET',
         description: 'Transitions room from DIRTY to CLEAN, INSPECTED, or TOUCH_UP',
       },
-      logLoanItemCustody: {
-        procedureName: 'logLoanItemCustody',
-        callType: 'MUTATION',
-        defaultPermissionKey: 'HK_STATUS_SET',
-        description: 'Logs guest loan item custody barcode (crib, wheelchair, adapter) on a physical unit',
-      },
     },
   },
 
@@ -972,12 +960,6 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         defaultPermissionKey: 'ENG_WO_CLOSE',
         description: 'Dispatches emergency or preventive maintenance work order for building assets',
       },
-      recordLegionellaLog: {
-        procedureName: 'recordLegionellaLog',
-        callType: 'MUTATION',
-        defaultPermissionKey: 'ENG_WO_CLOSE',
-        description: 'Records thermal loop Legionella temperature & lab CFU telemetry log',
-      },
     },
   },
 
@@ -1002,12 +984,6 @@ export const DOMAIN_ROUTER_REGISTRY: Record<CanonicalDomainRouterKey, DomainRout
         callType: 'MUTATION',
         defaultPermissionKey: 'SEC_GATE_OVERRIDE',
         description: 'Registers vehicle license plate entry or manual barrier override',
-      },
-      assignSafeDepositBox: {
-        procedureName: 'assignSafeDepositBox',
-        callType: 'MUTATION',
-        defaultPermissionKey: 'SEC_GATE_OVERRIDE',
-        description: 'Assigns a physical safe deposit box to an active guest stay with checkout hold',
       },
     },
   },
