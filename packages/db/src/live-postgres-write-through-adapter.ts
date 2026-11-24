@@ -674,7 +674,7 @@ export class LivePostgresWriteThroughAdapter {
                assigned_unit_id, channel_source_code, arrival_date, departure_date, reservation_status
              ) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid, 'DIRECT', $7::date, $8::date, 'CHECKED_IN')
              ON CONFLICT (reservation_id) DO NOTHING`,
-            [resUuid, tenantUuid, resCode.slice(0, 24), defaultProfileId, categoryId, unitUuid, arrivalDate, departureDate],
+            [resUuid, tenantUuid, resCode.slice(0, 16), defaultProfileId, categoryId, unitUuid, arrivalDate, departureDate],
           );
           await client.query(
             `INSERT INTO public.reservation_stay_occupant (

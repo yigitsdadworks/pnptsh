@@ -965,9 +965,10 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         for (const u of canonical.units) {
           const match = store.roomTurnovers.find(
             (r) =>
+              toShortUnitNumberKey(r.roomNumber) === u.unitNumber ||
               r.roomNumber === u.unitNumber ||
               r.roomNumber.startsWith(u.unitNumber) ||
-              u.unitNumber.startsWith(r.roomNumber.slice(0, 12)),
+              r.roomNumber.includes(u.unitNumber),
           );
           if (match) {
             match.hkCondition = u.hkConditionStatus as StaffHkCondition;

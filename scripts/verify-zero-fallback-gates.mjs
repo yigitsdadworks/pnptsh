@@ -294,6 +294,25 @@ const zeroMatchGates = [
       path.join(REPO_ROOT, 'apps/edge-api-server/src/http-rpc-gateway.ts'),
     ],
   },
+  // Round 9 Anti-Bypass & Statutory Accuracy Gates
+  {
+    id: 'R9.SQL1',
+    desc: 'Zero broken status/agreed_total_try SQL columns on reservation_master in hospitality-models-m01-to-m20.ts',
+    pattern: String.raw`WHERE status = 'NO_SHOW'|agreed_total_try`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.ts')],
+  },
+  {
+    id: 'R9.KV1',
+    desc: 'Zero pre-Decree-11263 statutoryKvRate: new Decimal(0.02) in apps/edge-api-server/src',
+    pattern: String.raw`statutoryKvRate:\s*new Decimal\('0\.02'\)`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+  },
+  {
+    id: 'R9.OLTP6',
+    desc: 'Zero SISTER-CKPT- JSONB blobs or saveSisterAppStateSnapshotTx in prod src',
+    pattern: String.raw`SISTER-CKPT-|saveSisterAppStateSnapshotTx|loadSisterAppStateSnapshotAsync`,
+    roots: ALL_PROD_SRC,
+  },
 ];
 
 const minCountGates = [
@@ -412,6 +431,13 @@ const minCountGates = [
     pattern: String.raw`pgQueryFn`,
     roots: [path.join(REPO_ROOT, 'scripts/start-alpha-cluster.mjs')],
     min: 1,
+  },
+  {
+    id: 'R9.OLTP7',
+    desc: 'All 12 Canonical*Repository instances invoked with real write/mutation methods in apps/edge-api-server/src (>= 12)',
+    pattern: String.raw`this\.canonicalRepos\.[a-zA-Z0-9]+\.(update|assign|ensure|record|open|upsert|log|enqueue)[A-Za-z0-9]*\(`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src')],
+    min: 12,
   },
 ];
 
