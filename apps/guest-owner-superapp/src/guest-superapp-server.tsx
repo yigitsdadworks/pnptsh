@@ -1204,7 +1204,7 @@ export function buildSuperAppStatementPdf14(
     `Document Type: ${normalizedType} | Tenant: ${store.tenantId} | Revision: #${store.revision}`,
     `Encoding: WINANSI_TR_ISO8859_9_DIFFERENCES (/BaseEncoding /WinAnsiEncoding + Turkish ISO-8859-9 /Differences)`,
     `Guest / Co-Owner: ${latestCheckIn?.guestName ?? 'N/A'} | Assigned Unit: ${latestCheckIn?.unitNumber ?? 'N/A'}`,
-    `Law 634 KMK Tapu Deed Summary: Deed ${latestDeed?.deedId ?? 'N/A'} | Share: ${latestDeed?.unitShare ?? 'N/A'} | Arsa Payı: ${latestDeed?.arsaPayi ?? 'N/A'}`,
+    `Law 634 KMK Tapu Deed Summary: Period ${latestDeed ? `DÖNEM-K-${latestDeed.annualPeriodNumber}` : 'N/A'} (${latestDeed?.periodDurationDays ?? 0} Gün) | ${latestDeed?.unitShare ?? 'N/A'} Müstakil Tapu Payı | ${latestDeed?.arsaPayi ?? 'N/A'} Arsa Payı`,
     `Active Tapu Deed Record: ${latestDeed?.deedId ?? 'NONE'} | Share: ${latestDeed?.unitShare ?? 'N/A'} | Arsa Payı: ${latestDeed?.arsaPayi ?? 'N/A'} | Status: ${latestDeed?.rciSpacebankStatus ?? 'HOME_RESORT'}`,
     `GVK Art. 94 20% Stopaj Gider Pusulası (Code 041): Doc ${latestMahsup?.giderPusulasiDocNo ?? 'NONE'} | Gross: ${latestMahsup?.grossRentalShareTry ?? '0.00'} TRY | Stopaj (20%): -${latestMahsup?.stopajWithholding20PctTry ?? '0.00'} TRY | Aidat Offset: -${latestMahsup?.aidatOffsetTry ?? '0.00'} TRY | Net Payout: ${latestMahsup?.netPayoutTry ?? '0.00'} TRY`,
     `--------------------------------------------------------------------------------`,

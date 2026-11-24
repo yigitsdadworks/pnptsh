@@ -778,7 +778,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
         '/Differences [ 208 /Gbreve 221 /Idotaccent 222 /Scedilla 240 /gbreve 253 /dotlessi 254 /scedilla 199 /Ccedilla 231 /ccedilla 214 /Odieresis 246 /odieresis 220 /Udieresis 252 /udieresis ]',
       );
       expect(pdfText).toContain('1/10800 Arsa Payı');
-      expect(pdfText).toContain('DÖNEM-K-24');
+      expect(pdfText).toContain('DÖNEM-K-10');
       expect(pdfText).toContain('041');
       expect(pdfText.trimEnd().endsWith('%%EOF')).toBe(true);
 
