@@ -4,6 +4,7 @@ import {
   hashStaffPinPbkdf2,
   hashStaffPinScrypt,
   verifyPinHashConstantTime,
+  verifyPinHashConstantTimeAsync,
   registerStaffDirectoryMember,
   getStaffDirectoryMember,
   listRegisteredStaffDirectoryMembers,
@@ -175,6 +176,17 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
     expect(verifyPinHashConstantTime('000000', salt, scryptHash)).toBe(false);
     expect(verifyPinHashConstantTime('482917', 'wrong_salt', scryptHash)).toBe(false);
     expect(verifyPinHashConstantTime('482917', salt, scryptHash.replace('16384', '1024'))).toBe(false);
+  });
+
+  it('verifyPinHashConstantTimeAsync verifies both scrypt and PBKDF2 digests off the event loop', async () => {
+    const salt = 'async_scrypt_salt_01';
+    const scryptHash = hashStaffPinScrypt('918273', salt);
+    expect(await verifyPinHashConstantTimeAsync('918273', salt, scryptHash)).toBe(true);
+    expect(await verifyPinHashConstantTimeAsync('000000', salt, scryptHash)).toBe(false);
+
+    const pbkdf2Hash = hashStaffPinPbkdf2('918273', salt);
+    expect(await verifyPinHashConstantTimeAsync('918273', salt, pbkdf2Hash)).toBe(true);
+    expect(await verifyPinHashConstantTimeAsync('000000', salt, pbkdf2Hash)).toBe(false);
   });
 
   it('hydrates staff credentials from PostgreSQL iam_staff_user rows cleanly', async () => {

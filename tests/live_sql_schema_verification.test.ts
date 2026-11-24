@@ -274,12 +274,18 @@ describe('Round 5 Live-PostgreSQL SQL Schema & Hardware Frame Verification', () 
   });
 
   it('11. Round 9: hydrateSolverCalibrationFromPostgresAsync executes valid live PG SQL and returns POSTGRES_EMPIRICAL_BASELINE', async () => {
-    const { hydrateSolverCalibrationFromPostgresAsync } = await import(
-      '../apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.js'
-    );
+    const {
+      hydrateSolverCalibrationFromPostgresAsync,
+      runOnnxModelInferenceIfAvailableAsync,
+    } = await import('../apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.js');
     const baseline = await hydrateSolverCalibrationFromPostgresAsync('narven-r9-calibration-test');
     expect(baseline.source).toBe('POSTGRES_EMPIRICAL_BASELINE');
     expect(typeof baseline.empiricalNoShowRate).toBe('number');
     expect(baseline.empiricalAvgAdrTry).toMatch(/^\d+\.\d{2}$/);
+
+    const onnxProbe = await runOnnxModelInferenceIfAvailableAsync('m01-demand.onnx', {
+      features: [0.85, 4500.0, 0.04],
+    });
+    expect(onnxProbe.engine).toBe('PG_CALIBRATED_EMPIRICAL');
   });
 });
