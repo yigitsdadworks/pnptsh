@@ -826,7 +826,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
               store.openChecks.push({
                 checkId: row.checkId,
                 tableCode: row.tableCode,
-                outletCode: 'MAIN_RESTAURANT',
+                outletCode: row.outletCode,
                 waiterName: row.waiterName,
                 covers: row.guestCoverCount,
                 status:
@@ -836,7 +836,7 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
                       ? 'SETTLED_OKC_CARD'
                       : 'OPEN',
                 openedAtIso: new Date().toISOString(),
-                items: [],
+                items: row.items,
                 totalTry: row.totalTry,
                 totalTryFormatted: `${row.totalTry} TRY`,
               } as unknown as LivePosCheck);

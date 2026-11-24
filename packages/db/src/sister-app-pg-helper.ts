@@ -452,10 +452,12 @@ export interface CanonicalPosCheckHydratedRow {
   readonly posCheckId: string;
   readonly checkId: string;
   readonly tableCode: string;
+  readonly outletCode: string;
   readonly waiterName: string;
   readonly settlementTender: string;
   readonly totalTry: string;
   readonly guestCoverCount: number;
+  readonly items: readonly Record<string, unknown>[];
 }
 
 export interface CanonicalKdsTicketHydratedRow {
@@ -480,19 +482,36 @@ export async function loadPosKdsCanonicalStateAsync(
       guest_cover_count: number | null;
       check_code: string | null;
       table_code: string | null;
+      outlet_code: string | null;
       waiter_name: string | null;
       total_try: string;
+      line_items: unknown;
     }>(
       `SELECT h.pos_check_id::text,
               h.settlement_tender,
               h.guest_cover_count,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'checkId' ELSE NULL END) AS check_code,
               MAX(CASE WHEN jsonb_typeof(l.modifiers_jsonb) = 'object' THEN l.modifiers_jsonb->>'tableCode' ELSE NULL END) AS table_code,
+              COALESCE(MAX(pc.facility_code), 'MAIN_RESTAURANT') AS outlet_code,
               COALESCE(MAX(u.full_name), 'System Operational Actor') AS waiter_name,
-              COALESCE(SUM(l.net_payable_try), 0)::numeric(18,2)::text AS total_try
+              COALESCE(SUM(l.net_payable_try), 0)::numeric(18,2)::text AS total_try,
+              COALESCE(
+                json_agg(
+                  json_build_object(
+                    'lineId', l.check_line_id::text,
+                    'pluId', l.plu_id::text,
+                    'quantity', l.quantity,
+                    'unitPriceTry', l.unit_price_try::text,
+                    'netPayableTry', l.net_payable_try::text
+                  )
+                ) FILTER (WHERE l.check_line_id IS NOT NULL),
+                '[]'::json
+              ) AS line_items
          FROM public.pos_check_header h
          LEFT JOIN public.pos_check_line l
            ON l.pos_check_id = h.pos_check_id AND l.tenant_id = h.tenant_id
+         LEFT JOIN public.profit_center_facility pc
+           ON pc.profit_center_id = h.profit_center_id AND pc.tenant_id = h.tenant_id
          LEFT JOIN public.iam_staff_user u
            ON u.user_id = h.waiter_user_id AND u.tenant_id = h.tenant_id
         WHERE h.tenant_id = $1::uuid
@@ -518,10 +537,12 @@ export async function loadPosKdsCanonicalStateAsync(
         posCheckId: r.pos_check_id,
         checkId: r.check_code ?? r.pos_check_id,
         tableCode: r.table_code ?? 'TABLE-01',
+        outletCode: r.outlet_code ?? 'MAIN_RESTAURANT',
         waiterName: r.waiter_name ?? 'System Operational Actor',
         settlementTender: r.settlement_tender ?? 'OPEN',
         totalTry: r.total_try ?? '0.00',
         guestCoverCount: Number(r.guest_cover_count ?? 1),
+        items: Array.isArray(r.line_items) ? (r.line_items as Record<string, unknown>[]) : [],
       })),
       kdsTickets: kdsRes.rows.map((r) => ({
         checkLineId: r.check_line_id,

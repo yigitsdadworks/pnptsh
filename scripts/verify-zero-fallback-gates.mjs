@@ -468,6 +468,34 @@ const minCountGates = [
     roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/solvers/hospitality-models-m01-to-m20.ts')],
     min: 2,
   },
+  {
+    id: 'R11.AUTH2',
+    desc: 'Pre-computed CONSTANT_TIME_DUMMY_SCRYPT_HASH prevents unknown-actor scryptSync DoS (>= 2)',
+    pattern: String.raw`CONSTANT_TIME_DUMMY_SCRYPT_HASH`,
+    roots: [path.join(REPO_ROOT, 'packages/kernel/src/policy/staff-auth-verifier.ts')],
+    min: 2,
+  },
+  {
+    id: 'R11.PCSC1',
+    desc: 'Single-session PC/SC transmitApduBatch preserves DESFire EV3 auth state (>= 2)',
+    pattern: String.raw`transmitApduBatch`,
+    roots: [path.join(REPO_ROOT, 'apps/station-usb-bridge/src/index.ts')],
+    min: 2,
+  },
+  {
+    id: 'R11.FORM1',
+    desc: 'handleRpcFormSubmit propagates buttonAction from submitter/button[data-action] (>= 2)',
+    pattern: String.raw`formButtonAction`,
+    roots: [path.join(REPO_ROOT, 'packages/ui/src/hospitality-client-runtime.ts')],
+    min: 2,
+  },
+  {
+    id: 'R11.KVKK1',
+    desc: 'executeKvkkCryptoShred synchronously scrubs public.golden_profile and public.subject_encryption_keys (>= 1)',
+    pattern: String.raw`subject_encryption_keys`,
+    roots: [path.join(REPO_ROOT, 'apps/edge-api-server/src/routers/domain-router-handlers.ts')],
+    min: 1,
+  },
 ];
 
 let failed = false;

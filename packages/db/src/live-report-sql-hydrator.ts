@@ -1113,17 +1113,26 @@ export class LiveReportSqlHydrator {
           exemptKdv325RevenueTry: `${toFixedMoneyString(r.exempt_kdv_rev_try)} TRY`,
           statutory8DocPass: r.doc_pass_status,
         })),
-        'RPT-23': kidsRowsRes.rows.map((r) => {
+        'RPT-23': kidsRowsRes.rows.map((r, idx) => {
+          const sameDateRows = kidsRowsRes.rows.filter((k) => k.session_date === r.session_date);
+          const posInDate = sameDateRows.findIndex((k) => k.custody_session_id === r.custody_session_id);
           const dateKumanya = shuttleRowsRes.rows
             .filter((s) => s.departure_date === r.session_date)
             .reduce((sum, s) => sum + toSafeInt(s.kumanya_lunchbox_count), 0);
+          const perRowKumanya =
+            sameDateRows.length > 0
+              ? Math.floor(dateKumanya / sameDateRows.length) +
+                (posInDate >= 0 && posInDate < dateKumanya % sameDateRows.length ? 1 : 0)
+              : idx === 0
+                ? dateKumanya
+                : 0;
           return {
             sessionOrAssetCode: r.custody_session_id,
             childOrParticipant: r.child_name,
             ageZoneMonths: r.age_zone_code,
             guardianWaiverSigned: r.guardian_verified ? 'SIGNED' : 'PENDING',
             custodyOrRentalStatus: r.custody_state,
-            kumanyaBoxIssued: dateKumanya > 0 ? `${dateKumanya} ISSUED` : 'NONE',
+            kumanyaBoxIssued: perRowKumanya > 0 ? `${perRowKumanya} ISSUED` : 'NONE',
           };
         }),
         'RPT-24': poRowsRes.rows.map((r) => ({

@@ -60,6 +60,7 @@ import {
 import {
   getSharedPostgresPoolDriver,
   toDeterministicUuid,
+  isPgConnectivityError,
 } from '@panoptesh/db';
 
 // =============================================================================
@@ -3605,7 +3606,7 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
       });
     },
 
-    executeKvkkCryptoShred: (input, ctx) => {
+    executeKvkkCryptoShred: async (input, ctx) => {
       const tenantId = resolveTenantId(ctx, input);
       const liveState = getTenantRouterState(tenantId);
       const resortDb = getLinkedStatefulResortDb(tenantId);
@@ -3625,25 +3626,47 @@ export const DOMAIN_ROUTER_HANDLERS: Record<
           scrubbedRecordsCount += 1;
         }
       }
-      // Anonymize matching public.golden_profile row in PostgreSQL 17.11 asynchronously
+
+      // Anonymize matching public.golden_profile PII & revoke DEK in public.subject_encryption_keys synchronously
       const pgTenantUuid = toDeterministicUuid('tenant', tenantId);
       const pgProfileUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subjectId)
         ? subjectId
         : toDeterministicUuid('guest', `${tenantId}:${subjectId}`);
-      void getSharedPostgresPoolDriver()
-        .withTenantTransaction(pgTenantUuid, async (client) => {
-          await client.query(
+      let pgProfilesScrubbed = 0;
+      let pgDeksShredded = 0;
+      try {
+        await getSharedPostgresPoolDriver().withTenantTransaction(pgTenantUuid, async (client) => {
+          const profRes = await client.query(
             `UPDATE public.golden_profile
                 SET first_name = '[KVKK-SHREDDED]',
                     last_name = $3,
+                    tckn_or_passport = NULL,
+                    father_name = NULL,
+                    mother_name = NULL,
+                    birth_date = NULL,
                     email_address = NULL,
                     mobile_phone_e164 = NULL
               WHERE tenant_id = $1::uuid
                 AND profile_id = $2::uuid`,
             [pgTenantUuid, pgProfileUuid, shredReceiptHash.slice(0, 12)],
           );
-        })
-        .catch(() => undefined);
+          pgProfilesScrubbed = profRes.rowCount ?? 0;
+          const dekRes = await client.query(
+            `UPDATE public.subject_encryption_keys
+                SET encrypted_dek = '\\x00'::bytea,
+                    shredded_at = NOW()
+              WHERE tenant_id = $1::uuid
+                AND profile_id = $2::uuid`,
+            [pgTenantUuid, pgProfileUuid],
+          );
+          pgDeksShredded = dekRes.rowCount ?? 0;
+        });
+      } catch (pgErr: unknown) {
+        if (!isPgConnectivityError(pgErr)) {
+          throw pgErr;
+        }
+      }
+      scrubbedRecordsCount += pgProfilesScrubbed + pgDeksShredded;
 
       const outboxId = `OUTBOX-KVKK-SHRED-${subjectId}-${Date.now()}`;
       const outboxRec = {
