@@ -1530,7 +1530,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       font-weight: 600;
       flex-shrink: 0;
     }
-    /* Minimized Sidebar Hover Flyout Popover — Auto-Width to Fit Full Text */
+    /* Minimized Sidebar Hover Flyout Popover — Auto-Width & Viewport-Clamped Height */
     .sidebar-hover-flyout {
       position: fixed;
       left: 68px;
@@ -1538,7 +1538,7 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       width: max-content;
       min-width: 280px;
       max-width: min(640px, calc(100vw - 88px));
-      max-height: min(480px, 78vh);
+      max-height: calc(100vh - 64px);
       overflow-y: auto;
       background: #121622;
       border: 1px solid #303a52;
@@ -2348,9 +2348,14 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         }
         flyout.appendChild(ul);
 
-        var topPos = Math.max(54, Math.min(rect.top, window.innerHeight - 360));
-        flyout.style.top = topPos + 'px';
+        flyout.style.visibility = 'hidden';
+        flyout.style.top = '52px';
         flyout.hidden = false;
+        var flyoutH = flyout.offsetHeight || 360;
+        var maxTop = Math.max(52, window.innerHeight - flyoutH - 12);
+        var topPos = Math.max(52, Math.min(rect.top, maxTop));
+        flyout.style.top = topPos + 'px';
+        flyout.style.visibility = 'visible';
       }
 
       function scheduleHide() {

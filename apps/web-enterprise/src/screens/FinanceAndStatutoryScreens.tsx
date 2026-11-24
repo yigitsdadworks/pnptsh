@@ -1370,40 +1370,10 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
         </div>
       </header>
 
-      {/* Main Studio Split Canvas */}
-      <div className="studio-grid grid grid-cols-1 md:grid-cols-4 gap-6">
-        {/* Left Column: 32 Families List */}
-        <div className="families-sidebar col-span-1 bg-slate-900 rounded-lg border border-slate-800 p-4 max-h-[680px] overflow-y-auto">
-          <h2 className="text-sm font-bold uppercase text-slate-400 mb-3">
-            Report Families ({families.length})
-          </h2>
-          <div className="space-y-1.5">
-            {families.map((fam) => {
-              const isSelected = fam.code === activeFamily?.code;
-              return (
-                <div
-                  key={fam.code}
-                  data-testid={`report-family-item-${fam.code}`}
-                  className={`p-2.5 rounded cursor-pointer text-xs font-mono transition ${
-                    isSelected
-                      ? 'btn btn-primary w-full text-left font-bold'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                  onClick={() => props.onSelectFamily?.(fam.code)}
-                >
-                  <div className="flex justify-between items-center">
-                    <span>{fam.code}</span>
-                    <span className="text-[10px] opacity-75">{fam.viewCount} views</span>
-                  </div>
-                  <div className="font-sans text-[11px] truncate mt-0.5">{fam.familyName}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right Columns: Active Family Views & Data Preview */}
-        <div className="studio-canvas col-span-3 bg-slate-900 rounded-lg border border-slate-800 p-5 flex flex-col justify-between">
+      {/* Full-Width Report Studio Canvas (redundant left report-family sidebar moved to collapsed disclosure) */}
+      <div className="studio-grid flex flex-col gap-5">
+        {/* Active Family Views & Data Preview — Full Width */}
+        <div className="studio-canvas w-full bg-slate-900 rounded-lg border border-slate-800 p-5 flex flex-col justify-between">
           <div>
             <div className="canvas-header border-b border-slate-800 pb-4 mb-4">
               <div className="flex justify-between items-start">
@@ -1655,6 +1625,35 @@ export const ReportCatalogueStudioScreen: FC<ReportCatalogueStudioScreenProps> =
           </section>
         );
       })()}
+
+      {/* Collapsed Report Families Switcher (primary navigation lives in the left icon rail) */}
+      <details className="v2-disclosure mt-4">
+        <summary>Switch Report Family ({families.length} Families)</summary>
+        <div className="v2-disclosure-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {families.map((fam) => {
+            const isSelected = fam.code === activeFamily?.code;
+            return (
+              <a
+                key={fam.code}
+                href={`/?screen=${fam.code}`}
+                data-testid={`report-family-item-${fam.code}`}
+                className={`p-2 rounded text-xs font-mono transition block no-underline ${
+                  isSelected
+                    ? 'btn btn-primary text-left font-bold'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+                onClick={() => props.onSelectFamily?.(fam.code)}
+              >
+                <div className="flex justify-between items-center">
+                  <span>{fam.code}</span>
+                  <span className="text-[10px] opacity-75">{fam.viewCount} views</span>
+                </div>
+                <div className="font-sans text-[11px] truncate mt-0.5">{fam.familyName}</div>
+              </a>
+            );
+          })}
+        </div>
+      </details>
 
       {/* Live Report Studio Domain Telemetry Strip (Footer Inspector) */}
       <div
