@@ -589,10 +589,12 @@ export function resolveDefaultRpcForScreen(screenCode: string): {
     case 'PMS-03-OUT':
       return { router: 'pmsTapeChart', queryProc: 'getTapeChartGrid', mutationProc: 'assignRoomAllocation' };
     case 'PMS-03':
-    case 'PMS-04':
-    case 'PMS-16':
     case 'FO-01':
       return { router: 'frontDeskCheckIn', queryProc: 'getCheckedInStays', mutationProc: 'executeFrontDeskCheckIn' };
+    case 'PMS-04':
+      return { router: 'wristbandWallet', queryProc: 'getWristbandBalance', mutationProc: 'topUpWristbandBalance' };
+    case 'PMS-16':
+      return { router: 'queueRoom', queryProc: 'getRoomQueueStatus', mutationProc: 'escalateQueuePriority' };
     case 'PMS-05':
     case 'PMS-05A':
     case 'PMS-05-HIST':

@@ -502,6 +502,22 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           ? 'Law 634 KMK Art. 59 Deeded 15-Day Period Exchange · RCI Global Spacebank Trading Power Statement'
           : 'Law 634 KMK Devremülk Co-Owner Concierge · Balneotherapy & Private-Banking Tapu Statement';
 
+  const primaryOwnerDeed =
+    store.ownerTapuDeeds.find((d) => d.ownerId === effectiveOwnerId) ??
+    (effectiveOwnerId === 'OWNER-AYDIN-01'
+      ? {
+          deedId: 'DEED-KMK-AYDIN-303-P10',
+          unitCode: 'VILLA-303',
+          periodNumber: 10,
+          periodDurationDays: 15,
+        }
+      : {
+          deedId: `DEED-KMK-${effectiveOwnerId.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(-8)}-P10`,
+          unitCode: 'VILLA-308',
+          periodNumber: 10,
+          periodDurationDays: 15,
+        });
+
   // Reusable RCI Spacebank Card (promoted on /rci-exchange, embedded in Owner Portal grid otherwise)
   const rciSpacebankPanelNode: VNode = (
     <div class="owner-grid-panel rci-exchange-card" data-testid="rci-panel">
@@ -526,18 +542,18 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
       <div class="telemetry-row">
         <span class="label">Eligible Deed Contract:</span>
         {' '}
-        <span class="val font-mono">DEED-KMK-AYDIN-303-P10 (VILLA-303)</span>
+        <span class="val font-mono">{primaryOwnerDeed.deedId} ({primaryOwnerDeed.unitCode})</span>
       </div>
 
       <button
         type="button"
         data-testid="rci-deposit-btn"
         data-action="superapp-rci-deposit"
-        data-deed-id="DEED-KMK-AYDIN-303-P10"
+        data-deed-id={primaryOwnerDeed.deedId}
         data-owner-id={effectiveOwnerId}
-        data-unit="VILLA-303"
-        data-period="10"
-        data-days="15"
+        data-unit={primaryOwnerDeed.unitCode}
+        data-period={String(primaryOwnerDeed.periodNumber ?? 10)}
+        data-days={String(primaryOwnerDeed.periodDurationDays ?? 15)}
         class="btn btn-owner-action"
       >
         Deposit 15-Day Period into RCI Spacebank

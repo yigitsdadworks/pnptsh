@@ -4391,7 +4391,6 @@ export function createPanopteshPortalServer(
           screenCode: _metaScreenCode,
           parentWorkspace: _metaParentWorkspace,
           buttonAction: _metaButtonAction,
-          actionType: _metaActionType,
           sourceScreen: _metaSourceScreen,
           ...domainPayloadForValidation
         } = rawPayload;
@@ -5581,9 +5580,9 @@ export function createPanopteshPortalServer(
         }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const embeddedRouteMap: Record<string, { router: CanonicalDomainRouterKey; procedure: string }> = {
-          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
-          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
-          '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeFrontDeskCheckIn' },
+          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'firePosCourseToKds' },
+          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'firePosCourseToKds' },
+          '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeExpressCheckIn' },
           '/api/superapp/book-thermal-bath': { router: 'spaFiveDGrid', procedure: 'bookSpaTreatment' },
           '/api/superapp/rci-deposit': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
           '/api/superapp/aidat-mahsup': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },

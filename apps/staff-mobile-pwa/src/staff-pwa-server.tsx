@@ -2423,6 +2423,7 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         const valetVNode = h(ValetAndPoolPlantScreen, {
           tenantId,
           liveState: store,
+          activeView: isPoolPlantView ? 'pool-plant' : 'valet',
         });
 
         const valetFormCard = `

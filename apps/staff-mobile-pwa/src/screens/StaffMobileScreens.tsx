@@ -1127,6 +1127,7 @@ export interface ValetAndPoolPlantScreenProps {
   readonly onAcknowledgeInterlock?: () => void;
   readonly liveState?: unknown;
   readonly tenantId?: string;
+  readonly activeView?: 'valet' | 'pool-plant';
 }
 
 export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
@@ -1137,13 +1138,28 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
   onAcknowledgeInterlock,
   liveState,
   tenantId,
+  activeView = 'valet',
 }) => {
   const liveStore = (liveState as LiveStaffMobileStore | undefined) ?? getLiveStaffMobileStore(tenantId);
+  const isPoolFocus = activeView === 'pool-plant';
 
   return (
-    <div data-testid="valet-and-pool-plant-screen" class="valet-pool-combined-screen">
+    <div
+      data-testid="valet-and-pool-plant-screen"
+      data-active-view={activeView}
+      class="valet-pool-combined-screen"
+      style={isPoolFocus ? 'display:flex;flex-direction:column;' : undefined}
+    >
+      <div
+        data-testid={isPoolFocus ? 'pool-plant-mode-header' : 'valet-mode-header'}
+        style="order:-2;padding:10px 14px;margin-bottom:12px;border-radius:8px;background:#0f172a;border:1px solid #334155;border-left:4px solid #38bdf8;color:#e2e8f0;font-size:13px;"
+      >
+        {isPoolFocus
+          ? 'Active Workstation: Geothermal Pool & Water Plant Telemetry (OPS-05 / SPA-06)'
+          : 'Active Workstation: Bellboy & Valet QR Vehicle Custody (PMS-08)'}
+      </div>
       {/* Top Half: Bellboy & Valet QR Custody & Vehicle Retrieval (PMS-08) */}
-      <section data-testid="pms-08-bellboy-valet" class="valet-panel">
+      <section data-testid="pms-08-bellboy-valet" class="valet-panel" style={isPoolFocus ? 'order:2;' : 'order:1;'}>
         <header class="valet-header">
           <div>
             <h2 class="text-base font-bold text-white">
@@ -1220,7 +1236,7 @@ export const ValetAndPoolPlantScreen: FC<ValetAndPoolPlantScreenProps> = ({
       </section>
 
       {/* Bottom Half: Thermal Pool Plant Telemetry & Backwash Interlock (OPS-05, SPA-06) */}
-      <section data-testid="ops-05-pool-telemetry" class="pool-telemetry-panel">
+      <section data-testid="ops-05-pool-telemetry" class="pool-telemetry-panel" style={isPoolFocus ? 'order:1;' : 'order:2;'}>
         <header class="pool-header">
           <div>
             <h2 class="text-base font-bold text-slate-100">

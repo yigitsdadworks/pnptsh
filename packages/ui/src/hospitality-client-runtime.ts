@@ -3637,9 +3637,12 @@ export function getHospitalityInteractiveClientScript(
       var screenCode = gds.screenCode || detectActiveScreenCode();
       var actionName = (gds.action || '').trim();
       var label = (actionBtn.textContent || actionName || 'Screen Action').trim().slice(0, 60);
-      var registeredTarget = actionName && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, actionName)
-        ? REGISTERED_UI_ACTIONS[actionName]
-        : null;
+      var lookupKey = actionName || label;
+      var registeredTarget = lookupKey && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, lookupKey)
+        ? REGISTERED_UI_ACTIONS[lookupKey]
+        : (label && Object.prototype.hasOwnProperty.call(REGISTERED_UI_ACTIONS, label)
+            ? REGISTERED_UI_ACTIONS[label]
+            : null);
 
       if (!registeredTarget) {
         actionBtn.setAttribute('data-last-action-status', 'UNREGISTERED_UI_ACTION');

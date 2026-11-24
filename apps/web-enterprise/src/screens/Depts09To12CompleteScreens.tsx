@@ -2388,6 +2388,60 @@ export const Fnb01TouchPosScreen: FC = () => {
         targetRoles="Captain, Waiter, Bartender, Outlet Cashier"
         operationalSummary="Interactive floorplan map, touch PLU grid (with live portion countdowns), Course 1/2/3 grouping, Package Allowance drawdown, Policy-Toggled Allergy Guard, split check (by seat/item/1-N), and ÖKC + e-Adisyon settlement."
       />
+      {/* Interactive Visual Floorplan Table Map (Bespoke FNB-01 Canvas) */}
+      <section
+        data-testid="fnb-01-interactive-floorplan"
+        className="p-4 bg-slate-900/90 border border-slate-700 rounded-lg space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">
+              Live Restaurant &amp; Terrace Interactive Floorplan Map
+            </h3>
+            <p className="text-xs text-slate-400">
+              Click any occupied table to fire courses to KDS (`FNB-02`) or settle directly to Multi-VKN Room Folio (`PMS-05`).
+            </p>
+          </div>
+          <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-emerald-300">
+            6 Active Zones · Course-Paced KDS Synced
+          </span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+          {[
+            { code: 'TBL-12', zone: 'Main Hall', covers: 4, status: 'COURSE 1 FIRED', checkId: 'CHK-101', tone: 'border-amber-500/60 bg-amber-950/30' },
+            { code: 'TBL-14', zone: 'Terrace', covers: 4, status: 'OPEN CHECK', checkId: 'CHK-104', tone: 'border-sky-500/60 bg-sky-950/30' },
+            { code: 'TBL-04', zone: 'Thermal Patio', covers: 2, status: 'COURSE 2 READY', checkId: 'CHK-102', tone: 'border-emerald-500/60 bg-emerald-950/30' },
+            { code: 'TBL-08', zone: 'Family Wing', covers: 6, status: 'OPEN CHECK', checkId: 'CHK-108', tone: 'border-sky-500/60 bg-sky-950/30' },
+            { code: 'CAB-01', zone: 'VIP Cabana', covers: 3, status: 'WRISTBAND AUTH', checkId: 'CHK-CAB-01', tone: 'border-purple-500/60 bg-purple-950/30' },
+            { code: 'CAB-02', zone: 'Poolside', covers: 2, status: 'VACANT / READY', checkId: 'CHK-CAB-02', tone: 'border-slate-700 bg-slate-800/60' },
+          ].map((tbl) => (
+            <div
+              key={tbl.code}
+              data-testid={`floorplan-table-${tbl.code}`}
+              className={`p-2.5 rounded border ${tbl.tone} flex flex-col justify-between gap-2`}
+            >
+              <div>
+                <div className="flex items-center justify-between font-mono font-bold text-slate-100">
+                  <span>{tbl.code}</span>
+                  <span className="text-[10px] text-slate-300">{tbl.covers}p</span>
+                </div>
+                <div className="text-[11px] text-slate-400">{tbl.zone}</div>
+                <div className="mt-1 text-[10px] font-mono text-slate-200">{tbl.status}</div>
+              </div>
+              <button
+                type="button"
+                data-action="pos-fire-course"
+                data-check-id={tbl.checkId}
+                data-table-code={tbl.code}
+                data-course="2"
+                className="w-full px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-100 font-medium"
+              >
+                Fire Course
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
       <TouchPosTerminalScreen
         terminalId="POS-TERM-MAIN-01"
         activeTable="Table 14 (Terrace)"
@@ -2704,11 +2758,11 @@ export const Fnb07RoomServiceDeliveryScreen: FC = () => {
       />
 
       {/* Active Deliveries Queue */}
-      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3">
+      <div className="p-4 bg-slate-800 rounded border border-slate-700 space-y-3 overflow-x-auto">
         <h3 className="text-sm font-semibold text-slate-200">
           Live In-Room Dining & Buggy Delivery Radar
         </h3>
-        <table className="w-full text-left text-xs text-slate-300">
+        <table className="w-full min-w-[760px] text-left text-xs text-slate-300">
           <thead>
             <tr className="border-b border-slate-700 text-slate-400">
               <th className="py-2">Order #</th>
@@ -3763,6 +3817,105 @@ export const Spa01ThermalGanttScreen: FC = () => {
         targetRoles="Spa Receptionist, Spa Dir, Concierge"
         operationalSummary="Pivotable Gantt (by Cabin, Therapist, or Equipment), shaded turnaround buffer tails, Couples / Multi-Therapist booking, Walk-In Day-Pass folio & Pre-Paid Wristband Top-Up/Refund, and Package Allowance drawdown."
       />
+      {/* Interactive 5D Thermal & Aile Banyosu Visual Gantt Canvas (Bespoke SPA-01 Canvas) */}
+      <section
+        data-testid="spa-01-interactive-gantt"
+        className="p-4 bg-slate-900/90 border border-slate-700 rounded-lg space-y-3 overflow-x-auto"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">
+              5D Thermal Cabin &amp; Aile Banyosu Live Scheduling Gantt
+            </h3>
+            <p className="text-xs text-slate-400">
+              Click any green slot to book via PostgreSQL GIST lock (`book-5d-spa-slot`), or amber buffer to complete 25m hydro-sanitization (`complete-25m-turnaround`).
+            </p>
+          </div>
+          <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-sky-300">
+            25m Drain/UV/Refill Buffer Enforced
+          </span>
+        </div>
+        <table className="w-full min-w-[720px] text-left text-xs border-collapse">
+          <thead>
+            <tr className="border-b border-slate-700 text-slate-400 font-mono">
+              <th className="py-2 pr-3">Thermal Cabin / Suite</th>
+              <th className="py-2 px-2">10:00 – 11:00</th>
+              <th className="py-2 px-2">11:30 – 12:30</th>
+              <th className="py-2 px-2">13:00 – 14:00</th>
+              <th className="py-2 px-2">14:30 – 15:30</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {[
+              {
+                cabin: 'CABIN-01',
+                label: 'Sultan Aile Banyosu #1 (40.5°C)',
+                slots: [
+                  { time: '10:00', state: 'BOOKED', guest: 'Selin Kaya (Suite 402)' },
+                  { time: '11:30', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                  { time: '13:00', state: 'AVAILABLE', guest: 'Book Slot' },
+                  { time: '14:30', state: 'AVAILABLE', guest: 'Book Slot' },
+                ],
+              },
+              {
+                cabin: 'CABIN-02',
+                label: 'Hürrem VIP Termal Havuz (39.0°C)',
+                slots: [
+                  { time: '10:00', state: 'AVAILABLE', guest: 'Book Slot' },
+                  { time: '11:30', state: 'BOOKED', guest: 'Mehmet Demir (Villa 308)' },
+                  { time: '13:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                  { time: '14:30', state: 'AVAILABLE', guest: 'Book Slot' },
+                ],
+              },
+              {
+                cabin: 'CABIN-03',
+                label: 'Köroğlu Hammam Suite #3 (41.0°C)',
+                slots: [
+                  { time: '10:00', state: 'CLEANING', guest: '25m Hydro-Sanitize' },
+                  { time: '11:30', state: 'AVAILABLE', guest: 'Book Slot' },
+                  { time: '13:00', state: 'AVAILABLE', guest: 'Book Slot' },
+                  { time: '14:30', state: 'BOOKED', guest: 'FTR Clinic Group #4' },
+                ],
+              },
+            ].map((row) => (
+              <tr key={row.cabin} data-testid={`gantt-row-${row.cabin}`}>
+                <td className="py-2 pr-3 font-medium text-slate-200 whitespace-nowrap">{row.label}</td>
+                {row.slots.map((slot) => (
+                  <td key={`${row.cabin}-${slot.time}`} className="py-2 px-2">
+                    {slot.state === 'AVAILABLE' ? (
+                      <button
+                        type="button"
+                        data-action="book-5d-spa-slot"
+                        data-screen-code="SPA-01"
+                        data-cabin-code={row.cabin}
+                        data-slot-time={slot.time}
+                        className="w-full px-2 py-1.5 rounded bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-600/60 text-emerald-200 font-mono text-[11px]"
+                      >
+                        + {slot.guest} ({slot.time})
+                      </button>
+                    ) : slot.state === 'CLEANING' ? (
+                      <button
+                        type="button"
+                        data-action="complete-25m-turnaround"
+                        data-screen-code="SPA-01"
+                        data-cabin-code={row.cabin}
+                        data-slot-time={slot.time}
+                        className="w-full px-2 py-1.5 rounded bg-amber-950/60 hover:bg-amber-900/80 border border-amber-500/60 text-amber-200 font-mono text-[11px]"
+                      >
+                        ✓ {slot.guest}
+                      </button>
+                    ) : (
+                      <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[11px] truncate">
+                        {slot.guest}
+                      </div>
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
       <DepartmentHubScreens />
       <CanonicalScreenFooter departmentNumber={11} screenCode="SPA-01" />
     </div>
