@@ -223,6 +223,7 @@ export const UI_ACTION_RPC_REGISTRY: Readonly<Record<string, UiActionRpcTarget>>
   'Process Statutory Cayma / Zero-Penalty Withdrawal': { router: 'devremulkContractCayma', procedure: 'processContractCaymaNotice', actionType: 'MUTATION' },
   'Dispatch Logo Tiger GL Voucher Batch': { router: 'logoAndGibOutbox', procedure: 'retryFailedOutboxVoucher', actionType: 'MUTATION' },
   'Open Barrier Gate (ANPR OVERRIDE)': { router: 'securityGateAnprMuster', procedure: 'logGateVehiclePassage', actionType: 'MUTATION' },
+  'complete-25m-turnaround': { router: 'aileBanyosuTurnaround', procedure: 'completeBathCleaningTurnaround', actionType: 'MUTATION' },
 };
 
 export function isRegisteredUiAction(actionName: string): boolean {

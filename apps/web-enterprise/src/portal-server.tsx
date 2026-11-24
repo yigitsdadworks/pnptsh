@@ -5580,9 +5580,9 @@ export function createPanopteshPortalServer(
         }
         const body = (await parseRequestBody(req)) as Record<string, unknown>;
         const embeddedRouteMap: Record<string, { router: CanonicalDomainRouterKey; procedure: string }> = {
-          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'firePosCourseToKds' },
-          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'firePosCourseToKds' },
-          '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeExpressCheckIn' },
+          '/api/pos/fire-course': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
+          '/api/kds/bump-ticket': { router: 'kitchenCourseKds', procedure: 'advanceCourseFiring' },
+          '/api/superapp/mobile-checkin': { router: 'frontDeskCheckIn', procedure: 'executeFrontDeskCheckIn' },
           '/api/superapp/book-thermal-bath': { router: 'spaFiveDGrid', procedure: 'bookSpaTreatment' },
           '/api/superapp/rci-deposit': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
           '/api/superapp/aidat-mahsup': { router: 'rentalPoolMahsup', procedure: 'executeAidatMahsupOffset' },
@@ -5590,16 +5590,22 @@ export function createPanopteshPortalServer(
           '/api/superapp/express-checkout': { router: 'folioBilling', procedure: 'postFolioCharge' },
         };
         const target = embeddedRouteMap[pathname]!;
-        const gwRes = await gateway.handleRequest({
+        const embedIdempKey = `idemp_portal_embed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const gwRes = await gateway.handleRpcRequest({
           method: 'POST',
-          path: `/api/trpc/${target.router}.${target.procedure}`,
+          path: `/trpc/${target.router}.${target.procedure}`,
           headers: {
             ...proxyCtx.headers,
-            'x-idempotency-key': `idemp_portal_embed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            'content-type': 'application/json',
+            'x-idempotency-key': embedIdempKey,
           },
           body: {
-            ...body,
-            tenantId: typeof body['tenantId'] === 'string' ? body['tenantId'] : 'default-tenant',
+            callType: 'MUTATION',
+            idempotencyKey: embedIdempKey,
+            input: {
+              ...body,
+              tenantId: typeof body['tenantId'] === 'string' ? body['tenantId'] : 'default-tenant',
+            },
           },
         });
         res.writeHead(gwRes.status, { 'Content-Type': 'application/json; charset=utf-8' });

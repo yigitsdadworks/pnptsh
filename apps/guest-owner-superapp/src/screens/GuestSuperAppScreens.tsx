@@ -512,7 +512,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
           periodDurationDays: 15,
         }
       : {
-          deedId: `DEED-KMK-${effectiveOwnerId.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(-8)}-P10`,
+          deedId: `DEED-KMK-${effectiveOwnerId.replace(/^OWNER-/i, '').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 8)}-P10`,
           unitCode: 'VILLA-308',
           periodNumber: 10,
           periodDurationDays: 15,
