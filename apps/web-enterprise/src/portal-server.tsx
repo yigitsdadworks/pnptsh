@@ -4790,9 +4790,24 @@ export function createPanopteshPortalServer(
             Object.prototype.hasOwnProperty.call(UI_ACTION_RPC_REGISTRY, buttonActionKey)
               ? UI_ACTION_RPC_REGISTRY[buttonActionKey]
               : undefined;
+          const explicitRouter =
+            typeof body?.router === 'string' ? body.router.trim() : '';
+          const explicitProcedure =
+            typeof body?.procedure === 'string' ? body.procedure.trim() : '';
+          const hasValidExplicitTarget =
+            explicitRouter.length > 0 &&
+            explicitProcedure.length > 0 &&
+            Object.prototype.hasOwnProperty.call(DOMAIN_ROUTER_REGISTRY, explicitRouter) &&
+            Object.prototype.hasOwnProperty.call(
+              DOMAIN_ROUTER_REGISTRY[explicitRouter as CanonicalDomainRouterKey].procedures,
+              explicitProcedure,
+            );
           if (registeredUiTarget) {
             router = registeredUiTarget.router as CanonicalDomainRouterKey;
             procedure = registeredUiTarget.procedure;
+          } else if (hasValidExplicitTarget) {
+            router = explicitRouter as CanonicalDomainRouterKey;
+            procedure = explicitProcedure;
           } else {
             const resolved = resolveScreenToRpc(screenCode, actionType);
             router = resolved.router;

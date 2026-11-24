@@ -521,20 +521,16 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
   const computeSpanOnHorizon = (
     ciDate: string,
     coDate: string,
-    fallbackStart = 1,
-    fallbackSpan = 4,
-  ): { startCol: number; spanCols: number } => {
+  ): { startCol: number; spanCols: number } | null => {
     const rawStart = diffDaysShort(horizonStartIso, ciDate);
     const rawEnd = diffDaysShort(horizonStartIso, coDate);
     if (rawEnd <= 0 || rawStart >= horizonDaysCount) {
-      return { startCol: fallbackStart, spanCols: fallbackSpan };
+      return null;
     }
     const startCol = rawStart < 0 ? 0 : rawStart;
     const endCol = rawEnd > horizonDaysCount ? horizonDaysCount : rawEnd;
     const spanCols = endCol - startCol;
-    return spanCols > 0
-      ? { startCol, spanCols }
-      : { startCol: fallbackStart, spanCols: fallbackSpan };
+    return spanCols > 0 ? { startCol, spanCols } : null;
   };
 
   interface TapeChartBookingSpan {
@@ -567,44 +563,41 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
     bookings: Array<TapeChartBookingSpan>;
   }> = [];
 
-  // Hydrate blokajTimelineRows strictly from live rooms / PostgreSQL state
+  // Hydrate blokajTimelineRows strictly from live rooms / PostgreSQL state (ZERO synthetic RES-UNIT-* fallback bookings)
   const seenTimelineUnits = new Set<string>();
   for (const r of rooms) {
     if (!seenTimelineUnits.has(r.unitCode)) {
       seenTimelineUnits.add(r.unitCode);
-      const liveResId = (r as any).liveReservationId ?? `RES-UNIT-${r.unitCode}`;
-      const defaultBooking: TapeChartBookingSpan = {
-        resId: liveResId,
-        guestName: `In-House / Reserved (${r.unitCode})`,
-        checkInDate: '2026-07-15',
-        checkOutDate: '2026-07-19',
-        statusClass: r.foStatus === 'OCCUPIED_STAYOVER' ? 'status-checked-in' : 'status-confirmed',
-        barLabel: `${r.unitCode} · ${liveResId} (${r.foStatus})`,
-        metaLabel: '2A · Thermal FB+ · 4,850 TRY',
-        startCol: 1,
-        spanCols: 4,
-      };
       blokajTimelineRows.push({
         unitCode: r.unitCode,
         unitType: r.unitType,
         buildingBlock: r.buildingBlock,
         foStatus: r.foStatus,
         hkCondition: r.hkCondition,
-        ...defaultBooking,
-        bookings: [defaultBooking],
+        resId: '',
+        guestName: `Vacant (${r.unitCode})`,
+        checkInDate: '',
+        checkOutDate: '',
+        statusClass: 'status-vacant',
+        barLabel: `Vacant / Available (${r.unitCode})`,
+        metaLabel: '',
+        startCol: -1,
+        spanCols: 0,
+        bookings: [],
       });
     }
   }
 
-  // Reconcile moved or updated reservations from mergedLiveReservations onto their assigned unit row
+  // Reconcile real reservations from mergedLiveReservations onto their assigned unit row strictly within the visible horizon
   for (const [resId, res] of mergedLiveReservations.entries()) {
     const rawAssigned = String(
       res['unitNumber'] ?? res['roomNumber'] ?? res['assignedUnitId'] ?? res['unitId'] ?? res['unitCode'] ?? ''
     ).trim();
     const normUnit = normalizeUnitCodeHelper(rawAssigned);
     const guestFull = String(res['guestName'] ?? res['guestFullName'] ?? 'Registered Guest');
-    const ciDate = String(res['checkInDate'] ?? res['arrivalDate'] ?? '2026-07-15');
-    const coDate = String(res['checkOutDate'] ?? res['departureDate'] ?? '2026-07-19');
+    const ciDate = String(res['checkInDate'] ?? res['arrivalDate'] ?? '').trim();
+    const coDate = String(res['checkOutDate'] ?? res['departureDate'] ?? '').trim();
+    if (!ciDate || !coDate) continue;
 
     if (normUnit) {
       // Remove resId from any previous unit row if it was moved to a different unit
@@ -613,8 +606,8 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
           row.bookings = row.bookings.filter((b) => b.resId !== resId);
           if (row.resId === resId) {
             const remaining = row.bookings[0];
-            row.resId = remaining?.resId ?? `RES-UNIT-${row.unitCode}`;
-            row.barLabel = remaining?.barLabel ?? `Vacant / Ready (${row.unitCode})`;
+            row.resId = remaining?.resId ?? '';
+            row.barLabel = remaining?.barLabel ?? `Vacant / Available (${row.unitCode})`;
           }
         }
       }
@@ -623,42 +616,38 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       const targetRow = blokajTimelineRows.find(
         (row) => row.unitCode === normUnit || row.unitCode === rawAssigned
       );
-      const isDefaultSeedUnmoved =
-        (resId === 'RES-901' && normUnit === '101' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-901')) ||
-        (resId === 'RES-902' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-902')) ||
-        (resId === 'RES-INIT-001' && normUnit === '102' && !synchronizer?.state?.liveAllocations?.some((a: any) => a.reservationId === 'RES-INIT-001'));
 
-      const { startCol: computedStartCol, spanCols: computedSpanCols } = computeSpanOnHorizon(
-        ciDate,
-        coDate,
-        1,
-        4,
+      const computedSpan = computeSpanOnHorizon(ciDate, coDate);
+      if (!computedSpan) continue;
+      const { startCol: computedStartCol, spanCols: computedSpanCols } = computedSpan;
+      const statusRaw = String(res['status'] ?? res['reservationStatus'] ?? 'CONFIRMED').toUpperCase();
+      const isCheckedIn = statusRaw === 'CHECKED_IN' || statusRaw === 'OCCUPIED_STAYOVER';
+      const rateDisplay = String(
+        res['rateTry'] ?? res['agreedNightlyRateTryString'] ?? res['netAccommodationAmount'] ?? '4,850'
       );
       const newBookingSpan: TapeChartBookingSpan = {
         resId,
         guestName: guestFull,
         checkInDate: ciDate,
         checkOutDate: coDate,
-        statusClass: 'status-confirmed',
+        statusClass: isCheckedIn ? 'status-checked-in' : 'status-confirmed',
         barLabel: `${guestFull} · ${resId}`,
-        metaLabel: '2A · Confirmed Arrival · 4,850 TRY',
+        metaLabel: `${String(res['adultCount'] ?? 2)}A · ${isCheckedIn ? 'In-House' : 'Confirmed'} · ${rateDisplay} TRY`,
         startCol: computedStartCol,
         spanCols: computedSpanCols,
       };
 
-      if (targetRow && !isDefaultSeedUnmoved) {
+      if (targetRow) {
         const existingIdx = targetRow.bookings.findIndex((b) => b.resId === resId);
         if (existingIdx >= 0) {
           targetRow.bookings[existingIdx] = newBookingSpan;
         } else {
-          // Preserve non-overlapping bookings on the same room row; remove only overlapping placeholder bookings
+          // Preserve non-overlapping bookings on the same room row
           targetRow.bookings = targetRow.bookings.filter((b) => {
             const isOverlapping =
               b.startCol < newBookingSpan.startCol + newBookingSpan.spanCols &&
               newBookingSpan.startCol < b.startCol + b.spanCols;
-            if (!isOverlapping) return true;
-            // Keep canonical early stay on 101 if non-overlapping; replace overlapping placeholder
-            return false;
+            return !isOverlapping;
           });
           targetRow.bookings.push(newBookingSpan);
           targetRow.bookings.sort((a, b) => a.startCol - b.startCol);
@@ -670,7 +659,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
         targetRow.barLabel = `${guestFull} · ${resId}`;
         targetRow.startCol = newBookingSpan.startCol;
         targetRow.spanCols = newBookingSpan.spanCols;
-      } else if (!targetRow && !blokajTimelineRows.some((row) => row.resId === resId)) {
+      } else if (!blokajTimelineRows.some((row) => row.resId === resId)) {
         blokajTimelineRows.push({
           unitCode: normUnit || rawAssigned || '101',
           unitType: String(res['roomCategory'] ?? res['categoryCode'] ?? 'Live Reserved Suite'),

@@ -2066,7 +2066,6 @@ export function createGuestOwnerSuperAppServer(
           'Set-Cookie': [
             `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
             'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-            'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           ],
           'Cache-Control': 'no-store',
         });
@@ -2215,7 +2214,6 @@ export function createGuestOwnerSuperAppServer(
           'Set-Cookie': [
             `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
             'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-            'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           ],
           'Cache-Control': 'no-store',
         });
@@ -2581,7 +2579,6 @@ export function createGuestOwnerSuperAppServer(
         const clearCookies = [
           'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-          'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
         ];
         if (pathname === '/logout') {
           res.writeHead(302, {

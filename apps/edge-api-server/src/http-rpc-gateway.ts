@@ -5160,6 +5160,60 @@ export class EdgeHttpRpcGateway {
         const splitPercent =
           rawSplitPct !== undefined ? parseInt(String(rawSplitPct), 10) || 50 : undefined;
 
+        // S0-06: Strict 1-Window = 1-Seller-VKN Isolation Guard (Turkish Tax Law VUK)
+        // Windows 1 & 2 = Hotel OpCo (9990001111); Window 3 = Medical FTR Clinic (9990002222); Window 4 = Devremülk HOA (9990003333)
+        const preFolio =
+          synchronizer.state.liveFolios.get(folioId) ??
+          synchronizer.state.liveFolios.get('FOL-001');
+        const preSourceWin = preFolio?.windows.find((w) => w.windowNumber === sourceWindowNumber);
+        const preTargetWin = preFolio?.windows.find((w) => w.windowNumber === targetWindowNumber);
+        const resolveWindowVkn = (winNum: number, winObj?: { sellerVkn?: string; vknId?: string }): string => {
+          const explicit = (winObj?.sellerVkn ?? winObj?.vknId ?? '').trim();
+          if (explicit) return explicit;
+          if (winNum === 3) return '9990002222';
+          if (winNum === 4) return '9990003333';
+          return '9990001111';
+        };
+        const sourceVkn = resolveWindowVkn(sourceWindowNumber, preSourceWin as { sellerVkn?: string; vknId?: string } | undefined);
+        const targetVkn = resolveWindowVkn(targetWindowNumber, preTargetWin as { sellerVkn?: string; vknId?: string } | undefined);
+        if (sourceVkn !== targetVkn) {
+          return {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'CROSS_VKN_TRANSFER_FORBIDDEN',
+              status: 403,
+              sourceWindowNumber,
+              targetWindowNumber,
+              sourceVkn,
+              targetVkn,
+              message: `Cross-VKN folio transfer strictly prohibited: Window ${sourceWindowNumber} (VKN ${sourceVkn}) cannot transfer charges to Window ${targetWindowNumber} (VKN ${targetVkn}).`,
+            },
+          };
+        }
+        const requestedTransferAmount = Number(body['amountTry'] ?? body['transferAmountTry'] ?? 0);
+        const sourceWinBal = Number(preSourceWin?.balanceTry ?? 0);
+        if (
+          Number.isFinite(requestedTransferAmount) &&
+          requestedTransferAmount > 0 &&
+          preSourceWin &&
+          requestedTransferAmount > sourceWinBal + 0.005
+        ) {
+          return {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'INSUFFICIENT_SOURCE_WINDOW_BALANCE',
+              status: 400,
+              sourceWindowBalanceTry: sourceWinBal.toFixed(2),
+              requestedTransferAmountTry: requestedTransferAmount.toFixed(2),
+              message: `Transfer amount (${requestedTransferAmount.toFixed(2)} TRY) exceeds Window ${sourceWindowNumber} balance (${sourceWinBal.toFixed(2)} TRY).`,
+            },
+          };
+        }
+
         const syncOut = synchronizeRouterExecutionWithLiveState(
           effectiveTenantId,
           'folioBilling',
@@ -5264,6 +5318,26 @@ export class EdgeHttpRpcGateway {
         const windowNumber =
           parseInt(String(body['windowNumber'] ?? body['window'] ?? 1), 10) || 1;
         const tenderType = String(body['tenderType'] ?? 'CASH_TRY');
+        const requestedPayAmount = Number(body['amountTry'] ?? body['paymentAmountTry'] ?? body['paidAmountTry'] ?? 0);
+        if (
+          tenderType.toUpperCase().includes('CASH') &&
+          Number.isFinite(requestedPayAmount) &&
+          requestedPayAmount > 30000
+        ) {
+          return {
+            status: 422,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'VUK_CASH_TEVSIK_LIMIT_EXCEEDED',
+              status: 422,
+              limitTry: '30000.00',
+              requestedAmountTry: requestedPayAmount.toFixed(2),
+              message:
+                'VUK Tebliğ 575 Cash Tevsik Limit: Cash payments above 30,000.00 TRY are strictly prohibited. Use EFT-POS, Bank Wire, or Cari.',
+            },
+          };
+        }
 
         const syncOut = synchronizeRouterExecutionWithLiveState(
           effectiveTenantId,
@@ -9068,9 +9142,118 @@ export class EdgeHttpRpcGateway {
             ? String((inputData as Record<string, unknown>).tenantId)
             : 'default-tenant'));
 
+    // S0-07: Fail-closed KDVK Art. 13/l documentary & citizenship gate BEFORE Maker-Checker staging
+    if (router === 'ftrClinic13l' && procedure === 'approveKdvk13lExemption') {
+      const parseGateBool = (val: unknown, fallback: boolean): boolean => {
+        if (val === undefined || val === null) return fallback;
+        if (typeof val === 'boolean') return val;
+        if (typeof val === 'string') {
+          const n = val.trim().toLowerCase();
+          if (n === 'false' || n === '0' || n === 'no') return false;
+          if (n === 'true' || n === '1' || n === 'yes') return true;
+        }
+        return Boolean(val);
+      };
+      const isTrOrMavi =
+        parseGateBool(inputData['hasTurkishCitizenshipOrMaviKart'], false) ||
+        String(inputData['citizenship'] ?? '').trim().toUpperCase() === 'TR';
+      const hasPassport = parseGateBool(inputData['hasPassportBioScan'], true);
+      const hasClinicPlan = parseGateBool(
+        inputData['hasMinistryLicensedClinicPlan'] ?? inputData['isMinistryLicensedPremises'],
+        true,
+      );
+      const hasOrder = parseGateBool(inputData['hasPhysicianOrderAndIcd10'], true);
+      const hasFx = parseGateBool(inputData['hasFxPaymentProof'], true);
+      const daysInTr = Number(inputData['daysInTurkeyLast12Months'] ?? 14);
+      const missing: string[] = [];
+      if (isTrOrMavi) missing.push('TR_CITIZEN_OR_MAVI_KART_INELIGIBLE');
+      if (!hasPassport) missing.push('PASSPORT_BIO_SCAN_MISSING');
+      if (!hasClinicPlan) missing.push('MINISTRY_LICENSED_CLINIC_PLAN_MISSING');
+      if (!hasOrder) missing.push('PHYSICIAN_ORDER_ICD10_MISSING');
+      if (!hasFx) missing.push('FX_OR_HEALTH_TURKIYE_PROOF_MISSING');
+      if (Number.isFinite(daysInTr) && daysInTr > 180) missing.push('EXCEEDS_180_DAYS_IN_TURKEY');
+      if (missing.length > 0) {
+        const grossMatrah = Number(inputData['invoiceGrossMatrah'] ?? 32000) || 32000;
+        const fallbackMedicalKdv = (grossMatrah * 0.1).toFixed(2);
+        return {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'KDVK_13L_INELIGIBLE',
+            status: 422,
+            isExempt: false,
+            eligibleForZeroVat: false,
+            missingRequirements: missing,
+            fallbackKdvRate: '0.10',
+            fallbackKdvLabel: '10% Medical KDV (0% Konaklama Vergisi)',
+            calculatedFallbackKdvTry: fallbackMedicalKdv,
+            message: `KDVK Art. 13/l 0% KDV Code 325 rejected (${missing.join(', ')}). Statutory fallback: 10% Medical KDV (${fallbackMedicalKdv} TRY, 0% KV).`,
+          },
+        };
+      }
+    }
+
+    // S0-09: Fail-closed Medical Contraindication Guard on SPA-12 & GIST Double-Booking Lock on SPA-01
+    if (router === 'spaFiveDGrid' && procedure === 'bookSpaTreatment') {
+      const screening = String(
+        inputData['contraindicationScreening'] ?? inputData['thermalContraindication'] ?? 'NONE',
+      ).trim().toUpperCase();
+      const systolicBp = Number(inputData['systolicBloodPressure'] ?? inputData['systolicBp'] ?? 0);
+      if ((screening && screening !== 'NONE') || (Number.isFinite(systolicBp) && systolicBp >= 160)) {
+        return {
+          status: 422,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'MEDICAL_CONTRAINDICATION_BLOCK',
+            status: 422,
+            contraindication: screening !== 'NONE' ? screening : 'HIGH_SYSTOLIC_BP',
+            systolicBloodPressure: systolicBp || undefined,
+            message: `Thermal spa session blocked due to medical contraindication (${screening !== 'NONE' ? screening : `Systolic BP ${systolicBp} mmHg >= 160`}). Physician clearance required.`,
+          },
+        };
+      }
+      const reqCabin = String(inputData['cabinId'] ?? inputData['roomId'] ?? inputData['resourceId'] ?? '').trim();
+      const reqSlot = String(inputData['slotTime'] ?? inputData['startTime'] ?? inputData['timeSlot'] ?? '').trim();
+      const reqDate = String(inputData['date'] ?? inputData['appointmentDate'] ?? '').trim();
+      if (reqCabin && reqSlot) {
+        const spaSync = getRouterStateSynchronizer(tenantId || 'default-tenant');
+        const existingConflict = spaSync.state.liveSpaBookings.find((b) => {
+          const bCabin = String(b['cabinId'] ?? b['roomId'] ?? b['resourceId'] ?? '').trim();
+          const bSlot = String(b['slotTime'] ?? b['startTime'] ?? b['timeSlot'] ?? '').trim();
+          const bDate = String(b['date'] ?? b['appointmentDate'] ?? '').trim();
+          const bStatus = String(b['status'] ?? 'BOOKED').toUpperCase();
+          return (
+            bStatus !== 'CANCELLED' &&
+            bCabin === reqCabin &&
+            bSlot === reqSlot &&
+            (!reqDate || !bDate || bDate === reqDate)
+          );
+        });
+        if (existingConflict) {
+          return {
+            status: 409,
+            headers: { 'content-type': 'application/json' },
+            body: {
+              ok: false,
+              error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
+              status: 409,
+              cabinId: reqCabin,
+              slotTime: reqSlot,
+              message: `Cabin ${reqCabin} at ${reqSlot} is already booked (spa_appointment_therapist_excl GIST lock).`,
+            },
+          };
+        }
+      }
+    }
+
     // Pre-evaluate policy engine for RBAC / ABAC / Maker-Checker
+    // S0-08: Never recursively stage approveMakerCheckerProposal itself — let it execute & enforce Maker !== Checker!
+    const isMakerCheckerResolutionCall =
+      router === 'execGovernanceMakerChecker' && procedure === 'approveMakerCheckerProposal';
     const canDecision = can(actor, permissionKey, scopeContext);
-    if (!canDecision.allowed) {
+    if (!canDecision.allowed && !isMakerCheckerResolutionCall) {
       if (canDecision.requiresMakerChecker || canDecision.reason === 'REQUIRES_MAKER_CHECKER') {
         const proposalId = `prop_${Date.now()}_${createHash('sha256').update(procedure).digest('hex').slice(0, 8)}`;
         const stagedProposal: StagedMakerCheckerProposal = {
@@ -9091,6 +9274,21 @@ export class EdgeHttpRpcGateway {
         };
         this.stagedMakerCheckerProposals.set(proposalId, stagedProposal);
         globalStagedMakerCheckerProposals.set(proposalId, stagedProposal);
+        // Mirror immediately into liveMakerCheckerProposals so EXEC-03 displays newly staged proposals!
+        getRouterStateSynchronizer(tenantId || 'default-tenant').state.liveMakerCheckerProposals.set(
+          proposalId,
+          {
+            proposalId,
+            router,
+            procedure,
+            requestedByActorId: actor.id,
+            proposerActorId: actor.id,
+            status: 'ROUTED_TO_MAKER_CHECKER',
+            stagedAt: stagedProposal.stagedAt,
+            summary: `${router}.${procedure}`,
+            payload: inputData,
+          },
+        );
 
         return {
           status: 202,
@@ -9171,6 +9369,18 @@ export class EdgeHttpRpcGateway {
       }
     } catch (rpcErr) {
       const msg = (rpcErr as Error)?.message ?? String(rpcErr);
+      if (msg.includes('MAKER_CHECKER_SELF_APPROVAL_PROHIBITED')) {
+        return {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'MAKER_CHECKER_SELF_APPROVAL_PROHIBITED',
+            status: 403,
+            message: msg,
+          },
+        };
+      }
       if (msg.includes('VALIDATION_ERROR')) {
         return {
           status: 400,

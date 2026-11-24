@@ -689,37 +689,56 @@ export class LivePostgresWriteThroughAdapter {
              ON CONFLICT DO NOTHING`,
             [resUuid, tenantUuid, resCode.slice(0, 16), defaultProfileId, categoryId, unitUuid, arrivalDate, departureDate],
           );
-          await client.query(
-            `INSERT INTO public.reservation_stay_occupant (
-               stay_id, id, tenant_id, seller_vkn_id, unit_id, reservation_id, profile_id,
-               arrival_date, departure_date, sharer_arrival_date, sharer_departure_date,
-               completed_months_at_ref, age_discrepancy_flagged, target_folio_window_id,
-               kbs_arrival_status, kbs_departure_status, occupant_status, business_date
-             ) VALUES (
-               $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
-               $7::date, $8::date, $7::date, $8::date,
-               $9::smallint, false, $10::uuid,
-               $11, 'PENDING', $12, $13::date
-             )
-             ON CONFLICT (stay_id) DO UPDATE SET
-               occupant_status = EXCLUDED.occupant_status,
-               kbs_arrival_status = EXCLUDED.kbs_arrival_status`,
-            [
-              stayUuid,
-              tenantUuid,
-              vknUuid,
-              unitUuid,
-              resUuid,
-              defaultProfileId,
-              arrivalDate,
-              departureDate,
-              months,
-              fwUuid,
-              kbsStatus,
-              occupantStatus,
-              businessDate,
-            ],
-          );
+          await client.query('SAVEPOINT stay_upsert_sp');
+          try {
+            await client.query(
+              `INSERT INTO public.reservation_stay_occupant (
+                 stay_id, id, tenant_id, seller_vkn_id, unit_id, reservation_id, profile_id,
+                 arrival_date, departure_date, sharer_arrival_date, sharer_departure_date,
+                 completed_months_at_ref, age_discrepancy_flagged, target_folio_window_id,
+                 kbs_arrival_status, kbs_departure_status, occupant_status, business_date
+               ) VALUES (
+                 $1::uuid, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
+                 $7::date, $8::date, $7::date, $8::date,
+                 $9::smallint, false, $10::uuid,
+                 $11, 'PENDING', $12, $13::date
+               )
+               ON CONFLICT (stay_id) DO UPDATE SET
+                 occupant_status = EXCLUDED.occupant_status,
+                 kbs_arrival_status = EXCLUDED.kbs_arrival_status`,
+              [
+                stayUuid,
+                tenantUuid,
+                vknUuid,
+                unitUuid,
+                resUuid,
+                defaultProfileId,
+                arrivalDate,
+                departureDate,
+                months,
+                fwUuid,
+                kbsStatus,
+                occupantStatus,
+                businessDate,
+              ],
+            );
+            await client.query('RELEASE SAVEPOINT stay_upsert_sp');
+          } catch (stayErr: unknown) {
+            const pgCode = (stayErr as { code?: string } | null)?.code;
+            if (pgCode === '23P01') {
+              await client.query('ROLLBACK TO SAVEPOINT stay_upsert_sp');
+              await client.query('RELEASE SAVEPOINT stay_upsert_sp');
+              await client.query(
+                `UPDATE public.reservation_stay_occupant
+                 SET occupant_status = $1, kbs_arrival_status = $2
+                 WHERE tenant_id = $3::uuid AND unit_id = $4::uuid
+                   AND daterange(arrival_date, departure_date, '[)') && daterange($5::date, $6::date, '[)')`,
+                [occupantStatus, kbsStatus, tenantUuid, unitUuid, arrivalDate, departureDate],
+              );
+            } else {
+              throw stayErr;
+            }
+          }
         }
 
         // 5d. Canonical public.pos_kds_ticket_state (with FK parent pos_menu_plu_item + pos_check_header + pos_check_line)

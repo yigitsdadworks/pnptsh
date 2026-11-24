@@ -1492,7 +1492,10 @@ export function getHospitalityInteractiveClientScript(
       tapeHorizonOffsetDays = tapeHorizonOffsetDays + step;
     }
 
-    var headerCells = document.querySelectorAll('.tape-date-header-cell, .stay-date-col .stay-date-label');
+    var headerCells = document.querySelectorAll('th.tape-date-header-cell');
+    if (!headerCells || !headerCells.length) {
+      headerCells = document.querySelectorAll('.tape-date-header-cell');
+    }
     var firstIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays);
     var lastIso = shiftIsoDateDays('2026-07-14', tapeHorizonOffsetDays + (headerCells.length > 0 ? headerCells.length - 1 : 9));
 

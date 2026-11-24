@@ -334,7 +334,24 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     const initialFolio = state.liveFolios.get('FOL-001')!;
     const initialTotalKurus = initialFolio.totalBalanceMoney.toKurus();
 
-    // 4a. Execute POST /api/pms/folio-split-transfer (split 1000.00 TRY by 25% from Window 1 to Window 4)
+    // 4a-0. Statutory Cross-VKN Guard: W1 (9990001111) -> W3 (9990002222) and W1 -> W4 (9990003333) MUST fail closed with 403
+    const crossVknBlocked = await gateway.handleRequest({
+      method: 'POST',
+      path: '/api/pms/folio-split-transfer',
+      headers: authHeaders({ 'x-tenant-id': tenantId }),
+      body: {
+        folioId: 'FOL-001',
+        sourceWindow: 1,
+        targetWindow: 3,
+        amountTry: '1000.00',
+        splitPercent: 25,
+        description: 'Illegal Cross-VKN Transfer Attempt',
+      },
+    });
+    expect(crossVknBlocked.status).toBe(403);
+    expect((crossVknBlocked.body as { error?: string }).error).toBe('CROSS_VKN_TRANSFER_FORBIDDEN');
+
+    // 4a. Execute POST /api/pms/folio-split-transfer (same-VKN 9990001111: split 1000.00 TRY by 25% from Window 1 to Window 2)
     const splitHttpRes = await gateway.handleRequest({
       method: 'POST',
       path: '/api/pms/folio-split-transfer',
@@ -342,10 +359,10 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
       body: {
         folioId: 'FOL-001',
         sourceWindow: 1,
-        targetWindow: 4,
+        targetWindow: 2,
         amountTry: '1000.00',
         splitPercent: 25,
-        description: 'HOA Utility 25% Co-Owner Split',
+        description: 'Personal Extras 25% Same-VKN Split',
       },
     });
 
@@ -360,7 +377,6 @@ describe('Wave 55-B: Live Router De-Stubbing, Un-Aliased Domain Mutations & PMS 
     expect(splitBody.transferredAmountTry).toBe('250.00');
     expect(BigInt(splitBody.totalBalanceMinorUnits)).toBe(initialTotalKurus);
     expect(splitBody.windows.find((w) => w.windowNumber === 1)?.balanceTry).toBe('8250.00');
-    expect(splitBody.windows.find((w) => w.windowNumber === 4)?.balanceTry).toBe('250.00');
     expect(Money.from(splitBody.transferredAmountTry, 'TRY').toKurus()).toBe(25000n);
 
     // 4b. Execute POST /api/pms/guest-profile-update
