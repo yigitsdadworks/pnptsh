@@ -979,6 +979,14 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(guestHtml).not.toContain('data-testid="nav-link-assembly"');
       expect(guestHtml).not.toContain('data-testid="tab-owner-portal"');
       expect(guestHtml).not.toContain('data-testid="app-06-owner-portal"');
+      expect(guestHtml).not.toContain('data-testid="superapp-live-domain-records"');
+      expect(guestHtml).not.toContain('data-testid="superapp-live-checkins-panel"');
+
+      const guestFolioHtml = await (
+        await fetch(`${baseUrl}/folio-checkout?tenantId=${tenantId}`, { headers: { cookie: guestCookiePair } })
+      ).text();
+      expect(guestFolioHtml).toContain('data-testid="folio-item-auth-0"');
+      expect(guestFolioHtml).toContain('MIFARE Wristband');
 
       // 3. Seed Devremülk Co-Owner Credential in panoptesh_iam.owner_credential
       await upsertOwnerCredentialAsync(pgDriver, {

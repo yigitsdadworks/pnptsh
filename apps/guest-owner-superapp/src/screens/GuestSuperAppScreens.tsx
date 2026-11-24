@@ -42,6 +42,8 @@ export interface GuestFolioChargeItem {
   readonly amountTry?: string | undefined;
   readonly category?: 'Accommodation' | 'Thermal Spa' | 'F&B Dining' | 'Settlement' | undefined;
   readonly taxNote?: string | undefined;
+  readonly authorizedByCredential?: string | undefined;
+  readonly authorizedByPerson?: string | undefined;
 }
 
 export interface DevremulkTapuSummary {
@@ -116,6 +118,8 @@ export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [
     netAmountTry: '1200.00',
     category: 'Accommodation',
     taxNote: '2% KV + 10% KDV',
+    authorizedByCredential: 'BLE Digital Key #402',
+    authorizedByPerson: 'Primary Room Guest',
   },
   {
     date: '2026-11-10',
@@ -124,6 +128,8 @@ export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [
     netAmountTry: '1600.00',
     category: 'Thermal Spa',
     taxNote: '20% KDV Verified',
+    authorizedByCredential: 'MIFARE Wristband #WB-402-A',
+    authorizedByPerson: 'Primary Room Guest',
   },
   {
     date: '2026-11-11',
@@ -132,6 +138,8 @@ export const DEFAULT_FOLIO_CHARGES: readonly GuestFolioChargeItem[] = [
     netAmountTry: '1250.00',
     category: 'F&B Dining',
     taxNote: '10% KDV Verified',
+    authorizedByCredential: 'MIFARE Wristband #WB-402-B',
+    authorizedByPerson: 'Registered Room Companion',
   },
 ];
 
@@ -1029,12 +1037,15 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                       <th>Category</th>
                       <th>Outlet</th>
                       <th>Description</th>
+                      <th>Authorized By (Card / Wristband · Person)</th>
                       <th class="text-right">Amount (TRY)</th>
                     </tr>
                   </thead>
                   <tbody>
                     {effectiveFolioCharges.map((c, idx) => {
                       const category = inferFolioCategory(c);
+                      const credLabel = c.authorizedByCredential ?? 'MIFARE Wristband / Room Card';
+                      const personLabel = c.authorizedByPerson ?? guestName;
                       return (
                         <tr key={`charge-${idx}`} data-testid={`folio-item-${idx}`}>
                           <td class="font-mono" data-testid={`folio-charge-${idx}`}>
@@ -1045,6 +1056,11 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                           </td>
                           <td class="font-bold">{c.outlet}</td>
                           <td>{c.description}</td>
+                          <td data-testid={`folio-item-auth-${idx}`}>
+                            <span class="badge font-mono">{credLabel}</span>
+                            {' · '}
+                            <span>{personLabel}</span>
+                          </td>
                           <td class="font-mono font-bold text-right">{c.amountTry ?? c.netAmountTry} TRY</td>
                         </tr>
                       );
@@ -1270,6 +1286,7 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
         )}
 
         {/* 6. Live Statutory Ledgers & Quick-Action Governance Cards */}
+        {sessionRole !== 'guest' && (
         <section
           data-testid="superapp-live-telemetry-section"
           class="superapp-card live-records-card"
@@ -1286,7 +1303,8 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
             </div>
 
             <div class="card-body live-ledgers-grid">
-              {/* Subpanel A: Mobile Check-Ins & BLE Keys */}
+              {/* Subpanel A: Mobile Check-Ins & BLE Keys (Staff only — never leak other guests' check-ins to Guests or Owners) */}
+              {sessionRole === 'staff' && (
               <div class="live-subpanel" data-testid="superapp-live-checkins-panel">
                 <h4>Mobile Check-Ins &amp; BLE Key Tokens ({store.mobileCheckIns.length})</h4>
                 <div class="records-list deed-cards-grid" data-testid="superapp-live-checkins-list">
@@ -1317,12 +1335,12 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   ))}
                 </div>
               </div>
+              )}
 
               {/* Subpanel B: Owner Tapu Deeds (when not promoted to /rci-exchange top) */}
-              {sessionRole !== 'guest' && !isRciExchangeView && liveDeedsSubpanelNode}
+              {!isRciExchangeView && liveDeedsSubpanelNode}
 
               {/* Subpanel C: Aidat Mahsup Statements (Owner/Staff only) */}
-              {sessionRole !== 'guest' && (
               <div class="live-subpanel" data-testid="superapp-live-mahsup-panel">
                 <h4>
                   Law 193 GVK Art. 70 &amp; 94 Aidat Mahsup Statements ({store.aidatMahsupStatements.length})
@@ -1364,13 +1382,13 @@ export const GuestAndOwnerSuperAppScreen: FC<GuestAndOwnerSuperAppScreenProps> =
                   ))}
                 </div>
               </div>
-              )}
 
               {/* Subpanel D: General Assembly Ballots (Owner/Staff only) */}
-              {sessionRole !== 'guest' && !isGeneralAssemblyView && liveBallotsSubpanelNode}
+              {!isGeneralAssemblyView && liveBallotsSubpanelNode}
             </div>
           </div>
         </section>
+        )}
       </div>
     </div>
   );

@@ -611,17 +611,11 @@ export const PWA_MANIFEST_CONTENT = {
   ],
 };
 
-export const SERVICE_WORKER_JS_CONTENT = `// Narven Guest & Devremülk Co-Owner SuperApp Service Worker
-// Caching owner deed certificates, BLE room key credentials, and resort maps for offline use
-const CACHE_NAME = 'narven-superapp-v1';
+export const SERVICE_WORKER_JS_CONTENT = `// Narven Guest & Devremülk Co-Owner SuperApp Service Worker (v2 — network-only for authenticated HTML & APIs)
+// Caching static manifest and resort maps only; never caches authenticated HTML pages or user PII
+const CACHE_NAME = 'narven-superapp-v2';
 const OFFLINE_URLS = [
-  '/',
-  '/guest',
-  '/owner-portal',
-  '/rci-exchange',
-  '/general-assembly',
   '/manifest.webmanifest',
-  '/api/superapp/live-state',
   '/certificates/owner-tapu-deed-kmk-634',
   '/credentials/ble-room-key-token',
   '/maps/narven-thermal-resort-map'
@@ -649,6 +643,23 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  // NEVER serve cached HTML navigations or /api/* responses (prevents stale redirects & cross-session PII leaks)
+  if (
+    event.request.mode === 'navigate' ||
+    reqUrl.pathname === '/' ||
+    reqUrl.pathname.startsWith('/api/') ||
+    reqUrl.pathname === '/login' ||
+    reqUrl.pathname === '/logout' ||
+    reqUrl.pathname === '/change-password' ||
+    reqUrl.pathname === '/guest' ||
+    reqUrl.pathname === '/owner-portal' ||
+    reqUrl.pathname === '/rci-exchange' ||
+    reqUrl.pathname === '/general-assembly'
+  ) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       return (
@@ -2046,7 +2057,11 @@ export function createGuestOwnerSuperAppServer(
         });
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+          'Set-Cookie': [
+            `panoptesh_guest_session=${encodeURIComponent(guestToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
+            'panoptesh_owner_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+            'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          ],
           'Cache-Control': 'no-store',
         });
         res.end(
@@ -2191,7 +2206,11 @@ export function createGuestOwnerSuperAppServer(
         });
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
-          'Set-Cookie': `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
+          'Set-Cookie': [
+            `panoptesh_owner_session=${encodeURIComponent(ownerToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`,
+            'panoptesh_guest_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+            'panoptesh_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          ],
           'Cache-Control': 'no-store',
         });
         res.end(
@@ -4631,6 +4650,16 @@ export function createGuestOwnerSuperAppServer(
   </div>
   <script>
     (function () {
+      if ('caches' in window) {
+        caches.keys().then(function (keys) {
+          keys.forEach(function (k) { caches.delete(k); });
+        }).catch(function () {});
+      }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          regs.forEach(function (r) { r.update().catch(function () {}); });
+        }).catch(function () {});
+      }
       var msgEl = document.getElementById('auth-msg');
       function showMsg(text, ok) {
         if (!msgEl) return;
@@ -4780,14 +4809,47 @@ export function createGuestOwnerSuperAppServer(
             ? rawTabParam
             : undefined;
 
+        // Strictly subject-scope the SSR store so neither Guests nor Owners can ever see other guests' check-ins or other owners' deeds
+        const scopedStore: LiveGuestOwnerSuperAppStore =
+          sessionRole === 'staff'
+            ? store
+            : sessionRole === 'guest'
+              ? {
+                  ...store,
+                  mobileCheckIns: store.mobileCheckIns.filter(
+                    (ci) =>
+                      Boolean(guestTokenCheck.subjectId) &&
+                      (ci.reservationId === guestTokenCheck.subjectId || ci.guestName === guestTokenCheck.subjectId),
+                  ),
+                  ownerTapuDeeds: [],
+                  aidatMahsupStatements: [],
+                  assemblyBallots: [],
+                }
+              : {
+                  ...store,
+                  mobileCheckIns: [],
+                  ownerTapuDeeds: store.ownerTapuDeeds.filter(
+                    (d) => Boolean(ownerTokenCheck.subjectId) && d.ownerId === ownerTokenCheck.subjectId,
+                  ),
+                  aidatMahsupStatements: store.aidatMahsupStatements.filter(
+                    (s) => Boolean(ownerTokenCheck.subjectId) && s.ownerId === ownerTokenCheck.subjectId,
+                  ),
+                  assemblyBallots: store.assemblyBallots.filter(
+                    (b) => Boolean(ownerTokenCheck.subjectId) && b.voterOwnerId === ownerTokenCheck.subjectId,
+                  ),
+                };
+
         const html = renderGuestSuperAppDocumentHtml({
           activePath: pathname,
           activeTabOverride,
           sessionRole,
           tenantId,
-          store,
+          store: scopedStore,
         });
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store, private',
+        });
         res.end(html);
         return;
       }
