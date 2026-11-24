@@ -34,6 +34,8 @@ import crypto from 'node:crypto';
 import { resolveEscrowHmacSecret } from '@panoptesh/station-usb-bridge';
 import {
   can,
+  hashStaffPinScrypt,
+  verifyPinHashConstantTimeAsync,
   type ActorContext,
   type PolicyEvaluationContext,
   type CanResult,
@@ -176,7 +178,7 @@ export class EnterpriseWorkspaceRouter {
     pin: string;
   }): void {
     const salt = crypto.randomBytes(16).toString('hex');
-    const pinHash = crypto.pbkdf2Sync(staff.pin, salt, 100_000, 32, 'sha256').toString('hex');
+    const pinHash = hashStaffPinScrypt(staff.pin, salt);
     this.terminalOperators.set(staff.badgeUid, {
       employeeId: staff.employeeId,
       name: staff.name,
@@ -218,12 +220,8 @@ export class EnterpriseWorkspaceRouter {
       };
     }
 
-    const testHashBuf = crypto.pbkdf2Sync(pin, operator.pinSalt, 100_000, 32, 'sha256');
-    const storedHashBuf = Buffer.from(operator.pinHash, 'hex');
-    if (
-      testHashBuf.length !== storedHashBuf.length ||
-      !crypto.timingSafeEqual(testHashBuf, storedHashBuf)
-    ) {
+    const pinMatches = await verifyPinHashConstantTimeAsync(pin, operator.pinSalt, operator.pinHash);
+    if (!pinMatches) {
       const nextCount = (lockState?.count ?? 0) + 1;
       this.failedPinAttempts.set(badgeUid, {
         count: nextCount,

@@ -47,7 +47,7 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
       expect(member).toBeDefined();
       expect(member!.actorId).toBe(actorId);
       expect(member!.sgkEmploymentStatus).toBe('ACTIVE_SGK_VERIFIED');
-      expect(member!.pinHashHex).toMatch(/^[0-9a-f]{64}$/);
+      expect(member!.pinHashHex).toMatch(/^scrypt\$16384\$8\$1\$[0-9a-f]{64}$/);
       expect(member!.allowedVknIds.length).toBeGreaterThan(0);
     }
     expect(TEST_CANONICAL_STAFF_DIRECTORY.length).toBe(23);
@@ -142,7 +142,7 @@ describe('@panoptesh/kernel — StaffIamAuthenticator & Cryptographic PIN/Sessio
       maxApprovalLimitTry: '500000.00',
     });
 
-    expect(customMember.pinHashHex).toBe(hashStaffPinPbkdf2('7391', 'salt_custom_77'));
+    expect(customMember.pinHashHex).toBe(hashStaffPinScrypt('7391', 'salt_custom_77'));
     expect(verifyPinHashConstantTime('7391', 'salt_custom_77', customMember.pinHashHex)).toBe(true);
     expect(verifyPinHashConstantTime('9182', 'salt_custom_77', customMember.pinHashHex)).toBe(false);
 

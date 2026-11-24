@@ -376,7 +376,7 @@ export function registerStaffDirectoryMember(
     );
   }
   const resolvedSalt = member.pinSalt || `salt_staff_${resolvedActorId}`;
-  const resolvedHash = member.pinHashHex ?? hashStaffPinPbkdf2(member.plainPinCode!, resolvedSalt);
+  const resolvedHash = member.pinHashHex ?? hashStaffPinScrypt(member.plainPinCode!, resolvedSalt);
 
   const normalized: StaffDirectoryMember = {
     actorId: resolvedActorId,
@@ -1000,6 +1000,16 @@ export function verifyStaffBadgeSwitch(
 }
 
 /**
+ * Pre-computed dummy scrypt hash computed once at module load so unknown-actor requests
+ * never invoke synchronous `scryptSync` on the main event loop (eliminates unknown-actor DoS).
+ */
+const CONSTANT_TIME_DUMMY_SCRYPT_SALT = 'salt_workstation_constant_time_dummy';
+const CONSTANT_TIME_DUMMY_SCRYPT_HASH = hashStaffPinScrypt(
+  'CONSTANT_TIME_DUMMY_PIN',
+  CONSTANT_TIME_DUMMY_SCRYPT_SALT,
+);
+
+/**
  * Non-blocking async version of `verifyStaffBadgeSwitch` that verifies PIN hashes
  * off the Node.js main event loop via `verifyPinHashConstantTimeAsync` (libuv threadpool
  * `crypto.scrypt` / `crypto.pbkdf2`) and mints an HMAC-SHA256 signed session token.
@@ -1014,9 +1024,8 @@ export async function verifyStaffBadgeSwitchAsync(
   const stationId = (input.stationId || '').trim() || 'STATION-FO-TERMINAL-01';
 
   const knownMember = rawActorId ? runtimeDirectoryMap.get(rawActorId) : undefined;
-  const effectiveSalt = knownMember?.pinSalt ?? `salt_workstation_${rawActorId || 'anon'}`;
-  const constantTimeTargetHash =
-    knownMember?.pinHashHex ?? hashStaffPinScrypt('CONSTANT_TIME_DUMMY_PIN', effectiveSalt);
+  const effectiveSalt = knownMember?.pinSalt ?? CONSTANT_TIME_DUMMY_SCRYPT_SALT;
+  const constantTimeTargetHash = knownMember?.pinHashHex ?? CONSTANT_TIME_DUMMY_SCRYPT_HASH;
 
   const effectiveSgkStatus: SgkEmploymentStatus =
     input.sgkVerified === false
