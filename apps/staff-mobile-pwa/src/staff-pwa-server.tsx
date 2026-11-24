@@ -2037,10 +2037,13 @@ export function createStaffMobilePwaServer(options?: StaffPwaServerOptions): Sta
         await emitCrossAppBridgeEvent('STAFF_MINIBAR_POSTED', {
           postingId: posting.postingId,
           roomNumber: posting.roomNumber,
+          itemCode: posting.itemCode,
           itemName,
           quantity,
+          amountTryFormatted: posting.amountTryFormatted,
           totalTryFormatted,
           folioId,
+          folioWindowNumber: 2,
         });
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

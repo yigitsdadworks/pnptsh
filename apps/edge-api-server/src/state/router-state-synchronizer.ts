@@ -3644,6 +3644,54 @@ export class StatefulRouterSynchronizer {
             dos['status'] = 'EXEMPT_APPROVED';
             dos['isExempt'] = true;
           }
+          // S1-07: Post 0% KDV Code 325 line directly to Window 3 (FTR Clinic VKN 9990002222, KVKK Art. 6 diagnosis masked) + enqueue VKN 9990002222 UBL-TR outbox
+          const matrahStr = String(input['invoiceGrossMatrah'] ?? '32000.00');
+          const matrahMoney = Money.from(matrahStr, 'TRY');
+          const primaryFolio =
+            this.state.liveFolios.get('FOL-001') ??
+            this.state.liveFolios.get('FOLIO-1001');
+          const ftrLineId = `FTR-325-${dosId}`;
+          if (primaryFolio && !primaryFolio.lineItems.some((li) => String(li['lineId'] ?? '') === ftrLineId)) {
+            const ftrLine: Record<string, unknown> = {
+              lineId: ftrLineId,
+              entryId: ftrLineId,
+              code: 'FTR-325',
+              folioId: primaryFolio.folioId,
+              windowNumber: 3,
+              postingDate: this.state.businessDate,
+              departmentCode: 'FTR_CLINIC_13L',
+              description: 'FTR Medical Cure Package (KDVK Art. 13/l · 0% KDV Code 325)',
+              grossTryString: matrahMoney.amount.toFixed(2),
+              amountTry: matrahMoney.amount.toFixed(2),
+              amountMoney: matrahMoney,
+            };
+            primaryFolio.lineItems.push(ftrLine);
+            this.state.livePostedLineItems.push(ftrLine);
+            primaryFolio.totalBalanceMoney = primaryFolio.totalBalanceMoney.add(matrahMoney);
+            const win3 = primaryFolio.windows.find((w) => w.windowNumber === 3);
+            if (win3) {
+              win3.balanceTry = Money.from(win3.balanceTry, 'TRY').add(matrahMoney).amount.toFixed(2);
+              if (!Array.isArray(win3.lineItems)) win3.lineItems = [];
+              win3.lineItems.push({
+                entryId: ftrLineId,
+                code: 'FTR-325',
+                description: 'FTR Medical Cure Package (0% KDV Code 325)',
+                amountTry: matrahMoney.amount.toFixed(2),
+                taxRate: '0% KDV (Code 325)',
+              });
+            }
+          }
+          this.state.liveOutboxItems.unshift({
+            eventId: `OUT-13L-${dosId}-${Date.now().toString(36)}`,
+            documentId: `EFAT-325-${dosId}`,
+            channel: 'GIB_EFATURA_UBL_TR',
+            sellerVkn: '9990002222',
+            vknTitle: 'Narven FTR Tıp Merkezi A.Ş. (9990002222)',
+            exemptionCode: '325',
+            grossTry: matrahMoney.amount.toFixed(2),
+            status: 'QUEUED_FOR_GIB',
+            createdAt: new Date().toISOString(),
+          });
           const exemptionsList = Array.from(this.state.liveExemptions.values()).map((e) => ({ ...e }));
           dResult['liveExemptions'] = exemptionsList;
           baseResponse['liveExemptions'] = exemptionsList;

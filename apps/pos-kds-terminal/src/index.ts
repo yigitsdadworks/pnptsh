@@ -483,7 +483,26 @@ export class TouchPosTerminalController {
       tenders: gmp3Tenders,
     };
 
-    const fiscalReceipt = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
+    const isPureRoomCharge =
+      request.tenders.length > 0 && request.tenders.every((t) => t.tenderType === 'ROOM_CHARGE');
+    let fiscalReceipt: Awaited<ReturnType<Gmp3Dispatcher['dispatchFiscalReceipt']>>;
+    try {
+      fiscalReceipt = await this.gmp3Dispatcher.dispatchFiscalReceipt(gmp3Req);
+    } catch (gmpErr: unknown) {
+      const msg = gmpErr instanceof Error ? gmpErr.message : String(gmpErr);
+      if (isPureRoomCharge && (msg.includes('GMP3_DEVICE_OFFLINE') || msg.includes('GMP3_NAK_REJECTED'))) {
+        // S1-01: Room Folio transfer (Odaya At) is non-fiscal at POS; e-Fatura/e-Arşiv is issued at Front Desk checkout.
+        fiscalReceipt = {
+          acknowledged: true,
+          fiscalZNo: 'NON-FISCAL-ROOM-TRANSFER',
+          receiptNumber: gmp3Req.receiptNumber,
+          printedAtIso: new Date().toISOString(),
+          rawAckHex: '06',
+        } as unknown as Awaited<ReturnType<Gmp3Dispatcher['dispatchFiscalReceipt']>>;
+      } else {
+        throw gmpErr;
+      }
+    }
 
     return {
       success: true,

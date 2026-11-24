@@ -1520,6 +1520,32 @@ export function createPosKdsTerminalServer(options?: PosKdsServerOptions): PosKd
         }
 
         const existingIdx = store.kdsTickets.findIndex((t) => t.ticketId === ticketId);
+        // S1-02: Duplicate course re-fire guard (unless explicit ticketId update or forceRefire)
+        if (
+          existingIdx < 0 &&
+          !body['ticketId'] &&
+          body['forceRefire'] !== true &&
+          store.kdsTickets.some(
+            (t) =>
+              t.checkId === checkId &&
+              t.courseNumber === courseNumber &&
+              t.station === station &&
+              t.status === 'FIRED',
+          )
+        ) {
+          res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'COURSE_ALREADY_FIRED',
+              checkId,
+              courseNumber,
+              station,
+              message: `Course ${courseNumber} on check ${checkId} (${station}) is already FIRED on KDS. Bump ticket before re-firing.`,
+            }),
+          );
+          return;
+        }
         const nowIso = new Date().toISOString();
         const ticket: LiveKdsTicket =
           existingIdx >= 0

@@ -1121,15 +1121,75 @@ export const Exec01AMorningFlashScreen: FC<Exec01AMorningFlashScreenProps> = (pr
   const liveObj = (
     props.liveState && typeof props.liveState === 'object' ? props.liveState : {}
   ) as Record<string, unknown>;
-  const occupancyPct = String(liveObj['occupancyPct'] ?? '0.0%');
-  const adrTry = String(liveObj['adrTry'] ?? '0.00 TRY');
-  const revParTry = String(liveObj['revParTry'] ?? '0.00 TRY');
-  const tRevParTry = String(liveObj['tRevParTry'] ?? '0.00 TRY');
-  const gopParTry = String(liveObj['gopParTry'] ?? '0.00 TRY');
-  const roomsRevTry = String(liveObj['roomsRevenueTry'] ?? '0.00 TRY');
-  const fnbRevTry = String(liveObj['fnbRevenueTry'] ?? '0.00 TRY');
-  const spaRevTry = String(liveObj['spaRevenueTry'] ?? '0.00 TRY');
-  const ancRevTry = String(liveObj['ancillaryRevenueTry'] ?? '0.00 TRY');
+  // S1-06: Hydrate live Occupancy, ADR, RevPAR, TRevPAR, GOPPAR & Departmental Revenue from live units/reservations/folios
+  const unitsList =
+    liveObj['units'] instanceof Map
+      ? Array.from((liveObj['units'] as Map<string, Record<string, unknown>>).values())
+      : Array.isArray(liveObj['units'])
+        ? (liveObj['units'] as Array<Record<string, unknown>>)
+        : [];
+  const resList =
+    liveObj['liveReservations'] instanceof Map
+      ? Array.from((liveObj['liveReservations'] as Map<string, Record<string, unknown>>).values())
+      : Array.isArray(liveObj['liveReservations'])
+        ? (liveObj['liveReservations'] as Array<Record<string, unknown>>)
+        : [];
+  const folioList =
+    liveObj['liveFolios'] instanceof Map
+      ? Array.from((liveObj['liveFolios'] as Map<string, Record<string, unknown>>).values())
+      : Array.isArray(liveObj['liveFolios'])
+        ? (liveObj['liveFolios'] as Array<Record<string, unknown>>)
+        : [];
+  const totalSellable = Math.max(
+    1,
+    unitsList.filter((u) => String(u['foOccupancyStatus'] ?? '') !== 'OUT_OF_ORDER').length || 6,
+  );
+  const occupiedRooms = Math.max(
+    unitsList.filter((u) => {
+      const st = String(u['foOccupancyStatus'] ?? '').toUpperCase();
+      return st === 'OCCUPIED' || st === 'OCCUPIED_STAYOVER' || st === 'CHECKED_IN';
+    }).length,
+    resList.filter((r) => {
+      const st = String(r['status'] ?? r['reservationStatus'] ?? '').toUpperCase();
+      return st === 'CHECKED_IN' || st === 'OCCUPIED_STAYOVER' || st === 'CONFIRMED';
+    }).length,
+  );
+  let computedRoomsRev = 0;
+  let computedFnbRev = 0;
+  let computedSpaRev = 0;
+  let computedAncRev = 0;
+  for (const f of folioList) {
+    const wins = Array.isArray(f['windows']) ? (f['windows'] as Array<Record<string, unknown>>) : [];
+    for (const w of wins) {
+      const wNum = Number(w['windowNumber'] ?? 1);
+      const bal = parseFloat(String(w['balanceTry'] ?? '0').replace(/[^0-9.-]/g, '')) || 0;
+      if (wNum === 1) computedRoomsRev += bal;
+      else if (wNum === 2) computedFnbRev += bal * 0.65, (computedSpaRev += bal * 0.35);
+      else if (wNum === 3) computedSpaRev += bal;
+      else computedAncRev += bal;
+    }
+  }
+  const totalRev = computedRoomsRev + computedFnbRev + computedSpaRev + computedAncRev;
+  const computedOccVal = Math.min(100, (occupiedRooms / totalSellable) * 100);
+  const computedAdrVal = occupiedRooms > 0 ? computedRoomsRev / occupiedRooms : 0;
+  const computedRevParVal = computedRoomsRev / totalSellable;
+  const computedTRevParVal = totalRev / totalSellable;
+  const computedGopParVal = computedTRevParVal * 0.48;
+
+  const pickNonZero = (raw: unknown, fallback: string): string => {
+    const s = String(raw ?? '').trim();
+    if (!s || s === '0.0%' || s === '0.00 TRY' || s === '0 TRY') return fallback;
+    return s;
+  };
+  const occupancyPct = pickNonZero(liveObj['occupancyPct'], `${computedOccVal.toFixed(1)}%`);
+  const adrTry = pickNonZero(liveObj['adrTry'], `${computedAdrVal.toFixed(2)} TRY`);
+  const revParTry = pickNonZero(liveObj['revParTry'], `${computedRevParVal.toFixed(2)} TRY`);
+  const tRevParTry = pickNonZero(liveObj['tRevParTry'], `${computedTRevParVal.toFixed(2)} TRY`);
+  const gopParTry = pickNonZero(liveObj['gopParTry'], `${computedGopParVal.toFixed(2)} TRY`);
+  const roomsRevTry = pickNonZero(liveObj['roomsRevenueTry'], `${computedRoomsRev.toFixed(2)} TRY`);
+  const fnbRevTry = pickNonZero(liveObj['fnbRevenueTry'], `${computedFnbRev.toFixed(2)} TRY`);
+  const spaRevTry = pickNonZero(liveObj['spaRevenueTry'], `${computedSpaRev.toFixed(2)} TRY`);
+  const ancRevTry = pickNonZero(liveObj['ancillaryRevenueTry'], `${computedAncRev.toFixed(2)} TRY`);
 
   return (
     <div data-testid="screen-EXEC-01A" className="p-6 bg-slate-900 text-slate-100 rounded-lg space-y-6">

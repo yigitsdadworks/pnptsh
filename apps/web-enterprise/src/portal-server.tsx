@@ -3154,10 +3154,16 @@ export function createPanopteshPortalServer(
             : payload;
         const postingId = String(postingObj['postingId'] ?? payload['postingId'] ?? `MB-${incoming.eventId}`);
         const roomNumber = String(postingObj['roomNumber'] ?? payload['roomNumber'] ?? '101');
-        const itemCode = String(postingObj['itemCode'] ?? payload['itemCode'] ?? 'MB-WATER');
+        const itemCode = String(
+          postingObj['itemCode'] ?? payload['itemCode'] ?? postingObj['itemName'] ?? payload['itemName'] ?? 'MB-WATER',
+        );
+        const itemLabel = String(
+          postingObj['itemName'] ?? payload['itemName'] ?? itemCode,
+        );
         const amountMoney = parseMoneyAmountSafe(
           postingObj['amountTryFormatted'] ??
             payload['amountTryFormatted'] ??
+            payload['totalTryFormatted'] ??
             payload['amountTry'] ??
             '45.00',
         );
@@ -3165,15 +3171,18 @@ export function createPanopteshPortalServer(
         const targetFolioId =
           String(payload['folioId'] ?? '') ||
           Array.from(synchronizer.state.liveFolios.keys())[0] ||
-          'FOLIO-NRV-101';
+          'FOL-001';
 
         const lineRecord: Record<string, unknown> = {
           lineId: postingId,
+          entryId: postingId,
+          code: itemCode,
           postingId,
           folioId: targetFolioId,
+          windowNumber: 2,
           postingDate: synchronizer.state.businessDate,
           departmentCode: 'MINIBAR',
-          description: `Minibar ${itemCode} (${roomNumber})`,
+          description: `Minibar ${itemLabel} (${roomNumber})`,
           roomNumber,
           itemCode,
           grossTryString: amountFormatted,
@@ -3182,19 +3191,42 @@ export function createPanopteshPortalServer(
         };
         synchronizer.state.livePostedLineItems.push(lineRecord);
 
-        const existingFolio = synchronizer.state.liveFolios.get(targetFolioId);
+        const existingFolio =
+          synchronizer.state.liveFolios.get(targetFolioId) ??
+          synchronizer.state.liveFolios.get('FOL-001');
         if (existingFolio) {
           existingFolio.lineItems.push(lineRecord);
           existingFolio.totalBalanceMoney = existingFolio.totalBalanceMoney.add(amountMoney);
+          const win2 = existingFolio.windows.find((w) => w.windowNumber === 2) ?? existingFolio.windows[0];
+          if (win2) {
+            win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(amountMoney).amount.toFixed(2);
+            if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
+            win2.lineItems.push({
+              entryId: postingId,
+              code: itemCode,
+              description: `Minibar ${itemLabel} (${roomNumber})`,
+              amountTry: amountFormatted,
+              taxRate: '20% KDV',
+            });
+          }
         } else {
           synchronizer.state.liveFolios.set(targetFolioId, {
             folioId: targetFolioId,
             windows: [
               {
-                windowNumber: 1,
-                purpose: 'GUEST_INCIDENTALS',
+                windowNumber: 2,
+                purpose: 'W2_PERSONAL_EXTRAS',
                 sellerVkn: '9990001111',
                 balanceTry: amountFormatted,
+                lineItems: [
+                  {
+                    entryId: postingId,
+                    code: itemCode,
+                    description: `Minibar ${itemLabel} (${roomNumber})`,
+                    amountTry: amountFormatted,
+                    taxRate: '20% KDV',
+                  },
+                ],
               },
             ],
             totalBalanceMoney: amountMoney,
@@ -3275,6 +3307,26 @@ export function createPanopteshPortalServer(
           };
           resortDb.cmmsWorkOrders.set(workOrderId, woRecord);
           synchronizer.state.liveWorkOrders.push(woRecord);
+        } else {
+          // S1-11: Compliant pool telemetry clears active backwash interlocks in OPS-05 & GX-04
+          for (const wo of synchronizer.state.liveWorkOrders) {
+            const wPool = String(wo['unitId'] ?? wo['loopId'] ?? '');
+            const wIssue = String(wo['issueType'] ?? '');
+            if (wPool === poolId || wIssue.includes('POOL_BACKWASH') || wo['backwashInterlockTriggered'] === true) {
+              wo['status'] = 'CLEARED_COMPLIANT';
+              wo['oooHoldApplied'] = false;
+              wo['backwashInterlockTriggered'] = false;
+            }
+          }
+          for (const [woKey, dbWo] of resortDb.cmmsWorkOrders.entries()) {
+            if (dbWo.unitId === poolId || dbWo.issueType.includes('POOL_BACKWASH')) {
+              resortDb.cmmsWorkOrders.set(woKey, {
+                ...dbWo,
+                status: 'COMPLETED',
+                oooHoldApplied: false,
+              });
+            }
+          }
         }
         break;
       }
@@ -3421,6 +3473,93 @@ export function createPanopteshPortalServer(
         break;
       }
 
+      case 'STAFF_CMMS_WORK_ORDER_CREATED': {
+        const workOrderId = String(payload['workOrderId'] ?? `WO-CMMS-${incoming.eventId}`);
+        const rawUnit = String(payload['roomNumber'] ?? payload['unitId'] ?? '304');
+        const unitShort = rawUnit.replace(/^UNIT-[A-Z0-9]+-/i, '').replace(/^ROOM\s*/i, '').trim();
+        const severity = String(payload['severity'] ?? 'URGENT').toUpperCase();
+        const description = String(payload['description'] ?? 'Mobile CMMS work order');
+        const woRecord = {
+          workOrderId,
+          unitId: unitShort || rawUnit,
+          loopId: unitShort || rawUnit,
+          roomNumber: unitShort || rawUnit,
+          returnTempCelsius: 55,
+          issueType: String(payload['defectCategory'] ?? 'HVAC_GEOTHERMAL'),
+          severity,
+          description,
+          status: (severity === 'OOO_BLOCKING' ? 'OOO_INTERLOCK_ACTIVE' : 'OPEN') as 'OPEN',
+          oooHoldApplied: severity === 'OOO_BLOCKING',
+          reportedByStaffId: String(payload['reportedByStaffId'] ?? 'STAFF-MOBILE'),
+          createdAtIso: occurredAtIso,
+        };
+        resortDb.cmmsWorkOrders.set(workOrderId, woRecord);
+        synchronizer.state.liveWorkOrders.unshift(woRecord);
+        if (severity === 'OOO_BLOCKING') {
+          for (const u of synchronizer.state.units.values()) {
+            const uNum = String(u.unitNumber || u.unitId).replace(/^UNIT-[A-Z0-9]+-/i, '').trim();
+            if (uNum === unitShort || u.unitId === rawUnit) {
+              u.foOccupancyStatus = 'OUT_OF_ORDER';
+              u.hkConditionStatus = 'OUT_OF_ORDER';
+            }
+          }
+        }
+        break;
+      }
+
+      case 'SUPERAPP_THERMAL_BATH_BOOKED': {
+        const bookingId = String(payload['bookingId'] ?? `SPA-${incoming.eventId}`);
+        const suiteName = String(payload['suiteName'] ?? payload['bathSuiteId'] ?? 'Thermal Bath');
+        const slotWindow = String(payload['slotWindow'] ?? '14:00-15:00');
+        const chargedMoney = parseMoneyAmountSafe(payload['chargedTry'] ?? '1550.00');
+        const chargedFormatted = chargedMoney.amount.toFixed(2);
+        synchronizer.state.liveSpaBookings.unshift({
+          bookingId,
+          cabinId: String(payload['bathSuiteId'] ?? suiteName),
+          suiteName,
+          slotTime: slotWindow,
+          guestName: String(payload['guestName'] ?? 'SuperApp Guest'),
+          roomNumber: String(payload['roomNumber'] ?? '402'),
+          amountTry: chargedFormatted,
+          status: 'BOOKED',
+          createdAtIso: occurredAtIso,
+        });
+        const spaLine: Record<string, unknown> = {
+          lineId: bookingId,
+          entryId: bookingId,
+          code: 'SPA-BATH',
+          folioId: 'FOL-001',
+          windowNumber: 2,
+          postingDate: synchronizer.state.businessDate,
+          departmentCode: 'THERMAL_SPA',
+          description: `Thermal Spa: ${suiteName} (${slotWindow}) [20% KDV]`,
+          grossTryString: chargedFormatted,
+          amountTry: chargedFormatted,
+          amountMoney: chargedMoney,
+        };
+        synchronizer.state.livePostedLineItems.push(spaLine);
+        const primaryFolio =
+          synchronizer.state.liveFolios.get('FOL-001') ??
+          synchronizer.state.liveFolios.get('FOLIO-1001');
+        if (primaryFolio) {
+          primaryFolio.lineItems.push(spaLine);
+          primaryFolio.totalBalanceMoney = primaryFolio.totalBalanceMoney.add(chargedMoney);
+          const win2 = primaryFolio.windows.find((w) => w.windowNumber === 2) ?? primaryFolio.windows[0];
+          if (win2) {
+            win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(chargedMoney).amount.toFixed(2);
+            if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
+            win2.lineItems.push({
+              entryId: bookingId,
+              code: 'SPA-BATH',
+              description: `Thermal Spa: ${suiteName} (${slotWindow})`,
+              amountTry: chargedFormatted,
+              taxRate: '20% KDV',
+            });
+          }
+        }
+        break;
+      }
+
       case 'POS_CHECK_SETTLED': {
         const checkObj =
           typeof payload['check'] === 'object' && payload['check'] !== null
@@ -3431,6 +3570,13 @@ export function createPanopteshPortalServer(
           payload['settlementType'] ?? checkObj['status'] ?? payload['status'] ?? 'SETTLED_ROOM_CHARGE',
         );
         const existingDbCheck = resortDb.posChecks.get(checkId);
+        const grossMoney = parseMoneyAmountSafe(
+          payload['settledTryFormatted'] ??
+            checkObj['totalTryFormatted'] ??
+            existingDbCheck?.grossTotalTryString ??
+            '850.00',
+        );
+        const grossFormatted = grossMoney.amount.toFixed(2);
         const dbStatus = settlementType.toUpperCase().includes('ROOM')
           ? 'POSTED_TO_FOLIO'
           : 'SETTLED';
@@ -3439,7 +3585,7 @@ export function createPanopteshPortalServer(
           outletId: existingDbCheck?.outletId ?? 'OUTLET-NRV-REST-01',
           tableNo: existingDbCheck?.tableNo ?? 'Table 14',
           status: dbStatus,
-          grossTotalTryString: existingDbCheck?.grossTotalTryString ?? '850.00',
+          grossTotalTryString: grossFormatted,
           items: existingDbCheck?.items ?? [],
         });
         const existingSyncCheck = synchronizer.state.livePosChecks.get(checkId) ?? {};
@@ -3451,6 +3597,44 @@ export function createPanopteshPortalServer(
           dbStatus,
           settledAtIso: occurredAtIso,
         });
+        if (dbStatus === 'POSTED_TO_FOLIO') {
+          const targetFolioId = String(payload['folioId'] ?? 'FOL-001');
+          const targetFolio =
+            synchronizer.state.liveFolios.get(targetFolioId) ??
+            synchronizer.state.liveFolios.get('FOL-001') ??
+            synchronizer.state.liveFolios.get('FOLIO-1001');
+          const posLineId = `POS-${checkId}-${incoming.eventId.slice(-6)}`;
+          const posLine: Record<string, unknown> = {
+            lineId: posLineId,
+            entryId: posLineId,
+            code: 'FNB-POS',
+            folioId: targetFolio?.folioId ?? targetFolioId,
+            windowNumber: 2,
+            postingDate: synchronizer.state.businessDate,
+            departmentCode: 'FNB_RESTAURANT',
+            description: `F&B Check ${checkId} (${String(payload['outletCode'] ?? 'Panorama Restaurant')})`,
+            grossTryString: grossFormatted,
+            amountTry: grossFormatted,
+            amountMoney: grossMoney,
+          };
+          synchronizer.state.livePostedLineItems.push(posLine);
+          if (targetFolio) {
+            targetFolio.lineItems.push(posLine);
+            targetFolio.totalBalanceMoney = targetFolio.totalBalanceMoney.add(grossMoney);
+            const win2 = targetFolio.windows.find((w) => w.windowNumber === 2) ?? targetFolio.windows[0];
+            if (win2) {
+              win2.balanceTry = parseMoneyAmountSafe(win2.balanceTry).add(grossMoney).amount.toFixed(2);
+              if (!Array.isArray(win2.lineItems)) win2.lineItems = [];
+              win2.lineItems.push({
+                entryId: posLineId,
+                code: 'FNB-POS',
+                description: `F&B Check ${checkId} Room Transfer`,
+                amountTry: grossFormatted,
+                taxRate: '10%/20% KDV',
+              });
+            }
+          }
+        }
         break;
       }
 
