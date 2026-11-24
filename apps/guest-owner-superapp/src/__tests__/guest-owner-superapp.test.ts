@@ -23,6 +23,7 @@ import {
   createGuestOwnerSuperAppServer,
   resetLiveGuestOwnerSuperAppStore,
   upsertOwnerCredentialAsync,
+  generateCryptoReservationPnr,
   type GuestOwnerSuperAppServer,
   type InventoryRoom,
 } from '../index.js';
@@ -1024,7 +1025,38 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       const smsPayload = outboxRes.rows[0]!.payload_jsonb;
       expect(smsPayload.recipientPhoneE164).toBe('+905325550199');
       expect(smsPayload.ownerId).toBe(ownerId);
-      expect(smsPayload.tempPassword.length).toBe(12);
+      expect(smsPayload.tempPassword).toMatch(/^[2-9A-HJ-NP-Za-km-z]{4}-[2-9A-HJ-NP-Za-km-z]{4}-[2-9A-HJ-NP-Za-km-z]{4}$/);
+
+      // 4b. Verify strict 1-per-15-min SMS reset throttle (429 PASSWORD_RESET_RATE_LIMITED)
+      const secondReset = await fetch(`${baseUrl}/api/superapp/auth/owner-reset-password?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '0532 555 01 99' }),
+      });
+      expect(secondReset.status).toBe(429);
+      expect(Number(secondReset.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(((await secondReset.json()) as { error: string }).error).toBe('PASSWORD_RESET_RATE_LIMITED');
+
+      // 4c. Verify crypto-random non-sequential PNR format (NRV-XXXX-XXXX, zero ambiguous 0/O/1/I/L)
+      const generatedPnr = generateCryptoReservationPnr();
+      expect(generatedPnr).toMatch(/^NRV-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
+
+      // 4d. Verify Guest login 5-attempt lockout -> 6th attempt returns 429 GUEST_LOGIN_RATE_LIMITED
+      for (let i = 0; i < 5; i += 1) {
+        const failRes = await fetch(`${baseUrl}/api/superapp/auth/guest-login?tenantId=${tenantId}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ pnr: generatedPnr, lastName: 'BruteAttempt' }),
+        });
+        expect(failRes.status).toBe(401);
+      }
+      const lockedGuestRes = await fetch(`${baseUrl}/api/superapp/auth/guest-login?tenantId=${tenantId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pnr: generatedPnr, lastName: 'BruteAttempt' }),
+      });
+      expect(lockedGuestRes.status).toBe(429);
+      expect(((await lockedGuestRes.json()) as { error: string }).error).toBe('GUEST_LOGIN_RATE_LIMITED');
 
       // 5. First login with temporary SMS password returns mustChangePassword: true & restricted cookie
       const tempLoginRes = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
@@ -1057,22 +1089,24 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       expect(blockedPortalHtml.status).toBe(302);
       expect(blockedPortalHtml.headers.get('location')).toBe('/change-password');
 
-      // 6. Forced Password Change rejects weak password (400 WEAK_PASSWORD)
-      const weakChange = await fetch(`${baseUrl}/api/superapp/auth/owner-change-password?tenantId=${tenantId}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: restrictedCookiePair },
-        body: JSON.stringify({ currentPassword: smsPayload.tempPassword, newPassword: 'short' }),
-      });
-      expect(weakChange.status).toBe(400);
-      expect(((await weakChange.json()) as { error: string }).error).toBe('WEAK_PASSWORD');
+      // 6. Forced Password Change rejects weak, resort-word, and personal-info passwords (400 WEAK_PASSWORD)
+      for (const badPw of ['short', 'NarvenOwner2026Strong!', 'Aydin2026Strong!']) {
+        const weakChange = await fetch(`${baseUrl}/api/superapp/auth/owner-change-password?tenantId=${tenantId}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie: restrictedCookiePair },
+          body: JSON.stringify({ currentPassword: smsPayload.tempPassword, newPassword: badPw }),
+        });
+        expect(weakChange.status).toBe(400);
+        expect(((await weakChange.json()) as { error: string }).error).toBe('WEAK_PASSWORD');
+      }
 
-      // Forced Password Change succeeds with strong password and rotates into full owner session cookie
+      // Forced Password Change succeeds with strong non-predictable password and rotates into full owner session cookie
       const strongChange = await fetch(`${baseUrl}/api/superapp/auth/owner-change-password?tenantId=${tenantId}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', cookie: restrictedCookiePair },
         body: JSON.stringify({
           currentPassword: smsPayload.tempPassword,
-          newPassword: 'NarvenOwner2026Strong!',
+          newPassword: 'BoluPine#8472Kx',
         }),
       });
       expect(strongChange.status).toBe(200);
@@ -1103,7 +1137,7 @@ describe('apps/guest-owner-superapp — Guest & Devremülk Owner SuperApp Suite'
       const newPassLogin = await fetch(`${baseUrl}/api/superapp/auth/owner-login?tenantId=${tenantId}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: ownerId, password: 'NarvenOwner2026Strong!' }),
+        body: JSON.stringify({ identifier: ownerId, password: 'BoluPine#8472Kx' }),
       });
       expect(newPassLogin.status).toBe(200);
       expect(((await newPassLogin.json()) as { mustChangePassword: boolean }).mustChangePassword).toBe(false);

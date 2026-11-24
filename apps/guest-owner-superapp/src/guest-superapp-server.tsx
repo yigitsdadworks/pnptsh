@@ -280,34 +280,97 @@ export function normalizePhoneE164(raw: string): string {
   return `+${digits}`;
 }
 
-function generateCryptoTempPassword(): string {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const lower = 'abcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const symbols = '!@#$%*';
-  const all = upper + lower + digits + symbols;
-  const pick = (alphabet: string, byte: number): string => alphabet[byte % alphabet.length]!;
-  const rand = randomBytes(16);
-  const chars = [
-    pick(upper, rand[0]!),
-    pick(lower, rand[1]!),
-    pick(digits, rand[2]!),
-    pick(symbols, rand[3]!),
-  ];
-  for (let i = 4; i < 12; i += 1) {
-    chars.push(pick(all, rand[i]!));
+const OWNER_RESET_COOLDOWN_MS = 15 * 60 * 1000; // Strictly 1 SMS password reset request per 15 minutes
+const GUEST_LOGIN_MAX_ATTEMPTS = 5;
+const GUEST_LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+const UNAMBIGUOUS_BASE32 = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // 31 chars (no 0/O/1/I/L)
+const UNAMBIGUOUS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // 24 chars
+const UNAMBIGUOUS_LOWER = 'abcdefghijkmnopqrstuvwxyz'; // 25 chars
+const UNAMBIGUOUS_DIGITS = '23456789'; // 8 chars
+const UNAMBIGUOUS_ALPHANUM = UNAMBIGUOUS_UPPER + UNAMBIGUOUS_LOWER + UNAMBIGUOUS_DIGITS; // 57 chars
+
+const COMMON_WEAK_PASSWORD_FRAGMENTS = [
+  'narven',
+  'password',
+  'passw0rd',
+  'sifre',
+  'şifre',
+  'qwerty',
+  '12345',
+  'admin',
+  'termal',
+  'hotel',
+  'devremulk',
+  'devremülk',
+];
+
+function pickUnbiasedChar(alphabet: string): string {
+  const maxValid = Math.floor(256 / alphabet.length) * alphabet.length;
+  for (;;) {
+    const b = randomBytes(1)[0]!;
+    if (b < maxValid) return alphabet[b % alphabet.length]!;
   }
-  // Fisher-Yates shuffle with remaining crypto bytes
+}
+
+/**
+ * Generates a high-entropy, non-sequential, human-typable reservation PNR:
+ * `NRV-XXXX-XXXX` (8 unambiguous Crockford Base32 chars -> 31^8 ≈ 8.5e11 combinations, ~39.6 bits).
+ */
+export function generateCryptoReservationPnr(prefix = 'NRV'): string {
+  let g1 = '';
+  let g2 = '';
+  for (let i = 0; i < 4; i += 1) {
+    g1 += pickUnbiasedChar(UNAMBIGUOUS_BASE32);
+    g2 += pickUnbiasedChar(UNAMBIGUOUS_BASE32);
+  }
+  return `${prefix}-${g1}-${g2}`;
+}
+
+/**
+ * Generates a human-readable yet brute-force-resistant auto-generated password:
+ * `XXXX-XXXX-XXXX` (12 unambiguous mixed-case+digit chars -> 57^12 ≈ 1.1e21 combinations, ~70 bits).
+ */
+export function generateCryptoTempPassword(): string {
+  const chars = [
+    pickUnbiasedChar(UNAMBIGUOUS_UPPER),
+    pickUnbiasedChar(UNAMBIGUOUS_LOWER),
+    pickUnbiasedChar(UNAMBIGUOUS_DIGITS),
+  ];
+  for (let i = 3; i < 12; i += 1) {
+    chars.push(pickUnbiasedChar(UNAMBIGUOUS_ALPHANUM));
+  }
+  // Fisher-Yates shuffle using crypto randomBytes
   for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = rand[12 + (i % 4)]! % (i + 1);
+    const j = randomBytes(1)[0]! % (i + 1);
     const tmp = chars[i]!;
     chars[i] = chars[j]!;
     chars[j] = tmp;
   }
-  return chars.join('');
+  return `${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`;
 }
 
-function validateNewPasswordStrength(password: string): { valid: boolean; reason?: string } {
+function foldTurkishAscii(input: string): string {
+  return input
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ş/g, 's')
+    .replace(/ç/g, 'c')
+    .replace(/ö/g, 'o')
+    .replace(/ü/g, 'u');
+}
+
+function validateNewPasswordStrength(
+  password: string,
+  ownerContext?: {
+    readonly ownerId?: string | undefined;
+    readonly fullName?: string | undefined;
+    readonly email?: string | null | undefined;
+    readonly tckn?: string | null | undefined;
+    readonly phoneE164?: string | null | undefined;
+  },
+): { valid: boolean; reason?: string } {
   if (password.length < 10) {
     return { valid: false, reason: 'Password must be at least 10 characters long.' };
   }
@@ -319,6 +382,48 @@ function validateNewPasswordStrength(password: string): { valid: boolean; reason
   }
   if (!/[0-9]/.test(password)) {
     return { valid: false, reason: 'Password must include at least one digit.' };
+  }
+  const foldedPw = foldTurkishAscii(password);
+  for (const frag of COMMON_WEAK_PASSWORD_FRAGMENTS) {
+    if (foldedPw.includes(foldTurkishAscii(frag))) {
+      return {
+        valid: false,
+        reason: 'Password cannot contain predictable resort or dictionary words.',
+      };
+    }
+  }
+  if (ownerContext) {
+    const personalTokens: string[] = [];
+    if (ownerContext.ownerId) {
+      for (const part of ownerContext.ownerId.split(/[-_]+/)) {
+        if (part.length >= 3) personalTokens.push(part);
+      }
+    }
+    if (ownerContext.tckn) personalTokens.push(ownerContext.tckn);
+    if (ownerContext.email) {
+      const localPart = ownerContext.email.split('@')[0] ?? '';
+      for (const part of localPart.split(/[._+-]+/)) {
+        if (part.length >= 3) personalTokens.push(part);
+      }
+    }
+    if (ownerContext.phoneE164) {
+      const digits = ownerContext.phoneE164.replace(/\D/g, '');
+      if (digits.length >= 7) personalTokens.push(digits.slice(-7));
+    }
+    if (ownerContext.fullName) {
+      for (const word of ownerContext.fullName.split(/[\s.]+/)) {
+        if (word.length >= 3) personalTokens.push(word);
+      }
+    }
+    for (const token of personalTokens) {
+      const norm = foldTurkishAscii(token.trim());
+      if (norm.length >= 3 && foldedPw.includes(norm)) {
+        return {
+          valid: false,
+          reason: 'Password cannot contain your name, Owner ID, email, TCKN, or phone number.',
+        };
+      }
+    }
   }
   return { valid: true };
 }
@@ -338,11 +443,15 @@ export async function ensureOwnerCredentialSchemaAsync(pgDriver: PostgresPoolSql
       password_hash_scrypt TEXT NOT NULL,
       must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
       temp_password_expires_at TIMESTAMPTZ,
+      last_reset_requested_at TIMESTAMPTZ,
       failed_attempts INTEGER NOT NULL DEFAULT 0,
       locked_until TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pgDriver.query(
+    `ALTER TABLE panoptesh_iam.owner_credential ADD COLUMN IF NOT EXISTS last_reset_requested_at TIMESTAMPTZ`,
+  );
   await pgDriver.query(
     `CREATE INDEX IF NOT EXISTS idx_owner_credential_tenant_phone ON panoptesh_iam.owner_credential (tenant_id, phone_e164)`,
   );
@@ -384,6 +493,7 @@ export async function upsertOwnerCredentialAsync(
        password_hash_scrypt = EXCLUDED.password_hash_scrypt,
        must_change_password = EXCLUDED.must_change_password,
        temp_password_expires_at = NULL,
+       last_reset_requested_at = NULL,
        failed_attempts = 0,
        locked_until = NULL,
        updated_at = NOW()`,
@@ -1561,6 +1671,14 @@ export function createGuestOwnerSuperAppServer(
 
   const hydratedTenants = new Set<string>();
   const hydratePromises = new Map<string, Promise<void>>();
+  const guestLoginAttempts = new Map<string, { count: number; lockedUntilMs: number }>();
+  const ownerResetPhoneCooldown = new Map<string, number>(); // key -> cooldownUntilMs (1 req / 15 min)
+  const ownerResetIpWindow = new Map<string, number[]>(); // ip -> timestamps within 15 min
+
+  function resolveClientIp(req: IncomingMessage): string {
+    const xff = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0]?.trim() : '';
+    return xff || req.socket.remoteAddress || 'unknown';
+  }
 
   async function ensureSuperAppHydratedFromPostgres(activeTenantId: string): Promise<void> {
     if (!pgDriver || hydratedTenants.has(activeTenantId)) return;
@@ -1826,6 +1944,30 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
+        const clientIp = resolveClientIp(req);
+        const guestRateKey = `${tenantId}:${clientIp}:${pnrInput.toUpperCase()}`;
+        const guestPnrKey = `${tenantId}:PNR:${pnrInput.toUpperCase()}`;
+        const nowMs = Date.now();
+        for (const rk of [guestRateKey, guestPnrKey]) {
+          const rec = guestLoginAttempts.get(rk);
+          if (rec && rec.lockedUntilMs > nowMs) {
+            const retryAfterSec = Math.max(1, Math.ceil((rec.lockedUntilMs - nowMs) / 1000));
+            res.writeHead(429, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Retry-After': String(retryAfterSec),
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'GUEST_LOGIN_RATE_LIMITED',
+                retryAfterSeconds: retryAfterSec,
+                message: 'Too many failed reservation sign-in attempts. Please try again in 15 minutes.',
+              }),
+            );
+            return;
+          }
+        }
+
         const normLastName = lastNameInput.toLocaleLowerCase('tr-TR');
         let matchedReservationId: string | null = null;
         let matchedGuestName: string | null = null;
@@ -1864,6 +2006,14 @@ export function createGuestOwnerSuperAppServer(
         }
 
         if (!matchedReservationId) {
+          for (const rk of [guestRateKey, guestPnrKey]) {
+            const prev = guestLoginAttempts.get(rk);
+            const nextCount = prev && prev.lockedUntilMs <= nowMs ? prev.count + 1 : (prev?.count ?? 0) + 1;
+            guestLoginAttempts.set(rk, {
+              count: nextCount,
+              lockedUntilMs: nextCount >= GUEST_LOGIN_MAX_ATTEMPTS ? nowMs + GUEST_LOGIN_LOCKOUT_MS : 0,
+            });
+          }
           res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({
@@ -1874,6 +2024,9 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
+
+        guestLoginAttempts.delete(guestRateKey);
+        guestLoginAttempts.delete(guestPnrKey);
 
         const expEpochSec = Math.floor(Date.now() / 1000) + 12 * 3600;
         const guestToken = mintGuestOrOwnerSubjectToken('guest', matchedReservationId, sessionSecret, {
@@ -2062,20 +2215,99 @@ export function createGuestOwnerSuperAppServer(
           return;
         }
 
+        // Strict anti-SMS-bombing throttle: max 1 reset request per 15 minutes per phone number
+        // (and max 5 distinct requests per client IP per 15 minutes).
+        const nowResetMs = Date.now();
+        const phoneCooldownKey = `${tenantId}:${normalizedPhone}`;
+        const phoneLockedUntil = ownerResetPhoneCooldown.get(phoneCooldownKey) ?? 0;
+        if (phoneLockedUntil > nowResetMs) {
+          const retryAfterSec = Math.max(1, Math.ceil((phoneLockedUntil - nowResetMs) / 1000));
+          res.writeHead(429, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': String(retryAfterSec),
+            'Cache-Control': 'no-store',
+          });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PASSWORD_RESET_RATE_LIMITED',
+              retryAfterSeconds: retryAfterSec,
+              message: 'Only 1 SMS password reset request is allowed every 15 minutes. Please wait before trying again.',
+            }),
+          );
+          return;
+        }
+        const resetClientIp = resolveClientIp(req);
+        const recentIpHits = (ownerResetIpWindow.get(resetClientIp) ?? []).filter(
+          (ts) => nowResetMs - ts < OWNER_RESET_COOLDOWN_MS,
+        );
+        if (recentIpHits.length >= 5) {
+          const retryAfterSec = Math.max(
+            1,
+            Math.ceil((recentIpHits[0]! + OWNER_RESET_COOLDOWN_MS - nowResetMs) / 1000),
+          );
+          res.writeHead(429, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': String(retryAfterSec),
+            'Cache-Control': 'no-store',
+          });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'PASSWORD_RESET_RATE_LIMITED',
+              retryAfterSeconds: retryAfterSec,
+              message: 'Too many password reset requests from this network. Please wait 15 minutes.',
+            }),
+          );
+          return;
+        }
+        ownerResetPhoneCooldown.set(phoneCooldownKey, nowResetMs + OWNER_RESET_COOLDOWN_MS);
+        recentIpHits.push(nowResetMs);
+        ownerResetIpWindow.set(resetClientIp, recentIpHits);
+
         if (pgDriver) {
           await ensureOwnerCredentialSchemaAsync(pgDriver);
           const ownerLookup = await pgDriver.query<{
             owner_id: string;
             full_name: string;
             phone_e164: string;
+            last_reset_requested_at: string | Date | null;
           }>(
-            `SELECT owner_id, full_name, phone_e164
+            `SELECT owner_id, full_name, phone_e164, last_reset_requested_at
                FROM panoptesh_iam.owner_credential
               WHERE tenant_id = $1 AND phone_e164 = $2
               LIMIT 1`,
             [tenantId, normalizedPhone],
           );
           const matchedOwner = ownerLookup.rows[0];
+          if (
+            matchedOwner?.last_reset_requested_at &&
+            nowResetMs - new Date(matchedOwner.last_reset_requested_at).getTime() < OWNER_RESET_COOLDOWN_MS
+          ) {
+            const retryAfterSec = Math.max(
+              1,
+              Math.ceil(
+                (new Date(matchedOwner.last_reset_requested_at).getTime() +
+                  OWNER_RESET_COOLDOWN_MS -
+                  nowResetMs) /
+                  1000,
+              ),
+            );
+            res.writeHead(429, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Retry-After': String(retryAfterSec),
+              'Cache-Control': 'no-store',
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'PASSWORD_RESET_RATE_LIMITED',
+                retryAfterSeconds: retryAfterSec,
+                message: 'Only 1 SMS password reset request is allowed every 15 minutes. Please wait before trying again.',
+              }),
+            );
+            return;
+          }
           if (matchedOwner) {
             const tempPassword = generateCryptoTempPassword();
             const tempHash = await hashOwnerPasswordAsync(tempPassword);
@@ -2089,6 +2321,7 @@ export function createGuestOwnerSuperAppServer(
                   SET password_hash_scrypt = $2,
                       must_change_password = TRUE,
                       temp_password_expires_at = $3::timestamptz,
+                      last_reset_requested_at = NOW(),
                       failed_attempts = 0,
                       locked_until = NULL,
                       updated_at = NOW()
@@ -2191,27 +2424,19 @@ export function createGuestOwnerSuperAppServer(
           );
           return;
         }
-        const strength = validateNewPasswordStrength(newPassword);
-        if (!strength.valid) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(
-            JSON.stringify({
-              ok: false,
-              error: 'WEAK_PASSWORD',
-              message: strength.reason,
-            }),
-          );
-          return;
-        }
-
         await ensureOwnerCredentialSchemaAsync(pgDriver);
         const credRes = await pgDriver.query<{
           owner_id: string;
+          full_name: string;
+          email: string | null;
+          tckn: string | null;
+          phone_e164: string;
           password_hash_scrypt: string;
           must_change_password: boolean;
           temp_password_expires_at: string | Date | null;
         }>(
-          `SELECT owner_id, password_hash_scrypt, must_change_password, temp_password_expires_at
+          `SELECT owner_id, full_name, email, tckn, phone_e164, password_hash_scrypt,
+                  must_change_password, temp_password_expires_at
              FROM panoptesh_iam.owner_credential
             WHERE owner_id = $1 AND tenant_id = $2
             LIMIT 1`,
@@ -2225,6 +2450,25 @@ export function createGuestOwnerSuperAppServer(
               ok: false,
               error: 'OWNER_CREDENTIAL_NOT_FOUND',
               message: 'Co-owner credential record was not found.',
+            }),
+          );
+          return;
+        }
+
+        const strength = validateNewPasswordStrength(newPassword, {
+          ownerId: cred.owner_id,
+          fullName: cred.full_name,
+          email: cred.email,
+          tckn: cred.tckn,
+          phoneE164: cred.phone_e164,
+        });
+        if (!strength.valid) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: 'WEAK_PASSWORD',
+              message: strength.reason,
             }),
           );
           return;
