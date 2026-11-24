@@ -3806,7 +3806,7 @@ export const Fnb14StewardingOeAndRinseScreen: FC = () => {
 // 17. SPA-01: 4D Multi-Venue Spa & Treatment Scheduling Gantt (WORKSPACE — Atelier v2 Showcase)
 export const Spa01ThermalGanttScreen: FC = () => {
   return (
-    <div data-testid="screen-SPA-01" className="dept-screen-wrapper v2-canvas">
+    <div data-testid="screen-SPA-01" className="dept-screen-wrapper v2-canvas v2-theme-thermal">
       {/* Atelier v2 Compact Single-Row Command Hero */}
       <header className="v2-hero">
         <div className="v2-hero-heading">
@@ -3849,22 +3849,22 @@ export const Spa01ThermalGanttScreen: FC = () => {
 
       {/* Atelier v2 4-Tile Thermal KPI Strip */}
       <section className="v2-kpi-grid" aria-label="Thermal Spa Live Metrics">
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--copper">
           <span className="v2-kpi-label">Active Thermal Suites</span>
           <span className="v2-kpi-value">3 / 3</span>
           <span className="v2-kpi-meta">Sultan · Hürrem · Köroğlu</span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--emerald">
           <span className="v2-kpi-label">Open Slots Today</span>
           <span className="v2-kpi-value">6</span>
           <span className="v2-kpi-meta">Click any green block to book</span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--amber">
           <span className="v2-kpi-label">25m Sanitization Queue</span>
           <span className="v2-kpi-value">3</span>
           <span className="v2-kpi-meta">Drain · UV/Ozone · Geothermal refill</span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--rose">
           <span className="v2-kpi-label">Natural Spring Temp</span>
           <span className="v2-kpi-value">40.5°C</span>
           <span className="v2-kpi-meta">pH 7.3 · Free Cl 1.85 ppm</span>

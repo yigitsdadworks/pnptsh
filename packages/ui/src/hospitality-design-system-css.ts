@@ -3467,29 +3467,34 @@ details.inspector-drawer[open] > summary {
    ============================================================================ */
 
 .v2-canvas {
-  --v2-bg: #080b11;
-  --v2-surface-1: #101520;
-  --v2-surface-2: #161d2c;
-  --v2-surface-3: #1d263a;
-  --v2-border: color-mix(in oklab, #94a3b8 24%, #101520);
-  --v2-border-strong: color-mix(in oklab, #cbd5e1 42%, #101520);
-  --v2-text-primary: #f4f7fb;
-  --v2-text-secondary: #9aa7bd;
-  --v2-text-muted: #7b89a3;
-  --v2-accent: #38bdf8;
-  --v2-accent-strong: #0ea5e9;
-  --v2-success: #34d399;
-  --v2-warning: #fbbf24;
-  --v2-danger: #fb7185;
+  --v2-bg: #0c0e14;
+  --v2-surface-1: #141824;
+  --v2-surface-2: #1b2131;
+  --v2-surface-3: #232b40;
+  --v2-border: color-mix(in oklab, #94a3b8 24%, #141824);
+  --v2-border-strong: color-mix(in oklab, #cbd5e1 40%, #141824);
+  --v2-text-primary: #f8fafc;
+  --v2-text-secondary: #a8b3c9;
+  --v2-text-muted: #8290ab;
+  --v2-accent: #14b8a6;
+  --v2-accent-strong: #0d9488;
+  --v2-accent-text: #ccfbf1;
+  --v2-success: #10b981;
+  --v2-warning: #f59e0b;
+  --v2-danger: #f43f5e;
+  --v2-violet: #a855f7;
+  --v2-copper: #f97316;
   --v2-radius-lg: 14px;
   --v2-radius-md: 10px;
   --v2-radius-sm: 7px;
-  --v2-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -12px rgba(0, 0, 0, 0.55);
+  --v2-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -12px rgba(0, 0, 0, 0.6);
 
   color-scheme: dark;
   container-type: inline-size;
-  background: radial-gradient(1100px 420px at 12% -10%, color-mix(in oklab, var(--v2-accent) 9%, transparent), transparent 65%),
-              var(--v2-bg);
+  background:
+    radial-gradient(920px 340px at 8% -12%, color-mix(in oklab, var(--v2-accent) 16%, transparent), transparent 62%),
+    radial-gradient(640px 260px at 92% -10%, color-mix(in oklab, var(--v2-violet) 9%, transparent), transparent 60%),
+    var(--v2-bg);
   color: var(--v2-text-primary);
   border-radius: var(--v2-radius-lg);
   padding: 20px 22px 26px;
@@ -3498,6 +3503,25 @@ details.inspector-drawer[open] > summary {
   gap: 18px;
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--v2-border);
+}
+
+/* Domain Accent Signatures (breaks monotone — distinct identity per vertical) */
+.v2-theme-frontoffice {
+  --v2-accent: #14b8a6;
+  --v2-accent-strong: #0d9488;
+  --v2-accent-text: #99f6e4;
+}
+
+.v2-theme-finance {
+  --v2-accent: #eab308;
+  --v2-accent-strong: #ca8a04;
+  --v2-accent-text: #fef08a;
+}
+
+.v2-theme-thermal {
+  --v2-accent: #f97316;
+  --v2-accent-strong: #ea580c;
+  --v2-accent-text: #fed7aa;
 }
 
 /* Single-Row Compact Command Hero (content-first-noise-reduction) */
@@ -3535,15 +3559,15 @@ details.inspector-drawer[open] > summary {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  background: color-mix(in oklab, var(--v2-accent) 16%, var(--v2-surface-2));
-  color: #bae6fd;
-  border: 1px solid color-mix(in oklab, var(--v2-accent) 45%, var(--v2-surface-2));
+  background: color-mix(in oklab, var(--v2-accent) 18%, var(--v2-surface-2));
+  color: var(--v2-accent-text);
+  border: 1px solid color-mix(in oklab, var(--v2-accent) 52%, var(--v2-surface-2));
 }
 
 .v2-status-pill {
@@ -3623,15 +3647,15 @@ details.inspector-drawer[open] > summary {
 }
 
 .v2-btn--primary {
-  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
-  border-color: #38bdf8;
-  color: #ffffff;
-  box-shadow: 0 2px 10px -2px color-mix(in oklab, #0ea5e9 55%, transparent);
+  background: linear-gradient(180deg, var(--v2-accent) 0%, var(--v2-accent-strong) 100%);
+  border-color: color-mix(in oklab, var(--v2-accent) 70%, #ffffff);
+  color: #0b0e14;
+  font-weight: 700;
+  box-shadow: 0 3px 14px -3px color-mix(in oklab, var(--v2-accent) 60%, transparent);
 }
 
 .v2-btn--primary:hover {
-  background: linear-gradient(180deg, #38bdf8 0%, #0ea5e9 100%);
-  border-color: #7dd3fc;
+  filter: brightness(1.08);
 }
 
 .v2-btn--sm {
@@ -3680,8 +3704,10 @@ details.inspector-drawer[open] > summary {
 }
 
 .v2-kpi-card {
-  background: var(--v2-surface-1);
+  --kpi-accent: var(--v2-accent);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--kpi-accent) 9%, var(--v2-surface-1)) 0%, var(--v2-surface-1) 48%);
   border: 1px solid var(--v2-border);
+  border-top: 3px solid var(--kpi-accent);
   border-radius: var(--v2-radius-md);
   padding: 13px 15px;
   display: flex;
@@ -3689,6 +3715,13 @@ details.inspector-drawer[open] > summary {
   gap: 5px;
   box-shadow: var(--v2-shadow-card);
 }
+
+.v2-kpi-card--emerald { --kpi-accent: #10b981; }
+.v2-kpi-card--amber { --kpi-accent: #f59e0b; }
+.v2-kpi-card--teal { --kpi-accent: #14b8a6; }
+.v2-kpi-card--violet { --kpi-accent: #a855f7; }
+.v2-kpi-card--copper { --kpi-accent: #f97316; }
+.v2-kpi-card--rose { --kpi-accent: #f43f5e; }
 
 .v2-kpi-label {
   font-size: 11px;
@@ -3848,9 +3881,9 @@ details.inspector-drawer[open] > summary {
   gap: 6px;
   padding: 8px 10px;
   border-radius: var(--v2-radius-sm);
-  background: var(--v2-surface-2);
-  border: 1px solid var(--v2-border);
-  color: var(--v2-text-secondary);
+  background: color-mix(in oklab, var(--v2-violet) 14%, var(--v2-surface-1));
+  border: 1px solid color-mix(in oklab, var(--v2-violet) 40%, var(--v2-surface-1));
+  color: #e9d5ff;
   font-family: var(--font-mono);
   font-size: 11.5px;
   white-space: nowrap;
@@ -3858,7 +3891,7 @@ details.inspector-drawer[open] > summary {
   text-overflow: ellipsis;
 }
 
-/* Folio 2x2 Container-Aware Grid */
+/* Folio 2x2 Container-Aware Grid with 4 Distinct Legal-Entity VKN Color Signatures */
 .v2-canvas .folio-windows-grid {
   display: grid;
   grid-template-columns: repeat(1, minmax(0, 1fr));
@@ -3874,10 +3907,16 @@ details.inspector-drawer[open] > summary {
 .v2-canvas .folio-window-card {
   background: var(--v2-surface-1);
   border: 1px solid var(--v2-border);
+  border-top: 3px solid #3b82f6;
   border-radius: var(--v2-radius-md);
   padding: 16px;
   box-shadow: var(--v2-shadow-card);
 }
+
+.v2-canvas [data-testid="folio-window-1"] { border-top-color: #3b82f6; }
+.v2-canvas [data-testid="folio-window-2"] { border-top-color: #14b8a6; }
+.v2-canvas [data-testid="folio-window-3"] { border-top-color: #a855f7; }
+.v2-canvas [data-testid="folio-window-4"] { border-top-color: #f59e0b; }
 
 .v2-canvas .folio-window-card.window-active {
   background: var(--v2-surface-2);

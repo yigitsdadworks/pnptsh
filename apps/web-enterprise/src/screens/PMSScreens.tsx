@@ -762,7 +762,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
       : 'Today';
 
   return (
-    <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen v2-canvas">
+    <div data-testid="pms-01-tape-chart" className="tape-chart-container pms-screen v2-canvas v2-theme-frontoffice">
       {/* Atelier v2 Compact Single-Row Command Hero */}
       <header className="v2-hero">
         <div className="v2-hero-heading">
@@ -837,12 +837,12 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
 
       {/* Atelier v2 4-Tile KPI Signal Strip (Container-Aware) */}
       <section className="v2-kpi-grid" data-testid="pms-look-to-book-panel" aria-label="Front Office Key Metrics">
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--emerald">
           <span className="v2-kpi-label">Ready Lock-Off Units</span>
           <span className="v2-kpi-value">{inspectedReadyCount}</span>
           <span className="v2-kpi-meta">Inspected &amp; immediately assignable</span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--amber">
           <span className="v2-kpi-label">Live 8-Step Gross Quote</span>
           <span className="v2-kpi-value">
             {formatDecimalTryDisplay(liveSampleQuote.step8GrossFolioTotal.amount)} TRY
@@ -851,7 +851,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             Matrah {formatDecimalTryDisplay(liveSampleQuote.step5NetAccommodationBase.amount)} + {liveKvPctLabel}% KV + 10% KDV
           </span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--teal">
           <span className="v2-kpi-label">Occupied / Sold</span>
           <span className="v2-kpi-value">
             {effectiveSoldCount} / {totalSellableUnits}
@@ -860,7 +860,7 @@ export const TapeChartScreen: FC<TapeChartScreenProps> = (props) => {
             RevPAR {formatDecimalTryDisplay(liveRevParDec)} TRY · Child Cohort Active
           </span>
         </div>
-        <div className="v2-kpi-card">
+        <div className="v2-kpi-card v2-kpi-card--violet">
           <span className="v2-kpi-label">Quick Desk Actions</span>
           <div className="v2-action-bar" style="margin-top:4px;">
             <button
@@ -2149,7 +2149,7 @@ export const NWindowFolioScreen: FC<NWindowFolioScreenProps> = (props) => {
   const windows: readonly FolioWindowDefinition[] = props.windows ?? derivedWindows;
 
   return (
-    <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen v2-canvas">
+    <div data-testid="pms-05-folio-studio" className="folio-studio-container pms-screen v2-canvas v2-theme-finance">
       {/* Atelier v2 Stripe-Grade Financial Header */}
       <header className="v2-hero">
         <div className="v2-hero-heading">

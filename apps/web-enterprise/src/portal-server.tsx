@@ -355,6 +355,64 @@ export interface PanopteshUnifiedPortalAppProps {
   readonly tenantId?: string | undefined;
 }
 
+interface DeptSidebarMeta {
+  readonly shortLabel: string;
+  readonly accent: string;
+  readonly paths: readonly string[];
+}
+
+const DEPT_SIDEBAR_META: Readonly<Record<number, DeptSidebarMeta>> = {
+  1: { shortLabel: 'Executive', accent: '#f59e0b', paths: ['M3 3h7v9H3z', 'M14 3h7v5h-7z', 'M14 12h7v9h-7z', 'M3 16h7v5H3z'] },
+  2: { shortLabel: 'Revenue & RMS', accent: '#10b981', paths: ['M22 7 13.5 15.5 8.5 10.5 2 17', 'M16 7h6v6'] },
+  3: { shortLabel: 'Reservations', accent: '#06b6d4', paths: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'm9 16 2 2 4-4'] },
+  4: { shortLabel: 'Sales & MICE', accent: '#8b5cf6', paths: ['M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16', 'M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'] },
+  5: { shortLabel: 'Front Office', accent: '#14b8a6', paths: ['M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z', 'M16.5 7.5a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z'] },
+  6: { shortLabel: 'Guest & Valet', accent: '#ec4899', paths: ['M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z', 'M20 16a8 8 0 1 0-16 0', 'M12 4v4', 'M10 4h4'] },
+  7: { shortLabel: 'Housekeeping', accent: '#38bdf8', paths: ['M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'] },
+  8: { shortLabel: 'Engineering', accent: '#f97316', paths: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'] },
+  9: { shortLabel: 'F&B & POS', accent: '#f43f5e', paths: ['M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2', 'M7 2v20', 'M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'] },
+  10: { shortLabel: 'Kitchen & KDS', accent: '#fb923c', paths: ['M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z'] },
+  11: { shortLabel: 'Thermal Spa', accent: '#f97316', paths: ['M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z'] },
+  12: { shortLabel: 'Medical FTR', accent: '#a855f7', paths: ['M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z', 'M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27'] },
+  13: { shortLabel: 'Recreation', accent: '#22c55e', paths: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z', 'm16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z'] },
+  14: { shortLabel: 'Warehouse WMS', accent: '#eab308', paths: ['M16.5 9.4 7.55 4.24', 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z', 'M3.29 7 12 12l8.71-5', 'M12 22V12'] },
+  15: { shortLabel: 'Devremülk', accent: '#d97706', paths: ['M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z', 'M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2', 'M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2', 'M10 6h4', 'M10 10h4', 'M10 14h4', 'M10 18h4'] },
+  16: { shortLabel: 'Finance & GİB', accent: '#eab308', paths: ['M3 22h18', 'M6 18v-7', 'M10 18v-7', 'M14 18v-7', 'M18 18v-7', 'M12 2 2 7h20Z'] },
+  17: { shortLabel: 'HR & Payroll', accent: '#6366f1', paths: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'] },
+  18: { shortLabel: 'SuperApp', accent: '#0ea5e9', paths: ['M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z', 'M12 18h.01'] },
+  19: { shortLabel: 'Security & Med', accent: '#ef4444', paths: ['M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z', 'm9 12 2 2 4-4'] },
+  20: { shortLabel: 'Marketing & IT', accent: '#ec4899', paths: ['M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'] },
+};
+
+const REPORT_SIDEBAR_META: DeptSidebarMeta = {
+  shortLabel: 'Reports (32)',
+  accent: '#eab308',
+  paths: ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
+};
+
+function renderLucideIcon(paths: readonly string[], color?: string): VNode {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+      class="sidebar-lucide-icon"
+      style={color ? `color:${color};` : undefined}
+    >
+      {paths.map((d) => (
+        <path d={d} />
+      ))}
+    </svg>
+  );
+}
+
 export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
   currentScreenId,
   currentAppSuite,
@@ -596,23 +654,65 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
       {/* 3. Portal Body: Left Sidebar + Active Viewport */}
       <div class="portal-body-layout">
-        {/* Left Sidebar: 192 Screens by Department + 32 Report Families */}
-        <aside data-testid="portal-left-sidebar" class="portal-sidebar">
+        {/* Left Sidebar: Collapsible Lucide Icon Rail + Hover Flyout Explorer */}
+        <aside data-testid="portal-left-sidebar" id="portal-left-sidebar" class="portal-sidebar">
           <div class="sidebar-heading">
-            <h3 class="heading-title">SCREEN &amp; REPORT EXPLORER</h3>
-            <span class="heading-badge">192 Screens · 32 Families</span>
+            <div class="sidebar-heading-meta">
+              <h3 class="heading-title">WORKSPACE NAV</h3>
+              <span class="heading-badge">192 Screens · 32 Reports</span>
+            </div>
+            <button
+              type="button"
+              id="sidebar-collapse-toggle"
+              data-testid="sidebar-collapse-toggle"
+              class="sidebar-toggle-btn"
+              aria-label="Toggle compact icon sidebar"
+              aria-expanded="true"
+              title="Minimize / Expand Sidebar"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.85"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect width="18" height="18" x="3" y="3" rx="2" />
+                <path d="M9 3v18" />
+                <path d="m14 9-3 3 3 3" />
+              </svg>
+            </button>
           </div>
 
           <div class="sidebar-nav-scroll">
             {/* Departments 01..20 */}
             {Array.from(departmentsMap.entries()).map(([deptNo, dept]) => {
               const isCurrentDept = dept.screens.some((s) => s.code === activeScreenId);
+              const meta = DEPT_SIDEBAR_META[deptNo] ?? {
+                shortLabel: `Dept ${deptNo}`,
+                accent: '#38bdf8',
+                paths: ['M3 3h18v18H3z'],
+              };
               return (
-                <details class="dept-group" open={isCurrentDept}>
-                  <summary class="dept-summary">
-                    <span class="dept-pill">D{String(deptNo).padStart(2, '0')}</span>
-                    <span class="dept-name-text">{dept.departmentName}</span>
-                    <span class="dept-screen-count">({dept.screens.length})</span>
+                <details
+                  class={`dept-group ${isCurrentDept ? 'is-active-dept' : ''}`}
+                  data-dept-short={meta.shortLabel}
+                  data-dept-full={dept.departmentName}
+                  data-dept-accent={meta.accent}
+                  data-dept-count={String(dept.screens.length)}
+                  open={isCurrentDept}
+                >
+                  <summary class="dept-summary" title={`${meta.shortLabel} — ${dept.departmentName}`}>
+                    <span class="dept-icon-wrap" style={`--dept-accent:${meta.accent};`}>
+                      {renderLucideIcon(meta.paths, meta.accent)}
+                    </span>
+                    <span class="dept-name-text">{meta.shortLabel}</span>
+                    <span class="dept-screen-count">{dept.screens.length}</span>
                   </summary>
                   <ul class="dept-screens-list">
                     {dept.screens.map((screen) => {
@@ -624,6 +724,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                             data-screen-code={screen.code}
                             data-active-screen={isActive ? 'true' : 'false'}
                             class="screen-link-anchor"
+                            title={`${screen.code} — ${screen.name}`}
                           >
                             <span class="screen-code-tag">{screen.code}</span>
                             <span class="screen-title-text">{screen.name}</span>
@@ -639,13 +740,19 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
 
             {/* 32 Report Families */}
             <details
-              class="dept-group report-family-group"
+              class={`dept-group report-family-group ${activeScreenId === 'RPT-STUDIO' || activeScreenId.startsWith('RPT-') ? 'is-active-dept' : ''}`}
+              data-dept-short={REPORT_SIDEBAR_META.shortLabel}
+              data-dept-full="Operational Reports (32 Families)"
+              data-dept-accent={REPORT_SIDEBAR_META.accent}
+              data-dept-count={String(filteredReports.length)}
               open={activeScreenId === 'RPT-STUDIO' || activeScreenId.startsWith('RPT-')}
             >
-              <summary class="dept-summary report-summary">
-                <span class="dept-pill rpt-pill">RPT</span>
-                <span class="dept-name-text">Operational Reports (32 Families)</span>
-                <span class="dept-screen-count">({filteredReports.length})</span>
+              <summary class="dept-summary report-summary" title="Operational Reports (32 Families)">
+                <span class="dept-icon-wrap" style={`--dept-accent:${REPORT_SIDEBAR_META.accent};`}>
+                  {renderLucideIcon(REPORT_SIDEBAR_META.paths, REPORT_SIDEBAR_META.accent)}
+                </span>
+                <span class="dept-name-text">{REPORT_SIDEBAR_META.shortLabel}</span>
+                <span class="dept-screen-count">{filteredReports.length}</span>
               </summary>
               <ul class="dept-screens-list">
                 {filteredReports.map((rpt) => {
@@ -657,10 +764,11 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
                         data-screen-code={rpt.code}
                         data-active-screen={isActive ? 'true' : 'false'}
                         class="screen-link-anchor"
+                        title={`${rpt.code} — ${rpt.familyName}`}
                       >
                         <span class="screen-code-tag rpt-tag">{rpt.code}</span>
                         <span class="screen-title-text">{rpt.familyName}</span>
-                        <span class="screen-type-tag">{rpt.viewCount} views</span>
+                        <span class="screen-type-tag">{rpt.viewCount}v</span>
                       </a>
                     </li>
                   );
@@ -669,6 +777,7 @@ export const PanopteshUnifiedPortalApp: FC<PanopteshUnifiedPortalAppProps> = ({
             </details>
           </div>
         </aside>
+        <div id="panoptesh-sidebar-flyout" class="sidebar-hover-flyout" hidden role="region" aria-label="Department quick navigation"></div>
 
         {/* Active Screen Viewport (Primary Hospitality Workstation First, Collapsible Bottom Workbench Drawer Below) */}
         <main data-testid="portal-active-screen-viewport" class="portal-viewport portal-main-workspace">
@@ -1225,66 +1334,128 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       overflow: hidden;
     }
 
-    /* Left Sidebar */
+    /* Left Sidebar (Collapsible Lucide Icon Rail + Hover Flyout Submenus) */
     .portal-sidebar {
-      width: 268px;
-      background: #060D1A;
-      border-right: 1px solid #213B5E;
+      width: 256px;
+      background: #0c0f16;
+      border-right: 1px solid #242b3d;
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
+      transition: width 0.2s ease;
+    }
+    .portal-sidebar.is-collapsed {
+      width: 64px;
     }
     .sidebar-heading {
-      padding: 8px 12px;
-      border-bottom: 1px solid #182D4A;
+      padding: 10px 12px;
+      border-bottom: 1px solid #1f2536;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
+      min-height: 46px;
+    }
+    .portal-sidebar.is-collapsed .sidebar-heading {
+      justify-content: center;
+      padding: 10px 6px;
+    }
+    .sidebar-heading-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .portal-sidebar.is-collapsed .sidebar-heading-meta,
+    .portal-sidebar.is-collapsed .dept-name-text,
+    .portal-sidebar.is-collapsed .dept-screen-count,
+    .portal-sidebar.is-collapsed .dept-screens-list {
+      display: none;
+    }
+    .sidebar-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid #2d3548;
+      background: #151a26;
+      color: #cbd5e1;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 0.14s ease, color 0.14s ease, transform 0.2s ease;
+    }
+    .sidebar-toggle-btn:hover {
+      background: #1f2739;
+      color: #ffffff;
+      border-color: #475569;
+    }
+    .portal-sidebar.is-collapsed .sidebar-toggle-btn svg {
+      transform: rotate(180deg);
     }
     .heading-title {
       font-size: 10.5px;
       font-weight: 700;
-      color: #B4C2D6;
-      letter-spacing: 0.04em;
+      color: #e2e8f0;
+      letter-spacing: 0.06em;
     }
     .heading-badge {
       font-size: 10px;
-      color: #7F92AD;
+      color: #7e8ba4;
     }
     .sidebar-nav-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 4px 0;
+      padding: 6px 6px;
     }
     .dept-group {
-      border-bottom: 1px solid #182D4A;
+      margin-bottom: 2px;
+      border-radius: 8px;
     }
     .dept-summary {
+      list-style: none;
       display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
+      gap: 9px;
+      padding: 7px 10px;
+      border-radius: 8px;
       cursor: pointer;
-      color: #B4C2D6;
-      font-size: 11px;
+      color: #cbd5e1;
+      font-size: 12px;
       font-weight: 600;
       user-select: none;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .dept-summary::-webkit-details-marker {
+      display: none;
+    }
+    .portal-sidebar.is-collapsed .dept-summary {
+      justify-content: center;
+      padding: 8px 0;
     }
     .dept-summary:hover {
-      background: #0F2038;
-      color: #E6EDF7;
+      background: #171d2c;
+      color: #ffffff;
     }
-    .dept-pill {
-      background: #0F2038;
-      border: 1px solid #213B5E;
-      color: #E6EDF7;
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-family: monospace;
-      font-size: 10px;
+    .dept-group.is-active-dept > .dept-summary {
+      background: #1a2234;
+      color: #ffffff;
     }
-    .rpt-pill {
-      color: #E0B964;
+    .dept-icon-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: color-mix(in oklab, var(--dept-accent, #38bdf8) 14%, #131824);
+      border: 1px solid color-mix(in oklab, var(--dept-accent, #38bdf8) 32%, #131824);
+      flex: none;
+    }
+    .sidebar-lucide-icon {
+      flex: none;
+      pointer-events: none;
     }
     .dept-name-text {
       flex: 1;
@@ -1293,46 +1464,55 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .dept-screen-count {
-      color: #7F92AD;
+      color: #7e8ba4;
       font-size: 10px;
+      font-family: monospace;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #151a26;
+      border: 1px solid #242b3d;
     }
     .dept-screens-list {
       list-style: none;
-      background: #060D1A;
+      padding: 2px 0 6px 8px;
+      margin: 0;
     }
     .nav-screen-row {
       border-left: 2px solid transparent;
+      border-radius: 0 6px 6px 0;
     }
     .nav-screen-row.active-row {
-      background: #152A47;
-      border-left-color: #3A7BD5;
+      background: #1a2438;
+      border-left-color: #14b8a6;
     }
     .screen-link-anchor {
       display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 5px 12px 5px 20px;
+      gap: 7px;
+      padding: 5px 8px 5px 10px;
       text-decoration: none;
-      color: #B4C2D6;
-      font-size: 11px;
+      color: #a9b6cc;
+      font-size: 11.5px;
+      border-radius: 6px;
     }
     .screen-link-anchor:hover {
-      color: #E6EDF7;
-      background: #0F2038;
+      color: #ffffff;
+      background: #171e2f;
     }
     .nav-screen-row.active-row .screen-link-anchor {
-      color: #FFFFFF;
+      color: #ffffff;
       font-weight: 600;
     }
     .screen-code-tag {
       font-family: monospace;
       font-size: 10px;
-      color: #B4C2D6;
-      width: 58px;
+      font-weight: 700;
+      color: #94a3b8;
+      width: 56px;
       flex-shrink: 0;
     }
     .rpt-tag {
-      color: #E0B964;
+      color: #eab308;
     }
     .screen-title-text {
       flex: 1;
@@ -1341,10 +1521,72 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
       text-overflow: ellipsis;
     }
     .screen-type-tag {
-      color: #7F92AD;
+      color: #64748b;
       font-size: 9.5px;
-      text-transform: none;
-      letter-spacing: 0.02em;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    /* Minimized Sidebar Hover Flyout Popover */
+    .sidebar-hover-flyout {
+      position: fixed;
+      left: 68px;
+      z-index: 95;
+      width: 300px;
+      max-height: min(440px, 76vh);
+      overflow-y: auto;
+      background: #121622;
+      border: 1px solid #303a52;
+      border-radius: 12px;
+      box-shadow: 0 18px 44px -8px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04);
+      padding: 10px;
+    }
+    .sidebar-hover-flyout[hidden] {
+      display: none;
+    }
+    .flyout-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 6px 10px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid #242c40;
+    }
+    .flyout-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .flyout-sub {
+      font-size: 10.5px;
+      color: #8b98b1;
+      margin-top: 2px;
+    }
+    .flyout-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .flyout-list a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      text-decoration: none;
+      color: #cbd5e1;
+      font-size: 11.5px;
+    }
+    .flyout-list a:hover {
+      background: #1d2538;
+      color: #ffffff;
+    }
+    .flyout-list a[data-active-screen="true"] {
+      background: #1c2940;
+      color: #ffffff;
       font-weight: 600;
     }
 
@@ -2028,6 +2270,92 @@ export function renderPortalDocumentHtml(options: RenderPortalDocumentOptions = 
         if (badgeBtn) badgeBtn.click();
       }
     });
+
+    // Collapsible Sidebar + Minimized Hover Flyout Controller
+    (function initCollapsibleSidebar() {
+      var sidebar = document.getElementById('portal-left-sidebar');
+      var toggleBtn = document.getElementById('sidebar-collapse-toggle');
+      var flyout = document.getElementById('panoptesh-sidebar-flyout');
+      if (!sidebar || !toggleBtn || !flyout) return;
+
+      var STORAGE_KEY = 'panoptesh.sidebar.collapsed';
+      var hideTimer = null;
+
+      function applyCollapsed(collapsed) {
+        sidebar.classList.toggle('is-collapsed', collapsed);
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        if (!collapsed) flyout.hidden = true;
+        try { localStorage.setItem(STORAGE_KEY, collapsed ? '1' : '0'); } catch (_) {}
+      }
+
+      try {
+        if (localStorage.getItem(STORAGE_KEY) === '1') {
+          applyCollapsed(true);
+        }
+      } catch (_) {}
+
+      toggleBtn.addEventListener('click', function() {
+        applyCollapsed(!sidebar.classList.contains('is-collapsed'));
+      });
+
+      function showFlyoutForGroup(group) {
+        if (!sidebar.classList.contains('is-collapsed')) return;
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        var rect = group.getBoundingClientRect();
+        var shortTitle = group.getAttribute('data-dept-short') || 'Department';
+        var fullTitle = group.getAttribute('data-dept-full') || shortTitle;
+        var accent = group.getAttribute('data-dept-accent') || '#14b8a6';
+        var links = group.querySelectorAll('.dept-screens-list a');
+
+        flyout.innerHTML = '';
+        var hdr = document.createElement('div');
+        hdr.className = 'flyout-header';
+        hdr.style.borderLeft = '3px solid ' + accent;
+        hdr.style.paddingLeft = '9px';
+        var titleWrap = document.createElement('div');
+        var tEl = document.createElement('div');
+        tEl.className = 'flyout-title';
+        tEl.textContent = shortTitle;
+        var sEl = document.createElement('div');
+        sEl.className = 'flyout-sub';
+        sEl.textContent = fullTitle;
+        titleWrap.appendChild(tEl);
+        titleWrap.appendChild(sEl);
+        hdr.appendChild(titleWrap);
+        flyout.appendChild(hdr);
+
+        var ul = document.createElement('ul');
+        ul.className = 'flyout-list';
+        for (var i = 0; i < links.length; i++) {
+          var li = document.createElement('li');
+          li.appendChild(links[i].cloneNode(true));
+          ul.appendChild(li);
+        }
+        flyout.appendChild(ul);
+
+        var topPos = Math.max(54, Math.min(rect.top, window.innerHeight - 360));
+        flyout.style.top = topPos + 'px';
+        flyout.hidden = false;
+      }
+
+      function scheduleHide() {
+        if (hideTimer) clearTimeout(hideTimer);
+        hideTimer = setTimeout(function() { flyout.hidden = true; }, 160);
+      }
+
+      var groups = sidebar.querySelectorAll('.dept-group');
+      for (var g = 0; g < groups.length; g++) {
+        (function(grp) {
+          grp.addEventListener('mouseenter', function() { showFlyoutForGroup(grp); });
+          grp.addEventListener('focusin', function() { showFlyoutForGroup(grp); });
+          grp.addEventListener('mouseleave', scheduleHide);
+        })(groups[g]);
+      }
+      flyout.addEventListener('mouseenter', function() {
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      });
+      flyout.addEventListener('mouseleave', scheduleHide);
+    })();
 
     // Real Server-Sent Events (SSE) Bus Listener
     if (typeof EventSource !== 'undefined') {
