@@ -2134,6 +2134,14 @@ export function getHospitalityInteractiveClientScript(
           cardLast4: refVal.slice(-4)
         }).then(function(res) {
           var rData = (res && res.data) || {};
+          if (!res || !res.ok || rData.ok === false) {
+            toast(
+              'Payment Settlement Rejected',
+              String(rData.message || rData.error || ('HTTP ' + ((res && res.status) || 422))),
+              'error'
+            );
+            return;
+          }
           var targetTable = document.querySelector(
             '#folio-window-table-' + winVal + ' tbody, ' +
             '#folio-window-table-' + winVal + ', ' +

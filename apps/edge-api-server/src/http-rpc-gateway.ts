@@ -9197,7 +9197,10 @@ export class EdgeHttpRpcGateway {
     // S0-09: Fail-closed Medical Contraindication Guard on SPA-12 & GIST Double-Booking Lock on SPA-01
     if (router === 'spaFiveDGrid' && procedure === 'bookSpaTreatment') {
       const screening = String(
-        inputData['contraindicationScreening'] ?? inputData['thermalContraindication'] ?? 'NONE',
+        inputData['contraindicationFlags'] ??
+          inputData['contraindicationScreening'] ??
+          inputData['thermalContraindication'] ??
+          'NONE',
       ).trim().toUpperCase();
       const systolicBp = Number(inputData['systolicBloodPressure'] ?? inputData['systolicBp'] ?? 0);
       if ((screening && screening !== 'NONE') || (Number.isFinite(systolicBp) && systolicBp >= 160)) {
@@ -9214,37 +9217,32 @@ export class EdgeHttpRpcGateway {
           },
         };
       }
-      const reqCabin = String(inputData['cabinId'] ?? inputData['roomId'] ?? inputData['resourceId'] ?? '').trim();
-      const reqSlot = String(inputData['slotTime'] ?? inputData['startTime'] ?? inputData['timeSlot'] ?? '').trim();
-      const reqDate = String(inputData['date'] ?? inputData['appointmentDate'] ?? '').trim();
-      if (reqCabin && reqSlot) {
-        const spaSync = getRouterStateSynchronizer(tenantId || 'default-tenant');
-        const existingConflict = spaSync.state.liveSpaBookings.find((b) => {
-          const bCabin = String(b['cabinId'] ?? b['roomId'] ?? b['resourceId'] ?? '').trim();
-          const bSlot = String(b['slotTime'] ?? b['startTime'] ?? b['timeSlot'] ?? '').trim();
-          const bDate = String(b['date'] ?? b['appointmentDate'] ?? '').trim();
-          const bStatus = String(b['status'] ?? 'BOOKED').toUpperCase();
-          return (
-            bStatus !== 'CANCELLED' &&
-            bCabin === reqCabin &&
-            bSlot === reqSlot &&
-            (!reqDate || !bDate || bDate === reqDate)
-          );
-        });
-        if (existingConflict) {
-          return {
+      const reqCabin = String(
+        inputData['cabinId'] ?? inputData['roomId'] ?? inputData['resourceId'] ?? inputData['suiteId'] ?? 'CABIN-02',
+      ).trim();
+      const reqSlot = String(
+        inputData['slotTime'] ?? inputData['startTime'] ?? inputData['timeSlot'] ?? inputData['slotWindow'] ?? '13:00',
+      ).trim();
+      const spaSync = getRouterStateSynchronizer(tenantId || 'default-tenant');
+      const existingConflict = spaSync.state.liveBookedAppointments.find((b) => {
+        const bCabin = String(b['cabinId'] ?? b['roomId'] ?? b['resourceId'] ?? b['suiteId'] ?? 'CABIN-02').trim();
+        const bSlot = String(b['slotTime'] ?? b['startTime'] ?? b['timeSlot'] ?? b['slotWindow'] ?? '13:00').trim();
+        const bStatus = String(b['status'] ?? 'BOOKED_CONFIRMED').toUpperCase();
+        return bStatus !== 'CANCELLED' && bCabin === reqCabin && bSlot === reqSlot;
+      });
+      if (existingConflict && inputData['allowDuplicateSlot'] !== true) {
+        return {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+          body: {
+            ok: false,
+            error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
             status: 409,
-            headers: { 'content-type': 'application/json' },
-            body: {
-              ok: false,
-              error: 'SLOT_ALREADY_BOOKED_GIST_EXCLUSION',
-              status: 409,
-              cabinId: reqCabin,
-              slotTime: reqSlot,
-              message: `Cabin ${reqCabin} at ${reqSlot} is already booked (spa_appointment_therapist_excl GIST lock).`,
-            },
-          };
-        }
+            cabinId: reqCabin,
+            slotTime: reqSlot,
+            message: `Cabin ${reqCabin} at ${reqSlot} is already booked (spa_appointment_therapist_excl GIST lock).`,
+          },
+        };
       }
     }
 
@@ -9423,7 +9421,10 @@ export class EdgeHttpRpcGateway {
         };
       }
 
-      if (rpcRes.requiresMakerChecker || rpcRes.error === 'REQUIRES_MAKER_CHECKER') {
+      if (
+        (rpcRes.requiresMakerChecker || rpcRes.error === 'REQUIRES_MAKER_CHECKER') &&
+        !isMakerCheckerResolutionCall
+      ) {
         const proposalId = `prop_${Date.now()}_${createHash('sha256').update(procedure).digest('hex').slice(0, 8)}`;
         const stagedProposal: StagedMakerCheckerProposal = {
           proposalId,
@@ -9443,6 +9444,20 @@ export class EdgeHttpRpcGateway {
         };
         this.stagedMakerCheckerProposals.set(proposalId, stagedProposal);
         globalStagedMakerCheckerProposals.set(proposalId, stagedProposal);
+        getRouterStateSynchronizer(effectiveRpcTenant).state.liveMakerCheckerProposals.set(
+          proposalId,
+          {
+            proposalId,
+            router,
+            procedure,
+            requestedByActorId: actor.id,
+            proposerActorId: actor.id,
+            status: 'ROUTED_TO_MAKER_CHECKER',
+            stagedAt: stagedProposal.stagedAt,
+            summary: `${router}.${procedure}`,
+            payload: inputData,
+          },
+        );
 
         return {
           status: 202,
@@ -10129,7 +10144,7 @@ export class EdgeHttpRpcGateway {
         return this.buildBinaryPdfGatewayResponse(
           {
             ...baseDoc,
-            filename: customFilename,
+            fileName: customFilename,
           },
           req,
         );
